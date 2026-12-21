@@ -35,7 +35,7 @@ pub(super) struct StartArgs {
     /// The account or routing group to run it on. `auto` picks as the quick panel does: from `[routing] auto` when set, else an account of the first account's harness with room under its `usage_cap`, and among those the one whose weekly limit resets soonest.
     #[arg(long, default_value = "auto")]
     pub(super) account: String,
-    /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there.
+    /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there. With --in naming `[apps.session_target]`, any existing local worktree or folder.
     #[arg(long, default_value = ".")]
     pub(super) worktree: String,
     /// With --helper, auto picks a machine for a chat or fresh worktree. Existing worktrees stay here. A bot uses its helper setting when omitted.
@@ -48,10 +48,10 @@ pub(super) struct StartArgs {
     /// Start it in no project: in a new folder of its own among Codealong's chats, for a question that belongs to none of your repos. The board lists it under Chats.
     #[arg(long, conflicts_with_all = ["worktree", "new_worktree"])]
     pub(super) chat: bool,
-    /// Where it runs. Without it, where the account's `start` setting says (Make default in the quick panel sets it), else in Codealong, or in a terminal for Cursor and where the account's adapter isn't installed (the Codex app for `~/.codex`).
-    #[arg(long = "in", value_enum)]
-    pub(super) place: Option<PlaceArg>,
-    /// A model for a terminal, background or Codealong start: fable, opus, sonnet, haiku, or a full name.
+    /// Where it runs: terminal, background, claude-app, codex-app, codealong, or the app configured under `[apps.session_target]` (by its name or lowercase hyphenated slug, such as `atlas-desktop` for "Atlas Desktop"). Without it, where the account's `start` setting says (Make default in the quick panel sets it), else in Codealong, or in a terminal for Cursor and where the account's adapter isn't installed (the Codex app for `~/.codex`). Starting in `[apps.session_target]` is user-only (refused from inside an agent session), takes an existing local worktree or folder with `--prompt` or `--prompt-file` on one of the target's accounts (`--account`, `--model`, `--effort`), waits while the app asks for confirmation, and returns no Codealong session key.
+    #[arg(long = "in", value_name = "PLACE")]
+    pub(super) place: Option<String>,
+    /// A model for a terminal, background, Codealong or `[apps.session_target]` start: fable, opus, sonnet, haiku, or a full name.
     #[arg(long)]
     pub(super) model: Option<String>,
     /// How hard the agent thinks (Claude Code, Codex); without it, the account's `effort` setting, else `[harnesses.<harness>] effort`, else the harness's own default, which is your user's choice: leave it out unless they named a level. xhigh is what Claude Code's picker calls Extra.
@@ -81,14 +81,48 @@ pub(super) fn place_of(p: PlaceArg) -> Place {
     }
 }
 
+#[derive(Debug)]
+enum Destination {
+    BuiltIn(Option<Place>),
+    Target(crate::config::SessionTargetCfg),
+}
+
+fn resolve_destination(c: &mut Client, raw: Option<&str>) -> Result<Destination> {
+    let Some(raw) = raw else { return Ok(Destination::BuiltIn(None)) };
+    let trimmed = raw.trim();
+    if let Some(p) = Place::from_word(&trimmed.to_ascii_lowercase()) {
+        return Ok(Destination::BuiltIn(Some(p)));
+    }
+    let cfg = c.cfg()?;
+    if let Some(target) = cfg.apps.session_target.as_ref().filter(|t| crate::session_target::matches(t, trimmed)) {
+        return Ok(Destination::Target(target.clone()));
+    }
+    match cfg.apps.session_target.as_ref().filter(|t| !t.name.trim().is_empty()) {
+        Some(target) => {
+            let slug = crate::session_target::slug(&target.name);
+            let hint = if slug.is_empty() || slug.eq_ignore_ascii_case(target.name.trim()) {
+                format!("{:?}", target.name.trim())
+            } else {
+                format!("{slug} ({:?})", target.name.trim())
+            };
+            bail!("Unknown place {raw:?}: use terminal, background, claude-app, codex-app, codealong, or {hint}.");
+        }
+        None => bail!("Unknown place {raw:?}: use terminal, background, claude-app, codex-app or codealong (or configure [apps.session_target])."),
+    }
+}
+
 pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()> {
+    let place = match resolve_destination(c, a.place.as_deref())? {
+        Destination::BuiltIn(p) => p,
+        Destination::Target(target) => return start_in_target(c, a, &target, json),
+    };
     let given = read_text(a.prompt.clone(), a.prompt_file.clone())?;
     if a.helper {
-        if let Some((name, short, spec)) = helper_pick(c, a)? {
+        if let Some((name, short, spec)) = helper_pick(c, a, place)? {
             return launch_there(c, a, given, name, short, spec, json);
         }
     } else if let Some(device) = &a.device {
-        let (name, short, spec) = remote_pick(c, a, device)?;
+        let (name, short, spec) = remote_pick(c, a, device, place)?;
         return launch_there(c, a, given, name, short, spec, json);
     }
     // Codealong's chats are a lane like any other, by their folder, which start.rs gives a chat
@@ -176,7 +210,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         }
         _ => a.account.clone(),
     };
-    let picked = start::pick(&cfg, board, &account, project.as_deref(), a.place.map(place_of), a.model.as_deref(), a.effort.as_deref(), a.helper, now_ms(), &crate::util::home())?;
+    let picked = start::pick(&cfg, board, &account, project.as_deref(), place, a.model.as_deref(), a.effort.as_deref(), a.helper, now_ms(), &crate::util::home())?;
     let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report };
     if a.dry_run {
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
@@ -221,11 +255,239 @@ fn started_line(started: &start::Started, on: &str) -> String {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TargetStarted {
+    /// Always `None`: the configured target app owns the session and returns its own receipt,
+    /// not a Codealong session key.
+    key: Option<String>,
+    target: String,
+    account: String,
+    harness: String,
+    cwd: String,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    receipt: crate::session_target::Receipt,
+    message: String,
+}
+
+fn reject_target_options(a: &StartArgs, name: &str) -> Result<()> {
+    if a.helper || a.report {
+        bail!("{name} owns the session it starts and doesn't return a Codealong session key, so it can't run a linked helper (--helper).");
+    }
+    if a.device.is_some() {
+        bail!("{name} is a local app on this machine: --device isn't supported.");
+    }
+    if !a.todo.is_empty() || a.take {
+        bail!("{name} owns the session it starts and doesn't return a Codealong session key, so it can't be linked to a todo (--todo).");
+    }
+    if a.new_worktree {
+        bail!("{name} only starts in an existing local worktree or folder: --new-worktree isn't supported.");
+    }
+    if a.chat {
+        bail!("{name} only starts in an existing local worktree or folder: --chat isn't supported.");
+    }
+    Ok(())
+}
+
+/// Whether this invocation runs inside a live agent session (by `find_me`, or by the server's
+/// `AccountCheck`, which also catches sessions sharing a multi-session ACP adapter).
+fn is_agent_caller(c: &mut Client) -> Result<bool> {
+    if c.me.is_none() {
+        let _ = c.loaded_board()?;
+    }
+    if find_me(c)?.0.is_some() {
+        return Ok(true);
+    }
+    if c.app.is_some() {
+        if let Some(Ok(v)) = c.ask_server_within(&check_request(None), CHECK_WAIT) {
+            if serde_json::from_value::<crate::caller::AccountCheck>(v).is_ok_and(|a| a.found) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn absolute_path(w: &str) -> Result<std::path::PathBuf> {
+    if w == "." {
+        return Ok(std::env::current_dir()?);
+    }
+    let p = util::expand(w);
+    if p.is_absolute() {
+        Ok(p)
+    } else {
+        Ok(std::env::current_dir()?.join(p))
+    }
+}
+
+fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<(String, Option<String>)> {
+    let path = absolute_path(w)?;
+    let board = c.loaded_board()?;
+    if let Some(l) = start::lane_at(board, &path) {
+        if !start::unlisted_checkout(board, &path) {
+            if Path::new(&l.id) != path {
+                if !path.exists() {
+                    bail!("{} isn't there.", tilde(&path));
+                }
+                if !path.is_dir() {
+                    bail!("{} isn't a folder.", tilde(&path));
+                }
+            }
+            if l.device.is_some() || l.starts_chats {
+                bail!("Choose an existing local worktree or folder for {target_name}.");
+            }
+            let dir = Path::new(&l.path);
+            if !dir.is_dir() {
+                bail!("{} isn't there any more.", tilde(dir));
+            }
+            return Ok((l.path.clone(), Some(l.project.clone())));
+        }
+    }
+    if !path.exists() {
+        bail!("{} isn't there.", tilde(&path));
+    }
+    if !path.is_dir() {
+        bail!("{} isn't a folder.", tilde(&path));
+    }
+    let canonical = dunce::canonicalize(&path).unwrap_or(path);
+    Ok((canonical.to_string_lossy().into_owned(), None))
+}
+
+fn format_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} or {b}"),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+fn pick_target_account(
+    c: &mut Client,
+    cfg: &crate::config::Config,
+    target: &crate::config::SessionTargetCfg,
+    account: &str,
+    project: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(String, Option<String>, Option<String>)> {
+    let allowed = format_list(&target.accounts);
+    let is_group = account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account);
+    if is_group {
+        let board = match c.app.is_some() {
+            true => Some(c.board()?),
+            false => None,
+        };
+        let now = now_ms();
+        if board.is_none() {
+            let group = if account == "auto" { crate::config::auto_group(cfg, project) } else { account };
+            for m in cfg.routing.groups.iter().filter(|g| g.boundary && g.name.trim() == group).flat_map(|g| &g.members) {
+                if let Some(a) = cfg.accounts.iter().find(|a| a.name == m.account.trim()) {
+                    crate::signin::current(a, now, crate::signin::Ask::IfStale);
+                }
+            }
+        }
+        let picked = match start::resolve_group_for_target(cfg, board, account, project, model, now, |a| target.accounts.contains(&a.name)) {
+            Some(Ok(p)) => p,
+            Some(Err(why)) if why.starts_with("no member of the boundary") => bail!("N{}.", &why[1..]),
+            _ if account == "auto" => bail!("No account for {} can start this session ({} allows {allowed}). Give --account.", target.name, target.name),
+            _ => bail!("No account in {account} can start a session in {} ({} allows {allowed}).", target.name, target.name),
+        };
+        return Ok((picked.account, model.map(str::to_string).or(picked.model), effort.map(str::to_string).or(picked.effort)));
+    }
+    if !cfg.accounts.iter().any(|a| a.name == account) {
+        bail!("There's no account named {account}.");
+    }
+    if !target.accounts.iter().any(|a| a == account) {
+        bail!("{} only runs on {allowed}; {account} isn't one of them.", target.name);
+    }
+    if let Some(proj) = project {
+        let auto_name = crate::config::auto_group(cfg, Some(proj));
+        if let Some(g) = cfg.routing.groups.iter().find(|g| g.boundary && g.name == auto_name) {
+            if !crate::boundary::stays_inside(cfg, g, account) {
+                eprintln!("note: {account} may run outside {}, the boundary group {proj} defaults to.", g.name.trim());
+            }
+        }
+    }
+    Ok((account.to_string(), model.map(str::to_string), effort.map(str::to_string)))
+}
+
+fn target_started(target: &str, account: &str, harness: &str, cwd: &str, receipt: crate::session_target::Receipt) -> TargetStarted {
+    let where_at = tilde(Path::new(cwd));
+    let receipt_words = if receipt.is_empty() {
+        format!("{target} confirmed the handoff without a Codealong session key")
+    } else {
+        let summary = receipt
+            .iter()
+            .map(|(k, v)| {
+                let val = match v {
+                    Value::String(s) => s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>(),
+                    other => other.to_string(),
+                };
+                format!("{k}={val}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{target} returned its own receipt ({summary}), not a Codealong session key")
+    };
+    let message = format!(
+        "Handed off to {target} ({account} in {where_at}). {receipt_words}; Codealong will pick the session up once its harness writes its history."
+    );
+    TargetStarted {
+        key: None,
+        target: target.to_string(),
+        account: account.to_string(),
+        harness: harness.to_string(),
+        cwd: cwd.to_string(),
+        receipt,
+        message,
+    }
+}
+
+fn start_in_target(c: &mut Client, a: &StartArgs, target: &crate::config::SessionTargetCfg, json: bool) -> Result<()> {
+    reject_target_options(a, &target.name)?;
+    if is_agent_caller(c)? {
+        bail!(
+            "Only your user can start a session in {} (from their own terminal or Codealong's quick panel): the handoff carries no caller identity and doesn't return a Codealong session key.",
+            target.name
+        );
+    }
+    let cfg = c.cfg()?.clone();
+    target.check(&cfg.accounts).map_err(|e| anyhow!("{e}"))?;
+    let (cwd, project) = resolve_target_folder(c, &a.worktree, &target.name)?;
+    let (account, model, effort) = pick_target_account(c, &cfg, target, &a.account, project.as_deref(), a.model.as_deref(), a.effort.as_deref())?;
+    let prompt = read_text(a.prompt.clone(), a.prompt_file.clone())?.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
+    let (checked, launch) = crate::session_target::prepare_folder(&cfg, &target.name, &account, &cwd, model.as_deref(), effort.as_deref(), &prompt).map_err(|e| anyhow!("{e}"))?;
+    if a.dry_run {
+        let out = serde_json::json!({
+            "target": checked.name,
+            "socket": checked.socket,
+            "request": launch,
+        });
+        if json {
+            return print_json(&out);
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    let harness = launch.harness.to_string();
+    let receipt = crate::session_target::deliver(checked, &launch, |name| {
+        eprintln!("Waiting for {name} to confirm...");
+    })
+    .map_err(|e| anyhow!("{e}"))?;
+    let out = target_started(&checked.name, &account, &harness, &cwd, receipt);
+    if json {
+        return print_json(&out);
+    }
+    println!("{}", out.message);
+    Ok(())
+}
+
 /// `start --device`: the device picks where the session starts and on what, as `codealong start`
 /// run there would (`api::START_PICK`), and then starts it as it does a window's start from here
 /// (actions.rs `start_there`). Only through the app, which holds the link, so neither request can
 /// end up started on this Mac.
-fn remote_pick(c: &mut Client, a: &StartArgs, device: &str) -> Result<(String, String, StartSpec)> {
+fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>) -> Result<(String, String, StartSpec)> {
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -252,7 +514,7 @@ fn remote_pick(c: &mut Client, a: &StartArgs, device: &str) -> Result<(String, S
         // Under your home here, it's the same folder under that device's home.
         w => (tilde(Path::new(&util::resolve(&std::env::current_dir()?.to_string_lossy(), w))), String::new()),
     };
-    let asked = params::StartPick { helper: a.helper, folder, repo, chat: a.chat, account: a.account.clone(), place: a.place.map(place_of), model: a.model.clone(), effort: a.effort.clone() };
+    let asked = params::StartPick { helper: a.helper, folder, repo, chat: a.chat, account: a.account.clone(), place, model: a.model.clone(), effort: a.effort.clone() };
     let from = find_me(c)?.0;
     let ask = |method: &str, at: &str, params: Value| ask_app(&Request::Run { name: method.into(), key: crate::peerfeed::remote_key(&short, at), params, from: from.clone() }).map_err(|e| device_said(e, &name));
     let mut spec: StartSpec = serde_json::from_value(ask(api::START_PICK, "", serde_json::to_value(&asked)?)?).context("reading where the device would start it")?;
@@ -286,7 +548,7 @@ fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, name: Str
 
 /// Existing checkouts may have uncommitted changes. Automatic placement only considers other
 /// machines for independent work. Never retry a launch on another device after a lost reply.
-fn helper_pick(c: &mut Client, a: &StartArgs) -> Result<Option<(String, String, StartSpec)>> {
+fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Option<(String, String, StartSpec)>> {
     let Some(me) = find_me(c)?.0 else { bail!("--helper needs a session to work for.") };
     orchestrator_guard(c, api::START)?;
     let board = c.raw_board()?;
@@ -303,14 +565,14 @@ fn helper_pick(c: &mut Client, a: &StartArgs) -> Result<Option<(String, String, 
         bail!("This session’s helpers stay on this machine. Check its boundary group or bot settings.");
     }
     if selected != "auto" {
-        let picked = remote_pick(c, a, selected)?;
+        let picked = remote_pick(c, a, selected, place)?;
         if setting.as_deref().is_some_and(|key| key != "auto" && !key.starts_with(&picked.1)) {
             bail!("That machine isn't enabled for this bot’s helpers. Check Bot settings on its home machine.");
         }
         return Ok(Some(picked));
     }
     if let Some(fixed) = setting.as_deref().filter(|s| *s != "auto") {
-        return remote_pick(c, a, fixed).map(Some);
+        return remote_pick(c, a, fixed, place).map(Some);
     }
     if c.app.is_none() { return Ok(None) }
     let view = ask_devices_summary()?;
@@ -318,13 +580,13 @@ fn helper_pick(c: &mut Client, a: &StartArgs) -> Result<Option<(String, String, 
     for device in candidates(&view) {
         if device.is_empty() {
             let board = c.board()?;
-            let asked = params::StartPick { chat: a.chat, folder: std::env::current_dir()?.to_string_lossy().into_owned(), account: a.account.clone(), place: a.place.map(place_of), model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
+            let asked = params::StartPick { chat: a.chat, folder: std::env::current_dir()?.to_string_lossy().into_owned(), account: a.account.clone(), place, model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
             match start::picked(board, &cfg, &asked, now_ms(), &util::home()) {
                 Ok(_) => return Ok(None),
                 Err(e) => reasons.push(e.to_string()),
             }
         } else {
-            match remote_pick(c, a, &device) {
+            match remote_pick(c, a, &device, place) {
                 Ok(pick) => return Ok(Some(pick)),
                 Err(e) => reasons.push(e.to_string()),
             }
@@ -414,7 +676,7 @@ mod tests {
     #[test]
     fn a_start_on_another_device_takes_a_prompt_and_says_whose_words_are_whose() {
         let Cmd::Start(s) = Cli::try_parse_from(["codealong", "start", "--device", "mini", "--prompt", "Fix it", "--worktree", "~/projects/northwind", "--in", "background"]).unwrap().cmd else { panic!() };
-        assert_eq!((s.device.as_deref(), s.worktree.as_str(), s.place), (Some("mini"), "~/projects/northwind", Some(PlaceArg::Background)));
+        assert_eq!((s.device.as_deref(), s.worktree.as_str(), s.place.as_deref()), (Some("mini"), "~/projects/northwind", Some("background")));
         assert!(Cli::try_parse_from(["codealong", "start", "--device", "mini", "--chat", "--prompt", "What's new?"]).is_ok());
         assert!(Cli::try_parse_from(["codealong", "start", "--device", "mini", "--helper", "--report", "--prompt", "Review it"]).is_ok());
         for other in [&["--todo", "t-a"][..], &["--todo", "t-a", "--take"]] {
@@ -439,5 +701,305 @@ mod tests {
         assert_eq!(started_line(&started(Some("codex:codex:t1"), None), " on Mini"), "Started codex:codex:t1 on Mini.");
         assert_eq!(started_line(&started(None, Some("A new Codex thread is open in northwind.")), ""), "A new Codex thread is open in northwind.");
         assert_eq!(started_line(&started(None, None), " on Mini"), "Started on Mini.");
+    }
+
+    fn target_cfg(socket: &Path) -> crate::config::Config {
+        crate::config::load_text(&format!(
+            r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "{}"
+            accounts = ["work", "kestrel"]
+
+            [harnesses.claude]
+            effort = "medium"
+
+            [[accounts]]
+            name = "personal"
+            harness = "claude"
+            home = "~/.personal"
+
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+            effort = "high"
+
+            [[accounts]]
+            name = "kestrel"
+            harness = "codex"
+            home = "~/.kestrel"
+
+            [[routing.groups]]
+            name = "team"
+            strategy = "fallback"
+            boundary = true
+            [[routing.groups.members]]
+            account = "work"
+            model = "sonnet"
+            effort = "low"
+
+            [[routing.groups]]
+            name = "personal-only"
+            strategy = "fallback"
+            [[routing.groups.members]]
+            account = "personal"
+
+            [[projects]]
+            name = "Northwind"
+            default = "team"
+            "#,
+            socket.display()
+        ))
+        .unwrap()
+    }
+
+    fn parse_start(args: &[&str]) -> StartArgs {
+        let Cmd::Start(a) = Cli::try_parse_from(["codealong", "start"].into_iter().chain(args.iter().copied())).unwrap().cmd else {
+            panic!("expected start command");
+        };
+        a
+    }
+
+    #[test]
+    fn destination_resolves_builtin_places_and_configured_session_target() {
+        let dir = crate::fixtures::scratch("start-dest");
+        let cfg = target_cfg(&dir.join("atlas.sock"));
+        let engine = crate::engine::Handle::for_tests_extracted(crate::model::Board::default());
+        let mut c = Client::over_server(engine.clone(), Some(cfg.clone()), None);
+
+        assert!(matches!(resolve_destination(&mut c, None).unwrap(), Destination::BuiltIn(None)));
+        assert!(matches!(resolve_destination(&mut c, Some("terminal")).unwrap(), Destination::BuiltIn(Some(Place::Terminal))));
+        assert!(matches!(resolve_destination(&mut c, Some("CODEALONG")).unwrap(), Destination::BuiltIn(Some(Place::Codealong))));
+        assert!(matches!(resolve_destination(&mut c, Some("Atlas Desktop")).unwrap(), Destination::Target(ref t) if t.name == "Atlas Desktop"));
+        assert!(matches!(resolve_destination(&mut c, Some("atlas-desktop")).unwrap(), Destination::Target(ref t) if t.name == "Atlas Desktop"));
+        assert!(matches!(resolve_destination(&mut c, Some("ATLAS-DESKTOP")).unwrap(), Destination::Target(ref t) if t.name == "Atlas Desktop"));
+
+        let err = resolve_destination(&mut c, Some("elsewhere")).unwrap_err().to_string();
+        assert!(err.contains("atlas-desktop (\"Atlas Desktop\")"), "{err}");
+
+        // Without a configured target, the error points to [apps.session_target].
+        let mut plain = Client::over_server(engine.clone(), Some(crate::config::Config::default()), None);
+        let err = resolve_destination(&mut plain, Some("atlas-desktop")).unwrap_err().to_string();
+        assert!(err.contains("[apps.session_target]"), "{err}");
+
+        // A built-in place name always stays a built-in place even if a target is named after it.
+        let mut colliding = cfg;
+        colliding.apps.session_target.as_mut().unwrap().name = "Terminal".into();
+        let mut c = Client::over_server(engine, Some(colliding), None);
+        assert!(matches!(resolve_destination(&mut c, Some("terminal")).unwrap(), Destination::BuiltIn(Some(Place::Terminal))));
+    }
+
+    #[test]
+    fn target_start_refuses_unsupported_options_and_agent_callers() {
+        let dir = crate::fixtures::scratch("start-target-refuse");
+        let work = dir.join("northwind-app");
+        std::fs::create_dir_all(&work).unwrap();
+        let cfg = target_cfg(&dir.join("atlas.sock"));
+        let engine = crate::engine::Handle::for_tests_extracted(crate::model::Board::default());
+
+        let work_s = work.to_string_lossy().into_owned();
+        for (args, needle) in [
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--helper", "--prompt", "Review"], "--helper"),
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--helper", "--report", "--prompt", "Review"], "--helper"),
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--device", "mini", "--prompt", "Review"], "--device"),
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--todo", "t-1"], "--todo"),
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--todo", "t-1", "--take"], "--todo"),
+            (vec!["--in", "atlas-desktop", "--worktree", &work_s, "--new-worktree", "--prompt", "Review"], "--new-worktree"),
+            (vec!["--in", "atlas-desktop", "--chat", "--prompt", "Review"], "--chat"),
+        ] {
+            let mut c = Client::over_server(engine.clone(), Some(cfg.clone()), None);
+            let a = parse_start(&args);
+            let err = start_cmd(&mut c, &a, false).unwrap_err().to_string();
+            assert!(err.contains(needle), "{args:?} -> {err}");
+        }
+
+        // An agent session (via find_me) is refused before touching the socket.
+        let mut agent = Client::over_server(engine.clone(), Some(cfg.clone()), Some("claude:work:s1"));
+        let a = parse_start(&["--in", "atlas-desktop", "--worktree", &work_s, "--account", "work", "--prompt", "Check tests"]);
+        let err = start_cmd(&mut agent, &a, false).unwrap_err().to_string();
+        assert!(err.contains("Only your user"), "{err}");
+
+        // A session caught only by the server's AccountCheck (e.g. shared ACP adapter) is refused too.
+        let (snap_b, _) = engine.snapshot();
+        let b_val = serde_json::to_value(&*snap_b).unwrap();
+        let mut adapter_caller = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg)),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((None, None)),
+            active_archived: None,
+            elsewhere: None,
+            veiled: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                server::Request::Board => Some(Ok(b_val.clone())),
+                server::Request::AccountCheck { .. } => Some(Ok(serde_json::json!({ "found": true, "how": "process", "account": "kestrel", "harness": "codex", "groups": [] }))),
+                _ => None,
+            })),
+        };
+        let err = start_cmd(&mut adapter_caller, &a, false).unwrap_err().to_string();
+        assert!(err.contains("Only your user"), "{err}");
+    }
+
+    #[test]
+    fn target_start_validates_folder_accounts_groups_and_tuning() {
+        let dir = crate::fixtures::scratch("start-target-validate");
+        let worktree = dir.join("northwind-app");
+        let subdir = worktree.join("src");
+        let scratch = dir.join("scratch-folder");
+        let file = worktree.join("notes.txt");
+        let chats = dir.join("chats");
+        std::fs::create_dir_all(&subdir).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(&file, "hi").unwrap();
+
+        let mut wt_lane = crate::fixtures::lane(worktree.to_str().unwrap(), vec![]);
+        wt_lane.project = "Northwind".into();
+        let mut chats_lane = crate::fixtures::lane(chats.to_str().unwrap(), vec![]);
+        chats_lane.starts_chats = true;
+        let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
+        let board = crate::model::Board {
+            lanes: vec![wt_lane, chats_lane],
+            sign_ins: vec![signed("work", true)],
+            ..Default::default()
+        };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        let cfg = target_cfg(&dir.join("atlas.sock"));
+
+        // Subdirectory inside a known worktree resolves to the worktree root and keeps its project.
+        let mut c = Client::over_server(engine.clone(), Some(cfg.clone()), None);
+        let (cwd, proj) = resolve_target_folder(&mut c, subdir.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(cwd, worktree.to_string_lossy());
+        assert_eq!(proj.as_deref(), Some("Northwind"));
+
+        // Arbitrary existing folder outside any board worktree succeeds and canonicalizes.
+        let (cwd, proj) = resolve_target_folder(&mut c, scratch.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(cwd, dunce::canonicalize(&scratch).unwrap().to_string_lossy());
+        assert_eq!(proj, None);
+
+        // Non-existent path, file path (inside or outside a worktree), and starts_chats lane fail.
+        assert!(resolve_target_folder(&mut c, dir.join("missing").to_str().unwrap(), "Atlas Desktop").unwrap_err().to_string().contains("isn't there"));
+        assert!(resolve_target_folder(&mut c, file.to_str().unwrap(), "Atlas Desktop").unwrap_err().to_string().contains("isn't a folder"));
+        assert!(resolve_target_folder(&mut c, chats.to_str().unwrap(), "Atlas Desktop").unwrap_err().to_string().contains("existing local worktree or folder"));
+
+        // Account validation: allowed, disallowed, unknown, auto (project boundary group), and non-overlapping group.
+        let target = cfg.apps.session_target.as_ref().unwrap();
+        assert_eq!(pick_target_account(&mut c, &cfg, target, "work", Some("Northwind"), None, None).unwrap(), ("work".into(), None, None));
+        assert_eq!(
+            pick_target_account(&mut c, &cfg, target, "auto", Some("Northwind"), None, None).unwrap(),
+            ("work".into(), Some("sonnet".into()), Some("low".into()))
+        );
+        // Outside Northwind, auto picks from target.accounts (skipping personal, which isn't listed).
+        let (picked_acct, _, _) = pick_target_account(&mut c, &cfg, target, "auto", None, None, None).unwrap();
+        assert!(target.accounts.contains(&picked_acct), "{picked_acct}");
+
+        let err = pick_target_account(&mut c, &cfg, target, "personal", None, None, None).unwrap_err().to_string();
+        assert!(err.contains("work or kestrel") && err.contains("personal"), "{err}");
+        let err = pick_target_account(&mut c, &cfg, target, "ghost", None, None, None).unwrap_err().to_string();
+        assert!(err.contains("no account named ghost"), "{err}");
+        let err = pick_target_account(&mut c, &cfg, target, "personal-only", None, None, None).unwrap_err().to_string();
+        assert!(err.contains("personal-only") && err.contains("Atlas Desktop"), "{err}");
+
+        // Boundary group whose member doesn't qualify fails cleanly.
+        let unverified = crate::engine::Handle::for_tests_extracted(crate::model::Board {
+            sign_ins: vec![signed("work", false)],
+            ..Default::default()
+        });
+        let mut c_unv = Client::over_server(unverified, Some(cfg.clone()), None);
+        let err = pick_target_account(&mut c_unv, &cfg, target, "team", None, None, None).unwrap_err().to_string();
+        assert!(err.contains("boundary group team"), "{err}");
+
+        // Dry run validates everything and succeeds without a listening socket; prompt-file works too.
+        let prompt_path = dir.join("prompt.txt");
+        std::fs::write(&prompt_path, "Inspect the filters").unwrap();
+        let a = parse_start(&["--in", "atlas-desktop", "--worktree", scratch.to_str().unwrap(), "--account", "work", "--prompt-file", prompt_path.to_str().unwrap(), "--dry-run"]);
+        start_cmd(&mut c, &a, true).unwrap();
+
+        // Missing prompt or whitespace-only prompt fails cleanly.
+        let no_prompt = parse_start(&["--in", "atlas-desktop", "--worktree", scratch.to_str().unwrap(), "--account", "work"]);
+        assert!(start_cmd(&mut c, &no_prompt, false).unwrap_err().to_string().contains("--prompt"));
+        let blank_prompt = parse_start(&["--in", "atlas-desktop", "--worktree", scratch.to_str().unwrap(), "--account", "work", "--prompt", "   "]);
+        assert!(start_cmd(&mut c, &blank_prompt, false).unwrap_err().to_string().contains("Write a first prompt"));
+
+        // Direct hand-edit with relative socket fails at send time even on --dry-run.
+        let mut bad_cfg = cfg;
+        bad_cfg.apps.session_target.as_mut().unwrap().socket = "relative.sock".into();
+        let mut c_bad = Client::over_server(engine, Some(bad_cfg), None);
+        assert!(start_cmd(&mut c_bad, &a, false).unwrap_err().to_string().contains("absolute"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn target_start_delivers_over_socket_honors_receipt_and_reports_refusal_verbatim() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let dir = crate::fixtures::scratch("start-target-e2e");
+        let scratch = dir.join("scratch-folder");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let sock = dir.join("atlas.sock");
+        let cfg = target_cfg(&sock);
+        let engine = crate::engine::Handle::for_tests_extracted(crate::model::Board::default());
+
+        let listener = crate::os::sock::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let replies = [
+                "{\"ok\":true}\n",
+                "{\"ok\":true,\"receiptId\":\"r-77\"}\n",
+                "{\"ok\":false,\"error\":\"Declined: untrusted folder\"}\n",
+            ];
+            let mut requests = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+                requests.push(serde_json::from_str::<Value>(&line).unwrap());
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+            requests
+        });
+
+        let mut c = Client::over_server(engine, Some(cfg), None);
+        let a = parse_start(&[
+            "--in", "atlas-desktop",
+            "--worktree", scratch.to_str().unwrap(),
+            "--account", "work",
+            "--model", "sonnet",
+            "--effort", "low",
+            "--prompt", "Check the scratch folder",
+        ]);
+        start_cmd(&mut c, &a, false).unwrap();
+        start_cmd(&mut c, &a, true).unwrap();
+        let refused = start_cmd(&mut c, &a, false).unwrap_err().to_string();
+        assert_eq!(refused, "Atlas Desktop: Declined: untrusted folder");
+
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        let expected_cwd = dunce::canonicalize(&scratch).unwrap().to_string_lossy().into_owned();
+        assert_eq!(requests[0]["version"], 1);
+        assert_eq!(requests[0]["cwd"], expected_cwd);
+        assert_eq!(requests[0]["account"], "work");
+        assert_eq!(requests[0]["harness"], "claude");
+        assert_eq!(requests[0]["model"], "sonnet");
+        assert_eq!(requests[0]["effort"], "low");
+        assert_eq!(requests[0]["prompt"], "Check the scratch folder");
+
+        // Output never fakes a session key and preserves any receipt fields returned by the app.
+        let plain = target_started("Atlas Desktop", "work", "claude", &expected_cwd, Default::default());
+        assert_eq!(plain.key, None);
+        assert!(plain.receipt.is_empty());
+        assert!(plain.message.contains("without a Codealong session key"));
+
+        let mut receipt = crate::session_target::Receipt::new();
+        receipt.insert("receiptId".into(), Value::String("r-77".into()));
+        let with_receipt = target_started("Atlas Desktop", "work", "claude", &expected_cwd, receipt);
+        assert_eq!(with_receipt.key, None);
+        assert_eq!(with_receipt.receipt.get("receiptId"), Some(&Value::String("r-77".into())));
+        assert!(with_receipt.message.contains("receiptId=r-77") && with_receipt.message.contains("not a Codealong session key"));
     }
 }
