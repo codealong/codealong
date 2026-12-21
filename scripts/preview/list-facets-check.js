@@ -50,8 +50,8 @@
       check('sorted by status to begin with', tool('Status').classList.contains('is-on'));
       var prHeads = heads().join(' | ');
       tool('Opened').click();
-      await until(function () { return localStorage.getItem('codealong.prSort') === 'opened'; }, 3000, 'PRs by when opened');
-      await wait(200);
+      // The rows drawn by when opened: each one's age says so.
+      await until(function () { var a = all('.ca-prrow .ca-seg-age'); return localStorage.getItem('codealong.prSort') === 'opened' && a.length > 0 && a.every(function (x) { return /^Opened /.test(x.title); }); }, 3000, 'PRs by when opened');
       check('Opened keeps the headings, none a day’s, and is remembered', !byDay() && heads().join(' | ') === prHeads, heads().join(' | ') + ' was ' + prHeads);
       var ages = all('.ca-prrow .ca-seg-age').map(function (a) { return a.title; });
       check('each row’s age says when it was opened', ages.length > 0 && ages.every(function (t) { return /^Opened /.test(t); }), ages[0]);
@@ -128,8 +128,8 @@
       check('Todo: sorted by status to begin with, in your order', tool('Status').classList.contains('is-on') && all('.ca-todorow[data-pin-index]').length > 0);
       var todoHeads = heads().join(' | ');
       tool('Added').click();
-      await until(function () { return localStorage.getItem('codealong.todoSort') === 'added'; }, 3000, 'todos by when added');
-      await wait(200);
+      // The rows drawn by when added: each one's age says so.
+      await until(function () { var a = all('.ca-todorow .ca-seg-age'); return localStorage.getItem('codealong.todoSort') === 'added' && a.length > 0 && a.every(function (x) { return /^Added /.test(x.title); }); }, 3000, 'todos by when added');
       check('Added keeps the headings, none a day’s, and is remembered', !byDay() && heads().join(' | ') === todoHeads, heads().join(' | ') + ' was ' + todoHeads);
       check('nothing is dragged into an order of yours', all('.ca-todorow[data-pin-index]').length === 0);
       check('each row’s age says when it was added', all('.ca-todorow .ca-seg-age').every(function (a) { return /^Added /.test(a.title); }));
