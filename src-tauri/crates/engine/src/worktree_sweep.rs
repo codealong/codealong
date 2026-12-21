@@ -182,6 +182,10 @@ pub fn verdict(left: &Left, board: &Board, wait_ms: i64, now: i64, exists: &dyn 
     if left.branch.is_some() && lane.branch != left.branch {
         return Verdict::Forget("it holds another branch now".into());
     }
+    // A bot's worktree stays its home even after its current session leaves the lanes.
+    if let Some(b) = board.bots.iter().find(|b| b.bot.archived_at.is_some() && b.worktree.as_deref() == Some(left.worktree.as_str())) {
+        return Verdict::Stays(format!("the archived bot “{}” works there", b.bot.name));
+    }
     // Sessions you archived, or marked done, are off the lanes; any left there isn't done.
     if let Some(s) = lane.sessions.iter().find(|s| s.visitor.is_none() && !s.archived) {
         return if s.live || s.last_activity > left.at { Verdict::Forget(format!("“{}” is at work in it again", s.title)) } else { Verdict::Stays(format!("“{}” there isn't done", s.title)) };
@@ -256,6 +260,10 @@ enum Tried {
 /// repo's own teardown wouldn't run.
 fn try_removing(engine: &Handle, cfg: &Config, worktree: &str) -> Tried {
     let (board, archived) = engine.snapshot();
+    // The session may itself have moved away from the bot's configured worktree.
+    if let Some((_, s)) = archived.iter().find(|(lane, s)| lane.id == worktree && s.visitor.is_none() && crate::bots::archived_bot_keeps(&board, s)) {
+        return Tried::Kept(format!("an archived bot keeps “{}” there", s.title));
+    }
     match crate::cleanup::plan(&board, &archived, cfg, worktree, None) {
         Err(why) => return Tried::Kept(why),
         Ok(Plan { kept: Some(why), .. }) => return Tried::Kept(why),
@@ -406,6 +414,18 @@ mod tests {
         assert_eq!(at(&board, &left(), AT + WAIT), Verdict::Goes);
         // 0 days: at once.
         assert_eq!(verdict(&left(), &board, 0, AT, &|_| true), Verdict::Goes);
+    }
+
+    #[test]
+    fn an_archived_bot_keeps_its_worktree_after_its_session_leaves_the_board() {
+        let mut board = board_with(vec![there(vec![])]);
+        board.bots.push(crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), name: "Atlas".into(), archived_at: Some(AT), ..Default::default() },
+            worktree: Some(left().worktree), ..Default::default()
+        });
+        assert!(matches!(at(&board, &left(), AT + WAIT), Verdict::Stays(_)));
+        board.bots.clear();
+        assert_eq!(at(&board, &left(), AT + WAIT), Verdict::Goes);
     }
 
     #[test]

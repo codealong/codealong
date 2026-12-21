@@ -1119,6 +1119,12 @@ pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce(
     Ok((now.as_deref() != Some(key) || !there()?).then_some(bot))
 }
 
+/// Archiving a bot only hides its current session. Restore still needs its files.
+pub(crate) fn archived_bot_keeps(board: &Board, s: &crate::model::Session) -> bool {
+    board.bots.iter().any(|b| b.bot.archived_at.is_some() && (b.kept.as_deref() == Some(s.key.as_str())
+        || s.bot.as_ref().is_some_and(|own| own.current && own.id == b.bot.id)))
+}
+
 /// The bot `key` is or was a session of, as the board has the bots: its stand-in key (`bot:<id>`)
 /// when it has no live session, one of its earlier sessions, or the one its runs have it keeping
 /// going, there or not (`Item::kept`).
