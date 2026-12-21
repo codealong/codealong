@@ -14,6 +14,11 @@
 //! takes the whole conversation and skips no permission prompt it has, on its own side of any
 //! boundary group (`moves_itself`), and its conversation says so (`moved_itself_note`). With
 //! nowhere like that to go it's still asked.
+//!
+//! A bot on one account has no group to move in, but you can move its session yourself. Its next
+//! session (one taking over from a session grown full, or started afresh) then goes on where you
+//! moved it while its own account is out, rather than back to one that would refuse its first turn
+//! (`start_on`).
 
 use std::path::Path;
 
@@ -112,6 +117,32 @@ pub fn moved_itself_note(req: &MoveRequest) -> String {
     )
 }
 
+/// Whether account `a` has room for a session on `model` now: no usage limit refuses it
+/// (exhausted.rs), and its usage, as last read, isn't past its buffer nor waiting for a sign-in.
+fn has_room(board: &Board, cfg: &Config, a: &AccountCfg, model: Option<&str>, now: i64) -> bool {
+    crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
+}
+
+/// The account a bot's next session starts on (runner.rs `pick_for`) when the bot names one
+/// account, `named`, rather than a group or Auto, whose starts weigh room themselves (start.rs
+/// `rotated`). `last` is the account its latest session runs on (runner.rs `bot_account_last`).
+/// That's `named`, unless it's out (`has_room`) while `last` is another of its harness that a move
+/// took the session to, with room and on the same side of the boundary groups: then `last`, so a
+/// session taking over from one grown full doesn't go back to an account that refuses its first
+/// turn (asked 2026-12-21: a bot moved off an account at its weekly limit went back to it at each
+/// takeover). Once its own has room again, it goes back there.
+pub fn start_on<'a>(board: &Board, cfg: &Config, named: &'a str, last: Option<&'a str>, model: Option<&str>, now: i64) -> &'a str {
+    let account = |name: &str| cfg.accounts.iter().find(|a| a.name == name && !a.disabled);
+    let (Some(own), Some(last)) = (account(named), last.filter(|l| *l != named)) else { return named };
+    if has_room(board, cfg, own, model, now) {
+        return named;
+    }
+    match account(last) {
+        Some(a) if a.harness == own.harness && has_room(board, cfg, a, model, now) && crate::boundary::same_side(cfg, named, last, crate::start::qualifies_on(Some(board), a, now)) => last,
+        _ => named,
+    }
+}
+
 /// The move for `item`'s session, if a usage limit stopped it and its group has an account with
 /// room. `alone` is for a move nobody confirms (`moves_itself`): only where the whole conversation
 /// goes, no permission prompt its session has is skipped, and on its own side of any boundary
@@ -130,9 +161,7 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     let group = if bot.account.trim().is_empty() { "auto" } else { bot.account.trim() };
     // Only to one with room for what it would run, never to one out too: a group with none
     // to spare picks one anyway, for a start that waits.
-    let roomy = |a: &AccountCfg, model: Option<&str>| {
-        crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
-    };
+    let roomy = |a: &AccountCfg, model: Option<&str>| has_room(board, cfg, a, model, now);
     let unconfirmed = |a: &AccountCfg| {
         let ask = crate::handoff::Ask { account: a.name.clone(), place: bot.place, ..Default::default() };
         let place = agentmove::resolved_place(s, a, &MoveRequest { place: bot.place, ..MoveRequest::default() }, true);
@@ -287,6 +316,46 @@ mod tests {
         assert!(!reqs[0].why.as_deref().unwrap_or_default().contains("lifts in"), "{:?}", reqs[0].why);
         // Allowed, it goes only where its bot still may.
         assert!(may_go(&unknown, &cfg, "claude:claude2:s", "claude3") && !may_go(&unknown, &cfg, "claude:claude2:s", "claude") && !may_go(&unknown, &cfg, "claude:claude:x", "claude3"));
+    }
+
+    /// A bot on one account whose session you moved to another goes on there at its next session
+    /// while its own is out, refused at a limit or past its buffer, and on its own once that has
+    /// room; only to one of its own harness with room. A group, or Auto, weighs room itself.
+    #[test]
+    fn a_bot_on_one_account_starts_where_its_session_was_moved_while_its_own_is_out() {
+        let cfg = cfg();
+        let usage = |account: &str, percent: f64| crate::model::Usage {
+            account: account.into(),
+            harness: Harness::Claude,
+            plan: None,
+            meters: vec![crate::model::Meter { key: "session".into(), label: "session".into(), window: "session".into(), percent, resets_at: None, severity: crate::model::Severity::Normal, model: None }],
+            as_of: Some(NOW),
+            error: None,
+            needs_sign_in: false,
+            loading: false,
+            no_limits: false,
+            preferred: false,
+            rate_limited: false,
+            extra_usable: None,
+            signed_in_as: None,
+        };
+        // claude2 refused at a limit (`board`).
+        let out = board("claude2", NOW - 60_000);
+        let on = |b: &Board, last: Option<&str>| start_on(b, &cfg, "claude2", last, None, NOW).to_string();
+        assert_eq!(on(&out, Some("claude3")), "claude3");
+        assert_eq!(on(&out, Some("claude2")), "claude2", "still on its own: nowhere else to go");
+        assert_eq!(on(&out, None), "claude2");
+        assert_eq!(on(&out, Some("codex")), "claude2", "another harness");
+        let mut lifted = out.clone();
+        lifted.lanes[0].sessions[0].limit.as_mut().unwrap().resets_at = Some(NOW - 1);
+        assert_eq!(on(&lifted, Some("claude3")), "claude2", "its own has room again");
+        let mut capped = lifted.clone();
+        capped.usage = vec![usage("claude2", 99.0)];
+        assert_eq!(on(&capped, Some("claude3")), "claude3", "its own past its buffer");
+        capped.usage.push(usage("claude3", 99.0));
+        assert_eq!(on(&capped, Some("claude3")), "claude2", "out where it was moved too");
+        assert_eq!(start_on(&out, &cfg, "schedules", Some("claude3"), None, NOW), "schedules");
+        assert_eq!(start_on(&out, &cfg, "auto", Some("claude3"), None, NOW), "auto");
     }
 
     /// The suggestion on a session a limit stopped keeps to its bot's group, an Auto bot's being
