@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { typed } from '../platform';
-import { mine, people, person } from '../team';
+import { mine, online, people, person } from '../team';
 import { completeName, completing, inlineMentions, mentioned, mentionPeople } from '../teamMentions';
 import type { TeamPost, TeamView } from '../types';
+import { SlashList } from './SlashList';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -39,10 +40,9 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
     e.stopPropagation();
     return true;
   };
-  const menu = list && <div className="ca-mention-options" role="group" aria-label="Mention a teammate">
-    {list.options.map(({name, id}, i) =>
-      <button type="button" key={id} aria-pressed={selected === i} onMouseDown={(e) => e.preventDefault()} onClick={() => complete(name)}>@{name}</button>)}
-  </div>;
+  // Listed as a reply box lists the skills a slash names (SlashList.tsx), above the box.
+  const menu = list && view && <SlashList sigil="@" label="Mention a teammate" active={selected} onHover={setPick} onPick={(o) => complete(o.name)}
+    options={list.options.map(({name, id}) => ({id, name, about: online(view, id) ? 'Online' : 'Offline'}))} />;
   return {ids, menu, onSelect, onKeyDown, close: () => setCursor(undefined)};
 }
 

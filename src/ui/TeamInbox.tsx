@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
-import { Button, cx, Dialog, Icon, Row, Seg, Tabs } from './primitives';
+import { Button, cx, Dialog, Icon, Row, Seg, Select, Tabs } from './primitives';
 import { TeamTodos } from './TeamTodos';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { TeamRoom } from './TeamRoom';
@@ -78,18 +78,16 @@ function OverviewPage({rooms, all, list, browse, filter, setFilter, mask, setMas
   return <div className="ca-team-main">
     <header className="ca-team-head ca-team-toolbar">
       <Tabs className="ca-listtabs ca-team-tabs" label="Team" idBase="ca-teamtabs" tabs={TEAM_TABS} value={list === 'threads' ? 'threads' : 'inbox'} onPick={browse} />
-      {all && <select aria-label="Filter by project" value={mask} onChange={(e) => setMask(e.target.value)}>
-        <option value="">All teams</option>
-        {!first && <option value={mask}>{mask}</option>}
-        {rooms.map((r) => <option key={r.project} value={r.project}>{r.project}</option>)}
-      </select>}
+      {all && <Select className="ca-team-filter" label="Filter by project" value={mask} onPick={setMask} options={[
+        {id: '', label: 'All teams'}, ...!first ? [{id: mask, label: mask}] : [], ...rooms.map((r) => ({id: r.project, label: r.project})),
+      ]} />}
       {first && list === 'inbox' && <div className="ca-team-filters">
         <Seg label="Inbox" options={inboxFilters.map((id) => ({id, label: id}))} value={filter} onPick={setFilter} />
         {all && !restricted ? <span>{unread} unread</span> :
-          <Button size="sm" disabled={first.busy || !unread} onClick={() => void first.change({kind: 'seen', ids: first.view.unread})}>Mark all read</Button>}
+          <Button size="sm" variant="ghost" icon="check" disabled={first.busy || !unread} onClick={() => void first.change({kind: 'seen', ids: first.view.unread})}>Mark all read</Button>}
       </div>}
       <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
-      <Button size="sm" icon="pencil" aria-label="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
+      <Button size="sm" variant="ghost" icon="pencil" aria-label="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
       {first && (!all || restricted) && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
     </header>
     <div className="ca-team-inbox" ref={viewport} role="tabpanel" id={`ca-teamtabs-${list}`} aria-labelledby={`ca-teamtabs-${list}-tab`}>
@@ -115,7 +113,7 @@ function ResultRow({row}: {row: Result}) {
           <span>{thread && 'Thread in '}{topic.kind === 'direct' && 'DM · '}{topicLabel(view, topic)}</span>
           {thread && replies > 0 && <span>{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
         </span>
-        <span className="ca-team-summary"><strong>{person(view, m.author)}</strong> {m.post.body}</span>
+        <span className="ca-team-summary"><strong>{mine(view, m.author) ? 'You' : person(view, m.author)}</strong> {m.post.body}</span>
       </span>
       <time title={date.toLocaleString()}>{date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</time>
     </button>

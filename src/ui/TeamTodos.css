@@ -30,7 +30,7 @@
 .ca-joint-list > p { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .ca-joint-add { flex-wrap: wrap; }
 .ca-joint-add input:not([type="checkbox"]) { flex: 1; border: 0; padding-inline: 0; }
-.ca-joint-add select, .ca-joint-bar select { max-width: 38%; }
+.ca-joint-add .ca-start-select, .ca-joint-bar .ca-start-select { max-width: 38%; }
 /* Both lists keep the same switch at the end of their toolbar. Only the
    filters move down when the detail pane leaves too little room. */
 .ca-todo-scope { flex: none; margin-left: auto; }
@@ -41,15 +41,15 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ca-joint-bar:has(> .ca-todo-scope) > .ca-todo-scope { grid-row: 1; grid-column: 2; justify-self: end; }
-  .ca-joint-bar:has(> .ca-todo-scope) select { grid-row: 2; max-width: 100%; }
-  .ca-joint-bar:has(> .ca-todo-scope) select:only-of-type { grid-column: 1 / -1; }
+  .ca-joint-bar:has(> .ca-todo-scope) > .ca-start-select { grid-row: 2; max-width: 100%; }
+  .ca-joint-bar:has(> .ca-todo-scope):not(:has(> .ca-start-select + .ca-start-select)) > .ca-start-select { grid-column: 1 / -1; }
 }
 .ca-joint-rows, .ca-joint-content { flex: 1; overflow: auto; min-height: 0; }
 .ca-joint-rows .ca-label {
   padding: var(--space-4) var(--space-3) var(--space-1);
 }
-.ca-joint-summaries { padding: var(--space-3); color: var(--ink-3); font: var(--type-meta); }
-.ca-joint-summaries summary { cursor: pointer; }
+.ca-joint-summaries { color: var(--ink-3); font: var(--type-meta); }
+.ca-joint-summaries > .ca-team-row { padding-inline: var(--space-3); }
 .ca-joint-item .ca-plan-state { flex-shrink: 0; }
 .ca-joint-item { margin-inline: var(--space-1); padding: 0 var(--space-2); min-height: 40px; border-radius: var(--radius-sm); }
 .ca-joint-item:hover { background: var(--surface-hover); }
@@ -107,5 +107,5 @@
 .ca-plan-state.is-started { color: var(--unread); }
 @container board (max-width: 540px) {
   .ca-joint-bar { flex-wrap: wrap; height: auto; }
-  .ca-joint-bar select { max-width: 45%; }
+  .ca-joint-bar .ca-start-select { max-width: 45%; }
 }

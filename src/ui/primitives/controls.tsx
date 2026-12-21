@@ -183,11 +183,14 @@ export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, asi
         </header>
         {lede && <p className="ca-dialog-lede">{lede}</p>}
         {children}
-        <footer className="ca-dialog-foot">
-          {aside ?? <span />}
-          {/* The two names the styles have for a foot's buttons, until they have one. */}
-          <span className="ca-previewdlg-actions ca-idle-actions">{foot}</span>
-        </footer>
+        {/* One that does what it shows as it's used (a team's settings) has nothing for a foot. */}
+        {(foot != null || aside != null) && (
+          <footer className="ca-dialog-foot">
+            {aside ?? <span />}
+            {/* The two names the styles have for a foot's buttons, until they have one. */}
+            <span className="ca-previewdlg-actions ca-idle-actions">{foot}</span>
+          </footer>
+        )}
       </Box>
     </div>
   );
@@ -263,6 +266,23 @@ export function Seg<T extends string | number | null>({ options, value, onPick, 
 
 /** A chip you pick, any number of them, and pick again to unpick: the sidebar's statuses and
  *  facets, a rule's parts (RuleFields.tsx). */
+/** A select drawn as the start menus' are (controls.css `.ca-start-select`), which says what it
+ *  chooses as its tooltip: in a dialog's form, and in a team's bars and forms. */
+export function Select<T extends string>({ label, title, value, options, onPick, disabled, className }: { label: string; title?: string; value: T; options: { id: T; label: string; disabled?: boolean }[]; onPick: (v: T) => void; disabled?: boolean; className?: string }) {
+  return (
+    <div className={cx('ca-start-select', className)} title={title ?? label}>
+      <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onPick(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o.id} value={o.id} disabled={o.disabled}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <Icon name="chevron-down" size={12} />
+    </div>
+  );
+}
+
 export function PickChip({ on, onPick, title, className, children }: { on: boolean; onPick: () => void; title?: string; className?: string; children: ReactNode }) {
   return (
     <button type="button" className={cx('ca-side-chip', on && 'is-on', className)} aria-pressed={on} title={title} onClick={onPick}>

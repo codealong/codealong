@@ -7,7 +7,7 @@ import { ago } from '../format';
 import { assigneeChoices, people, person, personId } from '../team';
 import type { TeamTodo, TeamTodoStatus, TeamView } from '../types';
 import { Face, ProjectTag, TodoScope, type RoomProps } from './ProjectTeam';
-import { Button, CheckBox, cx, Icon, Row, Seg } from './primitives';
+import { Button, CheckBox, cx, Icon, Row, SectionHeader, Seg, Select } from './primitives';
 
 interface Entry { room: RoomProps; todo: TeamTodo; key: string }
 const keyOf = (room: RoomProps, id: string) => JSON.stringify([room.view.room, id]);
@@ -95,15 +95,13 @@ function AddTodo({rooms, single, suggested, pick}: {
     <input ref={input} onSelect={mentions.onSelect} onKeyDown={mentions.onKeyDown} onBlur={mentions.close} aria-label="New team todo" placeholder="New team todo" maxLength={240} value={title} readOnly={room?.busy}
       onChange={(e) => { setTitle(e.target.value);
         if (destination) { setTarget(destination); setAssigned(assignee); } }} />
-    <select aria-label="Add to project" disabled={room?.busy} value={room?.view.room ?? ''} onChange={(e) => { setTarget(e.target.value); setAssigned(undefined); }}>
-      <option disabled value="">Choose project</option>
-      {rooms.map((r) => <option key={r.view.room} value={r.view.room}>{r.project}</option>)}
-    </select>
-    {room && <select aria-label="Assign new todo" disabled={room.busy} value={assignee} onChange={(e) => { setTarget(destination); setAssigned(e.target.value); }}>
-      <option value="">Unassigned</option>
-      {stale && <option value={assignee} disabled>Choose again</option>}
-      {members.map((m) => <option key={m.id} value={room.view.todoPeople![m.id]}>{m.name}</option>)}
-    </select>}
+    <Select label="Add to project" disabled={room?.busy} value={room?.view.room ?? ''} onPick={(r) => { setTarget(r); setAssigned(undefined); }} options={[
+      {id: '', label: 'Choose project', disabled: true}, ...rooms.map((r) => ({id: r.view.room, label: r.project})),
+    ]} />
+    {room && <Select label="Assign new todo" disabled={room.busy} value={assignee} onPick={(a) => { setTarget(destination); setAssigned(a); }} options={[
+      {id: '', label: 'Unassigned'}, ...stale ? [{id: assignee, label: 'Choose again', disabled: true}] : [],
+      ...members.map((m) => ({id: room.view.todoPeople![m.id], label: m.name})),
+    ]} />}
     <Button type="submit" size="sm" disabled={disabled}>Add</Button>
     {mentions.menu}
     {!!mentions.ids.length && <span className="ca-mention-note">Mentions will post this title in #general.</span>}
@@ -156,11 +154,10 @@ function Assignment({room, todo}: Entry) {
     edit: {kind: 'assign', after: todo.versions.assignee ?? todo.id, assignee}});
   return <div className="ca-team-line">
     {owner && <Face view={v} id={owner.id} />}
-    <select aria-label="Assign team todo" value={todo.assignee ?? ''} disabled={room.busy} onChange={(e) => assign(e.target.value || null)}>
-      <option value="">Unassigned</option>
-      {todo.assignee && !owner && <option value={todo.assignee} disabled>Needs reassignment</option>}
-      {members.map((m) => <option key={m.id} value={v.todoPeople![m.id]}>{m.name}</option>)}
-    </select>
+    <Select label="Assign team todo" value={todo.assignee ?? ''} disabled={room.busy} onPick={(a) => assign(a || null)} options={[
+      {id: '', label: 'Unassigned'}, ...todo.assignee && !owner ? [{id: todo.assignee, label: 'Needs reassignment', disabled: true}] : [],
+      ...members.map((m) => ({id: v.todoPeople![m.id], label: m.name})),
+    ]} />
     {mine && mine !== todo.assignee && <Button disabled={room.busy} size="sm" onClick={() => assign(mine)}>Assign to me</Button>}
     {!members.length && <span>Waiting for team identities</span>}
   </div>;
@@ -196,17 +193,19 @@ function Details({entry, close, select}: {entry: Entry; close: () => void; selec
   </section>;
 }
 
-// These optional summaries have no team todo id and cannot be edited.
-function Summaries({rooms, filter}: {rooms: RoomProps[]; filter?: Map<string, string>}) {
+// These optional summaries have no team todo id and cannot be edited. Folded until opened, as
+// a section of todos folds.
+function Summaries({rooms, filter, folded, fold}: {rooms: RoomProps[]; filter?: Map<string, string>; folded: boolean; fold: () => void}) {
   const rows = rooms.flatMap(({view, project}) => [...view.active, ...(view.cached ?? [])].flatMap(({member, feed}) => {
     if (filter && filter.get(view.room) !== view.todoPeople?.[personId(view, member)]) return [];
     return feed.todos.map((task) => <Row className="ca-team-row" key={JSON.stringify([view.room, member, task.id])}>
       <span>{task.done ? 'Done' : 'Open'} · {task.title}</span><ProjectTag project={project} />{person(view, member)}
     </Row>);
   }));
-  return rows.length ? <details className="ca-joint-summaries">
-    <summary>Shared personal todos · Read only · {rows.length}</summary>{rows}
-  </details> : null;
+  return rows.length ? <section className="ca-joint-summaries">
+    <SectionHeader label="Shared personal todos" count={rows.length} hint="Read only" folded={folded} onToggle={fold} />
+    {!folded && rows}
+  </section> : null;
 }
 
 export function TeamTodos({rooms, all, mask, setMask}: {
@@ -214,6 +213,9 @@ export function TeamTodos({rooms, all, mask, setMask}: {
 }) {
   const [picked, pick] = useState('');
   const [filter, setFilter] = useState('');
+  // Sections folded by hand; the teammates' own todos start folded.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['summaries']));
+  const fold = (key: string) => setFolded((f) => { const next = new Set(f); if (!next.delete(key)) next.add(key); return next; });
   const scope = rooms.filter((r) => !all || !mask || r.project === mask);
   const options = assigneeChoices(scope);
   const selectedPerson = options.get(filter);
@@ -227,28 +229,23 @@ export function TeamTodos({rooms, all, mask, setMask}: {
   return <div className={cx('ca-joint', !!selected && 'has-selection')}>
     <section className="ca-joint-list">
       <header className="ca-joint-bar">
-        <select aria-label="Filter by assignee" value={selectedPerson || free ? filter : ''} onChange={(e) => {pick(''); setFilter(e.target.value);}}>
-          <option value="">Everyone</option>
-          <option value="free">Unassigned</option>
-          {[...options].map(([key, member]) => <option key={key} value={key}>
-            {member.label}{scope.length > 1 && key !== 'me' && ' · ' + member.projects.join(', ')}
-          </option>)}
-        </select>
-        {all && <select aria-label="Filter team todos by project" value={mask} onChange={(e) => {pick(''); setFilter(''); setMask(e.target.value);}}>
-          <option value="">All projects</option>
-          {!visible.length && <option value={mask}>{mask}</option>}
-          {rooms.map((r) => <option key={r.project} value={r.project}>{r.project}</option>)}
-        </select>}
+        <Select className="ca-team-filter" label="Filter by assignee" value={selectedPerson || free ? filter : ''} onPick={(f) => {pick(''); setFilter(f);}} options={[
+          {id: '', label: 'Everyone'}, {id: 'free', label: 'Unassigned'},
+          ...[...options].map(([key, member]) => ({id: key, label: member.label + (scope.length > 1 && key !== 'me' ? ' · ' + member.projects.join(', ') : '')})),
+        ]} />
+        {all && <Select className="ca-team-filter" label="Filter team todos by project" value={mask} onPick={(p) => {pick(''); setFilter(''); setMask(p);}} options={[
+          {id: '', label: 'All projects'}, ...!visible.length ? [{id: mask, label: mask}] : [], ...rooms.map((r) => ({id: r.project, label: r.project})),
+        ]} />}
         <TodoScope shared />
       </header>
       <AddTodo key={mask} rooms={scope} single={!all || !!mask} suggested={selectedPerson?.assignees} pick={(key, matches) => {if (!matches) setFilter(''); pick(key);}} />
       <div className="ca-joint-rows">
         {sections.map(([key, {label, rows}]) => rows.length > 0 && <section key={key}>
-          <div className="ca-label">{label} · {rows.length}</div>
-          {rows.map((entry) => <Item key={entry.key} entry={entry} selected={current === entry}
+          <SectionHeader label={label} count={rows.length} folded={folded.has(key)} onToggle={() => fold(key)} />
+          {!folded.has(key) && rows.map((entry) => <Item key={entry.key} entry={entry} selected={current === entry}
             project={all && !mask} pick={() => pick(entry.key)} />)}
         </section>)}
-        {!free && <Summaries rooms={visible} filter={selectedPerson?.assignees} />}
+        {!free && <Summaries rooms={visible} filter={selectedPerson?.assignees} folded={folded.has('summaries')} fold={() => fold('summaries')} />}
         {!entries.length && <p className="ca-team-empty">{visible.length ? 'No team todos yet.' : 'This team is unavailable.'}</p>}
       </div>
       <p>Everyone on the project team can edit these todos. Personal todos stay separate.</p>

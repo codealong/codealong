@@ -6,6 +6,14 @@
   function button(word) {
     return all('.ca-team button, .ca-side .ca-nav').find(function (b) { return b.getAttribute('aria-label') === word || (b.querySelector('.ca-nav-label') || b).textContent.trim().indexOf(word) === 0; });
   }
+  // The box's chips (TeamThread.tsx `Recipient`, `LinkMenu`) open their menus above it.
+  function chip(words) { return all('.ca-team-main .ca-team-box .ca-modemenu-chip').find(function (b) { return b.textContent.includes(words); }); }
+  async function choose(words, option) {
+    chip(words).click();
+    var opt = await waitFor(function () { return all('.ca-team-main .ca-picker-opt').find(function (o) { return o.querySelector('.ca-picker-title').textContent === option; }); });
+    opt.click();
+    await waitFor(function () { return !q('.ca-team-main .ca-picker'); });
+  }
   await waitFor('.ca-team-replies');
   check('Team in the sidebar with the global toolbar intact', !!button('Team') && !!q('.ca-search') && !!q('.ca-win-bar-end .ca-barplace') && !q('.ca-team-toggle') && !!q('.ca-win-body.is-boardless .ca-team'));
   check('one room per person', all('.ca-team-chat').length === 3 && !button('Laptop'));
@@ -66,10 +74,15 @@
   button('Sam').click();
   await waitFor(function () { return q('.ca-team-messages') && q('.ca-team-messages').textContent.includes('lunch'); });
   check('DM only', !q('.ca-team-messages').textContent.includes('retry'));
-  var recipient = await waitFor('[aria-label="Recipient computer"]');
-  check('one online computer is selected and can be changed', recipient.value === 'two' && recipient.options.length === 3);
-  recipient.value = recipient.options[0].value;
-  recipient.dispatchEvent(new Event('change', {bubbles:true}));
+  await waitFor(function () { return chip('To '); });
+  check('one online computer is chosen and can be changed', chip('To ').textContent.includes('To Sam'));
+  chip('To ').click();
+  await waitFor('.ca-team-main .ca-picker-opt');
+  check('each of their computers, or all of them', all('.ca-team-main .ca-picker-opt').length === 3 &&
+    q('.ca-team-main .ca-picker-opt[aria-selected=true]').textContent.indexOf('Sam') === 0);
+  chip('To ').click();
+  await waitFor(function () { return !q('.ca-team-main .ca-picker'); });
+  await choose('To ', 'All 2 computers');
   box = q('.ca-team textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'For Sam');
   box.dispatchEvent(new Event('input', {bubbles:true}));
@@ -78,8 +91,7 @@
   await waitFor(function () {return window.teamAudience && !box.value;});
   check('DM to the selected computers only', window.teamAudience.person === 'two' &&
     JSON.stringify(window.teamAudience.recipients) === JSON.stringify({two:'second',three:'third'}));
-  recipient.value = 'three';
-  recipient.dispatchEvent(new Event('change', {bubbles: true}));
+  await choose('To ', 'Laptop');
   box = q('.ca-team textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'To your laptop');
   box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -87,8 +99,7 @@
   button('Send').click();
   await waitFor(function () { return window.teamDirect && !box.value; });
   check('one destination under Sam', window.teamDirect.person === 'two' && window.teamDirect.post.topic.to === 'three');
-  recipient.value = 'two';
-  recipient.dispatchEvent(new Event('change', {bubbles: true}));
+  await choose('To ', 'Sam');
   var later = await waitFor(function () { return all('.ca-team-messages article').find(function (m) {
     return m.textContent.includes('To your laptop');
   }); });
@@ -107,7 +118,7 @@
     !all('.ca-sessinsp textarea').some(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }));
   button('general').click();
   await waitFor(function () { return q('.ca-team-messages') && !q('.ca-team-messages').textContent.includes('lunch'); });
-  check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this' && !q('.ca-team-compose [aria-label="Cancel reply"]'));
+  check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this');
   q('#ca-team-msg-question [aria-label="Save in Inbox"]').click();
   button('Team').click();
   (await waitFor(function () { return q('.ca-team-tabs') && button('Inbox'); })).click();
@@ -150,7 +161,7 @@
   button('Members').click();
   await waitFor('.ca-team-settings #ca-team-options-members:not([hidden])');
   group.click();
-  check('each computer retains permissions', all('.ca-team details .ca-team-row').length === 2 && !button('Unlink'));
+  check('each computer retains permissions', all('.ca-team details .ca-team-row:not(summary)').length === 2 && !button('Unlink'));
   window.teamFixture.me = 'three';
   await waitFor(function () { return button('Unlink'); });
   button('Unlink').click();
@@ -184,5 +195,22 @@
   prs[0].querySelector('button').click();
   await waitFor(function () { return q('.ca-team-head')?.textContent.includes('#84'); });
   check('opens the right discussion', q('.ca-team-head').textContent.includes('Kestrel'));
+  check('its box is a reply box, with no native menus', !!q('.ca-team-main .ca-team-box .ca-composer-field') &&
+    !q('.ca-team-main .ca-team-box select') && !!q('.ca-team-main .ca-team-box .ca-composer-send'));
+  await choose('Comment', 'Looks good');
+  await choose('Link work', 'Sam · Handle duplicate payments');
+  check('what a PR’s message is and the work it links, as chips', !!chip('Looks good') && !!chip('Handle duplicate payments'));
+  var pr = q('.ca-team-main textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(pr, 'Ship it');
+  pr.dispatchEvent(new Event('input', {bubbles: true}));
+  await waitFor(function () { return !q('.ca-team-main [aria-label="Send"]').disabled; });
+  q('.ca-team-main [aria-label="Send"]').click();
+  var review = await waitFor(function () { var m = window.teamFixture.messages.at(-1); return m.post.body === 'Ship it' && m; });
+  check('it goes as that, linking that', review.post.action === 'approve' && review.post.link && review.post.link.kind === 'session' && review.post.link.id === 'session-two');
+  var said = await waitFor(function () { return all('.ca-team-main article').find(function (a) { return a.textContent.includes('Ship it'); }); });
+  said.querySelector('[aria-label="React"]').click();
+  (await waitFor(function () { return said.querySelector('.ca-team-reactions button'); })).click();
+  var reacted = await waitFor(function () { var m = window.teamFixture.messages.at(-1); return m.post.reply === review.id && m; });
+  check('a reaction from its menu answers the message', reacted.post.body === '👍' && !said.querySelector('.ca-team-reactions'));
   done();
 })().catch(stopped);

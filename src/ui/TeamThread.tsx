@@ -1,44 +1,63 @@
 // A channel's, a person's or a PR's discussion in Team. A session's is its comments, in the
-// session's own conversation in Sessions (TeammateSession.tsx): Team opens it there.
+// session's own conversation in Sessions (TeammateSession.tsx): Team opens it there. Its box is a
+// reply box's (SessionReply.css): the text, and at its foot, quiet chips for what goes with it
+// (`BoxMenu`) and the round Send.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MentionText, useTeamMentions } from './TeamMentions';
 import { useLatest } from '../latest';
-import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
-import type { PostAction, TeamMessage, TeamTopic } from '../types';
+import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
+import type { PostAction, TeamMessage, TeamTopic, TeamView } from '../types';
 import { Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
-import { Button, cx, Icon, STATUS_WORD } from './primitives';
+import { BoxMenu } from './ModelMenu';
+import type { PickerSection } from './Picker';
+import { BoxText, Button, cx, Icon, Select, STATUS_WORD } from './primitives';
+import { useDismiss } from './useDismiss';
 
 type Props = Room & { topic: TeamTopic; focus?: string; thread?: Discussion };
 const ACTION = { discuss: 'Message', resolve: 'Resolved', suggest: 'Suggestion', handoff: 'Handoff', approve: 'Looks good', changes: 'Changes requested' };
+/** What a message on a PR can be, as its box's chip offers them. */
+const KINDS: { id: PostAction; label: string }[] = [
+  { id: 'discuss', label: 'Comment' }, { id: 'suggest', label: 'Suggestion' }, { id: 'handoff', label: 'Handoff' },
+  { id: 'approve', label: 'Looks good' }, { id: 'changes', label: 'Request changes' },
+];
+/** The most lines the box grows to, as a reply box does. */
+const LINES = 8;
 
-function Links({ view: v, link, setLink }: Pick<Props, 'view'> & {
-  link: TeamTopic | null; setLink: (t: TeamTopic | null) => void;
-}) {
+const checked = (on: boolean) => <span className="ca-picker-check">{on ? <Icon name="check" size={14} /> : null}</span>;
+
+/** The shared work a message can link to, as the link chip's menu lists it. */
+function linkable(v: TeamView): { topic: TeamTopic; section: string }[] {
   const { trees, pulls } = workOf(v);
-  const topics: TeamTopic[] = [
-    ...trees.flatMap(({ owner, tree }) => tree.sessions.map((s): TeamTopic => ({kind: 'session', owner, id: s.id}))),
-    ...Array.from(pulls.values(), ({repo, pr}): TeamTopic => ({kind: 'pull', repo, number: pr.number})),
-    ...v.channels.map((name): TeamTopic => ({kind: 'channel', name})),
+  const all = [
+    ...trees.flatMap(({ owner, tree }) => tree.sessions.map((s) => ({ topic: { kind: 'session', owner, id: s.id } as TeamTopic, section: 'Sessions' }))),
+    ...Array.from(pulls.values(), ({ repo, pr }) => ({ topic: { kind: 'pull', repo, number: pr.number } as TeamTopic, section: 'PRs' })),
+    ...v.channels.map((name) => ({ topic: { kind: 'channel', name } as TeamTopic, section: 'Channels' })),
   ];
-  return <select aria-label="Link to shared work" value={link ? topicKey(link) : ''} onChange={(e) =>
-    setLink(topics.find((t) => topicKey(t) === e.target.value) ?? null)}>
-    <option value="">Link work</option>
-    {Array.from(new Map(topics.map((t) => [topicKey(t), t])).values()).map((t) => <option key={topicKey(t)} value={topicKey(t)}>{topicLabel(v, t)}</option>)}
-  </select>;
+  return Array.from(new Map(all.map((t) => [topicKey(t.topic), t])).values());
 }
 
-interface Target {
-  reply?: TeamMessage;
+/** The link chip: the work a message links to, picked from the team's shared work. */
+function LinkMenu({ view: v, link, setLink, done }: { view: TeamView; link: TeamTopic | null; setLink: (t: TeamTopic | null) => void; done: () => void }) {
+  const items = linkable(v);
+  const value = link ? topicKey(link) : null;
+  const sections: PickerSection[] = ['Sessions', 'PRs', 'Channels'].map((head) => ({
+    key: head, head, options: items.filter((i) => i.section === head).map(({ topic }) => {
+      const label = topicLabel(v, topic);
+      return { id: topicKey(topic), text: label, label, lead: checked(topicKey(topic) === value) };
+    }),
+  }));
+  if (link) sections.unshift({ key: 'none', options: [{ id: '', text: 'No link', label: 'No link', lead: checked(false) }] });
+  return <BoxMenu kind="place" icon="link" iconSize={11} label={link ? topicLabel(v, link) : 'Link work'} title="Link shared work: a session, a PR or a channel"
+    sections={sections} value={value} placeholder="Find shared work" onDone={done}
+    onPick={(id) => setLink(items.find((i) => topicKey(i.topic) === id)?.topic ?? null)} />;
 }
 
 interface MessageDraft {
   body: string;
   action: PostAction;
-  mention: string[];
   link: TeamTopic | null;
   choice: string;
-  target: Target;
 }
 
 // Private drafts live only in this window. The room and thread are both part
@@ -70,7 +89,7 @@ function useMessageDraft({drafts, view: v, topic, thread}: Props) {
     const choices = topic.kind === 'direct' ? computers(v, topic.to) : [];
     const choice = choices.find((d) => v.active.some((a) => a.member === d.id))?.id ??
       (topic.kind === 'direct' ? topic.to : '');
-    return {body: '', action: 'discuss', mention: [], link: null, choice, target: {}};
+    return {body: '', action: 'discuss', link: null, choice};
   });
   const update = (next: Partial<MessageDraft>) => drafts.put(key, {...drafts.get(key) ?? empty, ...next});
   const clear = () => {
@@ -81,13 +100,31 @@ function useMessageDraft({drafts, view: v, topic, thread}: Props) {
   return {value: current ?? empty, update, clear};
 }
 
+/** Which of a person's computers a direct message goes to, where they have more than one: a chip
+ *  at the box's foot, as a session's box says where it runs. A reply goes where the message it
+ *  answers came from, so it only says that. */
+function Recipient({ view: v, to, value, group, missing, fixed, pick, done }: {
+  view: TeamView; to: string; value: string; group: string; missing: boolean; fixed: boolean; pick: (id: string) => void; done: () => void;
+}) {
+  const destinations = computers(v, to);
+  const online = (id: string) => v.active.some((a) => a.member === id);
+  const options = [
+    ...group ? [{ id: group, text: `All ${destinations.length} computers`, label: `All ${destinations.length} computers`, lead: checked(value === group) }] : [],
+    ...destinations.map((m) => ({ id: m.id, text: m.name, label: m.name, detail: online(m.id) ? 'Online' : 'Offline', lead: checked(value === m.id) })),
+  ];
+  const name = value === group ? `all ${destinations.length} computers` : destinations.find((d) => d.id === value)?.name;
+  return <BoxMenu kind="place" icon="device-desktop" iconSize={11} label={missing ? 'Choose a computer' : `To ${name ?? person(v, to)}`}
+    title={fixed ? 'A reply goes to the computer the message came from' : `Which of ${person(v, to)}’s computers it goes to`}
+    disabled={fixed} sections={[{ key: 'computers', options }]} value={missing ? null : value} placeholder="Find a computer" onPick={pick} onDone={done} />;
+}
+
 function Compose({view: v, topic, project, thread, busy, change, editor, onType, sent}: Props & {
   editor: ReturnType<typeof useMessageDraft>; sent: () => void;
 }) {
-  const {value: {body, action, mention, link, target, choice}, update} = editor;
+  const {value: {body, action, link, choice}, update} = editor;
   const box = useRef<HTMLTextAreaElement>(null);
   const mentions = useTeamMentions(v, body, (body) => update({body}), topic.kind === 'direct' ? topic.to : undefined);
-  const reply = thread?.root ?? target.reply;
+  const reply = thread?.root;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
   const recipient = reply ? contact(v, reply) : choice;
   const group = topic.kind === 'direct' && !reply ? audience(v, topic.to) : '';
@@ -97,11 +134,12 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
   const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
     a.presence.looking && topicKey(a.presence.looking) === topicKey(topic)).map((a) => person(v, a.member)));
   if (!canPost(v, topic)) return <p className="ca-team-callout">Read only. {review && 'Ask the host for comment access.'}</p>;
-  return <form className="ca-team-compose" onSubmit={async (e) => {
-    e.preventDefault();
-    if (busy || missing || !body.trim()) return;
-    box.current?.focus();
-    const post = {topic, action, body: body.trim(), mention: [...new Set([...mention, ...mentions.ids])], link, reply: reply?.id ?? null, anchor: reply?.post.anchor ?? null};
+  const focus = () => box.current?.focus();
+  const empty = !body.trim();
+  const submit = async () => {
+    if (busy || missing || empty) return;
+    focus();
+    const post = {topic, action, body: body.trim(), mention: mentions.ids, link, reply: reply?.id ?? null, anchor: reply?.post.anchor ?? null};
     const result = topic.kind === 'direct'
       ? together ? await change({kind: 'directAll', person: topic.to, recipients: JSON.parse(group), post})
         : await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
@@ -109,48 +147,57 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
     if (result !== false) {
       editor.clear(); sent();
     }
-  }}>
-    {typing.size > 0 && <span>{[...typing].join(', ')} typing…</span>}
-    {((destinations.length > 1 && !thread) || missing) && <label>Send to
-      <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => update({choice: e.target.value})}>
-        {missing && <option disabled value="">Choose a computer</option>}
-        {group && <option value={group}>All {destinations.length} computers</option>}
-        {destinations.map((m) => <option key={m.id} value={m.id}>
-          {m.name} · {v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}
-        </option>)}
-      </select>
-    </label>}
-    {!thread && reply && <div className="ca-team-line"><span>{'Reply to ' + person(v, reply.author) + ' · ' + reply.post.body}</span>
-      <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => update({target: {}})} /></div>}
-    {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
-      onClick={() => update({mention: mention.filter((m) => m !== id)})}>@{person(v, id)} ×</Button>)}</div>}
+  };
+  return <div className="ca-composer ca-team-box">
     {mentions.menu}
-    <textarea onSelect={mentions.onSelect} onBlur={mentions.close} ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { update({body: e.target.value}); onType(topic); }}
-      onKeyDown={(e) => {
-        if (mentions.onKeyDown(e)) return;
-        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          e.currentTarget.form?.requestSubmit();
-        }
-      }}
-      placeholder={thread ? 'Reply in thread' : review ? 'Add a comment' : 'Message ' + topicLabel(v, topic) + ' in ' + project} />
-    <div className="ca-team-line">
-      {review && <select aria-label="Message type" value={action} onChange={(e) => update({action: e.target.value as PostAction})}>
-        <option value="discuss">Comment</option><option value="suggest">Suggestion</option><option value="handoff">Handoff</option>
-        <option value="approve">Looks good</option><option value="changes">Request changes</option>
-      </select>}
-      {topic.kind !== 'direct' && <select aria-label="Mention" value="" onChange={(e) => update({mention: [...mention, e.target.value]})}>
-        <option value="" disabled>@</option>
-        {people(v).filter((m) => !mine(v, m.id) && !mention.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-      </select>}
-      <Links view={v} link={link} setLink={(link) => update({link})} />
-      <select aria-label="Add emoji" value="" onChange={(e) => { update({body: body + e.target.value}); box.current?.focus(); }}>
-        <option value="" disabled>☺</option>
-        {reactions.map((r) => <option key={r}>{r}</option>)}
-      </select>
-      <Button size="sm" variant="primary" type="submit" icon="send" title="Send" aria-label="Send" disabled={busy || missing || !body.trim()} />
+    <div className="ca-composer-field" onMouseDown={(e) => {
+      if ((e.target as Element).closest('button, textarea, .ca-picker')) return;
+      e.preventDefault();
+      focus();
+    }}>
+      <BoxText ref={box} value={body} lines={LINES} aria-label="Message teammates" readOnly={busy}
+        hint={thread ? 'Reply in thread' : review ? 'Add a comment' : 'Message ' + topicLabel(v, topic) + ' in ' + project}
+        onSelect={mentions.onSelect} onBlur={mentions.close}
+        onChange={(e) => { update({body: e.target.value}); onType(topic); }}
+        onKeyDown={(e) => {
+          if (mentions.onKeyDown(e)) return;
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void submit();
+          }
+        }} />
+      <div className="ca-composer-footrow">
+        <div className="ca-composer-tools ca-composer-who">
+          {topic.kind === 'direct' && ((destinations.length > 1 && !thread) || missing) &&
+            <Recipient view={v} to={topic.to} value={recipient ?? ''} group={group} missing={missing} fixed={!!reply} pick={(choice) => update({choice})} done={focus} />}
+          {review && <BoxMenu kind="mode" icon="message" iconSize={11} label={KINDS.find((k) => k.id === action)?.label ?? 'Comment'}
+            title="What it is: a comment, a suggestion, a handoff, or what you make of the change" placeholder="Kind" value={action} onDone={focus}
+            sections={[{key: 'kinds', options: KINDS.map((k) => ({id: k.id, text: k.label, label: k.label, lead: checked(k.id === action)}))}]}
+            onPick={(id) => update({action: id as PostAction})} />}
+          <LinkMenu view={v} link={link} setLink={(link) => update({link})} done={focus} />
+          {typing.size > 0 && <span className="ca-team-typing" role="status">{[...typing].join(', ')} typing…</span>}
+        </div>
+        <div className="ca-composer-buttons">
+          <button type="button" className="ca-composer-send" aria-label="Send" title="Send (⏎)" disabled={busy || missing || empty} onClick={() => void submit()}>
+            <Icon name="arrow-up" size={16} stroke={2} />
+          </button>
+        </div>
+      </div>
     </div>
-  </form>;
+  </div>;
+}
+
+/** The reactions a message can be given, from its hover tools: a small menu of them. */
+function ReactMenu({ taken, disabled, react }: { taken: (emoji: string) => boolean; disabled: boolean; react: (emoji: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useDismiss(menu, () => setOpen(false), { when: open });
+  return <div className="ca-team-react" ref={menu}>
+    <Button variant="ghost" size="sm" icon="mood-smile" title="React" aria-label="React" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)} />
+    {open && <div className="ca-menu ca-team-reactions" role="menu" aria-label="Reactions">
+      {reactions.map((r) => <button key={r} type="button" role="menuitem" disabled={taken(r)} onClick={() => { setOpen(false); react(r); }}>{r}</button>)}
+    </div>}
+  </div>;
 }
 
 function jump(id: string, side = false) {
@@ -215,10 +262,7 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
     </div>
     <div className="ca-team-tools">
       {enabled && <>
-        <select aria-label="React" value="" disabled={busy} onChange={(e) => send(e.target.value)}>
-          <option value="" disabled>☺</option>
-          {reactions.map((r) => <option key={r} disabled={chips?.get(r)?.some((x) => mine(v, x))}>{r}</option>)}
-        </select>
+        <ReactMenu disabled={busy} taken={(r) => !!chips?.get(r)?.some((x) => mine(v, x))} react={(r) => send(r)} />
         {!thread && <Button variant="ghost" size="sm" icon="message" title="Reply" aria-label="Reply" onClick={() => reply(m)} />}
         {!thread && !group.resolved && <Button variant="ghost" size="sm" icon="circle-check" title="Resolve" aria-label="Resolve" disabled={busy} onClick={() => send('Resolved', 'resolve')} />}
       </>}
@@ -294,10 +338,9 @@ export function TeamThread(props: Props) {
     </div>
     {picked.length > 0 && <div className="ca-team-line">{picked.length} selected
       <Button size="sm" onClick={() => draft(null, quote())}>Draft new session</Button>
-      {botSessions.length > 0 && <select aria-label="Draft for a local bot" value="" onChange={(e) => draft(e.target.value, quote())}>
-        <option value="" disabled>Draft for bot</option>
-        {botSessions.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
-      </select>}
+      {botSessions.length > 0 && <Select className="ca-team-filter" label="Draft for a local bot" value="" onPick={(key) => draft(key, quote())} options={[
+        {id: '', label: 'Draft for bot', disabled: true}, ...botSessions.map((b) => ({id: b.key, label: b.name})),
+      ]} />}
       <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear</Button>
     </div>}
     <Compose {...props} editor={editor} sent={() => {
