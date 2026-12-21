@@ -141,6 +141,11 @@ pub const TABLET: &str = "tablet";
 /// `SCHEDULES_COMMAND` says a machine runs command-only schedules (`To::Command`, `Outcome::Ran`):
 /// one from before can't read `to: "command"`, so it is sent none and told any copy it had before
 /// the switch is gone (`schedules::for_peer`).
+/// `SCHEDULES_SPARE` says a machine runs schedules on spare usage (`when.kind` `spare`: once an
+/// account has much of its weekly or monthly limit left as that limit is about to reset): one from
+/// before can't read the kind, so it is sent none and told any copy it had before the switch is
+/// gone (`schedules::for_peer`), which it would otherwise go on running as it was. It joins
+/// `KNOWS` with the build that reads the kind: until then no machine says it, and none is sent one.
 /// `SESSIONS`
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
@@ -179,6 +184,7 @@ pub const SIDE_CONTROLS: &str = "side-controls";
 pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
 pub const SCHEDULES_COMMAND: &str = "schedules-command";
+pub const SCHEDULES_SPARE: &str = "schedules-spare";
 pub const ARCHIVED: &str = "archived";
 /// Supports the extended `ArchivedQuery` ranking/project hints (`preferred_lane_ids`,
 /// `lane_projects`, and `sort_by`).
