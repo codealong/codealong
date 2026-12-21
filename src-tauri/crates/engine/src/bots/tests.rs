@@ -188,12 +188,17 @@ fn a_wake_this_version_cant_read_goes_with_its_bot_and_keeps_it_here() {
         r.of.insert("s-3".into(), Track::default());
     })
     .unwrap();
-    let moving = transfer::wakes(&dir, "b-1").unwrap_err().to_string();
+    // Its other wakes still list, for its settings on another machine; a move is refused.
+    assert!(transfer::wakes(&dir, "b-1").unwrap().is_empty());
+    let moving = transfer::kept_here(&dir, "b-1").unwrap_err().to_string();
     assert_eq!(moving, "Its wake “Later” can't be read by this version of Codealong: move it from a version that reads it.");
     let refused = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: false, shown: None }, None, None, &cfg, 1).unwrap_err().to_string();
     assert!(refused.starts_with("“Later” wakes it"), "{refused}");
-    // The windows show only the wakes this version reads: the others go too.
-    apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: Some(Vec::new()) }, None, None, &cfg, 2).unwrap();
+    // Asked about, it goes with the bot; not asked about, nothing goes.
+    let unasked = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: Some(Vec::new()) }, None, None, &cfg, 2).unwrap_err().to_string();
+    assert!(unasked.starts_with("Since you were asked, “Later” began to wake"), "{unasked}");
+    assert_eq!(schedules::load_in(&dir).unwrap().unread.len(), 1);
+    apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: Some(vec!["s-3".into()]) }, None, None, &cfg, 2).unwrap();
     let file = schedules::load_in(&dir).unwrap();
     assert_eq!((file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), file.unread.len()), (vec!["s-9"], 0));
     assert!(schedules::load_runs_in(&dir).unwrap().of.is_empty());

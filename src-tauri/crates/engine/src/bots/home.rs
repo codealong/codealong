@@ -622,6 +622,7 @@ fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::Device
     let packed = (|| -> Result<()> {
         ensure!(item.bot.updated_at == out.updated && super::load_in(dir)?.find(&id) == Some(&item.bot), "The bot changed. Preview the move again.");
         // A final scheduled run can have marked a one-off finished during the drain.
+        transfer::kept_here(dir, &id)?;
         let latest = transfer::wakes(dir, &id)?;
         ensure!(latest.len() == out.offer.wakes.len(), "The schedules changed. Preview the move again.");
         for wake in &mut out.offer.wakes {

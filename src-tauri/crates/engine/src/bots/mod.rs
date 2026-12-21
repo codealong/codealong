@@ -723,20 +723,20 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         Op::Remove { id, with_schedules, shown } => {
             let bot = found(&load_in(support)?, &id)?;
             let file = schedules::load_in(support)?;
-            let waking: Vec<(String, String)> = file.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| (s.id.clone(), format!("“{}”", s.name))).collect();
+            // Those this version can't read wake it too, and go with it (schedules/unread.rs): one
+            // whose id reads is asked about as the others are.
+            let unread = file.unread.iter().filter(|u| u.bot.as_deref() == Some(bot.id.as_str()));
+            let waking: Vec<(String, String)> = file.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| (s.id.clone(), format!("“{}”", s.name))).chain(unread.clone().filter_map(|u| Some((u.id.clone()?, u.called())))).collect();
             let unshown: Vec<String> = waking.iter().filter(|(id, _)| shown.as_ref().is_some_and(|ids| !ids.contains(id))).map(|(_, name)| name.clone()).collect();
             if with_schedules && !unshown.is_empty() {
                 bail!("Since you were asked, {} began to wake {}: nothing was deleted, so you can be asked again.", unshown.join(", "), bot.name);
             }
-            // Those this version can't read go with it too (schedules/unread.rs), as nothing else
-            // could wake it.
-            let unread: Vec<String> = file.unread.iter().filter(|u| u.bot.as_deref() == Some(bot.id.as_str())).map(|u| u.called()).collect();
-            let wakes: Vec<String> = waking.iter().map(|(_, name)| name.clone()).chain(unread.iter().cloned()).collect();
+            let wakes: Vec<String> = waking.iter().map(|(_, name)| name.clone()).chain(unread.filter(|u| u.id.is_none()).map(|u| u.called())).collect();
             if !wakes.is_empty() && !with_schedules {
                 bail!("{} {} it: remove {}, or have {} wake something else, first (or remove it with them: --with-schedules).", wakes.join(", "), if wakes.len() == 1 { "wakes" } else { "wake" }, if wakes.len() == 1 { "it" } else { "them" }, if wakes.len() == 1 { "it" } else { "them" });
             }
             // Its schedules first, so none is left waking a bot that's gone.
-            let gone: Vec<String> = waking.into_iter().map(|(id, _)| id).chain(file.unread.iter().filter(|u| u.bot.as_deref() == Some(bot.id.as_str())).filter_map(|u| u.id.clone())).collect();
+            let gone: Vec<String> = waking.into_iter().map(|(id, _)| id).collect();
             if !wakes.is_empty() {
                 schedules::change_in(support, |file| {
                     file.schedules.retain(|s| !gone.contains(&s.id));
