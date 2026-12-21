@@ -7195,13 +7195,14 @@ Older versions and members who have yet to prove an identity use the current adm
 only. A new admission or an offline role change can invalidate those assignments. Update
 both computers and let them sync before replacing one.
 
-Open team todos are grouped by assignee across the selected projects. Choose the project
-and assignee when adding a todo, or leave it unassigned. Each project keeps its own
+Open team todos are grouped by assignee across the selected projects, in sections that fold as
+your own todos' do. Choose the project and assignee when adding a todo, or leave it unassigned. Each project keeps its own
 membership. Linked computers represent one person. On offline teams, any member can
 edit the same todo offline. Independent field changes merge when computers reconnect.
 
 Your personal todos stay separate. Publishing **Project todo titles and completion** still
-shows read-only summaries under **Todo → Team → Shared personal todos**. Creating a team todo shares only what you
+shows read-only summaries under **Todo → Team → Shared personal todos**, folded until you open
+it. Creating a team todo shares only what you
 enter in the team list. Assignment gives no additional access to sessions, worktrees or
 computers and starts no agent.
 
@@ -7213,8 +7214,9 @@ Use a build with team todos on each computer to plan together.
 
 ### Discuss work
 
-- Type **@** to choose a teammate. A unique first name or full name works regardless of
-  capitalization. **Tab** completes a name. Channels, replies, session and PR discussions
+- Type **@** to choose a teammate: the box lists the teammates whose names start with what
+  follows, as **/** lists skills in a session's box. **↑** and **↓** choose, **Tab** completes a
+  name. A unique first name or full name works regardless of capitalization. Channels, replies, session and PR discussions
   deliver mentions to **Team › Mentions**. A direct message can only mention its recipient.
   A new mention in a team todo title or description also posts that field to **#general**.
   Assignment is separate.
@@ -7227,8 +7229,12 @@ Use a build with team todos on each computer to plan together.
   adds a line. Hover over a message to reply in a side panel, react or save it on this
   computer. **Threads** lists discussions with replies. The magnifying glass searches
   messages on this computer across the selected teams. The global search and window controls stay in the title bar.
-- **Link work** attaches a shared session, pull request or channel. Opening a session or
-  pull request alongside the chat keeps your message in place. On narrow windows, close
+- The box is a session's reply box. **Link work**, at its foot, attaches a shared session, pull
+  request or channel. In a PR's discussion the chip beside it says what a message is: a comment,
+  a suggestion, a handoff, **Looks good** or **Request changes**. A direct message to someone with
+  several computers says there which one it goes to, or all of them; a reply goes to the computer
+  the message came from. Opening a session or pull request alongside the chat keeps your message
+  in place. On narrow windows, close
   the panel to return to the conversation.
 - Open **Sessions** and choose a teammate to see their sessions. Under **Team settings →
   Sharing**, choose **Include helpers started by shared sessions** to share nested helpers.

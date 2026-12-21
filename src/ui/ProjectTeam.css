@@ -92,7 +92,9 @@
   text-overflow: ellipsis;
 }
 .ca-team button[aria-pressed="true"] { color: var(--ink); background: var(--surface-selected); }
-.ca-team input:not([type="checkbox"]), .ca-team textarea, .ca-team select {
+/* Its forms' own fields. A box's text (BoxText) and a menu's filter (Picker.tsx) are drawn as
+   everywhere else. */
+.ca-team input:not([type="checkbox"], .ca-picker-filter), .ca-team textarea:not(.ca-composer-text > textarea) {
   font: var(--type-body);
   min-width: 0;
   padding: var(--space-1) var(--space-2);
@@ -101,7 +103,11 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
-.ca-team select { max-width: 180px; font: var(--type-meta); }
+/* Its menus are the app's (`Select`, controls.css), and in a bar a filter's is quiet until it's
+   hovered, as a list's View is. */
+.ca-team .ca-start-select { min-width: 0; max-width: 220px; }
+.ca-team-filter select { height: 28px; border-color: transparent; background: transparent; color: var(--ink-2); font: var(--type-meta-strong); }
+.ca-team-filter select:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .ca-team label, .ca-team-line, .ca-team-row {
   display: flex;
   align-items: center;
@@ -114,7 +120,7 @@
 .ca-team-row:hover { background: var(--surface-hover); }
 .ca-team-line > strong { overflow-wrap: anywhere; }
 
-.ca-team-page, .ca-team-group, .ca-team-thread, .ca-team-compose {
+.ca-team-page, .ca-team-group, .ca-team-thread {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -122,7 +128,7 @@
 }
 .ca-team-thread, .ca-team-page { flex: 1; overflow: auto; }
 .ca-team-page { padding: var(--space-4) var(--space-5); }
-.ca-team-page > *, .ca-team-thread > .ca-team-line, .ca-team-compose { flex-shrink: 0; }
+.ca-team-page > *, .ca-team-thread > .ca-team-line, .ca-team-box { flex-shrink: 0; }
 .ca-team-line, .ca-team-row { flex-wrap: wrap; }
 .ca-team-line > input, .ca-team label > input { max-width: 100%; }
 .ca-team-group { padding: var(--space-3) 0; gap: var(--space-2); }
@@ -131,7 +137,13 @@
 .ca-team-members .ca-team-row > strong { margin-right: auto; }
 .ca-team-desktops .ca-team-row > .ca-icon { margin-right: 0; }
 .ca-team-members .ca-team-row > .ca-team-face { width: 28px; height: 28px; margin-right: 0; }
-.ca-team-members summary .ca-team-face { margin-right: var(--space-2); width: 28px; height: 28px; }
+.ca-team-members summary .ca-team-face { width: 28px; height: 28px; }
+/* A person with several computers is a row like the others, which opens on them: its chevron at
+   the end, where a row's own controls are, not the browser's triangle before it. */
+.ca-team-members summary { cursor: pointer; list-style: none; }
+.ca-team-members summary::-webkit-details-marker { display: none; }
+.ca-team-members summary > .ca-icon { color: var(--ink-3); }
+.ca-team-members details[open] > summary > .ca-icon { transform: rotate(180deg); }
 .ca-team-members .ca-team-row label { font: var(--type-meta); }
 .ca-team-callout { padding: var(--space-3); background: var(--unread-tint); border-radius: var(--radius-sm); }
 .ca-team-preview { overflow: auto; max-height: 220px; user-select: text; }
@@ -187,28 +199,24 @@
 .ca-team-attachment > span:first-of-type { display: grid; gap: var(--space-1); min-width: 0; margin-right: auto; }
 .ca-team-attachment > span + span { flex: none; }
 .ca-team-attachment > .ca-icon:first-child { color: var(--unread); background: var(--unread-tint); padding: var(--space-2); box-sizing: content-box; border-radius: var(--radius-md); }
-.ca-team-compose {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lift);
-  margin: 0 var(--space-4) var(--space-4);
-  padding: var(--space-2);
-  gap: var(--space-2);
-}
-.ca-team-compose:focus-within { border-color: var(--focus); }
-.ca-team .ca-team-compose textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 42px; max-height: 140px; border: none; outline: none; box-shadow: none; }
-.ca-team :is(.ca-team-compose, .ca-team-tools) select { border: 0; padding-inline: var(--space-1); color: var(--ink-2); }
-.ca-team-compose .ca-team-line > :last-child { flex-shrink: 0; margin-left: auto; }
+/* A conversation's box (TeamThread.tsx `Compose`) is a reply box (SessionReply.css), under the
+   messages as one is under a session's conversation: no rule between them. */
+.ca-team-thread > .ca-team-box { padding-top: 0; border-top: 0; }
+.ca-team-typing { min-width: 0; overflow: hidden; color: var(--ink-3); font: var(--type-caption); white-space: nowrap; text-overflow: ellipsis; }
+/* A message's reactions, from its hover tools: a row of them under the button. */
+.ca-team-react { position: relative; display: flex; }
+.ca-team-reactions.ca-menu { left: auto; right: 0; display: flex; min-width: 0; gap: 2px; }
+.ca-team-reactions button { width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: transparent; font: var(--type-body); cursor: pointer; }
+.ca-team-reactions button:hover:not(:disabled) { background: var(--surface-selected); }
+.ca-team-reactions button:disabled { opacity: 0.4; cursor: default; }
 .ca-team-detail .ca-team-head > .ca-team-project { display: none; }
 .ca-team-detail .ca-team-post { padding-inline: var(--space-4); }
 .ca-team-detail .ca-team-attachment > span + span { display: none; }
-.ca-team-detail .ca-team-compose select { max-width: 105px; }
 @container board (max-width: 735px) {
   .ca-team-main:has(+ .ca-team-detail) { display: none; }
   .ca-team-detail { flex: 1; border: 0; }
   .ca-team-detail .ca-team-head > .ca-team-project { display: flex; }
   .ca-team-head { padding-inline: var(--space-3); gap: var(--space-1); }
-  .ca-team-compose { margin: 0 var(--space-2) var(--space-2); }
 }
 /* The inbox and its navigation keep the project next to every destination. */
 .ca-team-project, .ca-team-fold, .ca-team-fold > button:first-child, .ca-team-source, .ca-team-filters, .ca-team-entry {
@@ -314,11 +322,8 @@
   .ca-team-entry .ca-team-face, .ca-team-head .ca-team-faces > span, .ca-team-head > .ca-team-face { display: none; }
   .ca-team-inbox { padding-inline: var(--space-2); }
   .ca-team-head > .ca-team-project { max-width: 24%; }
-  .ca-team-head select { max-width: 100px; }
+  .ca-team-head .ca-start-select { max-width: 100px; }
 }
 
-.ca-mention-options { display: flex; flex: none; gap: var(--space-1); overflow-x: auto; padding: var(--space-1); }
-.ca-mention-options button { flex: none; cursor: pointer; padding: var(--space-1) var(--space-2); font: var(--type-meta); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); }
-.ca-mention-options button[aria-pressed=true], .ca-mention-options button:hover { color: var(--ink); background: var(--surface-selected); }
-.ca-joint-add .ca-mention-options, .ca-joint-add .ca-mention-note { flex-basis: 100%; }
+.ca-joint-add .ca-slash, .ca-joint-add .ca-mention-note { flex-basis: 100%; }
 .ca-mention-note { color: var(--ink-3); font: var(--type-meta); }

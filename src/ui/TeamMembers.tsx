@@ -5,7 +5,7 @@ import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
 import { computers, mine, online, people, person } from '../team';
 import type { ProjectMember, PublishOptions, SharePreview } from '../types';
-import { Button, CheckBox, Icon, Row, Seg, Tabs } from './primitives';
+import { Button, CheckBox, Icon, Row, Seg, Select, Tabs } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
 
 type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
@@ -122,11 +122,10 @@ function Invitations({ view: v, change, busy }: Props) {
     <h2>Invite a teammate</h2>
     <p>Viewers can read shared work, edit team todos, chat in channels and send private messages. New members can read earlier discussions and team todos.</p>
     {(contacts.length > 0 || contact) && <label>Invite
-      <select aria-label="Invite a known teammate" disabled={busy} value={contact} onChange={(e) => {setContact(e.target.value); setCode('');}}>
-        <option value="">Anyone with the code</option>
-        {contact && !selected && <option disabled value={contact}>Unavailable</option>}
-        {contacts.map((c) => <option key={c.alias} value={c.alias}>{c.name} · {c.project}</option>)}
-      </select>
+      <Select label="Invite a known teammate" disabled={busy} value={contact} onPick={(c) => {setContact(c); setCode('');}} options={[
+        {id: '', label: 'Anyone with the code'}, ...contact && !selected ? [{id: contact, label: 'Unavailable', disabled: true}] : [],
+        ...contacts.map((c) => ({id: c.alias, label: c.name + ' · ' + c.project})),
+      ]} />
     </label>}
     {selected && <p>Only {selected.name} can redeem this code from {selected.project}. You’ll still approve the request here.</p>}
     <label><CheckBox checked={comment} onChange={(on) => { setComment(on); setCode(''); }} />Also allow session and PR comments</label>
@@ -223,10 +222,9 @@ function MyComputers(props: Props) {
       {!identity.owners[v.me] && !v.includeComputers && !requests.length && <p>For manual linking, join on another computer with a separate invitation and a distinct name.</p>}
       {canRequest && <div className="ca-team-line">
         <label>Already a member?
-          <select aria-label="Your name on the other computer" value={owner} onChange={(e) => setOwner(e.target.value)}>
-            <option value="">Choose your name</option>
-            {people(v).filter((m) => m.id !== v.me).map((m) => <option value={m.id} key={m.id}>{m.name}</option>)}
-          </select>
+          <Select label="Your name on the other computer" value={owner} onPick={setOwner} options={[
+            {id: '', label: 'Choose your name'}, ...people(v).filter((m) => m.id !== v.me).map((m) => ({id: m.id, label: m.name})),
+          ]} />
         </label>
         <Button size="sm" disabled={busy || !owner} onClick={() => void request(owner)}>Get link code</Button>
       </div>}
@@ -266,7 +264,8 @@ function MemberList({view: v, change, busy}: Props) {
     {people(v).map((m) => {
       const devices = computers(v, m.id);
       return devices.length === 1 ? computer(m, false) : <details key={m.id} className="ca-team-group">
-        <summary><Face view={v} id={m.id} presence /><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong> · {devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</summary>
+        <summary className="ca-team-row"><Face view={v} id={m.id} presence /><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong>
+          <span>{devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</span><Icon name="chevron-down" size={14} /></summary>
         {devices.map((d) => computer(d, true))}
         {host && <p>Automatically added computers follow this person’s permissions. Removing the person removes those computers too.</p>}
         {host && v.replicated && devices.some((d) => d.id !== m.id && !v.automatic?.[d.id]) && <p>Changing comment access unlinks manually linked computers.</p>}

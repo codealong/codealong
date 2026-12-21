@@ -58,7 +58,7 @@
   var box = await waitFor('.ca-composer.is-comment textarea');
   check('its box writes a comment for the team', !!q('.ca-composer.is-comment .ca-comment-for') && q('.ca-composer.is-comment .ca-comment-for').textContent.includes('not Sam’s agent'));
   type(box, 'Can you look at this @sa');
-  (await waitFor('.ca-mention-options button')).click();
+  (await waitFor('.ca-slash.is-names .ca-slash-row')).click();
   await waitFor(function () { return box.value.trim() === 'Can you look at this @Sam'; });
   q('.ca-composer.is-comment [aria-label=Comment]').click();
   var sent = await waitFor(function () { return window.teamPosts.find(function (w) { return w.change.kind === 'post'; }); });

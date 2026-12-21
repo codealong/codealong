@@ -30,7 +30,7 @@ import { FaceButton, useBotFace } from './BotFacePicker';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, Tabs } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Select, Tabs } from './primitives';
 import { useBotWatch } from './useBotWatch';
 
 // Each says what it is, with no label beside it.
@@ -51,21 +51,6 @@ const NEW_BOT_LEDE = "An agent with a name of its own that keeps one session goi
 /** What keeping watch is, said where it's picked. */
 const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
 
-/** A select drawn as the start menus' are, which says what it chooses as its tooltip. */
-function Select<T extends string>({ label, title, value, options, onPick }: { label: string; title?: string; value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
-  return (
-    <div className="ca-start-select" title={title ?? label}>
-      <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value as T)}>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <Icon name="chevron-down" size={12} />
-    </div>
-  );
-}
 
 /** A new bot's draft, starting in `folder`. */
 export function newBot(folder: string): Bot {

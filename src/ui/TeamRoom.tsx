@@ -62,7 +62,7 @@ function Heading({view: v, project, place: { to }, pick, settings, back, open}: 
     {status && <span>{status}</span>}
     {dm && v.active.map(({member, presence: {looking}}) =>
       personId(v, member) === dm && looking && looking.kind !== 'direct' &&
-      <Button key={member} size="sm" title={'Follow to ' + topicLabel(v, looking)} onClick={() => open(looking)}>Follow</Button>)}
+      <Button key={member} size="sm" variant="ghost" icon="arrow-up-right" title={'Follow to ' + topicLabel(v, looking)} onClick={() => open(looking)}>Follow</Button>)}
     {dm ? <Icon name="lock" size={14} /> : <button type="button" className="ca-team-faces" aria-label="Show members" onClick={() => settings()}>
       {members.slice(0, 3).map((m) => <Face key={m.id} view={v} id={m.id} />)}<strong>{members.length}</strong>
     </button>}

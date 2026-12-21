@@ -31,6 +31,10 @@
   color: var(--ink);
   font: var(--type-code);
 }
+/* People, as a team's box names them: in the text's type, not a command's. */
+.ca-slash.is-names .ca-slash-name {
+  font: var(--type-body-strong);
+}
 .ca-slash-hint {
   color: var(--ink-3);
 }

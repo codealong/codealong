@@ -45,7 +45,16 @@
   }
   list.style.flex = '';
   check('one section for the same person in two projects', row('onboarding').closest('section') === row('offline').closest('section'));
-  check('shared personal summaries stay read only', q('.ca-joint-summaries').textContent.includes('Shared checklist') && !q('.ca-joint-summaries button'));
+  check('shared personal summaries start folded', !q('.ca-joint-summaries').textContent.includes('Shared checklist'));
+  q('.ca-joint-summaries .ca-bay-toggle').click();
+  await waitFor(function () { return q('.ca-joint-summaries').textContent.includes('Shared checklist'); });
+  check('shared personal summaries stay read only', !q('.ca-joint-summaries .ca-team-row button'));
+  var me = all('.ca-joint-rows .ca-bay-toggle').find(function (b) { return b.textContent.indexOf('Me') === 0; });
+  me.click();
+  await waitFor(function () { return !row('invoice layout'); });
+  check('a section folds as a list’s do', me.getAttribute('aria-expanded') === 'false');
+  me.click();
+  await waitFor(function () { return row('invoice layout'); });
   choose('Filter by assignee', 'free');
   await rows(2);
   check('unassigned excludes expired identities', !row('sign-in') && !!row('empty cart'));
