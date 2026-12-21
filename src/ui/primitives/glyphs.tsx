@@ -17,7 +17,10 @@ import { ICONS } from '../icons';
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
-export const STATUS_WORD: Record<Status, string> = {
+type GlyphStatus = Status | 'listening';
+
+export const STATUS_WORD: Record<GlyphStatus, string> = {
+  listening: 'Listening',
   needs: 'Needs you',
   error: 'Error',
   working: 'Working',
@@ -184,7 +187,7 @@ export function WaitsGlyph({ waits }: { waits: Waits }) {
 
 /** A status's glyph. `waiting` draws a working one as a clock that stands still: its turn is
  *  over and it waits on a command it left running in the background (`waitsInBackground`). */
-export function StatusGlyph({ status, size = 12, title, waiting = false }: { status: Status; size?: number; title?: string; waiting?: boolean }) {
+export function StatusGlyph({ status, size = 12, title, waiting = false }: { status: GlyphStatus; size?: number; title?: string; waiting?: boolean }) {
   if (waiting && status === 'working') {
     return (
       <svg className="ca-glyph ca-glyph--waiting" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? 'Waiting on a command in the background'}>
@@ -195,6 +198,12 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
   }
   return (
     <svg className={cx('ca-glyph', `ca-glyph--${status}`)} width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? STATUS_WORD[status]}>
+      {status === 'listening' && (
+        <>
+          <circle className="ca-g-hearing-ring" cx="6" cy="6" r="4.5" />
+          <circle className="ca-g-hearing" cx="6" cy="6" r="2.5" />
+        </>
+      )}
       {status === 'needs' && <rect className="ca-g-attn" x="2.45" y="2.45" width="7.1" height="7.1" rx="1.1" transform="rotate(45 6 6)" />}
       {status === 'working' && (
         <>
@@ -222,14 +231,7 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
  *  archived (`archivedShows`), wherever the session shows; a check for the box where its row says
  *  it's Done rather than Archived (`done`, lanes.ts `isDone`). */
 export function SessionGlyph({ s, size = 12, title, done = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived' | 'waitingHelpers' | 'snoozedUntil'>>; size?: number; title?: string; done?: boolean }) {
-  if (s.listening && hearingShows(s.status)) {
-    return (
-      <svg className="ca-glyph ca-glyph--listening" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title === '' ? '' : 'Listening'}>
-        <circle className="ca-g-hearing-ring" cx="6" cy="6" r="4.5" />
-        <circle className="ca-g-hearing" cx="6" cy="6" r="2.5" />
-      </svg>
-    );
-  }
+  if (s.listening && hearingShows(s.status)) return <StatusGlyph status="listening" size={size} title={title === '' ? '' : undefined} />;
   if (archivedShows(s) && done) {
     // Done, not yet Archived (lanes.ts `isDone`), where a row in Done & Archived says so: Tabler's
     // circle-check (icons.ts), at half its size, for the box.

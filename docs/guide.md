@@ -5591,7 +5591,8 @@ which has the pills' place while it shows). It's that pill's alone while it
 listens (its turns come and go every few seconds, so it isn't among the working sessions or the
 recent ones), but when it needs you; the menu bar item's menu lists it first, under Listening, and
 so does Sessions in the main window, above Pinned (a pinned one is there while it hears, and back
-in its place after). And the main window's bar names it, with how long it has listened, whatever the window shows: a
+in its place after). A bot stays in its own row under the band of faces while it listens.
+And the main window's bar names it, with how long it has listened, whatever the window shows: a
 click there shows it too. Several sessions hearing at once are counted in the one light, and a
 click drops a menu of them.
 
@@ -7866,12 +7867,14 @@ with it, its watch among them.
 In the app, the bots lead Sessions on a band of their faces, with the orchestrators: under a
 project, the bots whose sessions start in it; under All projects, every one. Each face says at its
 corner where its bot stands, the most urgent of it and its helpers: needs you (its tile tinted
-amber) when it or a helper asks you something, your turn, working, idle, or no session. A click on
+amber) when it or a helper asks you something, your turn, listening, working, idle, or no session. A click on
 a face opens its bot, whether its row is listed or not, and rings the face while it's open; a
 right-click has its row's menu; resting on it shows a card of where it stands, what it last said
 and its helpers; dragged out of the window, as a bot's row can be, it pins the bot to the desktop
 (*Pin to desktop*). The dashed + after the faces makes a bot. Under the band, only the active bots are
-listed in rows, the ones that need you, wait on your turn or are working, until you ask for more:
+listed in rows. A bot stays listed while it needs you, waits on your turn, listens or works.
+While it listens, its row stays in Bots between turns and its face shows the recording light
+unless it or a helper needs your attention.
 **Show N idle** at the band's right end lists the idle ones too (its tooltip names them), as
 Pinned's Show N snoozed does, and **Hide idle** puts them away again; your choice is kept as your
 bots' order is. While a search is on, every bot is listed, so a helper it finds
