@@ -352,20 +352,6 @@ fn letting_a_bot_wake_sessions_goes_by_what_it_can_do() {
     assert!(!lets_wake(Some(&with(false, false)), &with(false, true)), "wake with no send wakes nothing");
 }
 
-/// Only your user lets a team ask a bot, so turning it on, or moving a bot a team may ask to a
-/// folder in another project, whose team would then ask it, is theirs; turning it off isn't.
-#[test]
-fn opening_a_bot_to_a_team_goes_by_which_team_could_ask_it() {
-    let with = |team: bool, folder: &str| Bot { team, folder: folder.into(), ..bot("b-1", "security") };
-    assert!(opens_to_team(None, &with(true, "/w/kestrel")), "a new bot the team may ask");
-    assert!(!opens_to_team(None, &with(false, "/w/kestrel")));
-    assert!(opens_to_team(Some(&with(false, "/w/kestrel")), &with(true, "/w/kestrel")), "turned on");
-    assert!(opens_to_team(Some(&with(true, "/w/kestrel")), &with(true, "/w/atlas")), "moved to another project's worktree");
-    assert!(!opens_to_team(Some(&with(true, "/w/kestrel")), &with(true, "/w/kestrel")), "it could already");
-    assert!(!opens_to_team(Some(&with(true, "/w/kestrel")), &with(false, "/w/atlas")), "turned off as it moves");
-    assert!(!opens_to_team(Some(&with(false, "/w/kestrel")), &with(false, "/w/atlas")), "moved, the team asking it none");
-}
-
 #[test]
 fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;

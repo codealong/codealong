@@ -1446,7 +1446,7 @@ may: BotMay,
 /**
  * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
  * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
- * a new bot, and only you turn it on (cli/bot.rs), since what a teammate writes steers what it
+ * a new bot, since what a teammate writes then steers what it
  * does on this machine.
  */
 team?: boolean, createdAt: number, updatedAt: number, 
@@ -1772,7 +1772,7 @@ may: BotMay,
 /**
  * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
  * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
- * a new bot, and only you turn it on (cli/bot.rs), since what a teammate writes steers what it
+ * a new bot, since what a teammate writes then steers what it
  * does on this machine.
  */
 team?: boolean, createdAt: number, updatedAt: number, 

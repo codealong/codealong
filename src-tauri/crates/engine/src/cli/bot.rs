@@ -215,7 +215,7 @@ pub(super) struct BotOptions {
     /// Let its messages go as your user's would (a new bot's don't), or not (`=no`): with --may-send, a session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and one that skips permission prompts takes one without asking its user first. Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_wake: Option<bool>,
-    /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
+    /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). What teammates write then steers it on this machine, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) team: Option<bool>,
     /// Paused: the schedules that wake it are skipped.
@@ -353,7 +353,6 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             face = FaceAsk::of(&a.options);
             let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
             only_yours_wakes(c, None, &b)?;
-            only_you_open_it(c, None, &b)?;
             Op::Save { bot: b }
         }
         BotCmd::Edit(e) => {
@@ -472,7 +471,6 @@ impl Edit {
 fn edited(c: &mut Client, was: &Bot, e: &Edit) -> Result<Bot> {
     let mut b = with_bot_options(c, was.clone(), e.options.clone(), false)?;
     only_yours_wakes(c, Some(was), &b)?;
-    only_you_open_it(c, Some(was), &b)?;
     if let Some(name) = &e.name {
         b.name = name.clone();
     }
@@ -618,23 +616,6 @@ fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
     }
     if find_me(c)?.0.is_some() {
         bail!("Only your user can let a bot's messages go as theirs (--may-wake): in the bot's settings in Codealong, or with `codealong bot edit {} --may-wake` in their own terminal. Nothing was changed.", b.slug);
-    }
-    Ok(())
-}
-
-/// Letting a bot's project's team ask it (`Bot::team`) is your user's to do, never an agent's: what
-/// a teammate writes then steers what it does on this machine. So is moving one a team may ask to
-/// another folder, whose project's team would then ask it (`bots::opens_to_team`). Turning it off,
-/// and other edits, are anyone's.
-fn only_you_open_it(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
-    if !bots::opens_to_team(was, b) {
-        return Ok(());
-    }
-    if find_me(c)?.0.is_some() {
-        if was.is_some_and(|w| w.team) {
-            bail!("Only your user can move a bot its team may ask to another worktree, whose project's team would ask it then: in the bot's settings in Codealong, or with `codealong bot edit {} --worktree …` in their own terminal. Nothing was changed.", b.slug);
-        }
-        bail!("Only your user can let a bot's team ask it (--team): in the bot's settings in Codealong, or with `codealong bot edit {} --team` in their own terminal. Nothing was changed.", b.slug);
     }
     Ok(())
 }

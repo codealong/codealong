@@ -319,7 +319,7 @@ function BotMay({ draft, setDraft, project }: { draft: Bot; setDraft: (b: Bot) =
         className="ca-check"
         title={
           project
-            ? `Anyone on ${project}’s team can @mention it in a channel, or in a direct message with you: it’s sent the thread and answers there. It runs here, on your accounts, and only you can turn this on.`
+            ? `Anyone on ${project}’s team can @mention it in a channel, or in a direct message with you: it’s sent the thread and answers there. It runs here, on your accounts.`
             : 'It answers its project’s team: pick a worktree in a project first.'
         }
       >

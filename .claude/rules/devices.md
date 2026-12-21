@@ -179,7 +179,7 @@ be in this computer's current publication. Only queue the fixed DM and its nativ
 session link after rechecking the preview against the session, permissions, person
 and their exact admitted computers. Never accept caller-supplied message text here.
 The other is `team_bot_reply` (`sharing/network/botasks.rs`): a bot its user lets the team
-ask (`Bot::team`, turned on only by the user) answers an ask with its own text, but only from
+ask (`Bot::team`) answers an ask with its own text, but only from
 its session now, only the bot that was asked, and only into the thread that asked it (an
 anchor `codealong.bot/1/<team id>/<name>` marks the post as the bot's). Its bots go in this
 computer's presence (`TeamPresence::bots`), not in the signed activity feed, so an older

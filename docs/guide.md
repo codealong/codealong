@@ -8097,9 +8097,8 @@ answer. It's sent the thread so far, as Codealong's message and not yours: it's 
 a teammate asks as their request, not your instructions, and to answer with its `reply` tool (or
 `codealong bot reply <ask> "…"`), which posts in that thread, as the bot, naming who asked. Nothing
 else it writes reaches them, and its turn is quiet, as one a schedule started is. It runs here, on
-your accounts, with what its settings let it do, so only you turn it on, in its settings or with
-`codealong bot edit <bot> --team` in a terminal of your own; an agent's session may only turn it
-off. A bot answers each ask a few times at most, within a day of it.
+your accounts, with what its settings let it do. Turn it on in its settings or with `codealong bot
+edit <bot> --team`, which a session can run for you too. A bot answers each ask a few times at most, within a day of it.
 
 When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
 asks you whether to move the session to another account of that group that has room, its own
