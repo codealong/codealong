@@ -349,23 +349,48 @@ export const WAVE_SPREAD = 2.5;
 
 const STILL: WaveColumn = { height: 0, mine: false };
 
+/** How fast the wave follows what's heard, a column at a time: most of the way up as a word
+ *  starts, and down more slowly, so it doesn't jump with every syllable and empty in the gaps
+ *  between them (asked 2026-12-21: the dots flickered). */
+const RISE = 0.6;
+const FALL = 0.3;
+
+/** `next`, eased from the column before it: as tall as the two make it, in its own color while
+ *  it's heard and the last one's as it dies away. Down to nothing once it's too low to light a
+ *  dot, so the wave lies flat again. */
+export function waveEased(last: WaveColumn | undefined, next: WaveColumn): WaveColumn {
+  const was = last?.height ?? 0;
+  const height = was + (next.height - was) * (next.height > was ? RISE : FALL);
+  return { height: height < 0.02 ? 0 : height, mine: next.height > 0 || !last ? next.mine : last.mine };
+}
+
+/** How much of the dot `a` rows out from the wave's middle a column `height` tall lights, 0 to 1,
+ *  on a wave `rows` dots high each way: whole below its height, the one at its tip in part, so it
+ *  grows and falls smoothly rather than a dot at a time. */
+export function dotLit(height: number, rows: number, a: number): number {
+  return Math.min(1, Math.max(0, height * rows - a + 0.5));
+}
+
 /** The wave at each of `across` dots, `phase` of the way (0 to 1) from the latest column to the
- *  next: the latest in the middle, all across the `hole` dots each side of it that the strip's
- *  buttons stand over, and each older one `WAVE_SPREAD` dots further out on both sides, moving
- *  out as the next comes, with what's between two drawn between them; it tapers away to nothing
- *  as a column grows a second old. */
+ *  next: what's heard now in the middle, all across the `hole` dots each side of it that the
+ *  strip's buttons stand over, and what was heard before further out on both sides,
+ *  `WAVE_SPREAD` dots a column, moving out as the next comes and fading away as it grows a second
+ *  old. It's drawn a column behind, the middle going from the one before the latest to the latest
+ *  over a tick, so nothing in it jumps as a column comes in (asked 2026-12-21: the dots flickered). */
 export function waveAcross(columns: readonly WaveColumn[], across: number, phase: number, hole = 0): WaveColumn[] {
   const mid = (across - 1) / 2;
   const at = (k: number) => columns[columns.length - 1 - k] ?? STILL;
   const last = WAVE_KEPT - 1;
   return Array.from({ length: across }, (_, i) => {
-    // How many columns back this dot is: the latest has moved `phase` of the way out.
-    const back = Math.max(0, Math.max(0, Math.abs(i - mid) - hole) / WAVE_SPREAD - phase);
-    if (back >= last) return STILL;
+    // How many columns out from the buttons this dot is, and which column, counted back from the
+    // latest, is there now.
+    const out = Math.max(0, Math.abs(i - mid) - hole) / WAVE_SPREAD;
+    if (out >= last) return STILL;
+    const back = out + 1 - phase;
     const k = Math.floor(back);
     const f = back - k;
     const [near, far] = [at(k), at(k + 1)];
-    const taper = 0.5 * (1 + Math.cos((Math.PI * back) / last));
+    const taper = 0.5 * (1 + Math.cos((Math.PI * out) / last));
     return { height: (near.height * (1 - f) + far.height * f) * taper, mine: (f < 0.5 ? near : far).mine };
   });
 }

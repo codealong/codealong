@@ -5547,7 +5547,9 @@ conversation above it moves as words come in. Below them is a wave of dots showi
 what's being said is now: it stands up beside the buttons in its middle as tall as the louder of
 you and the others, green for them and blue for you, and moves out both ways from there, fading
 away within a second, so it's what's being said now rather than a history of the call; while
-nothing is heard it's a line along its middle. So you can see you're being heard even before any
+nothing is heard it's a line along its middle. It follows talk smoothly rather than jumping with
+every syllable: quick to rise as a word starts, slower to fall in the gaps, its dots lighting in
+part as it reaches them. So you can see you're being heard even before any
 words come. On it are Notes, which shows the notes the session keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
 wherever the session shows (its row, its card, its panel's header), in place of the working and
 idle glyphs it would change between every few seconds; one that needs you, or failed, still says

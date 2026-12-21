@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveWith, withLines, withRole, type Captions } from './listening';
+import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withLines, withRole, type Captions, type WaveColumn } from './listening';
 import * as fx from './testing/fixtures';
 import type { ListeningGlance, MeetingAhead } from './types';
 
@@ -294,7 +294,8 @@ describe('the wave on a listening’s strip', () => {
     // Loud a second ago, then a little louder each tenth since, now you.
     const columns = [them(1), ...Array.from({ length: WAVE_KEPT - 1 }, (_, i) => them(0.1 * (i + 1))), you(0.8)];
     const across = 61;
-    const wave = waveAcross(columns, across, 0);
+    // The latest all the way in.
+    const wave = waveAcross(columns, across, 1);
     // The latest in the middle, as tall as it is.
     expect(wave[30]).toEqual({ height: 0.8, mine: true });
     // The same out both ways.
@@ -311,21 +312,73 @@ describe('the wave on a listening’s strip', () => {
 
   it('moves out as the next column comes, rather than jumping a column at a time', () => {
     const columns = [{ height: 0, mine: false }, { height: 1, mine: true }];
-    const near = (phase: number) => waveAcross(columns, 41, phase)[20 + Math.round(WAVE_SPREAD)].height;
-    // Halfway to the next, the latest has gone halfway out: what's a column's width out rises.
+    const middle = (phase: number) => waveAcross(columns, 41, phase)[20].height;
+    // The middle goes from the one before the latest to the latest over a tick.
+    expect([middle(0), middle(0.5), middle(1)]).toEqual([0, 0.5, 1]);
+    // A dot out from the middle, it rises behind it.
+    const near = (phase: number) => waveAcross(columns, 41, phase)[21].height;
     expect(near(0.5)).toBeGreaterThan(near(0));
-    expect(near(0.9)).toBeGreaterThan(near(0.5));
-    // The middle keeps showing the latest.
-    expect(waveAcross(columns, 41, 0.9)[20]).toEqual({ height: 1, mine: true });
+    expect(near(1)).toBeGreaterThan(near(0.5));
+    // A column coming in changes nothing that's drawn: the wave goes on from where it was.
+    const next = [...columns, { height: 0.4, mine: false }];
+    expect(waveAcross(next, 41, 0, 3)).toEqual(waveAcross(columns, 41, 1, 3));
   });
 
   it('starts from either side of the buttons in its middle', () => {
     const columns = [{ height: 0.2, mine: false }, { height: 1, mine: true }];
-    const wave = waveAcross(columns, 41, 0, 6);
+    const wave = waveAcross(columns, 41, 1, 6);
     // Behind the buttons and just out from them, what's heard now; a column back, out past them.
     for (const i of [14, 20, 26]) expect(wave[i]).toEqual({ height: 1, mine: true });
     expect(wave[26 + Math.round(WAVE_SPREAD)]).toMatchObject({ mine: false });
     expect(wave[14 - Math.round(WAVE_SPREAD)]).toEqual(wave[26 + Math.round(WAVE_SPREAD)]);
+  });
+
+  it('follows what’s heard up quickly and down slowly, and lies flat once it’s quiet', () => {
+    const you = (height: number) => ({ height, mine: true });
+    // Most of the way up at once, as a word starts.
+    expect(waveEased(you(0), you(1)).height).toBeCloseTo(0.6);
+    // Less of the way down, in a gap between syllables, still in its color.
+    expect(waveEased(you(1), { height: 0, mine: false })).toEqual({ height: 0.7, mine: true });
+    // Down to nothing once it's too low to light a dot, so the wave can lie flat.
+    let c = you(1);
+    for (let i = 0; i < 12; i++) c = waveEased(c, { height: 0, mine: false });
+    expect(c.height).toBe(0);
+    // The first one heard, as it is.
+    expect(waveEased(undefined, you(0.5))).toEqual({ height: 0.3, mine: true });
+  });
+
+  it('lights the dot at a column’s tip in part, as far as it reaches', () => {
+    // Five dots each way: a column 0.5 tall lights two whole and the third in part.
+    expect([1, 2, 3, 4].map((a) => dotLit(0.5, 5, a))).toEqual([1, 1, 0, 0]);
+    expect(dotLit(0.6, 5, 3)).toBeCloseTo(0.5);
+    expect(dotLit(0.7, 5, 3)).toBe(1);
+    expect(dotLit(0, 5, 1)).toBe(0);
+  });
+
+  it('doesn’t flicker: from one frame to the next, little of it changes, however uneven the talk', () => {
+    // Talk as the engine says it, ten times a second: syllables of any loudness, gaps between.
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const levels = Array.from({ length: 60 }, (_, i) => (i % 3 === 2 ? 0.003 * random() : 0.01 + 0.14 * random()));
+    const rows = 5;
+    let columns: WaveColumn[] = [];
+    let before: number[] | null = null;
+    let most = 0;
+    // Sixty frames a second for six seconds, as the strip draws it (Listening.tsx `drawWave`).
+    for (let frame = 0; frame < 360; frame++) {
+      const at = (frame * 1000) / 60;
+      while (columns.length <= Math.floor(at / WAVE_TICK_MS) && columns.length < levels.length) {
+        const next = { height: loudnessShown(levels[columns.length]), mine: true };
+        columns = [...columns, waveEased(columns[columns.length - 1], next)];
+      }
+      const phase = (at % WAVE_TICK_MS) / WAVE_TICK_MS;
+      const lit = waveAcross(columns.slice(-(WAVE_KEPT + 1)), 97, phase, 10).flatMap((c) => [1, 2, 3, 4, 5].map((a) => dotLit(c.height, rows, a)));
+      if (before) most = Math.max(most, lit.reduce((sum, v, i) => sum + Math.abs(v - before![i]), 0));
+      before = lit;
+    }
+    // Drawn as it was, with each column as loud as it was heard and a dot lit or not, as many as
+    // 112 dots a side changed in a frame.
+    expect(most).toBeLessThan(12);
   });
 
   it('lies flat with nothing heard', () => {
