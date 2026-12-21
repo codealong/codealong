@@ -3009,6 +3009,12 @@ those a bot has keeps the bot on this machine. Only a `schedules.json` that isn'
 schedules at all stops every schedule, with its problem shown in the Schedules view, until it's
 fixed.
 
+A schedule it does read may have a field it doesn't know, which a newer version added. It runs
+without that field, as this version runs any other, and the field stays in `schedules.json` through
+every change made here, to that schedule or another, and goes to your other machines with it. One
+inside a part of the schedule you take away (where it runs, once it's this machine's alone) goes
+with that part, and moving a bot to another machine leaves such fields of its schedules behind.
+
 ### Boards
 
 Boards are an experiment, off until Settings › Experimental turns them on (`boards = true` under

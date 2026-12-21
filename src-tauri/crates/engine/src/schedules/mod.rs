@@ -27,6 +27,7 @@
 //! copy of the ones they share, from the others' feeds (machines.rs).
 
 pub mod harnesses;
+pub mod kept;
 pub mod machines;
 pub mod orchestrate;
 pub mod rule;
@@ -86,7 +87,8 @@ pub const NAME_AFTER_MS: i64 = 30 * 1000;
 
 /// What schedules.json holds. Each schedule in it is read by itself, and one this version can't
 /// read is kept aside as it is, written back where it was, and not run (unread.rs, which reads and
-/// writes the file).
+/// writes the file). One it reads runs without the fields it doesn't know, which are kept too
+/// (kept.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct File {
     pub schedules: Vec<Schedule>,
@@ -95,6 +97,8 @@ pub struct File {
     pub gone: Vec<codealong_peer::schedules::Gone>,
     /// The ones this version can't read.
     pub unread: Vec<unread::Unread>,
+    /// The text of each of `schedules` as it was read, for what this version doesn't know of it.
+    pub as_read: Vec<kept::AsRead>,
 }
 
 impl File {

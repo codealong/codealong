@@ -6,7 +6,8 @@
 //! change made to it. Its id still counts where what's noted of a schedule is kept by id
 //! (`File::holds`), so its runs, and the windows and lines it ran for, are there for the version
 //! that reads it. It isn't in this machine's feed: this machine can't say it could run it, so it's
-//! never in line for it, and another that reads it runs it (machines.rs).
+//! never in line for it, and another that reads it runs it (machines.rs). A field this version
+//! doesn't know, on a schedule it does read, is kept.rs's.
 //!
 //! The file as a whole still doesn't read when it isn't a list of schedules (store.rs): only an
 //! entry is taken on its own. Each is held as its own text (`RawValue`), at the list's own level,
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::{File, Schedule};
+use super::{kept, File, Schedule};
 pub use codealong_model::schedules::UnreadSchedule;
 
 /// An entry of schedules.json that doesn't read as a schedule here.
@@ -172,7 +173,7 @@ impl File {
         let mut out: Vec<Entry> = self.unread.iter().filter(|u| u.after.is_none()).map(Entry::Unread).collect();
         let mut placed = HashSet::new();
         for s in &self.schedules {
-            out.push(Entry::Read(s));
+            out.push(Entry::Read(self.entry(s)));
             if placed.insert(s.id.as_str()) {
                 out.extend(self.unread.iter().filter(|u| u.after.as_deref() == Some(s.id.as_str())).map(Entry::Unread));
             }
@@ -185,14 +186,14 @@ impl File {
 }
 
 enum Entry<'a> {
-    Read(&'a Schedule),
+    Read(kept::Entry<'a>),
     Unread(&'a Unread),
 }
 
 impl Serialize for Entry<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
-            Entry::Read(schedule) => schedule.serialize(s),
+            Entry::Read(entry) => entry.serialize(s),
             Entry::Unread(u) => RawValue::from_string(u.raw.clone()).map_err(S::Error::custom)?.serialize(s),
         }
     }
@@ -222,13 +223,14 @@ impl<'de> Deserialize<'de> for File {
         let written = Written::deserialize(d)?;
         let mut file = File { gone: written.gone, ..File::default() };
         let mut after = None;
-        for (at, raw) in written.schedules.iter().enumerate() {
+        for (at, raw) in written.schedules.into_iter().enumerate() {
             match serde_json::from_str::<Schedule>(raw.get()) {
                 Ok(s) => {
                     after = Some(s.id.clone());
+                    file.as_read.push(kept::AsRead::here(&s, raw));
                     file.schedules.push(s);
                 }
-                Err(e) => file.unread.push(Unread::of(raw, after.clone(), at, &e)),
+                Err(e) => file.unread.push(Unread::of(&raw, after.clone(), at, &e)),
             }
         }
         Ok(file)
