@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 // @ts-expect-error no @types/node
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
-import { matchesGlob, resolve } from 'node:path';
+import { dirname, matchesGlob, resolve } from 'node:path';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -111,5 +111,33 @@ describe('the notes every session reads and the files the bundle copies', () => 
       expect(existsSync(target), `tauri.conf.json resource ${rel} is missing at ${target}`).toBe(true);
     }
     expect(existsSync(resolve(repo, 'THIRD_PARTY_NOTICES.md')), 'THIRD_PARTY_NOTICES.md is missing (scripts/licenses.sh bundles it into every release)').toBe(true);
+  });
+
+  it('declares MITNC-1.0 consistently across LICENSE, npm, Cargo and plugin manifests', () => {
+    const licenseText: string = readFileSync(resolve(repo, 'LICENSE'), 'utf8');
+    expect(licenseText).toContain('MIT + NO CLAUDE License (MITNC-1.0)');
+    expect(licenseText).toContain('SPDX-License-Identifier: LicenseRef-MITNC-1.0');
+
+    const pkg = JSON.parse(readFileSync(resolve(repo, 'package.json'), 'utf8')) as { license?: string };
+    const lock = JSON.parse(readFileSync(resolve(repo, 'package-lock.json'), 'utf8')) as { packages?: Record<string, { license?: string }> };
+    expect(pkg.license).toBe('SEE LICENSE IN LICENSE');
+    expect(lock.packages?.['']?.license).toBe('SEE LICENSE IN LICENSE');
+
+    const plugin = JSON.parse(readFileSync(resolve(repo, 'plugin/.claude-plugin/plugin.json'), 'utf8')) as { license?: string };
+    const market = JSON.parse(readFileSync(resolve(repo, '.claude-plugin/marketplace.json'), 'utf8')) as { plugins?: { license?: string }[] };
+    expect(plugin.license).toBe('LicenseRef-MITNC-1.0');
+    expect(market.plugins?.map((p) => p.license)).toEqual(['LicenseRef-MITNC-1.0']);
+
+    const rootLicense = resolve(repo, 'LICENSE');
+    const cargoManifests = trackedFiles().filter((file) => /^src-tauri\/(?:.*\/)?Cargo\.toml$/.test(file));
+    expect(cargoManifests.length).toBeGreaterThan(0);
+    for (const file of cargoManifests) {
+      const text: string = readFileSync(resolve(repo, file), 'utf8');
+      const section = text.match(/\[package\][\s\S]*?(?=\n\[|$)/)?.[0] ?? '';
+      expect(section, `${file} should use license-file, not license`).not.toMatch(/^license\s*=/m);
+      const licenseFile = section.match(/^license-file\s*=\s*"([^"]+)"/m)?.[1];
+      expect(licenseFile, `${file} is missing license-file`).toBeTruthy();
+      expect(resolve(repo, dirname(file), licenseFile!), `${file} license-file should resolve to root LICENSE`).toBe(rootLicense);
+    }
   });
 });

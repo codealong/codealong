@@ -3,7 +3,7 @@ name = "codealong-vt"
 version = "0.1.0"
 description = "Codealong's terminal emulator wrapper over libghostty-vt: screen frames, key encoding and query stripping."
 edition = "2021"
-license = "Apache-2.0"
+license-file = "../../LICENSE"
 rust-version = "1.100"
 publish = false
 

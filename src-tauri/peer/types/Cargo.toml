@@ -3,7 +3,7 @@ name = "codealong-peer-types"
 version = "0.1.0"
 description = "What Codealong on one device says to Codealong on another, as plain data: the worktrees and sessions, what devices ask each other for and what comes back. codealong-peer carries them; a crate that needs only the data depends on this alone."
 edition = "2021"
-license = "Apache-2.0"
+license-file = "../../../LICENSE"
 rust-version = "1.91"
 publish = false
 

@@ -55,10 +55,11 @@ and a map of the code.
 
 ## Licensing
 
-Codealong is under the [Apache License 2.0](LICENSE). What you contribute is under it too
-(the license's section 5): there's no separate agreement to sign. Contribute only what you
-have the right to: your own work, or code under a license that allows it, named in the pull
-request. The Codealong name and logo aren't covered by the license ([NOTICE](NOTICE)).
+Codealong is under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). By submitting a pull
+request or other contribution, you agree that your contribution is licensed under the same
+terms: there's no separate agreement to sign. Contribute only what you have the right to: your
+own work, or code under a license that allows it, named in the pull request. The Codealong name
+and logo aren't covered by the license ([NOTICE](NOTICE)).
 
 ## Conduct
 

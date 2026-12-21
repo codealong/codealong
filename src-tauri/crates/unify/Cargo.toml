@@ -3,7 +3,7 @@ name = "codealong-unify"
 version = "0.1.0"
 description = "No code: the features Codealong's dependencies are built with, asked for in one place."
 edition = "2021"
-license = "Apache-2.0"
+license-file = "../../../LICENSE"
 rust-version = "1.100"
 publish = false
 
