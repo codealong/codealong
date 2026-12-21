@@ -1745,6 +1745,9 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, point: crate::api::Fork
 pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, takes_over: bool, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, Option<u64>)> {
     // A worktree it had that's gone is made again for the copy to go on in, as for a resume.
     let (s, account, lane, cwd, _) = to_fork(board, cfg, key)?;
+    if let Some(app) = &s.host_app {
+        bail!("“{}” runs in {}; move or continue it there.", s.title, app.name);
+    }
     let target = move_target(cfg, s, account, to)?;
     // A copy kept beside it isn't the bot's: its harness hands it none of the bot's tools
     // (bots/tools.rs `BotTools::of`), which a copy that takes its place goes on with, a deferred
@@ -1860,6 +1863,9 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
 /// caller hands the session's place over to it.
 pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str, also: Option<&str>) -> Result<Started> {
     let (s, account) = crate::harness::find(board, cfg, key)?;
+    if let Some(app) = &s.host_app {
+        bail!("“{}” runs in {}; move or continue it there.", s.title, app.name);
+    }
     account.ensure_on()?;
     // The id is typed into a shell, and the harnesses' ids are letters, digits, - and _.
     if s.id.is_empty() || !s.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -3736,7 +3742,13 @@ mod tests {
 
     #[test]
     fn host_app_session_refuses_resume_and_place_switch() {
-        let cfg = Config { accounts: vec![account("antigravity", "antigravity", "/nonexistent/agy", None)], ..Config::default() };
+        let cfg = Config {
+            accounts: vec![
+                account("antigravity", "antigravity", "/nonexistent/agy", None),
+                account("antigravity2", "antigravity", "/nonexistent/agy2", None),
+            ],
+            ..Config::default()
+        };
         let mut s = Session {
             title: "Layout audit".into(),
             status: crate::model::Status::Idle,
@@ -3746,13 +3758,20 @@ mod tests {
         };
         crate::board::apply_host_app(&mut s, crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
         assert_eq!(current_place(&s), None);
-        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Board::default() };
+        let board = Board {
+            lanes: vec![crate::fixtures::lane("/work", vec![s.clone()]), crate::fixtures::lane("/other", vec![])],
+            ..Board::default()
+        };
         let how = ResumeIn { place: Place::Terminal, model: None, effort: None };
         let err = resume(&board, &cfg, &s.key, &how, "hi", &crate::send::Sender::You).unwrap_err().to_string();
         assert!(err.contains("Atlas Desktop"), "{err}");
         let err = switch_place(&board, &cfg, &s.key, Place::Codealong, &crate::send::Sender::You, "", None).unwrap_err().to_string();
         assert!(err.contains("Atlas Desktop"), "{err}");
         let err = check_move_later(&board, &cfg, &s.key, Place::Codealong).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+        let err = move_to_with(&board, &cfg, &s.key, "antigravity2", Place::Terminal, "", None, None, false, false, None).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+        let err = move_to_folder(&board, &cfg, &s.key, "/other", None).unwrap_err().to_string();
         assert!(err.contains("Atlas Desktop"), "{err}");
     }
 }

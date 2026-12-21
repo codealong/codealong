@@ -42,13 +42,13 @@
       var chip = q('.ca-hostappchip', rowEl());
       check('two-line row shows the host app chip', !!chip && chip.textContent.trim() === appName, chip ? chip.textContent : 'none');
 
-      // Right-click menu: Open in <app>, no Resume in / Carry on / Try again.
+      // Right-click menu: Open in <app>, no Resume in / Carry on / Try again / Move to.
       rightClick(rowEl());
-      return wait(200).then(function () {
+      return until(function () { return menuLabels().length > 0; }, 3000, 'row menu did not open').then(function () {
         var labels = menuLabels();
         check('row menu offers Open in ' + appName, labels.indexOf('Open in ' + appName) >= 0, labels.slice(0, 6).join(' | '));
-        var forbidden = labels.filter(function (l) { return /^Resume in\b|^Carry on in\b|^Try again\b/.test(l); });
-        check('row menu never offers Resume in or Carry on', forbidden.length === 0, forbidden.join(' | '));
+        var forbidden = labels.filter(function (l) { return /^Resume in\b|^Carry on in\b|^Try again\b|^Move to (?!top$)/.test(l); });
+        check('row menu never offers Resume in, Carry on, Try again, or Move to', forbidden.length === 0, forbidden.join(' | '));
       });
     })
     .then(function () {
@@ -118,7 +118,10 @@
         });
       });
       window.__emit('board', copy);
-      return wait(150).then(function () {
+      return until(function () {
+        var foot = q('.ca-sessinsp .ca-hostapp-foot');
+        return !!foot && !q('button', foot);
+      }, 3000, 'unopenable footer did not update').then(function () {
         var foot = q('.ca-sessinsp .ca-hostapp-foot');
         check('unopenable session keeps the Runs in notice and hides footer Open button', !!foot && foot.textContent.indexOf('Runs in ' + appName) >= 0 && !q('button', foot), foot ? foot.textContent : 'none');
         var headerText = (q('.ca-sessinsp .ca-sessinsp-tools') || {}).textContent || '';

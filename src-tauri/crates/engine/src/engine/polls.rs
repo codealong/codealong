@@ -164,15 +164,22 @@ impl Engine {
         if self.passing {
             return;
         }
-        let Some((target, accounts)) = self.target_poll.due(&self.cfg, Instant::now()) else { return };
-        let tx = self.tx.clone();
-        throttle::background(
-            "codealong-session-target",
-            move || crate::session_target::query_sessions(&target, &accounts),
-            move |found| {
-                let _ = tx.send(Msg::TargetSessions(found));
-            },
-        );
+        match self.target_poll.due(&self.cfg, Instant::now()) {
+            crate::session_target::PollAction::None => {}
+            crate::session_target::PollAction::SocketMissing(socket) => {
+                self.dirty_if(crate::session_target::clear_live(&socket), "session target");
+            }
+            crate::session_target::PollAction::Query(target, accounts) => {
+                let tx = self.tx.clone();
+                throttle::background(
+                    "codealong-session-target",
+                    move || crate::session_target::query_sessions(&target, &accounts),
+                    move |found| {
+                        let _ = tx.send(Msg::TargetSessions(found));
+                    },
+                );
+            }
+        }
     }
 
     /// A poll of `[apps.session_target]`'s socket is over (`read_target_sessions`).

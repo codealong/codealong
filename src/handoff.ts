@@ -74,8 +74,10 @@ export interface MoveTarget {
 }
 
 /** The signed-in, enabled accounts `s` can move or hand off to: same-harness accounts first (so
- *  lossless moves lead), then other providers in config order. */
-export function moveTargetsFor(s: Pick<Session, 'account' | 'harness' | 'resumeCommand'>, accounts: readonly AccountInfo[]): MoveTarget[] {
+ *  lossless moves lead), then other providers in config order. Sessions owned by a configured
+ *  `[apps.session_target]` app stay in that app and offer no move targets. */
+export function moveTargetsFor(s: Pick<Session, 'account' | 'harness' | 'resumeCommand' | 'hostApp'>, accounts: readonly AccountInfo[]): MoveTarget[] {
+  if (s.hostApp) return [];
   const nativeSame = MOVES_ACCOUNTS.includes(s.harness) && !!s.resumeCommand;
   const eligible = accounts.filter((a) => a.name !== s.account && a.signedIn && !a.disabled);
   const same = eligible.filter((a) => a.harness === s.harness).map((a): MoveTarget => ({ account: a.name, harness: a.harness, native: nativeSame }));

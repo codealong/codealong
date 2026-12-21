@@ -66,9 +66,23 @@ pub struct HostedEntry {
     /// Whether `action: "open"` can open this conversation in the app.
     #[serde(default)]
     pub openable: bool,
-    /// Whether the app currently has an active harness session open for it.
-    #[serde(default)]
+    /// Whether the app currently has an active harness session open for it. Never persisted to
+    /// disk: a loaded cache treats sessions as not live until a live poll says otherwise.
+    #[serde(skip)]
     pub live: bool,
+}
+
+/// A native session reported in a `[apps.session_target]` handoff receipt, sent to the server
+/// (`calls::note_hosted_session`) so the server owns the hosted-session registry and cache file.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HostedReceipt {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub openable: bool,
 }
 
 /// What the engine overlays onto a session owned by `[apps.session_target]`.
@@ -191,6 +205,12 @@ fn prepare<'a>(cfg: &'a config::Config, request: &'a AppStart, cwd: &'a str) -> 
 }
 
 pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
+    send_with_receipt(board, request).map(|_| ())
+}
+
+/// Sends a validated v1 handoff request from the quick panel and returns any hosted session the
+/// app reported in its receipt so the caller can forward it to the server (`note_hosted_session`).
+pub fn send_with_receipt(board: &model::Board, request: AppStart) -> Result<Option<HostedReceipt>, String> {
     let cfg = config::current().map_err(util::words)?;
     let lane = board
         .lanes
@@ -198,21 +218,19 @@ pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
         .find(|l| l.id == request.lane_id && l.device.is_none() && !l.starts_chats)
         .ok_or("Choose an existing worktree on this machine.")?;
     let (target, launch) = prepare(&cfg, &request, &lane.path)?;
-    deliver(target, &launch, |_| ()).map(|_| ())
+    let receipt = deliver(target, &launch, |_| ())?;
+    Ok(receipt_hosted(&launch, &receipt))
 }
 
 /// Connects to `target.socket`, writes the validated v1 `launch` request, calls `on_waiting` with
 /// the target's name while waiting for confirmation, and returns the receiving app's receipt.
-/// If the receipt includes a `sessionId`, records it immediately in the hosted-sessions cache.
 pub fn deliver(target: &config::SessionTargetCfg, launch: &Launch<'_>, on_waiting: impl FnOnce(&str)) -> Result<Receipt, String> {
     let socket_path = expanded_socket(target);
     let socket = UnixStream::connect(&socket_path)
         .map_err(|_| format!("Open {} on this machine and try again.", target.name))?;
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(util::words)?;
     socket.set_read_timeout(Some(Duration::from_secs(180))).map_err(util::words)?;
-    let receipt = handoff_with(socket, launch, || on_waiting(&target.name)).map_err(|why| format!("{}: {why}", target.name))?;
-    note_launch_receipt(&socket_path.to_string_lossy(), launch, &receipt);
-    Ok(receipt)
+    handoff_with(socket, launch, || on_waiting(&target.name)).map_err(|why| format!("{}: {why}", target.name))
 }
 
 fn expanded_socket(target: &config::SessionTargetCfg) -> PathBuf {
@@ -231,22 +249,48 @@ fn clean_session_id(raw: &str) -> Option<&str> {
     clean_token(raw).filter(|s| !s.contains('|'))
 }
 
-fn note_launch_receipt(socket: &str, launch: &Launch<'_>, receipt: &Receipt) {
-    let Some(sid) = receipt.get("sessionId").and_then(Value::as_str).and_then(clean_session_id) else {
-        return;
-    };
+/// Extracts a hosted-session receipt from a v1 launch reply when the receiving app returned a
+/// native `sessionId` right away.
+pub fn receipt_hosted(launch: &Launch<'_>, receipt: &Receipt) -> Option<HostedReceipt> {
+    let sid = receipt.get("sessionId").and_then(Value::as_str).and_then(clean_session_id)?;
     let harness = model::Harness::from_config(launch.harness);
     if harness.config() != launch.harness {
-        return;
+        return None;
     }
     let id = receipt.get("id").and_then(Value::as_str).and_then(clean_token).map(str::to_string);
     let openable = receipt.get("openable").and_then(Value::as_bool).unwrap_or(id.is_some()) && id.is_some();
-    let key = model::Session::key_for(harness, launch.account, sid);
+    Some(HostedReceipt { key: model::Session::key_for(harness, launch.account, sid), id, openable })
+}
+
+/// Records a handoff receipt in the server's hosted-session registry after checking that its
+/// account and harness match `target.accounts`. Returns true when the registry changed.
+pub fn record_receipt(target: &config::SessionTargetCfg, accounts: &[config::AccountCfg], receipt: &HostedReceipt) -> bool {
+    let mut parts = receipt.key.splitn(3, ':');
+    let (Some(harness), Some(account), Some(sid)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if clean_session_id(sid).is_none() {
+        return false;
+    }
+    let allowed = accounts
+        .iter()
+        .any(|a| a.name == account && a.harness == harness && target.accounts.iter().any(|name| name == &a.name));
+    if !allowed {
+        return false;
+    }
+    let id = receipt.id.as_deref().and_then(clean_token).map(str::to_string);
+    let openable = receipt.openable && id.is_some();
     let entry = HostedEntry { id, openable, live: true };
+    let socket = expanded_socket(target).to_string_lossy().into_owned();
     let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
     ensure_loaded_locked(&mut reg);
-    reg.by_socket.entry(socket.to_string()).or_default().insert(key, entry);
-    save_socket_locked(&reg, socket);
+    let map = reg.by_socket.entry(socket.clone()).or_default();
+    if map.get(&receipt.key) == Some(&entry) {
+        return false;
+    }
+    map.insert(receipt.key.clone(), entry);
+    save_socket_locked(&reg, &socket);
+    true
 }
 
 fn handoff_with(mut socket: impl Read + Write, launch: &Launch<'_>, on_waiting: impl FnOnce()) -> Result<Receipt, String> {
@@ -512,11 +556,30 @@ pub fn refresh_once(cfg: &config::Config) {
     let _ = apply_poll_result(&result);
 }
 
-/// Applies an authoritative poll result to the in-memory and on-disk store. Returns true if the
-/// hosted session set changed.
+/// Drops `live` on every cached hosted session for `socket` while preserving ownership and `id`
+/// (called when the target app's socket disappears or refuses connections). Returns true if any
+/// session stopped being live.
+pub fn clear_live(socket: &str) -> bool {
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded_locked(&mut reg);
+    let Some(map) = reg.by_socket.get_mut(socket) else {
+        return false;
+    };
+    let mut changed = false;
+    for entry in map.values_mut() {
+        if entry.live {
+            entry.live = false;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Applies a poll result to the server's in-memory registry and on-disk cache. Returns true if
+/// the hosted session map (including any session's `live` flag) changed.
 pub fn apply_poll_result(result: &PollResult) -> bool {
     let PollOutcome::Sessions(entries) = &result.outcome else {
-        return false;
+        return clear_live(&result.socket);
     };
     let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
     ensure_loaded_locked(&mut reg);
@@ -579,6 +642,16 @@ fn socket_stamp(path: &Path) -> SocketStamp {
     SocketStamp(std::fs::metadata(path).ok().and_then(|m| m.modified().ok()))
 }
 
+/// What the engine's tick should do for `[apps.session_target]` (`TargetPoll::due`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PollAction {
+    None,
+    /// Socket file doesn't exist: clear any cached `live` flags without spawning a worker.
+    SocketMissing(String),
+    /// Socket exists and a poll is due: query `action: "sessions"` on a background thread.
+    Query(config::SessionTargetCfg, Vec<config::AccountCfg>),
+}
+
 /// Polls `[apps.session_target]`'s socket on a schedule (`Engine::read_target_sessions`),
 /// backing off while the app is closed or doesn't implement `action: "sessions"` yet.
 #[derive(Default)]
@@ -591,47 +664,50 @@ pub struct TargetPoll {
 }
 
 impl TargetPoll {
-    /// Returns the target and accounts to poll if a poll is due now, marking one in flight.
-    pub fn due(&mut self, cfg: &config::Config, now: Instant) -> Option<(config::SessionTargetCfg, Vec<config::AccountCfg>)> {
-        let target = cfg.apps.session_target.as_ref()?;
+    /// Returns what the engine should do on this tick for `[apps.session_target]`.
+    pub fn due(&mut self, cfg: &config::Config, now: Instant) -> PollAction {
+        let Some(target) = cfg.apps.session_target.as_ref() else {
+            return self.due_with(cfg, now, SocketStamp(None));
+        };
         let stamp = socket_stamp(&expanded_socket(target));
         self.due_with(cfg, now, stamp)
     }
 
-    fn due_with(&mut self, cfg: &config::Config, now: Instant, stamp: SocketStamp) -> Option<(config::SessionTargetCfg, Vec<config::AccountCfg>)> {
+    fn due_with(&mut self, cfg: &config::Config, now: Instant, stamp: SocketStamp) -> PollAction {
         let Some(target) = cfg.apps.session_target.as_ref() else {
             self.last_socket = None;
             self.last_stamp = None;
             self.last_at = None;
             self.last_ok = false;
-            return None;
+            return PollAction::None;
         };
         if self.inflight || target.check(&cfg.accounts).is_err() {
-            return None;
+            return PollAction::None;
         }
         let socket = expanded_socket(target).to_string_lossy().into_owned();
         let socket_changed = self.last_socket.as_deref() != Some(socket.as_str());
         let appeared = !socket_changed && stamp.0.is_some() && self.last_stamp != Some(stamp);
+        let vanished = !socket_changed && stamp.0.is_none() && self.last_stamp.is_some_and(|s| s.0.is_some());
         let interval = if self.last_ok { POLL_OK } else { POLL_RETRY };
         let elapsed = self.last_at.is_none_or(|t| now.saturating_duration_since(t) >= interval);
-        if !socket_changed && !appeared && !elapsed {
-            return None;
+        if !socket_changed && !appeared && !vanished && !elapsed {
+            return PollAction::None;
         }
-        // When the socket file doesn't exist at all, skip spawning a worker until it appears.
+        // When the socket file doesn't exist, skip spawning a worker and clear cached `live` flags.
         if stamp.0.is_none() {
-            self.last_socket = Some(socket);
+            self.last_socket = Some(socket.clone());
             self.last_stamp = Some(stamp);
             self.last_at = Some(now);
             self.last_ok = false;
-            return None;
+            return PollAction::SocketMissing(socket);
         }
         self.inflight = true;
         self.last_socket = Some(socket);
         self.last_stamp = Some(stamp);
-        Some((target.clone(), cfg.accounts.clone()))
+        PollAction::Query(target.clone(), cfg.accounts.clone())
     }
 
-    /// Completes an in-flight poll. Returns true when the hosted session set changed.
+    /// Completes an in-flight poll. Returns true when the hosted session set or any `live` state changed.
     pub fn on_read(&mut self, result: Option<PollResult>, now: Instant) -> bool {
         self.on_read_with(result, now, apply_poll_result)
     }
@@ -643,16 +719,8 @@ impl TargetPoll {
             self.last_ok = false;
             return false;
         };
-        match result.outcome {
-            PollOutcome::Sessions(_) => {
-                self.last_ok = true;
-                apply(&result)
-            }
-            PollOutcome::Unavailable | PollOutcome::Unsupported => {
-                self.last_ok = false;
-                false
-            }
-        }
+        self.last_ok = matches!(result.outcome, PollOutcome::Sessions(_));
+        apply(&result)
     }
 
     /// Forces an immediate poll on the next tick (e.g. after `[apps.session_target]` changed).
@@ -875,45 +943,97 @@ mod tests {
             _ => false,
         };
         // First tick polls; while in flight, nothing else starts.
-        assert!(poll.due_with(&cfg, t0, s1).is_some());
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(60), s1).is_none());
+        assert!(matches!(poll.due_with(&cfg, t0, s1), PollAction::Query(_, _)));
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(60), s1), PollAction::None);
 
         // Unsupported backs off to POLL_RETRY.
         let socket = expanded_socket(cfg.apps.session_target.as_ref().unwrap()).to_string_lossy().into_owned();
         assert!(!poll.on_read_with(Some(PollResult { socket: socket.clone(), outcome: PollOutcome::Unsupported }), t0, &mut apply));
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(10), s1).is_none());
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(10), s1), PollAction::None);
         // Socket mtime changing (app restarted) polls right away without waiting out backoff.
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(11), s2).is_some());
+        assert!(matches!(poll.due_with(&cfg, t0 + Duration::from_secs(11), s2), PollAction::Query(_, _)));
 
         // Successful poll uses the shorter POLL_OK interval.
         let mut entries = BTreeMap::new();
         entries.insert("claude:work:abc".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
         assert!(poll.on_read_with(Some(PollResult { socket: socket.clone(), outcome: PollOutcome::Sessions(entries.clone()) }), t0 + Duration::from_secs(12), &mut apply));
         // Same entries again reports no change.
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(14), s2).is_none());
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(17), s2).is_some());
-        assert!(!poll.on_read_with(Some(PollResult { socket, outcome: PollOutcome::Sessions(entries) }), t0 + Duration::from_secs(17), &mut apply));
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(14), s2), PollAction::None);
+        assert!(matches!(poll.due_with(&cfg, t0 + Duration::from_secs(17), s2), PollAction::Query(_, _)));
+        assert!(!poll.on_read_with(Some(PollResult { socket: socket.clone(), outcome: PollOutcome::Sessions(entries) }), t0 + Duration::from_secs(17), &mut apply));
 
-        // While the socket doesn't exist, no worker is spawned; once it returns, it polls immediately.
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(25), absent).is_none());
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(90), absent).is_none());
-        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(91), s2).is_some());
+        // When the socket disappears (app quit), SocketMissing fires immediately to clear live flags,
+        // then no worker is spawned while absent; once it returns, it polls immediately.
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(18), absent), PollAction::SocketMissing(socket.clone()));
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(25), absent), PollAction::None);
+        assert_eq!(poll.due_with(&cfg, t0 + Duration::from_secs(90), absent), PollAction::SocketMissing(socket));
+        assert!(matches!(poll.due_with(&cfg, t0 + Duration::from_secs(91), s2), PollAction::Query(_, _)));
     }
 
     #[test]
-    fn cache_file_round_trips_and_refuses_corrupt_json() {
+    fn cache_file_round_trips_drops_live_and_refuses_corrupt_json() {
         let dir = crate::fixtures::scratch("session-target-cache");
         let path = dir.join("session-target-hosted.json");
         assert_eq!(load_from(&path).unwrap(), None);
 
         let mut sessions = BTreeMap::new();
-        sessions.insert("antigravity:antigravity:s1".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
+        sessions.insert("antigravity:antigravity:s1".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: true });
         let data = HostedStore { socket: "/Users/me/.atlas/start.sock".into(), sessions };
         save_to(&path, &data).unwrap();
-        assert_eq!(load_from(&path).unwrap(), Some(data));
+        // `live` is never persisted to disk and never trusted on load.
+        let loaded = load_from(&path).unwrap().unwrap();
+        assert_eq!(loaded.sessions["antigravity:antigravity:s1"], HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
+
+        // Even a pre-existing cache file on disk with `"live": true` loads with `live: false`.
+        std::fs::write(&path, r#"{"socket":"/Users/me/.atlas/start.sock","sessions":{"antigravity:antigravity:s1":{"id":"thr-1","openable":true,"live":true}}}"#).unwrap();
+        let loaded = load_from(&path).unwrap().unwrap();
+        assert!(!loaded.sessions["antigravity:antigravity:s1"].live);
 
         std::fs::write(&path, "{not json").unwrap();
         assert!(load_from(&path).is_err());
+    }
+
+    #[test]
+    fn closed_socket_and_missing_socket_drop_live_while_keeping_ownership() {
+        let dir = crate::fixtures::scratch("session-target-live-drop");
+        let sock = dir.join("start.sock");
+        let sock_str = sock.to_string_lossy().into_owned();
+        let cfg = config::load_text(&format!(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "{}"
+            accounts = ["work"]
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+        "#, sock.display())).unwrap();
+
+        let mut live_map = BTreeMap::new();
+        live_map.insert("claude:work:s-live".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: true });
+        assert!(apply_poll_result(&PollResult { socket: sock_str.clone(), outcome: PollOutcome::Sessions(live_map.clone()) }));
+        assert_eq!(
+            hosted_for(&cfg).get("claude:work:s-live"),
+            Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: true })
+        );
+
+        // App quits and socket refuses connections: ownership and openable stay, live drops, board marks dirty.
+        assert!(apply_poll_result(&PollResult { socket: sock_str.clone(), outcome: PollOutcome::Unavailable }));
+        assert_eq!(
+            hosted_for(&cfg).get("claude:work:s-live"),
+            Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: false })
+        );
+        // Repeating Unavailable when already not live does not churn the board.
+        assert!(!apply_poll_result(&PollResult { socket: sock_str.clone(), outcome: PollOutcome::Unavailable }));
+
+        // Socket unlinked while session was live: clear_live drops live and reports change once.
+        assert!(apply_poll_result(&PollResult { socket: sock_str.clone(), outcome: PollOutcome::Sessions(live_map) }));
+        assert!(clear_live(&sock_str));
+        assert_eq!(
+            hosted_for(&cfg).get("claude:work:s-live"),
+            Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: false })
+        );
+        assert!(!clear_live(&sock_str));
     }
 
     #[test]
@@ -930,6 +1050,7 @@ mod tests {
             harness = "claude"
             home = "~/.work"
         "#, sock.display())).unwrap();
+        let target = cfg.apps.session_target.as_ref().unwrap();
         let launch = Launch {
             version: 1, cwd: "/Users/me/projects/northwind-app", account: "work", harness: "claude",
             model: None, effort: None, prompt: "Check logs",
@@ -937,12 +1058,17 @@ mod tests {
         let mut receipt = Receipt::new();
         receipt.insert("sessionId".into(), Value::String("cl-99".into()));
         receipt.insert("id".into(), Value::String("thr-99".into()));
-        note_launch_receipt(&sock.to_string_lossy(), &launch, &receipt);
+        let parsed = receipt_hosted(&launch, &receipt).expect("parses sessionId receipt");
+        assert!(record_receipt(target, &cfg.accounts, &parsed));
+        assert!(!record_receipt(target, &cfg.accounts, &parsed));
         let hosted = hosted_for(&cfg);
         assert_eq!(
             hosted.get("claude:work:cl-99"),
             Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: true })
         );
+        // Unlisted account receipts are rejected.
+        let unlisted = HostedReceipt { key: "claude:other:cl-1".into(), id: Some("thr-1".into()), openable: true };
+        assert!(!record_receipt(target, &cfg.accounts, &unlisted));
     }
 
     #[test]

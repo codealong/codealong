@@ -4,7 +4,9 @@ import { engine } from '../testing/tauri';
 import { act, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
+import { moveTargetsFor } from '../handoff';
 import * as menus from '../menus';
+import type { AccountInfo } from '../types';
 import { AgentRow } from './LaneRow';
 import { SessionHeader } from './SessionHeader';
 import { Reply } from './SessionReply';
@@ -172,18 +174,39 @@ describe('sessions hosted in a configured session-target app', () => {
     host.remove();
   });
 
-  it('removes Resume, Carry on, Try again, Run in, and Move folder from session menu actions', () => {
+  it('removes Resume, Carry on, Try again, Run in, Move to, and Move folder from session menu actions', async () => {
+    const acct = (name: string, harness: AccountInfo['harness']): AccountInfo => ({
+      name, harness, home: `~/.${name}`, command: name, makesPages: false, copiesSettings: false,
+      folderExists: true, signedIn: true, email: null, signInNote: null,
+    });
+    const accounts = [acct('antigravity', 'antigravity'), acct('claude', 'claude')];
+    engine.answer('get_accounts', () => accounts);
     const s = hostAppSession({
       status: 'error',
       cutOff: fx.NOW - 60_000,
       apiError: { at: fx.NOW - 60_000, said: 'network error' },
-      limit: { meter: 'week', resetsAt: fx.NOW - 10_000, at: fx.NOW - 60_000, moveTo: null },
+      limit: { meter: 'week', resetsAt: fx.NOW - 10_000, at: fx.NOW - 60_000, moveTo: 'claude' },
     });
+    const plain = fx.session({ key: 'antigravity:antigravity:s-plain', account: 'antigravity', harness: 'antigravity', resumeCommand: 'agy --conversation s-plain' });
+    expect(moveTargetsFor(plain, accounts).length).toBeGreaterThan(0);
+    expect(moveTargetsFor(s, accounts)).toEqual([]);
+
     const lane = fx.lane({
       id: '/Users/me/projects/northwind-app',
-      sessions: [s],
+      sessions: [s, plain],
       targets: [fx.target({ id: s.openTarget, icon: 'app', label: 'Open in Atlas Desktop' })],
     });
+    // Advance past `menus.ts`'s 60s account cache window so `readAccounts()` fetches our accounts.
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+    try {
+      menus.sessionActions(lane, plain, { terminal: 'Rex', report: { info: () => {}, error: () => {} }, open: () => {} });
+      await settle();
+    } finally {
+      nowSpy.mockRestore();
+    }
+    const plainActs = menus.sessionActions(lane, plain, { terminal: 'Rex', report: { info: () => {}, error: () => {} }, open: () => {} });
+    expect(plainActs.moveAccounts?.targets.length).toBeGreaterThan(0);
+
     const acts = menus.sessionActions(lane, s, {
       terminal: 'Rex',
       report: { info: () => {}, error: () => {} },
@@ -195,6 +218,9 @@ describe('sessions hosted in a configured session-target app', () => {
     expect(acts.carryOnLimit).toBeUndefined();
     expect(acts.tryAgain).toBeUndefined();
     expect(acts.runIn).toBeUndefined();
+    expect(acts.move).toBeUndefined();
+    expect(acts.moveOn).toBeUndefined();
+    expect(acts.moveAccounts).toBeUndefined();
     expect(acts.moveFolder).toBeUndefined();
 
     const locked = hostAppSession({ hostApp: { name: 'Atlas Desktop', openable: false } });
