@@ -64,7 +64,7 @@ pub(super) enum ScheduleCmd {
     List,
     /// One schedule in full, with its latest runs: when, why, how each went, and the session it started or sent to.
     Show { schedule: String },
-    /// A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it does (--prompt for an agent session, or --command for a shell command with no session). Made by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are the agent's own (`Started by`). Prints it.
+    /// A new schedule. Say when it runs (--at, --watch, --on, --when-fired or --spare) and what it does (--prompt for an agent session, or --command for a shell command with no session). Made by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are the agent's own (`Started by`). Prints it.
     Add(ScheduleAddArgs),
     /// Change a schedule in place: it keeps its id, its runs and its notes, which removing it and adding it again would lose. It takes what `schedule add` does, and only what's given changes: --at, --watch, --on or --when-fired says anew when it runs, --every or --value changes its watch, and --repo, --mine or --label its event; told to run at other times or on something else, it goes on as a new one would, from now. A yes-or-no option is turned off with `=no` (`--quiet=no`), a text one taken off with an empty value (`--only-if ""`). Prints it.
     Edit(ScheduleEditArgs),
@@ -354,9 +354,7 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
         }
         ScheduleCmd::Add(a) => {
             let o = a.options;
-            if o.at.is_none() && o.watch.is_none() && o.on.is_none() && !o.when_fired {
-                bail!("Say when it runs: --at <time>, --watch <command>, --on <event> or --when-fired.");
-            }
+            says_when(&o)?;
             Op::Save { schedule: with_options(c, schedules::Schedule { name: a.name, ..schedules::Schedule::default() }, o, true)? }
         }
         ScheduleCmd::Edit(e) => {
@@ -597,15 +595,32 @@ fn schedule_items(c: &mut Client) -> Result<Vec<crate::schedules::Item>> {
     let cfg = c.cfg()?.clone();
     let board = c.board()?;
     let mut items = crate::schedules::items(&file, &runs, board, &cfg, now_ms(), &crate::schedules::rule::Local);
+    from_app(&mut items, &board.schedules);
+    Ok(items)
+}
+
+/// What only the app knows of the schedules your machines share, from its items of them as they
+/// are now: where each runs, the others' runs of it, and when it runs next, which their runs move
+/// (a window on spare usage another machine ran has gone by). The board the app sends the command
+/// leaves the machines out.
+fn from_app(items: &mut [crate::schedules::Item], app: &[crate::schedules::Item]) {
     for item in items.iter_mut().filter(|i| i.schedule.runs_on.shared()) {
-        if let Some(app) = board.schedules.iter().find(|a| a.schedule.id == item.schedule.id && a.schedule.updated_at == item.schedule.updated_at) {
+        if let Some(app) = app.iter().find(|a| a.schedule.id == item.schedule.id && a.schedule.updated_at == item.schedule.updated_at) {
             item.problem = app.problem.clone();
             item.here = app.here.clone();
             item.runs_on_words = app.runs_on_words.clone();
             item.runs = app.runs.clone();
+            item.next_at = app.next_at;
         }
     }
-    Ok(items)
+}
+
+/// A new schedule says when it runs.
+fn says_when(o: &ScheduleOptions) -> Result<()> {
+    if o.at.is_none() && o.watch.is_none() && o.on.is_none() && !o.when_fired && !o.spare {
+        bail!("Say when it runs: --at <time>, --watch <command>, --on <event>, --when-fired or --spare.");
+    }
+    Ok(())
 }
 
 /// A schedule just saved, in a line: when it runs, when next, and whether it's paused.
@@ -949,6 +964,13 @@ mod tests {
         // Add's options read as they did, before its name too.
         let Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(a) }) = parse(&["add", "--quiet", "triage", "--at", "weekdays 9:00", "--thread", "--prompt", "-x"]) else { panic!() };
         assert_eq!((a.name.as_str(), a.options.quiet, a.options.thread, a.options.prompt.as_deref()), ("triage", Some(true), Some(true), Some("-x")));
+        // A new one says when it runs, on spare usage too.
+        let add = |a: &[&str]| match parse(&[&["add", "spend"], a].concat()) {
+            Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(a) }) => says_when(&a.options),
+            other => panic!("{other:?}"),
+        };
+        assert!(add(&["--spare", "--prompt", "Tidy up"]).is_ok());
+        assert!(add(&["--prompt", "Tidy up"]).unwrap_err().to_string().contains("--spare"));
 
         // Command-only schedule: add, edit in place, clear folder, switch back to prompt, and reject conflicting agent flags.
         let cmd = with(&daily, &["--command", "python3 prune.py"]).unwrap();
@@ -973,5 +995,26 @@ mod tests {
         let err = with_options_in(&mut loading_c, Schedule { name: added_cmd.name, ..Schedule::default() }, added_cmd.options, true, || Ok(northwind.clone())).unwrap_err();
         assert!(err.to_string().contains("still reading its worktrees"), "{err}");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The command works a schedule's items out again from the files, but the board the app sends
+    /// it leaves out your other machines: for one they share, what the app said of it stands, when
+    /// it runs next too, or a window on spare usage another machine ran would show as still to come.
+    #[test]
+    fn what_the_app_says_of_a_shared_schedule_stands() {
+        use crate::schedules::{Item, RunsOn, Schedule, When};
+        let shared = Schedule { id: "s-1".into(), when: When::spare(), runs_on: RunsOn::One { prefer: String::new() }, updated_at: 7, ..Schedule::default() };
+        let item = |s: &Schedule, next_at: Option<i64>| Item { schedule: s.clone(), next_at, ..Item::default() };
+        let mine = Schedule { id: "s-2".into(), ..shared.clone() };
+        let mine = Schedule { runs_on: RunsOn::This, ..mine };
+        let mut items = vec![item(&shared, Some(100)), item(&mine, Some(100))];
+        let app = vec![Item { here: Some("Mac mini".into()), ..item(&shared, Some(500)) }, item(&mine, Some(500))];
+        from_app(&mut items, &app);
+        assert_eq!((items[0].next_at, items[0].here.as_deref()), (Some(500), Some("Mac mini")));
+        assert_eq!(items[1].next_at, Some(100), "one this machine alone runs is as the files say");
+        // Changed since the app last said, it's as the files say.
+        let mut changed = vec![item(&Schedule { updated_at: 8, ..shared.clone() }, Some(100))];
+        from_app(&mut changed, &app);
+        assert_eq!(changed[0].next_at, Some(100));
     }
 }
