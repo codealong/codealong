@@ -800,7 +800,14 @@ impl Antigravity {
     /// in its input box, and with several calls waiting a key would answer whichever is up.
     fn waiting_call(&self, ctx: &Ctx, s: &Session, id: &str) -> anyhow::Result<(u32, Call)> {
         let (Surface::Cli, Some(pid)) = (s.surface, s.pid) else {
-            anyhow::bail!("Antigravity asks in {}; answer it there.", if s.surface == Surface::Cli { "its terminal" } else { "its own window" });
+            let place = if s.surface != Surface::Cli {
+                "its own window"
+            } else if s.live {
+                "the app running it"
+            } else {
+                "its terminal"
+            };
+            anyhow::bail!("Antigravity asks in {place}; answer it there.");
         };
         let open = tail(&self.record(ctx, s)?, None).open;
         let call = |step: i64| open.iter().find(|c| c.result_step == step).cloned().unwrap_or_else(|| Call { label: "another call".into(), ..Call::default() });
@@ -973,6 +980,7 @@ impl crate::harness::Approvals for Antigravity {
         let cannot = match (s.surface, s.pid) {
             (Surface::Cli, Some(_)) if c.questions.iter().any(|q| q.options.len() >= KEYED_CHOICES) => Some(format!("A question of its has more than {} choices, more than Codealong picks among with a key; answer it in its terminal.", KEYED_CHOICES - 1)),
             (Surface::Cli, Some(_)) => None,
+            (Surface::Cli, None) if s.live => Some("Antigravity is running in another app; answer it there.".to_string()),
             (Surface::Cli, None) => Some("Antigravity asks in its terminal; answer it there.".to_string()),
             _ => Some("Antigravity asks in its own window; answer it there.".to_string()),
         };
@@ -1949,7 +1957,7 @@ mod tests {
 
         // Its terminal UI has it when another `agy` starts and writes its row back idle, the rest
         // as it was: the step still waits on you.
-        reader.processes = vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }];
+        reader.processes = vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, ..Process::default() }];
         reader.looked_at = Some(Instant::now());
         let summaries = Connection::open(dir.join(SUMMARIES)).unwrap();
         summaries.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE', not_fully_idle = 0", []).unwrap();
@@ -1990,7 +1998,7 @@ mod tests {
         write_tr("c1", LINES[0]);
         write_tr("c2", r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"Hello"}"#);
         let dirs = vec![Folder { path: dir, cli: true }];
-        let proc = |id: &str| Process { pid: 999_999, conversation: Some(id.into()), terminal: true, logs: Vec::new(), started: None };
+        let proc = |id: &str| Process { pid: 999_999, conversations: vec![id.into()], terminal: true, ..Process::default() };
         let c1 = started(&dirs, &proc("c1")).unwrap();
         let began = parse_rfc3339_ms("2026-10-01T16:55:10Z");
         assert_eq!((c1.asked.as_deref(), c1.started_at, c1.last_input), (Some("Count the lines, then fix notes.txt"), began, began));
@@ -2020,7 +2028,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         let status = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap().status;
         reader.reread(&account, &look);
         assert_eq!(status(&reader), crate::model::Status::Working);
@@ -2079,7 +2087,7 @@ mod tests {
         let now = on_14th("18:00:00.000");
         let opened = now - 16 * 3_600_000;
         let look = Look { seen: &seen, since: now - crate::util::DAY_MS / 2, now, ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: Some(opened) }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], started: Some(opened), ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.track_logs();
         let session = |reader: &Reader, now: i64| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, now);
         reader.reread(&account, &look);
@@ -2214,7 +2222,7 @@ mod tests {
     #[test]
     fn the_board_says_the_mode_its_terminal_ui_is_in() {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/h/.gemini/antigravity-cli".into(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
-        let ui = Process { pid: 41, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None };
+        let ui = Process { pid: 41, conversations: vec!["c1".into()], terminal: true, ..Process::default() };
         let said = |lines: &[&str]| {
             let mut said = Said { agent_mode: Some("default".into()), ..Said::default() };
             for (i, line) in lines.iter().enumerate() {
@@ -2349,7 +2357,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: at + 60_000, ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         let failed = |reader: &mut Reader| {
             reader.looked_at = Some(Instant::now());
             reader.reread(&account, &look);
@@ -2443,7 +2451,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: on_14th("17:50:00.000"), ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.track_logs();
         let session = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap();
         // First read with the model thinking after a call: no step runs, the row says idle, and
@@ -2526,7 +2534,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: on_14th("18:00:00.000"), ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }], ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], ..Process::default() }], ..Reader::default() };
         reader.track_logs();
         let session = |reader: &mut Reader| {
             // The processes are the test's, however long it takes.
@@ -2566,7 +2574,7 @@ mod tests {
         }
         // It's opened again, and between two reads a fourth prompt goes in, its step and reply
         // are written and it quits, under the row as it was: the step's time all the same.
-        reader.processes = vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }];
+        reader.processes = vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], ..Process::default() }];
         reader.track_logs();
         assert_eq!(prompted(&mut reader), third);
         let (database, older) = (dir.join("conversations/c1.db"), dir.join("conversations/older.db"));
@@ -2617,7 +2625,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: prompt + 60_000, ps: Default::default() };
-        let mut reader = Reader { processes: vec![Process { pid: 999_999, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 999_999, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.reread(&account, &look);
         let c = &reader.conversations["antigravity"][0];
         assert_eq!((c.started_at, c.last_input), (parse_rfc3339_ms("2026-10-01T16:55:10Z"), Some(prompt)));
@@ -2799,7 +2807,7 @@ mod tests {
         use crate::send::Route;
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let c = Conversation { id: "c1".into(), cli: true, preview: Some("Check logs".into()), ..Default::default() };
-        let ui = Process { pid: 41, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None };
+        let ui = Process { pid: 41, conversations: vec!["c1".into()], terminal: true, ..Process::default() };
         let session = |c: &Conversation, p: Option<&Process>| session::antigravity_session(&a, c, p, true, 0, 0).unwrap();
         // Typed into its terminal; a new terminal resumes one that isn't running; a print run
         // has it until it ends.
@@ -3180,7 +3188,7 @@ mod tests {
         // by its id all the same (2026-12-01, a triage copy showed as "<system-reminder>").
         std::fs::create_dir_all(dir.join("presence")).unwrap();
         std::fs::write(dir.join("presence/side1.lock"), "").unwrap();
-        let mut reader = Reader { processes: vec![Process { pid: 202, conversation: Some("side1".into()), terminal: false, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        let mut reader = Reader { processes: vec![Process { pid: 202, conversations: vec!["side1".into()], ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.reread(&account, &look);
         let ids: Vec<&str> = reader.conversations.get(&account.name).unwrap().iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["keep1"]);
@@ -3229,7 +3237,7 @@ mod tests {
 
         let mut reader = Reader::default();
         reader.looked_at = Some(Instant::now());
-        reader.processes.push(Process { pid: 999, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: Some(now) });
+        reader.processes.push(Process { pid: 999, conversations: vec!["c1".into()], terminal: true, started: Some(now), ..Process::default() });
 
         // First read after files have settled populates the cache.
         let settled = SystemTime::now() + cache::SETTLE_AGE + Duration::from_secs(5);

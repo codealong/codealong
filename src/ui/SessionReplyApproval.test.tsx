@@ -563,4 +563,80 @@ describe('Reply approval box on another device', () => {
     expect(call?.args).toMatchObject({ key: '@mini:codex:codex:01a2097b', id: 'run-42', answer: 'allow' });
     unmount();
   });
+
+  it('shows a read-only approval card without an Answer in Rex button for a local external non-terminal session', async () => {
+    const extPending: Pending = {
+      id: '5',
+      label: 'Run command · `find apps/server/src`',
+      input: 'find apps/server/src',
+      cannot: 'Antigravity is running in another app; answer it there.',
+    };
+    engine.answer('session_pending', () => extPending);
+    engine.answer('session_way', () => null);
+    const extSession = waiting({
+      key: 'antigravity:antigravity:4cd3f3af',
+      harness: 'antigravity',
+      account: 'antigravity',
+      pid: null,
+      openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+    });
+    const { host, unmount } = renderReply(extSession);
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval.is-elsewhere');
+    expect(box?.querySelector('.ca-approval-label')?.textContent).toContain('find apps/server/src');
+    expect(box?.querySelector('.ca-approval-input')?.textContent).toBe('find apps/server/src');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe(extPending.cannot);
+    expect(box?.querySelector('.ca-composer-foot button')).toBeNull();
+    unmount();
+  });
+
+  it('shows read-only questions without an Answer in Rex button for a local external non-terminal session', async () => {
+    const extQuestions: Pending = {
+      id: '6',
+      label: 'Asks you · Which layout should we use?',
+      input: null,
+      cannot: 'Antigravity is running in another app; answer it there.',
+      questions: [{ question: 'Which layout should we use?', options: [{ label: 'Compact' }, { label: 'Expanded' }], multiSelect: false }],
+    };
+    engine.answer('session_pending', () => extQuestions);
+    engine.answer('session_way', () => null);
+    const extSession = waiting({
+      key: 'antigravity:antigravity:4cd3f3af',
+      harness: 'antigravity',
+      account: 'antigravity',
+      pid: null,
+      openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+    });
+    const { host, unmount } = renderReply(extSession);
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval.is-questions.is-elsewhere');
+    expect(box?.textContent).toContain('Which layout should we use?');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe(extQuestions.cannot);
+    expect(box?.querySelector('.ca-composer-foot button')).toBeNull();
+    unmount();
+  });
+
+  it('shows a fallback note without an Answer in Rex button when pending is null on a local external non-terminal session', async () => {
+    engine.answer('session_pending', () => null);
+    engine.answer('session_way', () => null);
+    const extSession = waiting({
+      key: 'antigravity:antigravity:4cd3f3af',
+      harness: 'antigravity',
+      account: 'antigravity',
+      pid: null,
+      openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+    });
+    const { host, unmount } = renderReply(extSession);
+    await settle();
+    await settle();
+
+    const bar = host.querySelector('.ca-composer.is-waiting');
+    expect(bar?.textContent).toContain('Running in another app; answer it there.');
+    expect(bar?.querySelector('button')).toBeNull();
+    unmount();
+  });
 });

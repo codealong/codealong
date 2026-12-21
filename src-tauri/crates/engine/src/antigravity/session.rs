@@ -41,9 +41,10 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
     // While its process has the conversation, its summary is the process's word, unless another
     // `agy` that started since marked it idle; a step that runs or waits says so too, and a
     // terminal UI's log. A print run writes its summary only as it ends, so its record says
-    // whether a turn is under way.
+    // whether a turn is under way; an external ACP worker stays alive across idle/canceled/failed
+    // turns, so it relies on its summary and steps rather than `tail.turn_open`.
     let under_way = match (c.cli, process) {
-        (true, Some(p)) => c.running() || c.idled_by_another || c.step_under_way || (!p.terminal && c.tail.turn_open) || c.ui_turn_open(),
+        (true, Some(p)) => c.running() || c.idled_by_another || c.step_under_way || (p.is_print() && c.tail.turn_open) || c.ui_turn_open(),
         (true, None) => false,
         (false, _) => c.running() && app_running,
     };
@@ -208,7 +209,7 @@ mod tests {
         let a = acct();
         let c = Conversation { id: "c2".into(), cli: true, preview: Some("Fix the build".into()), status: "cascade_run_status_running".into(), not_fully_idle: true, last_modified: NOW - 2 * ANTIGRAVITY_STALE_MS, last_input: Some(NOW - 3 * ANTIGRAVITY_STALE_MS), ..Default::default() };
         // In its terminal UI: it works however long it's been quiet, and its tab is where it opens.
-        let ui = Process { pid: 41, conversation: Some("c2".into()), terminal: true, logs: Vec::new(), started: None };
+        let ui = Process { pid: 41, conversations: vec!["c2".into()], terminal: true, ..Process::default() };
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.surface, s.pid), (Status::Working, true, Surface::Cli, Some(41)));
         assert_eq!((s.open_target.as_str(), s.resume_command.as_deref()), ("s|antigravity:antigravity:c2|focus", Some("agy --conversation c2")));
@@ -268,7 +269,7 @@ mod tests {
     fn a_command_line_conversation_waits_on_what_its_turn_left_running_until_it_sits_still() {
         const MIN: i64 = 60_000;
         let a = acct();
-        let ui = Process { pid: 41, conversation: Some("c6".into()), terminal: true, logs: Vec::new(), started: None };
+        let ui = Process { pid: 41, conversations: vec!["c6".into()], terminal: true, ..Process::default() };
         let ended = NOW - 20 * MIN;
         let mut c = Conversation { id: "c6".into(), cli: true, status: "cascade_run_status_idle".into(), not_fully_idle: true, turn_ended: true, step_under_way: true, latest_step_at: Some(ended), last_modified: ended, last_input: Some(NOW - 21 * MIN), ..Default::default() };
         c.tail.last_tool = Some("Run command · `npm test && scripts/land.sh`".into());
@@ -302,7 +303,7 @@ mod tests {
         const HOUR: i64 = 3_600_000;
         let a = acct();
         let c = Conversation { id: "c5".into(), cli: true, title: Some("Meadow scratch".into()), status: "cascade_run_status_idle".into(), ..Default::default() };
-        let ui = Process { pid: 41, conversation: Some("c5".into()), terminal: true, logs: Vec::new(), started: Some(NOW - 16 * HOUR) };
+        let ui = Process { pid: 41, conversations: vec!["c5".into()], terminal: true, started: Some(NOW - 16 * HOUR), ..Process::default() };
         assert!(antigravity_session(&a, &c, Some(&ui), false, 0, NOW).is_none());
         // `/rename` writes the new title into both `title` and `preview`; with zero steps that
         // still has no turn evidence.
@@ -319,7 +320,7 @@ mod tests {
     #[test]
     fn an_antigravity_turn_that_failed_says_why() {
         let a = acct();
-        let ui = Process { pid: 41, conversation: Some("c3".into()), terminal: true, logs: Vec::new(), started: None };
+        let ui = Process { pid: 41, conversations: vec!["c3".into()], terminal: true, ..Process::default() };
         let mut c = Conversation { id: "c3".into(), cli: true, status: "cascade_run_status_idle".into(), last_modified: NOW - 1_000, last_input: Some(NOW - 60_000), ..Default::default() };
         c.tail.last_text = Some("Running the browser checks now; I'll proceed once they finish.".into());
         let failed = |on: FailedOn, said: &str| Some(Failed { on, at: NOW - 1_000, said: said.into() });
@@ -349,5 +350,52 @@ mod tests {
         c.status = "cascade_run_status_running".into();
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.limit, s.connection_lost), (Status::Working, None, None));
+    }
+
+    #[test]
+    fn an_external_acp_worker_tracks_live_and_waiting_without_sticking_on_canceled_turns() {
+        let a = acct();
+        let acp = Process { pid: 80_485, conversations: vec!["c7".into()], terminal: false, acp: true, ..Process::default() };
+        let mut c = Conversation {
+            id: "c7".into(),
+            cli: true,
+            title: Some("Agent Thread Tools Layout".into()),
+            status: "cascade_run_status_running".into(),
+            not_fully_idle: true,
+            step_under_way: true,
+            waiting: true,
+            last_modified: NOW - 1_000,
+            last_input: Some(NOW - 5_000),
+            ..Default::default()
+        };
+        c.tail.open = vec![Call { label: "Run command · `find apps/server/src`".into(), ..Default::default() }];
+        c.tail.turn_open = true;
+
+        // Waiting on approval in an external ACP host: Needs you, live, no terminal pid.
+        let s = antigravity_session(&a, &c, Some(&acp), false, 0, NOW).unwrap();
+        assert_eq!((s.status, s.live, s.pid, s.open_target.as_str()), (Status::Needs, true, None, "s|antigravity:antigravity:c7|resume"));
+        assert_eq!(s.excerpt.as_deref(), Some("Run command · `find apps/server/src`"));
+
+        // Running (no step waiting): Working, live.
+        c.waiting = false;
+        assert_eq!(antigravity_session(&a, &c, Some(&acp), false, 0, NOW).unwrap().status, Status::Working);
+
+        // Canceled or failed while the ACP worker stays alive: `transcript_full.jsonl` never gets
+        // the canceled/error step so `tail.turn_open` stays true, yet the session must not stick
+        // in Working once summary is idle and `step_under_way` is false.
+        c.status = "cascade_run_status_idle".into();
+        c.not_fully_idle = false;
+        c.step_under_way = false;
+        c.turn_ended = true;
+        let s = antigravity_session(&a, &c, Some(&acp), false, 0, NOW).unwrap();
+        assert_eq!((s.status, s.live), (Status::Unread, true));
+        c.failed = Some(Failed { on: FailedOn::Other, at: NOW - 500, said: "API error".into() });
+        let s = antigravity_session(&a, &c, Some(&acp), false, 0, NOW).unwrap();
+        assert_eq!((s.status, s.live), (Status::Error, true));
+
+        // Worker exits: no longer live.
+        c.failed = None;
+        let s = antigravity_session(&a, &c, None, false, NOW, NOW).unwrap();
+        assert_eq!((s.status, s.live), (Status::Idle, false));
     }
 }

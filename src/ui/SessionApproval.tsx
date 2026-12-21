@@ -36,6 +36,38 @@ export function remoteAnswerWhere(s: Session, deviceName?: string): string | nul
   return place ? `Answer in ${place} on ${on}` : `Answer on ${on}`;
 }
 
+/** True when a local CLI session is held by an external non-terminal process (such as an external
+ *  ACP host or headless run) with no terminal or app window Codealong can open to answer it. */
+export function externalNonTerminal(s: Session): boolean {
+  return !s.hosted && s.surface === 'cli' && s.live && s.pid == null && !s.attachCommand && s.openTarget.endsWith('|resume');
+}
+
+/** Footer for a read-only prompt answered outside Codealong: shows where to go on another device,
+ *  the harness's own note when running in an external app Codealong can't open, or an Open button
+ *  for a local terminal or harness app. */
+function ElsewhereFoot({ session, where, remoteWhere, cannot, note, onOpen }: {
+  session: Session;
+  where: string;
+  remoteWhere: string | null;
+  cannot: string;
+  note: { text: string; error: boolean } | null;
+  onOpen: () => void;
+}) {
+  const noOpen = !!remoteWhere || externalNonTerminal(session);
+  return (
+    <div className="ca-composer-foot">
+      <span className="ca-composer-note" title={remoteWhere ? cannot : undefined}>
+        {note?.text ?? remoteWhere ?? (noOpen ? cannot : undefined)}
+      </span>
+      {!noOpen && (
+        <Button variant="primary" size="sm" icon="arrow-up-right" title={cannot} onClick={onOpen}>
+          Answer in {where}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 interface ApprovalProps {
   session: Session;
   terminal: string;
@@ -351,16 +383,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
               <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
             </ImagesFrom.Provider>
             <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
-            <div className="ca-composer-foot">
-              <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
-                {note?.text ?? remoteWhere}
-              </span>
-              {!remoteWhere && (
-                <Button variant="primary" size="sm" icon="arrow-up-right" title={pending.cannot} onClick={onOpen}>
-                  Answer in {where}
-                </Button>
-              )}
-            </div>
+            <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={pending.cannot} note={note} onOpen={onOpen} />
           </>
         )}
       </div>
@@ -373,25 +396,17 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       <div className="ca-composer is-approval is-elsewhere">
         <ApprovalRequest key={pending.id} pending={pending} session={s} icon={pending.message ? 'message-circle' : 'alert'} prose={pending.message} />
         <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
-        {/* Why it can't be answered here is on the button that goes there (or the note on another device). */}
-        <div className="ca-composer-foot">
-          <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
-            {note?.text ?? remoteWhere}
-          </span>
-          {!remoteWhere && (
-            <Button variant="primary" size="sm" icon="arrow-up-right" title={pending.cannot} onClick={onOpen}>
-              Answer in {where}
-            </Button>
-          )}
-        </div>
+        <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={pending.cannot} note={note} onOpen={onOpen} />
       </div>
     );
   }
   if (!pending) {
+    const noOpen = !!remoteWhere || externalNonTerminal(s);
+    const fallback = remoteWhere ?? (noOpen ? 'Running in another app; answer it there.' : undefined);
     return (
       <div className="ca-composer is-waiting">
-        <span>{note?.text ?? (pending === null ? remoteWhere : undefined)}</span>
-        {!remoteWhere && (
+        <span>{note?.text ?? (pending === null ? fallback : undefined)}</span>
+        {!noOpen && (
           <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
             Answer in {where}
           </Button>

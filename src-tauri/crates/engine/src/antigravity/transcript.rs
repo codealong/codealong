@@ -520,7 +520,7 @@ pub(super) fn first_request(path: &Path) -> Option<(String, Option<i64>)> {
 /// (`Conversation::ui_turn_open`). Until its record is written it has no time of its own, and
 /// shows its process's (`board::antigravity_session`): `now` would be later at every read.
 pub(super) fn started(dirs: &[Folder], p: &Process) -> Option<Conversation> {
-    let id = p.conversation.as_ref()?;
+    let id = p.primary_conversation()?;
     let dir = dirs.iter().find(|f| f.cli && f.path.join("presence").join(format!("{id}.lock")).exists())?;
     let record = transcript_file(&dir.path, id);
     let (asked, at) = record.as_deref().and_then(first_request).unzip();
@@ -528,7 +528,7 @@ pub(super) fn started(dirs: &[Folder], p: &Process) -> Option<Conversation> {
     let cwd = procs::cwd_of(p.pid).map(|c| c.to_string_lossy().into_owned());
     let tail = record.as_deref().map(|p| tail(p, cwd.as_deref())).unwrap_or_default();
     Some(Conversation {
-        id: id.clone(),
+        id: id.to_string(),
         preview: asked.clone(),
         asked,
         started_at: at,
