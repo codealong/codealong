@@ -22,13 +22,11 @@ import type { Beat, Pulse } from './types';
 export const SHOWN_MS = 20_000;
 export const BEHIND_MS = 4_000;
 /** The trace's size, in pixels: its CSS says the same (Pulse.css). */
-export const TRACE_W = 88;
-export const TRACE_H = 18;
+export const TRACE_W = 94;
+export const TRACE_H = 22;
 /** How wide a beat is drawn, whatever the time it's over, and where its line rests. */
 const BEAT_W = 7;
-const BASE_Y = 11;
-/** How far up the tallest beat's spike goes from where the line rests. */
-const RISE = 10;
+const BASE_Y = TRACE_H / 2;
 /** How fast the trace moves, in pixels a millisecond. */
 const PX_PER_MS = TRACE_W / SHOWN_MS;
 /** How far past the right end a beat heard late is put, so that all of it comes in from there:
@@ -51,21 +49,6 @@ export const RUN_MS = 60_000;
 export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS + 2 * LATE_SPREAD_MS) * PX_PER_MS + BEAT_W / 2);
 /** The strip's run, from where it's laid out to as far left as it goes in `RUN_MS`. */
 export const RUN_FRAMES: Keyframe[] = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-RUN_MS * PX_PER_MS}px)` }];
-
-/** One beat's shape, an electrocardiogram's: a small rise, a dip, the spike, a deeper dip, a
- *  bump, each point as a share of its width and of its height (upwards). */
-const SHAPE: [number, number][] = [
-  [0, 0],
-  [0.12, 0.12],
-  [0.24, 0],
-  [0.36, 0],
-  [0.44, -0.18],
-  [0.54, 1],
-  [0.64, -0.32],
-  [0.74, 0],
-  [0.86, 0.16],
-  [1, 0],
-];
 
 /** How tall a beat is, as a share of the tallest, by the tokens it wrote: a call that only asked
  *  for a tool is a blip, one that wrote a page nearly the whole height. */
@@ -117,25 +100,66 @@ export function place(reading: Pulse, before: Placing | null, now: number): Plac
   return { ...reading, placed };
 }
 
-/** The beats any part of which is on a trace `width` wide whose right end is `end`, each with its
- *  path, in the order they came. The trace is the strip the beats are drawn on once for a run
- *  (`STRIP_W` wide, its right end the time the run starts from), or the trace itself. */
-export function drawn(beats: readonly Placed[], end: number, width = TRACE_W): { key: string; beat: Beat; d: string }[] {
-  const out: { key: string; beat: Beat; d: string }[] = [];
-  for (const { beat, key, at } of beats) {
-    const x = beatX(at, end);
-    if (x + BEAT_W / 2 < 0 || x - BEAT_W / 2 > width) continue;
-    const h = beatHeight(beat.output) * RISE;
-    const points = SHAPE.map(([px, py]) => `${round(x - BEAT_W / 2 + px * BEAT_W)} ${round(BASE_Y - py * h)}`);
-    out.push({ key, beat, d: `M${points.join('L')}` });
-  }
-  return out;
+/** A beat is centred on its call. Leave room for the next call even in a burst. */
+export function drawn(beats: readonly Placed[], end: number, width = TRACE_W) {
+  const points = beats.map((p) => ({ ...p, x: beatX(p.at, end) }))
+    .filter(({ x }) => x >= -BEAT_W / 2 && x <= width + BEAT_W / 2)
+    .sort((a, b) => a.x - b.x);
+  return points.map(({ beat, key, x }, i) => {
+    const before = points[i - 1], after = points[i + 1];
+    const radius = Math.min(.9, before ? (x - before.x) / 4 : 1, after ? (after.x - x) / 4 : 1);
+    const h = beatHeight(beat.output) * 4.75;
+    return { key, beat, left: x - radius, right: x + radius, top: BASE_Y - h, bottom: BASE_Y + h };
+  });
 }
 
-/** The line where nothing beats. */
-export const BASELINE = `M0 ${BASE_Y}L${TRACE_W} ${BASE_Y}`;
+/** Connect adjacent peaks with one smooth stroke. The two stops on each call keep both halves
+ *  in its account's color. Between calls the colors run together, or fade to grey over a rest. */
+export function waveform(beats: readonly Placed[], end: number) {
+  const stops: { x: number; account?: string; key?: string }[] = [];
+  let path = '';
+  let x = 0, y = BASE_Y;
+  const curve = (to: number, height: number) => {
+    const dx = (to - x) * .32;
+    path += `C${round(x + dx)} ${round(y)} ${round(to - dx)} ${round(height)} ${round(to)} ${round(height)}`;
+    x = to;
+    y = height;
+  };
+  const rest = (to: number) => {
+    if (path) curve(x + 2.2, BASE_Y);
+    else path = `M${round(Math.min(0, to))} ${BASE_Y}`;
+    path += `H${round(to)}`;
+    x = to;
+    stops.push({ x });
+  };
+  for (const b of drawn(beats, end, STRIP_W)) {
+    if (!path || b.left - x > 5) {
+      if (path) stops.push({ x: x + 2.2 });
+      rest(b.left - 2.2);
+    }
+    stops.push({ x: b.left, account: b.beat.account, key: b.key }, { x: b.right, account: b.beat.account });
+    curve(b.left, b.top);
+    curve(b.right, b.bottom);
+  }
+  stops.push({ x: x + 2.2 });
+  rest(Math.max(x + 2.2, STRIP_W));
+  return { path, stops };
+}
 
-const round = (n: number) => Math.round(n * 10) / 10;
+/** Start a faint glow for each call as it enters the trace. A burst shares one glow, so its
+ *  brightness stays bounded. The window system plays the frames between readings. */
+export function glow(beats: readonly Placed[], end: number): Keyframe[] {
+  const frames: Keyframe[] = [];
+  let next = -Infinity;
+  for (const at of beats.map((p) => p.at - end).filter((ms) => ms > -720 && ms + 1440 <= RUN_MS).sort((a, b) => a - b)) {
+    if (at < next) continue;
+    next = at + 720;
+    frames.push({ offset: (at + 720) / RUN_MS, opacity: .56 }, { offset: (at + 920) / RUN_MS, opacity: .78 }, { offset: (next + 720) / RUN_MS, opacity: .56 });
+  }
+  return frames;
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
 
 /** Whether the trace has anything to move: a beat on it, or one that's come and is still to
  *  scroll in from its right end. A flat line stays as it is, and takes no drawing. */

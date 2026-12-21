@@ -99,10 +99,13 @@ function memoryMeter(l: Load): LoadMeter {
   return { key: 'memory', label: 'Memory', fill: 100 - l.memoryFree, value: `${100 - l.memoryFree}%`, detail: `${l.memoryFree}% free, ${says}`, level };
 }
 
+function diskWarning(d: Disk): string {
+  return d.level === 'strained' ? ', almost full' : d.level === 'busy' ? ', getting full' : '';
+}
+
 function diskMeter(d: Disk): LoadMeter {
   const used = d.size > 0 ? Math.max(0, Math.min(100, ((d.size - d.free) / d.size) * 100)) : 0;
-  const says = d.level === 'strained' ? ', almost full' : d.level === 'busy' ? ', getting full' : '';
-  return { key: 'disk', label: 'Disk', fill: used, value: `${Math.round(used)}%`, detail: `${diskBytes(d.free)} free of ${diskBytes(d.size)}${says}`, level: d.level };
+  return { key: 'disk', label: 'Disk', fill: used, value: `${Math.round(used)}%`, detail: `${diskBytes(d.free)} free of ${diskBytes(d.size)}${diskWarning(d)}`, level: d.level };
 }
 
 /** A disk's bytes as Finder counts them, in thousands: "8.3 GB", "120 GB", "1.2 TB". */
@@ -120,7 +123,7 @@ export function loadNumbers(l: Load): string {
   if (l.perCpu !== null) parts.push(`load ${l.perCpu} per CPU of ${l.cpus}`);
   if (l.memoryFree !== null) parts.push(`${l.memoryFree}% of memory free`);
   if (l.memoryShort) parts.push('memory getting short');
-  if (l.disk) parts.push(`${diskBytes(l.disk.free)} of disk free${l.disk.level === 'strained' ? ', almost full' : ''}`);
+  if (l.disk) parts.push(`${diskBytes(l.disk.free)} of disk free${diskWarning(l.disk)}`);
   return parts.join(', ');
 }
 
@@ -129,6 +132,26 @@ export function loadNumbers(l: Load): string {
 export function loadSentence(l: Load, name: string): string {
   const numbers = loadNumbers(l);
   return `${name} is ${l.level}${numbers ? `: ${numbers}` : ''}.`;
+}
+
+/** What most needs attention in the heartbeat's compact load section. */
+export function loadSummary(l: Load): string {
+  const level = loadWorst(l);
+  if (level === 'calm') return l.perCpu === null ? 'Memory pressure is low. CPU load is unavailable.' : 'The machine has room for more work.';
+  const strained = level === 'strained';
+  const reasons: string[] = [];
+  if ((l.cpuLevel ?? l.level) === level && l.perCpu !== null && l.perCpu >= 1) reasons.push(strained ? 'Tasks are waiting for CPUs.' : 'All CPUs are busy.');
+  if ((l.memoryLevel ?? (l.memoryShort ? 'busy' : 'calm')) === level) reasons.push(strained ? 'Memory pressure is critical.' : 'Memory is getting short.');
+  if (l.disk?.level === level) reasons.push(strained ? 'The disk is almost full.' : 'The disk is getting full.');
+  return reasons.join(' ') || loadSays(l);
+}
+
+/** Short enough to sit beside the number in a single row. */
+export function meterNote(m: LoadMeter, l: Load): string {
+  if (m.key === 'cpu' && l.perCpu !== null) return `${Math.round(Math.min(l.perCpu, 1) * l.cpus)} of ${l.cpus} busy`;
+  if (m.key === 'memory' && l.memoryFree !== null) return `${l.memoryFree}% free`;
+  if (m.key === 'disk' && l.disk) return `${diskBytes(l.disk.free)} free`;
+  return m.fill === null ? 'Unavailable' : m.detail;
 }
 
 /** A machine the quick panel offers to start on instead. */

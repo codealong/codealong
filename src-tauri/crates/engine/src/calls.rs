@@ -289,9 +289,10 @@ calls! {
     /// What the heartbeat's card says of the last hour and day (pulse.rs), its busiest session
     /// named as the board names it.
     fn pulse_card(c) -> Result<pulse::Card, String> {
-        let mut card = pulse::card(util::now_ms()).map_err(words)?;
+        let board = c.engine.board();
+        let mut card = pulse::card(util::now_ms(), &board.usage).map_err(words)?;
         if let Some(b) = card.busiest.as_mut() {
-            b.title = c.engine.board().session(&b.key).map(|(_, s)| s.title.clone());
+            b.title = board.session(&b.key).map(|(_, s)| s.title.clone());
         }
         Ok(card)
     }

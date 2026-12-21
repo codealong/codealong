@@ -1,6 +1,6 @@
 // How busy a machine is, in a word and a colored dot (src/machineLoad.ts): on each linked
 // machine's card in Settings › Devices, and beside each machine in the quick panel's machine menu.
-// The usage bar has this machine's at its end: a gauge alone, amber while it's busy or its disk
+// With Heartbeat off, the usage bar ends in a gauge, amber while the machine is busy or its disk
 // getting full, and words in the alert's colors while it's strained ("Machine strained", so it
 // isn't taken for a plan's usage) or its disk almost full. Resting the pointer on that, or a Tab
 // to it, shows a card (HoverCard.tsx): what its level means, how full its CPUs, memory and disk
@@ -9,9 +9,9 @@
 // pick from, and Settings is a dialog, drawn over the cards.
 
 import { chordSigns } from '../platform';
-import { CALMER_CHORD, LOAD_WORDS, loadAlert, loadHead, loadMeters, loadSays, loadSentence, loadWorst, type LoadMeter } from '../machineLoad';
+import { CALMER_CHORD, LOAD_WORDS, loadAlert, loadHead, loadMeters, loadSays, loadSentence, loadSummary, loadWorst, meterNote, type LoadMeter } from '../machineLoad';
 import type { DeviceView, Load } from '../types';
-import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
+import { HoverCard, useHoverCard } from './HoverCard';
 import { cx, Icon } from './primitives';
 
 interface LoadTagProps {
@@ -45,16 +45,18 @@ export function LoadTag({ load, name, bar, plain, others }: LoadTagProps) {
         {bar ? <Icon name="gauge" size={alert ? 13 : 14} /> : <i className="ca-load-dot" aria-hidden="true" />}
         {bar ? alert : LOAD_WORDS[load.level]}
       </span>
-      {card.open && <LoadCard card={card} load={load} name={name} others={others} />}
+      {card.open && (
+        <HoverCard card={card} label={`${name}: ${load.level}`} className="ca-loadcard">
+          <LoadDetails load={load} name={name} others={others} />
+        </HoverCard>
+      )}
     </>
   );
 }
 
-function LoadCard({ card, load, name, others }: { card: HoverCardState; load: Load; name: string; others?: readonly DeviceView[] }) {
-  const listed = others ?? [];
-  const calmOne = load.level === 'strained' && listed.some((d) => d.online && d.remoteControl && d.load?.level === 'calm');
+function LoadDetails({ load, name, others }: Pick<LoadTagProps, 'load' | 'name' | 'others'>) {
   return (
-    <HoverCard card={card} label={`${name}: ${load.level}`} className="ca-loadcard">
+    <>
       <div className="ca-hovercard-head">
         <span className={cx('ca-load', `is-${loadWorst(load)}`)}>
           <i className="ca-load-dot" aria-hidden="true" />
@@ -62,11 +64,44 @@ function LoadCard({ card, load, name, others }: { card: HoverCardState; load: Lo
         <span className="ca-loadcard-title">{loadHead(load, name)}</span>
       </div>
       <p className="ca-hovercard-meta">{loadSays(load)}</p>
-      <div className="ca-loadcard-meters">
-        {loadMeters(load).map((m) => (
-          <LoadBar key={m.key} meter={m} />
-        ))}
+      <LoadBars load={load} />
+      <OtherMachines load={load} others={others} />
+    </>
+  );
+}
+
+/** The heartbeat shares the load card's bars. Leave the longer explanation on the bar
+ *  itself for a pointer or a screen reader, and show the cause of a warning above the bars. */
+export function PulseLoad({ load }: { load: Load }) {
+  const level = loadWorst(load);
+  const label = load.level !== 'strained' && load.disk?.level === 'strained' ? 'Disk almost full' : LOAD_WORDS[level];
+  return (
+    <div className="ca-pulse-load">
+      <div className="ca-pulse-heading">
+        <Icon name="gauge" size={16} />Machine load
+        <span className={cx('ca-load', `is-${level}`)}><i className="ca-load-dot" aria-hidden="true" />{label}</span>
       </div>
+      <p className="ca-hovercard-meta">{loadSummary(load)}</p>
+      <LoadBars load={load} compact />
+    </div>
+  );
+}
+
+function LoadBars({ load, compact }: { load: Load; compact?: boolean }) {
+  return (
+    <div className="ca-loadcard-meters">
+      {loadMeters(load).map((m) => (
+        <LoadBar key={m.key} meter={m} compact={compact ? meterNote(m, load) : undefined} />
+      ))}
+    </div>
+  );
+}
+
+export function OtherMachines({ load, others }: Pick<LoadTagProps, 'load' | 'others'>) {
+  const listed = others ?? [];
+  const calmOne = load.level === 'strained' && listed.some((d) => d.online && d.remoteControl && d.load?.level === 'calm');
+  return (
+    <>
       {listed.length > 0 && (
         <div className="ca-hovercard-sec">
           <span className="ca-label">Your other machines</span>
@@ -85,7 +120,7 @@ function LoadCard({ card, load, name, others }: { card: HoverCardState; load: Lo
         </div>
       )}
       <p className="ca-hovercard-meta">Read every half a minute: the CPUs over the last five minutes, memory and disk as they are then.</p>
-    </HoverCard>
+    </>
   );
 }
 
@@ -93,9 +128,9 @@ const SEVERITY: Record<LoadMeter['level'], string> = { calm: 'is-normal', busy: 
 
 /** One of the card's bars, in the usage meters' track and colors (StatusBar.css), with what it
  *  says in words under it. */
-function LoadBar({ meter: m }: { meter: LoadMeter }) {
+function LoadBar({ meter: m, compact }: { meter: LoadMeter; compact?: string }) {
   return (
-    <div className={cx('ca-loadbar', 'ca-meter', SEVERITY[m.level])} data-meter={m.key}>
+    <div className={cx('ca-loadbar', 'ca-meter', SEVERITY[m.level])} data-meter={m.key} title={compact ? m.detail : undefined}>
       <span className="ca-loadbar-label">{m.label}</span>
       {m.fill === null ? (
         <span />
@@ -105,7 +140,7 @@ function LoadBar({ meter: m }: { meter: LoadMeter }) {
         </span>
       )}
       <span className="ca-meter-value">{m.value}</span>
-      <span className="ca-loadbar-detail">{m.detail}</span>
+      <span className="ca-loadbar-detail">{compact ?? m.detail}</span>
     </div>
   );
 }

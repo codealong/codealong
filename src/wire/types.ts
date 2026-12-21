@@ -5094,7 +5094,21 @@ busiest: PulseBusiest | null,
 /**
  * The models that wrote the most in the last hour, the most first.
  */
-models: Array<PulseShare>, };
+models: Array<PulseShare>, 
+/**
+ * Consumption of the five-hour limits in the last hour.
+ */
+plans: Array<PulsePlan>, };
+
+export type PulsePlan = { account: string, 
+/**
+ * End of the most recent interval, in milliseconds.
+ */
+asOf: number, 
+/**
+ * Percentage points used in each five minutes, oldest first. Missing is not zero.
+ */
+bars: Array<number | null>, hour: number | null, };
 
 export type PulseShare = { 
 /**

@@ -481,6 +481,10 @@ function samplePulseCard(board) {
   var first = null;
   (board.lanes || []).forEach(function (l) { (l.sessions || []).forEach(function (s) { if (!first) first = s; }); });
   return {
+    plans: (board.usage || []).filter(function (u) { return u.meters.some(function (m) { return m.key === 'session' && m.label === '5h'; }); }).map(function (u, i) {
+      var bars = [[1,0,1,2,1,1,0,1,2,1,2,3], [2,3,1,2,1,3,4,3,2,1,1,2], [0,1,0,1,0,0,1,1,0,2,1,1]][i % 3];
+      return { account: u.account, asOf: Date.now(), bars: bars, hour: bars.reduce(function (n, v) { return n + v; }, 0) };
+    }),
     hour: { calls: 2441, sessions: 31, output: 1129786, prompt: 408853773, cacheRead: 402720000, api: 38.42, unpriced: 0 },
     day: { calls: 31200, sessions: 74, output: 9820000, prompt: 5120000000, cacheRead: 5010000000, api: 612.5, unpriced: 0 },
     // As the engine has it: no less than the last sixty seconds.

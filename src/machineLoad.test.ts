@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadWorst } from './machineLoad';
+import { calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadSummary, loadWorst } from './machineLoad';
 import { repoKey } from './quick';
 import * as fx from './testing/fixtures';
 import type { DeviceView, Lane, Load, LoadLevel } from './types';
@@ -195,6 +195,13 @@ describe('a load in words', () => {
     expect(loadWorst({ ...l, level: 'strained', disk: { free: 40e9, size: 1e12, level: 'busy' } })).toBe('strained');
     expect(loadHead({ ...l, disk: { free: 5e9, size: 1e12, level: 'strained' } }, 'This machine')).toBe('This machine’s disk is almost full');
     expect(loadHead({ ...l, level: 'busy' }, 'Mac mini')).toBe('Mac mini is busy');
+  });
+
+  it('summarizes the highest pressure without blaming idle CPUs on an older reading', () => {
+    const busy = { ...load('busy', 0.4), memoryShort: true };
+    expect(loadSummary(busy)).toBe('Memory is getting short.');
+    expect(loadSummary({ ...busy, disk: { free: 5e9, size: 1e12, level: 'strained' } })).toBe('The disk is almost full.');
+    expect(loadSummary(load('strained'))).toBe('Tasks are waiting for CPUs.');
   });
 
   it('says what its level means only as far as it was measured', () => {

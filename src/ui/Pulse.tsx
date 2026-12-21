@@ -1,13 +1,14 @@
 // The heartbeat at the far end of the main window's status bar (StatusBar.tsx): a trace that beats
 // once for every model call on any of your accounts, as tall as what it wrote, in its account's
 // color in the Analytics window, and lies flat while nothing asks a model anything (pulse.ts draws
-// it; pulse.rs reads it from the token ledger). A click opens the Analytics window. Resting on it,
-// or a Tab to it, shows a card: how fast it beats and writes, the last hour and day, the busiest
+// it; pulse.rs reads it from the token ledger). It ends in a small glow showing this machine's current
+// load. A click opens the Analytics window. Resting on it or tabbing to it shows one card with
+// the machine's readings, how fast it beats and writes, the last hour and day, the busiest
 // session and models (a click on the session shows it), and for fun what that writing comes to in
 // typists, novels and War and Peace.
 //
 // It's an experiment (`[experimental] heartbeat`, Settings › Experimental), off as a new
-// config.toml has it: the engine then answers that it's off (pulse.rs `answer`), nothing shows, and
+// config.toml has it: the engine then answers that it's off (pulse.rs `answer`), the gauge stays, and
 // it's asked again only now and then, to show soon after it's turned on.
 //
 // It asks for the beats every couple of seconds while the window is shown, which keeps the ledger
@@ -17,13 +18,15 @@
 // a busy main thread doesn't make it stutter, and a flat line isn't drawn again at all. With
 // reduced motion asked for, it moves only as each reading comes.
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { pulse as readPulse, pulseCard, showMain } from '../api';
 import { agoPhrase, count } from '../format';
-import { BASELINE, BEHIND_MS, drawn, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, TRACE_W, typists, warAndPeace, type Placed, type Placing } from '../pulse';
+import { loadSentence, loadWorst } from '../machineLoad';
+import { BEHIND_MS, glow, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, TRACE_W, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { money, seriesColor, tokenCount } from '../spend';
-import type { Pulse as PulseNow } from '../types';
+import type { DeviceView, Load, PulsePlan, Pulse as PulseNow } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
+import { LoadTag, OtherMachines, PulseLoad } from './LoadTag';
 import { cx, Icon } from './primitives';
 
 /** How often it asks for the beats while the window's shown, and for the card's numbers while
@@ -33,7 +36,12 @@ const CARD_MS = 5_000;
 /** How often it asks while the heartbeat's turned off. */
 const OFF_ASK_MS = 15_000;
 
-interface Props {
+interface MachineProps {
+  load?: Load | null;
+  machines?: readonly DeviceView[];
+}
+
+interface Props extends MachineProps {
   /** The accounts in the order the Analytics window colors them. */
   order: string[];
   /** Opens the Analytics window. */
@@ -84,25 +92,25 @@ const canRun = () => typeof Element.prototype.animate === 'function';
 
 /** A reading of the heartbeat, with where its beats go after the reading before. */
 const readPlacing = (before: Placing | null) => readPulse().then((p) => place(p, before, Date.now()));
-const NONE: Placed[] = [];
 
-export function Pulse({ order, onOpen }: Props) {
+export function Pulse({ order, onOpen, load, machines }: Props) {
   const shown = useShown();
   const [every, setEvery] = useState(ASK_MS);
   const { value: read, error } = useAsked(readPlacing, every, shown);
   const wants = read && !read.on ? OFF_ASK_MS : ASK_MS;
   if (wants !== every) setEvery(wants);
   const card = useHoverCard();
-  if (!read?.on) return null;
-  const flat = !read || read.perMinute === 0;
-  const said = read ? `${count(read.perMinute, 'model call')} a minute, ${rate(read.perSecond)} tokens a second` : 'not read yet';
+  if (!read?.on) return load ? <LoadTag load={load} name="This machine" bar others={machines} /> : null;
+  const level = load && loadWorst(load);
+  const said = `${count(read.perMinute, 'model call')} a minute, ${rate(read.perSecond)} tokens a second`;
+  const machine = load ? ` ${loadSentence(load, 'This machine')}` : '';
   return (
     <>
       <button
         type="button"
         ref={(el) => void (card.anchor.current = el)}
-        className={cx('ca-pulse', flat && 'is-flat', !!error && 'is-stale')}
-        aria-label={`Heartbeat: ${said}. Show Analytics`}
+        className={cx('ca-pulse', read.perMinute === 0 && 'is-flat', !!error && 'is-stale', level && `is-${level}`)}
+        aria-label={`Heartbeat: ${said}.${machine} Show Analytics`}
         onClick={() => {
           card.close();
           onOpen();
@@ -112,11 +120,28 @@ export function Pulse({ order, onOpen }: Props) {
         onFocus={(e) => e.currentTarget.matches(':focus-visible') && card.show()}
         onBlur={card.hide}
       >
-        <Trace beats={read?.placed ?? NONE} order={order} runs={shown} />
+        <Trace beats={read.placed} order={order} runs={shown} />
+        {level && <Ember beats={read.placed} runs={shown} />}
       </button>
-      {card.open && <PulseCardView card={card} now={read} error={error} />}
+      {card.open && <PulseCardView order={order} card={card} now={read} error={error} load={load} machines={machines} />}
     </>
   );
+}
+
+/** The tip keeps its size between calls. Only pressure changes its color and spread. */
+function Ember({ beats, runs }: Pick<TraceProps, 'beats' | 'runs'>) {
+  const halo = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = halo.current;
+    if (!el || !runs || !canRun() || stillAsked()) return;
+    const frames = glow(beats, Date.now() - BEHIND_MS);
+    if (!frames.length) return;
+    // Keep the run linear so each keyframe lands at the call's time.
+    const run = el.animate(frames, { duration: RUN_MS, easing: 'linear' });
+    run.currentTime = 720;
+    return () => run.cancel();
+  }, [beats, runs]);
+  return <span className="ca-ember" aria-hidden="true"><span ref={halo} className="ca-ember-glow" /></span>;
 }
 
 interface TraceProps {
@@ -152,62 +177,105 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
   // Without a run (nothing on it, reduced motion, the window hidden), the strip stands still with
   // its right end now, and is drawn afresh at each reading.
   const origin = moves ? from : end;
+  const ink = useId();
+  const { path, stops } = waveform(beats, origin);
   return (
-    <span className="ca-pulse-trace" aria-hidden="true">
-      <svg className="ca-pulse-line" width={TRACE_W} height={TRACE_H} viewBox={`0 0 ${TRACE_W} ${TRACE_H}`}>
-        <path className="ca-pulse-base" d={BASELINE} />
-      </svg>
+    <span className="ca-pulse-trace" aria-hidden="true" style={{ width: TRACE_W, height: TRACE_H }}>
       <span ref={strip} className="ca-pulse-strip">
         <svg width={STRIP_W} height={TRACE_H} viewBox={`0 0 ${STRIP_W} ${TRACE_H}`}>
-          {drawn(beats, origin, STRIP_W).map(({ key, beat, d }) => (
-            <path key={key} className="ca-pulse-beat" d={d} style={{ stroke: seriesColor(beat.account, order) }} />
-          ))}
+          <defs>
+            <linearGradient id={ink} gradientUnits="userSpaceOnUse" x1="0" x2={STRIP_W}>
+              {stops.map(({ account, x, key }, i) => (
+                <stop key={key ?? i} className={key ? 'ca-pulse-beat' : undefined} offset={Math.max(0, Math.min(1, x / STRIP_W))}
+                  style={{ stopColor: account ? seriesColor(account, order) : 'var(--line-strong)' }} />
+              ))}
+            </linearGradient>
+          </defs>
+          <path className="ca-pulse-wave" d={path} stroke={`url(#${ink})`} />
         </svg>
       </span>
     </span>
   );
 }, (a, b) => a.beats === b.beats && a.runs === b.runs && a.order.join('\n') === b.order.join('\n'));
 
-interface CardProps {
+/** Changes in the five-hour allowance, never the totals already shown on the account chips. */
+function RecentPlans({ plans, order }: { plans: PulsePlan[]; order: string[] }) {
+  const scale = Math.max(4, ...plans.flatMap((p) => p.bars.map((v) => v ?? 0)));
+  const share = (v?: number | null) => v == null ? '—' : percent(v, 100);
+  return (
+    <div className="ca-pulse-plans ca-hovercard-sec">
+      <span className="ca-pulse-heading">Plan usage</span>
+      <span className="ca-hovercard-meta">Last 5 min</span>
+      <span className="ca-hovercard-meta">Last hour</span>
+      {plans.map(({ account, bars, hour, asOf }) => {
+        const color = seriesColor(account, order);
+        const at = new Date(asOf).toLocaleTimeString();
+        return (
+          <Fragment key={account}>
+            <span className="ca-pulse-plan" title={account}><i style={{ backgroundColor: color }} />{account}</span>
+            <span className="ca-pulse-history" style={{ color }} aria-hidden="true">
+              {bars.map((v, i) => (
+                <i key={i} className={cx(v == null && 'is-missing', v === 0 && 'is-zero')}
+                  style={{ height: `${100 * (v ?? 0) / scale}%` }}
+                  title={`${account} · ${new Date(asOf - (bars.length - i - 1) * 300_000).toLocaleTimeString()} · ${share(v)}`} />
+              ))}
+            </span>
+            <span title={`Five minutes to ${at}`}>{share(bars.at(-1))}</span>
+            <span title={`Hour to ${at}`}>{share(hour)}</span>
+          </Fragment>
+        );
+      })}
+      <p className="ca-hovercard-meta">Share of the 5-hour allowance used. Each bar spans 5 min.{plans.some((p) => p.hour == null || p.bars.at(-1) == null) && ' A dash means there aren’t enough readings.'}</p>
+    </div>
+  );
+}
+
+interface CardProps extends MachineProps {
+  order: string[];
   card: HoverCardState;
-  now: PulseNow | null;
+  now: PulseNow;
   error: string | null;
 }
 
 /** The card over the heartbeat, reading the last hour and day while it's up. */
-function PulseCardView({ card, now: p, error }: CardProps) {
+function PulseCardView({ order, card, now: p, error, load, machines }: CardProps) {
   const { value: c, error: cardError } = useAsked(pulseCard, CARD_MS, true);
   const at = Date.now();
-  const flat = !p || p.perMinute === 0;
+  const flat = p.perMinute === 0;
   const busiest = c?.busiest;
-  const people = p ? typists(p.perSecond) : 0;
-  const novel = p ? novelEvery(p.perSecond) : null;
+  const people = typists(p.perSecond);
+  const novel = novelEvery(p.perSecond);
   const tolstoy = c ? warAndPeace(c.day.output) : null;
   return (
-    <HoverCard card={card} label="Heartbeat" className="ca-pulsecard">
-      <div className="ca-hovercard-head">
-        <Icon name="activity-heartbeat" size={14} />
-        <span className="ca-pulsecard-rate">{flat ? 'Flatline' : `${count(p.perMinute, 'beat')} a minute`}</span>
-      </div>
-      <p className="ca-hovercard-meta">
-        {flat
-          ? p?.lastAt
-            ? `No model calls in the last minute: the last was ${agoPhrase(p.lastAt, at)}.`
-            : 'No model calls yet.'
-          : 'Each beat is a model call on one of your accounts, as tall as what it wrote, in its account’s color.'}
-      </p>
-      {(error || cardError) && <p className="ca-hovercard-error">Couldn’t read the heartbeat: {error ?? cardError}</p>}
-      <dl className="ca-pulsecard-rows">
-        <dt>Writing</dt>
-        <dd>{p ? `${rate(p.perSecond)} tokens a second` : '…'}</dd>
+    <HoverCard card={card} label={load ? 'Heartbeat and machine load' : 'Heartbeat'} className="ca-pulsecard">
+      {load && <PulseLoad load={load} />}
+      <div className={cx('ca-pulse-model', load && 'ca-hovercard-sec')}>
+        <div className="ca-pulse-heading">
+          <Icon name="activity-heartbeat" size={16} />Model usage
+          <span className="ca-hovercard-meta">Last minute</span>
+        </div>
+        <div className="ca-pulse-rates">
+          <span><strong>{p.perMinute.toLocaleString('en-US')}</strong> calls/min</span>
+          <span><strong>{rate(p.perSecond)}</strong> tokens/s</span>
+        </div>
+        {flat && <p className="ca-hovercard-meta">Flatline · {p.lastAt ? `No model calls in the last minute. The last was ${agoPhrase(p.lastAt, at)}.` : 'No model calls yet.'}</p>}
+        {(error || cardError) && <p className="ca-hovercard-error">Couldn’t read the heartbeat. {error ?? cardError}</p>}
         {c ? (
-          <>
+          <div className="ca-pulse-hour">
+            <span className="ca-hovercard-meta">Last hour</span>
+            <span>{count(c.hour.calls, 'call')} · {count(c.hour.sessions, 'session')} · {tokenCount(c.hour.output)} tokens written</span>
+          </div>
+        ) : !cardError && <p className="ca-hovercard-meta">Reading…</p>}
+      </div>
+      {!!c?.plans?.length && <RecentPlans plans={c.plans} order={order} />}
+      <details className="ca-pulse-more">
+        <summary>More details</summary>
+        {load && <OtherMachines load={load} others={machines} />}
+        <p className="ca-hovercard-meta">Each beat is a model call, colored by account and sized by tokens written.</p>
+        {c && (
+          <dl className="ca-pulsecard-rows">
             <dt>Busiest minute</dt>
             <dd>{rate(c.peakPerSecond)} a second, in the last hour</dd>
-            <dt>Last hour</dt>
-            <dd>
-              {count(c.hour.calls, 'call')} by {count(c.hour.sessions, 'session')}, {tokenCount(c.hour.output)} tokens written
-            </dd>
             {c.hour.prompt > 0 && (
               <>
                 <dt>From cache</dt>
@@ -250,25 +318,18 @@ function PulseCardView({ card, now: p, error }: CardProps) {
                 </dd>
               </>
             )}
-          </>
-        ) : (
-          !cardError && (
-            <>
-              <dt>Last hour</dt>
-              <dd>Reading…</dd>
-            </>
-          )
+          </dl>
         )}
-      </dl>
-      {(people > 0 || tolstoy) && (
-        <div className="ca-hovercard-sec">
-          <p className="ca-label">For fun</p>
-          {people > 0 && <p>As fast as {people === 1 ? 'one person' : `${people.toLocaleString('en-US')} people`} typing flat out</p>}
-          {novel && <p>A novel every {novel}</p>}
-          {tolstoy && <p>The last day: {tolstoy}</p>}
-        </div>
-      )}
-      <p className="ca-hovercard-meta ca-pulsecard-foot">{p?.asOf ? `Read ${agoPhrase(p.asOf, at)}. ` : ''}Click for Analytics.</p>
+        {(people > 0 || tolstoy) && (
+          <div className="ca-hovercard-sec">
+            <p className="ca-label">For fun</p>
+            {people > 0 && <p>As fast as {people === 1 ? 'one person' : `${people.toLocaleString('en-US')} people`} typing flat out</p>}
+            {novel && <p>A novel every {novel}</p>}
+            {tolstoy && <p>The last day amounts to {tolstoy}</p>}
+          </div>
+        )}
+        <p className="ca-hovercard-meta ca-pulsecard-foot">{p.asOf ? `Read ${agoPhrase(p.asOf, at)}. ` : ''}Click the heartbeat for Analytics.</p>
+      </details>
     </HoverCard>
   );
 }

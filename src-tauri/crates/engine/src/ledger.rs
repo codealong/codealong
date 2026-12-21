@@ -468,10 +468,15 @@ fn nudger() -> &'static Mutex<Option<Sender<Nudge>>> {
 
 /// Reads every account's records after `delay`, then what's new every minute or when nudged, and
 /// in between the files the watcher hears written, when it's asked to (`between_reads`).
+/// `board` supplies the latest plan readings for the heartbeat at each pass.
 /// `project_of` says the projects a session on the board may be about, by its key
 /// (`decisions::session_projects`), for which decision model may read its prompts (stance.rs
 /// `pass`).
-pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<String>>> + Send + 'static) {
+pub fn spawn(
+    delay: Duration,
+    board: impl Fn() -> std::sync::Arc<crate::model::Board> + Send + 'static,
+    project_of: impl Fn(&str) -> Option<Vec<Option<String>>> + Send + 'static,
+) {
     let (tx, rx) = channel::<Nudge>();
     *nudger().lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     FILLING.store(!path().exists(), Ordering::Relaxed);
@@ -490,12 +495,18 @@ pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<Str
         let mut known = Known::new();
         loop {
             let t = Instant::now();
-            let accounts = crate::config::current().map(|c| crate::harness::all_accounts(&c)).unwrap_or_default();
-            let analytics = crate::config::current().is_ok_and(|c| c.experimental.analytics);
+            let config = crate::config::current().ok();
+            let accounts = config.as_deref().map(crate::harness::all_accounts).unwrap_or_default();
+            let analytics = config.as_ref().is_some_and(|c| c.experimental.analytics);
             // Calls read before a subagent's were told apart are read again, once, for that.
             if analytics {
                 if let Err(e) = reread_for_subagents(&db) {
                     eprintln!("The token ledger couldn't start over for subagents' calls: {e:#}");
+                }
+            }
+            if let Some(cfg) = config.filter(|c| c.experimental.heartbeat) {
+                if let Err(e) = crate::pulse::plans::record(&db, &cfg.accounts, &board().usage, now_ms()) {
+                    eprintln!("The token ledger couldn't record recent plan usage: {e:#}");
                 }
             }
             let mut caught = catch_up_with(&db, &accounts, 0, Some(&mut known));
