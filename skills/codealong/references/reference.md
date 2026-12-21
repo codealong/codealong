@@ -2517,13 +2517,18 @@ Commands:
           their click on it has Codealong merge it, and you're told what came of it
   asks    Open asks awaiting your user's answer for a bot (defaults to your bot session
           when run inside one)
+  reply   From a bot's session: answer a teammate who asked you in your project's team
+          (a message from Codealong gives the ask's id, `q-…`): what you write is posted
+          in the thread they asked in, for everyone in it, naming them. Nothing else you
+          write reaches them. A few answers to one ask, within a day of it
   status  From a bot's session: set the bot's one-line status, what it's at in a few
           words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it
           again as it changes
   mcp     Codealong's own MCP server for a bot's session, over stdio, which Codealong
           hands the session as it starts or resumes (Claude Code, and sessions Codealong
-          runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak
-          for the bot by its session numbered `--n` while that's the bot's session now
+          runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status` and
+          `reply` speak for the bot by its session numbered `--n` while that's the bot's
+          session now
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2777,6 +2782,13 @@ Options:
           their own terminal or the bot's settings: an agent's session may only turn it
           off
 
+      --team[=<YES|NO>]
+          Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on
+          the team who writes @ and its name in a channel, or in a direct message with
+          your user, sends it the thread, and it answers there with its `reply` tool
+          (`bot reply`). Only your user turns it on, from their own terminal or the
+          bot's settings: an agent's session may only turn it off
+
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
 
@@ -2928,6 +2940,13 @@ Options:
           takes one without asking its user first. Only your user turns it on, from
           their own terminal or the bot's settings: an agent's session may only turn it
           off
+
+      --team[=<YES|NO>]
+          Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on
+          the team who writes @ and its name in a channel, or in a direct message with
+          your user, sends it the thread, and it answers there with its `reply` tool
+          (`bot reply`). Only your user turns it on, from their own terminal or the
+          bot's settings: an agent's session may only turn it off
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
@@ -3286,6 +3305,37 @@ Options:
           Print help
 ```
 
+## codealong bot reply
+
+```
+From a bot's session: answer a teammate who asked you in your project's team (a message
+from Codealong gives the ask's id, `q-…`): what you write is posted in the thread they
+asked in, for everyone in it, naming them. Nothing else you write reaches them. A few
+answers to one ask, within a day of it
+
+Usage: codealong bot reply [OPTIONS] <ASK> <TEXT>
+
+Arguments:
+  <ASK>
+          The ask's id, as the message that brought it says it
+
+  <TEXT>
+          What to post, in Markdown; `-` reads it from stdin
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong bot status
 
 ```
@@ -3317,8 +3367,8 @@ Options:
 ```
 Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the
 session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its
-tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak for the bot by its session
-numbered `--n` while that's the bot's session now
+tools `say`, `ask`, `asks`, `dismiss_ask`, `status` and `reply` speak for the bot by its
+session numbered `--n` while that's the bot's session now
 
 Usage: codealong bot mcp [OPTIONS] --n <N> <BOT>
 

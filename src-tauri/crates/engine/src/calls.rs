@@ -1073,6 +1073,13 @@ calls! {
         crate::sharing::network::links::request(&c.engine, caller.as_deref(), &key, &to, send.as_deref()).map_err(words)
     }
 
+    // A bot's session answering what a teammate asked it (sharing/network/botasks.rs): only the
+    // bot that was asked, from its session now, and only into the thread that asked it.
+    fn team_bot_reply(c, ask: String, text: String) -> Result<crate::sharing::network::botasks::Answered, String> {
+        let caller = caller_session(c)?.ok_or_else(|| "Only a bot's session answers a teammate's ask, with its reply tool.".to_string())?;
+        crate::sharing::network::botasks::reply(&c.engine, &caller, &ask, &text).map_err(words)
+    }
+
     /// Teammates' shared work beside yours (sharing/teamlanes.rs): each person, and their shared
     /// worktrees as lanes, for one project or every one.
     fn team_lanes(c, project: Option<String>) -> Result<crate::sharing::teamlanes::TeamLanes, String> {

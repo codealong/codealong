@@ -1,17 +1,22 @@
 import { useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { typed } from '../platform';
 import { mine, online, people, person } from '../team';
-import { completeName, completing, inlineMentions, mentioned, mentionPeople } from '../teamMentions';
+import { asMembers, completeName, completing, inlineMentions, isBot, knownBots, mentioned, mentionPeople, type MentionBot } from '../teamMentions';
 import type { TeamPost, TeamView } from '../types';
 import { SlashList } from './SlashList';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
-export function useTeamMentions(view: TeamView | undefined, body: string, edit: (text: string) => void, direct?: string) {
+/** The teammates an @ names in a box, listed as it's typed, and with `bots`, the bots the team may
+ *  ask there (teamMentions.ts `teamBots`): `ids` the people named, whom the post mentions, and
+ *  `asked` the bots, which answer in its thread. */
+export function useTeamMentions(view: TeamView | undefined, body: string, edit: (text: string) => void, direct?: string, bots: MentionBot[] = []) {
   const [cursor, setCursor] = useState<{field: Field; at: number}>();
   const [pick, setPick] = useState(0);
-  const members = mentionPeople(view, direct);
-  const ids = mentioned(body, members);
+  const members = [...mentionPeople(view, direct), ...asMembers(bots)];
+  const named = mentioned(body, members);
+  const ids = named.filter((id) => !isBot(id));
+  const asked = bots.filter((b) => named.includes(asMembers([b])[0].id));
   const list = cursor && completing(body, cursor.at, members);
   const selected = list && pick < list.options.length ? pick : 0;
   const onSelect = (e: SyntheticEvent<Field>) => {
@@ -41,19 +46,26 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
     return true;
   };
   // Listed as a reply box lists the skills a slash names (SlashList.tsx), above the box.
-  const menu = list && view && <SlashList sigil="@" label="Mention a teammate" active={selected} onHover={setPick} onPick={(o) => complete(o.name)}
-    options={list.options.map(({name, id}) => ({id, name, about: online(view, id) ? 'Online' : 'Offline'}))} />;
-  return {ids, menu, onSelect, onKeyDown, close: () => setCursor(undefined)};
+  const about = (id: string) => {
+    const bot = bots.find((b) => asMembers([b])[0].id === id);
+    if (!bot) return online(view!, id) ? 'Online' : 'Offline';
+    return (mine(view!, bot.computer) ? 'Your bot' : person(view!, bot.computer) + '’s bot') + ': answers in the thread';
+  };
+  const menu = list && view && <SlashList sigil="@" label="Mention a teammate or a bot" active={selected} onHover={setPick} onPick={(o) => complete(o.name)}
+    options={list.options.map(({name, id}) => ({id, name, about: about(id)}))} />;
+  return {ids, asked, menu, onSelect, onKeyDown, close: () => setCursor(undefined)};
 }
 
+/** A message's text with the people it mentions picked out, and the bots it asks. */
 export function MentionText({view, post}: {view: TeamView; post: TeamPost}) {
-  const spans = inlineMentions(post.body, people(view)).filter(({id}) => post.mention.includes(id));
+  const spans = inlineMentions(post.body, [...people(view), ...knownBots(view)]).filter(({id}) => isBot(id) || post.mention.includes(id));
   const separate = post.mention.filter((id) => !spans.some((s) => s.id === id));
   let from = 0;
   return <>{separate.map((k) => <strong key={k}>@{mine(view, k) ? 'You' : person(view, k)} </strong>)}
     {spans.map(({id, start, end}) => {
       const prefix = post.body.slice(from, start);
       from = end;
-      return <span key={start}>{prefix}<strong title={person(view, id)}>{post.body.slice(start, end)}</strong></span>;
+      return <span key={start}>{prefix}<strong className={isBot(id) ? 'is-bot' : undefined} title={isBot(id) ? 'A bot: it answers in the thread' : person(view, id)}>
+        {post.body.slice(start, end)}</strong></span>;
     })}{post.body.slice(from)}</>;
 }

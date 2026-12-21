@@ -1,11 +1,38 @@
 // Resolve names only inside the selected project, once per person, never by
 // substring. Keep the original spelling in text and use member ids for delivery.
 import { mine, people, personId } from './team';
-import type { ProjectMember, TeamView } from './types';
+import type { ProjectMember, TeamMessage, TeamView } from './types';
 
 export function mentionPeople(view?: TeamView, direct?: string) {
   if (!view) return [];
   return people(view).filter((m) => !mine(view, m.id) && (!direct || m.id === personId(view, direct)));
+}
+
+/** What a bot is listed by among the people an @ names: its own kind of id, which never goes in a
+ *  post's mentions, since only people are mentioned (the engine refuses anyone else). */
+const BOT = 'bot:';
+export const isBot = (id: string) => id.startsWith(BOT);
+
+/** A bot the team may ask (engine sharing/network/botasks.rs), on the computer that says it. */
+export interface MentionBot {
+  id: string;
+  name: string;
+  emoji?: string;
+  /** The computer it runs on, which answers. */
+  computer: string;
+}
+
+/** The bots that online computers `from` (every one, if none given) say the team may ask, in
+ *  their presence: a computer offline offers none, since nothing would answer. */
+export function teamBots(view?: TeamView, from?: (computer: string) => boolean): MentionBot[] {
+  if (!view) return [];
+  return view.active.filter((a) => !from || from(a.member)).flatMap((a) =>
+    (a.presence.bots ?? []).map((b) => ({id: b.id, name: b.name, emoji: b.emoji, computer: a.member})));
+}
+
+/** Bots as the people an @ names, for completing and finding their names alike. */
+export function asMembers(bots: MentionBot[]): ProjectMember[] {
+  return bots.map((b) => ({id: BOT + b.id, name: b.name, comment: false}));
 }
 
 function handles(members: ProjectMember[]) {
@@ -57,4 +84,33 @@ export function completing(body: string, caret: number, members: ProjectMember[]
   options.sort((a, b) => Number(b.name.toLowerCase() === prefix) - Number(a.name.toLowerCase() === prefix));
   const start = caret - word[1].length;
   return {options, start, whole: mentioned('@' + prefix, members).length > 0};
+}
+
+/** How a bot's answer's anchor starts (engine sharing/network/botasks.rs `ANSWER`): then the bot's
+ *  id as the team knows it, and its name. */
+const ANSWER = 'codealong.bot/1/';
+
+/** The bot whose answer a message is, by its anchor; none for anyone's own message. */
+export function botAnswer(m: TeamMessage): {id: string; name: string} | null {
+  const rest = m.post.anchor?.startsWith(ANSWER) ? m.post.anchor.slice(ANSWER.length) : null;
+  const cut = rest?.indexOf('/') ?? -1;
+  return rest && cut > 0 && rest.length > cut + 1 ? {id: rest.slice(0, cut), name: rest.slice(cut + 1)} : null;
+}
+
+/** Each view's bots, worked out once: every message drawn asks (`MentionText`), and a view is
+ *  read again as a whole, so one is never out of date. */
+const known = new WeakMap<TeamView, ProjectMember[]>();
+
+/** Every bot a room's messages can name: those offered now, and those that have answered there. */
+export function knownBots(view: TeamView): ProjectMember[] {
+  const kept = known.get(view);
+  if (kept) return kept;
+  const answered = view.messages.flatMap((m) => {
+    const b = botAnswer(m);
+    return b ? [{id: b.id, name: b.name, computer: m.author}] : [];
+  });
+  const all = [...teamBots(view), ...answered];
+  const found = asMembers(all.filter((b, i) => all.findIndex((x) => x.id === b.id) === i));
+  known.set(view, found);
+  return found;
 }

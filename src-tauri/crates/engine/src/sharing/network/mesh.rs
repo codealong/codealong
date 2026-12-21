@@ -45,8 +45,9 @@ impl State {
     }
 
     fn apply_exchange(&mut self, room: &str, peer: &str, update: Exchange, now: i64, path: &std::path::Path) -> Result<()> {
-        let Exchange { have, batch, presence, .. } = update;
+        let Exchange { have, batch, mut presence, .. } = update;
         ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
+        super::botasks::tidy(&mut presence);
         let r = self.local.rooms.values().find(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
         r.member(&self.local.me)?;
         let new_peer = r.member(peer).is_err();

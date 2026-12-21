@@ -1,6 +1,7 @@
 //! `codealong bot mcp <id> --n <n>`: Codealong's own MCP server for a bot's session, over stdio,
 //! which the session's harness is handed as it starts or resumes (`harness::BotTools`). Its tools
-//! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), spoken for the
+//! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), and `bot reply`,
+//! which answers a teammate in its team's thread (sharing/network/botasks.rs), spoken for the
 //! bot by its session numbered `n` while that's the bot's session now: one taken over from can't
 //! speak for it. A session that's just started may not be on the board yet when it first speaks,
 //! so a call waits a moment for it.
@@ -171,11 +172,32 @@ fn tools() -> Value {
                 "required": ["line"],
             },
         },
+        {
+            "name": "reply",
+            "description": "Answer a teammate who asked you in your project's team, by the ask's id (`q-…`), which Codealong's message that brought it gives: what you write is posted in the thread they asked in, for everyone in it, naming them. Nothing else you write reaches them, your last words included. A few answers to one ask, within a day of it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ask": { "type": "string", "description": "The ask's id." },
+                    "text": { "type": "string", "description": "What to post, in Markdown." },
+                },
+                "required": ["ask", "text"],
+            },
+        },
     ])
 }
 
 /// Runs tool `tool` for the bot's session `tools.n`: what it said, or why it didn't.
 fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
+    if tool == "reply" {
+        // Posted by the server, which has the team and checks this session is the asked bot's.
+        let field = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).ok_or_else(|| format!("Say what with `{name}`."));
+        let (ask, text) = (field("ask")?, field("text")?);
+        let c = Client::new(false, super::may_start_server(), false);
+        let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply", json!({ "ask": ask, "text": text })).map_err(crate::util::words)?;
+        return Ok(format!("Posted in {} on the {} team.{}", answered.place, answered.project,
+            if answered.left == 0 { " That was your last answer to that ask." } else { "" }));
+    }
     if tool == "asks" {
         let (key, _board, cfg, reader) = speaker(tools)?;
         let reader = mcp_reader(reader, &key);

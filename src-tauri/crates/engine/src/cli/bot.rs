@@ -72,13 +72,21 @@ pub(super) enum BotCmd {
         /// The bot (`bot:<slug>`, slug, name or id). Optional when run from inside a bot's session.
         bot: Option<String>,
     },
+    /// From a bot's session: answer a teammate who asked you in your project's team (a message from Codealong gives the ask's id, `q-…`): what you write is posted in the thread they asked in, for everyone in it, naming them. Nothing else you write reaches them. A few answers to one ask, within a day of it.
+    Reply {
+        /// The ask's id, as the message that brought it says it.
+        ask: String,
+        /// What to post, in Markdown; `-` reads it from stdin.
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
     /// From a bot's session: set the bot's one-line status, what it's at in a few words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it again as it changes.
     Status {
         /// The line; `-` reads it from stdin.
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
-    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak for the bot by its session numbered `--n` while that's the bot's session now.
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status` and `reply` speak for the bot by its session numbered `--n` while that's the bot's session now.
     Mcp {
         /// The bot, by its id.
         bot: String,
@@ -207,6 +215,9 @@ pub(super) struct BotOptions {
     /// Let its messages go as your user's would (a new bot's don't), or not (`=no`): with --may-send, a session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and one that skips permission prompts takes one without asking its user first. Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_wake: Option<bool>,
+    /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) team: Option<bool>,
     /// Paused: the schedules that wake it are skipped.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
@@ -342,6 +353,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             face = FaceAsk::of(&a.options);
             let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
             only_yours_wakes(c, None, &b)?;
+            only_you_open_it(c, None, &b)?;
             Op::Save { bot: b }
         }
         BotCmd::Edit(e) => {
@@ -375,6 +387,14 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         BotCmd::Attach(a) => return attach(c, a, json),
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
+        BotCmd::Reply { ask, text } => {
+            let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply",
+                serde_json::json!({"ask": ask, "text": message_of(Some(text), None)?}))?;
+            if json { return print_json(&answered); }
+            println!("Posted in {} on the {} team{}.", answered.place, answered.project,
+                if answered.left == 0 { ", your last answer to that ask".to_string() } else { String::new() });
+            return Ok(());
+        }
         BotCmd::Asks { bot } => return list_asks(c, bot.as_deref(), json),
         BotCmd::Ask(a) => ask_op(a)?,
         // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
@@ -451,6 +471,7 @@ impl Edit {
 fn edited(c: &mut Client, was: &Bot, e: &Edit) -> Result<Bot> {
     let mut b = with_bot_options(c, was.clone(), e.options.clone(), false)?;
     only_yours_wakes(c, Some(was), &b)?;
+    only_you_open_it(c, Some(was), &b)?;
     if let Some(name) = &e.name {
         b.name = name.clone();
     }
@@ -596,6 +617,18 @@ fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
     }
     if find_me(c)?.0.is_some() {
         bail!("Only your user can let a bot's messages go as theirs (--may-wake): in the bot's settings in Codealong, or with `codealong bot edit {} --may-wake` in their own terminal. Nothing was changed.", b.slug);
+    }
+    Ok(())
+}
+
+/// Letting a bot's project's team ask it (`Bot::team`) is your user's to turn on, never an agent's:
+/// what a teammate writes then steers what it does on this machine. Turning it off is anyone's.
+fn only_you_open_it(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
+    if !b.team || was.is_some_and(|w| w.team) {
+        return Ok(());
+    }
+    if find_me(c)?.0.is_some() {
+        bail!("Only your user can let a bot's team ask it (--team): in the bot's settings in Codealong, or with `codealong bot edit {} --team` in their own terminal. Nothing was changed.", b.slug);
     }
     Ok(())
 }
@@ -885,6 +918,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(wake) = o.may_wake {
         b.may.wake = wake;
+    }
+    if let Some(team) = o.team {
+        b.team = team;
     }
     if let Some(paused) = o.paused {
         b.paused = paused;

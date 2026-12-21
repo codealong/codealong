@@ -178,6 +178,14 @@ It requires the team's local `agentLinks` permission. The agent and target must 
 be in this computer's current publication. Only queue the fixed DM and its native
 session link after rechecking the preview against the session, permissions, person
 and their exact admitted computers. Never accept caller-supplied message text here.
+The other is `team_bot_reply` (`sharing/network/botasks.rs`): a bot its user lets the team
+ask (`Bot::team`, turned on only by the user) answers an ask with its own text, but only from
+its session now, only the bot that was asked, and only into the thread that asked it (an
+anchor `codealong.bot/1/<team id>/<name>` marks the post as the bot's). Its bots go in this
+computer's presence (`TeamPresence::bots`), not in the signed activity feed, so an older
+`cap2` replica still verifies the feed; what another computer says there is cut to its shape
+(`botasks::tidy`). An answer never asks a bot, and only channels and direct messages with
+this computer ask one: never a session's or PR's discussion.
 
 Only the creator orders posts in original `cap1` teams. They require a
 live host for membership refresh. Opt-in `cap2` teams exchange signed public data between

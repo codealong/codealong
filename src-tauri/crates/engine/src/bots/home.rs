@@ -163,6 +163,7 @@ fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<sup
         quiet: edit.quiet,
         paused: edit.paused,
         may: edit.may,
+        team: edit.team,
         ..current.clone()
     })
 }
