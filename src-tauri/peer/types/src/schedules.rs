@@ -30,18 +30,19 @@ impl Shared {
 }
 
 /// What a machine that lacks newer schedule capabilities (`proto::SCHEDULES_ONCE`,
-/// `proto::SCHEDULES_COMMAND`) is sent of `shared`: any schedule it can't read or hold is left out
+/// `proto::SCHEDULES_COMMAND`, `proto::SCHEDULES_SPARE`) is sent of `shared`: any schedule it can't read or hold is left out
 /// and said gone as of just before its latest change, so a copy it took before the switch goes (a
 /// copy goes when it's older than that). Just before, so the change itself is newer than the word
 /// it went: a machine that hears the word back from it still takes the change in, and drops the
 /// word once it has (schedules/machines.rs `merged`).
-pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool) -> Shared {
-    if knows_once && knows_command {
+pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool, knows_spare: bool) -> Shared {
+    if knows_once && knows_command && knows_spare {
         return shared.clone();
     }
     let drop = |x: &SharedSchedule| {
         (!knows_once && x.schedule.get("once").and_then(serde_json::Value::as_bool) == Some(true))
             || (!knows_command && x.schedule.get("run").and_then(|r| r.get("to")).and_then(serde_json::Value::as_str) == Some("command"))
+            || (!knows_spare && x.schedule.get("when").and_then(|w| w.get("kind")).and_then(serde_json::Value::as_str) == Some("spare"))
     };
     let mut out = Shared { list: shared.list.iter().filter(|x| !drop(x)).cloned().collect(), gone: shared.gone.clone() };
     for x in shared.list.iter().filter(|x| drop(x)) {
@@ -54,10 +55,11 @@ pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool) -> Share
     out
 }
 
-/// What a machine that doesn't keep `once` (`proto::SCHEDULES_ONCE`) or command-only schedules
-/// (`proto::SCHEDULES_COMMAND`) is sent of `shared`.
+/// What a machine that doesn't keep `once` (`proto::SCHEDULES_ONCE`), command-only schedules
+/// (`proto::SCHEDULES_COMMAND`) or schedules on spare usage (`proto::SCHEDULES_SPARE`) is sent of
+/// `shared`.
 pub fn for_older(shared: &Shared) -> Shared {
-    for_peer(shared, false, false)
+    for_peer(shared, false, false, false)
 }
 
 /// One schedule, as the machine that sends it has it.
@@ -166,12 +168,31 @@ mod tests {
             ],
             gone: Vec::new(),
         };
-        let without_cmd = for_peer(&shared, true, false);
+        let without_cmd = for_peer(&shared, true, false, true);
         assert_eq!(without_cmd.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
         assert_eq!(without_cmd.gone, vec![Gone { id: "s-2".into(), at: 89 }]);
-        let with_both = for_peer(&shared, true, true);
+        let with_both = for_peer(&shared, true, true, true);
         assert_eq!(with_both.list.len(), 2);
         assert!(with_both.gone.is_empty());
+    }
+
+    /// A machine from before schedules ran on spare usage can't read the kind: it would skip the
+    /// copy and go on running the one it had before the switch, so it's told that one is gone.
+    #[test]
+    fn a_machine_that_doesnt_know_spare_usage_gets_no_schedule_that_runs_on_it() {
+        let copy = |id: &str, schedule: serde_json::Value| SharedSchedule { id: id.into(), schedule, able: true, ..SharedSchedule::default() };
+        let shared = Shared {
+            list: vec![
+                copy("s-1", serde_json::json!({ "id": "s-1", "when": { "kind": "time", "rule": "daily 9:00" }, "updatedAt": 50 })),
+                copy("s-2", serde_json::json!({ "id": "s-2", "when": { "kind": "spare", "left": 30, "before": "8h" }, "updatedAt": 90 })),
+            ],
+            gone: Vec::new(),
+        };
+        let without = for_peer(&shared, true, true, false);
+        assert_eq!(without.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
+        assert_eq!(without.gone, vec![Gone { id: "s-2".into(), at: 89 }]);
+        assert_eq!(for_older(&shared).gone, vec![Gone { id: "s-2".into(), at: 89 }]);
+        assert_eq!(for_peer(&shared, true, true, true), shared);
     }
 
     #[test]
