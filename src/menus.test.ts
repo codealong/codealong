@@ -372,9 +372,12 @@ describe('sessionMenu', () => {
   });
 
   it('deletes a bot from its current session’s menu, after Edit bot…, where the window can ask', () => {
-    const [editBot, deleteBot] = [vi.fn(), vi.fn()];
+    const [archiveBot, editBot, deleteBot] = [vi.fn(), vi.fn(), vi.fn()];
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
-    expect(labels(sessionMenu(lane(), own, { ...base, editBot, deleteBot })).slice(0, 4)).toEqual(['Start afresh', 'Edit bot…', 'Delete bot…', '-']);
+    expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 5)).toEqual(['Start afresh', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
+    sessionActions(lane(), own, { ...base, archiveBot }).archiveBot?.run();
+    expect(archiveBot).toHaveBeenCalledWith('b-sec');
+    expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, archiveBot }).archiveBot).toBeUndefined();
     sessionActions(lane(), own, { ...base, deleteBot }).deleteBot?.run();
     expect(deleteBot).toHaveBeenCalledWith('b-sec');
     // Not from an earlier session of its, which another took over from.
@@ -797,6 +800,7 @@ describe('what each window can do to a session', () => {
     boards: ['main'],
     related: ['main'],
     selectFinished: ['main'],
+    archiveBot: ['main'],
     editBot: ['main'],
     deleteBot: ['main'],
     deleteSession: ['main'],
@@ -825,6 +829,7 @@ describe('what each window can do to a session', () => {
     ownTerminal: { run: noop, has: false },
     todos: [{ label: 'Add to todo', items: [] }],
     rename: noop,
+    archiveBot: noop,
     editBot: noop,
     deleteBot: noop,
     deleteSession: noop,

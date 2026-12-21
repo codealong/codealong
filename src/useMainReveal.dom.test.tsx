@@ -64,6 +64,7 @@ function depsFor(over: Partial<MainRevealDeps> = {}): MainRevealDeps {
     setSnoozing: vi.fn(),
     setRevealFind: vi.fn(),
     setShowArchived: vi.fn(),
+    setShowArchivedBots: vi.fn(),
     setShowDonePrs: vi.fn(),
     setOpenGroups: vi.fn(),
     setOpenPrGroups: vi.fn(),
@@ -404,10 +405,11 @@ describe('useMainReveal bots', () => {
     expect(setSelectedKey).toHaveBeenCalledWith('/p/northwind::claude:claude:bot-sec');
   });
 
-  it('reveals a bot’s stand-in panel in Sessions when it has no live session', async () => {
+  it.each([undefined, 10])('reveals a bot’s stand-in panel in Sessions, archived at %s', async (archivedAt) => {
     const lane = fx.lane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
-    const bot = botItem('b-rel', { slug: 'release', project: 'Northwind', worktree: lane.id });
+    const bot = botItem('b-rel', { archivedAt, slug: 'release', project: 'Northwind', worktree: lane.id });
 
+    const setShowArchivedBots = vi.fn();
     const pickProject = vi.fn();
     const setView = vi.fn();
     const setSelectedKey = vi.fn();
@@ -428,6 +430,7 @@ describe('useMainReveal bots', () => {
             groupedTodos: null,
           } as unknown as MainRevealDeps['lists'],
           prefs: { ...depsFor().prefs, setView },
+          setShowArchivedBots,
           pickProject,
           setSelectedKey,
           unfoldSessionRow,
@@ -444,6 +447,7 @@ describe('useMainReveal bots', () => {
     act(() => callReveal({ kind: 'bot', id: 'b-rel' }));
     await settle();
 
+    expect(setShowArchivedBots.mock.calls).toEqual(archivedAt ? [[true]] : []);
     expect(pickProject).not.toHaveBeenCalled();
     expect(setView).toHaveBeenCalledWith('sessions');
     expect(unfoldSessionRow).toHaveBeenCalledWith('/p/northwind::bot:b-rel');

@@ -156,7 +156,8 @@ pub fn schedule(bot: &Bot) -> Schedule {
     Schedule {
         id: bot.id.clone(),
         name: bot.name.clone(),
-        paused: bot.paused,
+        paused: bot.paused || bot.archived_at.is_some(),
+        bot_archived: bot.archived_at.is_some(),
         when: When::Fired,
         run: schedules::Run {
             to: To::Thread,
@@ -183,6 +184,11 @@ pub fn schedule(bot: &Bot) -> Schedule {
 
 /// The schedules with the bots among them, as the scheduler runs them.
 pub fn with_bots(mut file: schedules::File, bots: &File) -> schedules::File {
+    let archived: HashSet<_> = bots.bots.iter().filter(|b| b.archived_at.is_some()).map(|b| &b.id).collect();
+    for s in file.schedules.iter_mut().filter(|s| s.run.to == To::Bot && archived.contains(&s.run.bot)) {
+        s.bot_archived = true;
+        s.paused = true;
+    }
     file.schedules.extend(bots.bots.iter().map(schedule));
     file
 }
@@ -291,6 +297,8 @@ pub enum Op {
     },
     /// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again.
     Pause { id: String, paused: bool },
+    /// Hide the bot after its current turn, refusing new work immediately, or restore it.
+    Archive { id: String, archived: bool },
     /// Starts its session afresh: a new one takes over now, from its notes, and the one it had is
     /// marked done once the new one has shown.
     Fresh { id: String },
@@ -644,6 +652,42 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
     apply_locked(support, op, by, board, cfg, now)
 }
 
+/// An archived bot still owns its name, session and conversation. A stale window or
+/// another device must not wake it even when it names that session directly.
+pub(crate) fn available(bot: &Bot) -> Result<()> {
+    if bot.archived_at.is_some() {
+        bail!("{} is archived. Restore it from its conversation first.", bot.name);
+    }
+    Ok(())
+}
+
+/// The caller holds the same home lock as scheduler planning. Keep the session and
+/// its history. On restore, rearm wakes from now even if the scheduler slept through
+/// the entire archive. Never edit the bot's or an individual schedule's pause switch.
+fn archive_in(support: &std::path::Path, id: &str, archived: bool, now: i64) -> Result<Bot> {
+    let file = load_in(support)?;
+    let Some(bot) = file.find(id) else { bail!("There's no bot named {id}.") };
+    if bot.archived_at.is_some() == archived {
+        return Ok(bot.clone());
+    }
+    if !archived {
+        let file = schedules::load_in(support)?;
+        let wakes: HashSet<_> = file.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| &s.id).collect();
+        schedules::change_runs_in(support, |runs| {
+            runs.fired.retain(|f| !wakes.contains(&f.schedule));
+            for id in wakes {
+                schedules::resumed(runs.of.entry(id.clone()).or_default(), now);
+            }
+        })?;
+    }
+    change_in(support, |file| {
+        let Some(b) = file.bots.iter_mut().find(|b| b.id == bot.id) else { bail!("The bot is no longer here.") };
+        b.archived_at = archived.then_some(now);
+        b.updated_at = now;
+        Ok(b.clone())
+    })
+}
+
 /// A deleted bot lets its helpers go. One moved to a different machine still needs them.
 fn retire_in(r: &mut Runs, id: &str, now: i64, keep_helpers: bool) {
     // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
@@ -706,6 +750,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
             schedules::change_runs_in(support, |r| retire_in(r, &bot.id, now, false))?;
             OpResult::Removed { removed: bot.id }
         }
+        Op::Archive { id, archived } => OpResult::Bot(archive_in(support, &id, archived, now)?),
         Op::Pause { id, paused } => OpResult::Bot(change_in(support, |file| {
             let bot = found(file, &id)?;
             let b = file.bots.iter_mut().find(|b| b.id == bot.id).expect("found");
@@ -715,6 +760,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         })?),
         Op::Fresh { id } => {
             let bot = found(&load_in(support)?, &id)?;
+            available(&bot)?;
             let asked = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, by_hand: true, fresh: true, ..Fired::default() };
             schedules::change_runs_in(support, |r| r.fired.push(asked.clone()))?;
             OpResult::Sent(asked)
@@ -807,6 +853,8 @@ pub(crate) fn wont_save_in(support: &std::path::Path, bot: &Bot, cfg: &Config) -
 
 pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
     let mut bot = tidied(bot);
+    // Only Archive changes this, never an edit from a stale window.
+    bot.archived_at = None;
     if let Err(why) = check(&bot, cfg) {
         bail!("{why}");
     }
@@ -817,6 +865,7 @@ pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg
         }
         match old.map(|i| &file.bots[i]) {
             Some(was) => {
+                available(was)?;
                 bot.created_at = was.created_at;
                 bot.created_by = was.created_by.clone();
             }
@@ -850,6 +899,9 @@ pub(crate) fn post_in(support: &std::path::Path, asked: Fired) -> Result<()> {
 
 fn post_locked(support: &std::path::Path, asked: Fired) -> Result<()> {
     home::can_post(support, &asked.schedule)?;
+    if let Some(bot) = load_in(support)?.find(&asked.schedule) {
+        available(bot)?;
+    }
     schedules::change_runs_in(support, |r| r.fired.push(asked))?;
     schedules::runner::poke();
     Ok(())
@@ -868,7 +920,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
             let triggers: Vec<&Schedule> = file.schedules.iter().filter(|t| t.run.to == To::Bot && t.run.bot == bot.id).collect();
             let next_at = triggers
                 .iter()
-                .filter(|t| !t.paused && t.finished_at.is_none() && !bot.paused)
+                .filter(|t| !t.paused && t.finished_at.is_none() && !bot.paused && bot.archived_at.is_none())
                 .filter_map(|t| match &t.when {
                     When::Time { .. } => schedules::next_due(t, runs.of.get(&t.id), now, zone),
                     When::Watch { every, .. } => schedules::next_check(every, runs.of.get(&t.id)),
@@ -1063,6 +1115,7 @@ pub fn successor(bots: &File, runs: &Runs, key: &str) -> Option<String> {
 /// for the one its runs have.
 pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce() -> Result<bool>) -> Result<Option<&'a Bot>> {
     let Some((bot, now)) = of_session(bots, runs, key) else { return Ok(None) };
+    available(bot)?;
     Ok((now.as_deref() != Some(key) || !there()?).then_some(bot))
 }
 
@@ -1115,6 +1168,7 @@ pub fn check_attach<'a>(
     let Some(item) = find_item(&board.bots, bot) else {
         return Err(format!("There's no bot named {bot}. `codealong bot list` lists them."));
     };
+    available(&item.bot).map_err(crate::util::words)?;
     let Some((lane, sess)) = board.session(session) else {
         return Err(format!("Codealong doesn't know the session {session}."));
     };

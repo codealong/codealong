@@ -306,7 +306,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
                         (n, Some(at)) => format!("{n}, next {}", schedules::clock_text(at, &Local)),
                         (n, None) => n.to_string(),
                     };
-                    vec![i.bot.name.clone(), format!("{}{}", bots::PREFIX, i.bot.slug), if i.bot.paused { "paused".into() } else { session }, i.waiting.to_string(), wakes]
+                    vec![i.bot.name.clone(), format!("{}{}", bots::PREFIX, i.bot.slug), if i.bot.archived_at.is_some() { "archived".into() } else if i.bot.paused { "paused".into() } else { session }, i.waiting.to_string(), wakes]
                 })
                 .collect();
             print!("{}", table_text(&["NAME", "BOT", "SESSION", "WAITING", "WOKEN BY"], rows));
@@ -687,12 +687,15 @@ fn saved_line(b: &Bot) -> String {
 fn show(item: &bots::Item, now: i64) -> Result<()> {
     let b = &item.bot;
     println!("{} ({}{}, {})", b.name, bots::PREFIX, b.slug, b.id);
-    if b.paused {
+    if b.archived_at.is_some() {
+        println!("Archived. Restore it from its conversation in Codealong.");
+    } else if b.paused {
         println!("Paused: the schedules that wake it are skipped.");
     }
     match (&item.session, item.starting) {
         (_, true) => println!("Session: a new one is starting."),
         (Some(key), _) => println!("Session: {}, {}{key}", item.n, item.since.map(|at| format!("for {}, ", ago(now - at))).unwrap_or_default()),
+        (None, _) if b.archived_at.is_some() => {}
         (None, _) => println!("Session: none; what's sent to it next starts one."),
     }
     if item.waiting > 0 {

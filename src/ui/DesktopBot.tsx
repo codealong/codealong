@@ -173,7 +173,7 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
   const own = bot?.session ? homes.get(bot.session) : undefined;
   const helpers = [...homes.values()].filter((p) => p.session.key !== own?.session.key).map((p) => p.session);
   const badge = botBadge(own?.session ?? { status: 'stopped' }, helpers);
-  const asking = !!bot?.asks?.length;
+  const asking = bot?.archivedAt == null && !!bot?.asks?.length;
 
   const { root, face, bubble, way } = useFaceWindow(asking, feed.keep);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);

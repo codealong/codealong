@@ -729,7 +729,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                 when_words: s.orchestrates.as_ref().map_or_else(|| when_words(&s.when), orchestrate::when_words),
                 problem,
                 next_at,
-                bot_paused: s.run.to == To::Bot && board.bots.iter().any(|b| b.bot.id == s.run.bot && b.bot.paused),
+                bot_paused: s.run.to == To::Bot && board.bots.iter().any(|b| b.bot.id == s.run.bot && (b.bot.paused || b.bot.archived_at.is_some())),
                 thread: match s.run.to {
                     To::Thread => runner::target_in_index(board, s, track, &moves),
                     _ => track.and_then(|t| t.thread.clone()),
@@ -1085,6 +1085,7 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     // What's asked of who keeps watch: the account it starts on and what it may do, and, made or
     // started as an orchestrator, its schedules wake it again. Checked, not saved.
     let fit = |had: &crate::bots::Bot, resume: bool| -> Result<crate::bots::Bot> {
+        crate::bots::available(had)?;
         let mut b = had.clone();
         b.paused &= !resume;
         if !w.account.trim().is_empty() {

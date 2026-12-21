@@ -683,7 +683,7 @@ fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
         QueuedMessage::new("q-auto", 1_100, "Run after turn"),
     ];
     let held_board = Board { generated_at: 1_500, ..board(vec![s.clone()]) };
-    assert_eq!(v.due_in(&dir, &held_board, |_, _, _| Known::Read(800), |_| Some((key.into(), 4))), vec![Job::Hush { key: key.into() }]);
+    assert_eq!(v.due_in(&dir, &held_board, None, |_, _, _| Known::Read(800), |_| Some((key.into(), 4))), vec![Job::Hush { key: key.into() }]);
 
     // 2. Codealong Remove drops `q-remove` and remaps sibling IDs from `requeued`.
     drop_queued_in(
@@ -706,7 +706,7 @@ fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
         QueuedMessage::new("q-steer-2", 1_050, "Steer after restart"),
         QueuedMessage::new("q-auto-2", 1_100, "Run after turn"),
     ];
-    let _ = restarted.due_in(&dir, &Board { generated_at: 1_800, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    let _ = restarted.due_in(&dir, &Board { generated_at: 1_800, ..board(vec![s.clone()]) }, None, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
 
     // 3. Send now (`take_queued_in`) works across server replacement and logs `Kind::You` once.
     take_queued_in(&dir, "b-1", key, "q-steer-2", 2_000);
@@ -726,7 +726,7 @@ fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
     s.last_prompt_at = 2_050;
     s.last_activity = 2_200;
     let mid_board = Board { generated_at: 2_300, ..board(vec![s.clone()]) };
-    let jobs = restarted.due_in(&dir, &mid_board, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    let jobs = restarted.due_in(&dir, &mid_board, None, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
     assert_eq!(jobs.len(), 1);
     let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
 
@@ -747,7 +747,7 @@ fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
     s.last_prompt_at = 3_000;
     s.last_activity = 3_500;
     let done_board = Board { generated_at: 5_000, ..board(vec![s]) };
-    let jobs = restarted.due_in(&dir, &done_board, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    let jobs = restarted.due_in(&dir, &done_board, None, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
     assert_eq!(jobs.len(), 1);
     let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
 
@@ -782,7 +782,7 @@ fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
     heard_in(&dir, "b-1", key, 1, "continue", 1_000).unwrap();
     let mut s = bot_session(key, 1, Status::Unread, 1_500);
     s.last_prompt_at = 1_050;
-    let jobs = v.due_in(&dir, &Board { generated_at: 1_600, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(0), |_| Some((key.into(), 1)));
+    let jobs = v.due_in(&dir, &Board { generated_at: 1_600, ..board(vec![s.clone()]) }, None, |_, _, _| Known::Read(0), |_| Some((key.into(), 1)));
     let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
     let turn1 = vec![item(1_050, "you", "continue"), item(1_500, "agent", "First step done.")];
     let (to, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: turn1.clone(), before: None, after: 2 })).unwrap();
@@ -794,13 +794,13 @@ fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
     note_queued_in(&dir, "b-1", key, "q-repeat", 1, "continue", 2_000);
     s.status = Status::Working;
     s.queued = vec![QueuedMessage::new("q-repeat", 2_000, "continue")];
-    let _ = v.due_in(&dir, &Board { generated_at: 2_100, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
+    let _ = v.due_in(&dir, &Board { generated_at: 2_100, ..board(vec![s.clone()]) }, None, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
 
     s.status = Status::Unread;
     s.queued.clear();
     s.last_prompt_at = 2_500;
     s.last_activity = 3_000;
-    let jobs = v.due_in(&dir, &Board { generated_at: 3_100, ..board(vec![s]) }, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
+    let jobs = v.due_in(&dir, &Board { generated_at: 3_100, ..board(vec![s]) }, None, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
     assert_eq!(jobs.len(), 1);
     let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
     let turn2 = vec![item(2_500, "you", "continue"), item(3_000, "agent", "Second step done.")];
@@ -830,13 +830,13 @@ fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
     note_queued_in(&dir, "b-1", key3, "q-takeover", 3, "continue", 5_000);
     let mut s3 = bot_session(key3, 3, Status::Working, 5_000);
     s3.queued = vec![QueuedMessage::new("q-takeover", 5_000, "continue")];
-    let _ = v.due_in(&dir, &Board { generated_at: 5_100, ..board(vec![s3.clone()]) }, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
+    let _ = v.due_in(&dir, &Board { generated_at: 5_100, ..board(vec![s3.clone()]) }, None, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
 
     s3.status = Status::Unread;
     s3.queued.clear();
     s3.last_prompt_at = 5_500;
     s3.last_activity = 6_000;
-    let jobs = v.due_in(&dir, &Board { generated_at: 6_100, ..board(vec![s3]) }, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
+    let jobs = v.due_in(&dir, &Board { generated_at: 6_100, ..board(vec![s3]) }, None, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
     let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
     let turn3 = vec![item(5_500, "you", "continue"), item(6_000, "agent", "Fresh session reply.")];
     let (_, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: turn3.clone(), before: None, after: 2 })).unwrap();
@@ -1024,4 +1024,19 @@ fn a_woken_background_turn_with_no_prompt_logs_its_reply_and_unseen_replies_surv
     let sweep = vec![item(8_000, "codealong", sched), item(8_100, "agent", "-")];
     let (_, s_sweep) = take_in_seen(&dir3, "b-3", key3, 1, 5_200, 8_100, false, &HashSet::new(), 8_100, Some(0), |_| Ok(crate::transcript::Page { items: sweep.clone(), before: None, after: 2 })).unwrap();
     assert_eq!(s_sweep, Some(false), "later silent sweep stays quiet after a dismissed ask");
+}
+
+#[test]
+fn the_last_reply_is_read_even_if_the_bot_was_archived_during_the_turn() {
+    let dir = crate::fixtures::scratch("bot-archive-voice");
+    let mut s = bot_session("k1", 1, Status::Unread, 3_000);
+    s.archived = true;
+    let mut ended = board(vec![s]);
+    ended.bots.push(crate::bots::Item {
+        bot: crate::bots::Bot { id: "b-1".into(), archived_at: Some(2_000), ..Default::default() },
+        kept: Some("k1".into()), ..Default::default()
+    });
+    let archived = crate::archived::ArchivedIndex::extract(&mut ended);
+    let jobs = Voice::default().due_in(&dir, &ended, Some(&archived), |_, _, _| Known::Read(1_000), |_| None);
+    assert!(matches!(&jobs[..], [Job::Read { from: 1_000, last: 3_000, .. }]), "{jobs:?}");
 }

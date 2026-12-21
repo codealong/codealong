@@ -13,9 +13,9 @@ import { botBadge, botPin, idleBots, type BotsShown } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
-import type { Session, Status } from '../types';
+import type { BotItem, Session, Status } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
-import { cx, Icon, Rich, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
+import { Chip, cx, Icon, Rich, Row, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
 import type { SessionItem } from './SessionsView';
 import { useRowDrag, type DragProps } from './useRowDrag';
 
@@ -191,5 +191,22 @@ function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverC
         </div>
       )}
     </HoverCard>
+  );
+}
+
+/** Only the conversation header offers Restore. The row is never a drag target. */
+export function ArchivedBotRow({ id, bot, selected, onSelect, onMenu }: { id: string; bot: BotItem; selected: boolean; onSelect: () => void; onMenu: () => void }) {
+  return (
+    <Row id={id} className="ca-lane is-item is-agent is-slim ca-archived-bot" selected={selected} onSelect={onSelect} onMenu={onMenu}>
+      <div className="ca-seg ca-seg-glyph"><Icon name="archive" size={14} /></div>
+      <div className="ca-seg ca-seg-main">
+        <div className="ca-agentrow-line1">
+          <SessionEmblem emblem={bot.face} of={bot.id} size={16} />
+          <span className="ca-agentline-title">{bot.name}</span>
+          <span className="ca-agentline-detail">{bot.status?.line || bot.project}</span>
+          <span className="ca-chips ca-lane-tags"><Chip>Archived</Chip></span>
+        </div>
+      </div>
+    </Row>
   );
 }

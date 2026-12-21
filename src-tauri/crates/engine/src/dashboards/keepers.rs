@@ -96,7 +96,7 @@ pub(super) fn asks() -> std::result::Result<Asks, String> {
 /// The bot that keeps a dashboard, and is there and not paused to be asked.
 fn keeper_bot<'a>(keeper: Option<&Keeper>, bots: &'a bots::File) -> Option<&'a Bot> {
     let Some(Keeper::Bot { id }) = keeper else { return None };
-    bots.bots.iter().find(|b| &b.id == id && !b.paused)
+    bots.bots.iter().find(|b| &b.id == id && !b.paused && b.archived_at.is_none())
 }
 
 /// The sections of a dashboard its bot is to be asked to write again.

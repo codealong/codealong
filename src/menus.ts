@@ -71,6 +71,7 @@ export interface SessionCan {
   open: (lane: Lane, target: string) => void;
   /** Opens the settings of the bot whose session it is, by the bot's id, where the window has
    *  them (the main window's Bot dialog, botDialog.ts). */
+  archiveBot?: (id: string) => void;
   editBot?: (id: string) => void;
   /** Asks whether to delete it (botDialog.ts `openBotDelete`). */
   deleteBot?: (id: string) => void;
@@ -171,7 +172,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'deleteSession', 'attachBot', 'botSessions'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'archiveBot', 'editBot', 'deleteBot', 'deleteSession', 'attachBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -253,6 +254,7 @@ export interface SessionActions {
   turnOff?: MenuAction;
   /** For a bot's session, now or before: its bot's settings (`SessionCan.editBot`), and deleting
    *  the bot, for its session now (`SessionCan.deleteBot`). */
+  archiveBot?: MenuAction;
   editBot?: MenuAction;
   deleteBot?: MenuAction;
   /** For a bot's session now, whose panel shows its bot's conversation: its record instead, or
@@ -705,6 +707,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     fresh: orchestrating.fresh ?? botFresh,
     turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
     ...botViews(lane, s, can),
+    archiveBot: s.bot?.current && !s.archived && !s.visitor && !lane.device && can.archiveBot ? { label: 'Archive bot…', run: () => can.archiveBot?.(s.bot!.id) } : undefined,
     editBot: s.bot && !s.visitor && !lane.device && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
     deleteBot: s.bot?.current && !s.visitor && !lane.device && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
   };
@@ -813,7 +816,7 @@ const SESSION_MENU = [
   // An orchestrator's own (orchestrators.ts), and a bot's: first, since they're what its session is
   // for. For a session an orchestrator keeps going itself, Turn off is in Mark as done's place,
   // with its key.
-  ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
+  ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],

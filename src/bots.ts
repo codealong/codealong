@@ -22,7 +22,7 @@ import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup
 import type { PrSessionsElsewhere } from './boardLists';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
-import { oneOf, strings, useStored } from './stored';
+import { flag, oneOf, strings, useStored } from './stored';
 
 /** What a bot is named by, and a stand-in's key begins with. */
 export const BOT_PREFIX = 'bot:';
@@ -153,20 +153,25 @@ const BOTS_SHOWN_STORED = oneOf<BotsShown>(['active', 'all']);
 export interface BotListing {
   order: readonly string[];
   shown: BotsShown;
+  showArchivedBots?: boolean;
 }
 
 /** Your order of the bots (`botsIn`) and moving one in it (`botOrderAfter`), and which of them
  *  Sessions lists in rows and changing that, as this window keeps them. */
-export function useBotOrder(): BotListing & { order: string[]; move: (bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => void; setShown: (next: BotsShown) => void } {
+export function useBotOrder(): BotListing & { order: string[]; move: (bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => void; setShown: (next: BotsShown) => void; setShowArchivedBots: (on: boolean) => void } {
   const [order, setOrder] = useStored(BOT_ORDER_KEY, strings, [] as string[]);
+  const [showArchivedBots, setShowArchivedBots] = useStored('codealong.showArchivedBots', flag, false);
   const [shown, setShown] = useStored<BotsShown>(BOTS_SHOWN_KEY, BOTS_SHOWN_STORED, 'active');
   const move = useCallback((bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => setOrder((prev) => botOrderAfter(prev, bots, rows, key, index) ?? prev), [setOrder]);
-  return useMemo(() => ({ order, move, shown, setShown }), [order, move, shown, setShown]);
+  return useMemo(() => ({ order, move, shown, setShown, showArchivedBots, setShowArchivedBots }), [order, move, shown, setShown, showArchivedBots, setShowArchivedBots]);
 }
 
 /** Only a chat lane on the bot's own machine can stand in for a missing worktree. */
 function botLane(b: BotItem, lanes: readonly Lane[]) {
-  if (b.worktree) return lanes.find((l) => l.id === b.worktree);
+  if (b.worktree) {
+    const lane = lanes.find((l) => l.id === b.worktree);
+    if (lane || b.archivedAt == null) return lane;
+  }
   return lanes.find((l) => l.startsChats && (l.device ? b.id.startsWith(`@${l.device.short}:`) : !b.id.startsWith('@')));
 }
 
@@ -176,6 +181,7 @@ function botLane(b: BotItem, lanes: readonly Lane[]) {
 export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], lanes: readonly Lane[], now: number): SessionItem[] {
   const out: SessionItem[] = [];
   for (const b of bots) {
+    if (b.archivedAt != null && !b.session) continue;
     const own = rows.find((r) => r.session.bot?.id === b.id && r.session.bot.current && !r.session.archived);
     if (own) {
       out.push(own);
@@ -185,6 +191,21 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
     if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
   }
   return out;
+}
+
+/** Archived bots have a row only, below the active bots. A search by name or handle finds
+ *  them even when hidden. A turn still finishing stays in its usual place until then. */
+export function archivedBotRows(bots: readonly BotItem[], lanes: readonly Lane[], now: number, show: boolean, query: string): SessionItem[] {
+  const find = query.trim().toLowerCase();
+  if (!show && !find) return [];
+  const rows: SessionItem[] = [];
+  for (const b of bots) {
+    if (b.archivedAt == null || b.session) continue;
+    if (find && !`${b.name} ${botHandle(b)}`.toLowerCase().includes(find)) continue;
+    const lane = botLane(b, lanes);
+    if (lane) rows.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now), archivedBot: b });
+  }
+  return rows;
 }
 
 /** Which bots Sessions lists in rows under their band (BotsBand.tsx): only the active ones
@@ -331,7 +352,8 @@ export function standIn(b: BotItem, lane: Lane, now: number): Session {
 }
 
 /** What a bot with no session says on its row: what wakes it next. */
-export function noSessionWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'starting' | 'waiting' | 'triggers'>, now: number): string {
+export function noSessionWords(b: Pick<BotItem, 'archivedAt' | 'paused' | 'nextAt' | 'starting' | 'waiting' | 'triggers'>, now: number): string {
+  if (b.archivedAt != null) return 'Archived';
   if (b.starting) return 'Its session is starting';
   if (b.paused) return 'Its schedules paused: what you write still starts a session';
   if (b.waiting > 0) return `No session · ${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'}`;
@@ -492,6 +514,18 @@ function op(o: BotOp, report: Report, done?: string): void {
   );
 }
 
+/** Archive and restore leave the bot's own pause setting alone. */
+export async function setBotArchived(b: BotItem, archived: boolean, report: Report | null): Promise<void> {
+  await botOp({ op: 'archive', id: b.id, archived });
+  const message = archived ? `Archived ${b.name}.` : `Restored ${b.name}.${b.paused ? ' Its schedules stay paused.' : ''}`;
+  if (!report?.undo) return report?.info(message);
+  report.undo({
+    message,
+    icon: archived ? 'archive' : 'arrow-back-up',
+    undo: () => op({ op: 'archive', id: b.id, archived: !archived }, report, archived ? `Restored ${b.name}.` : `Archived ${b.name}.`),
+  });
+}
+
 /** What deleting a bot does, said as it's asked: its session, when it has one, is marked done
  *  once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`), its notes are kept, and
  *  the schedules that wake it (its watch among them) go with it. */
@@ -528,6 +562,7 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDe
 export interface BotMenuCan {
   desktop?: ReadonlySet<string>;
   show?: () => void;
+  archive?: () => void;
 }
 
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu), and its
@@ -536,9 +571,11 @@ export interface BotMenuCan {
 export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
   const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
   if (b.id.startsWith('@')) return [...show, ...(onEdit ? [{ label: 'Bot schedules…', run: onEdit }] : [])];
+  const archive = can.archive ? [{ label: 'Archive bot…', run: can.archive }] : [];
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
+  if (b.archivedAt != null) return [...show, ...(can.desktop?.has('bot:' + b.id) ? desktop : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const acts = botActions(b, report, onEdit, onDelete);
-  return sections([acts.fresh, acts.pause], [...show, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
+  return sections([acts.fresh, acts.pause], [...show, ...archive, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
 }
 
 /** Writes to a bot: its session gets it, or a session starts for it. */

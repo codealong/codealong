@@ -31,6 +31,7 @@ import { TalkButton } from './SessionReply';
 import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
 import { BotAskOver } from './BotAsk';
+import { ArchivedBotPanel } from './BotArchive';
 import { BotConversation, BotStatus } from './BotConversation';
 import { PrChipCard } from './PrLink';
 
@@ -375,6 +376,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
 const OUT_OF_SIGHT = 'out-of-sight';
 
 export interface BotPanelProps {
+  schedules?: ScheduleItem[];
   bot: BotItem;
   /** Its row's stand-in (bots.ts `standIn`), whose glyph its header wears, in its lane. */
   session: Session;
@@ -405,8 +407,9 @@ const BOT_PR_CHIPS = 3;
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, device, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+export function BotPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
+  if (bot.archivedAt != null) return <ArchivedBotPanel bot={bot} archivedAt={bot.archivedAt} schedules={schedules} now={now} report={report} queue={queue} hotkeys={hotkeys} onMenu={onMenu} />;
   const acts = botActions(bot, report, onEdit);
   const said = noSessionWords(bot, now);
   const unavailable = replyUnavailable(device, true);

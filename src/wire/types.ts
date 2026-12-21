@@ -1430,6 +1430,10 @@ quiet: boolean,
  */
 paused: boolean, 
 /**
+ * The archive blocks every wake independently of the saved pause setting.
+ */
+archivedAt?: number | null, 
+/**
  * What its sessions may do past what every agent may.
  */
 may: BotMay, createdAt: number, updatedAt: number, 
@@ -1745,6 +1749,10 @@ quiet: boolean,
  */
 paused: boolean, 
 /**
+ * The archive blocks every wake independently of the saved pause setting.
+ */
+archivedAt?: number | null, 
+/**
  * What its sessions may do past what every agent may.
  */
 may: BotMay, createdAt: number, updatedAt: number, 
@@ -1790,7 +1798,7 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, 
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
  */
-shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, 
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "archive", id: string, archived: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, 
 /**
  * The PR one of its choices merges when you pick it (merge.rs): as the bot names it, and
  * once GitHub has been asked (`merge::resolved`), as GitHub has it.

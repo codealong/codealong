@@ -23,6 +23,7 @@ import { LinkedBotDialog } from './LinkedBot';
 import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
+import { BotArchiveDialog } from './BotArchive';
 import { BotDeleteDialog } from './BotDelete';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 import { closeSessionDelete, useSessionDelete } from '../sessionDelete';
@@ -72,6 +73,9 @@ function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }
 export function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void; onShowSchedule: (id: string) => void }) {
   const on = useBotDialog();
   if (!on || !board) return null;
+  if (on !== 'new' && 'archiving' in on) {
+    return <BotArchiveDialog bot={on.archiving} board={board} onClose={closeBotDialog} />;
+  }
   if (on !== 'new' && 'deleting' in on) {
     return (
       <BotDeleteDialog

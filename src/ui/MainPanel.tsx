@@ -438,6 +438,7 @@ export function MainPanel(props: MainPanelProps) {
     const sessionBot = botOf(board?.bots, session);
     return (
       <NamedSessionPanel
+        schedules={board?.schedules}
         key={session.key}
         usage={board?.usage ?? NO_USAGE}
         lanes={board?.lanes ?? NO_LANES}
@@ -686,11 +687,11 @@ export function MainPanel(props: MainPanelProps) {
  *  open the sheet (RenameDialog.tsx), which serves rows whose session the panel isn't showing too.
  *  Whether its name is a field is the panel's own, keyed by its session: one that went with its
  *  name still a field (⌘E went on to the next) heard no blur, and isn't a field when it's back. */
-function NamedSessionPanel({ onRenameFailed, report, usage, lanes, ...panel }: SessionPanelProps & { onRenameFailed: (why: string) => void; report: Report; usage: Usage[]; lanes: Lane[] }) {
+function NamedSessionPanel({ onRenameFailed, report, usage, lanes, schedules, ...panel }: SessionPanelProps & { schedules?: ScheduleItem[]; onRenameFailed: (why: string) => void; report: Report; usage: Usage[]; lanes: Lane[] }) {
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session)) return bot ? <BotPanel device={panel.device} bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
+  if (isStandIn(session) || (session.archived && session.bot?.current && bot?.archivedAt != null)) return bot ? <BotPanel schedules={schedules} device={panel.device} bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
   return (
     <SessionPanel
       {...panel}

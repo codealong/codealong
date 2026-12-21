@@ -302,3 +302,7 @@
 .ca-botdlg-options > .ca-start-select {
   flex: none;
 }
+
+.ca-archived-wakes { color: var(--ink-2); font: var(--type-meta); }
+.ca-archived-wakes summary { cursor: pointer; }
+.ca-archived-wakes p { margin: var(--space-1) 0 0 var(--space-3); }

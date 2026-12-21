@@ -172,7 +172,7 @@ function startsWords(to: ScheduleItem['run']['to']) {
 function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined; sessionOf: SessionOf; onShowSession: SchedulePanelProps['onShowSession'] }) {
   if (!bot) return <p className="ca-schedinsp-line">Wakes a bot that’s gone.</p>;
   const home = bot.session ? sessionOf(bot.session) : null;
-  const stands = bot.paused ? 'paused' : bot.session ? `session ${bot.n}` : 'no session';
+  const stands = bot.archivedAt != null ? 'archived' : bot.paused ? 'paused' : bot.session ? `session ${bot.n}` : 'no session';
   return (
     <>
       <p className="ca-schedinsp-line">Wakes a bot, with this:</p>
@@ -234,7 +234,9 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
   const maker = s.createdBy ? sessionOf(s.createdBy) : null;
   const thread = s.thread ? sessionOf(s.thread) : null;
   const target = s.run.to === 'session' ? sessionOf(s.run.session) : null;
-  const next = nextWords(s, now, 'strip');
+  const bot = s.run.to === 'bot' ? botOf?.(s.run.bot ?? '') : undefined;
+  const archived = bot?.archivedAt != null;
+  const next = archived ? 'Skipped while the bot is archived' : nextWords(s, now, 'strip');
   const sessionButton = (found: { lane: Lane; session: Session }, phrase: string) => (
     <button type="button" className="ca-sessinsp-kin" title={`Show “${found.session.title}”`} onClick={() => onShowSession(found.lane, found.session)}>
       <span className="ca-sessinsp-kin-phrase">{phrase}</span>
@@ -248,7 +250,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
         of="this schedule"
         next={next}
         buttons={[
-          { label: 'Run now', title: 'Run it now, as its time coming would', run: onRun },
+          { label: 'Run now', title: archived ? 'Restore the bot to run this schedule' : 'Run it now, as its time coming would', run: archived ? undefined : onRun },
           { label: 'Edit', title: 'Change when it runs and what it does', run: onEdit },
         ]}
       />
@@ -333,7 +335,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
         ) : (
           startsWords(s.run.to)
         )}
-        {s.run.to === 'bot' && <WakesBot bot={botOf?.(s.run.bot ?? '')} sessionOf={sessionOf} onShowSession={onShowSession} />}
+        {s.run.to === 'bot' && <WakesBot bot={bot} sessionOf={sessionOf} onShowSession={onShowSession} />}
         {thread && sessionButton(thread, 'Its session')}
         <ul className="ca-schedinsp-settings">
           {settingsWords(s).map((w) => (

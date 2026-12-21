@@ -717,6 +717,7 @@ export function App() {
     setSnoozing,
     setRevealFind,
     setShowArchived: sectionFolds.setShowArchived,
+    setShowArchivedBots: botOrder.setShowArchivedBots,
     unfoldSection: sectionFolds.unfold,
     setShowDonePrs,
     setOpenGroups,

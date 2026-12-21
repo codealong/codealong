@@ -10,6 +10,8 @@ export interface Report {
   error: (message: string) => void;
   /** What happened, when it's worth saying. */
   info: (message: string) => void;
+  /** Offer to undo a reversible change in the main window. */
+  undo?: (action: { message: string; icon?: string; undo: () => void }) => void;
   /** Shows that `work` is under way while it takes a moment (the main window's spinner). */
   busy?: <T>(label: string, work: Promise<T>) => Promise<T>;
 }

@@ -955,6 +955,9 @@ enum Route<'a> {
 /// Where news for `key` goes: `copy` says it's a copy a session went on as (`Reporter::due`'s
 /// pending copies), `resumes` whether a stopped session here may be resumed for news.
 fn route<'a>(board: &'a Board, key: &str, copy: bool, resumes: impl Fn(&Session) -> bool) -> Route<'a> {
+    if crate::bots::had(board, key).is_some_and(|b| b.bot.archived_at.is_some()) {
+        return Route::Nowhere;
+    }
     match board.session(key) {
         Some((lane, s)) if !s.archived => {
             if lane.device.is_some() {

@@ -6,7 +6,7 @@
 
 import type { Dispatch, SetStateAction } from 'react';
 import { sessionItemOf, type HelperCount, type ListRow, type RunCount, type SideCount } from './boardLists';
-import { openBotAttach, openBotDelete, openBotDialog } from './botDialog';
+import { openBotArchive, openBotAttach, openBotDelete, openBotDialog } from './botDialog';
 import { openSessionDelete } from './sessionDelete';
 import type { RefKind } from './canvas/model';
 import type { MenuAction, MenuSpec } from './contextMenu';
@@ -115,6 +115,10 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
     desktop: has.onDesktop,
     windows: has.keptSessions,
     rename: () => has.setRenaming(s.key),
+    archiveBot: (id) => {
+      const bot = board?.bots?.find((b) => b.id === id);
+      if (bot) openBotArchive(bot);
+    },
     editBot: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDialog(bot);
@@ -124,7 +128,7 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDelete(bot);
     },
-    attachBot: board?.bots?.length ? { bots: board.bots.filter((b) => !b.id.startsWith('@')), run: (botId) => openBotAttach({ botId, session: s, lane }) } : undefined,
+    attachBot: board?.bots?.length ? { bots: board.bots.filter((b) => b.archivedAt == null && !b.id.startsWith('@')), run: (botId) => openBotAttach({ botId, session: s, lane }) } : undefined,
     botSessions: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);
       return bot && { past: bot.past, show: (key) => revealSessionKey(key, bot.worktree) };
