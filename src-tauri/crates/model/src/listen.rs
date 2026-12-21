@@ -19,6 +19,10 @@ pub enum Role {
     Requests,
     /// Does what you wrote (`Listening::prompt`).
     Custom,
+    /// Works with you as you talk to it: what you say is yours, as if you'd typed it, told as
+    /// you pause rather than every so often, and it's no meeting of yours. A window's Listen…
+    /// asks for this one first (asked 2026-12-21); a meeting from your calendar is still Notes.
+    Talk,
 }
 
 /// A listening as the board lists it, under its session's key.

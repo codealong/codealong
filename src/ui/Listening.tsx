@@ -6,7 +6,7 @@
 // - `LiveStrip`: over its box while it hears, drawn as a call is: who listens (its face, a bot's
 //   among them, and its name), that it's listening and to what, for how long; what's heard as
 //   captions (the latest lines and the words being said right now, without who said them) over a
-//   dotted wave of how loud it's been; its notes, and Stop.
+//   dotted wave of how loud what's being said is; its notes, and Stop.
 // - `ListeningChip`: on its row.
 // - `ListenHost`: the dialog a session's Listen… opens, which the board's windows show; any other
 //   window hands the asking to the main window, which has the room for it.
@@ -15,7 +15,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { askMainToListen, hearingStatus, listeningOf, onHearing, onHearingLevel, onListenAsk, onListeningNotes, startListening, stopListening } from '../api';
-import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, WAVE_TICK_MS, waveColumn, waveWith, withLines, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat, type WaveColumn } from '../listening';
+import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, WAVE_KEPT, WAVE_TICK_MS, waveColumn, waveWith, waveAcross, withLines, withRole, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat, type WaveColumn } from '../listening';
 import { errorText } from '../report';
 import { below, showContextMenu } from '../contextMenu';
 import { hearingNamed, hearingSays } from '../said';
@@ -152,12 +152,13 @@ function LiveFace({ session }: { session: Session }) {
   );
 }
 
-/** The wave under the captions: how loud it's been lately (ten seconds or so across a strip of the
- *  usual width), a column of dots each tenth of a second standing as tall as the louder of you and
- *  everyone else was, in the color the transcript says each in (blue for you, the green of hearing
- *  for them), the latest at the right; a line of dots along its middle while nothing is heard.
- *  Drawn on a canvas a tick at a time, outside React, and not at all while the window is hidden or
- *  there's been nothing to draw. */
+/** The wave under the captions: what's being said now, and the second before. What's heard is a
+ *  column of dots standing as tall as the louder of you and everyone else is, in the color the
+ *  transcript says each in (blue for you, the green of hearing for them); the latest stands by
+ *  the buttons in the middle and moves out both ways, fading, as the next comes (listening.ts
+ *  `waveAcross`). A line of dots lies along its middle while nothing is heard (asked 2026-12-21:
+ *  not a history that scrolls). Drawn on a canvas outside React: a frame at a time while it
+ *  moves, and not at all while the window is hidden or the wave lies flat. */
 function Wave({ session }: { session: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -165,26 +166,42 @@ function Wave({ session }: { session: string }) {
     if (!el) return;
     const heard = new Map<string, { level: number; at: number }>();
     let columns: WaveColumn[] = [];
+    let tickedAt = 0;
+    let frame = 0;
     const off = onHearingLevel((l) => {
       if (l.session === session) heard.set(l.who, { level: l.level, at: Date.now() });
     });
-    drawWave(el, columns);
+    const flat = () => columns.every((c) => c.height === 0);
+    const draw = () => drawWave(el, columns, Math.min(1, (performance.now() - tickedAt) / WAVE_TICK_MS));
+    const animate = () => {
+      frame = 0;
+      draw();
+      if (!flat() && !document.hidden) frame = requestAnimationFrame(animate);
+    };
+    const moving = () => void (!frame && !document.hidden && (frame = requestAnimationFrame(animate)));
+    draw();
     const tick = window.setInterval(() => {
       const next = waveColumn(heard, Date.now());
-      // Quiet on quiet draws nothing new: a strip left listening to silence costs nothing.
-      if (next.height === 0 && columns.every((c) => c.height === 0)) return;
-      columns = waveWith(columns, next, WAVE_ROOM);
-      if (!document.hidden) drawWave(el, columns);
+      // Quiet on quiet changes nothing: a strip left listening to silence costs nothing.
+      if (next.height === 0 && flat()) return;
+      columns = waveWith(columns, next, WAVE_KEPT + 1);
+      tickedAt = performance.now();
+      moving();
     }, WAVE_TICK_MS);
-    const sized = new ResizeObserver(() => drawWave(el, columns));
+    const sized = new ResizeObserver(draw);
     sized.observe(el);
     // Hidden, it keeps count but doesn't draw: shown again, it draws where things stand, which a
     // quiet that began while it was hidden wouldn't make it do.
-    const shown = () => void (!document.hidden && drawWave(el, columns));
+    const shown = () => {
+      if (document.hidden) return;
+      draw();
+      moving();
+    };
     document.addEventListener('visibilitychange', shown);
     return () => {
       off();
       window.clearInterval(tick);
+      cancelAnimationFrame(frame);
       sized.disconnect();
       document.removeEventListener('visibilitychange', shown);
     };
@@ -192,13 +209,24 @@ function Wave({ session }: { session: string }) {
   return <canvas ref={canvas} className="ca-live-wave" aria-hidden="true" />;
 }
 
-/** The wave's dots: their pitch, their radius, and the most columns it keeps, for a strip as wide
- *  as the widest window. */
+/** The wave's dots: their pitch and their radius. */
 const DOT_PITCH = 5;
 const DOT_R = 1.1;
-const WAVE_ROOM = 800;
 
-function drawWave(el: HTMLCanvasElement, columns: readonly WaveColumn[]) {
+/** How far the strip's buttons reach out from the middle of the wave, in pixels, and a little
+ *  more, so the wave starts out from beside them. */
+function buttonsReach(el: HTMLCanvasElement): number {
+  const box = el.getBoundingClientRect();
+  const mid = box.left + box.width / 2;
+  let reach = 0;
+  for (const b of el.parentElement?.querySelectorAll('.ca-live-btn') ?? []) {
+    const r = b.getBoundingClientRect();
+    reach = Math.max(reach, Math.abs(r.left - mid), Math.abs(r.right - mid));
+  }
+  return reach > 0 ? reach + DOT_PITCH : 0;
+}
+
+function drawWave(el: HTMLCanvasElement, columns: readonly WaveColumn[], phase: number) {
   const ctx = el.getContext('2d');
   if (!ctx) return;
   const dpr = window.devicePixelRatio || 1;
@@ -217,19 +245,22 @@ function drawWave(el: HTMLCanvasElement, columns: readonly WaveColumn[]) {
   const mid = Math.round(h / 2);
   const rows = Math.floor((h / 2 - DOT_R - 1) / DOT_PITCH);
   const across = Math.floor(w / DOT_PITCH);
+  // The dots centered on the strip, as the buttons are.
+  const left = (w - across * DOT_PITCH) / 2 + DOT_PITCH / 2;
+  const wave = waveAcross(columns, across, phase, buttonsReach(el) / DOT_PITCH);
   const dot = (x: number, y: number) => {
     ctx.beginPath();
     ctx.arc(x, y, DOT_R, 0, Math.PI * 2);
     ctx.fill();
   };
   for (let i = 0; i < across; i++) {
-    const x = w - DOT_PITCH / 2 - i * DOT_PITCH;
-    const col = columns[columns.length - 1 - i];
-    const lit = col ? Math.round(col.height * rows) : 0;
+    const x = left + i * DOT_PITCH;
+    const col = wave[i];
+    const lit = Math.round(col.height * rows);
     for (let r = -rows; r <= rows; r++) {
       const y = mid + r * DOT_PITCH;
       const on = Math.abs(r) <= lit;
-      ctx.fillStyle = on ? (col?.mine ? yours : theirs) : field;
+      ctx.fillStyle = on ? (col.mine ? yours : theirs) : field;
       // The middle row is the line the wave stands on; the lit dots thin out towards its tips.
       ctx.globalAlpha = on ? (lit === 0 ? 0.45 : 1 - (0.55 * Math.abs(r)) / (rows + 1)) : 1;
       dot(x, y);
@@ -361,16 +392,17 @@ function HearingNow({ listenings, onShow }: { listenings: readonly BarListening[
 }
 
 /** What a listening does with what it hears, and what it hears, to pick: asked the same way by
- *  the dialog a session's Listen… opens and by the quick panel set to listen (Quick.tsx).
- *  `playing` are the apps to offer in place of everything the Mac plays; `children` go between
- *  the two, where the dialog asks for anything to add. */
-export function ListenChoices({ ask, set, playing, children }: { ask: Pick<ListenAsk, 'role' | 'start' | 'mic' | 'system' | 'apps'>; set: (next: Partial<ListenAsk>) => void; playing: HearingStatus['apps']; children?: ReactNode }) {
-  const role = ROLES.find((r) => r.id === ask.role) ?? ROLES[0];
+ *  the dialog a session's Listen… opens and by the quick panel set to listen (Quick.tsx), which
+ *  offers only a meeting's `roles`. `playing` are the apps to offer in place of everything the
+ *  Mac plays; `children` go between the two, where the dialog asks for anything to add. Picking
+ *  what it does picks what it hears to go with it (listening.ts `withRole`). */
+export function ListenChoices({ ask, set, playing, roles = ROLES, children }: { ask: Pick<ListenAsk, 'role' | 'start' | 'mic' | 'system' | 'apps'>; set: (next: Partial<ListenAsk>) => void; playing: HearingStatus['apps']; roles?: typeof ROLES; children?: ReactNode }) {
+  const role = roles.find((r) => r.id === ask.role) ?? roles[0];
   return (
     <>
       <div className="ca-listendlg-field">
         <span>What it does</span>
-        <Seg label="What it does with what it hears" options={ROLES.map((r) => ({ id: r.id, label: r.label }))} value={ask.role} onPick={(id) => set({ role: id })} />
+        <Seg label="What it does with what it hears" options={roles.map((r) => ({ id: r.id, label: r.label }))} value={ask.role} onPick={(id) => set(withRole(ask, id))} />
         <small>{role.says}</small>
       </div>
       {ask.role === 'requests' && (
@@ -410,6 +442,15 @@ export function ListenChoices({ ask, set, playing, children }: { ask: Pick<Liste
   );
 }
 
+/** What the dialog's box suggests writing, for each thing a listening can do. */
+const PROMPT_HINT: Record<ListenAsk['role'], string> = {
+  talk: 'What you’re working on, if it doesn’t know',
+  notes: 'Who’s on the call, what it’s about',
+  coach: 'What you want out of this meeting',
+  requests: 'Who’s on the call, what it’s about',
+  custom: 'Count how often anyone says “synergy”',
+};
+
 /** The dialog that sets a session's listening up. */
 function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => void }) {
   const [ask, setAsk] = useState<ListenAsk>(ASK);
@@ -444,9 +485,15 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
       className="ca-listendlg"
       title="Listen"
       lede={
-        <>
-          <b>{asked.title}</b> hears a meeting as it’s said, turned into text on this Mac. No audio is kept.
-        </>
+        ask.role === 'talk' ? (
+          <>
+            <b>{asked.title}</b> hears you as you talk, turned into text on this Mac, and takes what you say as if you’d typed it. No audio is kept.
+          </>
+        ) : (
+          <>
+            <b>{asked.title}</b> hears a meeting as it’s said, turned into text on this Mac. No audio is kept.
+          </>
+        )
       }
       busy={busy}
       onClose={onClose}
@@ -467,7 +514,7 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
         <ListenChoices ask={ask} set={set} playing={playing}>
           <label className="ca-listendlg-field">
             <span>{ask.role === 'custom' ? 'What to do with it' : 'Anything to add'}</span>
-            <textarea className="ca-listendlg-prompt" rows={ask.role === 'custom' ? 4 : 2} value={ask.prompt} placeholder={ask.role === 'coach' ? 'What you want out of this meeting' : ask.role === 'custom' ? 'Count how often anyone says “synergy”' : 'Who’s on the call, what it’s about'} onChange={(e) => set({ prompt: e.target.value })} />
+            <textarea className="ca-listendlg-prompt" rows={ask.role === 'custom' ? 4 : 2} value={ask.prompt} placeholder={PROMPT_HINT[ask.role]} onChange={(e) => set({ prompt: e.target.value })} />
           </label>
         </ListenChoices>
       </div>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, saysNothing, settledGone, toldIn, voiceNow, WAVE_TICK_MS, waveColumn, waveWith, withLines, type Captions } from './listening';
+import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveWith, withLines, withRole, type Captions } from './listening';
 import * as fx from './testing/fixtures';
 import type { ListeningGlance, MeetingAhead } from './types';
 
@@ -41,6 +41,10 @@ describe('what Codealong told a listening session', () => {
   it('knows how one begins, and leaves everything else Codealong sends alone', () => {
     const brief = 'Your user asked you to listen in on a meeting through Codealong. Codealong is transcribing it…';
     expect(toldIn(brief)).toEqual({ kind: 'began', words: brief });
+    // A talk's (listen.rs `TALK_BEGINS`), and what it's told of what you said.
+    const talk = 'Your user is talking with you out loud through Codealong. They turned it on themselves…';
+    expect(toldIn(talk)).toEqual({ kind: 'began', words: talk });
+    expect(toldIn(`Heard, line 3 of ${PATH}:\n\n> [14:03:27] You: Make the wave shorter.\n\nWhat your user said to you, as a machine heard it.`)).toMatchObject({ kind: 'heard', from: 3, to: 3, lines: [{ who: 'You', text: 'Make the wave shorter.' }] });
     expect(toldIn('On your PR #7: ken approved it.')).toBeNull();
     // Someone saying the words in a meeting doesn't make a message one of these: it's quoted.
     expect(toldIn('> [14:00:00] Them: Heard, lines 1 to 2 of x:')).toBeNull();
@@ -70,6 +74,8 @@ describe('a reply that says nothing', () => {
     expect(cuesYou('coach')).toBe(true);
     expect(cuesYou('requests')).toBe(true);
     expect(cuesYou('notes')).toBe(false);
+    // A talk answers in its conversation, which you're at.
+    expect(cuesYou('talk')).toBe(false);
   });
 });
 
@@ -106,7 +112,8 @@ describe('Listen now', () => {
   const meeting = (over: Partial<MeetingAhead> = {}): MeetingAhead => ({ id: 'e1', title: 'Renewal call', start: 0, end: 1_800_000, calendar: 'Work', attendees: ['Dana Kestrel'], takeable: true, ...over });
 
   it('asks for what was asked last time, with what’s typed this time', () => {
-    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, prompt: 'On-site with Kestrel\nTrack what they ask for' });
+    // A meeting's notes, of you and everyone else, until you've asked otherwise.
+    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, role: 'notes', system: true, prompt: 'On-site with Kestrel\nTrack what they ask for' });
     expect(nowAsk({ role: 'coach', mic: true, system: false, start: true }, '')).toEqual({ ...ASK, role: 'coach', system: false, start: false, prompt: '' });
     // Starting a session on each request is the requests' alone.
     expect(nowAsk({ role: 'requests', mic: true, system: true, start: true }, '').start).toBe(true);
@@ -122,6 +129,8 @@ describe('Listen now', () => {
     expect(listenKept.parse('{"role":"minutes","mic":"yes"}')).toEqual(LISTEN_KEPT);
     expect(listenKept.parse('{"role":"coach"}')).toEqual({ ...LISTEN_KEPT, role: 'coach' });
     expect(listenKept.parse('[]')).toBeUndefined();
+    // Talking with a session is its own Listen…'s, not a meeting's.
+    expect(listenKept.parse('{"role":"talk"}')).toEqual(LISTEN_KEPT);
   });
 
   it('is of the meeting your calendar has going on, when no session hears it yet', () => {
@@ -162,28 +171,30 @@ describe('Listen now', () => {
 
 describe('what macOS has to allow, before a listening starts', () => {
   const status = (over: { microphone?: string; systemAudio?: string } = {}) => ({ available: true, installed: true, microphone: 'allowed', systemAudio: 'allowed', ...over });
+  // A meeting's, hearing you and the Mac.
+  const MEETING = { ...ASK, system: true };
   const settings = 'System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only.';
 
   it('says nothing when it’s all allowed, or not known', () => {
-    expect(macSays(undefined, ASK)).toBe('');
-    expect(macSays(status(), ASK)).toBe('');
-    expect(macSays({ available: true, installed: true, microphone: 'allowed' }, ASK)).toBe('');
-    expect(macSays(status({ systemAudio: 'unknown' }), ASK)).toBe('');
+    expect(macSays(undefined, MEETING)).toBe('');
+    expect(macSays(status(), MEETING)).toBe('');
+    expect(macSays({ available: true, installed: true, microphone: 'allowed' }, MEETING)).toBe('');
+    expect(macSays(status({ systemAudio: 'unknown' }), MEETING)).toBe('');
   });
 
   it('says what it will ask, of what’s picked', () => {
-    expect(macSays(status({ microphone: 'unasked' }), ASK)).toBe('macOS will ask whether Codealong may use the microphone.');
-    expect(macSays(status({ systemAudio: 'unasked' }), ASK)).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
-    expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), ASK)).toBe('macOS will ask whether Codealong may use the microphone, and whether it may hear what this Mac plays.');
-    expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), { ...ASK, system: false })).toBe('macOS will ask whether Codealong may use the microphone.');
-    expect(macSays(status({ systemAudio: 'unasked' }), { ...ASK, system: false, apps: ['com.example.meet'] })).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
+    expect(macSays(status({ microphone: 'unasked' }), MEETING)).toBe('macOS will ask whether Codealong may use the microphone.');
+    expect(macSays(status({ systemAudio: 'unasked' }), MEETING)).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
+    expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), MEETING)).toBe('macOS will ask whether Codealong may use the microphone, and whether it may hear what this Mac plays.');
+    expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), { ...MEETING, system: false })).toBe('macOS will ask whether Codealong may use the microphone.');
+    expect(macSays(status({ systemAudio: 'unasked' }), { ...MEETING, system: false, apps: ['com.example.meet'] })).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
   });
 
   it('says what it isn’t letting Codealong do, with where that’s turned on', () => {
-    expect(macSays(status({ systemAudio: 'denied' }), ASK)).toBe(`macOS isn’t letting Codealong hear what this Mac plays: turn Codealong on in ${settings}`);
-    expect(macSays(status({ systemAudio: 'denied' }), { ...ASK, system: false })).toBe('');
-    expect(macSays(status({ microphone: 'denied', systemAudio: 'denied' }), ASK)).toBe('macOS isn’t letting Codealong use the microphone: turn Codealong on in System Settings › Privacy & Security › Microphone.');
-    expect(macSays(status({ microphone: 'denied' }), { ...ASK, mic: false })).toBe('');
+    expect(macSays(status({ systemAudio: 'denied' }), MEETING)).toBe(`macOS isn’t letting Codealong hear what this Mac plays: turn Codealong on in ${settings}`);
+    expect(macSays(status({ systemAudio: 'denied' }), { ...MEETING, system: false })).toBe('');
+    expect(macSays(status({ microphone: 'denied', systemAudio: 'denied' }), MEETING)).toBe('macOS isn’t letting Codealong use the microphone: turn Codealong on in System Settings › Privacy & Security › Microphone.');
+    expect(macSays(status({ microphone: 'denied' }), { ...MEETING, mic: false })).toBe('');
   });
 });
 
@@ -212,6 +223,20 @@ describe('a listening, in words', () => {
     expect(clock(247_000)).toBe('4:07');
     expect(clock(3_765_000)).toBe('1:02:45');
     expect(clock(-5)).toBe('0:00');
+  });
+
+  it('is asked, until you say otherwise, to talk with you through the microphone', () => {
+    expect(ASK).toMatchObject({ role: 'talk', mic: true, system: false, apps: [] });
+    expect(ROLES[0].id).toBe('talk');
+  });
+
+  it('hears what goes with what it does: you, to talk with; everyone, for a meeting', () => {
+    const talk = { role: 'talk' as const, system: false, apps: [] };
+    expect(withRole(talk, 'notes')).toEqual({ role: 'notes', system: true });
+    expect(withRole({ role: 'coach', system: true, apps: ['us.example.meet'] }, 'talk')).toEqual({ role: 'talk', system: false, apps: [] });
+    // Between two meeting roles, or to the one it is, what it hears stays as you picked it.
+    expect(withRole({ role: 'notes', system: false, apps: [] }, 'coach')).toEqual({ role: 'coach' });
+    expect(withRole({ ...talk, system: true }, 'talk')).toEqual({ role: 'talk' });
   });
 
   it('can’t be asked for with nothing to hear, or with nothing to do', () => {
@@ -259,6 +284,50 @@ describe('the wave on a listening’s strip', () => {
     w = waveWith(w, at(0.3), 3);
     w = waveWith(w, at(0.4), 3);
     expect(w.map((c) => c.height)).toEqual([0.2, 0.3, 0.4]);
+  });
+
+  it('shows what’s heard now in its middle, the second before going out both ways and fading', () => {
+    const you = (height: number) => ({ height, mine: true });
+    const them = (height: number) => ({ height, mine: false });
+    // Loud a second ago, then a little louder each tenth since, now you.
+    const columns = [them(1), ...Array.from({ length: WAVE_KEPT - 1 }, (_, i) => them(0.1 * (i + 1))), you(0.8)];
+    const across = 61;
+    const wave = waveAcross(columns, across, 0);
+    // The latest in the middle, as tall as it is.
+    expect(wave[30]).toEqual({ height: 0.8, mine: true });
+    // The same out both ways.
+    for (let i = 0; i < across; i++) expect(wave[i]).toEqual(wave[across - 1 - i]);
+    // Two columns back is twice the spread out, a little lower for the taper, in the others' color.
+    const back = Math.round(30 + WAVE_SPREAD * 2);
+    expect(wave[back].mine).toBe(false);
+    expect(wave[back].height).toBeLessThan(columns[columns.length - 3].height);
+    expect(wave[back].height).toBeGreaterThan(0);
+    // Nothing a second old or more, however loud it was.
+    expect(wave[0]).toEqual({ height: 0, mine: false });
+    expect(wave[Math.floor(30 - WAVE_SPREAD * (WAVE_KEPT - 1))].height).toBe(0);
+  });
+
+  it('moves out as the next column comes, rather than jumping a column at a time', () => {
+    const columns = [{ height: 0, mine: false }, { height: 1, mine: true }];
+    const near = (phase: number) => waveAcross(columns, 41, phase)[20 + Math.round(WAVE_SPREAD)].height;
+    // Halfway to the next, the latest has gone halfway out: what's a column's width out rises.
+    expect(near(0.5)).toBeGreaterThan(near(0));
+    expect(near(0.9)).toBeGreaterThan(near(0.5));
+    // The middle keeps showing the latest.
+    expect(waveAcross(columns, 41, 0.9)[20]).toEqual({ height: 1, mine: true });
+  });
+
+  it('starts from either side of the buttons in its middle', () => {
+    const columns = [{ height: 0.2, mine: false }, { height: 1, mine: true }];
+    const wave = waveAcross(columns, 41, 0, 6);
+    // Behind the buttons and just out from them, what's heard now; a column back, out past them.
+    for (const i of [14, 20, 26]) expect(wave[i]).toEqual({ height: 1, mine: true });
+    expect(wave[26 + Math.round(WAVE_SPREAD)]).toMatchObject({ mine: false });
+    expect(wave[14 - Math.round(WAVE_SPREAD)]).toEqual(wave[26 + Math.round(WAVE_SPREAD)]);
+  });
+
+  it('lies flat with nothing heard', () => {
+    expect(waveAcross([], 21, 0).every((c) => c.height === 0)).toBe(true);
   });
 });
 

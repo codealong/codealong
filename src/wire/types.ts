@@ -3716,7 +3716,7 @@ starting?: string,
  */
 heardOn?: string, };
 
-export type ListeningRole = "notes" | "coach" | "requests" | "custom";
+export type ListeningRole = "notes" | "coach" | "requests" | "custom" | "talk";
 
 export type ListeningTail = { listening: Listening, first: number, untold: Array<string>, notes?: string, };
 

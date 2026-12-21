@@ -281,11 +281,12 @@ pub fn roots(cfg: &Config) -> Vec<PathBuf> {
 /// What the folder of a listening a session was asked for says of it, as a taken meeting's
 /// does: a meeting in no calendar, begun when its listening was, and named for its session
 /// (`title`), or for what you typed when the session has no name. None for a recording's, which
-/// is heard to try something out, at another time than it was said, and for a taken meeting's,
-/// whose folder says already (`begin`).
+/// is heard to try something out, at another time than it was said, for a taken meeting's,
+/// whose folder says already (`begin`), and for a talk with its session (`Role::Talk`).
 fn heard_record(l: &Listening, title: &str) -> Option<Record> {
     let recording = l.sources.iter().any(|s| matches!(s.from, ear::From::File { .. }));
-    if l.folder.is_some() || l.session.is_empty() || recording {
+    // Talking with a session is no meeting: it goes on in its conversation, with no notes.
+    if l.folder.is_some() || l.session.is_empty() || recording || l.role == Role::Talk {
         return None;
     }
     let name = if title.trim().is_empty() { l.prompt.as_str() } else { title };
@@ -1261,11 +1262,13 @@ mod tests {
         assert_eq!((record.meeting.title.as_str(), record.meeting.start, record.meeting.unplanned), ("Kestrel on-site", NOW + 60 * MIN, true));
         assert_eq!((record.listening.as_str(), record.session.as_str(), record.meeting.id.as_str()), ("abc", "claude:work:1", "heard:abc"));
         assert_eq!(heard_record(&l, " ").unwrap().meeting.title, "Room audio");
-        // Not a taken meeting's, whose folder says already, one with no session yet, or a recording's.
+        // Not a taken meeting's, whose folder says already, one with no session yet, a recording's,
+        // or a talk with its session, which is no meeting.
         assert_eq!(heard_record(&Listening { folder: Some("/Users/me/Meetings/x".into()), ..l.clone() }, "x"), None);
         assert_eq!(heard_record(&Listening { session: String::new(), ..l.clone() }, "x"), None);
         let recording = listen::Ask { file: Some("/tmp/call.m4a".into()), ..listen::Ask::default() }.sources().unwrap();
         assert_eq!(heard_record(&Listening { sources: recording, ..l.clone() }, "x"), None);
+        assert_eq!(heard_record(&Listening { role: Role::Talk, ..l.clone() }, "x"), None);
 
         let m = meeting("a", NOW, 30);
         let record_of = |m: &Meeting| Record { meeting: m.clone(), listening: "l".into(), session: "claude:work:2".into(), role: Role::Notes, taken_at: m.start };

@@ -79,14 +79,27 @@ export function useListening(key: string): ListeningGlance | undefined {
 
 /** What a listening session can be asked to make of what it hears, in the dialog's order. */
 export const ROLES: { id: ListenRole; label: string; says: string }[] = [
+  { id: 'talk', label: 'Talk', says: 'You talk with it as you work: what you say goes to it as yours, as if you’d typed it, each time you pause, and it answers and gets on with it. Nothing is kept as a meeting.' },
   { id: 'notes', label: 'Notes', says: 'Keeps notes as the meeting goes: what’s decided, who took on what, questions left open. Sums it up when it ends.' },
   { id: 'coach', label: 'Coach', says: 'Tells you, a few words at a time, what to ask or come back to. Its latest shows in the notch, by your camera.' },
   { id: 'requests', label: 'Requests', says: 'Files a todo for each thing asked for on a call: a bug, a fix, a feature, with what was said about it.' },
   { id: 'custom', label: 'Your own', says: 'Does what you write below with what it hears.' },
 ];
 
-/** What a new listening asks for until you say otherwise: you and everyone else, for notes. */
-export const ASK: ListenAsk = { mic: true, system: true, apps: [], role: 'notes', prompt: '', start: false };
+/** The roles for a meeting, which Listen now offers: it starts a session for one, kept among
+ *  your meetings, where talking with a session is a session's own Listen…. */
+export const MEETING_ROLES = ROLES.filter((r) => r.id !== 'talk');
+
+/** What a session's Listen… asks for until you say otherwise: to talk with it, through the
+ *  microphone (asked 2026-12-21). */
+export const ASK: ListenAsk = { mic: true, system: false, apps: [], role: 'talk', prompt: '', start: false };
+
+/** `ask` with `role` picked, and what it hears picked to go with it when that changes between
+ *  talking with a session, which is you alone, and a meeting, which is everyone. */
+export function withRole(ask: Pick<ListenAsk, 'role' | 'system' | 'apps'>, role: ListenRole): Partial<ListenAsk> {
+  if ((ask.role === 'talk') === (role === 'talk')) return { role };
+  return role === 'talk' ? { role, system: false, apps: [] } : { role, system: true };
+}
 
 /** Why a listening can't be asked for as it stands, in the engine's words (listen.rs
  *  `Ask::sources`), or null when it can. */
@@ -106,7 +119,8 @@ export interface ListenKept {
   start: boolean;
 }
 
-export const LISTEN_KEPT: ListenKept = { role: ASK.role, mic: ASK.mic, system: ASK.system, start: ASK.start };
+/** Listen now's until you say otherwise: you and everyone else, for notes. */
+export const LISTEN_KEPT: ListenKept = { role: 'notes', mic: true, system: true, start: false };
 
 /** `ListenKept` as a window keeps it. What it can't read of one it reads as a new one's. */
 export const listenKept: Codec<ListenKept> = {
@@ -114,7 +128,7 @@ export const listenKept: Codec<ListenKept> = {
     const v: unknown = JSON.parse(raw);
     if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
     const kept = v as Partial<Record<keyof ListenKept, unknown>>;
-    const role = ROLES.find((r) => r.id === kept.role)?.id ?? LISTEN_KEPT.role;
+    const role = MEETING_ROLES.find((r) => r.id === kept.role)?.id ?? LISTEN_KEPT.role;
     const on = (x: unknown, otherwise: boolean) => (typeof x === 'boolean' ? x : otherwise);
     return { role, mic: on(kept.mic, LISTEN_KEPT.mic), system: on(kept.system, LISTEN_KEPT.system), start: on(kept.start, LISTEN_KEPT.start) };
   },
@@ -143,6 +157,7 @@ const NOW_DOES: Record<ListenRole, string> = {
   coach: 'coaches you through it',
   requests: 'files a todo for each thing asked for',
   custom: 'does what you wrote with it',
+  talk: 'talks it over with you',
 };
 
 /** What the box asks for when the quick panel is set to listen. */
@@ -324,6 +339,36 @@ export function waveWith(columns: readonly WaveColumn[], next: WaveColumn, room:
   return [...columns.slice(Math.max(0, columns.length + 1 - room)), next];
 }
 
+/** How many of the latest columns the wave shows: a second's, so it's what's being said now, not
+ *  a history of the call (asked 2026-12-21). */
+export const WAVE_KEPT = 10;
+
+/** How far apart the wave draws one column from the next, in dots. */
+export const WAVE_SPREAD = 2.5;
+
+const STILL: WaveColumn = { height: 0, mine: false };
+
+/** The wave at each of `across` dots, `phase` of the way (0 to 1) from the latest column to the
+ *  next: the latest in the middle, all across the `hole` dots each side of it that the strip's
+ *  buttons stand over, and each older one `WAVE_SPREAD` dots further out on both sides, moving
+ *  out as the next comes, with what's between two drawn between them; it tapers away to nothing
+ *  as a column grows a second old. */
+export function waveAcross(columns: readonly WaveColumn[], across: number, phase: number, hole = 0): WaveColumn[] {
+  const mid = (across - 1) / 2;
+  const at = (k: number) => columns[columns.length - 1 - k] ?? STILL;
+  const last = WAVE_KEPT - 1;
+  return Array.from({ length: across }, (_, i) => {
+    // How many columns back this dot is: the latest has moved `phase` of the way out.
+    const back = Math.max(0, Math.max(0, Math.abs(i - mid) - hole) / WAVE_SPREAD - phase);
+    if (back >= last) return STILL;
+    const k = Math.floor(back);
+    const f = back - k;
+    const [near, far] = [at(k), at(k + 1)];
+    const taper = 0.5 * (1 + Math.cos((Math.PI * back) / last));
+    return { height: (near.height * (1 - f) + far.height * f) * taper, mine: (f < 0.5 ? near : far).mine };
+  });
+}
+
 /** What Codealong told a listening session, read back from its conversation. */
 export type Told =
   /** What was heard: lines `from` to `to` of the transcript at `path`, with the lines themselves
@@ -337,6 +382,8 @@ export type Told =
 const HEARD = /^Heard, lines? (\d+)(?: to (\d+))? of (.+?)(?::\n|, too much to put here: read it there\.)/;
 const ENDED = /(Your user ended the listening\.|The listening has ended: .+?\.) (?:Nothing more was said\. )?Finish up as you were asked to\.$/;
 const BEGAN = 'Your user asked you to listen in on a meeting through Codealong.';
+/** How a talk's brief begins (listen.rs `TALK_BEGINS`). */
+const TALK_BEGAN = 'Your user is talking with you out loud through Codealong.';
 
 /** Why a listening ended, from the sentence that says it. */
 function whyEnded(sentence: string): string {
@@ -348,7 +395,7 @@ function whyEnded(sentence: string): string {
  *  null for anything else Codealong sent. */
 export function toldIn(text: string): Told | null {
   const t = text.trim();
-  if (t.startsWith(BEGAN)) return { kind: 'began', words: t };
+  if (t.startsWith(BEGAN) || t.startsWith(TALK_BEGAN)) return { kind: 'began', words: t };
   const ended = ENDED.exec(t);
   const heard = HEARD.exec(t);
   if (!heard) return ended && t.startsWith(ended[1]) ? { kind: 'ended', why: whyEnded(ended[1]) } : null;
@@ -384,9 +431,10 @@ export function asCue(reply: string): string {
 }
 
 /** Whether a role's cues are for now, and worth opening the notch on: a coach's, a call's
- *  requests as they're filed, your own. Notes say only that they were kept. */
+ *  requests as they're filed, your own. Notes say only that they were kept, and a talk answers in
+ *  its conversation, which you're at. */
 export function cuesYou(role: ListenRole): boolean {
-  return role !== 'notes';
+  return role !== 'notes' && role !== 'talk';
 }
 
 const ASKED = 'codealong-listen';
