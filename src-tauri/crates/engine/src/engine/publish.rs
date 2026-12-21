@@ -401,7 +401,16 @@ impl Engine {
         board.rev = self.rev;
         // An account that just signed in may have cached failed pre-sign-in readings in the
         // hourly polls (Codex's resets read also carries its live usage before its first turn).
-        let signed_in_now = self.published.read().map(|prev| newly_signed_in(&prev.board.usage, &board.usage)).unwrap_or_default();
+        let (signed_in_now, notice_events) = self
+            .published
+            .read()
+            .map(|prev| {
+                (
+                    newly_signed_in(&prev.board.usage, &board.usage),
+                    trouble::notice_events(&prev.board.notices, &board.notices),
+                )
+            })
+            .unwrap_or_else(|_| (Vec::new(), trouble::notice_events(&[], &board.notices)));
         // The board `get_board` reads is this one before any window hears of it: a window that
         // reads the board as this push comes gets this board or a later one, never the one
         // before it, which nothing would correct while the board stays the same. Swap `board`,
@@ -410,6 +419,7 @@ impl Engine {
         // never hold a lock on the slot.
         let board = Arc::new(board);
         self.swap_published(Some(Arc::clone(&board)), next_archived, next_done_after);
+        trouble::write_notice_events(&notice_events);
         {
             let t = Instant::now();
             (self.emit)(&board);

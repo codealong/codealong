@@ -1,11 +1,83 @@
 //! What goes wrong in the background, said on the board as a notice until it goes right again:
 //! the kinds of it (`Trouble`), each with its notice's key and title; how the engine notes one
-//! (`set_trouble`, `read_or_warn`); and the notices the board carries (`Engine::notices`), in the
-//! order the windows have always had them. A new kind is a variant of `Trouble`, with its line in
-//! `Trouble::notice` and its place in `Engine::notices`; what finds it wrong off the engine's
-//! thread says so with `Handle::went`.
+//! (`set_trouble`, `read_or_warn`); the notices the board carries (`Engine::notices`), in the
+//! order the windows have always had them; and `notices.log`, a bounded timestamped log of every
+//! board notice transition (`shown`, `changed`, `cleared`). A new kind is a variant of `Trouble`,
+//! with its line in `Trouble::notice` and its place in `Engine::notices`; what finds it wrong off
+//! the engine's thread says so with `Handle::went`.
 
 use super::*;
+
+/// How big `notices.log` grows before moving to `notices.log.1`, keeping recent history across
+/// rollover while bounding total disk usage.
+const NOTICES_LOG_MAX: u64 = 2 << 20;
+
+fn notices_log_path() -> PathBuf {
+    crate::config::logs_dir().join("notices.log")
+}
+
+fn flat(s: &str) -> String {
+    s.replace(['\t', '\n', '\r'], " ")
+}
+
+/// Tab-separated transition payloads (`shown`, `changed`, `cleared`) between the notices on the
+/// previous published board and the next one. Empty when nothing changed so steady-state publishes
+/// incur no timestamping or file I/O.
+pub(super) fn notice_events(prev: &[Notice], next: &[Notice]) -> Vec<String> {
+    if prev.is_empty() && next.is_empty() {
+        return Vec::new();
+    }
+    let mut events = Vec::new();
+    for n in next {
+        match prev.iter().find(|p| p.key == n.key) {
+            None => events.push(format!("shown\t{}\t{}\t{}", flat(&n.key), flat(&n.title), flat(&n.text))),
+            Some(p) if p.title != n.title || p.text != n.text => {
+                events.push(format!("changed\t{}\t{}\t{}", flat(&n.key), flat(&n.title), flat(&n.text)));
+            }
+            Some(_) => {}
+        }
+    }
+    for p in prev {
+        if !next.iter().any(|n| n.key == p.key) {
+            events.push(format!("cleared\t{}\t{}", flat(&p.key), flat(&p.title)));
+        }
+    }
+    events
+}
+
+/// Appends `events` (from `notice_events`) with the current local timestamp to `notices.log`
+/// beside `server.log`. No-op when `events` is empty or during tests.
+pub(super) fn write_notice_events(events: &[String]) {
+    if events.is_empty() || crate::os::in_tests() {
+        return;
+    }
+    append_notice_events(&notices_log_path(), &crate::perf::stamp(), events, NOTICES_LOG_MAX);
+}
+
+fn append_notice_events(path: &std::path::Path, stamp: &str, events: &[String], max_bytes: u64) {
+    use std::io::Write;
+    if events.is_empty() {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= max_bytes) {
+        let mut rotated = path.as_os_str().to_owned();
+        rotated.push(".1");
+        let _ = std::fs::rename(path, rotated);
+    }
+    let mut buf = String::new();
+    for event in events {
+        buf.push_str(stamp);
+        buf.push('\t');
+        buf.push_str(event);
+        buf.push('\n');
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(buf.as_bytes());
+    }
+}
 
 /// What can go wrong in the background that the engine says as a notice until it goes right
 /// again (`Engine::notices`): each has one sentence at most, the last that went wrong with it.
@@ -358,5 +430,59 @@ mod tests {
         );
         let three = held_warning(&["/Volumes/T7/a", "/Volumes/T7/b", "/Volumes/T7/c"].map(PathBuf::from)).unwrap();
         assert!(three.starts_with("Waiting to open /Volumes/T7/a and 2 more folders. "), "{three}");
+    }
+
+    #[test]
+    fn notice_transitions_record_shown_changed_and_cleared_and_rotate_bounded_log() {
+        use super::*;
+        let n = |key: &str, title: &str, text: &str| Notice { key: key.into(), title: title.into(), text: text.into(), ..Default::default() };
+
+        assert!(notice_events(&[], &[]).is_empty());
+
+        let first = vec![n("held-messages", "A message held for a session wasn't sent", "line1\tline2\nline3")];
+        assert_eq!(
+            notice_events(&[], &first),
+            ["shown\theld-messages\tA message held for a session wasn't sent\tline1 line2 line3"]
+        );
+        // Steady-state publish emits nothing.
+        assert!(notice_events(&first, &first).is_empty());
+
+        let updated = vec![
+            n("held-messages", "A message held for a session wasn't sent", "another drop"),
+            n("automation-outbox", "The outbox automation stopped", "mutex poisoned"),
+        ];
+        assert_eq!(
+            notice_events(&first, &updated),
+            [
+                "changed\theld-messages\tA message held for a session wasn't sent\tanother drop",
+                "shown\tautomation-outbox\tThe outbox automation stopped\tmutex poisoned",
+            ]
+        );
+
+        assert_eq!(
+            notice_events(&updated, &[]),
+            [
+                "cleared\theld-messages\tA message held for a session wasn't sent",
+                "cleared\tautomation-outbox\tThe outbox automation stopped",
+            ]
+        );
+
+        let dir = crate::fixtures::scratch("notices-log-rotate");
+        let log = dir.join("notices.log");
+        let rotated = dir.join("notices.log.1");
+        let e1 = notice_events(&[], &first);
+        append_notice_events(&log, "2026-12-21 09:00:00.000", &e1, 40);
+        assert!(log.exists() && !rotated.exists());
+        let e2 = notice_events(&first, &[]);
+        // File size is now >= 40 bytes, so the next write rotates the previous log to notices.log.1.
+        append_notice_events(&log, "2026-12-21 09:05:00.000", &e2, 40);
+        assert_eq!(
+            std::fs::read_to_string(&rotated).unwrap(),
+            "2026-12-21 09:00:00.000\tshown\theld-messages\tA message held for a session wasn't sent\tline1 line2 line3\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "2026-12-21 09:05:00.000\tcleared\theld-messages\tA message held for a session wasn't sent\n"
+        );
     }
 }

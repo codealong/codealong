@@ -166,7 +166,12 @@ pub(super) fn status(c: &mut Client, json: bool) -> Result<()> {
         return print_json(&out);
     }
     match &out.app {
-        Some(a) => println!("{}", running_words(a)),
+        Some(a) => {
+            println!("{}", running_words(a));
+            for n in &a.notices {
+                println!("{}", notice_line(n));
+            }
+        }
         None => println!("Codealong's server isn't running; the files are read directly, and a command that needs it starts it."),
     }
     println!("Data: {}", tilde(Path::new(&out.data_dir)));
@@ -186,6 +191,14 @@ pub(super) fn status(c: &mut Client, json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn notice_line(n: &crate::model::Notice) -> String {
+    if n.text.trim().is_empty() {
+        format!("Notice [{}]: {}", n.key, n.title)
+    } else {
+        format!("Notice [{}]: {} — {}", n.key, n.title, n.text)
+    }
 }
 
 /// A Claude Code account's plugin in a few words, as Settings › Agents says it (`pluginState`
@@ -435,5 +448,13 @@ mod tests {
         // A plugin installed with no build to compare against isn't called out of date.
         assert_eq!(plugin_words(&p(Some("0.2.1+aaaa"), false, None), None, None), "installed, 0.2.1+aaaa");
         assert!(plugin_words(&p(Some("0.2.1+aaaa"), false, None), None, Some("/x/skills/codealong")).ends_with("; an older copy of the skill is still at /x/skills/codealong"));
+    }
+
+    #[test]
+    fn status_formats_live_server_notices() {
+        let n = crate::model::Notice { key: "held-messages".into(), title: "A message held for a session wasn't sent".into(), text: "Could not reach session.".into(), ..Default::default() };
+        assert_eq!(notice_line(&n), "Notice [held-messages]: A message held for a session wasn't sent — Could not reach session.");
+        let bare = crate::model::Notice { key: "watch".into(), title: "Live updates are off".into(), ..Default::default() };
+        assert_eq!(notice_line(&bare), "Notice [watch]: Live updates are off");
     }
 }

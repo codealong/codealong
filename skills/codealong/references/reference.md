@@ -29,8 +29,8 @@ that takes a key or an id takes its link too.
 Usage: codealong [OPTIONS] <COMMAND>
 
 Commands:
-  status        Whether Codealong's server is running and the app open, and where the
-                data lives
+  status        Whether Codealong's server is running, any active board notices, whether
+                the app is open, and where the data lives
   server        Codealong's server: the process that runs the engine, the sessions
                 Codealong runs itself, your other devices, the schedules and the
                 automatic reviews, whether or not the app is open, so quitting the app
@@ -317,7 +317,8 @@ Options:
 ## codealong status
 
 ```
-Whether Codealong's server is running and the app open, and where the data lives
+Whether Codealong's server is running, any active board notices, whether the app is
+open, and where the data lives
 
 Usage: codealong status [OPTIONS]
 

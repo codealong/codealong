@@ -8137,12 +8137,14 @@ server start` included) and reads the files instead, and a command line it doesn
 error there rather than opening the app, since either would outlive that home. No server is started whose socket's path is longer
 than the system allows (a home deep in a temporary folder), and `codealong server start` says so.
 `codealong status` says
-whether it's running and whether the app is open on it; `codealong server stop` stops it and quits
+whether it's running, whether the app is open on it, and any active board notices; `codealong server stop` stops it and quits
 the app with it, cutting off the turns of the sessions Codealong runs, which carry on once it starts
 again (*Cut off*); `codealong server start` starts it. With the bar in the menu bar (*Menu bar
 icon*), its menu says whether the server is running and restarts it, and quits the app with the
 server or without it. What it prints goes to `server.log` beside
-Codealong's other logs (`~/Library/Logs/Codealong`, on Linux `~/.local/state/codealong`).
+Codealong's other logs (`~/Library/Logs/Codealong`, on Linux `~/.local/state/codealong`), and every
+board notice transition (`shown`, `changed`, `cleared`) is written with a timestamp to `notices.log`
+beside it (rotated to `notices.log.1`).
 
 A build of Codealong opened over another keeps the server that's running when both were built from
 the same engine, so the sessions Codealong runs carry on through it. Otherwise an app at the same
