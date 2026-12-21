@@ -393,8 +393,10 @@ pub fn apply_round_to_come(s: &mut Session, to_come: bool) {
 /// that needs you at a prompt (a call to allow) or stopped on an error still does, and your own
 /// Mark as unread still brings it back. Once hearing has ended its turns are yours again, the one
 /// that sums the meeting up first. That it's hearing is said on it (`Session::listening`), for
-/// whatever shows it.
-pub fn apply_listening(s: &mut Session, hearing: bool) {
+/// whatever shows it. A talk with you (`Role::Talk`) is no meeting: its turns answer you, so they
+/// wait on you as any session's do, and it shows its own status, its chip saying that it hears.
+pub fn apply_listening(s: &mut Session, role: Option<crate::listen::Role>) {
+    let hearing = role.is_some_and(|r| r != crate::listen::Role::Talk);
     s.listening = hearing;
     if hearing && (s.status == Status::Unread || (s.status == Status::Needs && s.asks)) {
         s.status = Status::Idle;
@@ -1116,15 +1118,16 @@ mod tests {
 
     #[test]
     fn a_listening_sessions_finished_turns_arent_yours_while_it_hears() {
+        use crate::listen::Role;
         let of = |status: Status, hearing: bool| {
             let mut s = Session { status, ..crate::fixtures::session("k") };
-            apply_listening(&mut s, hearing);
+            apply_listening(&mut s, hearing.then_some(Role::Coach));
             s.status
         };
         assert_eq!(of(Status::Unread, true), Status::Idle);
         // An answer that reads as a question for you is a cue, shown as its answers are.
         let mut asks = Session { status: Status::Needs, asks: true, ..crate::fixtures::session("k") };
-        apply_listening(&mut asks, true);
+        apply_listening(&mut asks, Some(Role::Coach));
         assert_eq!((asks.status, asks.asks), (Status::Idle, false));
         // What needs you at a prompt still does, and a turn under way still shows as one.
         for status in [Status::Needs, Status::Error, Status::Working, Status::Idle] {
@@ -1135,10 +1138,16 @@ mod tests {
         // That it's hearing is said on it, and no longer once it isn't; sent only when it is.
         let mut s = crate::fixtures::session("k");
         assert!(!serde_json::to_value(&s).unwrap().as_object().unwrap().contains_key("listening"));
-        apply_listening(&mut s, true);
+        apply_listening(&mut s, Some(Role::Notes));
         assert_eq!(serde_json::to_value(&s).unwrap()["listening"], true);
-        apply_listening(&mut s, false);
+        apply_listening(&mut s, None);
         assert!(!s.listening);
+        // Talking with you, its turns are yours, a question among them, as any session's are.
+        for (status, asks) in [(Status::Unread, false), (Status::Needs, true), (Status::Working, false), (Status::Idle, false)] {
+            let mut talk = Session { status, asks, ..crate::fixtures::session("k") };
+            apply_listening(&mut talk, Some(Role::Talk));
+            assert_eq!((talk.status, talk.asks, talk.listening), (status, asks, false));
+        }
     }
 
     #[test]

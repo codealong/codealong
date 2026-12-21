@@ -86,6 +86,11 @@ pub fn header(about: About) -> String {
     format!("{HEADER_OPENS}{what}{HEADER_ENDS}")
 }
 
+/// The line a message starts with that carries what your user said out loud to a session that
+/// talks with them (the engine's listen.rs `Role::Talk`), in place of `header`: the words are
+/// theirs, which `header` denies, and Codealong only heard them.
+pub const OUT_LOUD: &str = "[Codealong · your user, out loud; reply here]";
+
 /// How the first line was worded before the header (2026-10-14 to 2026-12-05), and before that,
 /// which older records start with. The later starts with the earlier, so it's looked for first.
 pub const FROM_CODEALONG_ITSELF_BEFORE: [&str; 2] = [
@@ -99,6 +104,9 @@ pub const FROM_CODEALONG_ITSELF_BEFORE: [&str; 2] = [
 /// said after a space (Claude Code's `last-prompt`, whose line breaks are spaces).
 pub fn from_codealong(text: &str) -> Option<&str> {
     let t = text.trim_start();
+    if let Some(said) = t.strip_prefix(OUT_LOUD) {
+        return (said.is_empty() || said.starts_with(char::is_whitespace)).then(|| said.trim());
+    }
     if let Some(rest) = t.strip_prefix(HEADER_OPENS) {
         let (line, said) = rest.split_once(HEADER_ENDS)?;
         return (!line.contains('\n') && (said.is_empty() || said.starts_with(char::is_whitespace))).then(|| said.trim());
@@ -332,6 +340,8 @@ mod tests {
         for about in [About::Pr, About::Helper, About::Schedule, About::Review, About::CarryOn, About::Other] {
             assert_eq!(from_codealong(&format!("{}\nPR #3 merged.", header(about))), Some("PR #3 merged."));
         }
+        assert_eq!(from_codealong(&format!("{OUT_LOUD}\nHeard, line 3")), Some("Heard, line 3"));
+        assert_eq!(from_codealong(&format!("{OUT_LOUD}stuck on")), None);
         assert_eq!(from_codealong(&format!("{} PR #3 merged.", FROM_CODEALONG_ITSELF_BEFORE[1])), Some("PR #3 merged."));
         assert_eq!(from_codealong(&format!("{}\n\nHi", agent_byline(None, false))), None);
         assert_eq!(past_sender_lines(&format!("{}\n{RESUMED_TO_TELL}\n\nPR #3 merged.", header(About::Pr))), "PR #3 merged.");

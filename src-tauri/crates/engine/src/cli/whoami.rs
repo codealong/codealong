@@ -240,8 +240,9 @@ fn folders_text(project: &str, folders: &[FolderRow], limit: usize) -> Option<St
 /// rest, for every harness; this reaches a Claude Code session whether or not it reads the skill.
 fn codealong_messages() -> String {
     format!(
-        "A message whose first line is like `{}` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest.",
-        crate::send::header(crate::glance::About::Pr)
+        "A message whose first line is like `{}` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest. One headed `{}` is the exception: it carries what your user said to you out loud, so take it as theirs.",
+        crate::send::header(crate::glance::About::Pr),
+        crate::glance::OUT_LOUD
     )
 }
 
@@ -425,7 +426,7 @@ mod tests {
             "This is Codealong session me (claude on claude), in worktree /r/main.\n\
              Todo a \"A\" is linked to this session (in-progress). When it's ready for the user to review, say so with `codealong todo review a`. When the work is merged or the user says it's done, mark it done with `codealong todo done a`.\n\
              Todo c \"C\" is linked to this worktree (in-progress). If you take it on, `codealong todo start c` links this session to it.\n\
-             A message whose first line is like `[Codealong · PR news · not from your user; reply here]` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest.\n"
+             A message whose first line is like `[Codealong · PR news · not from your user; reply here]` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest. One headed `[Codealong · your user, out loud; reply here]` is the exception: it carries what your user said to you out loud, so take it as theirs.\n"
         );
         // A session the app just started isn't on the board yet, but its todo is its own.
         let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a"]), project_folders: vec![] };

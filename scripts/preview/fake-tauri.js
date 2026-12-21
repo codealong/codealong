@@ -666,8 +666,9 @@ function withExperiments(board) {
   });
   if (voice && window.__LISTENS__) {
     out.listenings = Object.assign({}, out.listenings, listeningSample(window.__LISTENS__));
-    // Said on the session too, as the engine says it (board.rs `apply_listening`).
-    (out.lanes || []).forEach(function (l) { l.sessions.forEach(function (s) { if (s.key === window.__LISTENS__) s.listening = true; }); });
+    // Said on the session too, as the engine says it (board.rs `apply_listening`): not of one
+    // that talks with you (`window.__LISTENS_AS__` 'talk'), which shows its own status.
+    (out.lanes || []).forEach(function (l) { l.sessions.forEach(function (s) { if (s.key === window.__LISTENS__) s.listening = window.__LISTENS_AS__ !== 'talk'; }); });
   }
   // An orchestrator (schedules/orchestrate.rs), when a check or an init script set
   // `window.__ORCHESTRATES__` ({ project }, `$first` for the first project, the view's unless
@@ -1075,7 +1076,7 @@ function calendarSample() {
 // in, hearing you and the Mac, with a cue it gave a few seconds ago.
 function listeningSample(key) {
   var out = {};
-  out[key] = { id: 'sample', startedAt: Date.now() - 247e3, role: 'coach', mic: true, playback: true, transcript: '/Users/me/Library/Application Support/Codealong/listenings/sample/transcript.md', notes: '/Users/me/Library/Application Support/Codealong/listenings/sample/notes.md', cue: 'Ask what “by Q3” means for them: a signed order, or live?\nThey haven’t named a budget owner yet.', cueAt: Date.now() - 4e3 };
+  out[key] = { id: 'sample', startedAt: Date.now() - 247e3, role: window.__LISTENS_AS__ || 'coach', mic: true, playback: window.__LISTENS_AS__ !== 'talk', transcript: '/Users/me/Library/Application Support/Codealong/listenings/sample/transcript.md', notes: '/Users/me/Library/Application Support/Codealong/listenings/sample/notes.md', cue: 'Ask what “by Q3” means for them: a signed order, or live?\nThey haven’t named a budget owner yet.', cueAt: Date.now() - 4e3 };
   // Heard with another Mac's ear (farear.rs), when a check or an init script named that Mac.
   if (window.__HEARD_ON__) out[key].heardOn = window.__HEARD_ON__;
   return out;

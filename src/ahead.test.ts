@@ -26,7 +26,7 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CODEALONG_OUT_LOUD, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
@@ -750,6 +750,8 @@ describe('inRecord', () => {
   it('words Codealong’s line as the engine does', () => {
     const marks = readFileSync(fileURLToPath(new URL('../src-tauri/crates/core/src/marks.rs', import.meta.url)), 'utf8');
     expect(marks).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);
+    expect(marks).toContain(`const OUT_LOUD: &str = "${CODEALONG_OUT_LOUD}";`);
+    expect(fromCodealong(`${CODEALONG_OUT_LOUD}\nHeard, line 3`)).toBe(true);
     expect(marks).toContain(`const HEADER_ENDS: &str = "${CODEALONG_HEADER_ENDS}";`);
     expect(marks).toContain(`"${BY_CODEALONG} No session sent it either`);
     expect(marks).toContain(`"${BY_CODEALONG}",`);

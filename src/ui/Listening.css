@@ -152,6 +152,26 @@
   color: var(--hearing);
   font: var(--type-meta-strong);
 }
+/* One that talks with you says where its session is with that, in its status's color. */
+.ca-live:is(.is-working, .is-turn, .is-needs, .is-failed) .ca-live-on {
+  background: var(--live-is);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--live-is) 22%, transparent);
+}
+.ca-live:is(.is-working, .is-turn, .is-needs, .is-failed) .ca-live-title {
+  color: var(--live-is);
+}
+.ca-live.is-working {
+  --live-is: var(--ink-2);
+}
+.ca-live.is-turn {
+  --live-is: var(--unread);
+}
+.ca-live.is-needs {
+  --live-is: var(--attn);
+}
+.ca-live.is-failed {
+  --live-is: var(--alert);
+}
 .ca-live-hears {
   min-width: 0;
   overflow: hidden;

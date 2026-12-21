@@ -88,6 +88,10 @@ pub fn may_archive_from_command(board: &Board, by: Option<&str>, s: &Session) ->
     if s.listening {
         return Err(format!("“{}” is listening to a meeting, so it stays open.", s.title));
     }
+    // A talk with its user, which isn't said on the session (`board::apply_listening`).
+    if board.listenings.contains_key(&s.key) {
+        return Err(format!("“{}” is talking with its user, so it stays open.", s.title));
+    }
     if board.terminals.get(&s.key).is_some_and(|ts| ts.iter().any(|t| t.running && !(t.runner && !t.busy))) {
         return Err(format!("“{}” has a running terminal in Codealong, which archiving would close; archive it in Codealong.", s.title));
     }
@@ -1320,6 +1324,10 @@ mod tests {
         assert!(may_archive_from_command(&b, Some("me"), &running).unwrap_err().contains("command in a terminal"));
         assert!(may_archive_from_command(&b, Some("me"), &stalled).unwrap_err().contains("stuck mid-turn"));
         assert!(may_archive_from_command(&b, Some("me"), &listening).unwrap_err().contains("listening to a meeting"));
+        let talks = Session { listening: false, ..listening.clone() };
+        let mut hears = b.clone();
+        hears.listenings.insert(talks.key.clone(), crate::listen::Glance { role: crate::listen::Role::Talk, ..Default::default() });
+        assert!(may_archive_from_command(&hears, Some("me"), &talks).unwrap_err().contains("talking with its user"));
         assert!(may_archive_from_command(&b, Some("me"), &with_live_term).unwrap_err().contains("running terminal in Codealong"));
         assert!(may_archive_from_command(&b, Some("me"), &parent_busy).unwrap_err().contains("helper still working"));
     }
