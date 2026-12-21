@@ -18,11 +18,14 @@
       var head = Array.prototype.filter.call(document.querySelectorAll('.ca-botconv-quiet-head'), function (h) { return /2 updates/.test(h.textContent); })[0];
       if (!head) return;
       head.click();
-      // From the message that began the turn.
-      setTimeout(function () {
-        var log = document.querySelector('.ca-botconv');
-        if (log) log.scrollTop = Math.max(0, head.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 120);
-      }, 300);
+      // From the message that began the turn, as the reply being written below stops pulling the
+      // conversation down to it.
+      [300, 1000, 2000].forEach(function (ms) {
+        setTimeout(function () {
+          var log = document.querySelector('.ca-botconv');
+          if (log) log.scrollTop = Math.max(0, head.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 120);
+        }, ms);
+      });
       clearInterval(tick);
     }
   }, 50);
