@@ -28,6 +28,7 @@ import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
 import { useHoverCard } from './HoverCard';
 import { PreviewChip } from './PreviewBits';
+import { HostAppChip } from './HostAppBits';
 import { ProjectPrefix } from './ProjectSaid';
 import { LabelChip, TodoChips } from './TodoBits';
 import { cmd } from '../platform';
@@ -366,6 +367,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
         {device}
         <span className="ca-chips ca-lane-lead ca-agentrow-chips">
           {where}
+          <HostAppChip app={s.hostApp} />
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
           <StartedByChip bot={startedBy} onShow={onShowBot} />
           <HelperChip session={s} />
@@ -803,6 +805,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
           <div className="ca-agentrow-line1">
             <SessionText s={s} now={now} flag={false} stripFor={runSince != null} />
             <span className="ca-chips ca-lane-tags">
+              <HostAppChip app={s.hostApp} />
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
               <FlagChip session={s} />
               <StartedByChip bot={startedBy} onShow={onShowBot} nested={nested} />

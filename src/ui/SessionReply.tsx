@@ -51,6 +51,7 @@ import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platf
 import { useKeysAlways } from '../keysShown';
 import { Approval, type CallKeys } from './SessionApproval';
 import { DeviceBadge } from './DeviceBadge';
+import { HostAppFoot } from './HostAppBits';
 import { asideHint, asideTitle, SendButton, sendTitle, TalkButton } from './SendButton';
 import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
@@ -1189,7 +1190,11 @@ export function Reply({ session, project, terminal, device, runIn, runsUnder, on
       {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} onFollowMove={onFollowMove} />}
       {docked}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
-      <Composer key={`box:${session.key}`} project={project} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
+      {session.hostApp ? (
+        <HostAppFoot app={session.hostApp} remote={!!device} waiting={waiting} onOpen={onOpen} above={above} />
+      ) : (
+        <Composer key={`box:${session.key}`} project={project} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
+      )}
     </>
   );
 }

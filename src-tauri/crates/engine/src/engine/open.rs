@@ -253,6 +253,9 @@ fn open_with_home_and_restore(
                     launch::terminal_open(&apps.terminal_id, named, &cwd, Some(&format!("{cmd}\n")))?;
                 }
                 "resume" => {
+                    if let Some(app) = &s.host_app {
+                        bail!("“{}” runs in {}; open it there instead of resuming it in a terminal.", s.title, app.name);
+                    }
                     let account = match archived {
                         Some(a) => harness::find_with(board, a, cfg, key)?.1,
                         None => harness::find(board, cfg, key)?.1,
@@ -305,6 +308,8 @@ fn open_with_home_and_restore(
                 }
                 // A window shows it in its own panel; nothing opens elsewhere.
                 "hosted" => {}
+                // Owned by a configured `[apps.session_target]` app: ask the app to open it.
+                "target" => crate::session_target::open_hosted(cfg, s).map_err(|e| anyhow!("{e}"))?,
                 // A way of its harness's own: its app.
                 other => harness::adapter(s.harness).open(s, other)?,
             }
@@ -373,6 +378,35 @@ fn open_as_preview(url: &str, lane: &Lane, browser: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Resume in a terminal refuses a session hosted by a configured session-target app, and
+    /// `|target` refuses when the conversation isn't openable.
+    #[test]
+    fn host_app_session_refuses_terminal_resume_and_checks_openable() {
+        use super::*;
+        let mut s = crate::model::Session {
+            title: "Layout audit".into(),
+            live: false,
+            resume_command: Some("agy --conversation s1".into()),
+            ..crate::fixtures::session("antigravity:antigravity:s1")
+        };
+        crate::board::apply_host_app(&mut s, crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: false }, false);
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() };
+        let cfg = config::load_text(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "~/.atlas/start.sock"
+            accounts = ["antigravity"]
+            [[accounts]]
+            name = "antigravity"
+            harness = "antigravity"
+            home = "~/.gemini/antigravity"
+        "#).unwrap();
+        let e = open_with(&board, None, &cfg, "/r", "s|antigravity:antigravity:s1|resume").unwrap_err().to_string();
+        assert!(e.contains("Atlas Desktop"));
+        let e = open_with(&board, None, &cfg, "/r", "s|antigravity:antigravity:s1|target").unwrap_err().to_string();
+        assert_eq!(e, "Open “Layout audit” in Atlas Desktop.");
+    }
+
     /// Resume in a terminal starts a session again, so an account turned off refuses it before
     /// any terminal opens.
     #[test]

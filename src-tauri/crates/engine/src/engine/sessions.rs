@@ -35,6 +35,21 @@ fn with_terminals(mut sessions: Vec<Session>) -> Vec<Session> {
 }
 
 impl Engine {
+    /// Marks sessions owned by `[apps.session_target]` (session_target.rs) before suggestions,
+    /// limits and `settled` run so they show the target app, open there and hide suggestions.
+    fn with_host_app(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+        let hosted = crate::session_target::hosted_for(&self.cfg);
+        if hosted.is_empty() {
+            return sessions;
+        }
+        for s in &mut sessions {
+            if let Some(info) = hosted.get(&s.key) {
+                board::apply_host_app(s, info.app.clone(), info.live);
+            }
+        }
+        sessions
+    }
+
     /// Sessions with their emblems, of the kind `[emblems]` has on.
     fn with_emblems(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         for s in &mut sessions {
@@ -705,6 +720,7 @@ impl Engine {
     fn laid_over(&self, built: Vec<Session>, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
         let seen = self.seen.index();
         let sessions = with_terminals(built);
+        let sessions = self.with_host_app(sessions);
         let mut sessions = self.with_origins(sessions, &seen);
         crate::worktree::attach_own(&mut sessions);
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());

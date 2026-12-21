@@ -414,6 +414,9 @@ pub fn turn_running(s: &Session) -> bool {
 /// Whether Codealong can stop the turn a session is taking: one it runs itself, or one its
 /// harness can reach.
 pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
+    if s.host_app.is_some() {
+        return false;
+    }
     turn_running(s) && (s.hosted || account.is_some_and(|account| adapter(s.harness).interrupts(&Ctx::of(account), s)))
 }
 
@@ -426,6 +429,9 @@ pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
 /// running in the background takes a prompt as a new turn at once, so there's no turn to send
 /// into.
 pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
+    if s.host_app.is_some() {
+        return false;
+    }
     if s.hosted {
         // A turn its adapter holds open for the agents it left running is still one to send
         // into, though the board shows its reply asking you (`acp::steer_into`).
@@ -437,11 +443,15 @@ pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
 /// Whether Codealong has no terminal or app window it can open to reach the session: its primary
 /// open target (`Adapter::targets` for `Session::open_target`) is disabled (such as an external
 /// `agy acp` worker or a non-terminal CLI run). Sessions Codealong hosts itself open in its own
-/// window, and harnesses whose CLI can attach to a live background session (OpenCode) keep their
-/// target enabled.
+/// window, sessions owned by `[apps.session_target]` follow `SessionHostApp::openable`, and
+/// harnesses whose CLI can attach to a live background session (OpenCode) keep their target
+/// enabled.
 pub fn no_open(s: &Session) -> bool {
     if s.hosted {
         return false;
+    }
+    if let Some(app) = &s.host_app {
+        return !app.openable;
     }
     let opens = Opens { term: "", who: String::new(), first: false, respond: false };
     let targets = adapter(s.harness).targets(s, &opens);
@@ -1059,6 +1069,14 @@ mod tests {
         // Claude Code and Codex keep their primary targets enabled.
         assert!(!no_open(&with_target(session(Harness::Claude, Surface::Cli, Status::Needs, true, None), "focus")));
         assert!(!no_open(&with_target(session(Harness::Codex, Surface::Cli, Status::Needs, true, None), "resume")));
+
+        // Sessions owned by a configured session-target app follow `host_app.openable`.
+        let mut openable = session(Harness::Antigravity, Surface::Cli, Status::Needs, true, None);
+        openable.host_app = Some(crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true });
+        openable.open_target = format!("s|{}|target", openable.key);
+        assert!(!no_open(&openable));
+        let unopenable = Session { host_app: Some(crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: false }), ..openable };
+        assert!(no_open(&unopenable));
     }
 
     #[test]

@@ -316,6 +316,13 @@ fn in_app(s: Session, opens: &str) -> Session {
     Session { surface: Surface::App, pid: None, terminal: None, open_target: format!("s|{}|{opens}", s.key), ..s }
 }
 
+/// One owned by a configured `[apps.session_target]` app: marked with its configured name and
+/// opened there rather than resumed in a terminal (`board::apply_host_app`).
+fn in_host_app(mut s: Session, name: &str, openable: bool, live: bool) -> Session {
+    board::apply_host_app(&mut s, SessionHostApp { name: name.into(), openable }, live);
+    s
+}
+
 /// A mode a Claude Code session in a terminal steps through with Shift+Tab.
 fn mode(kind: ModeKind, label: &str, detail: &str, id: &str) -> SessionMode {
     SessionMode::new(kind, label, detail).with_id(id)
@@ -428,9 +435,11 @@ fn sessions(c: &Cast) -> Vec<Session> {
         stopped(c.session("claude", "old-nav", NAV, "Remove the old navigation", Status::Idle, 3 * 24 * 60, 3 * 24 * 60 - 20)),
         // Long quiet: its worktree is parked.
         stopped(c.session("claude", "legacy-cleanup", LEGACY, "Clear out the legacy exports", Status::Stopped, 20 * 24 * 60, 20 * 24 * 60)),
-        // Another repo of the same project: a thread in its harness's app, and one Codealong runs.
+        // Another repo of the same project: a thread in its harness's app, one Codealong runs, and
+        // one owned by a configured `[apps.session_target]` app.
         in_app(said(c.session("codex", "api-pagination", API, "Paginate the orders endpoint", Status::Idle, 240, 230), "Cursor pagination is in; the old page numbers still work."), "codex"),
         Session { hosted: true, pid: None, terminal: None, stoppable: true, open_target: format!("s|{}|hosted", claude("api-openapi")), ..said(c.session("claude", "api-openapi", API, "Write the OpenAPI description", Status::Working, 14, 1), "`npm run docs:build`") },
+        in_host_app(stopped(said(c.session("antigravity", "api-layout", API, "Audit the response layout", Status::Idle, 250, 245), "Moved the status metadata into the response header.")), "Atlas Desktop", true, false),
         // Turns that failed: its account's limit, with another account to move to, and one cut off.
         Session {
             limit: Some(SessionLimit { meter: Some("session".into()), resets_at: Some(now + 95 * MIN), at: c.ago(10), move_to: Some("claude2".into()), ..Default::default() }),
@@ -1166,7 +1175,7 @@ mod tests {
         }
         // The ways a session is other than one in a terminal tab, and what's laid over one.
         let any = |f: fn(&Session) -> bool| all().any(f);
-        assert!(any(|s| s.surface == Surface::App) && any(|s| s.hosted) && any(|s| s.attach_command.is_some()) && any(|s| !s.live));
+        assert!(any(|s| s.surface == Surface::App) && any(|s| s.hosted) && any(|s| s.host_app.is_some()) && any(|s| s.attach_command.is_some()) && any(|s| !s.live));
         assert!(any(|s| s.archived) && any(|s| s.helper.is_some()) && any(|s| s.headless) && any(|s| s.snoozed_until.is_some()) && any(|s| s.raised.is_some()));
         assert!(any(|s| s.limit.is_some()) && any(|s| s.cut_off.is_some()) && any(|s| s.chrome.is_some()) && any(|s| !s.browser_tabs.is_empty()) && any(|s| !s.artifacts.is_empty()) && any(|s| s.finished.is_some()));
         assert!(b.lanes.iter().flat_map(|l| &l.sessions).any(|s| s.visitor.is_some()), "a session that worked in another worktree");

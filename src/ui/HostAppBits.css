@@ -1,0 +1,60 @@
+/* A session owned by a configured `[apps.session_target]` app (HostAppBits.tsx): its badge chip
+   on rows and in the detail header, and the footer that replaces the reply composer. */
+
+.ca-chip.ca-hostappchip {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 8px 0 6px;
+  font: var(--type-caption-strong);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+.ca-chip.ca-hostappchip.ca-chip--button {
+  background: var(--neutral-tint);
+}
+.ca-chip.ca-hostappchip.ca-chip--button:hover {
+  background: var(--surface-selected);
+  color: var(--ink);
+}
+.ca-chip.ca-hostappchip.ca-chip--button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-chip.ca-hostappchip > .ca-icon {
+  flex: none;
+  color: var(--ink-2);
+}
+.ca-hostappchip-name {
+  min-width: 0;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ca-hostapp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-sunken);
+}
+.ca-hostapp-foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-hostapp-foot-note > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-hostapp-foot-name {
+  font: var(--type-meta-strong);
+  color: var(--ink);
+}

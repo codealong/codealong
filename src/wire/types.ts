@@ -6378,6 +6378,12 @@ asks?: boolean,
  */
 hosted?: boolean, 
 /**
+ * A configured local app (`[apps.session_target]`) owns and runs this session
+ * (session_target.rs): Codealong shows where it runs, opens it there when the app can, and
+ * never resumes or sends to it in a terminal. None from Macs before 2026-12-21.
+ */
+hostApp?: SessionHostApp, 
+/**
  * Its turn is running and Codealong can stop it (`harness::stoppable`): a Stop sends its
  * harness what its own Stop sends, or presses Escape in its terminal.
  */
@@ -6663,6 +6669,17 @@ current?: boolean,
  * The bot is paused: the schedules that wake it are skipped.
  */
 paused?: boolean, };
+
+export type SessionHostApp = { 
+/**
+ * The app's configured name (`[apps.session_target] name`), shown on the row and header.
+ */
+name: string, 
+/**
+ * Whether Codealong can open this conversation in the app over its socket (`action: "open"`).
+ * False on linked devices, which cannot open a window on this Mac.
+ */
+openable?: boolean, };
 
 export type SessionInsight = { 
 /**

@@ -34,6 +34,7 @@
 @import '../ui/Sidebar.css';
 @import '../ui/Resizer.css';
 @import '../ui/PreviewBits.css';
+@import '../ui/HostAppBits.css';
 @import '../ui/RenameDialog.css';
 @import '../ui/SnoozeDialog.css';
 @import '../ui/BoardDialog.css';

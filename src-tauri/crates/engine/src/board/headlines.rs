@@ -357,6 +357,17 @@ pub fn targets_with(
             t.push(target(format!("s|{}|hosted", s.key), "app", format!("{verb} main window"), Some(who), enter, false, "session"));
             continue;
         }
+        if let Some(app) = &s.host_app {
+            // Owned by a configured `[apps.session_target]` app: open it there when the app can,
+            // never resume it in a terminal.
+            if app.openable {
+                let verb = if respond { "Respond in" } else { "Open in" };
+                t.push(target(format!("s|{}|target", s.key), "app", format!("{verb} {}", app.name), Some(who), enter, false, "session"));
+            } else {
+                t.push(target(format!("s|{}|target", s.key), "app", format!("Runs in {}", app.name), Some(format!("{who} · open it in {}", app.name)), None, true, "session"));
+            }
+            continue;
+        }
         // Each harness says where its sessions open (`Adapter::targets`).
         let opens = Opens { term, who, first, respond };
         t.extend(session_targets(s, &opens));
@@ -411,6 +422,39 @@ mod tests {
 
     fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: Option<&Preview>, apps: &AppNames) -> (Vec<Target>, Option<String>) {
         targets_with(seed, sessions, pr, preview, apps, |s, opens| crate::harness::adapter(s.harness).targets(s, opens))
+    }
+
+    #[test]
+    fn targets_replace_resume_with_session_target_app() {
+        let mut openable = Session {
+            title: "Audit layout".into(),
+            live: false,
+            ..Session::new(Harness::Antigravity, "antigravity", "t1")
+        };
+        apply_host_app(&mut openable, SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
+        let (t, default) = targets(&seed("/Users/me/projects/northwind-app", "main"), &[openable.clone()], None, None, &AppNames::default());
+        assert_eq!(default.as_deref(), Some("s|antigravity:antigravity:t1|target"));
+        assert_eq!(t[0].label, "Open in Atlas Desktop");
+        assert!(!t[0].disabled);
+
+        // Waiting on you switches the verb to Respond in.
+        let waiting = Session { status: Status::Needs, ..openable.clone() };
+        let (t, _) = targets(&seed("/Users/me/projects/northwind-app", "main"), &[waiting], None, None, &AppNames::default());
+        assert_eq!(t[0].label, "Respond in Atlas Desktop");
+
+        // When the target app cannot open the conversation, the target stays disabled and never
+        // falls back to Resume in <terminal>.
+        let mut locked = Session {
+            title: "Historical thread".into(),
+            live: false,
+            ..Session::new(Harness::Antigravity, "antigravity", "t2")
+        };
+        apply_host_app(&mut locked, SessionHostApp { name: "Atlas Desktop".into(), openable: false }, false);
+        let (t, default) = targets(&seed("/Users/me/projects/northwind-app", "main"), &[locked], None, None, &AppNames::default());
+        assert_eq!(t[0].label, "Runs in Atlas Desktop");
+        assert!(t[0].disabled);
+        assert!(!t.iter().any(|x| x.id.ends_with("|resume")));
+        assert_eq!(default.as_deref(), Some("l|terminal"));
     }
 
     #[test]

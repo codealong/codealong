@@ -10,7 +10,8 @@ import type { Session, StartAccount, StartPlace, Way } from './types';
 
 /** Where a running or Codealong-hosted session currently runs, as a `StartPlace`; null when it
  *  isn't running or lives in its harness's desktop app (which Codealong can't close to move). */
-export function currentPlace(s: Pick<Session, 'hosted' | 'live' | 'surface' | 'attachCommand'>, way?: Way | null): StartPlace | null {
+export function currentPlace(s: Pick<Session, 'hosted' | 'hostApp' | 'live' | 'surface' | 'attachCommand'>, way?: Way | null): StartPlace | null {
+  if (s.hostApp) return null;
   if (s.hosted) return 'codealong';
   if (!s.live) return null;
   if (s.attachCommand || way?.kind === 'background') return 'background';
@@ -20,7 +21,7 @@ export function currentPlace(s: Pick<Session, 'hosted' | 'live' | 'surface' | 'a
 /** Whether a running or Codealong-hosted session can move where it runs from this Mac: hosted in
  *  Codealong, or running in a local terminal / background job that Codealong can close. */
 export function canSwitchPlace(s: Session, way?: Way | null): boolean {
-  if (shortOf(s.key) || s.visitor || s.movedTo) return false;
+  if (shortOf(s.key) || s.visitor || s.movedTo || s.hostApp) return false;
   if (s.hosted) return true;
   if (!closable(s)) return false;
   return currentPlace(s, way) !== null;

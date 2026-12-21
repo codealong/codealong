@@ -153,6 +153,7 @@ export function CardFace({ item, data, now, detail = 'compact', meta, style, cla
             <div className="ca-cv-summary">{meta ? meta.summary : <Rich text={sessionLine(s)} now={now} />}</div>
             <div className="ca-cv-foot">
               <span className="ca-cv-chip">{data.lane.repo || data.lane.callsign}</span>
+              {s.hostApp && <span className="ca-cv-chip">{s.hostApp.name}</span>}
               {prs.slice(0, 1).map((pr) => (
                 <PrChip key={pr.url} pr={pr} compact onShow={onPrShow && (() => onPrShow(pr))} onOpen={onPrOpen && (() => onPrOpen(pr))} />
               ))}
@@ -186,9 +187,10 @@ export function CardFace({ item, data, now, detail = 'compact', meta, style, cla
           <div className="ca-cv-l2">
             {data.lane.device && <DeviceBadge device={data.lane.device} now={now} />}
             <span className="ca-cv-account">
-              <Icon name={s.surface === 'cli' ? 'terminal' : 'app'} size={11} />
+              <Icon name={s.hostApp || s.surface !== 'cli' ? 'app' : 'terminal'} size={11} />
               {s.account}
             </span>
+            {s.hostApp && <span className="ca-cv-chip">{s.hostApp.name}</span>}
             <span className="ca-cv-headline">
               <Rich text={sessionLine(s)} now={now} />
             </span>

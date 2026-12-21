@@ -399,7 +399,7 @@ function carryOnLimitAction(
   s: Session,
   said: (label: string, work: Promise<string | null | undefined | void>) => Promise<unknown>,
 ): MenuAction | undefined {
-  if (!s.limit || s.limit.resetsAt == null || s.status === 'working' || s.archived || s.movedTo) return undefined;
+  if (!s.limit || s.limit.resetsAt == null || s.status === 'working' || s.archived || s.movedTo || s.hostApp) return undefined;
   return {
     label: s.limit.continues ? 'Carry on now' : 'Carry on',
     run: () => {
@@ -510,7 +510,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const moveFolder = (to: Lane) => moved(`Moving ${s.title} to ${to.startsChats ? 'a chat of its own' : to.callsign}…`, () => moveSessionTo(s.key, to.id), false);
   // One that isn't running goes on where its account's sessions can (start.rs `resume`), as its
   // box offers, where there's more than the terminal Open resumes it in.
-  const resumeTo = here && !s.live && !s.hosted && s.surface === 'cli' ? resumePlaces(s) : [];
+  const resumeTo = here && !s.live && !s.hosted && !s.hostApp && s.surface === 'cli' ? resumePlaces(s) : [];
   const cutOff = s.cutOff != null && s.status !== 'working';
   const carryHow = carriesOn(s);
   const tryAgain = () => {
@@ -539,7 +539,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
       .catch((e: unknown) => report.error(errorText(e)));
   // Only a session Codealong can close and open again in a terminal moves: not an app's, nor one
   // Codealong runs itself.
-  const movesFolders = movable && !!s.resumeCommand && MOVES_FOLDERS.includes(s.harness) && s.surface === 'cli' && !s.hosted && !s.visitor;
+  const movesFolders = movable && !!s.resumeCommand && MOVES_FOLDERS.includes(s.harness) && s.surface === 'cli' && !s.hosted && !s.hostApp && !s.visitor;
   // A session a usage limit stopped is told to go on where it moves (actions.rs), so it says so.
   const goesOn = s.limit && s.status !== 'working' ? ' and go on' : '';
   const suggested = s.limit?.moveTo && moveTo.includes(s.limit.moveTo) && goesOn ? s.limit.moveTo : null;
@@ -599,7 +599,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const auto = s.archived || s.orchestrator ? undefined : autoSnooze(s, lane.pr, now);
   return {
     // One on another device opens on its own Mac (peerfeed.rs `shareable`): Open in main window reads it.
-    open: s.openTarget ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
+    open: s.openTarget && !(s.hostApp && !s.hostApp.openable) ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
     resume: resumeTo.length > 1 ? { label: cutOff ? 'Carry on in' : 'Resume in', items: resumeTo.map((to) => ({ label: to.label, run: () => void resume(to) })) } : undefined,
     runIn: runInTo.length > 0 ? { label: 'Run in', items: runInTo.map((to) => ({ label: to.label, checked: placeSwitch?.moving ? to.place === placeSwitch.moving : undefined, run: () => void runIn(to) })) } : undefined,
     terminal: ownTerminal ?? (opensInEditor(lane) ? { label: `Open folder in ${can.terminal}`, run: () => can.open(lane, terminalTarget(s.key)) } : undefined),
@@ -636,7 +636,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Sent as the box sends it, shown in the conversation at once; what happened is said only
     // where it's news (opened to paste, say). One that isn't running goes on where Carry on would
     // take it.
-    tryAgain: endedOnApiError(s) && !s.archived ? { label: s.connectionLost?.continues ? 'Try now' : 'Try again', run: () => void tryAgain() } : undefined,
+    tryAgain: endedOnApiError(s) && !s.archived && !s.hostApp ? { label: s.connectionLost?.continues ? 'Try now' : 'Try again', run: () => void tryAgain() } : undefined,
     // Its account is on this Mac only when it is.
     signIn: here && endedSignedOut(s) ? { label: 'Sign in', run: () => void said(`Signing in to ${s.account}…`, signInTo(s.account)) } : undefined,
     // The session carries on, waiting for you.
@@ -762,7 +762,7 @@ type CarryOn = { place: StartPlace; remember: boolean };
  *  resumes it. Both call `resumeSession` with no prompt so the host claims the cut and sends
  *  `start::CARRY_ON` once. Undefined for any other. */
 function carriesOn(s: Session): CarryOn | undefined {
-  if (s.cutOff == null || s.status === 'working' || s.live || s.movedTo) return undefined;
+  if (s.cutOff == null || s.status === 'working' || s.live || s.movedTo || s.hostApp) return undefined;
   if (s.hosted) return { place: 'codealong', remember: false };
   const to = goesOnIn(s);
   return to ? { place: to.place, remember: true } : undefined;
@@ -772,7 +772,7 @@ function carriesOn(s: Session): CarryOn | undefined {
  *  its harness's app there, the rest where its box would resume it. Undefined for any other, which
  *  a send reaches where it is. */
 function goesOnIn(s: Session): StartAccount['places'][number] | undefined {
-  if (shortOf(s.key) || s.live || s.hosted) return undefined;
+  if (shortOf(s.key) || s.live || s.hosted || s.hostApp) return undefined;
   if (s.surface === 'app') return resumePlaces(s).find((p) => p.place === 'claude-app' || p.place === 'codex-app');
   const places = s.surface === 'cli' ? resumePlaces(s) : [];
   return places.length > 0 ? carryOnIn(places, resumedIn(s.account)) : undefined;

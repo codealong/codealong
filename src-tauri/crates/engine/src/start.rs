@@ -1288,6 +1288,9 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     // Before the folder is readied for the harness (`to_fork`), let alone anything started.
     crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
     if let Some((_, s)) = board.session(key) {
+        if let Some(app) = &s.host_app {
+            bail!("“{}” runs in {}; open it there instead of resuming it elsewhere.", s.title, app.name);
+        }
         crate::send::ensure_not_flagged(cfg, s, sender)?;
     }
     if let Some((_, s)) = board.session(key).filter(|(_, s)| !s.live) {
@@ -1390,6 +1393,9 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
 /// Where a running (or hosted) session currently runs, as a `Place`: None for stopped sessions
 /// or sessions in their harness's desktop app (which Codealong can't close to move).
 pub fn current_place(s: &crate::model::Session) -> Option<Place> {
+    if s.host_app.is_some() {
+        return None;
+    }
     if s.hosted {
         return Some(Place::Codealong);
     }
@@ -1432,6 +1438,9 @@ fn preserved_tuning(adapter: &dyn Adapter, account: &AccountCfg, place: Place, s
 pub(crate) fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender, prompt: &str, stopped: Option<&crate::handoff::Stopped>) -> Result<Resumed> {
     crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
     if let Some((_, s)) = board.session(key) {
+        if let Some(app) = &s.host_app {
+            bail!("“{}” runs in {}; move or continue it there.", s.title, app.name);
+        }
         crate::send::ensure_not_flagged(cfg, s, sender)?;
     }
     if let Some((_, s)) = board.session(key).filter(|(_, s)| !s.live && !s.hosted) {
@@ -1543,6 +1552,9 @@ fn closable(board: &Board, s: &crate::model::Session, now: bool) -> Result<()> {
 pub fn check_move_later(board: &Board, cfg: &Config, key: &str, to: Place) -> Result<()> {
     crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
     let (s, account) = crate::harness::find(board, cfg, key)?;
+    if let Some(app) = &s.host_app {
+        bail!("“{}” runs in {}; move or continue it there.", s.title, app.name);
+    }
     place_for(cfg, s, &account, to)?;
     if s.live || s.hosted {
         closable(board, s, false)?;
@@ -3720,5 +3732,27 @@ mod tests {
         assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Codealong)), Some(QueueAuthor::Codealong));
         assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Elsewhere)), None);
         assert_eq!(QueueAuthor::for_resume(false, None), None);
+    }
+
+    #[test]
+    fn host_app_session_refuses_resume_and_place_switch() {
+        let cfg = Config { accounts: vec![account("antigravity", "antigravity", "/nonexistent/agy", None)], ..Config::default() };
+        let mut s = Session {
+            title: "Layout audit".into(),
+            status: crate::model::Status::Idle,
+            live: false,
+            cwd: "/work".into(),
+            ..Session::new(Harness::Antigravity, "antigravity", "s1")
+        };
+        crate::board::apply_host_app(&mut s, crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
+        assert_eq!(current_place(&s), None);
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Board::default() };
+        let how = ResumeIn { place: Place::Terminal, model: None, effort: None };
+        let err = resume(&board, &cfg, &s.key, &how, "hi", &crate::send::Sender::You).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+        let err = switch_place(&board, &cfg, &s.key, Place::Codealong, &crate::send::Sender::You, "", None).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+        let err = check_move_later(&board, &cfg, &s.key, Place::Codealong).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
     }
 }

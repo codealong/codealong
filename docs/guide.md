@@ -4176,6 +4176,21 @@ reports any refusal message verbatim and exits non-zero, and on acceptance repor
 receipt with no Codealong session key (normal history discovery picks the session up once its
 harness writes its record).
 
+When that listening app also implements the optional `action` requests on the same socket,
+Codealong recognizes every session it hosts — both ones handed off from Codealong and ones
+started inside the app itself: `{"version":1,"action":"sessions"}` answers with `{ "ok": true,
+"sessions": [{ "harness", "account", "sessionId", "id", "openable", "live" }] }` (filtered to the
+configured `accounts`), and `{"version":1,"action":"open","id":"…"}` brings the app forward to
+that conversation. If a launch receipt already includes `sessionId`, Codealong notes it right
+away without waiting for the next poll. Codealong caches the last-known map per socket on disk so
+hosted sessions stay marked while the app is closed. Hosted sessions show the app's configured
+`name` on their row, card and detail header; replace **Resume in `<terminal>`** with **Open in
+`<name>`** (or **Runs in `<name>`** when the app cannot open it directly); suppress suggested
+replies; and replace the reply box with a notice that the session runs in `<name>` (with an
+**Open in `<name>`** button when openable) rather than resuming or forking it in a terminal.
+Sending to, resuming or moving a hosted session from the CLI or API is refused for the same
+reason.
+
 Your terminal (Ghostty, iTerm2, Terminal or Rex) starts Claude Code on your prompt, on the account's
 default model or the one you picked (Fable, Opus, Sonnet, Haiku, 1M context, Opus Plan Mode) at the
 effort you picked (`--effort`; Haiku takes none, and Default resolves from the account's `effort` override, else `[harnesses.<harness>] effort`, else the harness's own `effortLevel` or `model_reasoning_effort` — configured under Settings › Accounts, where each account card also has **Open settings** to open its native config file in your editor), and with New worktree Claude Code and Cursor make a fresh worktree themselves (`--worktree`), while

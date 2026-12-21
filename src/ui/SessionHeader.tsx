@@ -68,6 +68,7 @@ import { LabelPicker } from './LabelPicker';
 import { ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
+import { HostAppChip } from './HostAppBits';
 import { ProjectIcon, ProjectPrefix, useProjectAvatar } from './ProjectSaid';
 import { PrChipCard } from './PrLink';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
@@ -616,8 +617,9 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const current = listed.find(isOpen);
 
   const icons = useEditorIcons(apps);
-  // Shown in the panel it lives in, it has nowhere of its own to open.
-  const shownHere = !!inMain && !!s.hosted;
+  // Shown in the panel it lives in, or owned by an app that can't open this conversation, it has
+  // nowhere of its own to open here so the split button leads with its folder targets instead.
+  const shownHere = (!!inMain && !!s.hosted) || (!!s.hostApp && !s.hostApp.openable);
   const own = lane.targets.filter((t) => t.id.startsWith(`s|${s.key}|`) && !(shownHere && t.id === s.openTarget));
   // Under the ways to open the session, its folder: a new terminal there (⌃`, in every window that
   // shows a session, but where ⌃` is the session's own terminal under its box), and its worktree's
@@ -762,6 +764,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       </div>
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
+        <HostAppChip app={s.hostApp} onOpen={!device ? () => onOpen(s.openTarget) : undefined} />
         {s.bot && <BotChip bot={s.bot} showIcon={!(s.emblem?.picture || s.emblem?.emoji)} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} does={lane.device ? 'view and edit its schedules' : undefined} />}
         {(allPrs ? prs : prs.slice(0, CHIPS_SHOWN)).map((pr) => (
           <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
@@ -852,13 +855,20 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
               <dd>pid {s.pid}</dd>
             </>
           ) : null}
-          {s.resumeCommand && (
+          {s.hostApp ? (
             <>
-              <dt>Resume</dt>
-              <dd className="ca-code" title={s.resumeCommand}>
-                {s.resumeCommand}
-              </dd>
+              <dt>Runs in</dt>
+              <dd>{s.hostApp.name}</dd>
             </>
+          ) : (
+            s.resumeCommand && (
+              <>
+                <dt>Resume</dt>
+                <dd className="ca-code" title={s.resumeCommand}>
+                  {s.resumeCommand}
+                </dd>
+              </>
+            )
           )}
         </dl>
       )}

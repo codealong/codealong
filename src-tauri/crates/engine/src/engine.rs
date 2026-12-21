@@ -290,6 +290,9 @@ pub enum Msg {
     /// The read of the terminals of starts that wait for their session is over (starting.rs
     /// `read`): what each showed, or none when it fell over or never started.
     Screens(Option<Vec<crate::starting::Found>>),
+    /// The poll of `[apps.session_target]`'s socket for hosted sessions is over
+    /// (`session_target::query_sessions`), or none when it fell over or never started.
+    TargetSessions(Option<crate::session_target::PollResult>),
     /// What the terminal of the start made then waited on was just answered (starting.rs
     /// `answer`): it's read again at the next look.
     StartAnswered(i64),
@@ -722,6 +725,8 @@ struct Engine {
     mcp: crate::mcp::McpPoll,
     /// What the terminals of starts waiting for their session show (starting.rs).
     screens: crate::starting::Screens,
+    /// Polls `[apps.session_target]`'s socket for native sessions hosted by that app.
+    target_poll: crate::session_target::TargetPoll,
     dirty: bool,
     /// Only git results changed since the last publish; they go out in batches.
     dirty_git: bool,
@@ -876,6 +881,7 @@ impl Engine {
             sign_ins: crate::signin::SignInPoll::default(),
             mcp: crate::mcp::McpPoll::default(),
             screens: crate::starting::Screens::default(),
+            target_poll: crate::session_target::TargetPoll::default(),
             dirty: false,
             loading: true,
             dirty_git: false,
@@ -899,6 +905,7 @@ impl Engine {
 
     fn full_scan(&mut self) {
         self.load_config();
+        crate::session_target::load_cached();
         self.load_state();
         self.migrate_queue_merges();
         // From the first board on, and for `keep_last_good` should the first read be turned away.
@@ -925,6 +932,7 @@ impl Engine {
         self.queue_git_all();
         self.github.poll(&self.seeds, true, Now::real());
         self.fetch_usage();
+        self.read_target_sessions();
         self.poll_readers();
         self.watch();
         // The scan read config.toml and todos.json before the watcher started, and can take
@@ -960,6 +968,10 @@ impl Engine {
             self.save_state();
         }
         let again = Reload::of(&before, &self.cfg, &crate::util::home());
+        if before.apps.session_target != self.cfg.apps.session_target {
+            self.target_poll.reset();
+            self.read_target_sessions();
+        }
         match again {
             Reload::Board => {
                 self.mark_dirty("config");
@@ -1337,6 +1349,7 @@ impl Engine {
                     self.read_mcp();
                 }
                 Ok(Msg::Screens(found)) => self.on_screens(found),
+                Ok(Msg::TargetSessions(found)) => self.on_target_sessions(found),
                 Ok(Msg::StartAnswered(at)) => self.screens.again(at),
                 Ok(Msg::EmblemDrawn(key, drawn)) => self.on_emblem_drawn(&key, drawn),
                 Ok(Msg::BotFace(id, face)) => self.on_bot_face(&id, face),
@@ -1722,6 +1735,7 @@ impl Engine {
         self.read_sign_ins();
         self.read_mcp();
         self.read_screens();
+        self.read_target_sessions();
         if self.load.on_tick(now_ms(), crate::os::system::system) {
             self.mark_dirty("load");
         }

@@ -74,7 +74,7 @@ export function cardSig(d: CardData | null, now: number): string {
     case 'session': {
       const s = d.session;
       const pr = d.lane.pr;
-      return `s|${s.status}|${s.archived}|${s.title}|${sessionLine(s)}|${s.account}|${s.surface}|${s.lastActivity}|${s.statusSince}|${d.lane.callsign}|${d.lane.device?.color}|${d.lane.device?.online}|${pr?.number}|${pr?.state}|${pr?.checks.failed}|${pr?.checks.pending}|${pr?.checks.passed}|${minute}`;
+      return `s|${s.status}|${s.archived}|${s.title}|${sessionLine(s)}|${s.account}|${s.surface}|${s.hostApp?.name ?? ''}|${s.lastActivity}|${s.statusSince}|${d.lane.callsign}|${d.lane.device?.color}|${d.lane.device?.online}|${pr?.number}|${pr?.state}|${pr?.checks.failed}|${pr?.checks.pending}|${pr?.checks.passed}|${minute}`;
     }
     case 'todo': {
       const t = d.todo;

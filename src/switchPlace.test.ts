@@ -32,6 +32,7 @@ describe('switchPlace rules', () => {
     expect(currentPlace(fx.session({ live: true, surface: 'cli', attachCommand: 'claude --attach a' }))).toBe('background');
     expect(currentPlace(fx.session({ live: true, surface: 'cli', pid: 42 }), { kind: 'background' })).toBe('background');
     expect(currentPlace(fx.session({ live: true, surface: 'app' }))).toBeNull();
+    expect(currentPlace(fx.session({ live: true, surface: 'cli', pid: 42, hostApp: { name: 'Atlas Desktop', openable: true } }))).toBeNull();
     expect(currentPlace(fx.session({ live: false }))).toBeNull();
   });
 
@@ -46,6 +47,7 @@ describe('switchPlace rules', () => {
     expect(canSwitchPlace(fx.session({ key: '@remote1:claude:claude:s1', hosted: true, live: true }))).toBe(false);
     expect(canSwitchPlace(fx.session({ hosted: true, live: true, visitor: '/other' }))).toBe(false);
     expect(canSwitchPlace(fx.session({ hosted: true, live: true, movedTo: 'claude:claude2:s2' }))).toBe(false);
+    expect(canSwitchPlace(fx.session({ live: true, surface: 'cli', pid: 100, hostApp: { name: 'Atlas Desktop', openable: true } }))).toBe(false);
   });
 
   it('offers place switches in both directions and reports busy only while working or waiting on an approval/question', () => {

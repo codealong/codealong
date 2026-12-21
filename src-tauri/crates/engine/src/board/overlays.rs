@@ -508,10 +508,31 @@ pub fn suggestions_hold(s: &Session, g: &Suggestions) -> bool {
     moved_on(s, g.prompt_at.unwrap_or(g.at), g.at).is_none()
 }
 
+/// Marks a session owned by a configured `[apps.session_target]` app: attaches `host_app`, points
+/// its open target at that app (`s|<key>|target`), and reflects live state when the app reports
+/// an active harness session. Codealong-hosted ACP sessions keep their own ownership.
+pub fn apply_host_app(s: &mut Session, app: SessionHostApp, live: bool) {
+    if s.hosted {
+        return;
+    }
+    s.open_target = session_open_target(&s.key, "target");
+    s.host_app = Some(app);
+    if live && !s.live {
+        s.live = true;
+        if s.status == Status::Stopped {
+            s.status = Status::Idle;
+        }
+    }
+}
+
 /// Why replies for a session are turned down, given its last prompt as the suggester read it, or
 /// none when they answer where it stands. Read before you replied, they'd answer the turn before
-/// yours; suggested while it takes a turn, the reply it's writing isn't what was read.
+/// yours; suggested while it takes a turn, the reply it's writing isn't what was read; hosted in
+/// a configured session-target app, Codealong can't send it a reply without forking it elsewhere.
 pub fn suggestion_refused(s: &Session, read_prompt_at: i64) -> Option<String> {
+    if let Some(app) = &s.host_app {
+        return Some(format!("It runs in {}, so Codealong can't send it a reply.", app.name));
+    }
     read_refused(s, read_prompt_at, "suggest")
 }
 
@@ -533,6 +554,10 @@ pub fn read_refused(s: &Session, read_prompt_at: i64, verb: &str) -> Option<Stri
 /// while they hold (`suggestions_hold`): after its status and Jev's read of it, before a snooze or
 /// a mark of unread moves when its status began.
 pub fn apply_suggestions(s: &mut Session, suggested: Option<&Suggestions>) {
+    if s.host_app.is_some() {
+        s.suggestions = None;
+        return;
+    }
     s.suggestions = suggested.filter(|g| (!g.replies.is_empty() || !g.picks.is_empty()) && suggestions_hold(s, g)).cloned();
 }
 
@@ -1549,6 +1574,30 @@ mod tests {
         let working = Session { status: Status::Working, status_since: Some(NOW - MIN), ..ended.clone() };
         assert!(suggestion_refused(&working, NOW - 30 * MIN).unwrap().contains("taking a turn"));
         assert_eq!(suggestion_refused(&Session { background: Some("npm run dev".into()), ..working }, NOW - 30 * MIN), None);
+        // A session owned by a configured session-target app hides and refuses suggested replies,
+        // since Codealong cannot send to it without resuming it elsewhere.
+        let mut external = ended.clone();
+        apply_host_app(&mut external, SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
+        assert_eq!(external.open_target, format!("s|{}|target", external.key));
+        assert!(suggestion_refused(&external, NOW - 30 * MIN).unwrap().contains("Atlas Desktop"));
+        let suggested = Suggestions { replies: vec!["Try again.".into()], picks: BTreeMap::new(), why: BTreeMap::new(), note: None, by: None, by_title: None, at: NOW - 10 * MIN, prompt_at: Some(NOW - 30 * MIN) };
+        apply_suggestions(&mut external, Some(&suggested));
+        assert_eq!(external.suggestions, None);
+    }
+
+    #[test]
+    fn apply_host_app_marks_live_stopped_session_and_leaves_codealong_hosted_alone() {
+        let mut stopped = Session { status: Status::Stopped, live: false, ..Session::new(Harness::Antigravity, "antigravity", "s1") };
+        apply_host_app(&mut stopped, SessionHostApp { name: "Atlas Desktop".into(), openable: true }, true);
+        assert!(stopped.live);
+        assert_eq!(stopped.status, Status::Idle);
+        assert_eq!(stopped.open_target, "s|antigravity:antigravity:s1|target");
+        assert_eq!(stopped.host_app, Some(SessionHostApp { name: "Atlas Desktop".into(), openable: true }));
+
+        let mut own = Session { hosted: true, open_target: "s|claude:work:s2|hosted".into(), ..Session::new(Harness::Claude, "work", "s2") };
+        apply_host_app(&mut own, SessionHostApp { name: "Atlas Desktop".into(), openable: true }, true);
+        assert_eq!(own.host_app, None);
+        assert_eq!(own.open_target, "s|claude:work:s2|hosted");
     }
 
     #[test]

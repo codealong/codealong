@@ -158,6 +158,29 @@ impl Engine {
         });
     }
 
+    /// Polls `[apps.session_target]`'s socket on a background thread when due
+    /// (`session_target::TargetPoll::due`) to discover native sessions owned by that app.
+    pub(super) fn read_target_sessions(&mut self) {
+        if self.passing {
+            return;
+        }
+        let Some((target, accounts)) = self.target_poll.due(&self.cfg, Instant::now()) else { return };
+        let tx = self.tx.clone();
+        throttle::background(
+            "codealong-session-target",
+            move || crate::session_target::query_sessions(&target, &accounts),
+            move |found| {
+                let _ = tx.send(Msg::TargetSessions(found));
+            },
+        );
+    }
+
+    /// A poll of `[apps.session_target]`'s socket is over (`read_target_sessions`).
+    pub(super) fn on_target_sessions(&mut self, found: Option<crate::session_target::PollResult>) {
+        let changed = self.target_poll.on_read(found, Instant::now());
+        self.dirty_if(changed, "session target");
+    }
+
     /// A read of the starts' terminals is over (`read_screens`). A start whose process ended
     /// without making its session (starting.rs `ended`) isn't waited for any more
     /// (`origins::end_start`): nothing will make its session now, and its line would say it waits
