@@ -355,10 +355,16 @@ fn spare_plan(_: &Args, rest: &[String]) -> Done {
 
 /// A snapshot's board with usage as the server last kept it (usage.json, under an hour old), which
 /// it reads without asking any account's endpoint, and who each account is signed in as on it, as
-/// the server's board has (publish.rs), from the account's files only.
+/// the server's board has (publish.rs), from the account's files only. What came with the sessions
+/// read (Codex's) stays: only what's read in the background is kept, and isn't read here.
 fn with_kept_usage(mut board: crate::model::Board, cfg: &config::Config) -> crate::model::Board {
     let now = util::now_ms();
-    board.usage = crate::usage::kept(&cfg.accounts, now).into_values().collect();
+    let mut kept = crate::usage::kept(&cfg.accounts, now);
+    for u in board.usage.iter_mut().filter(|u| u.loading) {
+        if let Some(k) = kept.remove(&u.account) {
+            *u = k;
+        }
+    }
     let sign_ins: Vec<crate::signin::SignIn> = cfg.accounts.iter().filter(|a| !a.disabled).map(|a| crate::signin::current(a, now, crate::signin::Ask::Never)).collect();
     crate::usage::with_sign_ins(&mut board.usage, &sign_ins);
     board.sign_ins = sign_ins;
