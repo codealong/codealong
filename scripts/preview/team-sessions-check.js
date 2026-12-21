@@ -38,6 +38,14 @@
   check('All lists yours and every teammate’s', badges().sort().join() === 'Maya,Sam');
   check('listing them reads the conversation of none but one shown', window.teamReads.every(function (r) { return !q('.ca-lane.is-selected') || r.key !== 'team:Kestrel:laptop:helper'; }));
 
+  function seenMaya() { return window.teamPosts.some(function (w) { return w.change.kind === 'seen' && w.change.ids.indexOf('mc1') >= 0; }); }
+  check('a comment isn’t read before it’s shown', !seenMaya());
+  choose(all('.ca-lane.is-agent').find(function (r) { return r.textContent.includes('Verify invoice totals'); }));
+  await waitFor(function () { return q('.ca-sessinsp .ca-thread.is-fallback .ca-comment'); });
+  check('without its conversation, its comments still show', q('.ca-sessinsp .ca-comment').textContent.includes('ledger'));
+  await waitFor(seenMaya, null, 'the comment shown marked read');
+  check('and the one shown is read', seenMaya());
+
   choose(all('.ca-lane.is-agent').find(function (r) { return r.textContent.includes('Review account setup'); }));
   var read = await waitFor(function () { return window.teamReads.find(function (r) { return r.key === 'team:Kestrel:laptop:s'; }); }, null, 'the conversation asked for its page');
   check('its conversation is read by its team key', !!read);

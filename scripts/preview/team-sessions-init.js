@@ -35,6 +35,10 @@
   view('Northwind', 'maya', 'maya', 'Maya');
   views.Kestrel.messages.push({id: 'c1', author: 'me', at: now - 90000,
     post: {topic: {kind: 'session', owner: 'laptop', id: 's'}, body: 'Does this cover the invite step too?', anchor: null, reply: null, mention: [], link: null, action: 'discuss'}});
+  // Maya shares her session without its conversation, and has said something about it you haven't read.
+  views.Northwind.messages.push({id: 'mc1', author: 'maya', at: now - 120000,
+    post: {topic: {kind: 'session', owner: 'maya', id: 's'}, body: 'Totals match the ledger now.', anchor: null, reply: null, mention: [], link: null, action: 'discuss'}});
+  views.Northwind.unread = ['mc1'];
 
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
@@ -74,6 +78,7 @@
     session_page: function (args, next) {
       if (args.key.indexOf('team:') !== 0) return next();
       window.teamReads.push(args);
+      if (args.key === 'team:Northwind:maya:s') return Promise.reject('Conversation unavailable.');
       var at = now - 5 * 60000;
       return {before: null, after: at + 60000, items: [
         {at: at, kind: 'you', text: 'Set up the account flow end to end', cursor: at, n: 0},
@@ -86,6 +91,7 @@
     },
     team_change: function (args) {
       window.teamPosts.push(args);
+      if (args.change.kind === 'seen') views[args.project].unread = views[args.project].unread.filter(function (id) { return args.change.ids.indexOf(id) < 0; });
       if (args.change.kind === 'post') {
         views[args.project].messages.push({id: 'c' + (views[args.project].messages.length + 1), author: 'me', at: Date.now(), post: args.change.post});
       }

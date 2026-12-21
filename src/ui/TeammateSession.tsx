@@ -4,12 +4,13 @@
 // to the team's discussion of that session, which the people sharing it read in theirs: never to
 // the session's agent. Only the main window has a team (ProjectTeam.tsx), so other windows show
 // neither.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { absolute, ago } from '../format';
 import { commentsOf, type Comment, type ThreadNote } from '../sessionComments';
 import { canPost } from '../team';
 import type { Lane, PostAction, Session, TeamView } from '../types';
-import { useSessionRoom } from './ProjectTeam';
+import { useLatest } from '../latest';
+import { useSessionRoom, type Change } from './ProjectTeam';
 import { MentionText, useTeamMentions } from './TeamMentions';
 import { BoxText, cx, Icon } from './primitives';
 
@@ -31,24 +32,42 @@ const LINES = 8;
 const unsent = new Map<string, string>();
 
 /** A session's comments, as notes for its conversation, and for a teammate's, the box to write one
- *  in. Shown, they're read: the team's unread count goes down by them. */
+ *  in. One drawn is read (`useSeen`): the team's unread count goes down by it, and not by one the
+ *  conversation holds back for a page not read yet. */
 export function useSessionTalk(s: Session, lane: Lane, now: number): { notes: readonly ThreadNote[]; box: ReactNode } {
   const found = useSessionRoom(s.key, lane.project);
   const view = found?.room.view;
   const topic = found?.topic;
   const comments = useMemo(() => (view && topic ? commentsOf(view, topic) : []), [view, topic]);
-  const unread = comments.filter((c) => c.unread).map((c) => c.id).join(' ');
-  const change = found?.room.change;
-  useEffect(() => {
-    // A failure to mark them says so itself (ProjectTeam.tsx `useActions`).
-    if (unread && change && !document.hidden) void change({ kind: 'seen', ids: unread.split(' ') });
-  }, [unread, change]);
-  const notes = useMemo(() => (view ? comments.map((c) => ({ id: c.id, at: c.at, node: <CommentCard key={c.id} c={c} view={view} now={now} /> })) : []), [comments, view, now]);
+  const seen = useSeen(found?.room.change);
+  const notes = useMemo(() => (view ? comments.map((c) => ({ id: c.id, at: c.at, node: <CommentCard key={c.id} c={c} view={view} now={now} onShown={seen} /> })) : []), [comments, view, now, seen]);
   const box = lane.teammate ? <CommentBox session={s} name={lane.teammate.name} found={found} /> : null;
   return { notes, box };
 }
 
-function CommentCard({ c, view, now }: { c: Comment; view: TeamView; now: number }) {
+/** Marks comments read as their cards are drawn, those drawn together at once, while the window
+ *  shows. A failure says so itself (ProjectTeam.tsx `useActions`). */
+function useSeen(change: Change | undefined): (c: Comment) => void {
+  const latest = useLatest(change);
+  const [batch] = useState(() => ({ ids: new Set<string>(), timer: 0 }));
+  useEffect(() => () => window.clearTimeout(batch.timer), [batch]);
+  return useCallback(
+    (c: Comment) => {
+      if (!c.unread || document.hidden) return;
+      batch.ids.add(c.id);
+      window.clearTimeout(batch.timer);
+      batch.timer = window.setTimeout(() => {
+        const ids = [...batch.ids];
+        batch.ids.clear();
+        void latest.current?.({ kind: 'seen', ids });
+      }, 100);
+    },
+    [batch, latest],
+  );
+}
+
+function CommentCard({ c, view, now, onShown }: { c: Comment; view: TeamView; now: number; onShown: (c: Comment) => void }) {
+  useEffect(() => onShown(c), [c, onShown]);
   return (
     <div className={cx('ca-comment', c.mine && 'is-mine')} id={`ca-comment-${c.id}`}>
       <div className="ca-comment-by">

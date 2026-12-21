@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nextAfter, pickTo, pickToggle, selectHow } from './picks';
+import type { ListRow } from './boardLists';
+import { pickedTogether } from './useListPicks';
 
 describe('picking several rows', () => {
   const order = ['a', 'b', 'c', 'd', 'e'];
@@ -41,5 +43,16 @@ describe('picking several rows', () => {
     expect(nextAfter(order, new Set(['b', 'e']))).toBe('a');
     expect(nextAfter(order, new Set(['d', 'e']))).toBe('c');
     expect(nextAfter(order, new Set(order))).toBeNull();
+  });
+});
+
+describe('what several picked are', () => {
+  const row = (key: string, teammate: boolean) => ({ kind: 'agent', key, lane: teammate ? { teammate: { name: 'Sam', person: 'sam', room: 'r', owner: 'laptop', offline: false } } : {}, session: { key } }) as unknown as ListRow;
+  it('leaves a teammate’s session out, alone or among yours, so nothing done to several reaches it', () => {
+    const rows = [row('mine-1', false), row('team:r:laptop:s', true), row('mine-2', false)];
+    expect(rows.filter(pickedTogether).map((r) => r.key)).toEqual(['mine-1', 'mine-2']);
+    // A pick made over all three, the teammate's among them, picks only yours.
+    const pick = pickToggle(rows.map((r) => r.key), pickToggle(rows.map((r) => r.key), null, 'mine-1', 'team:r:laptop:s'), 'team:r:laptop:s', 'mine-2');
+    expect(rows.filter(pickedTogether).filter((r) => pick.keys.includes(r.key)).map((r) => r.key)).toEqual(['mine-1', 'mine-2']);
   });
 });

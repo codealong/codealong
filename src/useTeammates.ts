@@ -3,10 +3,11 @@
 // picked. A late answer can't change another project's rows, and a failed read keeps the last.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { teamLanes } from './api';
-import { ageListingChain } from './boardLists';
+import { ageListingChain, chainOf, revealing, sessionItemsOf } from './boardLists';
 import { AGES, type Age } from './mainViews';
 import { includePerson, listsMine, teammateLanes, toggleWhose, WHOSE_START, whosePicked } from './teammates';
 import { ALL_PROJECTS } from './quick';
+import { useLatest } from './latest';
 import { strings, useStored } from './stored';
 import type { Lane, Teammate } from './types';
 
@@ -51,6 +52,8 @@ export function useTeammates(project: string, open: boolean | undefined, persona
   const lanes = useMemo(() => teammateLanes(all, picked, people, personalOnly), [all, picked, people, personalOnly]);
   // Once it's read, the session asked for is listed: its person picked too, whoever else is.
   const found = pending ? all.find((l) => l.sessions.some((s) => s.key === pending)) : undefined;
+  const revealed = useMemo(() => (found && pending ? { lane: found, key: pending } : null), [found, pending]);
+  const revealDone = useCallback(() => setPending(null), []);
   const mine = listsMine(picked, people);
   // What's yours, where yours are listed, else `none`: with only teammates picked, nothing of yours
   // is (your sessions, bots and archive alike).
@@ -66,27 +69,64 @@ export function useTeammates(project: string, open: boolean | undefined, persona
     yours,
     lanes,
     error: current?.error,
-    /** The worktree a teammate's session shown from elsewhere is in, once it's read. */
-    revealed: found && pending ? { lane: found, key: pending } : null,
+    /** A teammate's session shown from elsewhere, by its key, till it's listed or given up. */
+    pending,
+    /** The worktree it's in, once it's read. */
+    revealed,
     reveal: (key: string) => setPending(key),
-    revealDone: () => setPending(null),
+    revealDone,
     /** Lists your own again, for one of yours shown from elsewhere. */
     revealMine: () => pick((was) => (listsMine(was, people) ? was : [...was, 'mine'])),
     toggle: (id: string) => pick((was) => toggleWhose(whosePicked(was, people).length ? was : WHOSE_START, id)),
   };
 }
 
+/** What showing a teammate's session goes by and does, as the main window has it. */
+export interface TeammateReveal {
+  age: Age;
+  setAge: (age: Age) => void;
+  /** The sessions whose helpers are listed under them (mainPrefs.ts). */
+  setHelpersShownList: (f: (shown: string[]) => string[]) => void;
+  /** The rows Sessions lists now, by key. */
+  listed: readonly { key: string }[];
+  select: (key: string) => void;
+  report: (message: string) => void;
+}
+
+/** How long a teammate's session asked for is waited on to be listed: a read of their lanes or
+ *  two, then it's said that it can't be shown. */
+const REVEAL_WAIT_MS = 15_000;
+
 /** A teammate's session shown from elsewhere (Team, where what's said about it led), once its lanes
- *  are read and its person picked: its row selected and in view, the age filter widened as far as
- *  it needs to list it. */
-export function useTeammateReveal(team: ReturnType<typeof useTeammates>, age: Age, setAge: (age: Age) => void, select: (key: string) => void) {
-  const { revealed, revealDone } = team;
+ *  are read and its person picked: the age filter widened as far as it needs, the helpers it's
+ *  under opened, and its row selected and in view once Sessions lists it. One that isn't listed in
+ *  time (no longer shared, say) is said so. */
+export function useTeammateReveal(team: ReturnType<typeof useTeammates>, how: TeammateReveal) {
+  const { revealed, revealDone, pending } = team;
+  const ask = useLatest(how);
   useEffect(() => {
     if (!revealed) return;
-    const session = revealed.lane.sessions.filter((s) => s.key === revealed.key);
-    const wider = ageListingChain(session, new Set<string>(), AGES, age, Date.now());
+    const items = sessionItemsOf([revealed.lane]);
+    const item = items.find((r) => r.session.key === revealed.key);
+    if (!item) return;
+    const { age, setAge, setHelpersShownList } = ask.current;
+    const wider = ageListingChain(chainOf(item, items).map((r) => r.session), new Set<string>(), AGES, age, Date.now());
     if (wider) setAge(wider);
-    select(`${revealed.lane.id}::${revealed.key}`);
+    setHelpersShownList((shown) => revealing(shown, items, item));
+  }, [revealed, ask]);
+  const row = revealed ? `${revealed.lane.id}::${revealed.key}` : null;
+  const listed = !!row && how.listed.some((r) => r.key === row);
+  useEffect(() => {
+    if (!row || !listed) return;
+    ask.current.select(row);
     revealDone();
-  }, [revealed, revealDone, age, setAge, select]);
+  }, [row, listed, ask, revealDone]);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => {
+      revealDone();
+      ask.current.report('That session can’t be shown here: it may no longer be shared.');
+    }, REVEAL_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pending, ask, revealDone]);
 }

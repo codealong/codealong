@@ -975,6 +975,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
       <div className="ca-thread is-fallback">
         <p className="ca-empty">{error}</p>
         {fallback}
+        {/* What the team said about it, which needs none of its record. */}
+        {notes.map((n) => n.node)}
       </div>
     );
   }
@@ -1005,7 +1007,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {!loaded && <Reading what="Reading the conversation…" place="session" late />}
               {/* The start of the session says itself: the first prompt is at the top. */}
               {loaded && before != null && <div className="ca-thread-start">Loading earlier…</div>}
-              <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} render={renderRow} />
+              <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} loaded={loaded} render={renderRow} />
               {/* Opening a session Codealong runs itself shows this conversation again: there's
                   nowhere else to look for the message. */}
               {showing.map((a) => (
