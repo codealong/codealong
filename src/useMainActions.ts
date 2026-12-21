@@ -25,7 +25,7 @@ import type { useMainPrefs } from './mainPrefs';
 import type { View } from './mainViews';
 import * as menus from './menus';
 import { botMenu, botOfStandIn, isStandIn, type useBotOrder } from './bots';
-import { openBotDelete, openBotDialog } from './botDialog';
+import { openBotArchive, openBotDelete, openBotDialog } from './botDialog';
 import { openWhere, where } from './open';
 import type { usePins } from './pins';
 import { bare } from './platform';
@@ -406,7 +406,7 @@ export function useMainActions(deps: MainActionsDeps) {
   // A bot's stand-in (bots.ts) is no session: its menu is its bot's.
   const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => {
     const bot = isStandIn(s) ? botOfStandIn(board?.bots, s.key) : undefined;
-    return bot ? botMenu(bot, report, () => openBotDialog(bot), () => openBotDelete(bot), { desktop: onDesktop }) : menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
+    return bot ? botMenu(bot, report, () => openBotDialog(bot), () => openBotDelete(bot), { desktop: onDesktop, archive: () => openBotArchive(bot) }) : menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
   };
   const sessionMenu = (lane: Lane, s: Session, pin: 'session' | 'worktree') => void showContextMenu(sessionMenuSpec(lane, s, pin)).catch((e: unknown) => setToast(String(e)));
 
@@ -552,6 +552,7 @@ export function useMainActions(deps: MainActionsDeps) {
     movePinnedSession,
     moveBot,
     showBots,
+    showArchivedBots: botOrder.setShowArchivedBots,
     orderedLanes,
     moveGroupLane,
     focusLane,

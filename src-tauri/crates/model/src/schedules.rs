@@ -76,6 +76,9 @@ pub struct Schedule {
     /// for the scheduler, which tells a bot's session what a bot's is (bots/prompt.rs).
     #[serde(skip)]
     pub bot: Option<String>,
+    /// Set only on the scheduler's copy, for a bot and every schedule that wakes it.
+    #[serde(skip)]
+    pub bot_archived: bool,
 }
 
 /// A checkout of a repo, as a schedule's folder is one: the repo's main checkout, or a worktree of

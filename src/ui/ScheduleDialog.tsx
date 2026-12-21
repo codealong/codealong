@@ -309,7 +309,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
           </div>
         )}
         {linked && <label className="ca-field"><span>What it asks of the bot</span><BoxText aria-label="What it asks of the bot" lines={6} hint="Message for the bot" value={run.prompt} onChange={(e) => setRun({ prompt: e.target.value })} /></label>}
-        {!linked && run.to === 'bot' && <BotFields bots={board.bots ?? []} run={run} onRun={setRun} />}
+        {!linked && run.to === 'bot' && <BotFields bots={(board.bots ?? []).filter((b) => b.archivedAt == null || b.id === run.bot)} run={run} onRun={setRun} />}
         {run.to === 'command' ? (
           <div className="ca-field">
             {worktreeField}

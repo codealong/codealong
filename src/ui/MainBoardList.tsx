@@ -48,7 +48,7 @@ import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
-import { BoardPrs, Button, cx, Icon, Tabs } from './primitives';
+import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
 import { NewBotButton, SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
@@ -398,7 +398,12 @@ export function MainBoardList(p: MainBoardListProps) {
               lines={sessionLines}
               onLines={setSessionLines}
               filters={filterChips}
-              panel={<ViewFilters {...viewFilters} />}
+              panel={
+                <>
+                  <ViewFilters {...viewFilters} />
+                  <ArchivedBotsToggle checked={lists.showArchivedBots} onChange={mainActs.showArchivedBots} unfold={sectionFolds.unfold} />
+                </>
+              }
             />
           )}
           {view === 'prs' && <>
@@ -803,4 +808,12 @@ export function MainBoardList(p: MainBoardListProps) {
   );
   // A chip of a worktree's own PR says what the board knows of it (chips.tsx `BoardPrs`).
   return <BoardPrs.Provider value={prsByUrl}>{list}</BoardPrs.Provider>;
+}
+
+function ArchivedBotsToggle({ checked, onChange, unfold }: { checked: boolean; onChange: (show: boolean) => void; unfold: (id: string) => void }) {
+  const toggle = (on: boolean) => {
+    onChange(on);
+    if (on) unfold('orchestrators');
+  };
+  return <label className="ca-check ca-show-archived-bots"><CheckBox checked={checked} onChange={toggle} />Show archived bots</label>;
 }

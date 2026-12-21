@@ -425,7 +425,7 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
 
 /** Inline ask entry inside `BotConversation`: open asks point to the docked tray below; settled
  *  asks collapse to a quiet expandable `ToolLine`-style row. */
-export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'name'>; row: Extract<BotRow, { kind: 'ask' }>; now: number }) {
+export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'name' | 'archivedAt'>; row: Extract<BotRow, { kind: 'ask' }>; now: number }) {
   const { ask, status } = row;
   const key = askKeyOf(ask);
   useBotAskDrafts(bot.id, status === 'open' ? [key] : []);
@@ -434,6 +434,7 @@ export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'nam
   const age = now > 0 ? agoPhrase(ask.at, now) : '';
 
   if (status !== 'open') return <PastBotAsk row={row} now={now} />;
+  if (bot.archivedAt != null) return <div className="ca-botask-conv is-line"><Icon name="help" size={13} /><MarkdownLine text={title} /></div>;
 
   const drafted = draftedQuestions(bot.id, ask);
   const hasDetails = qs.length > 1 || !!ask.text?.trim() || (ask.about?.length ?? 0) > 0;

@@ -876,3 +876,50 @@ members = [{ account = "work" }]
     assert!(!fired.text.contains("may not message sessions"));
     assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
 }
+
+#[test]
+fn archive_blocks_wakes_and_restore_keeps_the_thread_and_skips_missed_runs() {
+    let dir = support("archive");
+    let cfg = Config::default();
+    let b = bot("b-1", "atlas");
+    change_in(&dir, |f| {
+        f.bots.push(b.clone());
+        Ok(())
+    }).unwrap();
+    schedules::change_in(&dir, |f| {
+        f.schedules.push(Schedule { id: "s-1".into(), name: "Daily".into(), when: When::Fired, run: schedules::Run { to: To::Bot, bot: b.id.clone(), prompt: "Check".into(), ..Default::default() }, ..Default::default() });
+        Ok(())
+    }).unwrap();
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert(b.id.clone(), Track { thread: Some("k".into()), n: 2, ..Default::default() });
+        for id in ["s-1", "b-1"] {
+            r.fired.push(Fired { id: id.into(), schedule: id.into(), text: "Check".into(), by_hand: true, ..Default::default() });
+        }
+    }).unwrap();
+    let apply = |op, at| apply_op_in(&dir, op, None, None, &cfg, at);
+    let archive = |archived| Op::Archive { id: b.id.clone(), archived };
+    let send = || Op::Send { id: b.id.clone(), text: "Hello".into() };
+    apply(archive(true), 10).unwrap();
+    apply(archive(true), 11).unwrap();
+    assert_eq!(load_in(&dir).unwrap().find("atlas").unwrap().archived_at, Some(10));
+    for op in [send(), Op::Fresh { id: b.id.clone() }, Op::Pause { id: b.id.clone(), paused: true }, Op::Save { bot: b.clone() }] {
+        assert!(apply(op, 20).unwrap_err().to_string().contains("archived"));
+    }
+    assert!(home::schedule_edit(&dir, &schedules::Op::Run { id: "s-1".into() }).is_err());
+    let file = schedules::load_all_in(&dir).unwrap();
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    assert!(file.schedules.iter().all(|s| s.paused && s.bot_archived));
+    assert!(runner::plan(&file, &runs, &Board::default(), &HashSet::new(), 30, &Fake::utc()).0.is_empty());
+    apply(archive(false), 40).unwrap();
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    assert_eq!(runs.of["b-1"].thread.as_deref(), Some("k"));
+    assert_eq!(runs.of["s-1"].last_due, Some(40));
+    assert_eq!(runs.fired.len(), 1);
+    assert_eq!(runs.fired[0].schedule, "b-1", "a message accepted before archive stays");
+    assert!(schedules::load_all_in(&dir).unwrap().schedules.iter().all(|s| !s.paused && !s.bot_archived));
+    apply(send(), 50).unwrap();
+    apply(Op::Pause { id: b.id.clone(), paused: true }, 60).unwrap();
+    apply(archive(true), 70).unwrap();
+    apply(archive(false), 80).unwrap();
+    assert!(load_in(&dir).unwrap().find("atlas").unwrap().paused);
+}

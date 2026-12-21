@@ -431,6 +431,7 @@ fn found(support: &Path, name: &str, ask: &str) -> Result<(super::Bot, voice::Op
 /// too, and leaves the ask open.
 pub fn pick_in(support: &Path, board: &Board, hands: &Hands, name: &str, ask: &str, shown: &str, now: i64) -> Result<Picked, String> {
     let (bot, asked, m) = found(support, name, ask)?;
+    super::available(&bot).map_err(crate::util::words)?;
     if !shown.eq_ignore_ascii_case(&m.head) {
         return Err("The ask has changed since it was shown: look at it again.".into());
     }

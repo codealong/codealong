@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { archivedBotRows, botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -444,5 +444,27 @@ describe('putting an existing session under a bot', () => {
     const keptOnlyBot = bot('b-kept', { kept: 'claude:c:kept-bot', past: [] });
     expect(standInBotPrs(prs, lanes, keptOnlyBot).map((p) => p.number)).toEqual([5]);
     expect(standInBotPrs(prs, lanes, bot('b-other'))).toEqual([]);
+  });
+});
+
+describe('archived bots in Sessions', () => {
+  const lanes = [lane({ id: '/r', startsChats: true, sessions: [] })];
+  const b = bot('b-1', { name: 'Atlas', slug: 'maps', archivedAt: NOW, worktree: '/r' });
+  it('leaves the band and idle count, and is listed separately when requested or found', () => {
+    expect(botRows([b], [], lanes, NOW)).toEqual([]);
+    expect(archivedBotRows([b], lanes, NOW, false, '')).toEqual([]);
+    const [row] = archivedBotRows([b], lanes, NOW, true, '');
+    expect(row.key).toBe('/r::bot:b-1');
+    expect(row.archivedBot).toBe(b);
+    expect(row.session.headline).toBe('Archived');
+    for (const q of ['ATLAS', 'bot:maps']) expect(archivedBotRows([b], lanes, NOW, false, q)).toEqual([row]);
+    expect(archivedBotRows([b], lanes, NOW, true, 'other')).toEqual([]);
+    expect(archivedBotRows([{ ...b, worktree: '/gone' }], lanes, NOW, true, '')).toHaveLength(1);
+    expect(archivedBotRows([{ ...b, session: 'working' }], lanes, NOW, true, '')).toEqual([]);
+  });
+
+  it('keeps Restore in the header, with no wake, pause or edit in the menu', () => {
+    const noop = () => {};
+    expect(botMenu(b, { info: noop, error: noop }, noop, noop, { archive: noop })).toEqual([{ label: 'Delete bot…', run: noop }]);
   });
 });

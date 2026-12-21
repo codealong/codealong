@@ -80,7 +80,7 @@ export function useToasts(): ToastState {
     work.then(done, done);
     return work;
   }, []);
-  const report = useMemo<Report>(() => ({ error: setToast, info: setToast, busy: track }), [track]);
+  const report = useMemo<Report>(() => ({ error: setToast, info: setToast, busy: track, undo: setTodoUndo }), [track]);
 
   useEffect(() => {
     if (!toast || held) return;

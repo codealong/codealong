@@ -354,13 +354,16 @@ pub(crate) fn bot_edit(dir: &Path, op: &Op, by: Option<&str>, board: Option<&Boa
     let j = read(dir)?;
     let id = match op {
         Op::Save { bot } => &bot.id,
-        Op::Remove { id, .. } | Op::Pause { id, .. } | Op::Fresh { id } | Op::Send { id, .. } | Op::Answer { id, .. } | Op::DismissAsk { id, .. } => id,
+        Op::Archive { id, .. } | Op::Remove { id, .. } | Op::Pause { id, .. } | Op::Fresh { id } | Op::Send { id, .. } | Op::Answer { id, .. } | Op::DismissAsk { id, .. } => id,
         _ => by.and_then(|key| board?.session(key)?.1.bot.as_ref()).map_or("", |b| b.id.as_str()),
     };
     let bots = super::load_in(dir)?;
+    if let Some(bot) = bots.find(id).filter(|_| matches!(op, Op::Send { .. } | Op::Pause { .. } | Op::Answer { .. } | Op::DismissAsk { .. })) {
+        super::available(bot)?;
+    }
     let id = bots.find(id).map_or(id, |b| &b.id);
     let draining = j.out.as_ref().is_some_and(|o| !o.frozen && o.offer.bot.id == id);
-    if !draining || matches!(op, Op::Save { .. } | Op::Remove { .. } | Op::Pause { .. } | Op::Fresh { .. }) {
+    if !draining || matches!(op, Op::Archive { .. } | Op::Save { .. } | Op::Remove { .. } | Op::Pause { .. } | Op::Fresh { .. }) {
         allowed(&j, id)?;
     }
     Ok(guard)
@@ -391,7 +394,15 @@ pub(crate) fn schedule_edit(dir: &Path, op: &schedules::Op) -> Result<store::Loc
         }
     };
     let file = schedules::load_in(dir)?;
-    allowed(&j, file.find(id).map_or(id, |s| &s.id))?;
+    let schedule = file.find(id);
+    if matches!(op, Run { .. } | Fresh { .. } | Fire { .. } | SendWaiting { .. }) {
+        if let Some(s) = schedule.filter(|s| s.run.to == schedules::To::Bot) {
+            if let Some(bot) = super::load_in(dir)?.find(&s.run.bot) {
+                super::available(bot)?;
+            }
+        }
+    }
+    allowed(&j, schedule.map_or(id, |s| &s.id))?;
     Ok(guard)
 }
 
@@ -408,6 +419,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     let board = engine.board();
     let view = peers.view();
     let item = super::find_item(&board.bots, &choice.bot).ok_or_else(|| anyhow!("Move the bot from its current home machine."))?;
+    super::available(&item.bot)?;
     let d = view.devices.iter().find(|d| d.short == choice.device || d.key == choice.device).ok_or_else(|| anyhow!("Choose a linked machine."))?;
     ensure!(d.online && d.remote_control, "Connect {} and enable remote control there.", d.name);
     ensure!(peers.knows(&d.short, codealong_peer::proto::BOT_HOME) == Some(true), "Update Codealong on {} to move bots.", d.name);

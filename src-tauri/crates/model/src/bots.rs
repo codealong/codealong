@@ -67,6 +67,9 @@ pub struct Bot {
     /// Nothing wakes it: the schedules that would are skipped. You and other sessions can still
     /// write to it.
     pub paused: bool,
+    /// The archive blocks every wake independently of the saved pause setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
     /// What its sessions may do past what every agent may.
     pub may: May,
     pub created_at: i64,
@@ -95,6 +98,7 @@ impl Default for Bot {
             helper_device: String::new(),
             quiet: true,
             paused: false,
+            archived_at: None,
             may: May { send: true, start: true, wake: false },
             created_at: 0,
             updated_at: 0,

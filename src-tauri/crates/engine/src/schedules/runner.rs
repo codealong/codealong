@@ -413,7 +413,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
     }
     for s in &file.schedules {
         let track = runs.of.get(&s.id);
-        if busy.contains(&s.id) {
+        if s.bot_archived || busy.contains(&s.id) {
             continue;
         }
         // Resumed since: nothing more for it until its record goes from then.
@@ -1234,7 +1234,7 @@ fn watch(engine: &Handle, expected: &Schedule) {
 
 fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg: &crate::config::Config, shell_override: Option<&str>) {
     let id = &expected.id;
-    let (Ok(file), Ok(runs)) = (load_in(support), load_runs_in(support)) else { return };
+    let (Ok(file), Ok(runs)) = (load_all_in(support), load_runs_in(support)) else { return };
     let Some(s) = file.schedules.iter().find(|s| s.id == *id).cloned() else { return };
     // Verify the schedule wasn't paused, finished, replaced, or edited between planning and dispatch.
     if !watch_matches(expected, &s) {
@@ -1255,7 +1255,7 @@ fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg
     };
     // Discard stale watch output if the schedule was paused, edited (even without bumping
     // `updated_at`), or removed while the watch was running.
-    let still_same = || load_in(support).ok().and_then(|f| f.schedules.into_iter().find(|cur| cur.id == *id)).is_some_and(|cur| watch_matches(&s, &cur));
+    let still_same = || load_all_in(support).ok().and_then(|f| f.schedules.into_iter().find(|cur| cur.id == *id)).is_some_and(|cur| watch_matches(&s, &cur));
     if !still_same() {
         return;
     }
@@ -1698,6 +1698,9 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     let id = &s.id;
     let board = engine.board();
     let now = now_ms();
+    if s.bot_archived {
+        return skipped(&cause, "The bot is archived.");
+    }
     if s.bot.is_some() {
         return crate::bots::run::fire(engine, &board, cfg, s, track, cause, support);
     }
@@ -1911,6 +1914,7 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
     let (Ok(file), Ok(runs)) = (load_all(), load_runs()) else { return back() };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
+    if s.bot_archived { return back() }
     if s.run.to == To::Command {
         return Some(Done { queued: Some(None), ..Done::default() });
     }

@@ -42,7 +42,7 @@ import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, ty
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
 import { openBotAttach, openBotDialog } from '../botDialog';
 import { BOT_PREFIX, botPin, canAttachToBot, type BotsShown } from '../bots';
-import { BotsBand } from './BotsBand';
+import { ArchivedBotRow, BotsBand } from './BotsBand';
 import { useRowDrag, type DragProps, type DropTarget } from './useRowDrag';
 
 interface BotDropTarget extends DropTarget {
@@ -77,6 +77,7 @@ function handleBotDrop(r: SessionItem | undefined, target: BotDropTarget): void 
 }
 
 export interface SessionItem {
+  archivedBot?: BotItem;
   kind: 'agent';
   key: string;
   lane: Lane;
@@ -839,7 +840,9 @@ export function SessionsView(props: SessionsViewProps) {
           )}
           {!isFolded('orchestrators') && orchestrators.length > 0 && (
             <div className="ca-bay-lanes" {...botDrag.listProps}>
-              {orchestrators.map((r) => (
+              {orchestrators.map((r) => r.archivedBot ? (
+                <ArchivedBotRow key={r.key} id={domId(r)} bot={r.archivedBot} selected={r.key === selectedKey} onSelect={() => onSelect(r, 'one')} onMenu={() => onContextMenu(r)} />
+              ) : (
                 <BotDropSlot key={r.key} botId={r.lane.device ? undefined : r.session.bot?.id} dropBotId={dropBotId}>
                   {family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators))}
                 </BotDropSlot>

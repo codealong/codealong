@@ -320,6 +320,7 @@ fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: b
 pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
     items
         .iter()
+        .filter(|i| i.bot.archived_at.is_none())
         .map(|i| BotCard {
             id: i.bot.id.clone(),
             slug: i.bot.slug.clone(),

@@ -7916,6 +7916,16 @@ meanwhile), and starting it again resumes them; New schedule's dialog has Wakes 
 panel finds a bot's session by the bot's name or `bot:<slug>` among the sessions it finds, and its
 suggestions send what you type to a bot when it's for that bot (see *Suggestions in the quick panel*).
 
+**Archive bot…** in a bot’s right-click menu or its conversation header’s **…** hides the
+bot from Sessions and the strip of faces. Its current turn can finish. Its notes, settings,
+conversation and schedules stay, but messages, schedules and **Run now** can’t wake it.
+Archiving a single session still lets the bot start a new one.
+
+At the bottom of **View** in Sessions, turn on **Show archived bots** to list them below
+the active bots, independently of the idle ones. A search by name or `bot:<slug>` finds one
+even while hidden. Select its row to read the conversation and choose **Restore** in the
+header to bring the bot back. Missed runs don’t replay. Schedules you paused stay paused.
+
 What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with
 its line, and what another session, a schedule or bot an agent made, or a helper sends as Codealong's. A bot's
 session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never

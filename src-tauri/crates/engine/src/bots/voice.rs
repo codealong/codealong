@@ -766,78 +766,82 @@ impl Voice {
     /// for a session or a bot. A copy that takes its session's place (the same number) goes on
     /// from where its original was read, and isn't a session taking over.
     pub fn due(&mut self, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
-        self.due_with(board, known, last, |_, _, _, _, _, _| false)
+        self.due_with(board, None, known, last, |_, _, _, _, _, _| false)
     }
 
     /// `due` backed by Codealong's data folder `support`, also syncing `seen` flags on durable
     /// non-hosted queued user entries (`queued.json`) and requesting a transcript read whenever
     /// one leaves `Session::queued` so delivery can be distinguished from native removal.
-    pub fn due_in(&mut self, support: &Path, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
-        self.due_with(board, known, last, |bot, key, queued, in_turn, last_activity, board_at| sync_queued_seen_in(support, bot, key, queued, in_turn, last_activity, board_at))
+    pub fn due_in(&mut self, support: &Path, board: &Board, archived: Option<&crate::archived::ArchivedIndex>, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
+        self.due_with(board, archived, known, last, |bot, key, queued, in_turn, last_activity, board_at| sync_queued_seen_in(support, bot, key, queued, in_turn, last_activity, board_at))
     }
 
     fn due_with(
         &mut self,
         board: &Board,
+        archived: Option<&crate::archived::ArchivedIndex>,
         known: impl Fn(&str, &str, u32) -> Known,
         last: impl Fn(&str) -> Option<(String, u32)>,
         check_queued: impl Fn(&str, &str, &[QueuedMessage], bool, i64, i64) -> bool,
     ) -> Vec<Job> {
         let mut jobs = Vec::new();
-        for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
-            for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
-                let Some(bot) = s.bot.as_ref().filter(|b| b.current) else { continue };
-                let before = match self.current.get(&bot.id) {
-                    Some(k) => Some(k.clone()),
-                    None => last(&bot.id),
-                };
-                match &before {
-                    Some((k, n)) if *k != s.key && *n == bot.n => {
-                        if let Some(&read) = self.read.get(k) {
-                            self.read.entry(s.key.clone()).or_insert(read);
-                        }
+        // The last reply can land on the same board update that hides the bot's session.
+        // Read it from the archive, using the same cursor and in-flight checks as a live one.
+        let live = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none() && !s.archived);
+        let hidden = board.bots.iter().filter(|b| b.bot.archived_at.is_some() && b.session.is_none())
+            .filter_map(|b| archived?.get(b.kept.as_deref()?).map(|(_, s)| s));
+        for s in live.chain(hidden) {
+            let Some(bot) = s.bot.as_ref().filter(|b| b.current) else { continue };
+            let before = match self.current.get(&bot.id) {
+                Some(k) => Some(k.clone()),
+                None => last(&bot.id),
+            };
+            match &before {
+                Some((k, n)) if *k != s.key && *n == bot.n => {
+                    if let Some(&read) = self.read.get(k) {
+                        self.read.entry(s.key.clone()).or_insert(read);
                     }
-                    Some((k, _)) if *k != s.key => jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity), text: took_over_words(board, &bot.id, k, bot.n) }),
-                    _ => {}
                 }
-                self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
-                // A turn that ended leaving background work running (`left_running`: a background
-                // shell, background agents, or a command you ran for it) shows as Working — or
-                // Needs (`Stuck polling`) once stale — even though its reply is already written.
-                // Read it into the conversation rather than hushing until the background work ends.
-                let in_turn = crate::automate::in_turn(s) && !s.left_running();
-                let queued_vanished = check_queued(&bot.id, &s.key, &s.queued, in_turn, s.last_activity, board.generated_at);
-                // Read from where its log left off; a new session from its start; and a bot whose
-                // conversation begins now from this turn, or from now if it's not in one.
-                let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key, bot.n) {
-                    Known::Read(to) => to,
-                    Known::New => 0,
-                    Known::Nothing if in_turn => s.status_since.unwrap_or(s.last_activity) - 1,
-                    Known::Nothing => s.last_activity,
-                });
-                if in_turn {
-                    if self.working.insert(s.key.clone()) {
-                        jobs.push(Job::Hush { key: s.key.clone() });
-                        // A turn just begun has said nothing yet: its first look comes as later ones do.
-                        self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
-                    }
-                    // What it says along a turn of yours goes in as it's said, not once the turn's
-                    // over: a look every so often, once it's done something since the last.
-                    let due = self.along.get(&s.key).is_none_or(|&(at, last)| s.last_activity > last && board.generated_at - at >= ALONG_EVERY);
-                    if s.last_activity > read && due && self.reading.insert(s.key.clone()) {
-                        self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
-                        jobs.push(Job::Along { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read });
-                    }
-                    continue;
-                }
-                self.working.remove(&s.key);
-                self.along.remove(&s.key);
-                if (s.last_activity <= read && !queued_vanished) || !self.reading.insert(s.key.clone()) {
-                    continue;
-                }
-                let still_queued = s.queued.iter().map(|m| m.id.clone()).collect();
-                jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, last: s.last_activity, failed: s.status == Status::Error, still_queued, board_at: board.generated_at });
+                Some((k, _)) if *k != s.key => jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity), text: took_over_words(board, &bot.id, k, bot.n) }),
+                _ => {}
             }
+            self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
+            // A turn that ended leaving background work running (`left_running`: a background
+            // shell, background agents, or a command you ran for it) shows as Working — or
+            // Needs (`Stuck polling`) once stale — even though its reply is already written.
+            // Read it into the conversation rather than hushing until the background work ends.
+            let in_turn = crate::automate::in_turn(s) && !s.left_running();
+            let queued_vanished = check_queued(&bot.id, &s.key, &s.queued, in_turn, s.last_activity, board.generated_at);
+            // Read from where its log left off; a new session from its start; and a bot whose
+            // conversation begins now from this turn, or from now if it's not in one.
+            let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key, bot.n) {
+                Known::Read(to) => to,
+                Known::New => 0,
+                Known::Nothing if in_turn => s.status_since.unwrap_or(s.last_activity) - 1,
+                Known::Nothing => s.last_activity,
+            });
+            if in_turn {
+                if self.working.insert(s.key.clone()) {
+                    jobs.push(Job::Hush { key: s.key.clone() });
+                    // A turn just begun has said nothing yet: its first look comes as later ones do.
+                    self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
+                }
+                // What it says along a turn of yours goes in as it's said, not once the turn's
+                // over: a look every so often, once it's done something since the last.
+                let due = self.along.get(&s.key).is_none_or(|&(at, last)| s.last_activity > last && board.generated_at - at >= ALONG_EVERY);
+                if s.last_activity > read && due && self.reading.insert(s.key.clone()) {
+                    self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
+                    jobs.push(Job::Along { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read });
+                }
+                continue;
+            }
+            self.working.remove(&s.key);
+            self.along.remove(&s.key);
+            if (s.last_activity <= read && !queued_vanished) || !self.reading.insert(s.key.clone()) {
+                continue;
+            }
+            let still_queued = s.queued.iter().map(|m| m.id.clone()).collect();
+            jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, last: s.last_activity, failed: s.status == Status::Error, still_queued, board_at: board.generated_at });
         }
         jobs
     }

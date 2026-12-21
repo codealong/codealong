@@ -73,6 +73,7 @@ export interface MainRevealDeps {
   setSnoozing: Dispatch<SetStateAction<SnoozeAsk | null>>;
   setRevealFind: ReturnType<typeof useRevealFind>['setRevealFind'];
   setShowArchived: (v: boolean) => void;
+  setShowArchivedBots: (v: boolean) => void;
   /** Opens a fold of the lists (sectionFolds.ts): a pinned PR's snoozed ones, for one shown. */
   unfoldSection?: (id: string) => void;
   setShowDonePrs: (v: boolean) => void;
@@ -445,6 +446,7 @@ function revealBot(
 ): void {
   const { board, prefs, lists, setSelectedKey, unpick, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
   const bot = board?.bots?.find((b) => b.id === id);
+  if (bot?.archivedAt != null) deps.setShowArchivedBots(true);
   const target = bot && botRowTarget(bot, unarchived(board?.lanes ?? []));
   if (!target) {
     if (bot) openBotDialog(bot);

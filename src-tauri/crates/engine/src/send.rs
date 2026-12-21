@@ -1030,6 +1030,9 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
 #[allow(clippy::too_many_arguments)]
 fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool, held: Held, check_exact: &dyn Fn() -> Result<()>) -> Result<Sent> {
     let (lane, session) = board.session(session_key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
+    if let Some(bot) = crate::bots::keeping(board, session_key) {
+        crate::bots::available(bot)?;
+    }
     if text.trim().is_empty() {
         bail!("There's nothing to send.");
     }

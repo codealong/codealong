@@ -147,6 +147,7 @@ impl Engine {
                 s.watched = w.clone();
             }
         }
+        let archived: HashSet<_> = self.bots.bots.iter().filter(|bot| bot.archived_at.is_some()).map(|bot| &bot.id).collect();
         let faces: HashMap<&str, crate::model::Emblem> = self.bots.bots.iter().filter_map(|b| Some((b.id.as_str(), self.emblems.of_bot(b)?))).collect();
         for s in &mut sessions {
             let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());
@@ -161,6 +162,11 @@ impl Engine {
                 s.emblem = Some(face.clone());
             }
             if let Some(b) = by.get(&s.key) {
+                // Leave an active turn (including a call waiting for approval) in view.
+                // This overlay never changes the harness archive or the session's own flag on disk.
+                if b.current && archived.contains(&b.id) && !crate::automate::in_turn(s) {
+                    s.archived = true;
+                }
                 s.bot = Some(b.clone());
             }
         }
@@ -1297,6 +1303,22 @@ mod tests {
         let out = e.apply_origins(vec![sess("orig", false), sess("bot2", false), sess("s", false), sess("former-helper", false)], &store);
         assert_eq!(out.iter().find(|x| x.key == "claude:claude:former-helper").unwrap().helper, None);
         assert!(e.seen.is_own("claude:claude:former-helper"));
+    }
+
+    #[test]
+    fn archiving_a_bot_waits_for_its_turn_and_only_hides_the_session_while_archived() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let mut s = Session::new(Harness::Claude, "claude", "now");
+        e.bots.bots.push(crate::bots::Bot { id: "b-1".into(), archived_at: Some(10), ..Default::default() });
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some(s.key.clone()), n: 1, ..Default::default() });
+        s.status = crate::model::Status::Working;
+        assert!(!e.with_bots(vec![s.clone()])[0].archived);
+        s.status = crate::model::Status::Idle;
+        assert!(e.with_bots(vec![s.clone()])[0].archived);
+        e.bots.bots[0].archived_at = None;
+        assert!(!e.with_bots(vec![s])[0].archived);
     }
 
     /// A bot's sessions, and their helpers, show its face: its picture once it's drawn, else its

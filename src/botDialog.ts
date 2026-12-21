@@ -15,7 +15,7 @@ export interface BotAttachAsk {
 
 /** What the dialog is open on: `new` for a new bot, a bot to change, one to delete, a session
  *  being put under a bot, or nothing. */
-export type BotDialogOn = 'new' | BotItem | { deleting: BotItem } | { attaching: BotAttachAsk } | null;
+export type BotDialogOn = 'new' | BotItem | { archiving: BotItem } | { deleting: BotItem } | { attaching: BotAttachAsk } | null;
 
 let open: BotDialogOn = null;
 const listeners = new Set<() => void>();
@@ -23,6 +23,12 @@ const listeners = new Set<() => void>();
 /** Opens the dialog on a bot, or on a new one. */
 export function openBotDialog(on: 'new' | BotItem): void {
   open = on;
+  listeners.forEach((l) => l());
+}
+
+/** Asks whether to archive a bot. */
+export function openBotArchive(bot: BotItem): void {
+  open = { archiving: bot };
   listeners.forEach((l) => l());
 }
 
