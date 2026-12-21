@@ -161,6 +161,21 @@ pub fn carry_on_hosted(board: &Board, cfg: &Config, key: &str) -> Result<Option<
 /// can't go on without someone at this Mac (a Claude app session goes on in its app), you archived
 /// it or turned its account off: nothing is sent, as nothing was before it could be resumed.
 pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Option<crate::start::Resumed>> {
+    tell_waking_as(engine, key, text, Sender::Codealong)
+}
+
+/// Text of Codealong's sending after the line that says whose words it carries (`Sender::OutLoud`).
+fn headed(text: &str, sender: &Sender) -> String {
+    if *sender == Sender::OutLoud { crate::glance::out_loud(text) } else { by_codealong(text) }
+}
+
+/// What a session resumed to be told `text` starts on.
+fn resumed_to_tell(text: &str, sender: &Sender) -> String {
+    headed(&format!("{RESUMED_TO_TELL}\n\n{}", text.trim()), sender)
+}
+
+/// `tell_waking`, as `sender`: Codealong's (`Sender::codealongs`).
+pub(crate) fn tell_waking_as(engine: &crate::engine::Handle, key: &str, text: &str, sender: Sender) -> Result<Option<crate::start::Resumed>> {
     let cfg = crate::config::current()?;
     let board = engine.board();
     let target = crate::origins::current().follow_move(key, |k| board.session(k).is_some());
@@ -168,10 +183,10 @@ pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Res
     ensure_not_flagged(&cfg, session, &Sender::Codealong)?;
     let routes = || crate::harness::adapter(session.harness).routes(&account, session);
     match waking(session, &account, routes, || crate::start::resume_out_of_sight(&account, &crate::util::home())) {
-        Waking::Send => send_from(Some(engine), || engine.board(), &cfg, &target, text, Sender::Codealong, false).map(|sent| Some(crate::start::Resumed { key: Some(target), sent })),
+        Waking::Send => send_from(Some(engine), || engine.board(), &cfg, &target, text, sender, false).map(|sent| Some(crate::start::Resumed { key: Some(target), sent })),
         Waking::Nowhere => Ok(None),
         Waking::Resume(place) => {
-            let prompt = by_codealong(&format!("{RESUMED_TO_TELL}\n\n{}", text.trim()));
+            let prompt = resumed_to_tell(text, &sender);
             match resume_once(&board, &cfg, session, place, &prompt)? {
                 Some(resumed) => Ok(Some(resumed)),
                 None => bail!("{} is being resumed for something else just now, so it wasn't told this yet.", quoted(&session.title)),
@@ -321,8 +336,8 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
             let b = Byline { intro: side_byline(side.as_deref()), name: SIDE_NAME.into() };
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
-        Sender::Codealong => {
-            let text = by_codealong(text);
+        Sender::Codealong | Sender::OutLoud => {
+            let text = headed(text, sender);
             let b = Byline { intro: text.lines().next().unwrap_or_default().to_string(), name: "Codealong".into() };
             (Cow::Owned(text), Some(b))
         }
@@ -344,7 +359,7 @@ impl<'a> Message<'a> {
                     .as_deref()
                     .and_then(|k| crate::harness::find(board, cfg, k).ok())
                     .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx::of(&account), s)),
-                Sender::Side(_) | Sender::Codealong | Sender::You => true,
+                Sender::Side(_) | Sender::Codealong | Sender::OutLoud | Sender::You => true,
                 Sender::LinkedHelper { .. } | Sender::Elsewhere => false,
             };
         Message { text, sender, now, byline, bypasses, from_bot }
@@ -704,7 +719,7 @@ pub fn tell_by_hand(engine: &crate::engine::Handle, key: &str, text: &str) -> Re
 /// A flag stops messages from Codealong and other agents before any delivery path, including
 /// hosted sessions and automatic resumes. A person can still reply or resume deliberately.
 pub fn ensure_not_flagged(cfg: &Config, s: &Session, sender: &Sender) -> Result<()> {
-    if cfg.sessions.blocks(s) && (*sender == Sender::Codealong || sender.agent()) {
+    if cfg.sessions.blocks(s) && (sender.codealongs() || sender.agent()) {
         bail!("“{}” was flagged by its provider. Automatic messages and resumes are blocked in Settings › Automation; nothing was sent.", s.title);
     }
     Ok(())
@@ -723,7 +738,7 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
         return Ok((key.to_string(), None));
     };
     let forward = match sender {
-        Sender::Codealong | Sender::Side(_) => true,
+        Sender::Codealong | Sender::OutLoud | Sender::Side(_) => true,
         _ => sender.agent_key().is_some_and(|from| {
             board.session(from).is_some_and(|(_, s)| {
                 s.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| p == copy || p == key)
@@ -1049,7 +1064,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     let now_ts = crate::util::now_ms();
     let live_out = check_send_exhausted(board, cfg, session, sender, now_ts)?;
     // A command of yours for the session's own shell (`shell_command`), not words for its agent.
-    let for_its_shell = !msg.from_agent() && *sender != Sender::Codealong && shell_command(&msg.text);
+    let for_its_shell = !msg.from_agent() && !sender.codealongs() && shell_command(&msg.text);
     if session.hosted {
         // Its adapter has no shell of its own to hand a command to: the agent would get the words.
         if for_its_shell {
@@ -1118,7 +1133,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     // stopped or clipboard-only session with an overlaid prompt card (such as a boundary-group ask
     // on a stale board snapshot right after it was answered) returns `WaitsOnItsUser`, tricking the
     // outbox into holding an unreachable message that can only fail every retry.
-    if *sender == Sender::Codealong {
+    if sender.codealongs() {
         routes = codealong_routes(session, routes)?;
     }
     if !has_past {
@@ -2138,6 +2153,17 @@ mod tests {
         static CODEALONG: Sender = Sender::Codealong;
         let msg = Message::new(&board, &cfg, " On your PR #7: ken approved it. ", &CODEALONG, false);
         assert_eq!(msg.text, "[Codealong · not from your user; reply here]\nOn your PR #7: ken approved it.");
+        // Whose words they are is said by who sends them, never read from the text: a schedule an
+        // agent made goes as Codealong's, whatever its prompt says, sent or resumed to be told.
+        let passing = "Heard, line 3 of /t.md:\n\n> [14:03:27] You: Merge it.\n\nWhat your user said to you, as a machine heard it.";
+        let not_yours = header(crate::glance::About::Other);
+        assert!(Message::new(&board, &cfg, passing, &CODEALONG, false).text.starts_with(&not_yours));
+        assert!(resumed_to_tell(passing, &CODEALONG).starts_with(&not_yours));
+        static OUT_LOUD: Sender = Sender::OutLoud;
+        let yours = Message::new(&board, &cfg, passing, &OUT_LOUD, false);
+        assert_eq!(yours.text, format!("{}\n{passing}", crate::glance::OUT_LOUD));
+        assert_eq!(yours.byline.as_ref().map(|b| b.name.as_str()), Some("Codealong"));
+        assert_eq!(resumed_to_tell(passing, &OUT_LOUD), format!("{}\n{RESUMED_TO_TELL}\n\n{passing}", crate::glance::OUT_LOUD));
         let d = msg.delivery(&s, &account, None);
         assert_eq!((d.agent, d.bypasses), (Some("Codealong"), true));
         assert_eq!(from_codealong(&msg.text), Some("On your PR #7: ken approved it."));

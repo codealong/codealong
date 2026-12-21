@@ -30,6 +30,11 @@ pub enum Sender {
     /// Codealong itself, by a setting of yours: a PR's news, a review handed back, a helper's
     /// news, carrying on after a lost connection (`tell`).
     Codealong,
+    /// Codealong, carrying what you said out loud to a session you talk with (the engine's
+    /// listen.rs `Role::Talk`): it goes by Codealong's ways, but headed as your words
+    /// (`OUT_LOUD`). Only the listening that heard them sends as this. It's never read from a
+    /// message's text, which an agent may have written (a schedule it made goes as Codealong's).
+    OutLoud,
     /// The session's own side conversation (side.rs): its copy ran `codealong session send`, told
     /// there by you to tell the session something, with its secret (actions.rs `sender_for`),
     /// carrying the side conversation's record id (`Side::id`) where known so the thread can link
@@ -44,6 +49,12 @@ impl Sender {
     /// a command in the session's shell, never resumes a session, and never answers a prompt.
     pub fn agent(&self) -> bool {
         matches!(self, Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. } | Sender::Side(_))
+    }
+
+    /// Codealong sends it by itself: whoever's words it carries, its ways in and the rules on
+    /// automatic messages are Codealong's.
+    pub fn codealongs(&self) -> bool {
+        matches!(self, Sender::Codealong | Sender::OutLoud)
     }
 
     /// The sending agent session's key, when an agent sent it from a known session.

@@ -18,13 +18,16 @@ pub use codealong_core::marks::{from_codealong, header, OUT_LOUD};
 
 /// Text Codealong sends by itself as a session gets it: after the line that says so (`header`),
 /// which names what the text is about as the text's own card reads it, so the two agree. For what
-/// goes in some other way than a send (a resume's or a start's prompt). What your user said to a
-/// session that talks with them goes after a line saying it's theirs (`OUT_LOUD`).
+/// goes in some other way than a send (a resume's or a start's prompt).
+/// It always says so, whatever the text: only `Sender::OutLoud` is headed otherwise (`out_loud`).
 pub fn by_codealong(text: &str) -> String {
-    if crate::listen::said_to_it(text) {
-        return format!("{OUT_LOUD}\n{}", text.trim());
-    }
     format!("{}\n{}", header(of(text).about), text.trim())
+}
+
+/// What your user said out loud to a session that talks with them, as it gets it: after the line
+/// that says the words are theirs. For `Sender::OutLoud` alone.
+pub(crate) fn out_loud(text: &str) -> String {
+    format!("{OUT_LOUD}\n{}", text.trim())
 }
 
 /// Says of a message its session holds (`Session::queued`) that it's Codealong's own, with what its
