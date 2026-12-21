@@ -99,6 +99,12 @@ impl Inner {
             let object = params.as_object_mut().ok_or("Missing agent request.")?;
             object.insert("device".into(), Value::String(short_of(from).to_string()));
         }
+        // A device that doesn't read what a bot says along a turn of yours gets its pages cut
+        // without the updates, which it would show as replies.
+        if method == codealong_peer::api::BOT_CONVERSATION {
+            let object = params.as_object_mut().ok_or("Missing page request.")?;
+            object.insert(crate::actions::WITHOUT_UPDATES.into(), Value::Bool(!knows.iter().any(|k| k == peerproto::BOT_ALONG)));
+        }
         let mut got = (self.hooks.answer)(method, params, watching);
         if let Ok(v) = &mut got {
             if !peerfeed::knows_every_harness(&knows) {
@@ -109,9 +115,6 @@ impl Inner {
             }
             if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ASKS) {
                 peerfeed::bot_conversation_for_older(v);
-            }
-            if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ALONG) {
-                peerfeed::bot_conversation_without_updates(v);
             }
         }
         if acts {

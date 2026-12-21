@@ -77,12 +77,26 @@ fn bot_of<'a>(board: &'a Board, name: &str) -> Result<&'a Item, String> {
     bots::find_item(&board.bots, name).ok_or_else(|| format!("There's no bot named {name} on this machine."))
 }
 
+/// What peers/answer.rs adds to the params of a page another device asks for when it doesn't read
+/// what a bot says along a turn of yours (`proto::BOT_ALONG`): its pages are cut from the
+/// conversation without the updates, so where each starts counts what it's sent, and the next
+/// page back starts where it says.
+pub(crate) const WITHOUT_UPDATES: &str = "withoutUpdates";
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Reads {
+    #[serde(rename = "withoutUpdates")]
+    without_updates: bool,
+}
+
 pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::BotPage = c.read()?;
+    let reads: Reads = c.read()?;
     let cfg = cfg()?;
     let (board, archived) = engine.snapshot();
     let reader = boundary_reader_for(&cfg, &board, &archived, c.from);
-    to_value(conversation_in(&support_dir(), &cfg, &board, reader.as_ref(), &p)?)
+    to_value(conversation_in(&support_dir(), &cfg, &board, reader.as_ref(), &p, !reads.without_updates)?)
 }
 
 /// A page of a bot's conversation, as `reader` may have it: none for you (at a window here or
@@ -90,12 +104,16 @@ pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, Strin
 /// reads as from outside every group: actions.rs `boundary_reader_for`) is refused every page of
 /// it where the bot runs in a group or ran in one before (`bots::kept_out`), or any of its
 /// conversation is of a session that did: what you wrote to it is noted to no session, and can
-/// answer one inside a group word for word.
-pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &Board, reader: Option<&crate::boundary::Reader>, p: &params::BotPage) -> Result<BotConversation, String> {
+/// answer one inside a group word for word. Without `updates`, it's cut from the conversation
+/// without what a bot said on the way through a turn of yours but its answers (`WITHOUT_UPDATES`).
+pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &Board, reader: Option<&crate::boundary::Reader>, p: &params::BotPage, updates: bool) -> Result<BotConversation, String> {
     let item = bot_of(board, &p.bot)?;
     // Read once: what's added to it meanwhile, from a session inside a group, isn't in the page
     // without having been looked at.
-    let all = voice::read_in(support, &item.bot.id);
+    let mut all = voice::read_in(support, &item.bot.id);
+    if !updates {
+        all.retain(|e| e.along != Some(voice::Along::Update));
+    }
     if let Some(r) = reader {
         let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
         if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
@@ -384,7 +402,7 @@ mod tests {
         assert_eq!(sent.message, "Sent to Security: its session takes it as soon as it can.");
         assert_eq!(sent.entry, BotEntry { kind: BotEntryKind::You, at: 50, text: "Look at PR #7".into(), ..BotEntry::default() });
         // It's what the conversation has from then on, as yours, and a page of it reads it.
-        let read = conversation_in(&dir, &cfg, &board, None, &page("security", None, 0)).unwrap();
+        let read = conversation_in(&dir, &cfg, &board, None, &page("security", None, 0), true).unwrap();
         assert_eq!((read.entries.last(), read.start), (Some(&sent.entry), 0));
         // It's asked of the bot as yours, never as Codealong's.
         let runs = crate::schedules::load_runs_in(&dir).unwrap();
@@ -435,16 +453,39 @@ mod tests {
         let cfg = atlas();
         let entries: Vec<BotEntry> = (0..5).map(|i| BotEntry { kind: BotEntryKind::Post, at: i, text: format!("Post {i}"), session: "claude:atlas:s1".into(), n: 1, ..BotEntry::default() }).collect();
         voice::append_in(&dir, "b-1", &entries).unwrap();
-        let last = conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 2)).unwrap();
+        let last = conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 2), true).unwrap();
         assert_eq!((last.entries.iter().map(|e| e.at).collect::<Vec<_>>(), last.start), (vec![3, 4], 3));
-        let before = conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(last.start), 2)).unwrap();
+        let before = conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(last.start), 2), true).unwrap();
         assert_eq!((before.entries.iter().map(|e| e.at).collect::<Vec<_>>(), before.start), (vec![1, 2], 1));
-        let first = conversation_in(&dir, &cfg, &board, None, &page("bot:security", Some(before.start), 2)).unwrap();
+        let first = conversation_in(&dir, &cfg, &board, None, &page("bot:security", Some(before.start), 2), true).unwrap();
         assert_eq!((first.entries.len(), first.start), (1, 0));
         // No limit is the windows' page; a bot that isn't there is refused, and its id never names a
         // folder of its own: only a bot of the board's is read.
-        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0)).unwrap().entries.len(), 5);
-        assert!(conversation_in(&dir, &cfg, &board, None, &page("../b-1", None, 0)).unwrap_err().contains("no bot named"));
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0), true).unwrap().entries.len(), 5);
+        assert!(conversation_in(&dir, &cfg, &board, None, &page("../b-1", None, 0), true).unwrap_err().contains("no bot named"));
+    }
+
+    /// A device that doesn't read what a bot said along a turn of yours has its pages cut from the
+    /// conversation without the updates: each starts where the one after it says it does, however
+    /// many updates there were, and a page asked for again ends where it did.
+    #[test]
+    fn a_page_without_a_bots_updates_is_cut_after_they_are_left_out() {
+        let (dir, board) = mac("page-along", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let said = |at: i64, along: Option<voice::Along>| BotEntry { kind: BotEntryKind::Reply, at, text: format!("Said {at}"), session: "claude:atlas:s1".into(), n: 1, along, ..BotEntry::default() };
+        let update = Some(voice::Along::Update);
+        let entries = vec![said(0, None), said(1, update), said(2, Some(voice::Along::Answer)), said(3, update), said(4, update), said(5, None), said(6, None)];
+        voice::append_in(&dir, "b-1", &entries).unwrap();
+        let at = |p: &BotConversation| p.entries.iter().map(|e| e.at).collect::<Vec<_>>();
+        let last = conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 2), false).unwrap();
+        assert_eq!((at(&last), last.start), (vec![5, 6], 2));
+        let before = conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(last.start), 2), false).unwrap();
+        assert_eq!((at(&before), before.start), (vec![0, 2], 0));
+        assert_eq!(before.start as usize + before.entries.len(), last.start as usize, "the pages meet");
+        assert_eq!(at(&conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0), false).unwrap()), [0, 2, 5, 6]);
+        // One that reads them has them all, where they are.
+        let all = conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 2), true).unwrap();
+        assert_eq!((at(&all), all.start), (vec![5, 6], 5));
     }
 
     #[test]
@@ -454,8 +495,8 @@ mod tests {
         // A bot that starts inside the group.
         let (dir, board) = mac("walled", security("work"), Some("claude:work:s1"));
         voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "The key is in vault/prod.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }]).unwrap();
-        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).unwrap_err().contains("boundary group"));
-        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0)).unwrap().entries.len(), 1, "your phone reads it");
+        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0), true).unwrap_err().contains("boundary group"));
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0), true).unwrap().entries.len(), 1, "your phone reads it");
         // An Auto bot outside every group now, whose earlier session ran inside one and asked
         // something you answered: no page of it is read, not even one holding only your answer,
         // which is noted to no session and says one of that question's choices word for word.
@@ -467,18 +508,18 @@ mod tests {
         ];
         voice::append_in(&dir, "b-1", &said).unwrap();
         for asked in [page("b-1", None, 0), page("b-1", None, 1), page("b-1", Some(2), 1)] {
-            assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &asked).unwrap_err().contains("boundary group"), "{asked:?}");
+            assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &asked, true).unwrap_err().contains("boundary group"), "{asked:?}");
         }
-        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(2), 1)).unwrap().entries[0].text, "Rotate vault/prod", "your phone reads it");
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(2), 1), true).unwrap().entries[0].text, "Rotate vault/prod", "your phone reads it");
         // One whose earlier session ran inside a group, though its conversation says nothing of it.
         let (dir, mut board) = mac("past", security(""), Some("claude:atlas:s2"));
         voice::append_in(&dir, "b-1", &said[2..]).unwrap();
         board.bots[0].past = vec![crate::schedules::PastSession { key: "claude:work:s1".into(), n: 1, ..Default::default() }];
-        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).is_err());
+        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0), true).is_err());
         // One that never ran inside a group is read from outside.
         let (dir, board) = mac("open", security(""), Some("claude:atlas:s2"));
         voice::append_in(&dir, "b-1", &said[2..]).unwrap();
-        assert_eq!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).unwrap().entries.len(), 1);
+        assert_eq!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0), true).unwrap().entries.len(), 1);
         // Through the request, as each device asks it: the reader is the asker's.
         let (board, archived) = (board, crate::archived::ArchivedIndex::default());
         assert!(boundary_reader_for(&cfg, &board, &archived, &From::Phone).is_none());

@@ -7866,8 +7866,8 @@ What you read of a bot is its conversation, which Codealong keeps apart from its
 records, across them (`bots/<id>/conversation.jsonl`): what you wrote to it (from its session's box
 or `bot send`), its reply to each turn of yours (its last words in that turn), what it said on the
 way through a turn of yours (its answer to each message you sent while the turn went on, its first
-words after it, and its other updates), which goes in as it's said, every ten seconds or so while
-the turn goes on, what it says by itself, a note of each turn you didn't start (what woke it, and its last words in brief), and where
+words after it, and its other updates), which goes in once it's moved on from it, looked for every
+ten seconds or so while the turn goes on, what it says by itself, a note of each turn you didn't start (what woke it, and its last words in brief), and where
 another of its sessions took over. A turn you didn't start (a schedule's run, a helper's report,
 another session's message) says nothing to you unless its session runs `codealong bot say "<what>"`
 (`--about` a session, todo, PR or schedule it's about), which its sessions are told to keep for what
@@ -7953,8 +7953,7 @@ each), a turn that failed in full, and a line across where another session took 
 a message you sent while it was at work shows under that message, and what else it said on the way
 through a turn of yours is folded into a line (how many updates, and the latest; a click opens each in
 full). While its session works on what you wrote, its reply shows as it's written, under its working
-line, and its latest words there stay until it writes newer ones, unless the conversation already
-shows them; while it
+line, and its latest words there stay until it writes newer ones; while it
 works on anything else, a line says so; your messages queued while it's at work show below with
 Send now, Edit and Remove; and between turns while any
 of its reporting helpers are still active, a waiting line says how many it waits on. A quiet turn's words show

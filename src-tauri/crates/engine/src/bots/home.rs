@@ -395,6 +395,14 @@ pub(crate) fn schedule_edit(dir: &Path, op: &schedules::Op) -> Result<store::Loc
     Ok(guard)
 }
 
+/// Whether a machine (`device`, which says `proto::BOT_ALONG` or not: `along`) can take a bot
+/// whose conversation is `log`: one that doesn't read what a bot said along a turn of yours would
+/// keep it as plain replies, and so write it back once it's moved.
+fn keeps_along(log: &[super::voice::Entry], along: bool, device: &str) -> Result<()> {
+    ensure!(along || log.iter().all(|e| e.along.is_none()), "Update Codealong on {device} to move this bot: that version would keep what it said along your turns as replies.");
+    Ok(())
+}
+
 pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<Plan> {
     let dir = config::support_dir();
     let board = engine.board();
@@ -403,6 +411,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     let d = view.devices.iter().find(|d| d.short == choice.device || d.key == choice.device).ok_or_else(|| anyhow!("Choose a linked machine."))?;
     ensure!(d.online && d.remote_control, "Connect {} and enable remote control there.", d.name);
     ensure!(peers.knows(&d.short, codealong_peer::proto::BOT_HOME) == Some(true), "Update Codealong on {} to move bots.", d.name);
+    keeps_along(&super::voice::read_in(&dir, &item.bot.id), peers.knows(&d.short, codealong_peer::proto::BOT_ALONG) == Some(true), &d.name)?;
     let cfg = config::current()?;
     let offer = Offer::source(&dir, &board, item, &cfg)?;
     let mut plan: Plan = ask(peers, &d.short, Action::Check(offer.clone(), choice.clone()))?;
@@ -686,6 +695,16 @@ fn finish(dir: &Path, j: &mut Journal, out: &Outgoing) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_whose_conversation_has_what_it_said_along_your_turns_moves_only_to_a_machine_that_reads_it() {
+        use super::super::voice::{Along, Entry, Kind};
+        let reply = Entry { kind: Kind::Reply, at: 2, text: "Done.".into(), heard: Some(1), ..Entry::default() };
+        let answer = Entry { kind: Kind::Reply, at: 1, text: "Two minutes.".into(), along: Some(Along::Answer), ..Entry::default() };
+        assert!(keeps_along(&[reply.clone()], false, "Studio").is_ok());
+        assert!(keeps_along(&[answer.clone(), reply.clone()], true, "Studio").is_ok());
+        assert!(keeps_along(&[answer, reply], false, "Studio").unwrap_err().to_string().starts_with("Update Codealong on Studio"));
+    }
     use crate::{bots::{self, voice, Bot}, fixtures::scratch, schedules::{Fired, To, When}};
 
     fn example(dir: &Path, cfg: &Config) -> (Board, Bundle) {

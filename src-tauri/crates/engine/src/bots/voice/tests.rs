@@ -227,13 +227,13 @@ fn a_turn_of_yours_keeps_its_answers_to_what_you_sent_into_it_and_its_updates() 
     // `closing` is the turns' closes alone, which is all a turn's log had before.
     assert_eq!(closing(&items, &yours, &[], "k", 1, false).iter().map(|e| e.at).collect::<Vec<_>>(), [1_900, 5_300]);
 
-    // While it goes on, a look along it adds what something came after, and closes nothing.
-    let going = &items[..7];
-    assert_eq!(going.last().map(|i| i.at), Some(1_500));
+    // While it goes on, a look along it adds what it's moved on from, and closes nothing: its
+    // latest words would be its last if it ended now, and its reply as it's written shows them.
+    let going = &items[..9];
+    assert_eq!(going.last().map(|i| i.at), Some(1_700));
     let open = read_turns(going, &yours[..2], &[], "k", 1, false, None, true);
     assert_eq!(open.iter().map(|e| (e.along, e.text.as_str())).collect::<Vec<_>>(), [(Some(Along::Update), "On it: building first."), (Some(Along::Answer), "About two minutes.")]);
-    // Words with nothing after them yet may still be being written.
-    let open = read_turns(&items[..6], &yours[..2], &[], "k", 1, false, None, true);
+    let open = read_turns(&items[..7], &yours[..2], &[], "k", 1, false, None, true);
     assert_eq!(open.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["On it: building first."]);
     // Turns that ended before the one going on are left to the look once it's over.
     let open = read_turns(&items, &yours, &[], "k", 1, false, None, true);
@@ -241,7 +241,8 @@ fn a_turn_of_yours_keeps_its_answers_to_what_you_sent_into_it_and_its_updates() 
 }
 
 /// What a look along a turn wrote goes in once: the look once the turn's over, which reads all of
-/// it again, leaves out what's there, and closes it with its reply.
+/// it again, leaves out what's there, and closes it with its reply. Its latest words go in only
+/// once it's moved on from them, so its last words are its reply alone.
 #[test]
 fn a_look_along_a_turn_writes_what_it_said_once() {
     let dir = crate::fixtures::scratch("bot-voice-along");
@@ -254,32 +255,66 @@ fn a_look_along_a_turn_writes_what_it_said_once() {
         item(1_300, "you", "How long?"),
         item(1_400, "agent", "Two minutes."),
         item(1_500, "tool", "Bash · `scripts/release.sh`"),
+        item(1_600, "agent", "Notarizing."),
+        item(1_700, "tool", "Bash · `xcrun notarytool wait`"),
         item(1_900, "agent", "It's out."),
     ];
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..3])).unwrap();
-    heard_in(&dir, "b-1", "", 0, "How long?", 1_290).unwrap();
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..5])).unwrap();
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..6])).unwrap();
     let said = |dir: &Path| read_in(dir, "b-1").iter().map(|e| (e.kind, e.along, e.text.clone())).collect::<Vec<_>>();
+    take_along(&dir, "b-1", "k", 1, 900, page(&items[..3])).unwrap();
+    assert_eq!(said(&dir), [(Kind::You, None, "Ship the release.".to_string())], "its latest words aren't yet");
+    heard_in(&dir, "b-1", "", 0, "How long?", 1_290).unwrap();
+    take_along(&dir, "b-1", "k", 1, 900, page(&items[..6])).unwrap();
+    take_along(&dir, "b-1", "k", 1, 900, page(&items[..8])).unwrap();
+    // In the order they were written, which a window puts in the order they were said.
     assert_eq!(
         said(&dir),
         [
             (Kind::You, None, "Ship the release.".to_string()),
-            (Kind::Reply, Some(Along::Update), "On it.".into()),
             (Kind::You, None, "How long?".into()),
+            (Kind::Reply, Some(Along::Update), "On it.".into()),
             (Kind::Reply, Some(Along::Answer), "Two minutes.".into()),
         ]
     );
     let (to, speaks) = take_in_with(&dir, "b-1", "k", 1, 900, 1_900, false, &HashSet::new(), 2_000, page(&items)).unwrap();
     assert_eq!((to, speaks), (1_900, Some(true)));
     let log = read_in(&dir, "b-1");
-    assert_eq!(log.len(), 5, "{log:?}");
-    assert_eq!((log[4].kind, log[4].along, log[4].text.as_str(), log[4].heard), (Kind::Reply, None, "It's out.", Some(1_290)));
+    assert_eq!(log[4..].iter().map(|e| (e.kind, e.along, e.text.as_str(), e.heard)).collect::<Vec<_>>(), [(Kind::Reply, Some(Along::Update), "Notarizing.", None), (Kind::Reply, None, "It's out.", Some(1_290))]);
     // Nothing waits for an answer once it's over: a look along whatever comes next adds nothing.
-    take_along(&dir, "b-1", "k", 1, 1_900, page(&[item(2_000, "codealong", "A sweep."), item(2_100, "agent", "Nothing new."), item(2_200, "tool", "Bash · ls")])).unwrap();
-    assert_eq!(read_in(&dir, "b-1").len(), 5);
+    take_along(&dir, "b-1", "k", 1, 1_900, page(&[item(2_000, "codealong", "A sweep."), item(2_100, "agent", "Nothing new."), item(2_200, "tool", "Bash · ls"), item(2_300, "agent", "Still nothing.")])).unwrap();
+    assert_eq!(read_in(&dir, "b-1").len(), 6);
     // Nor is it the last turn's kind a promptless continuation follows.
     assert_eq!(last_turn_kind(&log[..4], "k", 1), None);
+}
+
+/// What you sent a bot in a terminal while it was at work waits in its queue (`queued.json`) till
+/// its turn's over, when the log has it: a look along the turn finds its session took it all the
+/// same, and its answer goes in as one, once.
+#[test]
+fn an_answer_to_a_message_taken_from_its_queue_goes_in_as_one() {
+    let dir = crate::fixtures::scratch("bot-voice-along-queued");
+    let key = "claude:claude:bot-along-queued";
+    let page = |items: &[Item]| { let items = items.to_vec(); move |_: Option<u64>| Ok(crate::transcript::Page { items: items.clone(), before: None, after: 0 }) };
+    heard_in(&dir, "b-1", "", 0, "Ship the release.", 990).unwrap();
+    note_queued_in(&dir, "b-1", key, "q-1", 1, "Tag it too.", 1_250);
+    let items = vec![
+        item(1_000, "you", "Ship the release."),
+        item(1_100, "agent", "On it."),
+        item(1_200, "tool", "Bash · `npm run build`"),
+        item(1_300, "you", "Tag it too."),
+        item(1_400, "agent", "Will do: I'll tag it once it's built."),
+        item(1_500, "tool", "Bash · `npm test`"),
+        item(1_600, "agent", "Built."),
+        item(1_700, "tool", "Bash · `git tag v0.4.0`"),
+        item(1_900, "agent", "Released and tagged v0.4.0."),
+    ];
+    take_along(&dir, "b-1", key, 1, 900, page(&items[..8])).unwrap();
+    let alongs = |dir: &Path| read_in(dir, "b-1").into_iter().filter_map(|e| e.along.map(|a| (a, e.text))).collect::<Vec<_>>();
+    assert_eq!(alongs(&dir), [(Along::Update, "On it.".to_string()), (Along::Answer, "Will do: I'll tag it once it's built.".into())]);
+    assert_eq!(read_in(&dir, "b-1").iter().filter(|e| e.kind == Kind::You).count(), 1, "a look along writes nothing of yours");
+    take_in_with(&dir, "b-1", key, 1, 900, 1_900, false, &HashSet::new(), 2_000, page(&items)).unwrap();
+    assert_eq!(alongs(&dir), [(Along::Update, "On it.".to_string()), (Along::Answer, "Will do: I'll tag it once it's built.".into()), (Along::Update, "Built.".into())]);
+    let log = read_in(&dir, "b-1");
+    assert_eq!(log.last().map(|e| (e.text.as_str(), e.heard)), Some(("Released and tagged v0.4.0.", Some(1_300))));
 }
 
 /// While its turn goes on, a bot's session is looked along every so often, from a while after
