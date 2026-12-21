@@ -36,15 +36,9 @@ export function remoteAnswerWhere(s: Session, deviceName?: string): string | nul
   return place ? `Answer in ${place} on ${on}` : `Answer on ${on}`;
 }
 
-/** True when a local CLI session is held by an external non-terminal process (such as an external
- *  ACP host or headless run) with no terminal or app window Codealong can open to answer it. */
-export function externalNonTerminal(s: Session): boolean {
-  return !s.hosted && s.surface === 'cli' && s.live && s.pid == null && !s.attachCommand && s.openTarget.endsWith('|resume');
-}
-
 /** Footer for a read-only prompt answered outside Codealong: shows where to go on another device,
- *  the harness's own note when running in an external app Codealong can't open, or an Open button
- *  for a local terminal or harness app. */
+ *  the harness's own note when the engine says the session can't be opened here (`Session.noOpen`),
+ *  or an Open button for a local terminal or harness app. */
 function ElsewhereFoot({ session, where, remoteWhere, cannot, note, onOpen }: {
   session: Session;
   where: string;
@@ -53,7 +47,7 @@ function ElsewhereFoot({ session, where, remoteWhere, cannot, note, onOpen }: {
   note: { text: string; error: boolean } | null;
   onOpen: () => void;
 }) {
-  const noOpen = !!remoteWhere || externalNonTerminal(session);
+  const noOpen = !!remoteWhere || !!session.noOpen;
   return (
     <div className="ca-composer-foot">
       <span className="ca-composer-note" title={remoteWhere ? cannot : undefined}>
@@ -401,7 +395,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     );
   }
   if (!pending) {
-    const noOpen = !!remoteWhere || externalNonTerminal(s);
+    const noOpen = !!remoteWhere || !!s.noOpen;
     const fallback = remoteWhere ?? (noOpen ? 'Running in another app; answer it there.' : undefined);
     return (
       <div className="ca-composer is-waiting">

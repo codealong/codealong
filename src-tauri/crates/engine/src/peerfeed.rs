@@ -531,6 +531,7 @@ fn shareable_session(s: &crate::model::Session) -> crate::model::Session {
     s.resume_command = None;
     s.attach_command = None;
     s.open_target = String::new();
+    s.no_open = false;
     s.app_account = false;
     s
 }
