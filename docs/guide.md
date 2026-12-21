@@ -4130,10 +4130,20 @@ hasn't got it, the start goes to that Mac's first repo in the project (Improve C
 #### Each place
 
 An app configured under `[apps.session_target]` in config.toml also appears in **Runs in** for
-a local worktree. Pick it for one start, choose one of its accounts and type a prompt. ⌘⏎ sends
-the text, folder, account, harness, model and effort to the app, which runs the session. If it
-declines, the panel brings back your prompt. This takes an existing worktree and text only.
-The next fresh panel opens with your usual destination.
+a local worktree, and can be named from your own terminal with `codealong start --in <name>` (or
+its lowercase hyphenated slug, such as `--in atlas-desktop` for `"Atlas Desktop"`). In the quick
+panel, pick it for one start, choose one of its accounts and type a prompt; ⌘⏎ sends the text,
+folder, account, harness, model and effort to the app, which runs the session, and if it declines
+the panel brings back your prompt. The next fresh panel opens with your usual destination. From
+the command line, it takes an existing local worktree or folder (`--worktree`, or `.`), `--account`
+(or `auto` / a routing group, restricted to the accounts the target lists), `--model`, `--effort`
+and `--prompt` / `--prompt-file`, and refuses `--new-worktree`, `--chat`, `--todo`, `--device`,
+`--helper` and `--report`. Because the v1 handoff carries no caller identity and returns no
+Codealong session key, `codealong start --in <target>` is user-only (refused from inside an agent
+session). The command prints that it is waiting while the receiving app asks for confirmation,
+reports any refusal message verbatim and exits non-zero, and on acceptance reports the app's own
+receipt with no Codealong session key (normal history discovery picks the session up once its
+harness writes its record).
 
 Your terminal (Ghostty, iTerm2, Terminal or Rex) starts Claude Code on your prompt, on the account's
 default model or the one you picked (Fable, Opus, Sonnet, Haiku, 1M context, Opus Plan Mode) at the
@@ -7619,7 +7629,10 @@ one or more idle or stopped sessions on this machine (or brings them back with `
 Archive does, closing each one's terminal or stopping its job and removing the worktree made for
 it unless something in it would be lost, never touching working, waiting, or unread sessions,
 with one Undo in the main window for the whole batch; `codealong start --todo <id>` starts a session the
-way New session does (`--todo` again for several todos in one session), and `codealong start
+way New session does (`--todo` again for several todos in one session), `codealong start --in
+<target> --prompt …` hands a prompt in an existing local worktree or folder off to the app
+configured under `[apps.session_target]` from your own terminal (user-only, waiting on that app's
+confirmation dialog, with no Codealong session key returned), and `codealong start
 --helper --prompt …` a helper of the session running it (see *Helpers*), whose reply `codealong
 session wait <key>` waits for, or which `--report` has Codealong tell the session of, and `codealong
 start --device <name> --prompt …` one on another of your Macs (see *Your other devices*); `codealong

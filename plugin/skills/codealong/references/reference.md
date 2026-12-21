@@ -5931,7 +5931,8 @@ Options:
       --worktree <WORKTREE>
           The worktree to run in: a path, or `.` (the default). With --device, a folder
           on that device, where a path under your home here is the same path under its
-          home, and `.` is this repo's main checkout there
+          home, and `.` is this repo's main checkout there. With --in naming
+          `[apps.session_target]`, any existing local worktree or folder
           
           [default: .]
 
@@ -5954,25 +5955,20 @@ Options:
           Chats
 
       --in <PLACE>
-          Where it runs. Without it, where the account's `start` setting says (Make
-          default in the quick panel sets it), else in Codealong, or in a terminal for
-          Cursor and where the account's adapter isn't installed (the Codex app for
-          `~/.codex`)
-
-          Possible values:
-          - terminal
-          - background: Nothing comes forward: Claude Code's background service, with no
-            terminal until you attach one; any other agent in Codealong's tmux with no
-            window until Show in opens one (a terminal opened behind your windows
-            without tmux, or with `[apps] tmux = "never"`)
-          - claude-app
-          - codex-app
-          - codealong:  In Codealong itself, over the account's Agent Client Protocol
-            adapter
+          Where it runs: terminal, background, claude-app, codex-app, codealong, or the
+          app configured under `[apps.session_target]` (by its name or lowercase
+          hyphenated slug, such as `atlas-desktop` for "Atlas Desktop"). Without it,
+          where the account's `start` setting says (Make default in the quick panel sets
+          it), else in Codealong, or in a terminal for Cursor and where the account's
+          adapter isn't installed (the Codex app for `~/.codex`). Starting in
+          `[apps.session_target]` is user-only (refused from inside an agent session),
+          takes an existing local worktree or folder with `--prompt` or `--prompt-file`
+          on one of the target's accounts (`--account`, `--model`, `--effort`), waits
+          while the app asks for confirmation, and returns no Codealong session key
 
       --model <MODEL>
-          A model for a terminal, background or Codealong start: fable, opus, sonnet,
-          haiku, or a full name
+          A model for a terminal, background, Codealong or `[apps.session_target]`
+          start: fable, opus, sonnet, haiku, or a full name
 
       --effort <EFFORT>
           How hard the agent thinks (Claude Code, Codex); without it, the account's
@@ -6012,7 +6008,7 @@ Options:
           on what
 
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 ```
 
 ## codealong browser

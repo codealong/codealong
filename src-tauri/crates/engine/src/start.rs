@@ -376,6 +376,23 @@ pub fn pick_from_group_in(
     home: &Path,
     keep: impl Fn(&AccountCfg) -> bool,
 ) -> Option<GroupPick> {
+    pick_from_group_with(group, cfg, usages, sessions, recent, places, model, avoid, now, keep, |a| ordered_places(a, home).ok().filter(|p| !p.is_empty()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick_from_group_with(
+    group: &config::RoutingGroupCfg,
+    cfg: &Config,
+    usages: &[Usage],
+    sessions: &[Session],
+    recent: &[(String, Harness, Option<String>, i64)],
+    places: &[Place],
+    model: Option<&str>,
+    avoid: Option<Harness>,
+    now: i64,
+    keep: impl Fn(&AccountCfg) -> bool,
+    places_for: impl Fn(&AccountCfg) -> Option<Vec<Place>>,
+) -> Option<GroupPick> {
     struct Member<'a> {
         account: &'a AccountCfg,
         harness: Harness,
@@ -396,7 +413,7 @@ pub fn pick_from_group_in(
         .accounts
         .iter()
         .filter(|a| !a.disabled && keep(a))
-        .filter_map(|a| ordered_places(a, home).ok().filter(|p| !p.is_empty()).map(|p| (a, p)))
+        .filter_map(|a| places_for(a).map(|p| (a, p)))
         .collect();
     let preferred = preferred_names(&startable.iter().map(|(a, _)| *a).collect::<Vec<_>>());
     // A fallback group's order is its preference, so the first harness gets no more.
@@ -541,6 +558,39 @@ pub fn resolve_group(
     now: i64,
     keep: impl Fn(&AccountCfg) -> bool,
 ) -> Option<std::result::Result<GroupPick, String>> {
+    let h = home();
+    resolve_group_with(cfg, board, name, project, places, model, avoid, reviews_only, now, keep, |a| ordered_places(a, &h).ok().filter(|p| !p.is_empty()))
+}
+
+/// Like `resolve_group`, for a configured `[apps.session_target]` handoff: the receiving app runs
+/// the session itself, so an account it lists doesn't need a local CLI installed to be picked.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_group_for_target(
+    cfg: &Config,
+    board: Option<&Board>,
+    name: &str,
+    project: Option<&str>,
+    model: Option<&str>,
+    now: i64,
+    keep: impl Fn(&AccountCfg) -> bool,
+) -> Option<std::result::Result<GroupPick, String>> {
+    resolve_group_with(cfg, board, name, project, &[], model, None, false, now, keep, |_| Some(Vec::new()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_group_with(
+    cfg: &Config,
+    board: Option<&Board>,
+    name: &str,
+    project: Option<&str>,
+    places: &[Place],
+    model: Option<&str>,
+    avoid: Option<Harness>,
+    reviews_only: bool,
+    now: i64,
+    keep: impl Fn(&AccountCfg) -> bool,
+    places_for: impl Fn(&AccountCfg) -> Option<Vec<Place>>,
+) -> Option<std::result::Result<GroupPick, String>> {
     let trimmed = name.trim();
     let default_group;
     let group = if trimmed.is_empty() || trimmed == "auto" {
@@ -563,7 +613,7 @@ pub fn resolve_group(
         return Some(Err(format!("no member of the boundary group {} is on a sign-in that qualifies now (`codealong config check` says why)", group.name.trim())));
     }
     let keep = |a: &AccountCfg| keep(a) && (!group.boundary || qualifies(a));
-    let picked = pick_from_group(group, cfg, usages, &sessions, &recent, places, model, avoid, now, keep).ok_or_else(|| format!("no account in {} can start a session there", group.name));
+    let picked = pick_from_group_with(group, cfg, usages, &sessions, &recent, places, model, avoid, now, keep, places_for).ok_or_else(|| format!("no account in {} can start a session there", group.name));
     Some(picked.map(|p| with_auto_model(p, cfg, usages)))
 }
 
@@ -3641,6 +3691,23 @@ mod tests {
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
         let human_spec = StartSpec { from: None, helper: false, report: false, ..agent_spec };
         assert!(check_start_exhausted(&board, &cfg, &human_spec, now).is_ok());
+    }
+
+    #[test]
+    fn resolve_group_for_target_picks_target_accounts_without_requiring_a_local_cli() {
+        let mut cfg = Config {
+            accounts: vec![
+                account("personal", "claude", "/nonexistent/.personal", Some("/nonexistent/claude-bin")),
+                account("work", "codex", "/nonexistent/.work", Some("/nonexistent/codex-bin")),
+            ],
+            ..Config::default()
+        };
+        let picked = resolve_group_for_target(&cfg, None, "auto", None, None, 1_800_000_000_000, |a| a.name == "work")
+            .unwrap()
+            .unwrap();
+        assert_eq!(picked.account, "work");
+        cfg.accounts[1].disabled = true;
+        assert!(resolve_group_for_target(&cfg, None, "auto", None, None, 1_800_000_000_000, |a| a.name == "work").unwrap().is_err());
     }
 
     #[test]
