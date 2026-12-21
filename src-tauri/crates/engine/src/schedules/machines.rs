@@ -115,7 +115,7 @@ pub fn outgoing(file: &File, runs: &Runs, board: &Board, cfg: &Config, zone: &dy
             let runs_here = !one || board.machines.runs_locally();
             SharedSchedule {
                 id: s.id.clone(),
-                schedule: serde_json::to_value(portable(s)).unwrap_or_default(),
+                schedule: file.as_written(s, &portable(s)),
                 able: runs_here && able.is_ok(),
                 why_not: able.err(),
                 took: t.and_then(|t| t.took),
@@ -168,10 +168,15 @@ pub fn merged(file: &File, machines: &Machines, now: i64) -> Option<Merged> {
             None => {
                 let new = out.in_place_of_unread(theirs);
                 out.schedules.extend(new);
+                // Unless one here this version can't read is newer, and stays.
+                if !out.schedules.iter().any(|s| s.id == x.id) {
+                    continue;
+                }
             }
             Some(i) if theirs.updated_at > out.schedules[i].updated_at => out.schedules[i] = theirs,
-            Some(_) => {}
+            Some(_) => continue,
         }
+        out.as_theirs(&x.id, &x.schedule);
     }
     // A schedule shared again since it went is back; and what went long ago is forgotten, once
     // every other machine has been heard from since without a copy from before it went (one that's
@@ -466,6 +471,35 @@ mod tests {
         let m = merged(&file, &machines(Rank::First, vec![theirs(at(15))]), NOW).unwrap();
         assert_eq!((m.file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), m.file.unread.len()), (vec!["s-1", "s-2"], 0));
         assert_eq!(merged(&file, &machines(Rank::First, vec![theirs(at(5))]), NOW), None);
+    }
+
+    /// A field this version doesn't know goes around with the schedule (kept.rs): a change made here
+    /// doesn't take it off the machine that knows it, and that machine's newer copy brings its own,
+    /// those it cleared gone.
+    #[test]
+    fn a_field_this_version_doesnt_know_goes_around_with_its_schedule() {
+        let at = |x: i64| NOW - 1000 + x;
+        let mut newer = serde_json::to_value(schedule("s-1", one(""), at(10))).unwrap();
+        newer["stars"] = "right".into();
+        newer["when"]["skip"] = "sat".into();
+        let mut file: File = serde_json::from_value(serde_json::json!({ "schedules": [newer] })).unwrap();
+        let told = |file: &File| outgoing(file, &Runs::default(), &Board::default(), &Config::default(), &rule::tests::Fake::utc()).list[0].schedule.clone();
+        assert_eq!(told(&file), newer);
+        (file.schedules[0].paused, file.schedules[0].updated_at) = (true, at(20));
+        (newer["paused"], newer["updatedAt"]) = (true.into(), at(20).into());
+        assert_eq!(told(&file), newer);
+
+        // There, one was cleared, one changed and one added.
+        newer.as_object_mut().unwrap().remove("stars");
+        (newer["when"]["skip"], newer["run"]["budget"], newer["updatedAt"]) = ("sun".into(), 5.into(), at(30).into());
+        let theirs = SharedSchedule { id: "s-1".into(), schedule: newer.clone(), able: true, ..SharedSchedule::default() };
+        let mini = || machines(Rank::First, vec![machine(MINI, "Mini", Rank::First, true, vec![theirs.clone()])]);
+        let m = merged(&file, &mini(), NOW).unwrap();
+        // Written laid out as the rest of the file is, and read again there's nothing more to take.
+        let text = serde_json::to_string_pretty(&m.file).unwrap();
+        assert!(text.contains("\n      \"id\": \"s-1\",\n      \"name\"") && text.contains("\n        \"skip\": \"sun\"") && text.contains("\n        \"budget\": 5") && !text.contains("stars"), "{text}");
+        let back: File = serde_json::from_str(&text).unwrap();
+        assert_eq!((told(&back), merged(&back, &mini(), NOW)), (newer, None));
     }
 
     #[test]
