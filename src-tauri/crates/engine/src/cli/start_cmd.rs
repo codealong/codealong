@@ -320,28 +320,33 @@ fn absolute_path(w: &str) -> Result<std::path::PathBuf> {
     }
 }
 
-fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<(String, Option<String>)> {
+#[derive(Debug)]
+struct TargetFolder {
+    cwd: String,
+    project: Option<String>,
+    /// True when the folder sits in a git checkout the board doesn't list (e.g. a sibling checkout
+    /// or fresh worktree), so Codealong can't know which project's default/boundary group applies.
+    unlisted_git: bool,
+}
+
+fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<TargetFolder> {
     let path = absolute_path(w)?;
     let board = c.loaded_board()?;
-    if let Some(l) = start::lane_at(board, &path) {
-        if !start::unlisted_checkout(board, &path) {
-            if Path::new(&l.id) != path {
-                if !path.exists() {
-                    bail!("{} isn't there.", tilde(&path));
-                }
-                if !path.is_dir() {
-                    bail!("{} isn't a folder.", tilde(&path));
-                }
-            }
-            if l.device.is_some() || l.starts_chats {
-                bail!("Choose an existing local worktree or folder for {target_name}.");
-            }
-            let dir = Path::new(&l.path);
-            if !dir.is_dir() {
-                bail!("{} isn't there any more.", tilde(dir));
-            }
-            return Ok((l.path.clone(), Some(l.project.clone())));
+    if let Some((id, lane_path)) = resolve_worktree_path(board, &path)? {
+        let Some(l) = board.lanes.iter().find(|l| l.id == id) else {
+            bail!("Choose an existing local worktree or folder for {target_name}.");
+        };
+        if Path::new(&l.id) != path && !path.is_dir() {
+            bail!("{} isn't a folder.", tilde(&path));
         }
+        if l.device.is_some() || l.starts_chats {
+            bail!("Choose an existing local worktree or folder for {target_name}.");
+        }
+        let dir = Path::new(&lane_path);
+        if !dir.is_dir() {
+            bail!("{} isn't there any more.", tilde(dir));
+        }
+        return Ok(TargetFolder { cwd: lane_path, project: Some(l.project.clone()), unlisted_git: false });
     }
     if !path.exists() {
         bail!("{} isn't there.", tilde(&path));
@@ -350,7 +355,8 @@ fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<(
         bail!("{} isn't a folder.", tilde(&path));
     }
     let canonical = dunce::canonicalize(&path).unwrap_or(path);
-    Ok((canonical.to_string_lossy().into_owned(), None))
+    let unlisted_git = canonical.ancestors().any(|a| a.join(".git").exists());
+    Ok(TargetFolder { cwd: canonical.to_string_lossy().into_owned(), project: None, unlisted_git })
 }
 
 fn format_list(items: &[String]) -> String {
@@ -454,7 +460,14 @@ fn start_in_target(c: &mut Client, a: &StartArgs, target: &crate::config::Sessio
     }
     let cfg = c.cfg()?.clone();
     target.check(&cfg.accounts).map_err(|e| anyhow!("{e}"))?;
-    let (cwd, project) = resolve_target_folder(c, &a.worktree, &target.name)?;
+    let folder = resolve_target_folder(c, &a.worktree, &target.name)?;
+    if folder.unlisted_git && a.account == "auto" {
+        bail!(
+            "{} is in a git checkout the board doesn't list yet, so Codealong can't tell which project's default account group applies. Wait for `codealong worktrees` to list it, or pass --account explicitly.",
+            tilde(Path::new(&folder.cwd))
+        );
+    }
+    let (cwd, project) = (folder.cwd, folder.project);
     let (account, model, effort) = pick_target_account(c, &cfg, target, &a.account, project.as_deref(), a.model.as_deref(), a.effort.as_deref())?;
     let prompt = read_text(a.prompt.clone(), a.prompt_file.clone())?.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
     let (checked, launch) = crate::session_target::prepare_folder(&cfg, &target.name, &account, &cwd, model.as_deref(), effort.as_deref(), &prompt).map_err(|e| anyhow!("{e}"))?;
@@ -874,14 +887,56 @@ mod tests {
 
         // Subdirectory inside a known worktree resolves to the worktree root and keeps its project.
         let mut c = Client::over_server(engine.clone(), Some(cfg.clone()), None);
-        let (cwd, proj) = resolve_target_folder(&mut c, subdir.to_str().unwrap(), "Atlas Desktop").unwrap();
-        assert_eq!(cwd, worktree.to_string_lossy());
-        assert_eq!(proj.as_deref(), Some("Northwind"));
+        let resolved = resolve_target_folder(&mut c, subdir.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(resolved.cwd, worktree.to_string_lossy());
+        assert_eq!(resolved.project.as_deref(), Some("Northwind"));
+        assert!(!resolved.unlisted_git);
 
-        // Arbitrary existing folder outside any board worktree succeeds and canonicalizes.
-        let (cwd, proj) = resolve_target_folder(&mut c, scratch.to_str().unwrap(), "Atlas Desktop").unwrap();
-        assert_eq!(cwd, dunce::canonicalize(&scratch).unwrap().to_string_lossy());
-        assert_eq!(proj, None);
+        // Arbitrary existing non-git folder outside any board worktree succeeds and canonicalizes.
+        let resolved = resolve_target_folder(&mut c, scratch.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(resolved.cwd, dunce::canonicalize(&scratch).unwrap().to_string_lossy());
+        assert_eq!(resolved.project, None);
+        assert!(!resolved.unlisted_git);
+
+        // Nested checkout inside a known worktree is refused rather than silently dropping its project/boundary.
+        let nested = worktree.join(".claude").join("worktrees").join("fix");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join(".git"), "gitdir: /tmp/example").unwrap();
+        let nested_auto = parse_start(&["--in", "atlas-desktop", "--worktree", nested.to_str().unwrap(), "--prompt", "Check tests", "--dry-run"]);
+        let err = start_cmd(&mut c, &nested_auto, false).unwrap_err().to_string();
+        assert!(err.contains("checkout the board doesn't list yet"), "{err}");
+
+        // Sibling git checkout with no lane refuses `--account auto` so a project's boundary isn't bypassed,
+        // while an explicit `--account` still works.
+        let sibling = dir.join("northwind-sibling");
+        std::fs::create_dir_all(sibling.join(".git")).unwrap();
+        let sibling_resolved = resolve_target_folder(&mut c, sibling.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert!(sibling_resolved.unlisted_git && sibling_resolved.project.is_none());
+        let sibling_auto = parse_start(&["--in", "atlas-desktop", "--worktree", sibling.to_str().unwrap(), "--prompt", "Check tests", "--dry-run"]);
+        let err = start_cmd(&mut c, &sibling_auto, false).unwrap_err().to_string();
+        assert!(err.contains("git checkout the board doesn't list yet") && err.contains("--account"), "{err}");
+        let sibling_explicit = parse_start(&["--in", "atlas-desktop", "--worktree", sibling.to_str().unwrap(), "--account", "work", "--prompt", "Check tests", "--dry-run"]);
+        start_cmd(&mut c, &sibling_explicit, false).unwrap();
+
+        // A board that is still loading refuses rather than silently dropping the project/boundary.
+        let mut loading_client = Client {
+            app: None,
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg.clone())),
+            board: Some(crate::model::Board { loading: true, ..Default::default() }),
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((None, None)),
+            active_archived: None,
+            elsewhere: None,
+            veiled: None,
+            mock_ask: None,
+        };
+        let loading_auto = parse_start(&["--in", "atlas-desktop", "--worktree", scratch.to_str().unwrap(), "--prompt", "Check tests", "--dry-run"]);
+        let err = start_cmd(&mut loading_client, &loading_auto, false).unwrap_err().to_string();
+        assert!(err.contains("still reading its worktrees"), "{err}");
 
         // Non-existent path, file path (inside or outside a worktree), and starts_chats lane fail.
         assert!(resolve_target_folder(&mut c, dir.join("missing").to_str().unwrap(), "Atlas Desktop").unwrap_err().to_string().contains("isn't there"));

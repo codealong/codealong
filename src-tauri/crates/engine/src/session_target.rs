@@ -118,24 +118,6 @@ pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
     deliver(target, &launch, |_| ()).map(|_| ())
 }
 
-/// Sends a validated v1 handoff to the configured session target for an existing local folder
-/// (`cwd`). Calls `on_waiting` with the target's name once the request is written and the command
-/// is waiting for the receiving app's confirmation dialog.
-#[allow(clippy::too_many_arguments)]
-pub fn send_folder(
-    cfg: &config::Config,
-    target_name: &str,
-    account_name: &str,
-    cwd: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-    prompt: &str,
-    on_waiting: impl FnOnce(&str),
-) -> Result<Receipt, String> {
-    let (target, launch) = prepare_folder(cfg, target_name, account_name, cwd, model, effort, prompt)?;
-    deliver(target, &launch, on_waiting)
-}
-
 /// Connects to `target.socket`, writes the validated v1 `launch` request, calls `on_waiting` with
 /// the target's name while waiting for confirmation, and returns the receiving app's receipt.
 pub fn deliver(target: &config::SessionTargetCfg, launch: &Launch<'_>, on_waiting: impl FnOnce(&str)) -> Result<Receipt, String> {
@@ -291,7 +273,7 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn send_folder_round_trips_over_a_unix_socket_and_reports_refusal_verbatim() {
+    fn prepare_and_deliver_round_trip_over_a_unix_socket_and_report_refusal_verbatim() {
         let dir = crate::fixtures::scratch("session-target-sock");
         let sock = dir.join("start.sock");
         let cfg = config::load_text(&format!(r#"
@@ -307,7 +289,8 @@ mod tests {
 
         // Closed socket reports the friendly open-the-app message without calling on_waiting.
         let mut waited = false;
-        let err = send_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", None, None, "Check tests", |_| waited = true).unwrap_err();
+        let (target, launch) = prepare_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", None, None, "Check tests").unwrap();
+        let err = deliver(target, &launch, |_| waited = true).unwrap_err();
         assert!(!waited);
         assert_eq!(err, "Open Atlas Desktop on this machine and try again.");
 
@@ -329,11 +312,13 @@ mod tests {
         });
 
         let mut waited_for = None;
-        let receipt = send_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", Some("sonnet"), Some("high"), "Check tests", |name| waited_for = Some(name.to_string())).unwrap();
+        let (target, launch) = prepare_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", Some("sonnet"), Some("high"), "Check tests").unwrap();
+        let receipt = deliver(target, &launch, |name| waited_for = Some(name.to_string())).unwrap();
         assert_eq!(waited_for.as_deref(), Some("Atlas Desktop"));
         assert_eq!(receipt.get("receipt"), Some(&Value::String("atlas-1".into())));
 
-        let err = send_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", None, None, "Check tests", |_| ()).unwrap_err();
+        let (target, launch) = prepare_folder(&cfg, "Atlas Desktop", "work", "/Users/me/projects/northwind-app", None, None, "Check tests").unwrap();
+        let err = deliver(target, &launch, |_| ()).unwrap_err();
         assert_eq!(err, "Atlas Desktop: Declined: wrong branch");
 
         let seen = server.join().unwrap();
