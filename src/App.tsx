@@ -37,7 +37,7 @@ import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
 import { Resizer } from './ui/Resizer';
 import { headItem, type SessionItem } from './ui/SessionsView';
-import type { RepoName } from './groups';
+import { placeBy, type RepoName } from './groups';
 import { useGroupPrefs } from './groupPrefs';
 import { useBotOrder } from './bots';
 import { FilterChips } from './ui/ListBar';
@@ -389,8 +389,8 @@ export function App() {
   // sections while it's sorted by status. The Kanban view moves a card in its column itself
   // (`kanbanKeys`).
   const todoRuns = useMemo(
-    () => (view === 'kanban' || prefs.todoGroup !== 'none' ? [] : lists.todoSecs.filter((s) => s.id !== 'done' && s.id !== 'archived' && statusSection(s.id)).map((s) => s.rows)),
-    [view, lists.todoSecs, prefs.todoGroup],
+    () => (view === 'kanban' || prefs.todoGroup !== 'none' || prefs.todoSort !== 'status' ? [] : lists.todoSecs.filter((s) => s.id !== 'done' && s.id !== 'archived' && statusSection(s.id)).map((s) => s.rows)),
+    [view, lists.todoSecs, prefs.todoGroup, prefs.todoSort],
   );
 
   // Shared ref synced to `useMainReveal`'s latest handler once `focusLane` and `takeLink` exist.
@@ -477,7 +477,7 @@ export function App() {
     selectedLane,
     scheduleSort: prefs.scheduleSort,
     scheduleGroup: prefs.scheduleGroup,
-    groupOrder: prefs.scheduleGroup === 'none' ? undefined : groupPrefs.orders[prefs.scheduleGroup],
+    groupOrder: ((by) => (by ? groupPrefs.orders[by] : undefined))(placeBy(prefs.scheduleGroup)),
     openScheduleGroups,
     report,
     setToast,

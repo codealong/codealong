@@ -1,6 +1,7 @@
 // Checks Group by in Sessions (SessionsView.tsx `SessionsBar`, `groupSessions`; LaneRow.tsx
-// `WorktreeHead`, `RepoHead`, `GroupFoldRow`): its three buttons in the bar over the list, No
-// groups, Worktree and Repo, switch the list and the choice is remembered. Grouped by worktree,
+// `WorktreeHead`, `RepoHead`, `GroupFoldRow`): its buttons behind View in the bar over the list,
+// Status, Project, Repo, Worktree and None, switch the list and the choice is remembered; None lists
+// the sessions under no heading, by status in the headings' order. Grouped by worktree,
 // each worktree's heading is listed once, a row of its own, with its sessions after it and no
 // worktree chip on their rows; a click on a heading selects it, with the worktree's panel beside
 // the list; ⌘-click on another picks both, in the worktrees' pick panel, and a click on its PR
@@ -136,15 +137,20 @@
     });
   };
   var selectedId = function () { var s = q('.ca-board-list [role="option"][aria-selected="true"]'); return s ? s.id : ''; };
+  // The status headings listed (Needs you, Your turn, Working, Snoozed, Idle), by their words.
+  var STATUSES = ['Needs you', 'Your turn', 'Working', 'Snoozed', 'Idle'];
+  var statusHeads = function () { return all('.ca-sessionlist .ca-bay > .ca-bay-toggle > span:first-of-type').map(function (s) { return s.textContent; }).filter(function (t) { return STATUSES.indexOf(t) >= 0; }); };
+  // The sessions listed, in order, but the pinned ones.
+  var sessionIds = function () { return all('.ca-sessionlist .ca-lane.is-agent:not(.is-pinned)').map(function (r) { return r.id; }); };
 
   say('group by check: waiting for Sessions');
-  until(function () { return board && button('No groups') && q('.ca-sessionlist .ca-lane.is-agent'); }, 20000, 'Sessions with Group behind View in its bar')
+  until(function () { return board && button('Status') && q('.ca-sessionlist .ca-lane.is-agent'); }, 20000, 'Sessions with Group behind View in its bar')
     .then(function () { return wait(300); })
     .then(function () {
       var labels = viewChoices('Group');
-      check('Group has its four choices', labels.join('|') === 'No groups|Project|Repo|Worktree', labels.join('|'));
-      check('each says what it does', ['No groups', 'Project', 'Repo', 'Worktree'].every(function (l) { return button(l) && button(l).title.length > 10; }));
-      check('the list starts with no groups', on('No groups') && heads().length === 0 && repoHeads().length === 0 && projectHeads().length === 0);
+      check('Group has its five choices', labels.join('|') === 'Status|Project|Repo|Worktree|None', labels.join('|'));
+      check('each says what it does', ['Status', 'Project', 'Repo', 'Worktree', 'None'].every(function (l) { return button(l) && button(l).title.length > 10; }));
+      check('the list starts under its status headings', on('Status') && heads().length === 0 && repoHeads().length === 0 && projectHeads().length === 0 && statusHeads().length > 0, statusHeads().join(' | '));
       return choose('Worktree').then(function () { return until(function () { return heads().length > 0; }, 3000, 'the worktrees’ headings'); });
     })
     .then(function () {
@@ -249,7 +255,7 @@
         check('shown again while selected, it opens its group again', document.getElementById(id).getAttribute('aria-selected') === 'true');
         // Selected with no groups, then grouped: its group opens with it.
         q('.ca-groupfold button', groupOf(folding)).click();
-        return choose('No groups').then(function () { return until(function () { return heads().length === 0 && document.getElementById(id); }, 3000, 'the list with no groups'); });
+        return choose('Status').then(function () { return until(function () { return heads().length === 0 && document.getElementById(id); }, 3000, 'the list under its status headings'); });
       }).then(function () {
         press(document.getElementById(id));
         return wait(200).then(function () {
@@ -298,11 +304,20 @@
         return wait(150);
       }).then(function () {
         check('clicking it again expands its children', !!q('.ca-group-body', grp) && !p.classList.contains('is-collapsed'));
-        return choose('No groups').then(function () { return until(function () { return heads().length === 0 && repoHeads().length === 0 && projectHeads().length === 0; }, 3000, 'the list without groups'); });
+        return choose('Status').then(function () { return until(function () { return heads().length === 0 && repoHeads().length === 0 && projectHeads().length === 0; }, 3000, 'the list without groups'); });
       });
     })
     .then(function () {
-      check('No groups lists the sessions alone again, and is remembered', on('No groups') && localStorage.getItem('codealong.sessionGroup') === 'none', localStorage.getItem('codealong.sessionGroup'));
+      check('Status lists the sessions under its headings again, and is remembered', on('Status') && localStorage.getItem('codealong.sessionGroup') === 'none' && statusHeads().length > 0, localStorage.getItem('codealong.sessionGroup'));
+      var listed = sessionIds();
+      return choose('None').then(function () { return until(function () { return statusHeads().length === 0 && sessionIds().length > 0; }, 3000, 'the list under no heading'); }).then(function () {
+        check('None lists them under no heading, by status in the headings’ order, and is remembered', on('None') && localStorage.getItem('codealong.sessionGroup') === 'flat' && heads().length === 0 && sessionIds().join(',') === listed.join(','), sessionIds().length + ' rows, ' + listed.length + ' before');
+        var said = q('.ca-viewmenu-said');
+        check('and View says so', !!said && said.textContent === 'no groups', said ? said.textContent : 'nothing');
+        return choose('Status').then(function () { return until(function () { return statusHeads().length > 0; }, 3000, 'the status headings again'); });
+      });
+    })
+    .then(function () {
       // A worktree with no heading listed, shown from elsewhere: its panel in the selected row's place.
       if (!empty) throw new Error('no worktree with no sessions to show');
       var row = selectedId();

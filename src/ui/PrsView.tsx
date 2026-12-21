@@ -6,8 +6,9 @@
 // then the PRs an agent of yours is at work on, Fixing what came of their review and Working on
 // the ones not ready for it (`prAgentWork`); then the rest under headings of the tab's own
 // (`prSections`), the reviews you snoozed among them, the soonest back first.
-// Sorted by when opened (`PR_SORTS`, in the bar over the list), the open ones go under the days
-// they were opened. Merged and closed ones fold at the end. Each row names its repo (a chip whose
+// Sorted by when opened (`PR_SORTS`, in the bar over the list), each heading has the newest first;
+// with no groups (`PR_GROUPS`), they're one list under no heading. Merged and closed ones fold at
+// the end. Each row names its repo (a chip whose
 // double-click shows only that repo's PRs), the local worktree and the sessions that worked on
 // the PR. Drag a PR up among the pinned ones to pin it there, a pinned one down to the list to
 // unpin it, and any out of the window to pin it to the desktop (useRowDrag.tsx). ⌘-click and
@@ -17,9 +18,9 @@
 // `prPlace`), the ones no worktree here holds under a heading of their own, and Merged & closed
 // grouped among themselves.
 
-import { byDay, newestFirst, type DayId } from '../days';
+import { newestFirst } from '../days';
 import { absolute, ago, count } from '../format';
-import { groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
+import { ALL_ROWS, groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { helpsAnAgent, listedStatus } from '../lanes';
 import { heldForAgent, prFlag, type PrPrimary } from '../prStatus';
@@ -117,14 +118,14 @@ export function prTabCounts(rows: PrRowItem[]): Record<PrTab, number> {
 
 export const PR_SORTS: { id: PrSort; label: string; icon: string; title: string }[] = [
   { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: what needs you first, then the reviews Codealong’s agent is on, then the rest' },
-  { id: 'opened', label: 'Opened', icon: 'sort-descending-numbers', title: 'Sort by when opened: the newest PR first, under the day it was opened' },
+  { id: 'opened', label: 'Opened', icon: 'sort-descending-numbers', title: 'Sort by when opened: the newest PR first' },
 ];
 
 /** Whether PRs are grouped, and by what, as the other lists are. */
 export type PrGroupBy = ListGroupBy;
 
 /** Group by's buttons over PRs (groups.ts). */
-export const PR_GROUPS: { id: PrGroupBy; label: string; icon: string; title: string }[] = groupOptions('PRs');
+export const PR_GROUPS: { id: PrGroupBy; label: string; icon: string; title: string }[] = groupOptions('PRs', 'what needs you first, under what it needs, then the reviews Codealong’s agent is on, the PRs an agent of yours is at work on, and the rest');
 
 /** What the heading over PRs that no worktree here holds says. */
 export const PR_NONE = 'No worktree here';
@@ -173,7 +174,7 @@ export function prPlace(r: PrRowItem, by: PlaceBy): Place {
 }
 
 export interface PrSection {
-  id: 'requested' | 'ready' | 'work' | 'agent' | 'fixing' | 'working' | 'mine' | 'others' | 'waiting' | 'drafts' | 'unasked' | 'snoozed' | 'done' | DayId;
+  id: 'requested' | 'ready' | 'work' | 'agent' | 'fixing' | 'working' | 'mine' | 'others' | 'waiting' | 'drafts' | 'unasked' | 'snoozed' | 'done' | typeof ALL_ROWS;
   label: string;
   rows: PrRowItem[];
 }
@@ -214,7 +215,7 @@ function standing(r: PrRowItem): Standing {
   return prAgentWork(r) ?? 'rest';
 }
 
-/** The PRs of a tab (`PR_TABS`). By status, what needs you comes first, under what it needs:
+/** The PRs of a tab (`PR_TABS`). What needs you comes first, under what it needs:
  *  Review requested (the reviews asked of you), Ready to merge and Needs work (your own PRs that
  *  could be merged now, or whose checks fail, with changes asked for, conflicts or an out-of-date
  *  branch); then Agent reviewing (asked of you, but the agent's review comes first:
@@ -222,16 +223,23 @@ function standing(r: PrRowItem): Standing {
  *  (`prAgentWork`), out of the sections above but Review requested, since what they'd ask of you
  *  waits on the agent; then the rest under headings of the tab's own: All under Yours and Others,
  *  Yours under Waiting on others and Drafts, Others under Not asking you, after Snoozed (the
- *  soonest back first) there. By when opened: the open ones under the day each was opened, the
- *  newest first, snoozed ones too. Either way Merged & closed (newest first) come last. */
-export function prSections(rows: PrRowItem[], sort: PrSort = 'status', now = Date.now(), tab: PrTab = 'all'): PrSection[] {
+ *  soonest back first) there. By when opened, each heading has the newest first. With `flat` (no
+ *  groups, or grouped by place) the open ones are one section under no heading (`ALL_ROWS`): by
+ *  status in the headings' order, by when opened the newest first. Either way Merged & closed
+ *  (newest first) come last. */
+export function prSections(rows: PrRowItem[], sort: PrSort = 'status', tab: PrTab = 'all', flat = false): PrSection[] {
   const listed = rows.filter((r) => inPrTab(r.pr, tab));
   const done = listed.filter((r) => !prIsOpen(r.pr)).sort((a, b) => (b.pr.mergedAt ?? b.pr.closedAt ?? 0) - (a.pr.mergedAt ?? a.pr.closedAt ?? 0));
   const doneSection: PrSection = { id: 'done', label: 'Merged & closed', rows: done };
-  if (sort === 'opened') {
-    const newest = newestFirst(listed.filter((r) => prIsOpen(r.pr)), (r) => r.pr.createdAt, (r) => r.key);
-    return [...byDay(newest, (r) => r.pr.createdAt, now), doneSection].filter((s) => s.rows.length > 0);
-  }
+  const newest = (rs: PrRowItem[]) => newestFirst(rs, (r) => r.pr.createdAt, (r) => r.key);
+  const headed = byStanding(listed, tab).map((s) => (sort === 'opened' ? { ...s, rows: newest(s.rows) } : s));
+  const open: PrSection[] = flat ? [{ id: ALL_ROWS, label: '', rows: sort === 'opened' ? newest(headed.flatMap((s) => s.rows)) : headed.flatMap((s) => s.rows) }] : headed;
+  return [...open, doneSection].filter((s) => s.rows.length > 0);
+}
+
+/** The open PRs of a tab under the headings for where they stand (`prSections`), each in the
+ *  order sorting by status has them. */
+function byStanding(listed: PrRowItem[], tab: PrTab): PrSection[] {
   // Each row's standing once: it reads the PR's sessions.
   const stood = listed.filter((r) => prIsOpen(r.pr) && !reviewSnoozed(r.pr)).map((r) => ({ r, at: standing(r) }));
   const under = (id: Standing) => stood.filter((x) => x.at === id).map((x) => x.r);
@@ -249,13 +257,11 @@ export function prSections(rows: PrRowItem[], sort: PrSort = 'status', now = Dat
     label: 'Snoozed',
     rows: listed.filter((r) => reviewSnoozed(r.pr)).sort((a, b) => (a.pr.snoozedUntil ?? 0) - (b.pr.snoozedUntil ?? 0) || a.key.localeCompare(b.key)),
   };
-  const sections: PrSection[] =
-    tab === 'mine'
-      ? [...needs, { id: 'waiting', label: 'Waiting on others', rows: rest.filter((r) => r.pr.state !== 'draft') }, { id: 'drafts', label: 'Drafts', rows: rest.filter((r) => r.pr.state === 'draft') }, snoozed, doneSection]
-      : tab === 'others'
-        ? [...needs, snoozed, { id: 'unasked', label: 'Not asking you', rows: rest }, doneSection]
-        : [...needs, { id: 'mine', label: 'Yours', rows: rest.filter((r) => r.pr.mine) }, { id: 'others', label: 'Others', rows: rest.filter((r) => !r.pr.mine) }, snoozed, doneSection];
-  return sections.filter((s) => s.rows.length > 0);
+  return tab === 'mine'
+    ? [...needs, { id: 'waiting', label: 'Waiting on others', rows: rest.filter((r) => r.pr.state !== 'draft') }, { id: 'drafts', label: 'Drafts', rows: rest.filter((r) => r.pr.state === 'draft') }, snoozed]
+    : tab === 'others'
+      ? [...needs, snoozed, { id: 'unasked', label: 'Not asking you', rows: rest }]
+      : [...needs, { id: 'mine', label: 'Yours', rows: rest.filter((r) => r.pr.mine) }, { id: 'others', label: 'Others', rows: rest.filter((r) => !r.pr.mine) }, snoozed];
 }
 
 export function PrGlyph({ pr }: { pr: PrItem }) {
@@ -496,9 +502,10 @@ export function PrsView(props: PrsViewProps) {
         </>
       ) : (
         sections.map((s) => (
+          // With no groups, the open ones are one list under no heading, which nothing folds.
           <section key={s.id} className="ca-bayblock">
-            {header(s, s.rows.length)}
-            {!shut(s.id) && <div className="ca-bay-lanes">{s.rows.map((r) => row(r, null, undefined, s.id))}</div>}
+            {s.id !== ALL_ROWS && header(s, s.rows.length)}
+            {(s.id === ALL_ROWS || !shut(s.id)) && <div className="ca-bay-lanes">{s.rows.map((r) => row(r, null, undefined, s.id))}</div>}
           </section>
         ))
       )}

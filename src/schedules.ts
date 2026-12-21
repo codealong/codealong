@@ -4,7 +4,7 @@
 // engine's (src-tauri/crates/engine/src/schedules/); these only say it.
 
 import { resetsPhrase } from './format';
-import { groupRows, groupsOf, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
+import { ALL_ROWS, groupRows, groupsOf, placeBy, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
 import type { BotItem, DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen } from './types';
@@ -208,9 +208,10 @@ export function scheduleSections(items: ScheduleItem[], sort: ScheduleSort = 'ne
 }
 
 /** One of the Schedules view's sections, as Group by groups them: the ones that go on running
- *  (Repeating), the one-offs, the paused, the finished. */
+ *  (Repeating), the one-offs, the paused, the finished; with no groups, every one that isn't
+ *  finished, under no heading (`ALL_ROWS`). */
 export interface ScheduleSection {
-  id: 'active' | 'oneOff' | 'paused' | 'finished';
+  id: 'active' | 'oneOff' | 'paused' | 'finished' | typeof ALL_ROWS;
   rows: ScheduleItem[];
 }
 
@@ -218,7 +219,7 @@ export interface ScheduleSection {
  *  One-off, Paused, or Kept by their harnesses (`harness`, by its key). None for a finished one,
  *  which Finished shows on its own, nor for no schedule. Selected, or moved into it while it's
  *  folded, it opens: the schedule selected never folds away. */
-export function foldingSectionOf(sections: readonly ScheduleSection[], harness: readonly { key: string }[], id: string | null): 'active' | 'oneOff' | 'paused' | 'harness' | null {
+export function foldingSectionOf(sections: readonly ScheduleSection[], harness: readonly { key: string }[], id: string | null): Exclude<ScheduleSection['id'], 'finished'> | 'harness' | null {
   if (id == null) return null;
   if (harness.some((h) => h.key === id)) return 'harness';
   const at = sections.find((x) => x.rows.some((r) => r.id === id))?.id;
@@ -227,7 +228,9 @@ export function foldingSectionOf(sections: readonly ScheduleSection[], harness: 
 
 /** What the Schedules view lists, in order: its sections, and grouped by project, repo, worktree
  *  or bot (groups.ts) when the view is, the pinned groups first with the ones that go on running,
- *  and the one-offs, the paused and the finished each grouped among themselves. */
+ *  and the one-offs, the paused and the finished each grouped among themselves. With no groups,
+ *  every one that isn't finished is in one section, in the order picked, which the view lists
+ *  under no heading (`ALL_ROWS`). */
 export interface ScheduleListing {
   sections: ScheduleSection[];
   grouped: Grouped<ScheduleSection, ScheduleItem> | null;
@@ -268,23 +271,29 @@ export interface ScheduleGrouping {
 
 export function scheduleListing(items: ScheduleItem[], sort: ScheduleSort, group: ScheduleGrouping): ScheduleListing {
   const { active, oneOff, paused, finished } = scheduleSections(items, sort);
+  if (group.by === 'flat') {
+    const sections: ScheduleSection[] = [
+      { id: ALL_ROWS, rows: [...active, ...oneOff, ...paused].sort(SORTED(sort)) },
+      { id: 'finished', rows: finished },
+    ];
+    return { sections, grouped: null };
+  }
   const sections: ScheduleSection[] = [
     { id: 'active', rows: active },
     { id: 'oneOff', rows: oneOff },
     { id: 'paused', rows: paused },
     { id: 'finished', rows: finished },
   ];
-  const by = group.by;
-  const grouped =
-    by === 'none'
-      ? null
-      : groupRows(sections, by, (x) => schedulePlace(x, group.lanes, by, group.bots), {
-          order: group.order,
-          opened: group.opened,
-          whole: group.whole,
-          awake: ([x]) => !!group.awake?.(x),
-          apart: (id) => id !== 'active',
-        });
+  const by = placeBy(group.by);
+  const grouped = by
+    ? groupRows(sections, by, (x) => schedulePlace(x, group.lanes, by, group.bots), {
+        order: group.order,
+        opened: group.opened,
+        whole: group.whole,
+        awake: ([x]) => !!group.awake?.(x),
+        apart: (id) => id !== 'active',
+      })
+    : null;
   return { sections, grouped };
 }
 

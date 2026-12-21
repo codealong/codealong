@@ -14,6 +14,7 @@ import type { useBoards } from '../boards/useBoards';
 import { cardActsOf } from '../canvas/cardActs';
 import { showContextMenu } from '../contextMenu';
 import type { DeviceFilter } from '../devices';
+import { groupWords } from '../groups';
 import { applyKanbanDrop, kanbanCardId } from '../kanban';
 import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
 import type { useMainPrefs } from '../mainPrefs';
@@ -404,7 +405,7 @@ export function MainBoardList(p: MainBoardListProps) {
             <ListTools label="How PRs are listed">
               <ViewMenu
                 label="How PRs are listed"
-                settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, byWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
+                settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, groupWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
                 filters={<ViewFilters {...viewFilters} />}
               />
               {filterChips}
@@ -414,7 +415,7 @@ export function MainBoardList(p: MainBoardListProps) {
             <ListTools label="How Todo is listed">
               <ViewMenu
                 label="How Todo is listed"
-                settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, byWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
+                settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, groupWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
                 filters={<ViewFilters {...viewFilters} />}
               />
               {filterChips}
@@ -424,7 +425,7 @@ export function MainBoardList(p: MainBoardListProps) {
             <ListTools label="How Schedules is listed">
               <ViewMenu
                 label="How Schedules is listed"
-                settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, byWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
+                settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, groupWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
                 filters={<ViewFilters {...viewFilters} />}
               />
             </ListTools>

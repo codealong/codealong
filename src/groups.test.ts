@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GROUP_SHOWN, groupRows, groupsOf, noneLabel, placeIn, reorderGroup, rowsShown, sectionHolding, type GroupOptions } from './groups';
+import { GROUP_SHOWN, groupOptions, groupRows, groupsOf, groupWords, noneLabel, placeBy, placeIn, reorderGroup, rowsShown, sectionHolding, type GroupOptions } from './groups';
 import { groupCollapseKey, groupOrdersCodec, isGroupCollapsed, sectionFold, sectionFoldHolding } from './groupPrefs';
 import * as fx from './testing/fixtures';
 import type { Lane } from './types';
@@ -199,5 +199,30 @@ describe('prPlace & todoPlace', () => {
     expect(todoPlace(row, 'worktree')).toEqual({ key: '', lane: null, repo: null, project: null });
     const bare: TodoItem = { ...row, todo: fx.todo({ id: 't2', project: '' }) };
     expect(todoPlace(bare, 'project')).toEqual({ key: '', lane: null, repo: null, project: null });
+  });
+});
+
+// Group's choices (asked 2026-12-21): the status headings first, as each list starts, the places,
+// a list's own, then none at all. Status is stored as `none`, as it was before it had a name.
+describe('Group’s choices', () => {
+  it('are Status, Project, Repo and Worktree, a list’s own, then None', () => {
+    expect(groupOptions('PRs', 'what needs you first').map((o) => [o.id, o.label])).toEqual([
+      ['none', 'Status'],
+      ['project', 'Project'],
+      ['repo', 'Repo'],
+      ['worktree', 'Worktree'],
+      ['flat', 'None'],
+    ]);
+    const bot = { id: 'bot' as const, label: 'Bot', icon: 'robot', title: 'Group by bot' };
+    expect(groupOptions('schedules', 'Repeating', [bot]).map((o) => o.label)).toEqual(['Status', 'Project', 'Repo', 'Worktree', 'Bot', 'None']);
+    expect(groupOptions('todos', 'In progress, In review').find((o) => o.id === 'none')?.title).toBe('Group by status: In progress, In review');
+  });
+
+  it('group by a place only for a project, repo, worktree or bot', () => {
+    expect((['none', 'flat', 'project', 'repo', 'worktree', 'bot'] as const).map((by) => placeBy(by))).toEqual([null, null, 'project', 'repo', 'worktree', 'bot']);
+  });
+
+  it('say off their default what View says of them', () => {
+    expect(['none', 'status', 'repo'].map(groupWords)).toEqual(['no groups', 'by status', 'by repo']);
   });
 });

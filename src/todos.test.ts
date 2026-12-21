@@ -193,12 +193,13 @@ describe('the list', () => {
       ['done', 'Done', ['d']],
       ['archived', 'Archived', ['b', 'a']],
     ]);
-    expect(todoSections(items, todos, 'added', NOW).map((s) => s.id).slice(-2)).toEqual(['done', 'archived']);
+    expect(todoSections(items, todos, 'added').map((s) => s.id).slice(-2)).toEqual(['done', 'archived']);
     expect(blockedBy(todos[2], todos)).toEqual([]);
   });
 
-  it('by when added, lists the todos not done under the day each was added, the newest first, then Done', () => {
-    const now = new Date(2026, 9, 14, 12).getTime();
+  // Sort orders the rows and Group heads them (asked 2026-12-21): by when added, under the status
+  // headings, no day's, and with no groups all of them under none.
+  it('by when added, lists each heading’s todos the newest first, with no groups all of them, then Done', () => {
     const day = (n: number) => new Date(2026, 9, 14 - n, 9).getTime();
     const todos = [
       todo('a', { createdAt: day(2), status: 'in-progress' }),
@@ -208,15 +209,25 @@ describe('the list', () => {
       todo('e', { createdAt: day(40) }),
     ];
     const items = todos.map((t) => todoItem(t, byId, homes, labels));
-    const sections = todoSections(items, todos, 'added', now);
+    const sections = todoSections(items, todos, 'added');
     expect(sections.map((s) => [s.id, s.rows.map((r) => r.todo.id)])).toEqual([
-      ['today', ['c', 'b']],
-      ['week', ['a']],
-      ['older', ['e']],
+      ['in-progress', ['a']],
+      ['ready', ['b', 'e']],
+      ['waiting', ['c']],
       ['done', ['d']],
     ]);
-    // Only a status's sections keep your order.
-    expect(sections.map((s) => statusSection(s.id))).toEqual([false, false, false, true]);
+    const flat = todoSections(items, todos, 'added', true);
+    expect(flat.map((s) => [s.id, s.rows.map((r) => r.todo.id)])).toEqual([
+      ['all', ['c', 'b', 'a', 'e']],
+      ['done', ['d']],
+    ]);
+    // By status with no groups, in the headings' order.
+    expect(todoSections(items, todos, 'status', true).map((s) => [s.id, s.rows.map((r) => r.todo.id)])).toEqual([
+      ['all', ['a', 'b', 'e', 'c']],
+      ['done', ['d']],
+    ]);
+    // The one with no heading is no status's.
+    expect(flat.map((s) => statusSection(s.id))).toEqual([false, true]);
   });
 
   it('finds the todos on each session and worktree', () => {

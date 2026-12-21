@@ -15,25 +15,22 @@ const keys = (rows: SessionItem[]) => rows.map((r) => r.session.key);
 
 describe('sortSessions by status', () => {
   it('orders the rest newest first by last prompt', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const rows = [item('old', at(10, 9)), item('today2', at(24, 14)), item('yday', at(23, 23)), item('today1', at(24, 1)), item('week', at(19, 12))];
-    expect(keys(sortSessions(rows, 'status', now))).toEqual(['today2', 'today1', 'yday', 'week', 'old']);
+    expect(keys(sortSessions(rows, 'status'))).toEqual(['today2', 'today1', 'yday', 'week', 'old']);
   });
 
   it('orders idle sessions by last prompt, falling back to last activity', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const rows = [
       item('older-prompt', at(24, 9), 'idle', at(20, 9)),
       item('same-prompt-older-act', at(23, 20), 'idle', at(23, 20)),
       item('same-prompt-newer-act', at(24, 10), 'idle', at(23, 20)),
     ];
-    expect(keys(sortSessions(rows, 'status', now))).toEqual(['same-prompt-newer-act', 'same-prompt-older-act', 'older-prompt']);
+    expect(keys(sortSessions(rows, 'status'))).toEqual(['same-prompt-newer-act', 'same-prompt-older-act', 'older-prompt']);
   });
 
   it("puts what needs you, your turns and working agents first, in the bar's order", () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const rows = [
       item('idle', at(24, 14)),
@@ -45,11 +42,10 @@ describe('sortSessions by status', () => {
       item('stopped', at(23, 9), 'stopped'),
     ];
     // Each the longest first.
-    expect(keys(sortSessions(rows, 'status', now))).toEqual(['failed', 'blocked', 'turn', 'busy-old', 'busy-new', 'idle', 'stopped']);
+    expect(keys(sortSessions(rows, 'status'))).toEqual(['failed', 'blocked', 'turn', 'busy-old', 'busy-new', 'idle', 'stopped']);
   });
 
   it('keeps snoozed sessions after Working, the soonest back first, unless they run', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const snoozed = (r: SessionItem, until: number): SessionItem => ({ ...r, session: { ...r.session, snoozedUntil: until } });
     const rows = [
@@ -60,15 +56,14 @@ describe('sortSessions by status', () => {
       snoozed(item('busy', at(24, 14), 'working', at(24, 14), at(24, 14)), at(24, 16)),
       item('idle', at(24, 14)),
     ];
-    expect(keys(sortSessions(rows, 'status', now))).toEqual(['blocked', 'busy', 'soon', 'quiet', 'later', 'idle']);
+    expect(keys(sortSessions(rows, 'status'))).toEqual(['blocked', 'busy', 'soon', 'quiet', 'later', 'idle']);
   });
 
   it('lists one set aside for its side conversation with what works, out of Needs you', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const aside = item('aside', at(24, 12), 'needs', at(24, 11), at(24, 10));
     const rows = [item('blocked', at(24, 12), 'needs', at(24, 11), at(24, 12)), { ...aside, session: { ...aside.session, aside: at(24, 14) } }, item('busy', at(24, 14), 'working', at(24, 14), at(24, 14)), item('idle', at(24, 14))];
-    const sections = sessionSections(rows, 'status', now);
+    const sections = sessionSections(rows, 'status');
     expect(sections.slice(0, 2).map((s) => [s.label, keys(s.rows)])).toEqual([
       ['Needs you', ['blocked']],
       ['Working', ['aside', 'busy']],
@@ -76,21 +71,19 @@ describe('sortSessions by status', () => {
   });
 
   it('lists a turn waiting for Jev’s read of its reply with what works, out of Your turn', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const ended = item('ended', at(24, 14), 'unread', at(24, 14), at(24, 14));
     const rows = [item('done', at(24, 12), 'unread', at(24, 11), at(24, 12)), { ...ended, session: { ...ended.session, reading: at(24, 14) } }, item('busy', at(24, 14), 'working', at(24, 14), at(24, 14))];
-    expect(sessionSections(rows, 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
+    expect(sessionSections(rows, 'status').map((s) => [s.label, keys(s.rows)])).toEqual([
       ['Your turn', ['done']],
       ['Working', ['busy', 'ended']],
     ]);
     // Marked seen ahead of the engine, it's idle, wherever the read is.
     const seen = { ...ended, session: { ...ended.session, status: 'idle' as const, reading: at(24, 14) } };
-    expect(sessionSections([seen], 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([['Idle', ['ended']]]);
+    expect(sessionSections([seen], 'status').map((s) => [s.label, keys(s.rows)])).toEqual([['Idle', ['ended']]]);
   });
 
   it('keeps an idle parent waiting on reporting helpers in Working with its helpers nested under it', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const boss = item('boss', at(24, 14), 'idle', at(24, 13), at(24, 14));
     const coord: SessionItem = { ...boss, session: { ...boss.session, waitingHelpers: { working: 1, waiting: 0, since: at(24, 13) } } };
@@ -101,7 +94,7 @@ describe('sortSessions by status', () => {
     const busy = item('busy', at(24, 14), 'working', at(24, 14), at(24, 14));
     const idle = item('plain', at(24, 14), 'idle', at(24, 14), at(24, 14));
     const placed = placeHelpers([coord, mid, leaf, busy, idle], false);
-    expect(sessionSections(placed, 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
+    expect(sessionSections(placed, 'status').map((s) => [s.label, keys(s.rows)])).toEqual([
       ['Working', ['boss', 'mid', 'leaf', 'busy']],
       ['Idle', ['plain']],
     ]);
@@ -109,8 +102,7 @@ describe('sortSessions by status', () => {
 });
 
 describe('sortSessions by start', () => {
-  it('lists the newest start first, whatever the status, snoozed ones in place too', () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
+  it('lists the newest start first under each heading, and with no groups whatever the status, snoozed ones in place too', () => {
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const late = item('snoozed', at(24, 12), 'unread', at(24, 12), null, at(23, 12));
     const rows = [
@@ -119,19 +111,18 @@ describe('sortSessions by start', () => {
       item('blocked', at(24, 12), 'needs', at(24, 11), at(24, 12), at(22, 9)),
       { ...late, session: { ...late.session, snoozedUntil: at(24, 18) } },
     ];
-    expect(keys(sortSessions(rows, 'started', now))).toEqual(['new-idle', 'snoozed', 'blocked', 'old-busy']);
+    expect(keys(sortSessions(rows, 'started'))).toEqual(['blocked', 'old-busy', 'snoozed', 'new-idle']);
+    expect(keys(sessionSections(rows, 'started', 'apart', undefined, true).flatMap((s) => s.rows))).toEqual(['new-idle', 'snoozed', 'blocked', 'old-busy']);
   });
 
   it("goes by the last prompt where a session's start isn't known", () => {
-    const now = new Date(2026, 8, 24, 15, 0).getTime();
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const rows = [item('known', at(24, 14), 'idle', at(24, 14), null, at(22, 9)), item('unknown', at(24, 10), 'idle', at(23, 9))];
-    expect(keys(sortSessions(rows, 'started', now))).toEqual(['unknown', 'known']);
+    expect(keys(sortSessions(rows, 'started'))).toEqual(['unknown', 'known']);
   });
 });
 
 describe('sessionSections', () => {
-  const now = new Date(2026, 8, 24, 15, 0).getTime();
   const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
   const heads = (sections: SessionSection[]) => sections.map((s) => `${s.label} ${keys(s.rows).join(',')}`);
 
@@ -144,26 +135,40 @@ describe('sessionSections', () => {
       { ...later, session: { ...later.session, snoozedUntil: at(24, 18) } },
       item('today', at(24, 14)),
     ];
-    const sections = sessionSections(rows, 'status', now);
+    const sections = sessionSections(rows, 'status');
     expect(heads(sections)).toEqual(['Needs you blocked', 'Working busy', 'Snoozed later', 'Idle today,old']);
     // What wants you, runs or is idle heads as a bay does; Snoozed as a section.
     expect(sections.map((s) => s.bay ?? s.id)).toEqual(['needs', 'working', 'snoozed', 'idle']);
-    expect(keys(sortSessions(rows, 'status', now))).toEqual(sections.flatMap((s) => keys(s.rows)));
+    expect(keys(sortSessions(rows, 'status'))).toEqual(sections.flatMap((s) => keys(s.rows)));
   });
 
-  it('heads the start order by the day each started, whatever its status', () => {
+  // Sort orders the rows and Group heads them (asked 2026-12-21): by start, under the status
+  // headings, no day's.
+  it('keeps the status headings by start, each the newest first', () => {
     const rows = [
       item('old-busy', at(24, 14), 'working', at(24, 14), at(24, 14), at(20, 9)),
       item('new-idle', at(24, 13), 'idle', at(24, 13), null, at(24, 13)),
       item('yday', at(24, 12), 'needs', at(24, 11), at(24, 12), at(23, 9)),
       item('long-ago', at(24, 10), 'idle', at(24, 10), null, at(2, 9)),
     ];
-    expect(heads(sessionSections(rows, 'started', now))).toEqual(['Today new-idle', 'Yesterday yday', 'Last 7 days old-busy', 'Older long-ago']);
+    expect(heads(sessionSections(rows, 'started'))).toEqual(['Needs you yday', 'Working old-busy', 'Idle new-idle,long-ago']);
+  });
+
+  it('with no groups, lists them under no heading: by status in the headings’ order, by start the newest first', () => {
+    const rows = [
+      item('old-busy', at(24, 14), 'working', at(24, 14), at(24, 14), at(20, 9)),
+      item('new-idle', at(24, 13), 'idle', at(24, 13), null, at(24, 13)),
+      item('yday', at(24, 12), 'needs', at(24, 11), at(24, 12), at(23, 9)),
+      item('long-ago', at(24, 10), 'idle', at(24, 10), null, at(2, 9)),
+    ];
+    const flat = (sort: 'status' | 'started') => sessionSections(rows, sort, 'apart', undefined, true).map((s) => [s.id, s.label, keys(s.rows)]);
+    expect(flat('status')).toEqual([['all', '', ['yday', 'old-busy', 'new-idle', 'long-ago']]]);
+    expect(flat('started')).toEqual([['all', '', ['new-idle', 'yday', 'old-busy', 'long-ago']]]);
+    expect(sessionSections([], 'status', 'apart', undefined, true)).toEqual([]);
   });
 });
 
 describe('helpers in Sessions', () => {
-  const now = new Date(2026, 8, 24, 15, 0).getTime();
   const at = (h: number) => new Date(2026, 8, 24, h, 0).getTime();
   const helper = (r: SessionItem, parent: string): SessionItem => ({ ...r, session: { ...r.session, helper: { parent } } });
   const rows = (s: SessionSection[]) => s.flatMap((x) => x.rows.map((r) => `${x.id} ${'  '.repeat(r.nested ? (r.depth ?? 1) : 0)}${r.session.key}`));
@@ -176,23 +181,23 @@ describe('helpers in Sessions', () => {
       item('other', at(12), 'working', at(11), at(11)),
     ];
     // The longest at work first, as Working lists them.
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['working other', 'idle boss', 'idle   slow', 'idle   quick']);
-    // By start too, under the day the session started.
-    expect(rows(sessionSections(list, 'started', now)).filter((r) => r.includes('boss') || r.includes('  '))).toEqual(['today boss', 'today   slow', 'today   quick']);
+    expect(rows(sessionSections(list, 'status'))).toEqual(['working other', 'idle boss', 'idle   slow', 'idle   quick']);
+    // By start too, under the session's heading.
+    expect(rows(sessionSections(list, 'started')).filter((r) => r.includes('boss') || r.includes('  '))).toEqual(['idle boss', 'idle   slow', 'idle   quick']);
   });
 
   it('takes the session into Needs you with a helper that waits on you, by the helper’s wait', () => {
     const list = [item('blocked', at(12), 'needs', at(11), at(12)), item('boss', at(13), 'idle', at(13)), helper(item('asks', at(14), 'needs', at(10), at(11)), 'boss')];
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['needs boss', 'needs   asks', 'needs blocked']);
+    expect(rows(sessionSections(list, 'status'))).toEqual(['needs boss', 'needs   asks', 'needs blocked']);
     // One that waits on you itself goes by its own wait.
     const waiting = [item('boss', at(13), 'needs', at(12), at(13)), helper(item('asks', at(14), 'needs', at(10), at(10)), 'boss'), item('blocked', at(12), 'needs', at(11), at(12))];
-    expect(rows(sessionSections(waiting, 'status', now))).toEqual(['needs blocked', 'needs boss', 'needs   asks']);
+    expect(rows(sessionSections(waiting, 'status'))).toEqual(['needs blocked', 'needs boss', 'needs   asks']);
   });
 
   it('lists a helper whose session isn’t listed, and a helper’s helper under the helper', () => {
     const list = [helper(item('alone', at(14), 'needs', at(10), at(11)), 'gone'), item('boss', at(13), 'idle', at(13)), helper(item('kid', at(14), 'working', at(12), at(12)), 'boss'), helper(item('grandkid', at(14), 'needs', at(12), at(12)), 'kid')];
     // The session goes up to Needs you by what waits on you however deep it is.
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['needs alone', 'needs boss', 'needs   kid', 'needs     grandkid']);
+    expect(rows(sessionSections(list, 'status'))).toEqual(['needs alone', 'needs boss', 'needs   kid', 'needs     grandkid']);
   });
 
   it('lists the ones under each session in the headings’ order, each followed by its own', () => {
@@ -203,7 +208,7 @@ describe('helpers in Sessions', () => {
       helper(item('deep', at(14), 'working', at(12), at(12)), 'long'),
       helper(item('deeper', at(14), 'working', at(11), at(11)), 'long'),
     ];
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['idle boss', 'idle   long', 'idle     deeper', 'idle     deep', 'idle   calm']);
+    expect(rows(sessionSections(list, 'status'))).toEqual(['idle boss', 'idle   long', 'idle     deeper', 'idle     deep', 'idle   calm']);
     // Pinned, the same under it.
     const under = helpersUnder(list, new Set(['boss'])).get('boss') ?? [];
     expect(under.map((r) => `${r.depth} ${r.session.key}`)).toEqual(['1 long', '2 deeper', '2 deep', '1 calm']);
@@ -212,17 +217,16 @@ describe('helpers in Sessions', () => {
   it('says which helpers work in another worktree than their session’s, which their rows name', () => {
     const elsewhere = helper(item('there', at(14), 'working', at(12), at(12)), 'boss');
     const list = [item('boss', at(13), 'idle', at(13)), helper(item('here', at(14), 'working', at(11), at(11)), 'boss'), { ...elsewhere, lane: fx.lane({ id: 'other' }) }];
-    const under = sessionSections(list, 'status', now).flatMap((s) => s.rows).filter((r) => r.nested);
+    const under = sessionSections(list, 'status').flatMap((s) => s.rows).filter((r) => r.nested);
     expect(under.map((r) => `${r.session.key} ${r.elsewhere ? 'elsewhere' : 'here'}`)).toEqual(['here here', 'there elsewhere']);
     // Against the session it's right under: one under that helper, in its worktree, needn't say it.
     const deep = { ...helper(item('deep', at(14), 'working', at(13), at(13)), 'there'), lane: fx.lane({ id: 'other' }) };
-    const nested = sessionSections([...list, deep], 'status', now).flatMap((s) => s.rows).filter((r) => r.nested);
+    const nested = sessionSections([...list, deep], 'status').flatMap((s) => s.rows).filter((r) => r.nested);
     expect(nested.map((r) => `${r.session.key} ${r.elsewhere ? 'elsewhere' : 'here'}`)).toEqual(['here here', 'there elsewhere', 'deep here']);
   });
 });
 
 describe('sessions another one started, in Sessions', () => {
-  const now = new Date(2026, 8, 24, 15, 0).getTime();
   const at = (h: number) => new Date(2026, 8, 24, h, 0).getTime();
   const from = (r: SessionItem, key: string, how: 'started' | 'fork' = 'started'): SessionItem => ({ ...r, session: { ...r.session, origin: { key, how } } });
   const helper = (r: SessionItem, parent: string): SessionItem => ({ ...r, session: { ...r.session, helper: { parent } } });
@@ -230,24 +234,24 @@ describe('sessions another one started, in Sessions', () => {
 
   it('lists one under the session that started it only when asked to, and a fork on its own', () => {
     const list = [item('boss', at(13), 'idle', at(13)), from(item('kid', at(12), 'idle', at(12)), 'boss'), from(item('copy', at(11), 'idle', at(11)), 'boss', 'fork')];
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['idle boss', 'idle kid', 'idle copy']);
-    expect(rows(sessionSections(list, 'status', now, 'under'))).toEqual(['idle boss', 'idle   kid', 'idle copy']);
-    expect(rows(sessionSections(list, 'started', now, 'under'))).toEqual(['today boss', 'today   kid', 'today copy']);
+    expect(rows(sessionSections(list, 'status'))).toEqual(['idle boss', 'idle kid', 'idle copy']);
+    expect(rows(sessionSections(list, 'status', 'under'))).toEqual(['idle boss', 'idle   kid', 'idle copy']);
+    expect(rows(sessionSections(list, 'started', 'under'))).toEqual(['idle boss', 'idle   kid', 'idle copy']);
   });
 
   it('takes its session as far up as it is itself, where a helper at work wouldn’t', () => {
     const boss = item('boss', at(10), 'idle', at(10));
     const other = item('other', at(13), 'working', at(11), at(11));
     const working = from(item('kid', at(14), 'working', at(12), at(12)), 'boss');
-    expect(rows(sessionSections([boss, working, other], 'status', now, 'under'))).toEqual(['working other', 'working boss', 'working   kid']);
+    expect(rows(sessionSections([boss, working, other], 'status', 'under'))).toEqual(['working other', 'working boss', 'working   kid']);
     const turn = from(item('kid', at(14), 'unread', at(12), at(14)), 'boss');
-    expect(rows(sessionSections([boss, turn, other], 'status', now, 'under'))).toEqual(['unread boss', 'unread   kid', 'working other']);
+    expect(rows(sessionSections([boss, turn, other], 'status', 'under'))).toEqual(['unread boss', 'unread   kid', 'working other']);
     const asks = from(item('kid', at(14), 'needs', at(12), at(14)), 'boss');
-    expect(rows(sessionSections([boss, asks, other], 'status', now, 'under'))).toEqual(['needs boss', 'needs   kid', 'working other']);
+    expect(rows(sessionSections([boss, asks, other], 'status', 'under'))).toEqual(['needs boss', 'needs   kid', 'working other']);
     // A helper of it at work stays with its session, as it does under a session of yours.
     const check = helper(item('check', at(14), 'working', at(12), at(12)), 'kid');
     const idleKid = from(item('kid', at(11), 'idle', at(11)), 'boss');
-    expect(rows(sessionSections([boss, idleKid, check, other], 'status', now, 'under'))).toEqual(['working other', 'idle boss', 'idle   kid', 'idle     check']);
+    expect(rows(sessionSections([boss, idleKid, check, other], 'status', 'under'))).toEqual(['working other', 'idle boss', 'idle   kid', 'idle     check']);
   });
 
   it('lists the ones under a session as its headings list sessions: Needs you, Your turn, Working, Snoozed, the rest', () => {
@@ -268,9 +272,9 @@ describe('sessions another one started, in Sessions', () => {
       kid('napping', 'unread', 12, { snoozedUntil: at(16) }),
     ];
     const order = ['asks', 'turn', 'busy', 'late', 'napping', 'dozing', 'done'];
-    expect(rows(sessionSections(list, 'status', now, 'under'))).toEqual(['needs boss', ...order.map((k) => `needs   ${k}`)]);
+    expect(rows(sessionSections(list, 'status', 'under'))).toEqual(['needs boss', ...order.map((k) => `needs   ${k}`)]);
     // By start, and under a pinned session, the same.
-    expect(rows(sessionSections(list, 'started', now, 'under')).filter((r) => r.includes('  ')).map((r) => r.split(' ').pop())).toEqual(order);
+    expect(rows(sessionSections(list, 'started', 'under')).filter((r) => r.includes('  ')).map((r) => r.split(' ').pop())).toEqual(order);
     expect(keys(helpersUnder(list, new Set(['boss']), 'under').get('boss') ?? [])).toEqual(order);
   });
 
@@ -278,22 +282,22 @@ describe('sessions another one started, in Sessions', () => {
     const chain = ['s0', 's1', 's2', 's3', 's4', 's5'].map((k, i) => (i === 0 ? item(k, at(9), 'idle', at(9)) : from(item(k, at(9 + i), 'idle', at(9 + i)), `s${i - 1}`)));
     const last = chain.length - 1;
     chain[last] = { ...chain[last], session: { ...chain[last].session, status: 'needs', statusSince: at(14) } };
-    expect(rows(sessionSections(chain, 'status', now, 'under'))).toEqual(['needs s0', 'needs   s1', 'needs     s2', 'needs       s3', 'needs         s4', 'needs           s5']);
+    expect(rows(sessionSections(chain, 'status', 'under'))).toEqual(['needs s0', 'needs   s1', 'needs     s2', 'needs       s3', 'needs         s4', 'needs           s5']);
     expect((helpersUnder(chain, new Set(['s0']), 'under').get('s0') ?? []).map((r) => `${r.depth} ${r.session.key}`)).toEqual(['1 s1', '2 s2', '3 s3', '4 s4', '5 s5']);
   });
 
   it('takes a snoozed session up with what under it is further up, and leaves it snoozed otherwise', () => {
     const snoozed = (r: SessionItem): SessionItem => ({ ...r, session: { ...r.session, snoozedUntil: at(18) } });
     const boss = snoozed(item('boss', at(10), 'needs', at(9), at(10)));
-    expect(rows(sessionSections([boss, from(item('kid', at(14), 'working', at(12), at(12)), 'boss')], 'status', now, 'under'))).toEqual(['working boss', 'working   kid']);
-    expect(rows(sessionSections([boss, helper(item('asks', at(14), 'needs', at(12), at(12)), 'boss')], 'status', now))).toEqual(['needs boss', 'needs   asks']);
-    expect(rows(sessionSections([boss, from(item('kid', at(14), 'idle', at(12)), 'boss')], 'status', now, 'under'))).toEqual(['snoozed boss', 'snoozed   kid']);
+    expect(rows(sessionSections([boss, from(item('kid', at(14), 'working', at(12), at(12)), 'boss')], 'status', 'under'))).toEqual(['working boss', 'working   kid']);
+    expect(rows(sessionSections([boss, helper(item('asks', at(14), 'needs', at(12), at(12)), 'boss')], 'status'))).toEqual(['needs boss', 'needs   asks']);
+    expect(rows(sessionSections([boss, from(item('kid', at(14), 'idle', at(12)), 'boss')], 'status', 'under'))).toEqual(['snoozed boss', 'snoozed   kid']);
   });
 
   it('lists one on its own when its session isn’t listed, and sessions that name each other both', () => {
-    expect(rows(sessionSections([from(item('kid', at(12), 'idle', at(12)), 'gone')], 'status', now, 'under'))).toEqual(['idle kid']);
+    expect(rows(sessionSections([from(item('kid', at(12), 'idle', at(12)), 'gone')], 'status', 'under'))).toEqual(['idle kid']);
     const loop = [from(item('a', at(13), 'idle', at(13)), 'b'), from(item('b', at(12), 'idle', at(12)), 'a')];
-    expect(rows(sessionSections(loop, 'status', now, 'under'))).toEqual(['idle a', 'idle b']);
+    expect(rows(sessionSections(loop, 'status', 'under'))).toEqual(['idle a', 'idle b']);
   });
 
   it('lists the sessions a pinned session started under it, with their helpers, when asked to', () => {
@@ -325,11 +329,10 @@ describe('waitingQueue', () => {
 // goes from waiting on them to working itself, or as a turn starts on the heels of the last.
 describe('sessionSections holding Working in place', () => {
   const H = 3_600_000;
-  const now = 10 * H;
   const working = (key: string, since: number, over: Partial<Session> = {}): SessionItem => ({ ...item(key, since, 'working', since, since), session: fx.session({ key, status: 'working', statusSince: since, lastActivity: since, lastPromptAt: since, ...over }) });
   const list = (rows: SessionItem[], was: ReadonlyMap<string, number>) => {
     const next = new Map<string, number>();
-    const sections = sessionSections(rows, 'status', now, 'apart', { was, next });
+    const sections = sessionSections(rows, 'status', 'apart', { was, next });
     return { order: sections.flatMap((s) => [s.id, ...keys(s.rows)]), next };
   };
 

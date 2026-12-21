@@ -36,7 +36,7 @@
       var bar = q('.ca-board > .ca-listbar');
       var add = q('.ca-listbar-add', bar);
       check('New schedule is in the strip, not a line of the list', !!add && add.textContent === 'New schedule' && !all('button', list()).some(function (b) { return /New schedule/.test(b.textContent); }), add ? add.textContent : 'no button');
-      check('View has Sort, Group and Rows', viewChoices('Sort').join('|') === 'Next run|Last run|Added|Name' && viewChoices('Group').join('|') === 'No groups|Project|Repo|Worktree|Bot' && viewChoices('Rows').join('|') === 'Two lines|One line', [viewChoices('Sort'), viewChoices('Group'), viewChoices('Rows')].join(' / '));
+      check('View has Sort, Group and Rows', viewChoices('Sort').join('|') === 'Next run|Last run|Added|Name' && viewChoices('Group').join('|') === 'Status|Project|Repo|Worktree|Bot|None' && viewChoices('Rows').join('|') === 'Two lines|One line', [viewChoices('Sort'), viewChoices('Group'), viewChoices('Rows')].join(' / '));
       var loose = rows().filter(function (r) { return !sectionOf(r); });
       check('every row is under a section’s heading, the ones that go on running under Repeating', loose.length === 0 && going().length > 0, loose.length ? loose.map(name).join(', ') + ' under none' : going().length + ' under Repeating');
       check('each row is on one line until two are picked', on('One line', 'Rows') && rows().every(function (r) { return r.classList.contains('is-slim') && !q('.ca-lane-line2', r); }), rows().filter(function (r) { return !r.classList.contains('is-slim'); }).map(name).join(', '));
@@ -128,14 +128,27 @@
     })
     .then(function () {
       // The press outside put the View menu away: it opens again as it's asked for.
-      return until(function () { return choice('No groups', 'Group'); }, 3000, 'View open again');
+      return until(function () { return choice('None', 'Group'); }, 3000, 'View open again');
     })
     .then(function (b) {
       b.click();
-      return until(function () { return heads().length === 0; }, 3000, 'the list without groups');
+      return until(function () { return heads().length === 0 && going().length === 0; }, 3000, 'the list under no heading');
     })
     .then(function () {
-      check('No groups lists them alone again, and is remembered', localStorage.getItem('codealong.scheduleGroup') === 'none');
+      var loose = rows().filter(function (r) { return !r.classList.contains('is-harness') && !sectionOf(r); });
+      var headed = rows().filter(function (r) { return !r.classList.contains('is-harness') && sectionOf(r) && sectionOf(r) !== 'Finished'; });
+      check('None lists every one that isn’t finished under no heading, and is remembered', localStorage.getItem('codealong.scheduleGroup') === 'flat' && loose.length > 0 && headed.length === 0, loose.length + ' under none, ' + headed.map(name).join(', ') + ' under one');
+      var names = loose.map(name);
+      var sorted = names.slice().sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }); });
+      check('in Sort’s order across them all', names.join('|') === sorted.join('|'), names.join(', '));
+      return until(function () { return choice('Status', 'Group'); }, 3000, 'View open again');
+    })
+    .then(function (b) {
+      b.click();
+      return until(function () { return heads().length === 0 && going().length > 0; }, 3000, 'the status headings');
+    })
+    .then(function () {
+      check('Status lists them under its headings again, and is remembered', localStorage.getItem('codealong.scheduleGroup') === 'none');
     })
     .then(done)
     .catch(stopped);

@@ -35,7 +35,7 @@ describe('a family in Sessions', () => {
     const kid = row('kid', { helper: { parent: 'boss' }, statusSince: fx.NOW - 3_600_000 });
     const grandkid = row('grandkid', { helper: { parent: 'kid' } });
     const other = row('other', { helper: { parent: 'boss' } });
-    const sections = sessionSections([boss, kid, grandkid, other], 'status', fx.NOW);
+    const sections = sessionSections([boss, kid, grandkid, other], 'status');
     // Every helper of the kid listed (its chip's double-click), one of them finished, so the way
     // back follows them: it's offered only while folding would take one away (lanes.ts `foldsOf`).
     const glance = { key: 'grandkid', title: 'grandkid', status: 'working' as const, since: fx.NOW - 60_000, review: null, excerpt: null, account: 'claude', model: null, worktree: null, reports: false };

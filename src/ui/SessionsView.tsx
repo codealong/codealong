@@ -1,8 +1,8 @@
 // The Sessions view: every session in the project, the ones hearing a meeting first, under
 // Listening while they hear, then Pinned in your order (boardLists.ts `sessionTops`).
-// The rest go by status under the headings the other views have (Needs you, Your turn, Working,
-// Snoozed, Idle), or by when they started, under the days they started; the bar over the list
-// picks which, whether they're grouped by worktree or by repo,
+// The rest go under the headings the other views have (Needs you, Your turn, Working, Snoozed,
+// Idle), under their projects, repos or worktrees, or under none; each by status or by when they
+// started, the newest first. The bar over the list picks which,
 // whether a session another one started goes under that one, and two lines a row or one
 // (`SessionsBar`). Drag a pinned session or a bot, or press ⌃⌘↑ ⌃⌘↓, to reorder;
 // drag any session up among them to pin it there, a pinned one down to unpin it, and any out of
@@ -25,8 +25,8 @@
 // further in, as deep as it goes, joined by a thread (`family`, treeLines.ts).
 
 import { Fragment, useMemo, useRef, type ReactNode } from 'react';
-import { byDay, newestFirst } from '../days';
-import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
+import { newestFirst } from '../days';
+import { ALL_ROWS, groupOptions, groupRows, groupsOf, groupWords, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
 import { byRaise, bySession, byStatusTime, foldsOf, isDone, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, statusAt, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
 import { treeLines, type TreeLine } from '../treeLines';
@@ -96,7 +96,7 @@ export type SessionSort = 'status' | 'started';
 
 export const SESSION_SORTS: { id: SessionSort; label: string; icon: string; title: string }[] = [
   { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: what needs you first, then your turns, working agents, snoozed ones and idle ones' },
-  { id: 'started', label: 'Started', icon: 'sort-descending-numbers', title: 'Sort by start: the newest session first, under the day it started' },
+  { id: 'started', label: 'Started', icon: 'sort-descending-numbers', title: 'Sort by start: the newest session first' },
 ];
 
 /** Where a session another session's agent started is listed: on its own, or under that session
@@ -115,7 +115,7 @@ export const SESSION_ROWS = rowsOptions('under each session, its worktree, todo,
 /** Whether the sessions that aren't pinned are grouped, and by what (groups.ts). */
 export type SessionGroupBy = ListGroupBy;
 
-export const SESSION_GROUPS = groupOptions('sessions');
+export const SESSION_GROUPS = groupOptions('sessions', 'Needs you, Your turn, Working, Snoozed and Idle, as the floating bar has them');
 
 /** A worktree or a repo heading its sessions in Sessions grouped by it. */
 export type SessionGroup = ListGroup<SessionItem>;
@@ -159,7 +159,8 @@ export function groupHeadRows(g: SessionGroup): (SessionItem | LaneItem)[] {
 }
 
 /** A heading in the list and the sessions under it. The ones for what wants you, is running or is
- *  idle head as bays do; Snoozed and day dividers head as sections. */
+ *  idle head as bays do; Snoozed as a section; and with no groups, the one section (`ALL_ROWS`)
+ *  has no heading. */
 export interface SessionSection {
   id: string;
   label: string;
@@ -232,10 +233,12 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
 
 /**
  * The sessions under their headings, in `sort`'s order; a heading with none under it is left out.
- * By status: Needs you, Your turn and Working first, in the floating bar's order (each the longest
- * first, a row under Working keeping its place while it stays there with `held`), then Snoozed,
- * the soonest back first, then Idle, the one you last sent a prompt first.
- * By start: under the day each started, the newest first.
+ * The headings are Needs you, Your turn and Working, in the floating bar's order, then Snoozed and
+ * Idle. By status, each of the bar's is the longest first (a row under Working keeping its place
+ * while it stays there with `held`), Snoozed the soonest back first, and Idle the one you last sent
+ * a prompt first. By start, each is the newest first. With `flat` (no groups, or the list grouped
+ * by place, `groupSessions`), they're one section under no heading (`ALL_ROWS`): by status in
+ * the headings' order, by start the newest first.
  *
  * A helper or headless run listed with the session it works for (lanes.ts `workingFor`) goes
  * under that session (`nested`), its own in the headings' order (`byHeading`), and with `place`
@@ -245,7 +248,7 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
  * so what it asks is seen beside the work it's for. A session it started takes them as far up as it is itself
  * (Your turn, Working), as it would be on its own.
  */
-export function sessionSections(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace = 'apart', held?: WorkingHeld): SessionSection[] {
+export function sessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart', held?: WorkingHeld, flat = false): SessionSection[] {
   const { top, under } = families(rows, place === 'under');
   // What a session's place goes by: itself, the helper under it that has waited on you longest, or
   // the session it started that's furthest up the bar's groups when that's further than itself. A
@@ -259,22 +262,18 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, now: num
     return ahead[0]?.session ?? r.session;
   };
   const withHelpers = (s: SessionSection): SessionSection => ({ ...s, rows: s.rows.flatMap((r) => [r, ...(under.get(r.session.key) ?? [])]) });
-  if (sort === 'started') {
-    const newest = newestFirst(top, (r) => startedOf(r.session), (r) => r.key);
-    return byDay(newest, (r) => startedOf(r.session), now)
-      .filter((s) => s.rows.length > 0)
-      .map(withHelpers);
-  }
   const ranked = top.map((r) => ({ ...r, session: lead(r), row: r }));
-  const rowsOf = (rs: typeof ranked) => rs.map((r) => r.row);
-  const headed = (statuses: Status[], queue: boolean) => {
-    const rs = ranked.filter(inGroup(statuses));
-    return queue || !held ? rs.sort(byGroupTime) : heldInPlace(rs, held);
-  };
-  const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: rowsOf(headed(statuses, queue)) }));
-  const snoozed = { id: 'snoozed', label: 'Snoozed', rows: rowsOf(ranked.filter((r) => snoozedApart(r.session)).sort(bySnooze)) };
-  const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: rowsOf(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))).sort((a, b) => bySession(a.session, b.session))) };
-  return [...attention, snoozed, idle].filter((s) => s.rows.length > 0).map(withHelpers);
+  // A heading's rows: by start the newest first, by when each started itself; else as `byStatus`
+  // has them, by its place's session (`lead`).
+  const inOrder = (rs: typeof ranked, byStatus: (rs: typeof ranked) => typeof ranked) => (sort === 'started' ? newestFirst(rs, (r) => startedOf(r.row.session), (r) => r.key) : byStatus(rs)).map((r) => r.row);
+  const headed = (queue: boolean) => (rs: typeof ranked) => (queue || !held ? rs.sort(byGroupTime) : heldInPlace(rs, held));
+  const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: inOrder(ranked.filter(inGroup(statuses)), headed(queue)) }));
+  const snoozed = { id: 'snoozed', label: 'Snoozed', rows: inOrder(ranked.filter((r) => snoozedApart(r.session)), (rs) => rs.sort(bySnooze)) };
+  const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: inOrder(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))), (rs) => rs.sort((a, b) => bySession(a.session, b.session))) };
+  const sections = [...attention, snoozed, idle].filter((s) => s.rows.length > 0);
+  if (!flat) return sections.map(withHelpers);
+  const all = sort === 'started' ? newestFirst(top, (r) => startedOf(r.session), (r) => r.key) : sections.flatMap((s) => s.rows);
+  return all.length > 0 ? [withHelpers({ id: ALL_ROWS, label: '', rows: all })] : [];
 }
 
 /** The helpers listed under each of `heads` (pinned sessions, which Pinned lists apart), as
@@ -371,19 +370,19 @@ export function familiesOf(rows: readonly SessionItem[]): { head: SessionItem; k
 /** `sessionSections` for the list, each row under Working holding its place from one listing to
  *  the next while it stays there (`WorkingHeld`). Run twice on the same rows, it lists them the same
  *  way, as the times it keeps are the ones it went by. */
-export function useSessionSections(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace): SessionSection[] {
+export function useSessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace, flat: boolean): SessionSection[] {
   const working = useRef<ReadonlyMap<string, number>>(new Map());
   return useMemo(() => {
     const next = new Map<string, number>();
-    const sections = sessionSections(rows, sort, now, place, { was: working.current, next });
+    const sections = sessionSections(rows, sort, place, { was: working.current, next }, flat);
     working.current = next;
     return sections;
-  }, [rows, sort, now, place]);
+  }, [rows, sort, place, flat]);
 }
 
 /** The sessions in `sort`'s order, as their headings list them: the order the keyboard goes in. */
-export function sortSessions(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace = 'apart'): SessionItem[] {
-  return sessionSections(rows, sort, now, place).flatMap((s) => s.rows);
+export function sortSessions(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart'): SessionItem[] {
+  return sessionSections(rows, sort, place).flatMap((s) => s.rows);
 }
 
 /** Sessions' tools in the bar over the list (ListBar.tsx): how the list is sorted, what groups
@@ -396,7 +395,7 @@ export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started,
         label="How Sessions is listed"
         settings={[
           viewSetting('Sort', SESSION_SORTS, sort, 'status', onSort, byWords),
-          viewSetting('Group', SESSION_GROUPS, group, plainGroup, onGroup, (label) => (label === 'no groups' ? 'no groups' : byWords(label))),
+          viewSetting('Group', SESSION_GROUPS, group, plainGroup, onGroup, groupWords),
           viewSetting('Started sessions', STARTED_PLACES, started, 'apart', onStarted, () => 'started under their session'),
           rowsSetting(SESSION_ROWS, lines, onLines),
         ]}
@@ -528,7 +527,7 @@ interface SessionsViewProps {
   archivedError?: string | null;
   onLoadMoreArchived?: () => void;
   onRetryArchived?: () => void;
-  /** Whether a section (`orchestrators`, `listening`, `pinned`, `pinnedGroups`, a status/day id,
+  /** Whether a section (`orchestrators`, `listening`, `pinned`, `pinnedGroups`, a status's id,
    *  or `archived`) is folded, and its header toggle handler (undefined when non-toggleable, e.g.
    *  active sections while searching). */
   sectionFolded?: (id: string) => boolean;
@@ -876,10 +875,11 @@ export function SessionsView(props: SessionsViewProps) {
             groups.groups.map((g, i) => group(g, g.key ? i : null, groupActs, reorderCount))
           ) : (
             sections.map((s) => {
-              const f = isFolded(s.id);
+              // With no groups, one list under no heading, which nothing folds.
+              const f = s.id !== ALL_ROWS && isFolded(s.id);
               return (
                 <section key={s.id} className="ca-bayblock">
-                  {s.bay ? <BayHeader bay={s.bay} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
+                  {s.id === ALL_ROWS ? null : s.bay ? <BayHeader bay={s.bay} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
                   {!f && <div className="ca-bay-lanes">{familiesOf(s.rows).map(({ head, kids }) => family(head, kids, null, listedRow))}</div>}
                 </section>
               );

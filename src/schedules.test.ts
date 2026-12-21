@@ -367,6 +367,28 @@ describe('schedules', () => {
   });
 });
 
+// With no groups (asked 2026-12-21), every one that isn't finished in one list in the order picked,
+// which the view draws under no heading; the finished ones keep their own.
+describe('scheduleListing with no groups', () => {
+  it('lists every one that isn’t finished together, in the order picked, and the finished apart', () => {
+    const xs = [
+      item({ id: 's-b', name: 'Bravo', nextAt: NOW + 3 * HOUR }),
+      item({ id: 's-once', name: 'Alpha', once: true, nextAt: NOW + HOUR }),
+      item({ id: 's-off', name: 'Charlie', paused: true, nextAt: NOW + 2 * HOUR }),
+      item({ id: 's-done', name: 'Delta', finished: 100 }),
+    ];
+    const flat = (sort: ScheduleSort) => scheduleListing(xs, sort, { ...UNGROUPED, by: 'flat' });
+    const ids = (sort: ScheduleSort) => flat(sort).sections.map((x) => [x.id, x.rows.map((r) => r.id)]);
+    expect(flat('next').grouped).toBeNull();
+    // Paused ones have no next run to come, so they come last by it.
+    expect(ids('next')).toEqual([
+      ['all', ['s-once', 's-b', 's-off']],
+      ['finished', ['s-done']],
+    ]);
+    expect(ids('name')[0]).toEqual(['all', ['s-once', 's-b', 's-off']]);
+  });
+});
+
 describe('foldingSectionOf', () => {
   it('names the folding section a schedule is listed in: Repeating, One-off, Paused or a harness’s, never Finished', () => {
     const sections = [

@@ -1029,7 +1029,7 @@ describe('the Sessions view’s lists', () => {
       expect(keysOf(all)).toEqual([boss.key, busy.key, ended.key, asks.key]);
       expect(keysOf(placeHelpers(items, true))).toEqual(keysOf(items));
       // Listed, they go under it.
-      const rows = sessionSections(all, 'status', NOW).flatMap((s) => s.rows);
+      const rows = sessionSections(all, 'status').flatMap((s) => s.rows);
       expect(rows.map((r) => [r.session.key, !!r.nested])).toEqual([
         [boss.key, false],
         [asks.key, true],
@@ -1148,7 +1148,7 @@ describe('Sessions grouped', () => {
   const a = lane('/r/a', [at('claude:claude:a1', 'idle', 60_000), at('claude:claude:a2', 'needs', 120_000)], { callsign: 'a' });
   const b = lane('/r/b', [at('claude:claude:b1', 'working', 30_000), at('claude:claude:b2', 'idle', 180_000)], { callsign: 'b' });
   const c = lane('/r/c', [at('claude:claude:c1', 'needs', 240_000)], { callsign: 'c' });
-  const sections = sessionSections(rowsOf([a, b, c]), 'status', NOW);
+  const sections = sessionSections(rowsOf([a, b, c]), 'status');
 
   it('lists each worktree alphabetically with status ordering underneath each group', () => {
     const g = groupSessions(sections, 'worktree', opts());
@@ -1168,7 +1168,7 @@ describe('Sessions grouped', () => {
 
   it('folds a group’s sessions after the first few, but never the ones that wait on you or work', () => {
     const many = lane('/r/many', Array.from({ length: GROUP_SHOWN + 2 }, (_, i) => at(`claude:claude:m${i}`, 'idle', (i + 1) * 60_000)));
-    const secs = sessionSections(rowsOf([many]), 'status', NOW);
+    const secs = sessionSections(rowsOf([many]), 'status');
     const [folded] = groupSessions(secs, 'worktree', opts()).groups;
     expect([folded.rows.length, folded.folded, folded.opened]).toEqual([GROUP_SHOWN, 2, false]);
     const [opened] = groupSessions(secs, 'worktree', opts({ opened: new Set(['worktree//r/many']) })).groups;
@@ -1177,12 +1177,13 @@ describe('Sessions grouped', () => {
     const [found] = groupSessions(secs, 'worktree', opts({ whole: true })).groups;
     expect([found.rows.length, found.folded, found.opened]).toEqual([GROUP_SHOWN + 2, 0, false]);
     const busy = lane('/r/busy', Array.from({ length: GROUP_SHOWN + 1 }, (_, i) => at(`claude:claude:w${i}`, 'working', (i + 1) * 60_000)).concat(at('claude:claude:idle', 'idle', DAY / 2)));
-    const [kept] = groupSessions(sessionSections(rowsOf([busy]), 'status', NOW), 'worktree', opts()).groups;
+    const [kept] = groupSessions(sessionSections(rowsOf([busy]), 'status'), 'worktree', opts()).groups;
     expect([kept.rows.length, kept.folded]).toEqual([GROUP_SHOWN + 1, 1]);
     // By start, one that needs you can come after five idle ones: it stays, where it falls.
     const started = (key: string, status: Session['status'], ago: number) => ({ ...at(key, status, 60_000), startedAt: NOW - ago });
     const late = lane('/r/late', [...Array.from({ length: GROUP_SHOWN + 1 }, (_, i) => started(`claude:claude:n${i}`, 'idle', (i + 1) * 60_000)), started('claude:claude:asks', 'needs', DAY / 2)]);
-    const [byStart] = groupSessions(sessionSections(rowsOf([late]), 'started', NOW), 'worktree', opts()).groups;
+    // Grouped, the list is one run in Sort's order, as the window has it (useBoardLists.ts).
+    const [byStart] = groupSessions(sessionSections(rowsOf([late]), 'started', 'apart', undefined, true), 'worktree', opts()).groups;
     expect(byStart.rows.map((r) => r.session.key).slice(GROUP_SHOWN)).toEqual(['claude:claude:asks']);
     expect(byStart.folded).toBe(1);
   });
@@ -1191,7 +1192,7 @@ describe('Sessions grouped', () => {
     const web = lane('/r/web', [at('claude:claude:w', 'idle', 60_000)], { repo: 'web', repoSlug: 'acme/web' });
     const web2 = lane('/r/web-2', [at('claude:claude:w2', 'needs', 120_000)], { repo: 'web', repoSlug: 'acme/web' });
     const local = lane('/r/local', [at('claude:claude:l', 'idle', 180_000)], { repo: 'scratch', repoSlug: null });
-    const g = groupSessions(sessionSections(rowsOf([web, web2, local]), 'status', NOW), 'repo', opts());
+    const g = groupSessions(sessionSections(rowsOf([web, web2, local]), 'status'), 'repo', opts());
     expect(g.groups.map((x) => [x.key, x.rows.map((r) => r.session.key)])).toEqual([
       ['Acme/scratch', ['claude:claude:l']],
       ['acme/web', ['claude:claude:w2', 'claude:claude:w']],
@@ -1202,7 +1203,7 @@ describe('Sessions grouped', () => {
   it('groups by project alphabetically, keeping status order underneath each project', () => {
     const north = lane('/r/north', [at('claude:claude:n1', 'idle', 60_000), at('claude:claude:n2', 'needs', 120_000)], { project: 'Northwind' });
     const atlas = lane('/r/atlas', [at('claude:claude:a1', 'working', 30_000)], { project: 'Atlas' });
-    const g = groupSessions(sessionSections(rowsOf([north, atlas]), 'status', NOW), 'project', opts());
+    const g = groupSessions(sessionSections(rowsOf([north, atlas]), 'status'), 'project', opts());
     expect(g.groups.map((x) => [x.key, x.project, x.rows.map((r) => r.session.key)])).toEqual([
       ['Atlas', 'Atlas', ['claude:claude:a1']],
       ['Northwind', 'Northwind', ['claude:claude:n2', 'claude:claude:n1']],
@@ -1214,7 +1215,7 @@ describe('Sessions grouped', () => {
     const help = { ...at('claude:claude:help', 'working', 30_000), helper: { parent: 'claude:claude:boss' } };
     const home = lane('/r/home', [boss]);
     const away = lane('/r/away', [help]);
-    const secs = sessionSections(placeHelpers(rowsOf([home, away]), false), 'status', NOW);
+    const secs = sessionSections(placeHelpers(rowsOf([home, away]), false), 'status');
     const g = groupSessions(secs, 'worktree', opts());
     expect(g.groups.map((x) => [x.key, x.rows.map((r) => [r.session.key, !!r.nested])])).toEqual([
       ['/r/home', [['claude:claude:boss', false], ['claude:claude:help', true]]],

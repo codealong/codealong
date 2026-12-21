@@ -101,7 +101,7 @@ describe('prSections', () => {
       row(8, { mine: true, state: 'merged', mergedAt: 5 }),
       row(9, { state: 'closed', closedAt: 4 }),
     ];
-    const shown = (tab: 'all' | 'mine' | 'others') => prSections(rows, 'status', 0, tab).map((s) => [s.label, s.rows.map((r) => r.pr.number)]);
+    const shown = (tab: 'all' | 'mine' | 'others') => prSections(rows, 'status', tab).map((s) => [s.label, s.rows.map((r) => r.pr.number)]);
 
     it('All lists everyone’s, what needs you first', () => {
       expect(shown('all')).toEqual([
@@ -127,7 +127,7 @@ describe('prSections', () => {
     it('puts a merge of yours you snoozed under Snoozed, needing nothing of you till then', () => {
       const snoozed = row(2, { mine: true, merge: 'clean', checks: fx.checks({ passed: 2 }), waitsToMerge: true, snoozedUntil: 100 });
       const listed = rows.map((r) => (r.pr.number === 2 ? snoozed : r));
-      expect(prSections(listed, 'status', 0, 'mine').map((s) => [s.label, s.rows.map((r) => r.pr.number)])).toEqual([
+      expect(prSections(listed, 'status', 'mine').map((s) => [s.label, s.rows.map((r) => r.pr.number)])).toEqual([
         ['Waiting on others', [1]],
         ['Drafts', [4]],
         ['Snoozed', [2]],
@@ -147,7 +147,7 @@ describe('prSections', () => {
     });
 
     it('sorted by when opened, lists only the tab’s', () => {
-      expect(prSections(rows, 'opened', 0, 'mine').flatMap((s) => s.rows.map((r) => r.pr.number)).sort()).toEqual([1, 2, 4, 8]);
+      expect(prSections(rows, 'opened', 'mine').flatMap((s) => s.rows.map((r) => r.pr.number)).sort()).toEqual([1, 2, 4, 8]);
     });
 
     it('counts what needs you in each', () => {
@@ -156,7 +156,9 @@ describe('prSections', () => {
     });
   });
 
-  it('by when opened, puts the open ones under the day each was opened, the newest first, snoozed ones too', () => {
+  // Sort orders the rows and Group heads them (asked 2026-12-21): by when opened, under the status
+  // headings, no day's, and with no groups all of them under none.
+  it('by when opened, lists each heading’s the newest first, and with no groups every open one, snoozed ones too', () => {
     const now = new Date(2026, 9, 14, 12).getTime();
     const day = (n: number) => new Date(2026, 9, 14 - n, 9).getTime();
     const rows = [
@@ -167,11 +169,21 @@ describe('prSections', () => {
       row(5, { createdAt: day(0) + 1000, mine: true }),
       row(6, { createdAt: day(0), state: 'merged', mergedAt: 5 }),
     ];
-    expect(prSections(rows, 'opened', now).map((s) => [s.id, s.rows.map((r) => r.pr.number)])).toEqual([
-      ['today', [5, 2]],
-      ['yesterday', [3]],
-      ['week', [1]],
-      ['older', [4]],
+    const ids = (flat: boolean) => prSections(rows, 'opened', 'all', flat).map((s) => [s.id, s.rows.map((r) => r.pr.number)]);
+    expect(ids(false)).toEqual([
+      ['requested', [1]],
+      ['mine', [5]],
+      ['others', [2, 4]],
+      ['snoozed', [3]],
+      ['done', [6]],
+    ]);
+    expect(ids(true)).toEqual([
+      ['all', [5, 2, 3, 1, 4]],
+      ['done', [6]],
+    ]);
+    // By status with no groups, in the headings' order.
+    expect(prSections(rows, 'status', 'all', true).map((s) => [s.id, s.rows.map((r) => r.pr.number)])).toEqual([
+      ['all', [1, 5, 2, 4, 3]],
       ['done', [6]],
     ]);
   });
@@ -211,7 +223,7 @@ describe('Fixing and Working', () => {
     const held = one(reviewer, { reviewRequested: true, ...reviewing });
     held.sessions.push({ lane: lane('w'), session: fx.session({ key: 'other', status: 'working' }) });
     expect(prAgentWork(held)).toBe('fixing');
-    expect(prSections([held], 'status', 0, 'all').map((s) => s.id)).toEqual(['agent']);
+    expect(prSections([held], 'status', 'all').map((s) => s.id)).toEqual(['agent']);
   });
 
   it('includes a primary that took the PR over while it is working, matching merge_waits', () => {
@@ -279,7 +291,7 @@ describe('Fixing and Working', () => {
       row(7, failing),
       row(8, { mine: true, state: 'merged', mergedAt: 5 }, ['working']),
     ];
-    const ids = (tab: 'all' | 'mine' | 'others') => prSections(rows, 'status', 0, tab).map((s) => [s.id, s.rows.map((r) => r.pr.number)]);
+    const ids = (tab: 'all' | 'mine' | 'others') => prSections(rows, 'status', tab).map((s) => [s.id, s.rows.map((r) => r.pr.number)]);
     expect(ids('all')).toEqual([
       ['requested', [6]],
       ['work', [7]],
@@ -296,7 +308,7 @@ describe('Fixing and Working', () => {
       ['drafts', [4]],
       ['done', [8]],
     ]);
-    // Sorted by when opened, there are no such sections.
-    expect(prSections(rows, 'opened', 0, 'all').some((s) => s.id === 'fixing' || s.id === 'working')).toBe(false);
+    // Sorted by when opened, the same headings.
+    expect(prSections(rows, 'opened', 'all').map((s) => s.id)).toEqual(ids('all').map(([id]) => id));
   });
 });

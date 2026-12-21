@@ -1,5 +1,6 @@
 // A list grouped by project, repo or worktree: Group by, over Sessions, PRs, Todo and Schedules;
-// Schedules also by the bot each wakes.
+// Schedules also by the bot each wakes. Group's other choices are the list's status headings, as it
+// starts, and none at all (`ListGroupBy`).
 // Non-apart sections merge into one unified list of groups so sorting orders rows underneath each
 // group without reordering the groups themselves. Groups default to alphabetical order, remember
 // user-dragged custom order per grouping kind (`order`), and put rows with no group last. Folded
@@ -11,10 +12,13 @@ import { repoOf } from './boards/rules';
 import { worktreeName } from './lanes';
 import type { Emblem, Lane } from './types';
 
-/** Whether a list is grouped, and by what. */
-export type ListGroupBy = 'none' | 'project' | 'repo' | 'worktree';
+/** How a list's rows are grouped: under its status headings (`none`, as it starts: the list is
+ *  grouped by no place, and stored so since before Status was a choice of its own), under the
+ *  projects, repos or worktrees they're in, or under no heading at all (`flat`). Either way the
+ *  folded sections at the bottom (Done & Archived, Merged & closed, Done, Finished) keep theirs. */
+export type ListGroupBy = 'none' | 'project' | 'repo' | 'worktree' | 'flat';
 /** A group of a project's, a repo's or a worktree's rows. */
-export type PlaceBy = Exclude<ListGroupBy, 'none'>;
+export type PlaceBy = Exclude<ListGroupBy, 'none' | 'flat'>;
 /** What a grouped list's groups are: projects, repos or worktrees, or (Schedules) the bots their
  *  rows wake. */
 export type GroupBy = PlaceBy | 'bot';
@@ -28,15 +32,39 @@ export interface GroupBot {
   face?: Emblem;
 }
 
-/** Group by's buttons, each tooltip saying what the list puts under a heading (`sessions`). */
-export function groupOptions(what: string): { id: ListGroupBy; label: string; icon: string; title: string }[] {
+/** One of Group by's buttons. */
+export interface GroupOption<B extends string> {
+  id: B;
+  label: string;
+  icon: string;
+  title: string;
+}
+
+/** Group by's buttons, each tooltip saying what the list puts under a heading (`sessions`), and
+ *  what its status headings are (`statuses`); a list's own (`more`: Schedules' Bot) go before None. */
+export function groupOptions<B extends string = never>(what: string, statuses: string, more: GroupOption<B>[] = []): GroupOption<ListGroupBy | B>[] {
   return [
-    { id: 'none', label: 'No groups', icon: 'layout-rows', title: `No groups: one list of ${what}` },
+    { id: 'none', label: 'Status', icon: 'list-check', title: `Group by status: ${statuses}` },
     { id: 'project', label: 'Project', icon: 'stack', title: `Group by project: each project once, with its ${what} under it` },
     { id: 'repo', label: 'Repo', icon: 'book', title: `Group by repo: each repo once, with its ${what} under it` },
     { id: 'worktree', label: 'Worktree', icon: 'folder', title: `Group by worktree: each worktree once, saying its branch and PR, its app, whether new work can start there and where it stands against the default branch, with its ${what} under it` },
+    ...more,
+    { id: 'flat', label: 'None', icon: 'list', title: `No groups: one list of ${what}, in Sort's order, under no heading` },
   ];
 }
+
+/** The place a list is grouped by, or none for one under its status headings or under none. */
+export function placeBy<B extends string>(by: B): Extract<B, PlaceBy | 'bot'> | null {
+  return by === 'none' || by === 'flat' ? null : (by as Extract<B, PlaceBy | 'bot'>);
+}
+
+/** What the View button says of Group off its default: "by repo", "by status", or for none,
+ *  "no groups". */
+export const groupWords = (label: string) => (label === 'none' ? 'no groups' : `by ${label}`);
+
+/** The id of the one section a list with no groups (`flat`) has: every row but the folded ones at
+ *  the bottom, in Sort's order, drawn under no heading. */
+export const ALL_ROWS = 'all';
 
 /** What the heading over rows in no group says for `by`. */
 export function noneLabel(by: GroupBy, worktreeNone: string): string {
