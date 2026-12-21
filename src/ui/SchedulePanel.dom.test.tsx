@@ -82,3 +82,18 @@ describe('a schedule’s panel lists the sessions its runs started, as a PR’s 
     expect(button(el, /Details/)).toBeUndefined();
   });
 });
+
+describe('a schedule’s panel says what it does as its kind has it', () => {
+  it('on spare usage: no times to miss, and the next run waits for the last rather than skipping', () => {
+    window.localStorage.clear();
+    const spare: ScheduleItem = { ...item, when: { kind: 'spare', left: 30, before: '8h' }, whenWords: 'When its account has 30% left, up to 8h before it resets' };
+    const { el } = render(panel({ item: spare }).node);
+    expect(el.textContent).toContain('While the last run still works or waits on you, the next waits for it.');
+    expect(el.textContent).not.toContain('Skips a run');
+    expect(el.textContent).not.toContain('A time missed');
+    // Other kinds say as they did.
+    const { el: timed } = render(panel().node);
+    expect(timed.textContent).toContain('Skips a run while the last one still works or waits on you.');
+    expect(timed.textContent).toContain('A time missed while the machine slept');
+  });
+});

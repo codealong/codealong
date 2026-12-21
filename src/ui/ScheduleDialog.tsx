@@ -28,7 +28,14 @@ const WHENS: { id: WhenKind; label: string; title: string }[] = [
   { id: 'watch', label: 'A watch', title: 'When a command it runs every so often prints something it hasn’t before' },
   { id: 'event', label: 'On the board', title: 'When a PR merges, a PR’s checks fail, or a todo is ready' },
   { id: 'fired', label: 'When fired', title: 'Only when a script fires it (codealong schedule fire), or you press Run now' },
+  { id: 'spare', label: 'Spare usage', title: 'When an account it starts on has much of its weekly limit left as that limit is about to reset' },
 ];
+
+/** The kinds of when a schedule may be given here: a bot's runs on a watch only where it did already
+ *  (its home machine edits the command), and never on spare usage, which starts sessions of its own. */
+function whensFor(linked: boolean, had: WhenKind) {
+  return linked ? WHENS.filter((w) => w.id !== 'spare' && (w.id !== 'watch' || had === 'watch')) : WHENS;
+}
 
 const PRESETS = ['weekdays 9:00', 'daily 18:00', 'every 2h', 'mon 9:00', 'monthly 1 9:00'];
 
@@ -57,6 +64,22 @@ const RUNS_ON_HINT: Record<ScheduleRunsOn['kind'], string> = {
   one: 'The machine it prefers runs it while it’s up and can, else the next that can, first choices before backups (Settings › Devices). Each keeps a copy, so one that’s asleep or off misses nothing.',
   every: 'Each of your machines runs it on its own; one without its worktree or account leaves it be.',
 };
+
+/** A schedule given a `when`: on spare usage, also a new session each time, one machine at a time. */
+function withWhen(d: Schedule, when: ScheduleWhen): Schedule {
+  if (when.kind !== 'spare') return { ...d, when };
+  return { ...d, when, run: d.run.to === 'new' ? d.run : { ...d.run, to: 'new' }, runsOn: d.runsOn?.kind === 'every' ? { kind: 'one' } : d.runsOn };
+}
+
+/** What it may do, and where, for a `when` of this kind: one on spare usage starts a new session on
+ *  the account with room, on one machine at a time, as each would spend the same room
+ *  (schedules/mod.rs `spare_runs`). */
+function tosFor(kind: WhenKind) {
+  return kind === 'spare' ? TOS.filter((t) => t.id === 'new') : TOS;
+}
+function runsOnFor(kind: WhenKind) {
+  return kind === 'spare' ? RUNS_ON.filter((o) => o.id !== 'every') : RUNS_ON;
+}
 
 const PLACES: { id: StartPlace | ''; label: string }[] = [
   { id: '', label: 'Out of sight' },
@@ -172,7 +195,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
 
   const when = draft.when;
   const setWhen = (w: ScheduleWhen) => {
-    setDraft((d) => ({ ...d, when: w }));
+    setDraft((d) => withWhen(d, w));
     setKept((k) => ({ ...k, [w.kind]: w }));
   };
   const setRun = (r: Partial<Schedule['run']>) => setDraft((d) => ({ ...d, run: { ...d.run, ...r } }));
@@ -253,10 +276,11 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         ) : (
           <div className="ca-field">
             <span>When</span>
-            <Seg label="When" options={linked && schedule.when.kind !== 'watch' ? WHENS.filter((w) => w.id !== 'watch') : WHENS} value={when.kind} onPick={(k) => setWhen(whenOf(k, kept))} />
+            <Seg label="When" options={whensFor(!!linked, schedule.when.kind)} value={when.kind} onPick={(k) => setWhen(whenOf(k, kept))} />
           </div>
         )}
         {when.kind === 'time' && <TimeFields when={when} setWhen={setWhen} runsOn={runsOn} linked={!!linked} />}
+        {when.kind === 'spare' && <SpareFields when={when} setWhen={setWhen} />}
         {when.kind === 'watch' && (
           <div className="ca-field">
             {linked ? <code className="ca-scheddlg-code">{when.command}</code> : <BoxText aria-label="The command it runs" lines={3} hint="gh api 'repos/acme/web/deployments?environment=production' --jq '.[0:5][] | {id, title: .sha}' -c" value={when.command} spellCheck={false} onChange={(e) => setWhen({ ...when, command: e.target.value })} />}
@@ -305,7 +329,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         {!draft.orchestrates && !linked && (
           <div className="ca-field">
             <span>Does</span>
-            <Seg label="Does" options={TOS} value={run.to} onPick={(to) => setRun({ to })} />
+            <Seg label="Does" options={tosFor(when.kind)} value={run.to} onPick={(to) => setRun({ to })} />
           </div>
         )}
         {linked && <label className="ca-field"><span>What it asks of the bot</span><BoxText aria-label="What it asks of the bot" lines={6} hint="Message for the bot" value={run.prompt} onChange={(e) => setRun({ prompt: e.target.value })} /></label>}
@@ -376,7 +400,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         {asksRunsOn(devices, schedule.runsOn) && runsAnywhere(draft) && (
           <div className="ca-field">
             <span>Runs on</span>
-            <Seg label="Runs on" options={RUNS_ON} value={runsOn.kind} onPick={(kind) => setRunsOn(kind)} />
+            <Seg label="Runs on" options={runsOnFor(when.kind)} value={runsOn.kind} onPick={(kind) => setRunsOn(kind)} />
             {runsOn.kind === 'one' && <Select label="The machine it prefers" value={runsOn.prefer ?? ''} options={preferOptions(devices, runsOn.prefer ?? '')} onPick={(prefer) => setRunsOn('one', prefer)} />}
             <small>{RUNS_ON_HINT[runsOn.kind]}</small>
           </div>
@@ -435,6 +459,39 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** How much of an account's limit is left, and how soon before it resets, for a schedule on spare
+ *  usage. The percent is shown as typed, so it can be cleared to type another. */
+function SpareFields({ when, setWhen }: { when: Extract<ScheduleWhen, { kind: 'spare' }>; setWhen: (w: ScheduleWhen) => void }) {
+  const [left, setLeft] = useState(String(when.left));
+  return (
+    <div className="ca-field">
+      <div className="ca-scheddlg-row">
+        <label className="ca-scheddlg-inline">
+          <span>At least</span>
+          <input
+            aria-label="How much of its limit is left, in percent"
+            className="ca-scheddlg-num"
+            inputMode="numeric"
+            value={left}
+            onChange={(e) => {
+              setLeft(e.target.value);
+              // What isn't a percent saves as none, which the engine says is too little.
+              setWhen({ ...when, left: /^\d{1,3}$/.test(e.target.value) ? Math.min(Number(e.target.value), 255) : 0 });
+            }}
+          />
+          <span>% left</span>
+        </label>
+        <label className="ca-scheddlg-inline">
+          <span>Up to</span>
+          <input aria-label="How long before its limit resets" className="ca-scheddlg-num" value={when.before} spellCheck={false} onChange={(e) => setWhen({ ...when, before: e.target.value })} />
+          <span>before it resets</span>
+        </label>
+      </div>
+      <small>Once for each account each time its limit comes round: a new session on an account with that much of its week left (its month, where that’s all it has). Never in the last hour before the reset.</small>
+    </div>
   );
 }
 

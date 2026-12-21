@@ -468,7 +468,8 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub problem: Option<String>,
-    /// When it runs next, for a time or a watch's check.
+    /// When it runs next, for a time or a watch's check; for one on spare usage, its next chance
+    /// (the engine's spare.rs `next_chance`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
     /// It wakes a bot whose schedules are paused (`To::Bot`, `Bot::paused`): its runs are skipped,

@@ -782,6 +782,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                 (_, true) => None,
                 (When::Time { .. }, _) => next_due(s, track, now, zone),
                 (When::Watch { every, .. }, _) => next_check(every, track),
+                (When::Spare { .. }, _) => spare::next_chance(s, track, cfg, board, now, zone),
                 _ => None,
             };
             Item {

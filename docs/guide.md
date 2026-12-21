@@ -2838,6 +2838,20 @@ usage until one goes out.
 - *When fired*: only by Run now, or by `codealong schedule fire <name>` from a script (the last
   step of a deploy, a git hook), with `--key` naming what it's for (a deploy's id), so it runs once
   for each however often it's fired, and `--title` and `--text` saying what happened.
+- *Spare usage*: once an account its sessions start on has at least *% left* (30%) of its weekly
+  limit, its monthly one where that's all it has, and that limit resets within *before it resets*
+  (8h, from 2h to 3d), a new session on that account, to spend what would otherwise go to waste.
+  The 5-hour limit never counts, and a limit at the account's cap holds it off until it eases. It
+  watches the account it names, a routing group's members (each on its own model and effort), or
+  Auto's group, or with none every account; a run goes on the account whose room set it off, the
+  one resetting soonest first. It runs once for each account each time its limit comes round (one
+  subscription under two names is one), never in the last hour before the reset, and while its
+  last run is still at work or waits on you the next account's waits for it. Its numbers are those
+  the Usage panel shows, read no more than two hours before; the row says its *Next chance*, when
+  an account with that much room now comes within its time, which the room may yet not last to. It
+  starts a new session each time, and runs on this machine or one of yours, not every one, as
+  each would spend the same room. `codealong schedule add --spare`, with `--left` and
+  `--before-reset`.
 
 Any of them can have *Only if*: a command run before each run, which goes ahead only when the
 command succeeds and prints something, and what it printed goes with it.

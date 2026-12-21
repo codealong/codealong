@@ -5758,7 +5758,8 @@ whenWords: string,
  */
 problem?: string, 
 /**
- * When it runs next, for a time or a watch's check.
+ * When it runs next, for a time or a watch's check; for one on spare usage, its next chance
+ * (the engine's spare.rs `next_chance`).
  */
 nextAt?: number, 
 /**

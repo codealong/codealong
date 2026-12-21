@@ -181,17 +181,11 @@ pub struct Spare {
     pub found: Found,
 }
 
-/// Each account `s` watches on this board, with what its numbers say: in time now, or why not.
-pub fn readings(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone) -> Vec<(String, Result<Spare, String>)> {
-    readings_with(s, cfg, board, now, zone, &|a| crate::harness::of(a).and_then(|h| h.default_model(a)))
-}
-
-/// `readings`, with the model an account starts on when none is named (`default`, what its
-/// harness's own settings say): the limits its run spends are that model's, as a start reads them
-/// (start.rs `check_model`). With no default known, every limit counts.
-fn readings_with(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone, default: &dyn Fn(&AccountCfg) -> Option<String>) -> Vec<(String, Result<Spare, String>)> {
-    let When::Spare { left, before } = &s.when else { return Vec::new() };
-    let Some(before) = duration_ms(before) else { return Vec::new() };
+/// Each account `s` watches on this board, with what its numbers say of the room a run on it would
+/// have, in time now or not, and the window that room is in. The limits its run spends are those of
+/// the model it starts on: the one named, else the account's own (`default`), as a start reads them
+/// (start.rs `check_model`); with none known, every limit.
+fn looks(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone, default: &dyn Fn(&AccountCfg) -> Option<String>) -> Vec<(On, Result<(Reading, Found), String>)> {
     let project = place(s, board).map(|l| l.project.as_str());
     let refused = crate::start::refused_accounts(&crate::start::all_sessions(&board.lanes), now);
     let watched = watched(cfg, &s.run.account, project, |a| crate::start::qualifies_on(Some(board), a, now));
@@ -201,11 +195,15 @@ fn readings_with(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn
             let on = On { account: w.account.name.clone(), model: s.run.model.clone().or(w.model), effort: s.run.effort.clone().or(w.effort) };
             let u = board.usage.iter().find(|u| u.account == on.account);
             let model = on.model.clone().or_else(|| default(w.account));
-            let reading = known(board, &on.account, u).and_then(|_| read(u, model.as_deref(), w.account.usage_cap, refused.contains(&on.account), now)).and_then(|r| in_time(&r, *left, before, now, zone).map(|_| r));
-            let spare = reading.map(|reading| Spare { found: found(&on.account, u, &reading, zone), on, reading });
-            (w.account.name.clone(), spare)
+            let reading = known(board, &on.account, u).and_then(|_| read(u, model.as_deref(), w.account.usage_cap, refused.contains(&on.account), now)).map(|r| (found(&on.account, u, &r, zone), r));
+            (on, reading.map(|(found, r)| (r, found)))
         })
         .collect()
+}
+
+/// The model an account starts on when none is named: what its harness's own settings say.
+fn own_model(a: &AccountCfg) -> Option<String> {
+    crate::harness::of(a).and_then(|h| h.default_model(a))
 }
 
 /// Whether who an account is signed in as is known, which its window's id goes by (`who`): its usage
@@ -218,6 +216,44 @@ fn known(board: &Board, account: &str, u: Option<&Usage>) -> Result<(), String> 
         Some(u) if u.signed_in_as.is_none() && !board.sign_ins.iter().any(|s| s.account == account) => Err("Who it's signed in as isn't read yet.".into()),
         _ => Ok(()),
     }
+}
+
+/// Each account `s` watches on this board, with what its numbers say: in time now, or why not.
+pub fn readings(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone) -> Vec<(String, Result<Spare, String>)> {
+    readings_with(s, cfg, board, now, zone, &own_model)
+}
+
+/// `readings`, with the model an account starts on when none is named given (`default`).
+fn readings_with(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone, default: &dyn Fn(&AccountCfg) -> Option<String>) -> Vec<(String, Result<Spare, String>)> {
+    let When::Spare { left, before } = &s.when else { return Vec::new() };
+    let Some(before) = duration_ms(before) else { return Vec::new() };
+    looks(s, cfg, board, now, zone, default)
+        .into_iter()
+        .map(|(on, r)| {
+            let account = on.account.clone();
+            let spare = r.and_then(|(reading, found)| in_time(&reading, *left, before, now, zone).map(|_| Spare { on, reading, found }));
+            (account, spare)
+        })
+        .collect()
+}
+
+/// When a schedule on spare usage next has a chance to run, for its row: now, for an account in
+/// time it hasn't run for, else the soonest an account with room enough now comes within `before`
+/// of its reset. None while no account has the room. A chance, not a time: the room may go to
+/// other work before then.
+pub fn next_chance(s: &Schedule, track: Option<&Track>, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone) -> Option<i64> {
+    let When::Spare { left, before } = &s.when else { return None };
+    let before = duration_ms(before)?;
+    let theirs: HashSet<&str> = if s.runs_on.shared() { machines::their_seen(&board.machines, &s.id) } else { HashSet::new() };
+    let ran = |id: &str| track.is_some_and(|t| t.seen.iter().any(|x| x == id)) || theirs.contains(id);
+    looks(s, cfg, board, now, zone, &own_model)
+        .into_iter()
+        .filter_map(|(_, r)| {
+            let (reading, found) = r.ok()?;
+            let room = reading.left.floor() >= f64::from(*left) && reading.reset - now >= FLOOR_MS;
+            (room && !ran(&found.id)).then(|| (reading.reset - before).max(now))
+        })
+        .min()
 }
 
 /// The accounts in time now, the soonest reset first, then the most room.
@@ -516,6 +552,24 @@ mod tests {
         // With no default known, every limit counts: the soonest reset, and the least room.
         let unknown = readings_with(&s, &c, &b, NOW, &Local, &|_| None);
         assert_eq!(unknown[0].1.as_ref().map(|x| (x.reading.meter.as_str(), x.reading.left)), Ok(("model:Claude & GPT", 60.0)));
+    }
+
+    #[test]
+    fn its_next_chance_is_when_an_account_with_room_comes_in_time() {
+        let c = cfg(vec![account("atlas", "claude"), account("borealis", "claude"), account("cirrus", "claude")]);
+        let s = spare("auto");
+        let chance = |usage: Vec<Usage>, track: Option<&Track>| next_chance(&s, track, &c, &board(usage), NOW, &Local);
+        // Atlas comes in time in 4h, borealis in 12h; cirrus hasn't the room.
+        let usage = vec![claude("atlas", 50.0, 12 * HOUR_MS, 0.0), claude("borealis", 40.0, 20 * HOUR_MS, 0.0), claude("cirrus", 80.0, 3 * HOUR_MS, 0.0)];
+        assert_eq!(chance(usage.clone(), None), Some(NOW + 4 * HOUR_MS));
+        // In time now, and not run for: now.
+        assert_eq!(chance(vec![claude("atlas", 50.0, 5 * HOUR_MS, 0.0)], None), Some(NOW));
+        // Run for already: the next account's.
+        let atlas = &usage[0];
+        let ran = Track { seen: vec![found("atlas", Some(atlas), &read(Some(atlas), None, None, false, NOW).unwrap(), &Local).id], ..Track::default() };
+        assert_eq!(chance(usage, Some(&ran)), Some(NOW + 12 * HOUR_MS));
+        // None has the room, or its reset is too near.
+        assert_eq!(chance(vec![claude("cirrus", 80.0, 3 * HOUR_MS, 0.0), claude("atlas", 50.0, HOUR_MS / 2, 0.0)], None), None);
     }
 
     #[test]
