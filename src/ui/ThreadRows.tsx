@@ -2,7 +2,7 @@
 // folded tool runs, collapsed turn folds, messages said by you or the agent (or commands you ran
 // and your answers to questions), live streaming replies, and outgoing/queued prompts.
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
@@ -10,6 +10,7 @@ import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply, recordHas } from '../liveReply';
+import { placeNotes, type ThreadNote } from '../sessionComments';
 import { plainOf, shownText } from '../threadFind';
 import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
@@ -714,4 +715,11 @@ export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: 
       {check}
     </NotYetSaid>
   );
+}
+
+/** The conversation's rows with what a team said about it among them, each where its time falls
+ *  (sessionComments.ts `placeNotes`). */
+export function RowsAndNotes({ rows, notes, fromStart, render }: { rows: ThreadRow[]; notes: readonly ThreadNote[]; fromStart: boolean; render: (r: ThreadRow) => ReactNode }) {
+  const placed = useMemo(() => placeNotes(rows, notes, fromStart), [rows, notes, fromStart]);
+  return <>{placed.map((p) => ('note' in p ? <Fragment key={`note:${p.note.id}`}>{p.note.node}</Fragment> : render(p.row)))}</>;
 }

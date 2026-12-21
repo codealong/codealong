@@ -3513,6 +3513,12 @@ looksFinished?: boolean, targets: Array<Target>, defaultTarget: string | null,
  */
 device?: DeviceTag, 
 /**
+ * Whose it is, when it's a teammate's: their shared work in a project team, which the windows
+ * list beside yours to read and comment on, never to act on (the engine's
+ * sharing/teamlanes.rs). None for your own, on any of your devices. It never goes on a board.
+ */
+teammate?: TeammateTag, 
+/**
  * The app it serves, to open in the browser: the URL set for it, or a page a server in its
  * folder serves. Only this device's own, since the link only opens here.
  */
@@ -7705,6 +7711,12 @@ offers: RepoCfg, };
 
 export type TeamIdentityView = { former?: { [key in string]: string }, verified?: { [key in string]: string }, admissions?: { [key in string]: string }, previous?: { [key in string]: string }, owners: { [key in string]: string }, requests: Array<string>, requesting: string | null, };
 
+export type TeamLanes = { 
+/**
+ * Each person once, by their name, however many computers and projects they share from.
+ */
+people: Array<Teammate>, lanes: Array<Lane>, };
+
 export type TeamMessage = { id: string, author: string, at: number, post: TeamPost, };
 
 export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, };
@@ -7712,8 +7724,6 @@ export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, 
 export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
 
 export type TeamSessionSummary = { project: string, person: string, repo: string, branch: string | null, pr: number | null, title: string | null, status: Status, lastActivity: number, offline: boolean, };
-
-export type TeamSessions = { project: string, room: string, owner: string, person: string, name: string, offline: boolean, worktrees: Array<SharedWorktree>, };
 
 export type TeamTodo = { id: string, title: string, description: string, status: TeamTodoStatus, assignee: string | null, author: string, at: number, versions: { [key in string]: string }, activity: Array<TeamTodoEvent>, };
 
@@ -7726,6 +7736,26 @@ export type TeamTodoStatus = "todo" | "inProgress" | "done";
 export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
 
 export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, includeComputers?: boolean, joinedFrom?: string, automatic?: { [key in string]: string }, sponsors?: Array<string>, contacts?: Array<TeamContact>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, todos?: Array<TeamTodo>, todoPeople?: { [key in string]: string }, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
+
+export type Teammate = { person: string, name: string, };
+
+export type TeammateTag = { 
+/**
+ * Their name in the team, as its Members list says it.
+ */
+name: string, 
+/**
+ * The person, one for all their linked computers: what the windows' people filter picks.
+ */
+person: string, 
+/**
+ * The team's room, and the member (one of their computers) whose feed it came in.
+ */
+room: string, owner: string, 
+/**
+ * That computer isn't connected: what shows is the last it shared.
+ */
+offline: boolean, };
 
 export type TerminalCaret = { x: number, y: number, 
 /**

@@ -102,7 +102,8 @@ import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, queuedKey, questionsLine, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
+import type { ThreadNote } from '../sessionComments';
+import { flash, queuedKey, questionsLine, RowsAndNotes, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -313,9 +314,16 @@ interface SessionThreadProps {
    *  `answered` is the result of the call that asked `questions`. Not where
    *  the call isn't on a page read yet, whose questions the dialog would have none of. */
   onRewind?: (answered: TranscriptItem, questions: Question[]) => void;
+  /** What a project team said about it (TeammateSession.tsx), each among what's drawn where its
+   *  time falls (sessionComments.ts `placeNotes`). */
+  notes?: readonly ThreadNote[];
+  /** Who its prompts are from, as a screen reader says them: You, or a teammate's name for theirs. */
+  you?: string;
 }
 
-export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind }: SessionThreadProps) {
+const NO_NOTES: readonly ThreadNote[] = [];
+
+export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind, notes = NO_NOTES, you = 'You' }: SessionThreadProps) {
   const [items, setItems] = useState<TranscriptItem[]>([]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
@@ -959,7 +967,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
     const foot = goesOn && keyOf(it) === headings.open ? undefined : headings.footed.get(keyOf(it));
-    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? 'You' : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
+    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? you : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
   };
 
   if (failedView) {
@@ -997,7 +1005,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {!loaded && <Reading what="Reading the conversation…" place="session" late />}
               {/* The start of the session says itself: the first prompt is at the top. */}
               {loaded && before != null && <div className="ca-thread-start">Loading earlier…</div>}
-              {rows.map(renderRow)}
+              <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} render={renderRow} />
               {/* Opening a session Codealong runs itself shows this conversation again: there's
                   nowhere else to look for the message. */}
               {showing.map((a) => (

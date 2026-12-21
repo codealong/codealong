@@ -449,6 +449,9 @@ function forkActions(s: Session, can: SessionCan): Pick<SessionActions, 'fork' |
 }
 
 export function sessionActions(lane: Lane, s: Session, can: SessionCan): SessionActions {
+  // A teammate's session is theirs: nothing Codealong does to a session reaches it, so no key or
+  // button acts on it (teammates.ts).
+  if (lane.teammate) return { askAside: () => {}, copyId: { label: 'Copy session ID', enabled: false, run: () => {} } };
   readAccounts();
   const { report } = can;
   const here = !shortOf(s.key);
@@ -832,6 +835,7 @@ function listenItem(lane: Lane, s: Session, report: Report): MenuAction | undefi
 
 /** A session's menu, as every window has it. */
 export function sessionMenu(lane: Lane, s: Session, can: SessionCan, from?: 'message'): MenuSpec {
+  if (lane.teammate) return teammateMenu(lane.teammate.name, s, can);
   const extras = {
     heading: can.heading ? [{ label: `${s.title} · ${lane.callsign}`, enabled: false, run: () => {} }] : [],
     todos: can.todos ?? [],
@@ -843,6 +847,12 @@ export function sessionMenu(lane: Lane, s: Session, can: SessionCan, from?: 'mes
   // A card appends the session menu below the message's own fork point.
   if (from === 'message') delete actions.fork;
   return laidOut(SESSION_MENU, actions, extras, can.keys);
+}
+
+/** A teammate's session's menu: whose it is, and its title to copy. What's said about it goes in
+ *  its panel's box, for the team. */
+function teammateMenu(name: string, s: Session, can: SessionCan): MenuSpec {
+  return [{ label: `${name}’s, shared with the team`, enabled: false, run: () => {} }, 'separator', copyItem('Copy title', s.title, 'title', can.report) as MenuAction];
 }
 
 /** What a window can do to several sessions picked together (the main window's Sessions), as

@@ -20,6 +20,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { sendAhead } from './ahead';
 import { inTauri, onTerminalWindows, onWindowKeys, saveAttachment, sessionTerminals, terminalClose, terminalOpen, terminalWindows, windowKeys } from './api';
 import { shortOf } from './devices';
+import { isTeammateKey } from './teammates';
 import { addToDraft } from './drafts';
 import { errorText } from './report';
 import { attachmentRef } from './todos';
@@ -131,8 +132,8 @@ function showTheirs(key: string): () => void {
 
 /** A session's terminals of Codealong's own, for a place in the window that shows it: this Mac's
  *  as the board lists them (`here`), or, for a session on another Mac that shows them here, as
- *  that Mac lists them; none from one that doesn't (away, or from before), for which the place
- *  shows no drawer. */
+ *  that Mac lists them; none from one that doesn't (away, or from before), nor for a teammate's
+ *  session, for which the place shows no drawer. */
 export function useSessionTerminals(key: string, here: TerminalGlance[] | undefined, device: DeviceView | null | undefined): TerminalGlance[] | undefined {
   const there = theirsShown(key, device);
   const subscribe = useCallback(
@@ -147,6 +148,8 @@ export function useSessionTerminals(key: string, here: TerminalGlance[] | undefi
     [key, there],
   );
   const list = useSyncExternalStore(subscribe, () => (there ? theirTerminalsOf(key) : NO_TERMINALS));
+  // A teammate's session has none of yours, here or anywhere.
+  if (isTeammateKey(key)) return undefined;
   if (!shortOf(key)) return here;
   return there ? list : undefined;
 }

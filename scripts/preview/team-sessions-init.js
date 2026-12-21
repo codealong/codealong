@@ -1,51 +1,95 @@
-// Two teammates in Sessions. The first publishes from a linked computer.
-// Only opening a shared row can ask for transcript text.
+// Two teammates beside your own sessions, under All projects. Sam shares from a linked computer
+// (`laptop`) in Kestrel, a session with a helper under it; Maya from Northwind. Their worktrees are
+// lanes as the engine makes them (fake-tauri.js `teammateLane`). A teammate's conversation is read through `session_page` with its
+// team key, and Sam's already has a comment from Alex.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
   var now = Date.now();
   var views = {};
-  var feeds = [];
-  function add(project, owner, person, name, repo, branch, title, state, minutes) {
-    var session = {id: 's', title: title, status: state, at: now - minutes * 60000, conversation: true};
-    var worktrees = [{id:'w', repo:repo, branch:branch, pr:null, sessions:[session]}];
-    feeds.push({project:project, room:project, owner:owner, person:person, name:name, offline:false, worktrees:worktrees});
+  var lanes = [];
+  var people = [];
+  var built;
+  var read = new Promise(function (resolve) { built = resolve; });
+  window.teamReads = [];
+  window.teamPosts = [];
+
+  function view(project, owner, person, name) {
     var owners = {};
     if (person !== owner) owners[owner] = person;
-    views[project] = {
-      me:'me', host:'me', room:project, waiting:false, online:true, channels:['general'], pending:[],
-      members:[{id:'me',name:'Alex',comment:true},{id:person,name:name,comment:true}],
-      identity:{owners:owners,requests:[],requesting:null},
-      messages:[], queued:[], unread:[], localKeys:{}, error:null, options:{activity:true,titles:true,conversations:true,todos:false},
-      active:[{member:owner,presence:{looking:null,typing:false},feed:{worktrees:worktrees,todos:[]}}]
+    var v = views[project] = {
+      me: 'me', host: 'me', room: project, waiting: false, online: true, channels: ['general'], pending: [],
+      members: [{id: 'me', name: 'Alex', comment: true}, {id: person, name: name, comment: true}],
+      identity: {owners: owners, requests: [], requesting: null},
+      messages: [], queued: [], unread: [], localKeys: {}, error: null,
+      options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false},
+      active: [{member: owner, presence: {looking: null, typing: false}, feed: {worktrees: [], todos: []}}]
     };
-    if (person !== owner) views[project].members.push({id:owner, name:'Laptop', comment:true});
+    if (person !== owner) v.members.push({id: owner, name: 'Laptop', comment: true});
+    people.push({person: person, name: name});
+    return v;
   }
-  add('Kestrel','laptop','sam','Sam','kestrel/mobile','onboarding','Review account setup','working',1);
-  add('Northwind','maya','maya','Maya','northwind/shop','billing','Verify invoice totals','idle',9);
-  feeds[0].worktrees[0].sessions.push({id:'helper', parent:'s', title:'Check sign-in on mobile', status:'working', at:now, conversation:true});
+
+  // The teams are there from the start, as Team reads them before the board is in.
+  view('Kestrel', 'laptop', 'sam', 'Sam');
+  view('Northwind', 'maya', 'maya', 'Maya');
+  views.Kestrel.messages.push({id: 'c1', author: 'me', at: now - 90000,
+    post: {topic: {kind: 'session', owner: 'laptop', id: 's'}, body: 'Does this cover the invite step too?', anchor: null, reply: null, mention: [], link: null, action: 'discuss'}});
+
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     var value = real(cmd, args, options);
     if (cmd !== 'get_board') return value;
     return value.then(function (board) {
-      board.lanes.forEach(function (lane) {
-        var v = views[lane.project];
-        if (!window.mineTarget && lane.project === 'Northwind' && lane.sessions.length) {
-          window.mineTarget = {kind:'session', laneId:lane.id, key:lane.sessions[0].key};
+      if (!lanes.length) {
+        var template = window.plainLane(board);
+        lanes.push(window.teammateLane(template, {project: 'Kestrel', room: 'Kestrel', owner: 'laptop', person: 'sam', name: 'Sam', repo: 'kestrel/mobile', branch: 'onboarding', sessions: [
+          ['s', 'Review account setup', 'working', 1],
+          ['helper', 'Check sign-in on mobile', 'idle', 2, 'Waiting on Sam', 's']
+        ]}));
+        lanes.push(window.teammateLane(template, {project: 'Northwind', room: 'Northwind', owner: 'maya', person: 'maya', name: 'Maya', repo: 'northwind/shop', branch: 'billing', sessions: [
+          ['s', 'Verify invoice totals', 'idle', 9, 'Finished, for Maya to look at']
+        ]}));
+        built();
+      }
+      board.lanes.forEach(function (l) {
+        var v = views[l.project];
+        if (!window.mineTarget && l.project === 'Northwind' && l.sessions.length) {
+          window.mineTarget = {kind: 'session', laneId: l.id, key: l.sessions[0].key};
         }
-        if (v) lane.sessions.forEach(function (s) {v.localKeys['local-' + s.key] = s.key;});
+        if (v) l.sessions.forEach(function (s) { v.localKeys['local-' + s.key] = s.key; });
       });
       return board;
     });
   };
-  window.teamReads = [];
-  window.teamPosts = [];
   mockInvoke({
-    team_counts: {Kestrel:0,Northwind:0},
-    team_sessions: function (args) {return feeds.filter(function (f) {return !args.project || args.project === f.project;});},
-    team_view: function (args) {return views[args.project] || null;},
-    team_page: function (args) {window.teamReads.push(args); return {before:null, turns:[]};},
-    team_change: function (args) {window.teamPosts.push(args); return null;}
+    team_counts: {Kestrel: 0, Northwind: 0},
+    team_lanes: function (args) {
+      return read.then(function () {
+        var shown = lanes.filter(function (l) { return !args.project || args.project === l.project; });
+        return {people: people, lanes: shown};
+      });
+    },
+    team_view: function (args) { return views[args.project] || null; },
+    session_page: function (args, next) {
+      if (args.key.indexOf('team:') !== 0) return next();
+      window.teamReads.push(args);
+      var at = now - 5 * 60000;
+      return {before: null, after: at + 60000, items: [
+        {at: at, kind: 'you', text: 'Set up the account flow end to end', cursor: at, n: 0},
+        {at: at + 60000, kind: 'agent', text: 'The account flow is wired up: sign-up, verification and the first project.', cursor: at + 60000, n: 1}
+      ]};
+    },
+    session_newer: function (args, next) {
+      if (args.key.indexOf('team:') !== 0) return next();
+      return {before: null, after: args.after, items: []};
+    },
+    team_change: function (args) {
+      window.teamPosts.push(args);
+      if (args.change.kind === 'post') {
+        views[args.project].messages.push({id: 'c' + (views[args.project].messages.length + 1), author: 'me', at: Date.now(), post: args.change.post});
+      }
+      return null;
+    }
   });
 })();

@@ -282,6 +282,17 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     Ok(result)
 }
 
+/// A teammate's session's conversation by the key a window lists it by (teamlanes.rs), in the
+/// project whose team has that room.
+pub fn page_by_key(engine: &Handle, key: &super::teamlanes::Key, before: Option<u64>) -> Result<SharedPage> {
+    let project = {
+        let s = started(engine)?;
+        let state = s.lock();
+        state.local.rooms.iter().find(|(_, r)| r.id == key.room).map(|(name, _)| name.clone()).ok_or_else(|| anyhow!("No shared project."))?
+    };
+    page(engine, &project, &key.owner, &key.id, before)
+}
+
 pub fn page(engine: &Handle, project: &str, member: &str, session: &str, before: Option<u64>) -> Result<SharedPage> {
     let s = started(engine)?;
     let (id, mine) = {

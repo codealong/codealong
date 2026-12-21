@@ -7106,18 +7106,35 @@ access. Other people can keep what they've already seen.
 
 ### See a teammate’s sessions
 
-In **Sessions**, **All** includes a **Teammates** section above your own sessions.
-Choose **Mine** for just your computers or pick one or more names at the end of the bar over the
-list, across from View.
-Pick a name again to remove it. **All** clears the selection. The filter remembers your
-selection on this computer. With **All projects** selected, each row names the project.
-The same person's linked computers share one filter. A teammate only appears with
-sessions they've published. Search matches shared titles, people, projects, repositories,
-branches and PR numbers. Device, agent and label filters apply to your own work.
+**Sessions** lists your own sessions, as it starts: **Mine** is picked at the end of the bar
+over the list, across from View. Pick a teammate's name there too to list their shared
+sessions beside yours, or pick **Mine** again to leave yours out and see only theirs. **All**
+lists yours and every teammate's. Picking the one name that's left keeps it. The choice is
+remembered on this computer, and the same person's linked computers are one name.
 
-Choose a shared row to open its read-only conversation and discussion in **Team**.
-The list never loads conversation text. An offline team keeps the last shared activity,
-and the conversation can open again once its computer reconnects.
+A teammate's session is a row like yours, under the same headings, with their name on a badge
+where another of your machines would show its name. None of theirs is ever **Needs you** or
+**Your turn**: theirs waits on them, not you. Their agent at work is **Working**, and the rest
+are **Idle**, saying what they wait on (*Waiting on Sam*, *Finished, for Sam to look at*). A
+helper waits under its session, on its helpers chip, as yours do. Rows from a computer that's
+offline are dimmed and say so, as last shared. With **All projects** selected, each row names
+the project. Search matches their titles and names, repositories, branches and PR numbers.
+Device, agent and label filters go by what only your own sessions have, so they leave teammates'
+out. Nothing of a teammate's counts in what waits on you, the floating bar or the notch.
+
+Choose one of their rows to open it in the session's own panel, read only: its conversation as
+they share it (their prompts, with their name under each, and their agent's replies), with no
+terminal, no actions and nothing to open. Where the box to write to its agent would be, a box
+writes a **comment** for the team instead (**Enter** posts it; type **@** to tell someone). It
+goes to the team's discussion of that session, never to their agent. Comments show in the
+conversation where their time falls, on their side as on yours: comments on a session of yours
+show in your own panel, and showing them marks them read. Without comment access the box says
+the session is read only for you.
+
+The list never loads conversation text: a session's turns are read from its computer only when
+you open it. An offline team keeps the last shared activity, and the conversation can open again
+once its computer reconnects. A session's discussion in **Team** (a row in Inbox, a link in a
+message) opens the session in **Sessions**, its person picked too.
 
 ### Check for overlapping work from the command line
 
@@ -7153,7 +7170,7 @@ works, with or without @. Only after checking the preview, repeat the command wi
 sharing permission can invalidate the preview. It expires within ten minutes.
 
 Each of Alex’s linked team computers receives the same message, “An agent shared this
-session.” Open its link to see the session and discussion. The command reports when the
+session.” Open its link to see the session in **Sessions**, with its comments. The command reports when the
 message is queued. Delivery can wait for the computers to reconnect. A link grants no
 additional access. Conversation text still loads on demand if shared, and files stay local.
 
@@ -7201,10 +7218,10 @@ Use a build with team todos on each computer to plan together.
   deliver mentions to **Team › Mentions**. A direct message can only mention its recipient.
   A new mention in a team todo title or description also posts that field to **#general**.
   Assignment is separate.
-- In a published session's agent prompt, **Draft in team discussion** copies the text into
-  an editable discussion draft. Review it and choose **Send** there to notify the people
-  you mentioned. Sending to the agent alone never creates a team message. The ordinary
-  conversation sharing setting still applies to the prompt.
+- In a published session's agent prompt, naming a teammate with **@** offers **Comment for the
+  team**, which posts the text as a comment on that session instead of sending it to the agent,
+  and tells the people you named. Sending to the agent alone never creates a team message. The
+  ordinary conversation sharing setting still applies to the prompt.
 
 - Pick a channel or a person in the sidebar. **Enter** sends, **Shift+Enter**
   adds a line. Hover over a message to reply in a side panel, react or save it on this
@@ -7222,15 +7239,14 @@ Use a build with team todos on each computer to plan together.
   session. A single PR lists everyone who shared it. In a direct conversation **Follow**
   opens the public topic that teammate is viewing. Private conversations never announce
   their topic or typing.
-- Open a session or PR to discuss it. The owner can also open **Discussion** in a shared
-  session's header. **Comment** on a particular turn, reply, resolve a comment, suggest a
-  change, request changes or leave a handoff. Review decisions stay in Codealong. Only the
-  person running an agent can give it instructions or answer an approval.
-- Choose **Select for draft** on one or more messages. **Draft for agent** adds the selected, attributed feedback to
-  your own session's editable draft. **Draft for bot** does the same for a local bot with an
-  active session in this project. **Draft new session** opens the quick panel. You can
-  also select shared turns and draft a new session from those excerpts. You choose whether
-  to send. A team member never gets access to your shell or a way to start an agent on your Mac.
+- A session's discussion is its comments, in its own panel in **Sessions** (*See a teammate’s
+  sessions*). Open a PR to discuss it: reply, resolve a comment, suggest a change, request
+  changes or leave a handoff. Review decisions stay in Codealong. Only the person running an
+  agent can give it instructions or answer an approval.
+- Choose **Select for draft** on one or more messages. **Draft for bot** adds the selected,
+  attributed feedback to a local bot's editable draft with an active session in this project.
+  **Draft new session** opens the quick panel. You choose whether to send. A team member never
+  gets access to your shell or a way to start an agent on your Mac.
 - The host can add channels. Messages, linked work and mentions in them and in session and
   PR discussions are visible to the whole team, including people who join later. Choose a
   person's name under **Direct messages** for a private exchange. Read state is yours.

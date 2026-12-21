@@ -7,7 +7,7 @@
 // stands against the default branch.
 
 import { REUSE_WORDS } from '../reusable';
-import { DeviceBadge } from './DeviceBadge';
+import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
@@ -41,9 +41,9 @@ function laneSub(lane: Lane): { sub: string; branch: string | null } {
   return { branch, sub: branch && branch !== worktreeName(lane) ? `${lane.repo} · ${middleTruncate(branch, 40)}` : lane.repo };
 }
 
-/** A worktree on another of your devices, a device that's away included: its rows are dimmed. */
+/** A worktree on another of your devices, a device that’s away included, or a teammate’s shared from a computer that’s away: its rows are dimmed. */
 function away(lane: Lane): boolean {
-  return lane.device ? !lane.device.online : false;
+  return lane.device ? !lane.device.online : !!lane.teammate?.offline;
 }
 
 /** Lines added and removed against the default branch, and a dot for uncommitted files. */
@@ -777,7 +777,8 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   );
   // Another device's session says so outside its chips, which fold away when the row is short of
   // room; under its worktree's heading, or its session's row for a helper, that says it already.
-  const device = !nested && !inWorktree && lane.device && <DeviceBadge device={lane.device} now={now} />;
+  // A teammate's says whose it is the same way.
+  const device = !nested && !inWorktree && (lane.device ? <DeviceBadge device={lane.device} now={now} /> : lane.teammate ? <TeammateBadge teammate={lane.teammate} /> : null);
   return (
     <Row
       id={domId}
@@ -898,6 +899,7 @@ export function sameAgentLane(a: Lane, b: Lane): boolean {
     a.origin === b.origin &&
     a.reuse === b.reuse &&
     looseEqual(a.device, b.device, 2) &&
+    looseEqual(a.teammate, b.teammate, 2) &&
     looseEqual(a.pr, b.pr, 3) &&
     looseEqual(a.git, b.git, 2)
   );

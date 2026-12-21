@@ -1,50 +1,80 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/team-sessions-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/team-sessions-check.js
+// Teammates' sessions are rows like yours with their name on a badge, listed only once picked
+// (Mine is where it starts), and open in the session's own panel, read only, its box writing a
+// comment for the team. Comments show in the conversation, yours on your own sessions too.
 (async function () {
-  function pick(word) { all('.ca-session-people button').find(function (b) {return b.textContent === word;}).click(); }
-  function rows(n) { return waitFor(function () {return all('.ca-shared-row').length === n;}); }
-  await rows(3);
-  var helper = q('.ca-shared-row.is-helper');
-  check('helper under the session on the right computer', helper.textContent.includes('Check sign-in') &&
-    helper.previousElementSibling.textContent.includes('account setup'));
-  check('all projects starts with local and shared sessions', !!q('.ca-lane:not(.ca-shared-row)') && q('.ca-session-people button[aria-pressed=true]').textContent === 'All');
-  pick('Mine'); await rows(0);
-  check('mine keeps local sessions', !!q('.ca-lane'));
-  pick('All'); await rows(3);
-  pick('Sam'); await rows(2);
-  check('one person hides private rows', !q('.ca-lane:not(.ca-shared-row)') && q('.ca-shared-row').textContent.includes('account setup'));
-  pick('Maya'); await rows(3);
-  pick('Maya'); await rows(2);
-  check('filtering reads no transcripts', window.teamReads.length === 0);
-  q('.ca-shared-row.is-helper button').click();
-  await waitFor('.ca-team-transcript');
-  // The transcript is drawn before its effect asks for the page, and a slow runner's poll
-  // lands between the two: wait for the read itself.
-  var read = await waitFor(function () { return window.teamReads[0]; }, null, 'the transcript asked for its page');
-  check('opens from the publishing computer in the right team', read.project === 'Kestrel' && read.member === 'laptop');
-  var box = await waitFor('.ca-team-compose textarea');
-  box.focus();
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'Can you review @sa');
-  box.dispatchEvent(new Event('input',{bubbles:true}));
-  box.dispatchEvent(new KeyboardEvent('keyup',{key:'a',bubbles:true}));
+  function pick(word) { all('.ca-session-people button').find(function (b) { return b.textContent === word; }).click(); }
+  function pressed() { return all('.ca-session-people button[aria-pressed=true]').map(function (b) { return b.textContent; }).join(','); }
+  function badges() { return all('.ca-lane .ca-devbadge.is-teammate').map(function (b) { return b.textContent; }); }
+  function own() { return all('.ca-lane.is-agent').filter(function (r) { return !r.querySelector('.ca-devbadge.is-teammate'); }).length; }
+  // A row is selected as the button goes down; it comes up again, or React takes it as held.
+  function choose(row) {
+    row.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, button: 0}));
+    row.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, button: 0}));
+  }
+  function type(box, text) {
+    box.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, text);
+    box.dispatchEvent(new Event('input', {bubbles: true}));
+    box.dispatchEvent(new KeyboardEvent('keyup', {key: 'a', bubbles: true}));
+  }
+
+  await waitFor('.ca-session-people');
+  await waitFor(function () { return own() > 0; });
+  check('Mine is where it starts, with no teammate’s session', pressed() === 'Mine' && badges().length === 0);
+
+  pick('Sam');
+  await waitFor(function () { return badges().length === 1; });
+  check('a teammate’s session is a row like yours, with their name on its badge', badges()[0] === 'Sam' && own() > 0 && !q('.ca-shared-row'));
+  var sam = all('.ca-lane.is-agent').find(function (r) { return r.querySelector('.ca-devbadge.is-teammate'); });
+  check('their helper waits under its session, on its chip', sam.textContent.includes('Review account setup') && !all('.ca-lane').some(function (r) { return r.textContent.includes('Check sign-in'); }));
+  check('nothing of theirs waits on you', !all('.ca-lane.is-agent').some(function (r) { return r.querySelector('.ca-devbadge.is-teammate') && (r.classList.contains('is-needs') || r.classList.contains('is-unread')); }));
+
+  pick('Mine');
+  await waitFor(function () { return own() === 0 && badges().length === 1; });
+  check('leaving yours out lists theirs alone', pressed() === 'Sam');
+  pick('All');
+  await waitFor(function () { return badges().length === 2 && own() > 0; });
+  check('All lists yours and every teammate’s', badges().sort().join() === 'Maya,Sam');
+  check('listing them reads the conversation of none but one shown', window.teamReads.every(function (r) { return !q('.ca-lane.is-selected') || r.key !== 'team:Kestrel:laptop:helper'; }));
+
+  choose(all('.ca-lane.is-agent').find(function (r) { return r.textContent.includes('Review account setup'); }));
+  var read = await waitFor(function () { return window.teamReads.find(function (r) { return r.key === 'team:Kestrel:laptop:s'; }); }, null, 'the conversation asked for its page');
+  check('its conversation is read by its team key', !!read);
+  await waitFor(function () { return q('.ca-sessinsp .ca-thread') && q('.ca-sessinsp .ca-thread').textContent.includes('account flow is wired up'); });
+  check('the panel is the session’s own, with their name where Open in goes', !!q('.ca-sessinsp-tools .ca-devbadge.is-teammate') && !all('.ca-sessinsp-tools button').some(function (b) { return /^Open/.test(b.textContent); }));
+  check('their prompt says whose it is', q('.ca-sessinsp .ca-thread').textContent.includes('Sam'));
+  check('a comment shows in the conversation', !!q('.ca-sessinsp .ca-comment') && q('.ca-sessinsp .ca-comment').textContent.includes('invite step'));
+  check('nothing to send its agent', !all('.ca-sessinsp textarea').some(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }));
+
+  var box = await waitFor('.ca-composer.is-comment textarea');
+  check('its box writes a comment for the team', !!q('.ca-composer.is-comment .ca-comment-for') && q('.ca-composer.is-comment .ca-comment-for').textContent.includes('not Sam’s agent'));
+  type(box, 'Can you look at this @sa');
   (await waitFor('.ca-mention-options button')).click();
-  await waitFor(function () { return box.value.trim() === 'Can you review @Sam'; });
-  check('completion uses the person', box.value.trim() === 'Can you review @Sam');
-  q('.ca-team-compose [aria-label=Send]').click();
-  var sent = await waitFor(function () { return window.teamPosts.find(function (w) {return w.change.kind === 'post';}); });
-  check('discussion targets that publisher and mentions the person', sent.change.post.topic.owner === 'laptop' && sent.change.post.topic.id === 'helper' && sent.change.post.mention.join() === 'sam');
-  all('.ca-side .ca-nav').find(function (b) {return b.querySelector('.ca-nav-label')?.textContent === 'Sessions';}).click();
-  await rows(2);
+  await waitFor(function () { return box.value.trim() === 'Can you look at this @Sam'; });
+  q('.ca-composer.is-comment [aria-label=Comment]').click();
+  var sent = await waitFor(function () { return window.teamPosts.find(function (w) { return w.change.kind === 'post'; }); });
+  check('a comment goes to that publisher’s session and tells the one named', sent.change.post.topic.owner === 'laptop' && sent.change.post.topic.id === 's' && sent.change.post.mention.join() === 'sam');
+  await waitFor(function () { return box.value === ''; });
+
+  // From Team, where what's said about it led: listed again once picked, with Sam picked too.
+  pick('Mine');
+  await waitFor(function () { return pressed() === 'Mine' && badges().length === 0; });
+  all('.ca-side .ca-nav').find(function (b) { return b.querySelector('.ca-nav-label')?.textContent === 'Team'; }).click();
+  (await waitFor('.ca-team-result')).click();
+  await waitFor(function () { return pressed() === 'Mine,Sam'; });
+  await waitFor('.ca-lane.is-selected .ca-devbadge.is-teammate');
+  check('Team opens a session’s discussion in Sessions, its person listed and it picked', !q('.ca-team-transcript') && !!q('.ca-sessinsp .ca-comment'));
+
+  // One of yours: someone named in your box is offered a comment instead.
   window.__emit('reveal', window.mineTarget);
-  await rows(3);
-  check('opening a personal session widens a teammate-only filter', !!q('.ca-lane:not(.ca-shared-row)'));
-  var prompt = await waitFor('.ca-composer-field textarea');
-  prompt.focus();
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(prompt,'@Maya look at this');
-  prompt.dispatchEvent(new Event('input',{bubbles:true}));
-  var share = await waitFor(function () { return all('.ca-composer button').find(function (b) {return b.textContent.includes('Draft in team discussion');}); });
-  check('typing in the agent prompt posts nothing', window.teamPosts.length === 1);
+  var prompt = await waitFor(function () { return all('.ca-composer-field textarea').find(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }); });
+  type(prompt, '@Maya look at this');
+  var share = await waitFor(function () { return all('.ca-composer button').find(function (b) { return b.textContent.includes('Comment for the team'); }); });
+  var before = window.teamPosts.length;
   share.click();
-  await waitFor(function () {return q('.ca-team-compose textarea')?.value === '@Maya look at this';});
-  check('sharing stages a separate draft for review', window.teamPosts.length === 1 && q('.ca-team-head').textContent.includes('Northwind'));
+  var mine = await waitFor(function () { return window.teamPosts.length > before && window.teamPosts[window.teamPosts.length - 1]; });
+  check('naming a teammate in your box posts it as a comment on your session, not to its agent', mine.change.post.topic.owner === 'me' && mine.change.post.body === '@Maya look at this');
+  await waitFor(function () { return prompt.value === ''; });
   done();
 })().catch(stopped);

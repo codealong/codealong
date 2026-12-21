@@ -61,14 +61,13 @@ import { closedWord, isOpen, newId, nextColor, panelTodos, STATUS_WORD as TODO_W
 import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
 import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
-import { DeviceBadge } from './DeviceBadge';
+import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { DoneAfterChip, FlagChip, InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
 import { ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
-import { TeamButton } from './ProjectTeam';
 import { ProjectIcon, ProjectPrefix, useProjectAvatar } from './ProjectSaid';
 import { PrChipCard } from './PrLink';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
@@ -578,6 +577,21 @@ function CameTree({
   );
 }
 
+/** What the header has first among its tools, for where the session is: another machine's badge
+ *  for one there, a teammate's name for theirs, which opens nowhere here, else its places to open it
+ *  in, or the one it lives in, none where it shows already. */
+function OpenSlot({ session: s, lane, device, targets, leads, shownHere, terminal, now, onOpen }: { session: Session; lane: Lane; device: SessionHeaderProps['device']; targets: Target[]; leads: string | null; shownHere: boolean; terminal: string; now: number; onOpen: (target: string) => void }) {
+  if (lane.teammate) return <TeammateBadge teammate={lane.teammate} />;
+  if (device) return <DeviceBadge device={device} now={now} full />;
+  if (targets.length > 0) return <OpenInMenu targets={targets} defaultId={leads} onOpen={onOpen} size="sm" variant="secondary" />;
+  if (shownHere) return null;
+  return (
+    <Button size="sm" icon="arrow-up-right" onClick={() => onOpen(s.openTarget)}>
+      {s.hosted ? 'Show in main window' : `Open in ${sessionPlace(s, terminal)}`}
+    </Button>
+  );
+}
+
 export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
@@ -660,15 +674,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         )}
         {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
         <div className="ca-sessinsp-tools">
-          {device ? (
-            <DeviceBadge device={device} now={now} full />
-          ) : targets.length > 0 ? (
-            <OpenInMenu targets={targets} defaultId={leads} onOpen={onOpen} size="sm" variant="secondary" />
-          ) : shownHere ? null : (
-            <Button size="sm" icon="arrow-up-right" onClick={() => onOpen(s.openTarget)}>
-              {s.hosted ? 'Show in main window' : `Open in ${sessionPlace(s, apps.terminal)}`}
-            </Button>
-          )}
+          <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} onOpen={onOpen} />
           {besideOpen}
           {toMain && (
             <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={`${toMain.label}: Codealong’s window comes forward on this session`} className="ca-sessinsp-tomain" onClick={toMain.run}>
@@ -701,7 +707,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
               onClick={onMaximize}
             />
           )}
-          {!compact && <Button variant="ghost" size="sm" icon="info-circle" aria-label="Details" aria-expanded={details} title={details ? 'Hide the details' : 'Details: its account, ID, folder, times and what it cost'} className={details ? 'ca-sessinsp-detailsbtn is-on' : 'ca-sessinsp-detailsbtn'} onClick={() => setDetails(!details)} />}
+          {!compact && !lane.teammate && <Button variant="ghost" size="sm" icon="info-circle" aria-label="Details" aria-expanded={details} title={details ? 'Hide the details' : 'Details: its account, ID, folder, times and what it cost'} className={details ? 'ca-sessinsp-detailsbtn is-on' : 'ca-sessinsp-detailsbtn'} onClick={() => setDetails(!details)} />}
           {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Snooze, archive, pin, rename, fork, copy and more" onClick={(e) => onMenu(below(e.currentTarget))} />}
           {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
         </div>
@@ -745,7 +751,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
                 <BranchLabel branch={branch} />
               </>
             )}
-            {!accountBelow && (
+            {!accountBelow && !lane.teammate && (
               <>
                 <span aria-hidden="true">·</span>
                 <AccountLabel session={s} />
@@ -773,10 +779,9 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         <PreviewChip preview={lane.preview} now={now} onOpen={() => onOpen('l|preview')} />
         <DoneAfterChip session={s} onCancel={actions?.doneAfter?.run} />
         <InsightChips session={s} />
-        <TeamButton session={s.key} project={lane.project} />
         <PeerTalkChips session={s} now={now} onShowSession={onShowSession} onSessionMenu={onSessionMenu} />
         <OtherOwnerChips session={s} prs={prs} todo={current} onShowSession={onShowSession} />
-        <SessionLabels session={s} relabel={actions?.relabel} adds={!compact} />
+        <SessionLabels session={s} relabel={actions?.relabel} adds={!compact && !lane.teammate} />
         {!allTodos && current && (
           <button type="button" className="ca-sessinsp-todo" title={`${current.title || 'Untitled'} · ${TODO_WORD[current.status]}.${onShowTodo ? ' Show the todo.' : ''}`} onClick={() => onShowTodo?.(current)}>
             <TodoGlyph status={current.status} />

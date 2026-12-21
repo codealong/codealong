@@ -1,0 +1,244 @@
+//! Teammates' shared work as the windows list it beside yours, as they list your other devices'
+//! (peers.rs): each publisher's shared worktrees as lanes tagged with whose they are
+//! (`Lane::teammate`), each shared session in them a session there, and a shared session's turns
+//! as a page of its conversation. Read only: a window comments on them through the team, and
+//! nothing Codealong does to a session reaches one, since no key here is any harness's.
+//!
+//! Only windows read these, through `team_caller` (calls.rs). None goes on the board, to another of
+//! your devices or to an agent, whose summary of teammates' work is `team_session_index`.
+
+use codealong_peer::sharing::{SharedPage, SharedSession, SharedWorktree};
+use serde::Serialize;
+use crate::model::{Checks, Helper, Lane, Merge, Pr, Session, Status, TeammateTag};
+use crate::transcript::{WireItem, WirePage};
+use super::team::TeamSessions;
+
+/// What every teammate's session and worktree key starts with: no harness's key does, nor another
+/// device's (`@<short>:`).
+pub const PREFIX: &str = "team:";
+
+/// Where a teammate's session is shared: the team's room, the member whose feed shares it (one of
+/// their computers), and its id in that feed. A key is the three after `PREFIX`, each hex.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub room: String,
+    pub owner: String,
+    pub id: String,
+}
+
+impl Key {
+    /// The key a window knows a teammate's session or worktree by. This is the one place its form
+    /// is written.
+    pub fn of(room: &str, owner: &str, id: &str) -> String {
+        format!("{PREFIX}{room}:{owner}:{id}")
+    }
+
+    /// A teammate's session key, or none for any other.
+    pub fn parse(key: &str) -> Option<Key> {
+        let mut parts = key.strip_prefix(PREFIX)?.split(':');
+        let (room, owner, id) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() || [room, owner, id].iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        Some(Key { room: room.into(), owner: owner.into(), id: id.into() })
+    }
+}
+
+/// A teammate the people filter offers, whether or not they share a session now.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct Teammate {
+    pub person: String,
+    pub name: String,
+}
+
+/// Teammates' shared work in the projects asked for (calls.rs `team_lanes`).
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamLanes {
+    /// Each person once, by their name, however many computers and projects they share from.
+    pub people: Vec<Teammate>,
+    pub lanes: Vec<Lane>,
+}
+
+/// Each publisher's shared worktrees as lanes, newest work first in each.
+pub fn lanes(feeds: &[TeamSessions]) -> TeamLanes {
+    let mut people: Vec<Teammate> = Vec::new();
+    for f in feeds {
+        if !people.iter().any(|p| p.person == f.person) {
+            people.push(Teammate { person: f.person.clone(), name: f.name.clone() });
+        }
+    }
+    people.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.person.cmp(&b.person)));
+    let lanes = feeds.iter().flat_map(|f| f.worktrees.iter().filter(|w| !w.sessions.is_empty()).map(move |w| lane(f, w))).collect();
+    TeamLanes { people, lanes }
+}
+
+fn lane(f: &TeamSessions, w: &SharedWorktree) -> Lane {
+    let tag = TeammateTag { name: f.name.clone(), person: f.person.clone(), room: f.room.clone(), owner: f.owner.clone(), offline: f.offline };
+    let sessions: Vec<Session> = w.sessions.iter().map(|s| session(f, w, s)).collect();
+    let last = sessions.iter().map(|s| s.last_activity).max().unwrap_or(0);
+    // Their repo is GitHub's `owner/name`, which is all a window needs to say where it is: they
+    // have no folder here, so nothing can be opened, run or cleaned up in it.
+    let name = w.repo.rsplit('/').next().unwrap_or(&w.repo).to_string();
+    Lane {
+        repo_slug: w.repo.contains('/').then(|| w.repo.clone()),
+        // Named by its repo, as a main checkout is: its branch is said beside it.
+        callsign: name.clone(),
+        branch: w.branch.clone(),
+        glyph: if sessions.iter().any(|s| s.status == Status::Working) { Status::Working } else { Status::Idle },
+        pr: w.pr.as_ref().map(|p| Pr {
+            number: p.number,
+            title: String::new(),
+            url: if w.repo.contains('/') { format!("https://github.com/{}/pull/{}", w.repo, p.number) } else { String::new() },
+            state: p.state,
+            checks: Checks { passed: p.passed, failed: p.failed, pending: p.pending, ..Checks::default() },
+            merge: Merge::Unknown,
+            updated_at: last,
+            merged_at: None,
+            closed_at: None,
+            stale_approval: None,
+        }),
+        last_activity: last,
+        sessions,
+        teammate: Some(tag),
+        // No folder of theirs is here: its id is its key alone.
+        path: String::new(),
+        ..Lane::new(&Key::of(&f.room, &f.owner, &w.id), &f.project, &name)
+    }
+}
+
+/// A teammate's session as yours are listed: by its title and how it stands, which is about them,
+/// never about you. So none of theirs waits on you: their agent at work is Working, one stopped
+/// Stopped, and the rest idle, with what it waits on said in words where yours say what they did.
+fn session(f: &TeamSessions, w: &SharedWorktree, s: &SharedSession) -> Session {
+    let key = Key::of(&f.room, &f.owner, &s.id);
+    let status = match s.status {
+        Status::Working => Status::Working,
+        Status::Stopped => Status::Stopped,
+        _ => Status::Idle,
+    };
+    let said = match s.status {
+        Status::Needs => Some(format!("Waiting on {}", f.name)),
+        Status::Error => Some("Stopped on an error".to_string()),
+        Status::Unread => Some(format!("Finished, for {} to look at", f.name)),
+        _ => None,
+    };
+    Session {
+        title: s.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Shared session".to_string()),
+        status,
+        last_activity: s.at,
+        last_prompt_at: s.at,
+        status_since: Some(s.at),
+        excerpt: if f.offline { Some(match said { Some(said) => format!("{said} · offline"), None => format!("{} is offline", f.name) }) } else { said },
+        branch: w.branch.clone(),
+        helper: s.parent.as_ref().map(|p| Helper { parent: Some(Key::of(&f.room, &f.owner, p)), ..Helper::default() }),
+        // The key isn't a harness's (`Session::key_for`), so nothing that acts on a session finds it.
+        ..Session::shared(&key, &s.id)
+    }
+}
+
+/// A teammate's shared turns as a page of a conversation, their prompts and their agent's
+/// replies; with `after`, only what came after it, for reading on. Places in it are times: a turn
+/// shared has no place in a record here.
+pub fn page(p: SharedPage, after: Option<u64>) -> WirePage {
+    let newest = p.turns.iter().map(|t| t.at.max(0) as u64).max();
+    let items = p.turns.iter().enumerate()
+        .filter(|(_, t)| after.is_none_or(|a| t.at.max(0) as u64 > a))
+        .filter_map(|(n, t)| {
+            let item = serde_json::from_value(serde_json::json!({
+                "at": t.at, "kind": if t.agent { "agent" } else { "you" }, "text": t.text,
+                "id": t.id, "cursor": t.at.max(0), "n": n,
+            })).ok()?;
+            Some(WireItem { item, shell: false, cwd: None, file: None })
+        }).collect();
+    WirePage { items, before: if after.is_some() { None } else { p.before }, after: newest.unwrap_or(0).max(after.unwrap_or(0)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::PrState;
+    use codealong_peer::sharing::{SharedPull, SharedTurn};
+
+    fn shared(id: &str, status: Status, at: i64) -> SharedSession {
+        SharedSession { id: id.into(), title: Some(format!("Work {id}")), status, at, parent: None, conversation: true }
+    }
+
+    fn feed(owner: &str, person: &str, name: &str, sessions: Vec<SharedSession>) -> TeamSessions {
+        TeamSessions {
+            project: "Northwind".into(), room: "r1".into(), owner: owner.into(), person: person.into(), name: name.into(), offline: false,
+            worktrees: vec![SharedWorktree { id: "w1".into(), repo: "northwind/shop".into(), branch: Some("billing".into()),
+                pr: Some(SharedPull { number: 7, state: PrState::Open, passed: 3, failed: 1, pending: 0 }), sessions }],
+        }
+    }
+
+    #[test]
+    fn a_key_names_the_room_the_publisher_and_the_session() {
+        let k = Key::of("r1", "laptop", "s1");
+        assert_eq!(k, "team:r1:laptop:s1");
+        assert_eq!(Key::parse(&k), Some(Key { room: "r1".into(), owner: "laptop".into(), id: "s1".into() }));
+        for other in ["claude:claude:abc", "@mini:claude:claude:abc", "team:r1:laptop", "team:r1::s1", "team:r1:a:b:c"] {
+            assert_eq!(Key::parse(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn shared_worktrees_are_lanes_tagged_with_whose_they_are() {
+        let got = lanes(&[feed("laptop", "sam", "Sam", vec![shared("s1", Status::Working, 5)])]);
+        let l = &got.lanes[0];
+        assert_eq!((l.id.as_str(), l.path.as_str(), l.project.as_str(), l.repo.as_str(), l.branch.as_deref()), ("team:r1:laptop:w1", "", "Northwind", "shop", Some("billing")));
+        assert_eq!(l.teammate.as_ref().map(|t| (t.name.as_str(), t.person.as_str(), t.owner.as_str())), Some(("Sam", "sam", "laptop")));
+        let pr = l.pr.as_ref().unwrap();
+        assert_eq!((pr.number, pr.url.as_str(), pr.checks.failed), (7, "https://github.com/northwind/shop/pull/7", 1));
+        assert_eq!((l.sessions[0].key.as_str(), l.sessions[0].title.as_str(), l.last_activity), ("team:r1:laptop:s1", "Work s1", 5));
+        assert_eq!(got.people, vec![Teammate { person: "sam".into(), name: "Sam".into() }]);
+    }
+
+    #[test]
+    fn none_of_a_teammates_sessions_waits_on_you() {
+        let got = lanes(&[feed("m", "maya", "Maya", vec![
+            shared("a", Status::Needs, 1), shared("b", Status::Unread, 2), shared("c", Status::Error, 3), shared("d", Status::Working, 4), shared("e", Status::Stopped, 5),
+        ])]);
+        let said: Vec<_> = got.lanes[0].sessions.iter().map(|s| (s.status, s.excerpt.clone())).collect();
+        assert_eq!(said, vec![
+            (Status::Idle, Some("Waiting on Maya".into())),
+            (Status::Idle, Some("Finished, for Maya to look at".into())),
+            (Status::Idle, Some("Stopped on an error".into())),
+            (Status::Working, None),
+            (Status::Stopped, None),
+        ]);
+    }
+
+    #[test]
+    fn a_helper_goes_under_its_session_and_an_offline_one_says_so() {
+        let mut f = feed("m", "maya", "Maya", vec![shared("a", Status::Idle, 1), SharedSession { parent: Some("a".into()), ..shared("h", Status::Needs, 2) }]);
+        f.offline = true;
+        let got = lanes(&[f]);
+        let s = &got.lanes[0].sessions;
+        assert_eq!(s[1].helper.as_ref().and_then(|h| h.parent.as_deref()), Some("team:r1:m:a"));
+        assert_eq!(s[0].excerpt.as_deref(), Some("Maya is offline"));
+        assert_eq!(s[1].excerpt.as_deref(), Some("Waiting on Maya · offline"));
+    }
+
+    #[test]
+    fn a_person_on_two_computers_is_offered_once() {
+        let got = lanes(&[feed("laptop", "sam", "Sam", vec![shared("a", Status::Idle, 1)]), feed("desk", "sam", "Sam", vec![]), feed("m", "maya", "Maya", vec![])]);
+        assert_eq!(got.people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Maya", "Sam"]);
+        // A worktree with no shared session isn't listed.
+        assert_eq!(got.lanes.len(), 1);
+    }
+
+    #[test]
+    fn shared_turns_read_as_their_prompts_and_their_agents_replies() {
+        let turn = |id: &str, agent: bool, at: i64| SharedTurn { id: id.into(), agent, text: format!("said {id}"), at };
+        let p = SharedPage { turns: vec![turn("t1", false, 10), turn("t2", true, 20), turn("t3", false, 30)], before: Some(99) };
+        let all = page(p.clone(), None);
+        let kinds: Vec<_> = all.items.iter().map(|i| (i.item.kind.as_str(), i.item.text.as_str())).collect();
+        assert_eq!(kinds, [("you", "said t1"), ("agent", "said t2"), ("you", "said t3")]);
+        assert_eq!((all.before, all.after), (Some(99), 30));
+        let newer = page(p, Some(20));
+        assert_eq!(newer.items.iter().map(|i| i.item.text.as_str()).collect::<Vec<_>>(), ["said t3"]);
+        assert_eq!((newer.before, newer.after), (None, 30));
+    }
+}

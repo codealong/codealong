@@ -47,7 +47,7 @@ function stubEngine(board: ReturnType<typeof makeBoard>): CommandName[] {
   stub('get_board', board);
   stub('devices', devicesView());
   stub('team_counts', {});
-  stub('team_sessions', []);
+  stub('team_lanes', { people: [], lanes: [] });
   stub('team_view', null);
   stub('setup_needed', false);
   stub('boards_list', []);

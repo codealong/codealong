@@ -1,0 +1,62 @@
+/* What a project team says about a session (TeammateSession.tsx): its comments, cards in its
+   conversation drawn as another session's message is (MessageCard.css), and the box that writes
+   one in a teammate's session, the reply box's own (SessionReply.css) with a word on who reads it. */
+
+.ca-comment {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 6px var(--space-3) var(--space-2) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ca-comment-by {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-comment-by > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-comment-by > strong {
+  color: var(--ink);
+  font: var(--type-meta-strong);
+}
+.ca-comment-by > time {
+  margin-left: auto;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-comment-text {
+  padding-left: 20px;
+  color: var(--ink);
+  font: var(--type-reading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Who reads what's written in a teammate's session's box: the team, not their agent. */
+.ca-comment-for {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ca-comment-for > .ca-icon {
+  flex: none;
+}
+
+/* A teammate's badge has a person where a device's has its color. */
+.ca-devbadge.is-teammate > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}

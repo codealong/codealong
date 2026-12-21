@@ -25,6 +25,11 @@
 // expands it to the whole window, so the list is out of the way while you do. Rename in a pill's
 // or a row's menu shows it with its name ready to change.
 //
+// A teammate's session (`Lane::teammate`, teammates.ts) shows the same, read only: what nothing
+// here can act on is left out (its terminals, runs, what blocks it), and in its box's place is
+// one that writes a comment for the team (TeammateSession.tsx). Comments show in the conversation,
+// for one of yours the team reads too.
+//
 // The main window's panel pops the session out into a window of its own (its header's button, or
 // Open in its own window in its menu): the window the peek's Keep makes (kept.rs). The panel
 // stays as it was, showing the conversation, box and drawer in both places; its header button and
@@ -61,6 +66,7 @@ import { SessionBlocker } from './SessionBlocker';
 import { SessionHeader, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
 import { SessionThread } from './SessionThread';
+import { useSessionTalk } from './TeammateSession';
 import { MovedNote, useMovedCopy } from './MovedNote';
 import { SnoozeSuggestion } from './SnoozeSuggestion';
 import { LiveStrip } from './Listening';
@@ -540,16 +546,20 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
+/** Nowhere to run: a teammate's session runs on their computer. */
+const RUNS_NOWHERE = { localFolder: null, folder: null, runsOwn: false, runFolderNow: null, reusing: false, remoteMachine: undefined };
+
 /** Where a session's shell blocks and `!` commands run: locally in its worktree folder, or on
- *  another Mac that accepts remote runs (`DeviceView.runs`). */
+ *  another Mac that accepts remote runs (`DeviceView.runs`); nowhere for a teammate's. */
 function runTargetFor(
   s: Session,
-  lane: Pick<SessionPanelProps['lane'], 'path'>,
+  lane: Pick<SessionPanelProps['lane'], 'path' | 'teammate'>,
   device: SessionPanelProps['device'],
   apps: SessionPanelProps['apps'],
   shownTerminals: TerminalGlance[] | undefined,
   localTerminals: TerminalGlance[] | undefined,
 ): { localFolder: string | null; folder: string | null; runsOwn: boolean; runFolderNow: string | null; reusing: boolean; remoteMachine: string | undefined } {
+  if (lane.teammate) return RUNS_NOWHERE;
   const remote = !!shortOf(s.key);
   const localFolder = remote ? null : runFolder(lane, s);
   const remoteRuns = theirsRuns(s.key, device);
@@ -558,6 +568,18 @@ function runTargetFor(
   const idleRunner = remote ? idleRunnerOf(shownTerminals) : runsOwn ? idleRunnerOf(localTerminals) : null;
   const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
   return { localFolder, folder, runsOwn, runFolderNow, reusing: !!idleRunner, remoteMachine: remoteRuns ? device?.name : undefined };
+}
+
+/** What stands in a session's reply box's place: a teammate's box for comments, or why nothing
+ *  reaches the device it's on from here; none where the box can send. */
+function boxInstead(device: SessionPanelProps['device'], comments: ReactNode): ReactNode {
+  const unavailable = replyUnavailable(device, false);
+  if (comments) return comments;
+  return unavailable ? (
+    <p className="ca-sessinsp-remote" role="status">
+      {unavailable}
+    </p>
+  ) : null;
 }
 
 export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, report, ...header }: SessionPanelProps) {
@@ -573,9 +595,11 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // The terminals its drawer lists: this Mac's, or another Mac's, read from it while shown.
   const shownTerminals = useSessionTerminals(key, terminals, device);
   const { localFolder, folder, runsOwn, runFolderNow, reusing, remoteMachine } = runTargetFor(s, lane, device, apps, shownTerminals, terminals);
-  // The box goes under the conversation unless the session's device can't be reached from here.
-  const unavailable = replyUnavailable(device, false);
-  const replies = !unavailable;
+  // What the team says about it, and for a teammate's, the box that comments.
+  const talk = useSessionTalk(s, lane, now);
+  // The box goes under the conversation unless something stands in its place.
+  const instead = boxInstead(device, talk.box);
+  const replies = !instead;
   // Where the drawer opens a new one: the session's folder here; there, the folder it works in.
   const drawerFolder = localFolder ?? (shownTerminals ? '' : null);
   const run = useMemo(
@@ -656,6 +680,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             tips={variant === 'panel'}
             onFork={messageFork.onFork}
             onRewind={messageFork.onRewind}
+            notes={talk.notes}
+            you={lane.teammate?.name}
             fallback={
               s.excerpt ? (
                 <p className="ca-sessinsp-now">
@@ -667,9 +693,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
           {!inTerminal && listening && <LiveStrip session={s} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
-          {inTerminal ? null : unavailable ? (
-            <p className="ca-sessinsp-remote" role="status">{unavailable}</p>
-          ) : (
+          {inTerminal ? null : instead ?? (
             <Reply
               project={lane.project}
               session={copy?.session ?? s}

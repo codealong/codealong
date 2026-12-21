@@ -1,6 +1,7 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/project-team-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions Kestrel scripts/preview/project-team-check.js
-// Two people share one project. Switching into a session, a DM and a channel never
-// mixes their messages. Agent links need an independent sharing permission.
+// Two people share one project. Switching into a DM and a channel never mixes their messages,
+// and a session's discussion opens in Sessions, as its comments. Agent links need an independent
+// sharing permission.
 (async function () {
   function button(word) {
     return all('.ca-team button, .ca-side .ca-nav').find(function (b) { return b.getAttribute('aria-label') === word || (b.querySelector('.ca-nav-label') || b).textContent.trim().indexOf(word) === 0; });
@@ -25,16 +26,12 @@
   check('inline name mentions the person once, including their linked computer', window.teamFixture.messages.at(-1).post.mention.join() === 'two');
   check('reply stays in thread', window.teamFixture.messages.at(-1).post.reply === 'question' && !q('.ca-team-main .ca-team-messages').textContent.includes('Thanks!'));
   q('.ca-team-detail .ca-team-attachment').click();
-  await waitFor('.ca-team-detail .ca-team-transcript');
-  check('linked session beside channel', q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-detail').textContent.includes('Read only'));
-  var comment = q('.ca-team-detail textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(comment, 'Local comment');
-  comment.dispatchEvent(new Event('input', {bubbles: true}));
-  q('.ca-team-detail [aria-label="Reply"]').click();
-  await waitFor('.ca-team-context[hidden]');
-  q('.ca-team-detail [aria-label="Close panel"]').click();
-  await waitFor('.ca-team-context:not([hidden])');
-  check('replying beside a channel preserves both drafts', q('.ca-team-main textarea').value === 'Keep this' && q('.ca-team-detail textarea').value === 'Local comment');
+  await waitFor('.ca-lane.is-selected .ca-devbadge.is-teammate');
+  await waitFor(function () { return q('.ca-sessinsp .ca-comment') && q('.ca-sessinsp .ca-thread').textContent.includes('same receipt'); });
+  check('a linked session opens in Sessions, with its conversation and comments', !q('.ca-team-transcript') && q('.ca-sessinsp').textContent.includes('retry case'));
+  button('Team').click();
+  await waitFor('.ca-team-main textarea');
+  check('back in Team, the channel keeps its draft', q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-main textarea').value === 'Keep this');
   // Threads is a tab on Team's own page, which the Team row goes to while a conversation shows.
   button('Team').click();
   (await waitFor(function () { return q('.ca-team-tabs') && button('Threads'); })).click();
@@ -45,32 +42,29 @@
   check('work lives in its main views', !button('Shared work'));
   button('Sam').click();
   (await waitFor(function () { return button('Follow'); })).click();
-  await waitFor('.ca-team-transcript article');
-  check('has session messages', q('.ca-team-messages').textContent.includes('retry case'));
-  check('no DM in discussion', !q('.ca-team-messages').textContent.includes('lunch'));
-  button('Comment').click();
-  await waitFor('.ca-team-compose [aria-label="Cancel reply"]');
-  var box = q('.ca-team textarea');
+  await waitFor(function () { return q('.ca-sessinsp .ca-comment'); });
+  check('Follow to a session opens it in Sessions, with its comments', all('.ca-sessinsp .ca-comment').some(function (c) { return c.textContent.includes('retry case'); }));
+  check('no DM in its comments', !q('.ca-sessinsp').textContent.includes('lunch'));
+  var box = await waitFor('.ca-composer.is-comment textarea');
+  box.focus();
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'I can help.');
   box.dispatchEvent(new Event('input', { bubbles: true }));
-  await waitFor(function () { return !button('Send').disabled; });
-  box.focus();
+  await waitFor(function () { return !q('.ca-composer.is-comment [aria-label="Comment"]').disabled; });
   var received = Object.assign({}, window.teamFixture.messages[0], { id: 'inbound' });
   window.teamRead = false;
   window.teamFixture.messages.push(received);
   window.teamFixture.unread.push(received.id);
   await waitFor(function () { return window.teamRead; });
-  check('reading a new reply keeps typing focus and text', document.activeElement === box && box.value === 'I can help.');
-  await waitFor(function () { return !button('Send').disabled; });
-  button('Send').click();
-  await waitFor(function () { return q('.ca-team-messages').textContent.includes('I can help.'); });
+  check('reading a new comment keeps typing focus and text', document.activeElement === box && box.value === 'I can help.');
+  q('.ca-composer.is-comment [aria-label="Comment"]').click();
+  await waitFor(function () { return all('.ca-sessinsp .ca-comment').some(function (c) { return c.textContent.includes('I can help.'); }); });
   await waitFor(function () { return !box.value; });
-  check('ready to type again after sending', document.activeElement === box);
+  check('ready to type again after commenting', document.activeElement === box);
   var posted = window.teamFixture.messages.at(-1).post;
-  check('comment tied to turn, no agent command', posted.anchor === 'turn-one' && posted.topic.owner === 'two' && !calls('send').length);
+  check('a comment goes to their session’s discussion, no agent command', posted.topic.kind === 'session' && posted.topic.owner === 'two' && !calls('send').length);
   check('one DM per person', !button('Laptop'));
   button('Sam').click();
-  await waitFor(function () { return q('.ca-team-messages').textContent.includes('lunch'); });
+  await waitFor(function () { return q('.ca-team-messages') && q('.ca-team-messages').textContent.includes('lunch'); });
   check('DM only', !q('.ca-team-messages').textContent.includes('retry'));
   var recipient = await waitFor('[aria-label="Recipient computer"]');
   check('one online computer is selected and can be changed', recipient.value === 'two' && recipient.options.length === 3);
@@ -106,12 +100,13 @@
   q('.ca-team-detail [aria-label="Send"]').click();
   await waitFor(function () { return window.teamDirect.post.body === 'Following up'; });
   check('reply stays on the computer in the original exchange', window.teamDirect.post.topic.to === 'three');
+  check('an agent’s link says so in the DM', q('.ca-team-main').textContent.includes('An agent shared this session.'));
   q('.ca-team-main .ca-team-attachment').click();
-  await waitFor('.ca-team-detail .ca-team-transcript');
-  check('agent link opens read-only beside the DM', q('.ca-team-main h2').textContent === 'Sam' &&
-    q('.ca-team-main').textContent.includes('An agent shared this session.') && q('.ca-team-detail').textContent.includes('Read only'));
+  await waitFor(function () { return q('.ca-lane.is-selected .ca-devbadge.is-teammate') && q('.ca-composer.is-comment'); });
+  check('an agent’s link opens the session in Sessions, read only', q('.ca-sessinsp').textContent.includes('Handle duplicate payments') &&
+    !all('.ca-sessinsp textarea').some(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }));
   button('general').click();
-  await waitFor(function () { return !q('.ca-team-messages').textContent.includes('lunch'); });
+  await waitFor(function () { return q('.ca-team-messages') && !q('.ca-team-messages').textContent.includes('lunch'); });
   check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this' && !q('.ca-team-compose [aria-label="Cancel reply"]'));
   q('#ca-team-msg-question [aria-label="Save in Inbox"]').click();
   button('Team').click();

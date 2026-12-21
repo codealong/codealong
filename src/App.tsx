@@ -31,6 +31,7 @@ import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
 import { ProjectTeam, TeamPage } from './ui/ProjectTeam';
+import { useTeammateReveal } from './useTeammates';
 import { ProjectSwitcher } from './ui/ProjectSwitcher';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
@@ -358,7 +359,7 @@ export function App() {
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
-  const selected = view === 'sessions' && !lists.teammates.mine ? null : selectedRow(view, selectedKey, visible, {
+  const selected = selectedRow(view, selectedKey, visible, {
     todoItems: lists.todoItems,
     prRows: lists.prRows,
     held,
@@ -689,7 +690,7 @@ export function App() {
   // app, which macOS opens with Codealong: taken once this window hears what it's told to show,
   // and whenever the app says there's one (`takeLink`).
   const takeLink = useRevealAsks({ board, devices, deviceLanes, reveal, setToast, todoStore });
-  const { reveal: mainReveal } = useMainReveal({
+  const { reveal: mainReveal, setScrollTo } = useMainReveal({
     board,
     devices,
     deviceLanes,
@@ -731,6 +732,19 @@ export function App() {
     takeLink,
   });
   reveal.current = withDashboards((r) => mainReveal.current(r), dashView.show);
+  // A teammate's session that Team shows: in Sessions, picked once it's read (useTeammates.ts).
+  const showShared = (key: string) => {
+    prefs.setView('sessions');
+    clearFilters();
+    setQuery('');
+    setDrill(null);
+    lists.teammates.reveal(key);
+  };
+  const selectRevealed = useCallback((key: string) => {
+    setSelectedKey(key);
+    setScrollTo(key);
+  }, [setScrollTo]);
+  useTeammateReveal(lists.teammates, prefs.age, prefs.setAge, selectRevealed);
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
@@ -1171,7 +1185,7 @@ export function App() {
   );
   return (
     <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
-      onShow={mainActs.showSessionFromPanel} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
+      onShow={mainActs.showSessionFromPanel} onShowShared={showShared} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
       <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>
   );

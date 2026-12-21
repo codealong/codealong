@@ -136,9 +136,7 @@
 .ca-team-callout { padding: var(--space-3); background: var(--unread-tint); border-radius: var(--radius-sm); }
 .ca-team-preview { overflow: auto; max-height: 220px; user-select: text; }
 .ca-team-thread > :is(p, .ca-team-line) { margin: var(--space-3) var(--space-4) 0; }
-.ca-team-transcript, .ca-team-messages { flex: 1 1 0; min-height: 72px; overflow: auto; user-select: text; }
-.ca-team-transcript { background: var(--surface-hover); padding: var(--space-2); }
-.ca-team-transcript article { padding: var(--space-2); border-radius: var(--radius-sm); }
+.ca-team-messages { flex: 1 1 0; min-height: 72px; overflow: auto; user-select: text; }
 .ca-team article.is-selected { background: color-mix(in srgb, var(--unread-tint) 50%, transparent); box-shadow: inset 3px 0 var(--unread-solid); }
 .ca-team article p { white-space: pre-wrap; margin-block: var(--space-1); font: var(--type-reading); color: var(--ink); }
 .ca-team-messages { padding-block: var(--space-2); }
