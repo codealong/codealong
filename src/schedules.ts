@@ -208,21 +208,21 @@ export function scheduleSections(items: ScheduleItem[], sort: ScheduleSort = 'ne
 }
 
 /** One of the Schedules view's sections, as Group by groups them: the ones that go on running
- *  (no heading), the one-offs, the paused, the finished. */
+ *  (Repeating), the one-offs, the paused, the finished. */
 export interface ScheduleSection {
   id: 'active' | 'oneOff' | 'paused' | 'finished';
   rows: ScheduleItem[];
 }
 
-/** The section with a heading that folds which schedule `id` is listed in: One-off, Paused, or Kept
- *  by their harnesses (`harness`, by its key). None for one that goes on running, under no
- *  heading, or a finished one, which Finished shows on its own; none for no schedule. Selected, or
- *  moved into it while it's folded, it opens: the schedule selected never folds away. */
-export function foldingSectionOf(sections: readonly ScheduleSection[], harness: readonly { key: string }[], id: string | null): 'oneOff' | 'paused' | 'harness' | null {
+/** The section with a heading that folds which schedule `id` is listed in: Repeating (`active`),
+ *  One-off, Paused, or Kept by their harnesses (`harness`, by its key). None for a finished one,
+ *  which Finished shows on its own, nor for no schedule. Selected, or moved into it while it's
+ *  folded, it opens: the schedule selected never folds away. */
+export function foldingSectionOf(sections: readonly ScheduleSection[], harness: readonly { key: string }[], id: string | null): 'active' | 'oneOff' | 'paused' | 'harness' | null {
   if (id == null) return null;
   if (harness.some((h) => h.key === id)) return 'harness';
   const at = sections.find((x) => x.rows.some((r) => r.id === id))?.id;
-  return at === 'oneOff' || at === 'paused' ? at : null;
+  return at && at !== 'finished' ? at : null;
 }
 
 /** What the Schedules view lists, in order: its sections, and grouped by project, repo, worktree

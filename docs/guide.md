@@ -2757,9 +2757,11 @@ Codealong keeps, the one-offs and the paused among themselves: Next run, as it s
 soonest next run first, then the ones that watch or wait for an event, as they were made; Last run the
 one that ran latest first; Added the newest first, each row's age then saying when it was added
 rather than when it last ran; Name from A to Z. The finished keep the latest to finish first, and
-the harnesses' own their order. On one line, as it starts, a row is the schedule's name and when it
-runs, with what it does and when it runs next at the line's end; on two, those are on a line of
-their own.
+the harnesses' own their order. On one line, as it starts, a row reads as a todo's does: the
+schedule's name, then when it runs and what it does in grey, which give way first on a narrow
+list, and its marks and when it runs next at the line's end; on two, what it does and when next are
+on a line of their own. Every schedule is under a heading that folds it: the ones that go on
+running under Repeating, then One-off, Paused, the harnesses' own and Finished.
 The panel beside a schedule says when it runs on its first line, with a switch at that line's end
 that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
 has its sessions, its prompt (or command), the session it keeps going, and its runs. Its sessions
@@ -2891,7 +2893,7 @@ yours. One an agent made with `codealong schedule add` sends as Codealong's (*Wh
 by itself*), and the sessions it starts are that agent's own (*Started by*); its panel says so.
 
 **One-off.** A schedule that runs once and hasn't yet (*Run once, then stop*, or a `once` time
-still to come) is listed apart under One-off, after the ones that go on running: mostly the
+still to come) is listed apart under One-off, after the ones that go on running (Repeating): mostly the
 follow-ups agents leave themselves (`codealong schedule add --to me --once`), which would
 otherwise crowd the schedules you keep. The next to come is first, and the ones with no time to
 say (a watch, an event, a script's fire) after it, as they were made. Once it has run it moves to

@@ -368,7 +368,7 @@ describe('schedules', () => {
 });
 
 describe('foldingSectionOf', () => {
-  it('names the folding section a schedule is listed in: One-off, Paused or a harness’s, never one without a heading of its own', () => {
+  it('names the folding section a schedule is listed in: Repeating, One-off, Paused or a harness’s, never Finished', () => {
     const sections = [
       { id: 'active' as const, rows: [item({ id: 's-run' })] },
       { id: 'oneOff' as const, rows: [item({ id: 's-once' })] },
@@ -376,9 +376,9 @@ describe('foldingSectionOf', () => {
       { id: 'finished' as const, rows: [item({ id: 's-done' })] },
     ];
     const harness = [{ key: 'claude:loop' }];
-    expect(['s-once', 's-off', 'claude:loop'].map((id) => foldingSectionOf(sections, harness, id))).toEqual(['oneOff', 'paused', 'harness']);
-    // Running ones have no heading, and Finished shows on its own.
-    expect(['s-run', 's-done', 's-gone'].map((id) => foldingSectionOf(sections, harness, id))).toEqual([null, null, null]);
+    expect(['s-run', 's-once', 's-off', 'claude:loop'].map((id) => foldingSectionOf(sections, harness, id))).toEqual(['active', 'oneOff', 'paused', 'harness']);
+    // Finished shows on its own.
+    expect(['s-done', 's-gone'].map((id) => foldingSectionOf(sections, harness, id))).toEqual([null, null]);
     expect(foldingSectionOf(sections, harness, null)).toBeNull();
   });
 });

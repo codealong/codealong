@@ -1,7 +1,9 @@
 // Checks the View menu over Schedules, as the other lists have one (SchedulesView.tsx
 // `SCHEDULE_SORTS`, `SCHEDULE_GROUPS`, `SCHEDULE_ROWS`; schedules.ts `scheduleListing`), and that
-// New schedule is in the strip, not a line of the list: each row on
-// one line until two are picked; the ones that go on running by their next run, the ones with a
+// New schedule is in the strip, not a line of the list: every row under a section's heading, the
+// ones that go on running under Repeating; each row on one line until two are picked, when it runs
+// and what it does in one run of words after its name; the ones that go on running by their next
+// run, the ones with a
 // time first, until Name sorts them by name; grouped by worktree, every schedule Codealong keeps
 // under a heading, the ones in no worktree last in their section, the harnesses' own not grouped,
 // the arrows going through the rows in the order they're drawn, past the headings (by bot too:
@@ -14,8 +16,10 @@
   var list = function () { return q('.ca-schedlist'); };
   var rows = function () { return all('.ca-schedrow', list()); };
   var name = function (r) { return q('.ca-schedrow-name', r).textContent; };
-  // The ones that go on running: not under a section's heading (One-off, the harnesses', Finished).
-  var going = function () { return rows().filter(function (r) { var b = r.closest('.ca-bayblock'); return !b || b.classList.contains('ca-pinned'); }); };
+  // The section heading a row is under, by its label.
+  var sectionOf = function (r) { var b = r.closest('.ca-bayblock'); var label = b && q('.ca-bay--section .ca-bay-toggle > span', b); return label ? label.textContent : null; };
+  // The ones that go on running: under Repeating.
+  var going = function () { return rows().filter(function (r) { return sectionOf(r) === 'Repeating'; }); };
   var heads = function () { return all('.ca-grouphead', list()); };
   var choice = function (words, setting) { return viewChoice(words, setting); };
   var on = function (words, setting) { var b = viewChoice(words, setting); return !!b && b.getAttribute('aria-checked') === 'true'; };
@@ -33,7 +37,11 @@
       var add = q('.ca-listbar-add', bar);
       check('New schedule is in the strip, not a line of the list', !!add && add.textContent === 'New schedule' && !all('button', list()).some(function (b) { return /New schedule/.test(b.textContent); }), add ? add.textContent : 'no button');
       check('View has Sort, Group and Rows', viewChoices('Sort').join('|') === 'Next run|Last run|Added|Name' && viewChoices('Group').join('|') === 'No groups|Project|Repo|Worktree|Bot' && viewChoices('Rows').join('|') === 'Two lines|One line', [viewChoices('Sort'), viewChoices('Group'), viewChoices('Rows')].join(' / '));
+      var loose = rows().filter(function (r) { return !sectionOf(r); });
+      check('every row is under a section’s heading, the ones that go on running under Repeating', loose.length === 0 && going().length > 0, loose.length ? loose.map(name).join(', ') + ' under none' : going().length + ' under Repeating');
       check('each row is on one line until two are picked', on('One line', 'Rows') && rows().every(function (r) { return r.classList.contains('is-slim') && !q('.ca-lane-line2', r); }), rows().filter(function (r) { return !r.classList.contains('is-slim'); }).map(name).join(', '));
+      var said = going().map(function (r) { var d = q('.ca-lane-line1 > .ca-lane-detail', r); return d && q('.ca-schedrow-does', d) ? d.textContent : ''; });
+      check('on one line, when it runs and what it does are one run of words after its name', said.every(function (t) { return / · /.test(t); }), said.join(' | '));
       var nexts = going().map(function (r) { var n = q('.ca-schedrow-next', r); return n ? n.textContent : ''; });
       var timed = nexts.map(function (n) { return /^(Next |Due now)/.test(n); });
       check('the ones that go on running come by their next run, the ones with a time first', on('Next run', 'Sort') && (timed.indexOf(false) < 0 || timed.lastIndexOf(true) < timed.indexOf(false)), going().map(name).map(function (n, i) { return n + ' (' + nexts[i] + ')'; }).join(', '));
