@@ -34,6 +34,7 @@ mod terminals;
 mod todos;
 
 pub(crate) use prompts::is_terminal_allow;
+pub(crate) use bots::WITHOUT_UPDATES;
 pub(crate) use terminals::FROM_A_MAC as TERMINALS_FROM_A_MAC;
 use device::*;
 use done::*;

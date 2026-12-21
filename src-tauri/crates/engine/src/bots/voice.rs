@@ -10,8 +10,8 @@
 //!   written while the turn goes on;
 //! - what it said along a turn of yours before those (`Entry::along`): its answer to each message
 //!   you sent into the turn while it went on, and its other updates on the way, which a window
-//!   folds. These go in as they're said, a look reading the turn every so often while it goes on
-//!   (`Job::Along`), so what a window showed as it was written is still there once it's moved on;
+//!   folds. These go in as it moves on from them, a look reading the turn every so often while it
+//!   goes on (`Job::Along`), so what a window showed as it was written is still there afterwards;
 //! - what it says by itself (`codealong bot say`), which is how a turn you didn't start speaks;
 //! - a note of each turn you didn't start, with what woke it and its last words in brief, which a
 //!   window folds away unless the turn failed;
@@ -247,9 +247,9 @@ pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: 
 /// `items` (a background shell or agent waking Claude Code via `<task-notification>`, which makes
 /// no prompt item) is closed too when `prior` names the kind of the last turn already logged for
 /// this session (`Kind::Reply` or `Kind::Turn`). With `open`, the last turn is still going on, and
-/// only what it's said along the way goes in, of that only what something came after (a call, a
-/// note), the rest perhaps still being written: nothing is closed, the turns before it being the
-/// end of the turn's look's (`take_in_seen`), which knows what you sent that waited in a queue.
+/// only what it's said along the way goes in, not its latest words: those are its last if it ends
+/// now, and its reply as it's written shows them meanwhile (BotConversation.tsx `Answering`).
+/// Nothing is closed, the turns before it being the end of the turn's look's (`take_in_seen`).
 #[allow(clippy::too_many_arguments)]
 fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool, prior: Option<Kind>, open: bool) -> Vec<Entry> {
     let first_prompt = items.iter().position(is_prompt).unwrap_or(items.len());
@@ -278,7 +278,7 @@ fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &
         }
         let heard = taken.last().map(|(y, _)| *y);
         let last_words = t.done.iter().rev().find(|d| d.kind == "agent").copied();
-        out.extend(along(t, &taken, if going_on { None } else { last_words }, going_on, session, n));
+        out.extend(along(t, &taken, last_words, session, n));
         if going_on {
             continue;
         }
@@ -297,12 +297,11 @@ fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &
 }
 
 /// What turn `t` said along the way once it had taken the first of what you sent (`taken`, oldest
-/// first, each found by the prompt it came in as), before its last words (`last`, which close it):
-/// for each message that came while the turn went on, its first words after it, before the next
-/// prompt, are its answer (`Along::Answer`); anything else it said is an update on the way
-/// (`Along::Update`). A dash says nothing. In a turn still going on (`open`), only words something
-/// came after go in: the last may still be being written.
-fn along(t: &Turn, taken: &[&(i64, String)], last: Option<&Item>, open: bool, session: &str, n: u32) -> Vec<Entry> {
+/// first, each found by the prompt it came in as), before its last words (`last`, which close it,
+/// or its latest in a turn going on): for each message that came while the turn went on, its first
+/// words after it, before the next prompt, are its answer (`Along::Answer`); anything else it said
+/// is an update on the way (`Along::Update`). A dash says nothing.
+fn along(t: &Turn, taken: &[&(i64, String)], last: Option<&Item>, session: &str, n: u32) -> Vec<Entry> {
     let all = &t.all;
     let mut yours = Vec::new();
     let mut next = 0;
@@ -319,7 +318,7 @@ fn along(t: &Turn, taken: &[&(i64, String)], last: Option<&Item>, open: bool, se
         .filter_map(|&i| (i + 1..all.len()).take_while(|&j| !is_prompt(all[j])).find(|&j| all[j].kind == "agent"))
         .collect();
     (first + 1..all.len())
-        .filter(|&j| all[j].kind == "agent" && !last.is_some_and(|l| std::ptr::eq(l, all[j])) && (!open || j + 1 < all.len()))
+        .filter(|&j| all[j].kind == "agent" && !last.is_some_and(|l| std::ptr::eq(l, all[j])))
         .filter_map(|j| {
             let text = all[j].text.trim();
             let kind = if answered.contains(&j) { Along::Answer } else { Along::Update };
@@ -672,6 +671,32 @@ fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[Que
 /// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
 ///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
 #[allow(clippy::too_many_arguments)]
+/// The first of `prompts` not `used` yet that came from `from` on with `text` whole (`holds`),
+/// which is then used.
+fn taken_prompt<'a>(prompts: &[&'a Item], used: &mut HashSet<usize>, from: i64, text: &str) -> Option<&'a Item> {
+    let i = (0..prompts.len()).find(|&i| !used.contains(&i) && prompts[i].at >= from && holds(&prompts[i].text, text))?;
+    used.insert(i);
+    Some(prompts[i])
+}
+
+/// What you sent session `key` that still waits in `queued.json` though `items` show its session
+/// took it (a prompt with your words, from when it was queued), with when that prompt came: as the
+/// look once the turn's over logs it (`reconcile_queued_in`), which a look along the turn doesn't
+/// do, writing nothing of yours. `logged` is what you wrote that the log has, whose prompts aren't
+/// these.
+fn taken_from_queue(support: &Path, bot: &str, key: &str, items: &[Item], logged: &[(i64, String)]) -> Vec<(i64, String)> {
+    let queued: Vec<QueuedUser> = read_queued_in(support, bot).into_iter().filter(|q| q.session == key).collect();
+    if queued.is_empty() {
+        return Vec::new();
+    }
+    let prompts: Vec<&Item> = items.iter().filter(|it| is_prompt(it) && !it.withdrawn).collect();
+    let mut used = HashSet::new();
+    for (at, text) in logged {
+        taken_prompt(&prompts, &mut used, at - SLACK_MS, text);
+    }
+    queued.into_iter().filter_map(|q| taken_prompt(&prompts, &mut used, q.at - SLACK_MS, &q.text).map(|p| (p.at, q.text))).collect()
+}
+
 fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_you: &[(i64, String)], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
     if !queued_path_in(support, bot).exists() {
         return Vec::new();
@@ -683,9 +708,7 @@ fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_yo
         }
         let mut used: HashSet<usize> = HashSet::new();
         for (at, text) in awaiting_you {
-            if let Some((idx, _)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && *at <= p.at + SLACK_MS && holds(&p.text, text)) {
-                used.insert(idx);
-            }
+            taken_prompt(&prompts, &mut used, at - SLACK_MS, text);
         }
         let mut delivered = Vec::new();
         let mut keep = Vec::with_capacity(list.len());
@@ -696,8 +719,7 @@ fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_yo
                 continue;
             }
             let min_at = if still_queued.contains(&q.id) { q.at } else { q.at - SLACK_MS };
-            if let Some((idx, p)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && p.at >= min_at && holds(&p.text, &q.text)) {
-                used.insert(idx);
+            if let Some(p) = taken_prompt(&prompts, &mut used, min_at, &q.text) {
                 delivered.push(Entry { kind: Kind::You, at: p.at, text: q.text, session: key.to_string(), n: if q.n > 0 { q.n } else { n }, ..Entry::default() });
                 changed = true;
                 continue;
@@ -981,11 +1003,16 @@ fn unsaid(entries: &mut Vec<Entry>, log: &[Entry], key: &str, n: u32) {
 /// session stays quiet: it's at work, and the look once the turn's over says whether it spoke.
 fn take_along(support: &Path, bot: &str, key: &str, n: u32, from: i64, read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>) -> Result<()> {
     let log = read_in(support, bot);
-    let yours = awaiting(&log);
-    if yours.is_empty() {
+    let mut yours = awaiting(&log);
+    if yours.is_empty() && !read_queued_in(support, bot).iter().any(|q| q.session == key) {
         return Ok(());
     }
     let items = since(read, from).context("couldn't read a bot's session for its conversation")?;
+    // What you sent while it was at work and its session took from its queue, which the log has
+    // once the turn's over: its answer is one already.
+    let queued = taken_from_queue(support, bot, key, &items, &yours);
+    yours.extend(queued);
+    yours.sort_by_key(|(at, _)| *at);
     let mut entries = read_turns(&items, &yours, &[], key, n, false, None, true);
     unsaid(&mut entries, &log, key, n);
     append_in(support, bot, &entries).context("couldn't write a bot's conversation")

@@ -112,8 +112,6 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
     shownSends.current = yours;
   }, [yours]);
   const rows = useMemo(() => botRows(entries), [entries]);
-  // What the conversation shows in full already, which its reply as it's written leaves out.
-  const said = useMemo(() => new Set(entries.flatMap((e) => (e.kind === 'reply' && e.along !== 'update' && e.text ? [wordsOf(e.text)] : []))), [entries]);
   const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
   // A turn of its session now shows in its record, found by its words; one of another session's
@@ -145,7 +143,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
       {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
-      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} said={said} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
+      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
       {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} />}
     </div>
   );
@@ -278,9 +276,9 @@ function TookOver({ entry: e, now }: { entry: BotEntry; now: number }) {
 }
 
 /** Its reply to what you wrote, as it's written: the working line, its latest words since the last
- *  prompt from its record, whatever it's done since, unless the conversation shows them in full
- *  already (`said`: an answer to what you sent into the turn), and what it's writing ahead of that. */
-function Answering({ bot, session: s, said, now, onGrow }: { bot: BotItem; session: Session; said: ReadonlySet<string>; now: number; onGrow: () => void }) {
+ *  prompt from its record, whatever it's done since (which the conversation has only once it's
+ *  moved on from them: voice.rs `read_turns`), and what it's writing ahead of that. */
+function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Session; now: number; onGrow: () => void }) {
   const [reply] = useState(() => new LiveReply());
   const [recorded, setRecorded] = useState<string | null>(null);
   useEffect(() => {
@@ -312,11 +310,10 @@ function Answering({ bot, session: s, said, now, onGrow }: { bot: BotItem; sessi
   }, [s.key, s.lastActivity]);
   useLayoutEffect(onGrow, [recorded, onGrow]);
   const words = useMemo(() => (recorded ? [wordsOf(recorded)] : []), [recorded]);
-  const shown = recorded && !said.has(wordsOf(recorded)) ? recorded : null;
   return (
     <div className="ca-botconv-said is-writing">
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
-      {shown && <Markdown text={shown} className="ca-thread-agent" />}
+      {recorded && <Markdown text={recorded} className="ca-thread-agent" />}
       <Writing reply={reply} active recorded={words} now={now} who={bot.name} onShown={onGrow} />
     </div>
   );
