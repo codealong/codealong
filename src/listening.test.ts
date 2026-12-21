@@ -342,7 +342,8 @@ describe('the wave on a listening’s strip', () => {
     // Down to nothing once it's too low to light a dot, so the wave can lie flat.
     let c = you(1);
     for (let i = 0; i < 12; i++) c = waveEased(c, { height: 0, mine: false });
-    expect(c.height).toBe(0);
+    // And no one's: the quiet line is the same color all along, whoever spoke last.
+    expect(c).toEqual({ height: 0, mine: false });
     // The first one heard, as it is.
     expect(waveEased(undefined, you(0.5))).toEqual({ height: 0.3, mine: true });
   });

@@ -356,12 +356,13 @@ const RISE = 0.6;
 const FALL = 0.3;
 
 /** `next`, eased from the column before it: as tall as the two make it, in its own color while
- *  it's heard and the last one's as it dies away. Down to nothing once it's too low to light a
- *  dot, so the wave lies flat again. */
+ *  it's heard and the last one's as it dies away. Nothing once it's too low to light a dot, so the
+ *  wave lies flat again, the quiet line all one color whoever spoke last. */
 export function waveEased(last: WaveColumn | undefined, next: WaveColumn): WaveColumn {
   const was = last?.height ?? 0;
   const height = was + (next.height - was) * (next.height > was ? RISE : FALL);
-  return { height: height < 0.02 ? 0 : height, mine: next.height > 0 || !last ? next.mine : last.mine };
+  if (height < 0.02) return STILL;
+  return { height, mine: next.height > 0 || !last ? next.mine : last.mine };
 }
 
 /** How much of the dot `a` rows out from the wave's middle a column `height` tall lights, 0 to 1,
