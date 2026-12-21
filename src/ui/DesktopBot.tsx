@@ -15,13 +15,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { fitDesktop, peekFromFace, peekHide, showMain, unpinFromDesktop, type PillRect } from '../api';
 import { CLICK_WAIT_MS } from '../bar';
-import { botBadge, botMenu, noSessionWords } from '../bots';
+import { botBadge, botMenu, noSessionWords, type BotBadge } from '../bots';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { sessionHomes } from '../lanes';
 import { openWhere, where } from '../open';
 import { useLatest } from '../latest';
 import { errorText, type Report } from '../report';
-import type { BotItem, DesktopFeed, Lane, PeekShown, Session, Status } from '../types';
+import type { BotItem, DesktopFeed, Lane, PeekShown, Session } from '../types';
 import { BotAskOver } from './BotAsk';
 import { botStands } from './BotsBand';
 import { cx, Icon, SessionEmblem, STATUS_WORD, StatusGlyph } from './primitives';
@@ -73,7 +73,7 @@ function rectOf(el: Element): PillRect {
 }
 
 /** What its face says: where it stands, and what a click does. */
-function tooltip(bot: BotItem | undefined, title: string | null, own: Session | undefined, badge: Status, now: number): string {
+function tooltip(bot: BotItem | undefined, title: string | null, own: Session | undefined, badge: BotBadge, now: number): string {
   if (!bot) return `${title ?? 'A bot'} is gone: right-click to take it off the desktop`;
   const stands = own ? botStands(own, badge, now) : noSessionWords(bot, now);
   const does = own ? 'Click to read and answer it, double-click to open it' : 'Click to show it in Codealong';
@@ -155,7 +155,7 @@ function useFaceWindow(asking: boolean, saved: [number, number] | null) {
 
 /** The face itself: its picture or emoji, or a robot for a bot with none, and where it stands at
  *  its corner. */
-function Face({ bot, badge }: { bot: BotItem | undefined; badge: Status }) {
+function Face({ bot, badge }: { bot: BotItem | undefined; badge: BotBadge }) {
   const face = bot?.face?.picture || bot?.face?.emoji ? bot.face : null;
   return (
     <>

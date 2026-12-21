@@ -213,32 +213,36 @@ export function archivedBotRows(bots: readonly BotItem[], lanes: readonly Lane[]
 export type BotsShown = 'active' | 'all';
 
 /** What a bot's standing is read from: its session's, and its helpers'. */
-type Standing = Pick<Session, 'status'> & Partial<Pick<Session, 'waitingHelpers' | 'snoozedUntil' | 'aside' | 'reading'>>;
+type Standing = Pick<Session, 'status'> & Partial<Pick<Session, 'waitingHelpers' | 'snoozedUntil' | 'aside' | 'reading' | 'listening'>>;
 
 /** Whether one stands at `status` as Sessions lists it (lanes.ts `listedStatus`: one set aside for
  *  its side conversation, or waiting on Jev's read of its reply, is with what's working), and isn't
  *  snoozed, which waits on nobody. */
 const standsAt = (s: Standing, ...status: Status[]): boolean => s.snoozedUntil == null && status.includes(listedStatus(s));
 
+export type BotBadge = Status | 'listening';
+
 /** What a bot's avatar says at its corner (BotsBand.tsx), the most urgent first, of where it and
  *  the helpers under it stand as Sessions lists them: that it needs you, when it or a helper asks
  *  you something or stopped with an error, or a reporting helper it waits on needs you
  *  (`waitingHelpers`); that it's your turn, when it or one of them has said something for you;
- *  that it works, when it or one of them does, or it waits on helpers at work; else its own
- *  status. A snoozed one waits on nobody. */
-export function botBadge(s: Standing, helpers: readonly Standing[] = []): Status {
+ *  that it listens, even between turns when its session goes idle (board::apply_listening);
+ *  that it works, when it or a helper does or it waits on helpers at work; else its own status.
+ *  A snoozed one waits on nobody. */
+export function botBadge(s: Standing, helpers: readonly Standing[] = []): BotBadge {
   const all = [s, ...helpers];
   if (all.some((x) => standsAt(x, 'needs', 'error')) || (s.snoozedUntil == null && (s.waitingHelpers?.waiting ?? 0) > 0)) return 'needs';
   if (all.some((x) => standsAt(x, 'unread'))) return 'unread';
+  if (s.listening) return 'listening';
   if (all.some((x) => listedStatus(x) === 'working')) return 'working';
   return s.status === 'stopped' ? 'stopped' : 'idle';
 }
 
 /** Whether a bot is active, and so listed in a row while only the active ones are: it needs you,
- *  it's your turn, or it works (`botBadge`). */
+ *  it's your turn, it listens or it works (`botBadge`). */
 export function botActive(s: Standing, helpers: readonly Standing[] = []): boolean {
   const b = botBadge(s, helpers);
-  return b === 'needs' || b === 'unread' || b === 'working';
+  return b === 'needs' || b === 'unread' || b === 'listening' || b === 'working';
 }
 
 /** The bot rows that can hold nested helpers under Bots (`useBoardLists.ts` -> `botTops`):

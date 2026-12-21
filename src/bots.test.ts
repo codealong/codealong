@@ -198,6 +198,23 @@ describe('the bots listed under their band', () => {
     expect(botActive({ status: 'unread', snoozedUntil: 1 })).toBe(false);
   });
 
+  it('keeps a listening bot listed between turns and counts it as idle only after it stops', () => {
+    const listening = botRow('notes', { listening: true });
+    const quiet = botRow('quiet');
+    const rows = [listening, quiet];
+    const under = () => undefined;
+    expect(botsListedRows(rows, under, 'active')).toEqual([listening]);
+    expect(idleBots(rows, under)).toEqual([quiet]);
+    expect(botBadge(listening.session)).toBe('listening');
+    expect(botBadge({ status: 'working', listening: true })).toBe('listening');
+    expect(botBadge(listening.session, [{ status: 'needs' }])).toBe('needs');
+    expect(botBadge(listening.session, [{ status: 'unread' }])).toBe('unread');
+    expect(botBadge({ status: 'error', listening: true })).toBe('needs');
+    listening.session.listening = false;
+    expect(botsListedRows(rows, under, 'active')).toEqual([]);
+    expect(idleBots(rows, under)).toEqual(rows);
+  });
+
   it('lists the active bots’ rows, or every one, and an orchestrator’s session either way', () => {
     const quiet = botRow('quiet');
     const busy = botRow('busy', { status: 'working' });

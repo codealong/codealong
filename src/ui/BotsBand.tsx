@@ -9,11 +9,11 @@
 // (HoverCard.tsx); dragged out of the window, it pins the bot to the desktop (DesktopBot.tsx).
 // With no bot there's no band, and New bot is in the View bar.
 
-import { botBadge, botPin, idleBots, type BotsShown } from '../bots';
+import { botBadge, botPin, idleBots, type BotBadge, type BotsShown } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
-import type { BotItem, Session, Status } from '../types';
+import type { BotItem, Session } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { Chip, cx, Icon, Rich, Row, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
 import type { SessionItem } from './SessionsView';
@@ -79,7 +79,7 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
 function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[]; shown: boolean; onToggle?: () => void }) {
   if (idle.length === 0) return null;
   const one = idle.length === 1;
-  const said = !onToggle ? 'listed while you search' : shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn or it works`;
+  const said = !onToggle ? 'listed while you search' : shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn, it listens or it works`;
   const title = `${idle.length} idle ${one ? 'bot' : 'bots'}, ${said}:\n${idle.map((r) => nameOf(r.session)).join('\n')}`;
   if (!onToggle)
     return (
@@ -97,7 +97,7 @@ function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[
 }
 
 /** What a face says of its bot, to a reader and on its card. */
-const BADGE_WORD: Record<Status, string> = { needs: 'needs you', error: 'stopped with an error', unread: 'your turn', working: 'working', idle: 'idle', stopped: 'no session' };
+const BADGE_WORD: Record<BotBadge, string> = { needs: 'needs you', error: 'stopped with an error', unread: 'your turn', working: 'working', listening: 'listening', idle: 'idle', stopped: 'no session' };
 
 /** A bot's name: its own, which its session's title may not be. */
 const nameOf = (s: Session | undefined): string => s?.bot?.name ?? s?.title ?? '';
@@ -156,15 +156,15 @@ function BotFaceButton({ row, helpers, selected, drop, now, drag, onSelect, onCo
 
 /** Where a bot stands, as its card's first line says it: what its face says, since when, and which
  *  of its sessions it's on. */
-export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'>, badge: Status, now: number): string {
+export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'>, badge: BotBadge, now: number): string {
   const word = BADGE_WORD[badge].charAt(0).toUpperCase() + BADGE_WORD[badge].slice(1);
   const head = badge === 'working' ? `${word} for ${duration(s.statusSince ?? s.lastActivity, now)}` : word;
-  const since = badge === 'working' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
+  const since = badge === 'working' || badge === 'listening' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
   const session = s.bot?.current && s.bot.n > 0 ? `session ${s.bot.n}` : '';
   return [head, since, session].filter(Boolean).join(' · ');
 }
 
-function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverCardState; name: string; session: Session; helpers: readonly SessionItem[]; badge: Status; now: number }) {
+function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverCardState; name: string; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
   const shown = helpers.slice(0, CARD_HELPERS);
   return (
     <HoverCard card={card} label={nameOf(s)} className="ca-botcard">

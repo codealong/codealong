@@ -82,6 +82,15 @@ describe('the bots’ band', () => {
     expect(faces(host).map((f) => f.className)).toEqual(['ca-botsband-face', 'ca-botsband-face', 'ca-botsband-face is-needs is-selected']);
   });
 
+  it('shows a recording light and names the listening bot even with its rows folded', () => {
+    const notes = bot('notes', { listening: true });
+    const { host } = mount([notes], { folded: true });
+    const [face] = faces(host);
+    expect(face.getAttribute('aria-label')).toBe('Bot notes, listening');
+    expect(face.querySelector('.ca-botsband-badge .ca-glyph--listening')).toBeTruthy();
+    expect(botStands(notes.session, 'listening', NOW)).toBe('Listening · session 3');
+  });
+
   it('opens a bot from its face, has its menu on a right-click, and makes one from the +', () => {
     const one = bot('one');
     const { host, seen, dialog } = mount([one]);
@@ -113,7 +122,7 @@ describe('the bots’ band', () => {
     const link = (h: HTMLElement) => h.querySelector<HTMLButtonElement>('.ca-botsband-idle');
     const { host, seen } = mount([bot('one'), bot('two', { status: 'working' })]);
     expect([link(host)?.textContent, link(host)?.getAttribute('aria-expanded')]).toEqual(['Show 1 idle', 'false']);
-    expect(link(host)?.title).toBe('1 idle bot, out of sight until it needs you, it’s your turn or it works:\nBot one');
+    expect(link(host)?.title).toBe('1 idle bot, out of sight until it needs you, it’s your turn, it listens or it works:\nBot one');
     expect(host.querySelector('.ca-botsband-filter')).toBeNull();
     act(() => link(host)!.click());
     expect(seen.shown).toEqual(['all']);
