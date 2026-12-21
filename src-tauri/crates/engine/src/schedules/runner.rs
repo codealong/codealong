@@ -2142,7 +2142,7 @@ mod tests {
         let cfg = crate::config::Config { accounts: vec![atlas], ..crate::config::Config::default() };
         let week = crate::model::Meter { key: "week".into(), label: "Week".into(), window: "Weekly, all models".into(), percent: 55.0, resets_at: Some(now + 5 * 3_600_000), severity: crate::model::Severity::Normal, model: None };
         let usage = crate::model::Usage { account: "atlas".into(), harness: crate::model::Harness::Claude, plan: None, meters: vec![week], as_of: Some(now - 60_000), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None };
-        let b = Board { usage: vec![usage], ..board() };
+        let b = Board { usage: vec![usage], sign_ins: vec![crate::signin::SignIn { account: "atlas".into(), ..Default::default() }], ..board() };
         let s = schedule("a", When::spare());
         let file = File { schedules: vec![s.clone()], ..File::default() };
         let noticed = HashMap::new();
@@ -2159,6 +2159,10 @@ mod tests {
         assert!(plan(&file, &ran).0.is_empty(), "once for its window");
         let paused = File { schedules: vec![Schedule { paused: true, ..s }], ..File::default() };
         assert!(plan(&paused, &runs).0.is_empty());
+        // While a start of it hasn't shown its session yet, the next waits for it.
+        let start = RunRecord { at: now - 5000, pending: Some(Pending { lane: "/r".into(), account: "atlas".into(), at: now - 5000 }), outcome: Outcome::Started, ..RunRecord::default() };
+        let starting = Runs { of: [("a".to_string(), Track { runs: vec![start], ..armed(now) })].into(), ..Runs::default() };
+        assert!(plan(&file, &starting).0.is_empty());
     }
 
     #[test]

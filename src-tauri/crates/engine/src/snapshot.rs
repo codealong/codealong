@@ -361,6 +361,7 @@ fn with_kept_usage(mut board: crate::model::Board, cfg: &config::Config) -> crat
     board.usage = crate::usage::kept(&cfg.accounts, now).into_values().collect();
     let sign_ins: Vec<crate::signin::SignIn> = cfg.accounts.iter().filter(|a| !a.disabled).map(|a| crate::signin::current(a, now, crate::signin::Ask::Never)).collect();
     crate::usage::with_sign_ins(&mut board.usage, &sign_ins);
+    board.sign_ins = sign_ins;
     board
 }
 

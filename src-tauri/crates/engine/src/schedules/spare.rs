@@ -183,6 +183,13 @@ pub struct Spare {
 
 /// Each account `s` watches on this board, with what its numbers say: in time now, or why not.
 pub fn readings(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone) -> Vec<(String, Result<Spare, String>)> {
+    readings_with(s, cfg, board, now, zone, &|a| crate::harness::of(a).and_then(|h| h.default_model(a)))
+}
+
+/// `readings`, with the model an account starts on when none is named (`default`, what its
+/// harness's own settings say): the limits its run spends are that model's, as a start reads them
+/// (start.rs `check_model`). With no default known, every limit counts.
+fn readings_with(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn Zone, default: &dyn Fn(&AccountCfg) -> Option<String>) -> Vec<(String, Result<Spare, String>)> {
     let When::Spare { left, before } = &s.when else { return Vec::new() };
     let Some(before) = duration_ms(before) else { return Vec::new() };
     let project = place(s, board).map(|l| l.project.as_str());
@@ -193,11 +200,24 @@ pub fn readings(s: &Schedule, cfg: &Config, board: &Board, now: i64, zone: &dyn 
         .map(|w| {
             let on = On { account: w.account.name.clone(), model: s.run.model.clone().or(w.model), effort: s.run.effort.clone().or(w.effort) };
             let u = board.usage.iter().find(|u| u.account == on.account);
-            let reading = read(u, on.model.as_deref(), w.account.usage_cap, refused.contains(&on.account), now).and_then(|r| in_time(&r, *left, before, now, zone).map(|_| r));
+            let model = on.model.clone().or_else(|| default(w.account));
+            let reading = known(board, &on.account, u).and_then(|_| read(u, model.as_deref(), w.account.usage_cap, refused.contains(&on.account), now)).and_then(|r| in_time(&r, *left, before, now, zone).map(|_| r));
             let spare = reading.map(|reading| Spare { found: found(&on.account, u, &reading, zone), on, reading });
             (w.account.name.clone(), spare)
         })
         .collect()
+}
+
+/// Whether who an account is signed in as is known, which its window's id goes by (`who`): its usage
+/// says, or the sign-in poll has read it and found no one, when the id goes by its name. Not in the
+/// moments after a start before the poll's first read (signin.rs `SignInPoll`, put on usage as the
+/// board is made), when an id by its name would be another than the one its last run went by, and
+/// the same window would run again.
+fn known(board: &Board, account: &str, u: Option<&Usage>) -> Result<(), String> {
+    match u {
+        Some(u) if u.signed_in_as.is_none() && !board.sign_ins.iter().any(|s| s.account == account) => Err("Who it's signed in as isn't read yet.".into()),
+        _ => Ok(()),
+    }
 }
 
 /// The accounts in time now, the soonest reset first, then the most room.
@@ -237,11 +257,13 @@ fn who(account: &str, u: Option<&Usage>) -> String {
 
 /// The run due for a schedule on spare usage (runner.rs `plan_in`), on this machine's turn: for
 /// the first account in time now that it hasn't run for, here or on another of your machines
-/// (`shared`, one that runs on one of them). None while its last run still works or waits on you
-/// and it doesn't start another beside it: an account in time stays so for its run, rather than a
-/// skip using its window up, and the next account's run goes once the last is done.
+/// (`shared`, one that runs on one of them). None while its last run is still starting (a start
+/// whose session hasn't shown yet), works or waits on you, and it doesn't start another beside it:
+/// an account in time stays so for its run, rather than a skip using its window up, and the next
+/// account's run goes once the last is done.
 pub(super) fn due(s: &Schedule, track: &Track, board: &Board, cfg: &Config, shared: bool, now: i64, zone: &dyn Zone) -> Option<Job> {
-    if s.overlap == Overlap::Skip && track.started.as_deref().is_some_and(|k| busy(board, k)) {
+    let last_on = track.runs.iter().any(|r| r.pending.is_some()) || track.started.as_deref().is_some_and(|k| busy(board, k));
+    if s.overlap == Overlap::Skip && last_on {
         return None;
     }
     let theirs: HashSet<&str> = if shared { machines::their_seen(&board.machines, &s.id) } else { HashSet::new() };
@@ -307,6 +329,12 @@ mod tests {
 
     fn cfg(accounts: Vec<AccountCfg>) -> Config {
         Config { accounts, ..Config::default() }
+    }
+
+    /// A board with these numbers, each account's sign-in read and saying no one.
+    fn board(usage: Vec<Usage>) -> Board {
+        let sign_ins = usage.iter().map(|u| crate::signin::SignIn { account: u.account.clone(), ..Default::default() }).collect();
+        Board { usage, sign_ins, ..Board::default() }
     }
 
     #[test]
@@ -424,7 +452,7 @@ mod tests {
     #[test]
     fn the_soonest_reset_goes_first_and_the_run_goes_on_its_account() {
         let c = cfg(vec![account("atlas", "claude"), account("borealis", "claude"), account("cirrus", "claude")]);
-        let board = Board { usage: vec![claude("atlas", 50.0, 7 * HOUR_MS, 0.0), claude("borealis", 40.0, 3 * HOUR_MS, 0.0), claude("cirrus", 80.0, 2 * HOUR_MS, 0.0)], ..Board::default() };
+        let board = board(vec![claude("atlas", 50.0, 7 * HOUR_MS, 0.0), claude("borealis", 40.0, 3 * HOUR_MS, 0.0), claude("cirrus", 80.0, 2 * HOUR_MS, 0.0)]);
         let s = Schedule { run: Run { model: Some("opus".into()), ..spare("auto").run }, ..spare("auto") };
         let found = in_time_now(&s, &c, &board, NOW, &Local);
         assert_eq!(found.iter().map(|x| x.on.account.as_str()).collect::<Vec<_>>(), ["borealis", "atlas"]);
@@ -440,11 +468,61 @@ mod tests {
         assert_eq!((ran.run.account.as_str(), ran.run.model.as_deref()), ("borealis", Some("opus")));
     }
 
+    /// After a restart the numbers kept come back before the sign-in poll's first read: the window
+    /// waits for it rather than go by the account's name, which isn't the id its run went by.
+    #[test]
+    fn a_window_run_before_a_restart_isnt_run_again_after_it() {
+        let c = cfg(vec![account("atlas", "claude")]);
+        let s = spare("atlas");
+        let signed = crate::signin::SignIn { account: "atlas".into(), email: Some("sam@example.com".into()), organization: Some("org-1".into()), ..Default::default() };
+        let kept = claude("atlas", 50.0, 5 * HOUR_MS, 0.0);
+        let read_in = |sign_ins: Vec<crate::signin::SignIn>| {
+            let mut b = Board { usage: vec![kept.clone()], sign_ins, ..Board::default() };
+            crate::usage::with_sign_ins(&mut b.usage, &b.sign_ins);
+            b
+        };
+        let due_on = |b: &Board, t: &Track| match due(&s, t, b, &c, false, NOW, &Local) {
+            Some(Job::Fire { cause, .. }) => Some(cause.found[0].id.clone()),
+            _ => None,
+        };
+        // Before the poll has read it: nothing yet.
+        let before = read_in(Vec::new());
+        assert_eq!(due_on(&before, &Track::default()), None);
+        assert_eq!(readings(&s, &c, &before, NOW, &Local)[0].1.as_ref().unwrap_err(), "Who it's signed in as isn't read yet.");
+        // Once it has, the window runs, by who it's signed in as.
+        let ran = due_on(&read_in(vec![signed.clone()]), &Track::default()).unwrap();
+        let t = Track { seen: vec![ran.clone()], ..Track::default() };
+        // A restart: the same numbers, kept, and no sign-in read yet. Then read again.
+        assert_eq!(due_on(&before, &t), None);
+        assert_eq!(due_on(&read_in(vec![signed]), &t), None);
+        // An account whose sign-in says no one goes by its name, the same each time.
+        let nobody = read_in(vec![crate::signin::SignIn { account: "atlas".into(), ..Default::default() }]);
+        assert!(due_on(&nobody, &Track::default()).unwrap().starts_with("spare:atlas:week:"));
+    }
+
+    /// With no model named, the limits read are the account's own model's, which its session
+    /// starts on: Antigravity's pools each name theirs, and one resetting soon that its run wouldn't
+    /// spend doesn't set it off.
+    #[test]
+    fn with_no_model_named_it_reads_the_limits_of_the_model_the_account_starts_on() {
+        let c = cfg(vec![account("antigravity", "antigravity")]);
+        let s = spare("antigravity");
+        let pools = usage("antigravity", vec![meter("model:Gemini", "Weekly, Gemini models", 40.0, Some(6 * 24 * HOUR_MS), Some("Gemini")), meter("model:Claude & GPT", "Weekly, Claude & GPT models", 10.0, Some(3 * HOUR_MS), Some("Claude & GPT"))]);
+        let b = board(vec![pools]);
+        let gemini = readings_with(&s, &c, &b, NOW, &Local, &|_| Some("gemini-3-pro".into()));
+        assert!(gemini[0].1.as_ref().unwrap_err().starts_with("60% of its week is left; it's in time from "), "{gemini:?}");
+        let claude = readings_with(&s, &c, &b, NOW, &Local, &|_| Some("claude-sonnet-4-5".into()));
+        assert_eq!(claude[0].1.as_ref().map(|x| (x.reading.meter.as_str(), x.on.model.clone())), Ok(("model:Claude & GPT", None)), "the session starts on the account's own model, named or not");
+        // With no default known, every limit counts: the soonest reset, and the least room.
+        let unknown = readings_with(&s, &c, &b, NOW, &Local, &|_| None);
+        assert_eq!(unknown[0].1.as_ref().map(|x| (x.reading.meter.as_str(), x.reading.left)), Ok(("model:Claude & GPT", 60.0)));
+    }
+
     #[test]
     fn runs_once_for_each_window_and_waits_for_its_last_run() {
         let c = cfg(vec![account("atlas", "claude"), account("borealis", "claude")]);
         let busy = crate::model::Session { live: true, status: crate::model::Status::Working, ..crate::fixtures::session("claude:atlas:run-1") };
-        let board = Board { usage: vec![claude("atlas", 50.0, 3 * HOUR_MS, 0.0), claude("borealis", 40.0, 5 * HOUR_MS, 0.0)], lanes: vec![crate::fixtures::lane("/w", vec![busy])], ..Board::default() };
+        let board = Board { lanes: vec![crate::fixtures::lane("/w", vec![busy])], ..board(vec![claude("atlas", 50.0, 3 * HOUR_MS, 0.0), claude("borealis", 40.0, 5 * HOUR_MS, 0.0)]) };
         let s = spare("auto");
         let first = |t: &Track| match due(&s, t, &board, &c, false, NOW, &Local) {
             Some(Job::Fire { cause, .. }) => Some(cause.found[0].id.clone()),
@@ -461,6 +539,9 @@ mod tests {
         // Or beside it, where it may overlap.
         let beside = Schedule { overlap: Overlap::Allow, ..s.clone() };
         assert!(matches!(due(&beside, &working, &board, &c, false, NOW, &Local), Some(Job::Fire { .. })));
+        // A start whose session hasn't shown yet holds the next one back too, until it shows.
+        let starting = Track { seen: vec![first(&Track::default()).unwrap()], runs: vec![crate::schedules::RunRecord { pending: Some(crate::schedules::Pending { lane: "/w".into(), account: "atlas".into(), at: NOW - 5000 }), ..Default::default() }], ..Track::default() };
+        assert_eq!(first(&starting), None);
         // Both run: nothing until their limits come round again.
         let both = Track { seen: vec![ran, first(&done).unwrap()], ..Track::default() };
         assert_eq!(first(&both), None);
