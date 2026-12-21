@@ -71,16 +71,28 @@ pub fn in_words(ms: i64) -> String {
 /// Whether `account` is currently exhausted for `model` (its own default model when `None`),
 /// based on active local `SessionLimit` refusals with a future `resets_at`.
 pub fn check(board: &Board, cfg: &Config, account: &str, model: Option<&str>, now: i64) -> Option<Out> {
+    check_among(board, cfg, account, model, now, &[])
+}
+
+/// `check`, counting `archived` too: sessions the live board no longer lists (archived.rs) whose
+/// refusals may still stand, as a bot's own session that the move taking it elsewhere archived
+/// (bots/switch.rs `start_on`).
+pub fn check_among(board: &Board, cfg: &Config, account: &str, model: Option<&str>, now: i64, archived: &[&Session]) -> Option<Out> {
     let default = cfg.accounts.iter().find(|a| a.name == account).and_then(|a| crate::harness::of(a)?.default_model(a));
     let effective = model.map(str::trim).filter(|m| !m.is_empty()).or(default.as_deref());
-    check_with_model(board, account, effective, now)
+    check_with_model_among(board, account, effective, now, archived)
 }
 
 /// `check` given the already-resolved `model` (no config lookup needed, for pure tests and
 /// checking candidate models).
 pub fn check_with_model(board: &Board, account: &str, model: Option<&str>, now: i64) -> Option<Out> {
+    check_with_model_among(board, account, model, now, &[])
+}
+
+fn check_with_model_among(board: &Board, account: &str, model: Option<&str>, now: i64, archived: &[&Session]) -> Option<Out> {
     let meters: &[Meter] = board.usage.iter().find(|u| u.account == account).map(|u| u.meters.as_slice()).unwrap_or(&[]);
-    let sessions: Vec<&Session> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.account == account).collect();
+    let live = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions);
+    let sessions: Vec<&Session> = live.chain(archived.iter().copied()).filter(|s| s.account == account).collect();
     let mut best: Option<(i64, Out)> = None;
     for s in &sessions {
         let Some(lim) = &s.limit else { continue };

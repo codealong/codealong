@@ -72,10 +72,12 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     let mut cause = cause;
     cause.codealong |= track.queued.as_ref().is_some_and(|q| q.codealong);
     let sent = prompt::send(&all);
-    // Started afresh, or on the account you said it may start on across a boundary (cross.rs).
+    // Started afresh, or on the account you said it may start on across a boundary (cross.rs); a
+    // bot on one account goes on where its session was moved while its own is out (switch.rs).
+    let on = super::switch::moved_on(board, cfg, s, &engine.archived(), now);
     let step = match cause.fresh || super::cross::decided(&crossing).is_some() {
-        true => runner::start_step(board, cfg, &super::cross::pinned(s, &crossing), "", &[], now, &crate::util::home()),
-        false => runner::step(board, cfg, s, track, &sent, &[], now),
+        true => runner::start_step(board, cfg, &super::cross::pinned(&on, &crossing), "", &[], now, &crate::util::home()),
+        false => runner::step(board, cfg, &on, track, &sent, &[], now),
     };
     let step = match step {
         Step::Start { mut spec } => {
@@ -219,10 +221,12 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let count = delivered_msgs.len().max(q.why.len());
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
     let sent = prompt::send(&delivered_msgs);
-    // On the account you said it may start on across a boundary, a session of its own (cross.rs).
+    // On the account you said it may start on across a boundary, a session of its own (cross.rs);
+    // on one account, where its session was moved while its own is out (switch.rs).
+    let on = super::switch::moved_on(&board, cfg, s, &engine.archived(), now);
     let step = match super::cross::decided(&crossing) {
-        Some(_) => runner::start_step(&board, cfg, &super::cross::pinned(s, &crossing), "", &[], now, &crate::util::home()),
-        None => runner::step(&board, cfg, s, track, &sent, &[], now),
+        Some(_) => runner::start_step(&board, cfg, &super::cross::pinned(&on, &crossing), "", &[], now, &crate::util::home()),
+        None => runner::step(&board, cfg, &on, track, &sent, &[], now),
     };
     // Into its turn when sent now, or dropped after a day, and you're told (schedules/mod.rs
     // `dropped_notices`), as what waits for a schedule's session is (runner.rs `after_waiting`).

@@ -18,13 +18,16 @@
 //! A bot on one account has no group to move in, but you can move its session yourself. Its next
 //! session (one taking over from a session grown full, or started afresh) then goes on where you
 //! moved it while its own account is out, rather than back to one that would refuse its first turn
-//! (`start_on`).
+//! (`moved_on`).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use crate::agentmove::{self, MoveRequest};
+use crate::archived::ArchivedIndex;
 use crate::config::{self, AccountCfg, Config};
-use crate::model::{Board, Status};
+use crate::model::{Board, Session, Status};
+use crate::schedules::Schedule;
 
 use super::Bot;
 
@@ -118,27 +121,52 @@ pub fn moved_itself_note(req: &MoveRequest) -> String {
 }
 
 /// Whether account `a` has room for a session on `model` now: no usage limit refuses it
-/// (exhausted.rs), and its usage, as last read, isn't past its buffer nor waiting for a sign-in.
-fn has_room(board: &Board, cfg: &Config, a: &AccountCfg, model: Option<&str>, now: i64) -> bool {
-    crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
+/// (exhausted.rs, counting `archived`, sessions the live board no longer lists), and its usage, as
+/// last read, isn't past its buffer nor waiting for a sign-in.
+fn has_room(board: &Board, cfg: &Config, a: &AccountCfg, model: Option<&str>, now: i64, archived: &[&Session]) -> bool {
+    crate::exhausted::check_among(board, cfg, &a.name, model, now, archived).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
 }
 
-/// The account a bot's next session starts on (runner.rs `pick_for`) when the bot names one
-/// account, `named`, rather than a group or Auto, whose starts weigh room themselves (start.rs
-/// `rotated`). `last` is the account its latest session runs on (runner.rs `bot_account_last`).
-/// That's `named`, unless it's out (`has_room`) while `last` is another of its harness that a move
-/// took the session to, with room and on the same side of the boundary groups: then `last`, so a
-/// session taking over from one grown full doesn't go back to an account that refuses its first
-/// turn (asked 2026-12-21: a bot moved off an account at its weekly limit went back to it at each
-/// takeover). Once its own has room again, it goes back there.
-pub fn start_on<'a>(board: &Board, cfg: &Config, named: &'a str, last: Option<&'a str>, model: Option<&str>, now: i64) -> &'a str {
+/// `s`, the schedule a bot runs as (bots/mod.rs `schedule`), with the account its next session
+/// starts on in place of the one it names, where that's another (`start_on`): what a run of it
+/// starts and goes on from (bots/run.rs), as the account you let it cross to is (cross.rs
+/// `pinned`). Its own earlier sessions that the board no longer lists are looked up in `archive`:
+/// the one a move took it from, archived by the move with the refusal that was the reason for it,
+/// which the usage read may not show (a spend limit, a reading not taken yet).
+pub fn moved_on<'a>(board: &Board, cfg: &Config, s: &'a Schedule, archive: &ArchivedIndex, now: i64) -> Cow<'a, Schedule> {
+    let Some(item) = board.bots.iter().find(|i| i.bot.id == s.id) else { return Cow::Borrowed(s) };
+    let named = s.run.account.trim();
+    let last = crate::schedules::runner::bot_account_last(board, &s.id);
+    // The session its latest was moved from, and the ones it had before.
+    let latest = item.session.as_deref().or(item.kept.as_deref()).and_then(|k| board.session(k).or_else(|| archive.get(k)));
+    let from = latest.and_then(|(_, x)| x.origin.as_ref()).map(|o| o.key.as_str());
+    let own: Vec<&Session> = from.into_iter().chain(item.past.iter().map(|p| p.key.as_str())).filter_map(|k| archive.get(k)).map(|(_, x)| x).collect();
+    match start_on(board, cfg, named, last, s.run.model.as_deref(), &own, now) {
+        on if on != named => {
+            let mut pinned = s.clone();
+            pinned.run.account = on.to_string();
+            Cow::Owned(pinned)
+        }
+        _ => Cow::Borrowed(s),
+    }
+}
+
+/// The account a bot's next session starts on when the bot names one account, `named`, rather than
+/// a group or Auto, whose starts weigh room themselves (start.rs `rotated`). `last` is the account
+/// its latest session runs on (runner.rs `bot_account_last`); `archived`, its own earlier sessions
+/// the live board no longer lists. That's `named`, unless it's out (`has_room`) while `last` is
+/// another of its harness that a move took the session to, with room and on the same side of the
+/// boundary groups: then `last`, so a session taking over from one grown full doesn't go back to an
+/// account that refuses its first turn (asked 2026-12-21: a bot moved off an account at its weekly
+/// limit went back to it at each takeover). Once its own has room again, it goes back there.
+pub fn start_on<'a>(board: &Board, cfg: &Config, named: &'a str, last: Option<&'a str>, model: Option<&str>, archived: &[&Session], now: i64) -> &'a str {
     let account = |name: &str| cfg.accounts.iter().find(|a| a.name == name && !a.disabled);
     let (Some(own), Some(last)) = (account(named), last.filter(|l| *l != named)) else { return named };
-    if has_room(board, cfg, own, model, now) {
+    if has_room(board, cfg, own, model, now, archived) {
         return named;
     }
     match account(last) {
-        Some(a) if a.harness == own.harness && has_room(board, cfg, a, model, now) && crate::boundary::same_side(cfg, named, last, crate::start::qualifies_on(Some(board), a, now)) => last,
+        Some(a) if a.harness == own.harness && has_room(board, cfg, a, model, now, &[]) && crate::boundary::same_side(cfg, named, last, crate::start::qualifies_on(Some(board), a, now)) => last,
         _ => named,
     }
 }
@@ -161,7 +189,7 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     let group = if bot.account.trim().is_empty() { "auto" } else { bot.account.trim() };
     // Only to one with room for what it would run, never to one out too: a group with none
     // to spare picks one anyway, for a start that waits.
-    let roomy = |a: &AccountCfg, model: Option<&str>| has_room(board, cfg, a, model, now);
+    let roomy = |a: &AccountCfg, model: Option<&str>| has_room(board, cfg, a, model, now, &[]);
     let unconfirmed = |a: &AccountCfg| {
         let ask = crate::handoff::Ask { account: a.name.clone(), place: bot.place, ..Default::default() };
         let place = agentmove::resolved_place(s, a, &MoveRequest { place: bot.place, ..MoveRequest::default() }, true);
@@ -341,7 +369,7 @@ mod tests {
         };
         // claude2 refused at a limit (`board`).
         let out = board("claude2", NOW - 60_000);
-        let on = |b: &Board, last: Option<&str>| start_on(b, &cfg, "claude2", last, None, NOW).to_string();
+        let on = |b: &Board, last: Option<&str>| start_on(b, &cfg, "claude2", last, None, &[], NOW).to_string();
         assert_eq!(on(&out, Some("claude3")), "claude3");
         assert_eq!(on(&out, Some("claude2")), "claude2", "still on its own: nowhere else to go");
         assert_eq!(on(&out, None), "claude2");
@@ -354,8 +382,50 @@ mod tests {
         assert_eq!(on(&capped, Some("claude3")), "claude3", "its own past its buffer");
         capped.usage.push(usage("claude3", 99.0));
         assert_eq!(on(&capped, Some("claude3")), "claude2", "out where it was moved too");
-        assert_eq!(start_on(&out, &cfg, "schedules", Some("claude3"), None, NOW), "schedules");
-        assert_eq!(start_on(&out, &cfg, "auto", Some("claude3"), None, NOW), "auto");
+        assert_eq!(start_on(&out, &cfg, "schedules", Some("claude3"), None, &[], NOW), "schedules");
+        assert_eq!(start_on(&out, &cfg, "auto", Some("claude3"), None, &[], NOW), "auto");
+    }
+
+    /// The move that took a bot's session off its account archives the session the limit refused,
+    /// so the live board no longer says the account is out, nor does a usage read not taken yet:
+    /// its next session goes on where it was moved all the same, found by the moved copy's origin
+    /// in the archive (or among its past sessions). Its run's schedule says so; a bot on a group
+    /// keeps its own.
+    #[test]
+    fn a_bot_moved_off_its_account_by_hand_starts_there_though_the_refused_session_is_archived() {
+        let cfg = cfg();
+        let limit = SessionLimit { meter: Some("weekly".into()), resets_at: Some(NOW + 2 * HOUR), at: NOW - HOUR, ..Default::default() };
+        let refused = Session { status: Status::Error, last_activity: NOW - HOUR, limit: Some(limit), archived: true, ..Session::new(Harness::Claude, "claude2", "s") };
+        let moved_from = |key: &str| crate::model::SessionOrigin { key: key.into(), how: crate::model::OriginHow::Fork };
+        let moved = Session { status: Status::Idle, last_activity: NOW - 60_000, origin: Some(moved_from("claude:claude2:s")), ..Session::new(Harness::Claude, "claude3", "t") };
+        let item = |account: &str, past: Vec<&str>| super::super::Item {
+            bot: Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: account.into(), ..Bot::default() },
+            session: Some("claude:claude3:t".into()),
+            past: past.into_iter().map(|k| crate::schedules::PastSession { key: k.into(), n: 1, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let live = |sessions: Vec<Session>, item| {
+            let mut board = Board { lanes: vec![crate::fixtures::lane("/r", sessions)], bots: vec![item], ..Board::default() };
+            let archive = ArchivedIndex::extract(&mut board);
+            (board, archive)
+        };
+        let on = |board: &Board, archive: &ArchivedIndex| {
+            let s = super::super::schedule(&board.bots[0].bot);
+            moved_on(board, &cfg, &s, archive, NOW).run.account.clone()
+        };
+        let (board, archive) = live(vec![refused.clone(), moved.clone()], item("claude2", vec![]));
+        assert!(board.session("claude:claude2:s").is_none() && archive.get("claude:claude2:s").is_some(), "off the live board");
+        assert_eq!(on(&board, &archive), "claude3");
+        // Moved again from where it was moved, the refused one among its past sessions.
+        let again = Session { origin: Some(moved_from("claude:claude3:u")), ..moved.clone() };
+        let (board, archive) = live(vec![refused.clone(), again], item("claude2", vec!["claude:claude2:s"]));
+        assert_eq!(on(&board, &archive), "claude3");
+        // No refusal anywhere: its own account.
+        let (board, archive) = live(vec![moved.clone()], item("claude2", vec![]));
+        assert_eq!(on(&board, &archive), "claude2");
+        // A group's bot: the group, which weighs room itself.
+        let (board, archive) = live(vec![refused, moved], item("schedules", vec![]));
+        assert_eq!(on(&board, &archive), "schedules");
     }
 
     /// The suggestion on a session a limit stopped keeps to its bot's group, an Auto bot's being
