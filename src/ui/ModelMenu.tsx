@@ -21,6 +21,16 @@ export type MenuFoot = ReactNode | ((close: () => void) => ReactNode);
 /** A box menu's classes, and its chip's, by what it picks. */
 const BOX_MENU = { model: ['ca-modelmenu', 'ca-modelmenu-chip'], mode: ['ca-modemenu', 'ca-modemenu-chip'], place: ['ca-boxplace ca-modemenu', 'ca-modemenu-chip'] } as const;
 
+/** Where what's above box `field` is cut off, on the screen: the top of the nearest element around
+ *  it that scrolls or clips (a team's conversation scrolls with its box at its foot), else the
+ *  window's. A menu that opens above the box goes no higher. */
+export function clipTop(field: HTMLElement): number {
+  for (let el = field.parentElement; el; el = el.parentElement) {
+    if (getComputedStyle(el).overflowY !== 'visible') return Math.max(0, el.getBoundingClientRect().top);
+  }
+  return 0;
+}
+
 interface BoxMenuProps {
   kind: keyof typeof BOX_MENU;
   sections: PickerSection[];
@@ -54,7 +64,7 @@ export function BoxMenu({ kind, sections, value, icon, iconSize = 14, label, det
     const field = chip.current?.closest<HTMLElement>('.ca-composer-field');
     // On the screen's scale; the menu's height is in the card's own pixels, which a zoom makes
     // bigger (zoom.ts `scaleOf`).
-    const top = field ? field.getBoundingClientRect().top / scaleOf(field) : null;
+    const top = field ? (field.getBoundingClientRect().top - clipTop(field)) / scaleOf(field) : null;
     setRoom(top == null || down ? null : Math.max(MENU_MIN, top - MENU_MARGIN));
     setOpen(true);
   };
