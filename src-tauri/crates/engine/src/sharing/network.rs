@@ -3,6 +3,7 @@
 //! manages membership. In opt-in offline teams (mesh.rs) everyone can carry public posts.
 //! Transcripts and DMs always travel directly between participants.
 
+pub mod botasks;
 pub mod links;
 mod mesh;
 mod people;
@@ -30,6 +31,8 @@ static START: Mutex<Option<(i64, String)>> = Mutex::new(None);
 struct State {
     local: Local,
     live: BTreeMap<String, Live>,
+    /// What this computer's bots have been asked by their teams (botasks.rs), once read.
+    asks: Option<botasks::Asks>,
 }
 
 struct Service {
@@ -145,7 +148,7 @@ pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Op
     let Some(s) = service(engine, false)? else { return Ok(None) };
     let now = now_ms();
     let mut state = s.lock();
-    let State { local, live } = &mut *state;
+    let State { local, live, .. } = &mut *state;
     let Some(r) = local.rooms.get(project) else { return Ok(None) };
     let l = live.entry(r.id.clone()).or_default();
     // A project can be rejoined to another team while a window is still on
@@ -487,6 +490,8 @@ impl State {
                 }
                 ensure!(posts.len() <= BATCH && after <= r.log.len(), "Invalid update.");
                 ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
+                let mut presence = presence;
+                botasks::tidy(&mut presence);
                 let mut rejected = vec![];
                 for m in posts {
                     let id = m.id.clone();
@@ -613,6 +618,7 @@ impl Service {
                     busy.lock().unwrap().remove(&room);
                 });
             }
+            self.bot_asks();
             std::thread::park_timeout(Duration::from_secs(2));
         }
     }
@@ -631,7 +637,7 @@ impl Service {
     fn sync_after_identity(self: &Arc<Self>, project: &str, room: &str, identity: Result<()>) -> Result<()> {
         let (me, r, presence, known, sent) = {
             let mut state = self.lock();
-            let State { local, live } = &mut *state;
+            let State { local, live, .. } = &mut *state;
             let r = local.rooms.get(project).filter(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
             let l = live.entry(r.id.clone()).or_default();
             l.person_result(identity);
@@ -791,7 +797,7 @@ mod tests {
         let code = host.manage(&mut live, TeamChange::Invite { comment: true }, 0).unwrap().unwrap();
         let (_, secret) = Room::join("P", &b, "Beta", &code).unwrap().waiting.unwrap();
         assert!(live.knock(&b, &secret, "Beta", 600_001).is_err());
-        live.focus = Some((1, TeamPresence { looking: Some(TeamTopic::Direct { to: b }), typing: true }));
+        live.focus = Some((1, TeamPresence { looking: Some(TeamTopic::Direct { to: b }), typing: true, ..Default::default() }));
         assert_eq!(live.presence(2), TeamPresence::default());
     }
 
@@ -919,7 +925,7 @@ mod tests {
         for (guest, person, id) in [(&b, "Sam", &sender), (&c, "Lee", &recipient)] {
             let invite = {
                 let mut state = a.lock();
-                let State { local, live } = &mut *state;
+                let State { local, live, .. } = &mut *state;
                 local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Invite { comment: true }, now_ms()).unwrap().unwrap()
             };
             let r = Room::join(person, id, person, &invite).unwrap();
@@ -927,7 +933,7 @@ mod tests {
             sync(guest, person);
             {
                 let mut state = a.lock();
-                let State { local, live } = &mut *state;
+                let State { local, live, .. } = &mut *state;
                 local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Admit { id: id.clone(), allow: true, computers: Some(true) }, now_ms()).unwrap();
             }
             sync(guest, person);

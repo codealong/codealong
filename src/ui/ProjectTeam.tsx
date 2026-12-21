@@ -20,6 +20,7 @@ import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
 import { readStored, strings, writeStored } from '../stored';
 import { useTeamMentions } from './TeamMentions';
+import { teamBots } from '../teamMentions';
 import { TeamDrafts } from './TeamThread';
 
 interface Props {
@@ -415,6 +416,13 @@ export function Face({view, id, presence}: {view: TeamView; id: string; presence
   return <span className={'ca-team-face is-' + tone} title={name + (presence ? live ? ' · Online' : ' · Offline' : '')}>
     {Array.from(name)[0]?.toUpperCase()}{presence && <i className={live ? 'is-online' : ''} />}
   </span>;
+}
+
+/** A bot's face in a team's conversation, where it answered: its emoji while it's offered, else a
+ *  robot. */
+export function BotMark({view, id}: {view: TeamView; id: string}) {
+  const emoji = teamBots(view).find((b) => b.id === id)?.emoji;
+  return <span className="ca-team-face is-bot" title="A bot">{emoji || <Icon name="robot" size={16} />}</span>;
 }
 
 export function ProjectTag({project}: {project: string}) {

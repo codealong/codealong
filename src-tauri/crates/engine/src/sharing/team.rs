@@ -179,6 +179,8 @@ pub(super) struct Live {
     pub supports_people: bool,
     pub claim: Option<Box<replica::PersonClaim>>,
     pub desktop_names: BTreeMap<String, String>,
+    /// This computer's bots the team may ask (network/botasks.rs `offered`), said in its presence.
+    pub bots: Vec<SharedBot>,
 }
 
 impl Live {
@@ -198,12 +200,15 @@ impl Live {
         self.present.get(id).is_some_and(|(at, _)| (0..LEASE).contains(&(now - at)))
     }
 
+    /// What this computer says of itself to the team: where a window of it is looking and whether
+    /// it's typing, while it is, and always the bots the team may ask here.
     pub fn presence(&self, now: i64) -> TeamPresence {
-        let Some((at, focus)) = &self.focus else { return TeamPresence::default() };
+        let bots = self.bots.clone();
+        let Some((at, focus)) = &self.focus else { return TeamPresence { bots, ..TeamPresence::default() } };
         if !(0..6_000).contains(&(now - at)) || matches!(focus.looking, Some(TeamTopic::Direct { .. })) {
-            return TeamPresence::default();
+            return TeamPresence { bots, ..TeamPresence::default() };
         }
-        focus.clone()
+        TeamPresence { bots, ..focus.clone() }
     }
 
     pub fn activity(&self, now: i64) -> Vec<TeamActivity> {

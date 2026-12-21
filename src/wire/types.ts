@@ -334,6 +334,12 @@ export type Answer = "allow" | "deny" | "always";
 
 export type AnswerResult = string | MovedAnswer;
 
+export type Answered = { project: string, place: string, 
+/**
+ * How many more times it may answer the ask.
+ */
+left: number, };
+
 export type ApiError = { 
 /**
  * When the turn ended.
@@ -1436,7 +1442,14 @@ archivedAt?: number | null,
 /**
  * What its sessions may do past what every agent may.
  */
-may: BotMay, createdAt: number, updatedAt: number, 
+may: BotMay, 
+/**
+ * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
+ * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
+ * a new bot, and only you turn it on (cli/bot.rs), since what a teammate writes steers what it
+ * does on this machine.
+ */
+team?: boolean, createdAt: number, updatedAt: number, 
 /**
  * The session whose agent made it with `codealong bot add`; none when you did.
  */
@@ -1755,7 +1768,14 @@ archivedAt?: number | null,
 /**
  * What its sessions may do past what every agent may.
  */
-may: BotMay, createdAt: number, updatedAt: number, 
+may: BotMay, 
+/**
+ * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
+ * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
+ * a new bot, and only you turn it on (cli/bot.rs), since what a teammate writes steers what it
+ * does on this machine.
+ */
+team?: boolean, createdAt: number, updatedAt: number, 
 /**
  * The session whose agent made it with `codealong bot add`; none when you did.
  */
@@ -6950,6 +6970,8 @@ export type Severity = "normal" | "warning" | "critical";
 
 export type SharePreview = { scope: string, feed: ProjectFeed, };
 
+export type SharedBot = { id: string, name: string, emoji?: string, };
+
 export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
 
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
@@ -7758,7 +7780,13 @@ export type TeamMessage = { id: string, author: string, at: number, post: TeamPo
 
 export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, };
 
-export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
+export type TeamPresence = { looking: TeamTopic | null, typing: boolean, 
+/**
+ * The bots on this computer its team may ask (`SharedBot`), said while it's online, as its
+ * person's presence is: one is asked only while it can answer. A computer before 2026-12-21
+ * says none, and drops these from what it passes on.
+ */
+bots?: Array<SharedBot>, };
 
 export type TeamSessionSummary = { project: string, person: string, repo: string, branch: string | null, pr: number | null, title: string | null, status: Status, lastActivity: number, offline: boolean, };
 

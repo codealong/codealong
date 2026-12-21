@@ -92,6 +92,25 @@ pub struct ProjectMember {
 pub struct TeamPresence {
     pub looking: Option<TeamTopic>,
     pub typing: bool,
+    /// The bots on this computer its team may ask (`SharedBot`), said while it's online, as its
+    /// person's presence is: one is asked only while it can answer. A computer before 2026-12-21
+    /// says none, and drops these from what it passes on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bots: Vec<SharedBot>,
+}
+
+/// A bot its owner lets the team ask: by its name, written `@Name` in a channel or a direct
+/// message with its owner, it answers in that thread. Its id belongs to one publisher and one
+/// project, as a shared session's does: never the bot's own id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct SharedBot {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub emoji: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

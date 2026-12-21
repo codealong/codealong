@@ -72,6 +72,13 @@ pub struct Bot {
     pub archived_at: Option<i64>,
     /// What its sessions may do past what every agent may.
     pub may: May,
+    /// Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
+    /// direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
+    /// a new bot, and only you turn it on (cli/bot.rs), since what a teammate writes steers what it
+    /// does on this machine.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub team: bool,
     pub created_at: i64,
     pub updated_at: i64,
     /// The session whose agent made it with `codealong bot add`; none when you did.
@@ -100,6 +107,7 @@ impl Default for Bot {
             paused: false,
             archived_at: None,
             may: May { send: true, start: true, wake: false },
+            team: false,
             created_at: 0,
             updated_at: 0,
             created_by: None,
@@ -232,7 +240,7 @@ impl BotTools {
     /// The server's name, which its tools go by (`mcp__codealong-bot__say` in Claude Code).
     pub const SERVER: &'static str = "codealong-bot";
     /// Its tools.
-    pub const TOOLS: [&'static str; 5] = ["say", "ask", "asks", "dismiss_ask", "status"];
+    pub const TOOLS: [&'static str; 6] = ["say", "ask", "asks", "dismiss_ask", "status", "reply"];
 
     /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
     pub fn of(s: &Session) -> Option<BotTools> {

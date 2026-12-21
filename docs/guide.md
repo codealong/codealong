@@ -7311,6 +7311,13 @@ Use a build with team todos on each computer to plan together.
   sessions*). Open a PR to discuss it: reply, resolve a comment, suggest a change, request
   changes or leave a handoff. Review decisions stay in Codealong. Only the person running an
   agent can give it instructions or answer an approval.
+- **Ask a bot in a thread.** A bot its owner lets the team ask (*Bots*, Team can ask it) is listed
+  with the teammates when you type **@** in a channel, or in a direct message with its owner, while
+  its computer is online. Name it in a message and it's sent the thread so far; it answers in that
+  thread, under its name, as its owner's bot, naming you, so its answer shows in your **Mentions**.
+  The box says which bots a message asks before it goes. A bot never answers another bot, nor a
+  message in a PR's or a session's discussion. Two bots of one name, on two people's computers, both
+  answer.
 - Choose **Select for draft** on one or more messages. **Draft for bot** adds the selected,
   attributed feedback to a local bot's editable draft with an active session in this project.
   **Draft new session** opens the quick panel. You choose whether to send. A team member never
@@ -7351,7 +7358,7 @@ It keeps only the signed withdrawal and delivery details until the host confirms
 retrying even after a restart. Wait for confirmation before rejoining. If you close a team, leave
 this computer running until the other members reconnect and learn that access has ended.
 Membership, sharing choices, saved work and messages live in `project-sharing.json` beside
-the config.
+the config, and what teammates have asked your bots, for a week, in `team-asks.json`.
 
 
 ## Your other devices
@@ -8079,6 +8086,18 @@ May message sessions back on for a bot that has it. Turn it on for a
 bot whose standing prompt you trust with that: what it reads (a pull request's comments, a page)
 can steer what it sends. A bot without it that's refused a resume is told the command to give you.
 
+Team can ask it (`--team`, off for a new bot) lets your project's team ask a bot that starts in one
+of the project's worktrees: anyone on the team who writes **@** and its name in a channel, or in a
+direct message with you, asks it, and it answers in that message's thread (*Ask a bot in a thread*).
+The team sees it in the list an **@** opens while this computer is online, which is when it can
+answer. It's sent the thread so far, as Codealong's message and not yours: it's told to weigh what
+a teammate asks as their request, not your instructions, and to answer with its `reply` tool (or
+`codealong bot reply <ask> "…"`), which posts in that thread, as the bot, naming who asked. Nothing
+else it writes reaches them, and its turn is quiet, as one a schedule started is. It runs here, on
+your accounts, with what its settings let it do, so only you turn it on, in its settings or with
+`codealong bot edit <bot> --team` in a terminal of your own; an agent's session may only turn it
+off. A bot answers each ask a few times at most, within a day of it.
+
 When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
 asks you whether to move the session to another account of that group that has room, its own
 harness first: its card says where and why ("claude2 is at its 5-hour limit, which lifts in 2h, and
@@ -8308,7 +8327,7 @@ ones no todo uses are cleared after 30 days. The devices this one is linked with
 keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager). Your local
 project-team person identity pin is in `person.json` (its recovery secret stays in the OS secret
 store), and project team memberships, sharing choices, saved offline work and messages are in
-`project-sharing.json`.
+`project-sharing.json`; what teammates asked your bots, for a week, in `team-asks.json`.
 The server answers on `codealong.sock`; its launchd job is described by `server.plist`, and what
 it prints goes to `server.log` in the logs folder (*Codealong's server*). Antigravity's In
 Codealong sessions log to `agy-acp-<account>.log` there, and each session's own log beside it is

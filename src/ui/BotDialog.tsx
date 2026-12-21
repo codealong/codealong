@@ -284,29 +284,49 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
               onPick={(helperDevice) => setDraft({ ...draft, helperDevice })}
             />
           )}
-          <div className="ca-scheddlg-checks">
-            <label className="ca-check" title="Its sessions don't wait on you when they end their turn: only when they ask you something">
-              <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
-              <span>Quiet</span>
-            </label>
-            <label className="ca-check" title={`It may start sessions (codealong start, a helper), each spending usage. ${NEVER}`}>
-              <CheckBox checked={draft.may.start} onChange={(start) => setDraft({ ...draft, may: { ...draft.may, start } })} />
-              <span>May start sessions</span>
-            </label>
-            <label className="ca-check" title={`It may message other sessions (codealong session send). ${NEVER}`}>
-              <CheckBox checked={draft.may.send} onChange={(send) => setDraft({ ...draft, may: { ...draft.may, send } })} />
-              <span>May message sessions</span>
-            </label>
-            <label className="ca-check" title={`Its messages go as yours would: a session that has stopped is resumed for one, and one that skips permission prompts takes one without asking you first. Only you can turn this on. ${NEVER}`}>
-              <CheckBox checked={draft.may.send && draft.may.wake} disabled={!draft.may.send} onChange={(wake) => setDraft({ ...draft, may: { ...draft.may, wake } })} />
-              <span>May wake sessions</span>
-            </label>
-          </div>
+          <BotMay draft={draft} setDraft={setDraft} project={worktree?.project} />
         </div>
           </>
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** How a bot goes about things and what it may do past what every agent may, each a checkbox:
+ *  quiet, starting and messaging sessions, waking them, and being asked by its project's team
+ *  (`project`, the project of the worktree it starts in; none for a chat of its own). */
+function BotMay({ draft, setDraft, project }: { draft: Bot; setDraft: (b: Bot) => void; project?: string }) {
+  return (
+    <div className="ca-scheddlg-checks">
+      <label className="ca-check" title="Its sessions don't wait on you when they end their turn: only when they ask you something">
+        <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
+        <span>Quiet</span>
+      </label>
+      <label className="ca-check" title={`It may start sessions (codealong start, a helper), each spending usage. ${NEVER}`}>
+        <CheckBox checked={draft.may.start} onChange={(start) => setDraft({ ...draft, may: { ...draft.may, start } })} />
+        <span>May start sessions</span>
+      </label>
+      <label className="ca-check" title={`It may message other sessions (codealong session send). ${NEVER}`}>
+        <CheckBox checked={draft.may.send} onChange={(send) => setDraft({ ...draft, may: { ...draft.may, send } })} />
+        <span>May message sessions</span>
+      </label>
+      <label className="ca-check" title={`Its messages go as yours would: a session that has stopped is resumed for one, and one that skips permission prompts takes one without asking you first. Only you can turn this on. ${NEVER}`}>
+        <CheckBox checked={draft.may.send && draft.may.wake} disabled={!draft.may.send} onChange={(wake) => setDraft({ ...draft, may: { ...draft.may, wake } })} />
+        <span>May wake sessions</span>
+      </label>
+      <label
+        className="ca-check"
+        title={
+          project
+            ? `Anyone on ${project}’s team can @mention it in a channel, or in a direct message with you: it’s sent the thread and answers there. It runs here, on your accounts, and only you can turn this on.`
+            : 'It answers its project’s team: pick a worktree in a project first.'
+        }
+      >
+        <CheckBox checked={!!draft.team && !!project} disabled={!project} onChange={(team) => setDraft({ ...draft, team })} />
+        <span>Team can ask it</span>
+      </label>
+    </div>
   );
 }
 

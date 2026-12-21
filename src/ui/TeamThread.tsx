@@ -4,10 +4,11 @@
 // (`BoxMenu`) and the round Send.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MentionText, useTeamMentions } from './TeamMentions';
+import { botAnswer, teamBots, type MentionBot } from '../teamMentions';
 import { useLatest } from '../latest';
 import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
 import type { PostAction, TeamMessage, TeamTopic, TeamView } from '../types';
-import { Face } from './ProjectTeam';
+import { BotMark, Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
@@ -123,12 +124,13 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
 }) {
   const {value: {body, action, link, choice}, update} = editor;
   const box = useRef<HTMLTextAreaElement>(null);
-  const mentions = useTeamMentions(v, body, (body) => update({body}), topic.kind === 'direct' ? topic.to : undefined);
   const reply = thread?.root;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
   const recipient = reply ? contact(v, reply) : choice;
   const group = topic.kind === 'direct' && !reply ? audience(v, topic.to) : '';
   const together = !!group && group === recipient;
+  const mentions = useTeamMentions(v, body, (body) => update({body}), topic.kind === 'direct' ? topic.to : undefined,
+    askable(v, topic, together ? destinations.map((d) => d.id) : [recipient ?? '']));
   const missing = topic.kind === 'direct' && !together && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';
   const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
@@ -175,6 +177,8 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
             sections={[{key: 'kinds', options: KINDS.map((k) => ({id: k.id, text: k.label, label: k.label, lead: checked(k.id === action)}))}]}
             onPick={(id) => update({action: id as PostAction})} />}
           <LinkMenu view={v} link={link} setLink={(link) => update({link})} done={focus} />
+          {mentions.asked.length > 0 && <span className="ca-team-typing" role="status"><Icon name="robot" size={11} />
+            {mentions.asked.map((b) => b.name).join(', ')} {mentions.asked.length === 1 ? 'answers' : 'answer'} {thread || reply ? 'in this thread' : 'in its thread'}</span>}
           {typing.size > 0 && <span className="ca-team-typing" role="status">{[...typing].join(', ')} typing…</span>}
         </div>
         <div className="ca-composer-buttons">
@@ -185,6 +189,14 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
       </div>
     </div>
   </div>;
+}
+
+/** The bots a message in `topic` can ask (engine sharing/network/botasks.rs): in a channel, any the
+ *  team's online computers offer; in a direct message, only those of this computer and of the one
+ *  it goes to (`to`), which are the two that have it. None in a PR's discussion. */
+function askable(v: TeamView, topic: TeamTopic, to: string[]): MentionBot[] {
+  if (topic.kind === 'channel') return teamBots(v);
+  return topic.kind === 'direct' ? teamBots(v, (c) => c === v.me || to.includes(c)) : [];
 }
 
 /** The reactions a message can be given, from its hover tools: a small menu of them. */
@@ -238,11 +250,14 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
   const own = mine(v, m.author);
   const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 && v.members.find((d) => d.id === contact(v, m));
   const enabled = canPost(v, topic) && p.action !== 'resolve';
+  // A bot's answer is the bot's, on the computer of the person whose bot it is.
+  const bot = botAnswer(m);
   return <article className={cx('ca-team-post', (picked || focus === id && !thread) && 'is-selected')} id={(thread ? 'ca-team-reply-' : 'ca-team-msg-') + id}>
-    <Face view={v} id={m.author} />
+    {bot ? <BotMark view={v} id={bot.id} /> : <Face view={v} id={m.author} />}
     <div className="ca-team-text">
       <div className="ca-team-by">
-        <strong>{own ? 'You' : person(v, m.author)}</strong>
+        <strong>{bot ? bot.name : own ? 'You' : person(v, m.author)}</strong>
+        {bot && <span>{own ? 'Your bot' : person(v, m.author) + '’s bot'}</span>}
         {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
         <time title={new Date(m.at).toLocaleString()}>{v.queued.includes(id) ? 'Queued' : time(m)}</time>
         {saved.includes(id) && <Icon name="pin" size={13} />}

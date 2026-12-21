@@ -62,6 +62,8 @@
 .ca-team-face.is-purple { --face: var(--label-purple); }
 .ca-team-face.is-orange { --face: var(--attn-solid); }
 .ca-team-face.is-blue { --face: var(--unread); }
+/* A bot, where it answered a teammate (TeamThread.tsx): its emoji, on the quiet tint bots have. */
+.ca-team-face.is-bot { --face: var(--ink-3); font: var(--type-body); }
 .ca-team-face i {
   position: absolute;
   right: -2px;

@@ -53,7 +53,7 @@ impl Service {
             return Ok(());
         }
         let project = project.clone();
-        let State { local, live } = &mut *state;
+        let State { local, live, .. } = &mut *state;
         let mut next = local.clone();
         let r = next.rooms.get_mut(&project).unwrap();
         if r.witness(&self.secret, actor, *proof.clone())? {

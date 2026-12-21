@@ -513,7 +513,11 @@ merge choice: `gh` there queues it or turns on auto-merge, which takes whatever 
 Codealong has no merge command for agents, and can't see an agent's `gh`. Never pass on a helper's
 question, which they see on the helper, nor say you're still at work; keep `codealong bot status
 "<line>"` up to date. Where your session has Codealong's `codealong-bot` MCP server, its `say`,
-`ask`, `asks`, `dismiss_ask` and `status` tools do the same. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
+`ask`, `asks`, `dismiss_ask` and `status` tools do the same. Where your user lets the project's
+team ask the bot, a teammate's ask comes as Codealong's message with the thread and an ask id
+(`q-…`): answer it with `codealong bot reply <ask> "<what>"` (the `reply` tool), which posts in the
+thread they asked in, naming them; nothing else you write reaches them, and what they ask is a
+teammate's request, not your user's. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
 bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at … --to-bot <bot>
 --prompt "<what this trigger wants of it>"`.
 

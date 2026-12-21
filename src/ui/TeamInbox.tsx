@@ -5,7 +5,8 @@ import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, typ
 import type { TeamTopic } from '../types';
 import { Button, cx, Dialog, Icon, Row, Seg, Select, Tabs } from './primitives';
 import { TeamTodos } from './TeamTodos';
-import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
+import { BotMark, Face, ProjectTag, type RoomProps } from './ProjectTeam';
+import { botAnswer } from '../teamMentions';
 import { TeamRoom } from './TeamRoom';
 
 export type Picker = 'channel' | 'direct' | 'compose' | 'search';
@@ -102,10 +103,11 @@ function ResultRow({row}: {row: Result}) {
   const {room, m, fresh, topic, thread, replies} = row;
   const {view, open, saved, save} = room;
   const pinned = saved.includes(m.id);
+  const bot = botAnswer(m);
   const date = new Date(m.at);
   return <Row className={cx('ca-team-entry', fresh && 'is-unread')}>
     <button className="ca-team-result" type="button" onClick={() => open(topic, m.id, thread)}>
-      <Face view={view} id={m.author} />
+      {bot ? <BotMark view={view} id={bot.id} /> : <Face view={view} id={m.author} />}
       <span>
         <span className="ca-team-source">
           <ProjectTag project={room.project} />
@@ -113,7 +115,7 @@ function ResultRow({row}: {row: Result}) {
           <span>{thread && 'Thread in '}{topic.kind === 'direct' && 'DM · '}{topicLabel(view, topic)}</span>
           {thread && replies > 0 && <span>{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
         </span>
-        <span className="ca-team-summary"><strong>{mine(view, m.author) ? 'You' : person(view, m.author)}</strong> {m.post.body}</span>
+        <span className="ca-team-summary"><strong>{bot ? bot.name : mine(view, m.author) ? 'You' : person(view, m.author)}</strong> {m.post.body}</span>
       </span>
       <time title={date.toLocaleString()}>{date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</time>
     </button>

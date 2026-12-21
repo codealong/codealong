@@ -106,6 +106,12 @@ impl Publication {
         data_encoding::HEXLOWER.encode(&hash.finalize()[..16])
     }
 
+    /// The id the team knows a bot of this computer's by (network/botasks.rs): this publication's
+    /// own, never the bot's.
+    pub fn bot_id(&self, bot: &str) -> String {
+        self.id("bot", bot)
+    }
+
     fn includes(&self, l: &Lane) -> bool {
         local(l, &self.project) && self.sources.contains(&source(l))
     }
