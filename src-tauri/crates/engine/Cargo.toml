@@ -3,7 +3,7 @@ name = "codealong-engine"
 version = "0.1.0"
 description = "Headless engine, harness readers, board rules, automations, server and CLI for Codealong."
 edition = "2021"
-license = "Apache-2.0"
+license-file = "../../../LICENSE"
 rust-version = "1.100"
 publish = false
 

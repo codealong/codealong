@@ -14,7 +14,7 @@
 <p align="center">
   It works beside the agents you already run: Claude Code, Codex, OpenCode, Antigravity, Cursor and Aside,<br />
   in your own terminal and in their desktop apps, on every account and machine you have.<br />
-  Free and open source, for macOS and Linux.
+  Free and source-available, for macOS and Linux.
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 
 <p align="center">
   <a href="https://github.com/codealong/codealong/releases/latest"><img src="https://img.shields.io/github/v/release/codealong/codealong?label=release&color=1f6feb" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-1f6feb" alt="Apache License 2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="MIT + NO CLAUDE License (MITNC-1.0)" /></a>
   <a href="#what-works-with-each-agent"><img src="https://img.shields.io/badge/macOS_13%2B_%C2%B7_Linux-555" alt="macOS 13 or later, and Linux" /></a>
   <a href="https://github.com/codealong/codealong/stargazers"><img src="https://img.shields.io/github/stars/codealong/codealong?style=flat&color=d4a72c" alt="Stars on GitHub" /></a>
 </p>
@@ -1180,7 +1180,7 @@ names the folders it's waiting on.
 ## FAQ
 
 **Is Codealong really free?**
-Yes. It's free and open source under the Apache License 2.0, with no account, no trial and no paid
+Yes. It's free and source-available under the MIT + NO CLAUDE License (MITNC-1.0), with no account, no trial and no paid
 tier. You pay only for what you already pay for: your agents' subscriptions, and a decision model's
 key (TypeSafe's, OpenAI's or Google's) if you turn one on.
 
@@ -1310,7 +1310,9 @@ and the UI checks, and a map of the code. [CLAUDE.md](CLAUDE.md) has the notes e
 
 ## License
 
-Copyright 2026 Gordon L. Hempton. The code is under the [Apache License 2.0](LICENSE); copies
-carry the [NOTICE](NOTICE). What it includes from others is under their own licenses, listed in
+Copyright 2026 Gordon L. Hempton. The code is under the
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`, source-available:
+MIT-style permissions for everyone except Anthropic, PBC); copies carry the
+[NOTICE](NOTICE). What it includes from others is under their own licenses, listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Codealong name and logo are trademarks, and
 the license doesn't grant rights to them: a fork should go by its own name.

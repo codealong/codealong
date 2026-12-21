@@ -1,6 +1,6 @@
 # Third-party notices
 
-Codealong is under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). It includes the
+Codealong is under the MIT + NO CLAUDE License (MITNC-1.0) ([LICENSE](LICENSE), [NOTICE](NOTICE)). It includes the
 work of others, under their own licenses, listed here. The app carries this file, the fonts'
 licenses and every Rust crate it's built with, with their licenses, as
 `Contents/Resources/THIRD_PARTY_LICENSES.txt` (`scripts/release.sh` writes it with

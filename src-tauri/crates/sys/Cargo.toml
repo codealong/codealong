@@ -3,7 +3,7 @@ name = "codealong-sys"
 version = "0.1.0"
 description = "Headless OS abstractions, process/PTY/RPC helpers, atomic file store, HTTP/JSON utilities and screen geometry for Codealong."
 edition = "2021"
-license = "Apache-2.0"
+license-file = "../../../LICENSE"
 rust-version = "1.100"
 publish = false
 
