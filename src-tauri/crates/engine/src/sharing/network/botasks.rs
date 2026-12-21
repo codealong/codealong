@@ -11,7 +11,7 @@
 //! at, so each is looked at once, across restarts too, and the asks a bot may still answer. A room
 //! is first looked at when a bot there is offered: what was said before that asks nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use anyhow::{anyhow, ensure, Result};
@@ -24,9 +24,9 @@ use crate::schedules::Fired;
 /// How a bot's answer's anchor starts: then the bot's id as the team knows it, and its name, so
 /// the answer shows as the bot's even once it's no longer offered.
 pub const ANSWER: &str = "codealong.bot/1/";
-/// How long a message is looked at for, and an ask kept: one older asks nothing.
+/// How long an ask is kept.
 const KEEP_MS: i64 = 7 * 24 * 3_600_000;
-/// How long a bot may answer an ask, and how often.
+/// How long a bot may answer an ask, and how often; a message older than that asks nothing.
 const ANSWERS_FOR_MS: i64 = 24 * 3_600_000;
 const ANSWERS: u32 = 10;
 /// How much of a thread a bot is sent: its latest messages, each cut to so many characters.
@@ -47,6 +47,10 @@ pub(super) struct Asks {
     /// Each room's messages already looked at, by id.
     #[serde(default)]
     pub seen: BTreeMap<String, BTreeSet<String>>,
+    /// When each room was first looked at: a message from before then asks nothing, however late
+    /// it comes (a history that syncs in batches, a team rejoined, a computer long offline).
+    #[serde(default)]
+    pub since: BTreeMap<String, i64>,
     #[serde(default)]
     pub asks: Vec<Ask>,
 }
@@ -99,8 +103,9 @@ pub(super) fn names(body: &str, name: &str) -> bool {
         let before = lower[..at].chars().next_back();
         let opens = before.is_none_or(|c| c.is_whitespace() || "([{\"“‘".contains(c));
         let rest = &lower[at + 1..];
+        let word = |c: char| c.is_alphanumeric() || c == '_';
         opens && rest.starts_with(&name) && rest[name.len()..].chars().next()
-            .is_none_or(|c| !(c.is_alphanumeric() || "_@/-".contains(c) || c == '.' && rest[name.len() + 1..].chars().next().is_some_and(char::is_alphanumeric)))
+            .is_none_or(|c| !(word(c) || "@/-".contains(c) || c == '.' && rest[name.len() + 1..].chars().next().is_some_and(word)))
     })
 }
 
@@ -126,18 +131,23 @@ fn said_by(r: &Room, m: &TeamMessage, me: &str) -> String {
     if r.person_id(&m.author) == r.person_id(me) { format!("{name} (your user)") } else { name }
 }
 
-/// The messages project `project`'s room `r` has that ask its offered bots `bots`, past those in
-/// `seen`, which each is added to: for each, the ask and what the bot is sent. A room not looked at
-/// before has what it holds now marked looked at, asking nothing.
-pub(super) fn asked_in(project: &str, r: &Room, me: &str, bots: &[(String, SharedBot)], seen: &mut BTreeMap<String, BTreeSet<String>>, now: i64) -> Vec<(Ask, String)> {
+/// The messages project `project`'s room `r` has that ask its offered bots `bots`, past those
+/// `asks` has looked at, which each is added to: for each, the ask and what the bot is sent. Only a
+/// message from since the room was first looked at, and from the last day, asks: a room not
+/// looked at before is looked at from now, and what it holds asks nothing.
+pub(super) fn asked_in(project: &str, r: &Room, me: &str, bots: &[(String, SharedBot)], asks: &mut Asks, now: i64) -> Vec<(Ask, String)> {
     let all = messages(r);
-    let Some(looked) = seen.get_mut(&r.id) else {
-        seen.insert(r.id.clone(), all.iter().filter(|m| now - m.at < KEEP_MS).map(|m| m.id.clone()).collect());
-        return vec![];
-    };
-    // What's older than an ask is kept for is forgotten, and asks nothing when it comes again.
-    let recent: BTreeSet<&str> = all.iter().filter(|m| now - m.at < KEEP_MS).map(|m| m.id.as_str()).collect();
+    let fresh = !asks.since.contains_key(&r.id);
+    let first = *asks.since.entry(r.id.clone()).or_insert(now);
+    let from = first.max(now - ANSWERS_FOR_MS);
+    let recent: BTreeSet<&str> = all.iter().filter(|m| m.at >= from).map(|m| m.id.as_str()).collect();
+    let looked = asks.seen.entry(r.id.clone()).or_default();
+    // What's too old to ask is forgotten, and asks nothing when it comes again.
     looked.retain(|id| recent.contains(id.as_str()));
+    if fresh {
+        looked.extend(recent.iter().map(|id| id.to_string()));
+        return vec![];
+    }
     let mut out = vec![];
     for m in all.iter().filter(|m| recent.contains(m.id.as_str())) {
         if !looked.insert(m.id.clone()) || answer(m) || crate::sharing::tasks::record(m) || r.member(&m.author).is_err() { continue; }
@@ -250,7 +260,7 @@ impl Service {
             for (project, bots) in &rooms {
                 live.entry(local.rooms[project].id.clone()).or_default().bots = bots.clone();
             }
-            if rooms.iter().all(|(_, b)| b.is_empty()) && asks.as_ref().is_none_or(|a| a.seen.is_empty()) { return; }
+            if rooms.iter().all(|(_, b)| b.is_empty()) && asks.as_ref().is_none_or(|a| a.seen.is_empty() && a.since.is_empty()) { return; }
             let me = local.me.clone();
             let Some(asks) = loaded(asks) else { return };
             let before = asks.clone();
@@ -258,11 +268,12 @@ impl Service {
                 let r = &local.rooms[project];
                 if bots.is_empty() {
                     asks.seen.remove(&r.id);
+                    asks.since.remove(&r.id);
                     continue;
                 }
                 let locals: Vec<(String, SharedBot)> = board.bots.iter().filter(|b| b.bot.team)
                     .filter_map(|b| bots.iter().find(|o| o.id == r.publication.bot_id(&b.bot.id)).map(|o| (b.bot.id.clone(), o.clone()))).collect();
-                for (ask, text) in asked_in(project, r, &me, &locals, &mut asks.seen, now) {
+                for (ask, text) in asked_in(project, r, &me, &locals, asks, now) {
                     fired.push(Fired {
                         id: crate::schedules::fired_id(), schedule: ask.bot.clone(), at: now, key: format!("team:{}:{}", ask.room, ask.message),
                         title: format!("Asked in the {project} team"), text, codealong: true, ..Fired::default()
@@ -272,6 +283,7 @@ impl Service {
             }
             asks.asks.retain(|a| now - a.at < KEEP_MS);
             asks.seen.retain(|room, _| rooms.iter().any(|(p, _)| local.rooms[p].id == *room));
+            asks.since.retain(|room, _| rooms.iter().any(|(p, _)| local.rooms[p].id == *room));
             if *asks != before {
                 if let Err(e) = store::save(&path(), &*asks) {
                     eprintln!("Team asks: {e:#}");
@@ -286,9 +298,20 @@ impl Service {
     }
 }
 
-/// Posts bot session `caller`'s answer `text` to ask `id`, in the thread that asked it: only from
-/// that bot's session now, for a day after the ask, and a few times at most.
-pub fn reply(engine: &Handle, caller: &str, id: &str, text: &str) -> Result<Answered> {
+/// The bot's session that answers `ask`: the caller's, where the server traced the call to a
+/// session, else the one it says it's from (`claimed`), as a bot's own tool server does (cli/mcp.rs
+/// `reply`, which knows the session it was started for): a session Codealong runs itself has no
+/// process of its own to trace. Either way only the asked bot's session now: an agent's session
+/// never answers as another, and a session taken over from never answers at all.
+fn answering<'a>(owned: &'a HashMap<String, crate::model::SessionBot>, caller: Option<&str>, claimed: Option<&str>, ask: &Ask) -> Result<&'a crate::model::SessionBot> {
+    ensure!(caller.is_none() || claimed.is_none_or(|k| Some(k) == caller), "A session answers only as itself.");
+    let key = caller.or(claimed).ok_or_else(|| anyhow!("Only the bot that was asked answers it, with its reply tool."))?;
+    owned.get(key).filter(|b| b.id == ask.bot && b.current).ok_or_else(|| anyhow!("Only the bot that was asked answers it, from its session now."))
+}
+
+/// Posts the answer `text` to ask `id` in the thread that asked it, from the asked bot's session
+/// now (`answering`), for a day after the ask, and a few times at most.
+pub fn reply(engine: &Handle, caller: Option<&str>, claimed: Option<&str>, id: &str, text: &str) -> Result<Answered> {
     ensure!(!text.trim().is_empty(), "Say what to post with `text`.");
     let owned = crate::bots::sessions(&crate::bots::load()?, &crate::schedules::load_runs()?);
     let board = engine.board();
@@ -299,8 +322,7 @@ pub fn reply(engine: &Handle, caller: &str, id: &str, text: &str) -> Result<Answ
         let ask = loaded(&mut state.asks).ok_or_else(|| anyhow!("Codealong's record of what bots were asked doesn't read."))?
             .asks.iter().find(|a| a.id == id.trim()).cloned()
             .ok_or_else(|| anyhow!("No teammate's ask {id} for a bot here: it may be over a week old."))?;
-        let bot = owned.get(caller).filter(|b| b.id == ask.bot && b.current)
-            .ok_or_else(|| anyhow!("Only the bot that was asked answers it, from its session now."))?;
+        let bot = answering(&owned, caller, claimed, &ask)?;
         ensure!(now_ms() - ask.at < ANSWERS_FOR_MS, "That ask is over a day old: its thread has gone on without you.");
         ensure!(ask.answers < ANSWERS, "You've answered that ask {ANSWERS} times already.");
         let r = state.local.rooms.get(&ask.project).filter(|r| r.id == ask.room)
@@ -376,7 +398,7 @@ mod tests {
         let mut r = room();
         let general = TeamTopic::Channel { name: "general".into() };
         said(&mut r, '1', &sam, post(general.clone(), "@Triage what broke?"), 10);
-        let mut seen = BTreeMap::new();
+        let mut seen = Asks::default();
         assert!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 20).is_empty());
         let asked = said(&mut r, '2', &sam, post(general.clone(), "@Triage and now?"), 30);
         let found = asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 40);
@@ -393,7 +415,7 @@ mod tests {
         let (alex, sam) = ("a".repeat(64), "b".repeat(64));
         let mut r = room();
         let general = TeamTopic::Channel { name: "general".into() };
-        let mut seen = BTreeMap::new();
+        let mut seen = Asks::default();
         asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 0);
         let root = said(&mut r, '1', &sam, post(general.clone(), "What if an order goes in twice?"), 10);
         said(&mut r, '2', &alex, TeamPost { reply: Some(root.clone()), ..post(general.clone(), "We should add a test.") }, 20);
@@ -417,7 +439,7 @@ mod tests {
     fn a_direct_message_asks_only_with_this_computer_and_answers_go_back_to_the_other() {
         let (alex, sam) = ("a".repeat(64), "b".repeat(64));
         let mut r = room();
-        let mut seen = BTreeMap::new();
+        let mut seen = Asks::default();
         asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 0);
         r.direct.push(TeamMessage { id: "1".repeat(64), author: sam.clone(), at: 10, post: post(TeamTopic::Direct { to: alex.clone() }, "@Triage is CI red?") });
         r.outbox.push(TeamMessage { id: "2".repeat(64), author: alex.clone(), at: 20, post: post(TeamTopic::Direct { to: sam.clone() }, "@Triage tell Sam") });
@@ -433,11 +455,43 @@ mod tests {
     fn a_session_or_pr_discussion_and_a_todo_record_ask_nothing() {
         let (alex, sam) = ("a".repeat(64), "b".repeat(64));
         let mut r = room();
-        let mut seen = BTreeMap::new();
+        let mut seen = Asks::default();
         asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 0);
         said(&mut r, '1', &sam, post(TeamTopic::Pull { repo: "northwind/shop".into(), number: 4 }, "@Triage review this"), 10);
         said(&mut r, '2', &sam, TeamPost { anchor: Some("codealong.todo/1/create".into()), ..post(TeamTopic::Channel { name: "general".into() }, "Team todo: @Triage check the receipts") }, 20);
         assert!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 30).is_empty());
+    }
+
+    #[test]
+    fn what_comes_late_from_before_a_room_was_first_looked_at_or_a_day_ago_asks_nothing() {
+        let (alex, sam) = ("a".repeat(64), "b".repeat(64));
+        let mut r = room();
+        let general = TeamTopic::Channel { name: "general".into() };
+        let mut seen = Asks::default();
+        // Looked at before its history has come: it holds nothing yet.
+        assert!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 1_000).is_empty());
+        said(&mut r, '1', &sam, post(general.clone(), "@Triage last week's question"), 500);
+        said(&mut r, '2', &sam, post(general.clone(), "@Triage asked just now"), 1_200);
+        let found = asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 1_300);
+        assert_eq!(found.iter().map(|(a, _)| a.message.clone()).collect::<Vec<_>>(), vec!["2".repeat(64)]);
+        let day = ANSWERS_FOR_MS;
+        said(&mut r, '3', &sam, post(general.clone(), "@Triage written offline two days ago"), 1_300 + day);
+        assert!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 1_400 + 3 * day).is_empty());
+    }
+
+    #[test]
+    fn only_the_asked_bots_session_now_answers_a_hosted_one_by_the_session_its_tools_were_started_for() {
+        let mark = |id: &str, current: bool| crate::model::SessionBot { id: id.into(), name: "Triage".into(), current, ..Default::default() };
+        let owned: HashMap<String, crate::model::SessionBot> = [("now".to_string(), mark("b-1", true)), ("before".to_string(), mark("b-1", false)),
+            ("other".to_string(), mark("b-2", true))].into();
+        let ask = Ask { id: "q-1".into(), bot: "b-1".into(), project: "P".into(), room: "r".into(), message: "m".into(), root: "m".into(),
+            topic: TeamTopic::Channel { name: "general".into() }, asker: "a".into(), at: 0, answers: 0 };
+        assert!(answering(&owned, Some("now"), None, &ask).is_ok(), "traced to its session");
+        assert!(answering(&owned, None, Some("now"), &ask).is_ok(), "a hosted session, by its tool server");
+        assert!(answering(&owned, None, Some("before"), &ask).is_err(), "a session taken over from");
+        assert!(answering(&owned, Some("other"), Some("now"), &ask).is_err(), "another agent's session, claiming the bot's");
+        assert!(answering(&owned, Some("other"), None, &ask).is_err(), "another bot's session");
+        assert!(answering(&owned, None, None, &ask).is_err(), "no session at all");
     }
 
     #[test]

@@ -182,7 +182,7 @@ export interface ServerCommands {
   switch_session_model: { args: { key: string; model: string }; result: string };
   switch_session_place: { args: { key: string; place: Place; later?: boolean | null; stop?: boolean | null }; result: Sent };
   take_team_settings: { args: { repo: string; branch: string }; result: void };
-  team_bot_reply: { args: { ask: string; text: string }; result: Answered };
+  team_bot_reply: { args: { ask: string; text: string; session?: string | null }; result: Answered };
   team_change: { args: { project: string; room?: string | null; change: TeamChange }; result: string | null };
   team_counts: { args: Record<string, never>; result: { [key in string]: number } };
   team_lanes: { args: { project?: string | null }; result: TeamLanes };

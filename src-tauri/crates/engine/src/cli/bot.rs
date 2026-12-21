@@ -388,8 +388,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
         BotCmd::Reply { ask, text } => {
+            let session = find_me(c)?.0;
             let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply",
-                serde_json::json!({"ask": ask, "text": message_of(Some(text), None)?}))?;
+                serde_json::json!({"ask": ask, "text": message_of(Some(text), None)?, "session": session}))?;
             if json { return print_json(&answered); }
             println!("Posted in {} on the {} team{}.", answered.place, answered.project,
                 if answered.left == 0 { ", your last answer to that ask".to_string() } else { String::new() });

@@ -30,9 +30,37 @@ export function teamBots(view?: TeamView, from?: (computer: string) => boolean):
     (a.presence.bots ?? []).map((b) => ({id: b.id, name: b.name, emoji: b.emoji, computer: a.member})));
 }
 
-/** Bots as the people an @ names, for completing and finding their names alike. */
+/** Bots as the people an @ names, for listing them alike as a name is typed. */
 export function asMembers(bots: MentionBot[]): ProjectMember[] {
   return bots.map((b) => ({id: BOT + b.id, name: b.name, comment: false}));
+}
+
+/** Where `body` names each of `bots` with an @, as the engine reads it (sharing/network/botasks.rs
+ *  `names`): by its whole name, any case, after the start, a space or an opening bracket or quote,
+ *  and not run on into a longer word; never by its first word, as a teammate can be. Two bots of
+ *  one name are both named. */
+export function botSpans(body: string, bots: {id: string; name: string}[]) {
+  const spans: {start: number; end: number; id: string}[] = [];
+  if (!body.includes('@')) return spans;
+  for (const token of body.matchAll(/(?:^|[\s([{"“‘])@/gu)) {
+    const at = token.index + token[0].length;
+    for (const b of bots) {
+      const name = b.name.trim();
+      const end = at + name.length;
+      if (name && body.slice(at, end).toLowerCase() === name.toLowerCase() && !/^[\p{L}\p{M}\p{N}_@/-]|^\.[\p{L}\p{N}_]/u.test(body.slice(end))) {
+        spans.push({start: at - 1, end, id: b.id});
+      }
+    }
+  }
+  return spans;
+}
+
+/** What a message names: the people it mentions (`ids`), by the rules a teammate is named by, and
+ *  the bots it asks (`asked`), by theirs (`botSpans`), each apart, so a bot named as a teammate is
+ *  takes no one's mention away. */
+export function mentionsIn(body: string, people: ProjectMember[], bots: MentionBot[]) {
+  const named = new Set(botSpans(body, bots).map((s) => s.id));
+  return {ids: mentioned(body, people), asked: bots.filter((b) => named.has(b.id))};
 }
 
 function handles(members: ProjectMember[]) {

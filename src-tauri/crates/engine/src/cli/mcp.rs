@@ -193,8 +193,11 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         // Posted by the server, which has the team and checks this session is the asked bot's.
         let field = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).ok_or_else(|| format!("Say what with `{name}`."));
         let (ask, text) = (field("ask")?, field("text")?);
+        // The session this server speaks for, as `say` finds it: waited for while it starts, and
+        // never one taken over from. A session Codealong runs has no process the server can trace.
+        let (key, ..) = speaker(tools)?;
         let c = Client::new(false, super::may_start_server(), false);
-        let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply", json!({ "ask": ask, "text": text })).map_err(crate::util::words)?;
+        let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply", json!({ "ask": ask, "text": text, "session": key })).map_err(crate::util::words)?;
         return Ok(format!("Posted in {} on the {} team.{}", answered.place, answered.project,
             if answered.left == 0 { " That was your last answer to that ask." } else { "" }));
     }
