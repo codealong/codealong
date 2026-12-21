@@ -146,6 +146,8 @@ pub struct Cause {
     pub fresh: bool,
     /// For a bot: some of what's sent is Codealong's, not yours (`Fired::codealong`).
     pub codealong: bool,
+    /// On spare usage: the account whose room set it off, which it starts on (spare.rs `on`).
+    pub on: Option<super::spare::On>,
 }
 
 /// When this machine first saw a shared schedule's time due, as `(due, at)`, from what it noted
@@ -450,7 +452,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             if fresh.is_empty() {
                 notes.push(Note::Dropped { fired: go.iter().map(|f| f.id.clone()).collect() });
             } else {
-                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh), codealong: go.iter().any(|f| f.codealong) } });
+                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh), codealong: go.iter().any(|f| f.codealong), on: None } });
             }
             continue;
         }
@@ -559,6 +561,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                     jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, found, ..Cause::default() } });
                 }
             }
+            When::Spare { .. } => jobs.extend(first_here.then(|| spare::due(s, track, board, cx.cfg, line.is_some(), now, zone)).flatten()),
             When::Fired => {}
         }
     }
@@ -1690,6 +1693,8 @@ fn fire_from(engine: &Handle, id: &str, cause: Cause, support: &std::path::Path,
 }
 
 fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Config, cause: Cause, support: &std::path::Path, shell_override: Option<&str>) -> Option<Done> {
+    let on = cause.on.as_ref().map(|on| spare::on(s, on));
+    let s = on.as_ref().unwrap_or(s);
     let id = &s.id;
     let board = engine.board();
     let now = now_ms();
@@ -2125,6 +2130,35 @@ mod tests {
 
     fn board() -> Board {
         Board { github_polled: true, ..Board::default() }
+    }
+
+    /// A schedule on spare usage arms with nothing seen, so an account in time as it's made runs
+    /// (that room is what it's for), on that account; once for its window; and paused, never.
+    #[test]
+    fn a_schedule_on_spare_usage_runs_on_the_account_in_time_once_for_its_window() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 12, 21, 12, 0);
+        let atlas = crate::config::AccountCfg { name: "atlas".into(), harness: "claude".into(), home: "/Users/me/.atlas".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = crate::config::Config { accounts: vec![atlas], ..crate::config::Config::default() };
+        let week = crate::model::Meter { key: "week".into(), label: "Week".into(), window: "Weekly, all models".into(), percent: 55.0, resets_at: Some(now + 5 * 3_600_000), severity: crate::model::Severity::Normal, model: None };
+        let usage = crate::model::Usage { account: "atlas".into(), harness: crate::model::Harness::Claude, plan: None, meters: vec![week], as_of: Some(now - 60_000), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None };
+        let b = Board { usage: vec![usage], ..board() };
+        let s = schedule("a", When::spare());
+        let file = File { schedules: vec![s.clone()], ..File::default() };
+        let noticed = HashMap::new();
+        let cx = Cx { cfg: &cfg, noticed: &noticed, woke_at: 0, moving: |_| false, crossing: |_| false };
+        let plan = |file: &File, runs: &Runs| plan_in(file, runs, &b, &HashSet::new(), &cx, now, &z);
+        assert_eq!(plan(&file, &Runs::default()).1, vec![Note::Arm { id: "a".into(), at: now, seen: Vec::new() }]);
+        let runs = Runs { of: [("a".to_string(), armed(now))].into(), ..Runs::default() };
+        let (jobs, _, _) = plan(&file, &runs);
+        let [Job::Fire { cause, .. }] = jobs.as_slice() else { panic!("{jobs:?}") };
+        assert_eq!(cause.on.as_ref().map(|o| o.account.as_str()), Some("atlas"));
+        assert_eq!(cause.why, "atlas: 45% of its week left, 5h before it resets");
+        let mut ran = runs.clone();
+        claim(&mut ran, &jobs[0]);
+        assert!(plan(&file, &ran).0.is_empty(), "once for its window");
+        let paused = File { schedules: vec![Schedule { paused: true, ..s }], ..File::default() };
+        assert!(plan(&paused, &runs).0.is_empty());
     }
 
     #[test]

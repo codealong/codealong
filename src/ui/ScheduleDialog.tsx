@@ -78,6 +78,8 @@ function whenOf(kind: WhenKind, kept: Partial<Record<WhenKind, ScheduleWhen>>): 
       return { kind, event: 'pr-merged', repo: '', label: '', mine: false };
     case 'fired':
       return { kind };
+    case 'spare':
+      return { kind, left: 30, before: '8h' };
   }
 }
 

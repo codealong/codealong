@@ -31,6 +31,7 @@ pub mod machines;
 pub mod orchestrate;
 pub mod rule;
 pub mod runner;
+pub mod spare;
 mod succession;
 
 use std::collections::BTreeMap;
@@ -460,6 +461,7 @@ pub fn checked(s: &Schedule, cfg: &Config, at: Option<i64>, zone: &dyn Zone) -> 
                 None => return Err(format!("Couldn't read “{every}” as how often it looks: write “5m” or “1h”.")),
             }
         }
+        When::Spare { left, before } => spare_check(*left, before)?,
         When::Event { .. } | When::Fired => {}
     }
     let run = &s.run;
@@ -490,11 +492,48 @@ pub fn checked(s: &Schedule, cfg: &Config, at: Option<i64>, zone: &dyn Zone) -> 
     if s.per_day == Some(0) {
         return Err("A limit of no runs a day would never run it; pause it instead.".into());
     }
+    if matches!(s.when, When::Spare { .. }) {
+        spare_runs(s, cfg)?;
+    }
     orchestrate::check(s, cfg)?;
     if s.orchestrates.is_none() && matches!(s.when, When::Event { event: Event::Changes, .. }) {
         return Err("Only an orchestrator runs when something needs a look.".into());
     }
     Ok(())
+}
+
+/// Why a schedule on spare usage's numbers can't be: how much of a limit is left, from 5% to all of
+/// it; and how long before its reset, from two hours (an hour past the last a run starts,
+/// spare.rs `FLOOR_MS`) to three days.
+fn spare_check(left: u8, before: &str) -> std::result::Result<(), String> {
+    if !(spare::LEAST_LEFT..=100).contains(&left) {
+        return Err(format!("Say how much of its limit is left, from {}% to 100%.", spare::LEAST_LEFT));
+    }
+    match duration_ms(before) {
+        Some(ms) if (spare::LEAST_BEFORE_MS..=spare::MOST_BEFORE_MS).contains(&ms) => Ok(()),
+        Some(_) => Err("Say how long before the reset from 2h to 3d.".into()),
+        None => Err(format!("Couldn't read “{}” as how long before the reset: write “8h” or “1d”.", before.trim())),
+    }
+}
+
+/// Why a schedule on spare usage can't run as it is: it starts a new session on the account whose
+/// room set it off, which a session kept going, one that's there, a bot and a command don't; it
+/// runs on one machine at a time, as each of them running it would spend one subscription's room
+/// as many times; and an account it watches has to keep limits Codealong can read.
+fn spare_runs(s: &Schedule, cfg: &Config) -> std::result::Result<(), String> {
+    if s.run.to != To::New {
+        return Err("A schedule on spare usage starts a new session each time.".into());
+    }
+    if s.runs_on == RunsOn::Every {
+        return Err("A schedule on spare usage runs on one machine at a time: pick This machine or One of my machines.".into());
+    }
+    let watched = spare::watched(cfg, &s.run.account, None, |_| true);
+    let no_limits = |a: &crate::config::AccountCfg| crate::harness::of(a).is_some_and(|h| h.no_limits(a).is_some());
+    match watched.as_slice() {
+        [one] if no_limits(one.account) => Err(format!("{} keeps no limits Codealong can read, so this would never run.", one.account.name)),
+        [_, _, ..] if watched.iter().all(|w| no_limits(w.account)) => Err("None of its accounts keeps limits Codealong can read, so this would never run.".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Why a schedule can't run on this board now, past what `check` says of it: its folder or its
@@ -515,6 +554,26 @@ fn board_problem_at<'a>(s: &Schedule, board: &'a Board, lane: impl FnOnce() -> O
             None => format!("{} isn't a worktree Codealong knows.", run.folder.trim()),
         }),
     }
+}
+
+/// Where a schedule's new sessions start from, as a start picks (start.rs `resolve_group`).
+pub(crate) struct StartsFrom<'a> {
+    /// It's Auto's: `run.account` is empty or `auto`.
+    pub auto: bool,
+    /// The account or routing group it names, or the group Auto starts from (its project's
+    /// `default`, else `[routing] auto`); empty for Auto with none.
+    pub named: &'a str,
+    /// The routing group of that name, where there's one.
+    pub group: Option<&'a crate::config::RoutingGroupCfg>,
+}
+
+/// Where new sessions on `account` (a schedule's `run.account`) start from, for one in `project`.
+pub(crate) fn starts_from<'a>(cfg: &'a Config, account: &'a str, project: Option<&str>) -> StartsFrom<'a> {
+    let account = account.trim();
+    let auto = account.is_empty() || account == "auto";
+    let named = if auto { crate::config::auto_group(cfg, project) } else { account };
+    let group = (!named.is_empty()).then(|| cfg.routing.groups.iter().find(|g| g.name.trim() == named)).flatten();
+    StartsFrom { auto, named, group }
 }
 
 /// The worktree a schedule runs in on this machine: its folder, when that's a worktree here, else,
@@ -594,6 +653,7 @@ pub fn when_words(when: &When) -> String {
             }
         }
         When::Fired => "When it's fired".to_string(),
+        When::Spare { left, before } => format!("When its account has {left}% left, up to {} before it resets", before.trim()),
     }
 }
 
@@ -1742,6 +1802,32 @@ mod tests {
         assert_eq!(check(&s, &cfg, now, &z), Err("Pick the session it sends to.".into()));
     }
 
+    /// A schedule on spare usage starts a new session on one machine at a time, on an account
+    /// with limits to read, with numbers it can be in time for.
+    #[test]
+    fn says_what_a_schedule_on_spare_usage_needs() {
+        let account = |name: &str, harness: &str| crate::config::AccountCfg { name: name.into(), harness: harness.into(), home: format!("/Users/me/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = Config { accounts: vec![account("claude", "claude"), account("opencode", "opencode")], ..Config::default() };
+        let z = rule::tests::Fake::utc();
+        let now = rule::tests::ms(&z, 2026, 12, 21, 12, 0);
+        let mut s = Schedule { id: "s-1".into(), name: "Backlog".into(), when: When::spare(), created_at: now, ..Default::default() };
+        s.run.prompt = "Work the backlog.".into();
+        assert_eq!(check(&s, &cfg, now, &z), Ok(()));
+        let with = |left: u8, before: &str| check(&Schedule { when: When::Spare { left, before: before.into() }, ..s.clone() }, &cfg, now, &z);
+        assert_eq!(with(4, "8h"), Err("Say how much of its limit is left, from 5% to 100%.".into()));
+        assert_eq!(with(101, "8h"), Err("Say how much of its limit is left, from 5% to 100%.".into()));
+        assert_eq!(with(100, "2h"), Ok(()));
+        assert_eq!(with(30, "90m"), Err("Say how long before the reset from 2h to 3d.".into()));
+        assert_eq!(with(30, "4d"), Err("Say how long before the reset from 2h to 3d.".into()));
+        assert_eq!(with(30, "soon"), Err("Couldn't read “soon” as how long before the reset: write “8h” or “1d”.".into()));
+        assert_eq!(check(&Schedule { run: Run { to: To::Thread, ..s.run.clone() }, ..s.clone() }, &cfg, now, &z), Err("A schedule on spare usage starts a new session each time.".into()));
+        assert!(check(&Schedule { runs_on: RunsOn::Every, ..s.clone() }, &cfg, now, &z).unwrap_err().starts_with("A schedule on spare usage runs on one machine at a time"));
+        assert_eq!(check(&Schedule { runs_on: RunsOn::One { prefer: String::new() }, ..s.clone() }, &cfg, now, &z), Ok(()));
+        assert_eq!(check(&Schedule { run: Run { account: "opencode".into(), ..s.run.clone() }, ..s.clone() }, &cfg, now, &z), Err("opencode keeps no limits Codealong can read, so this would never run.".into()));
+        // Auto watches the account with limits too.
+        assert_eq!(check(&Schedule { run: Run { account: "auto".into(), ..s.run.clone() }, ..s.clone() }, &cfg, now, &z), Ok(()));
+    }
+
     /// A schedule's own sessions: what its runs started, the one it keeps going, the one a start
     /// waiting for its session would take. Not those another machine's runs name, gone from the
     /// board, or a session it only sends to.
@@ -1805,6 +1891,7 @@ mod tests {
         assert_eq!(when_words(&When::Event { event: Event::PrMerged, repo: "acme/web".into(), label: String::new(), mine: true }), "When a PR of yours merges in acme/web");
         assert_eq!(when_words(&When::Event { event: Event::TodoReady, repo: String::new(), label: "overnight".into(), mine: false }), "When a todo labeled overnight is ready");
         assert_eq!(when_words(&When::Watch { command: "gh api deployments".into(), every: "5m".into(), mode: WatchMode::Value }), "When `gh api deployments` prints a change, every 5m");
+        assert_eq!(when_words(&When::spare()), "When its account has 30% left, up to 8h before it resets");
     }
 
     #[test]

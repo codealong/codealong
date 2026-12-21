@@ -129,6 +129,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedules", takes: "", run: schedules },
     Mode { flag: "--harness-schedules", takes: "", run: harness_schedules },
     Mode { flag: "--schedule-plan", takes: "<schedule>", run: schedule_plan },
+    Mode { flag: "--spare-plan", takes: "<account | routing group | auto> [percent left] [how long before the reset]", run: spare_plan },
     Mode { flag: "--bot-conversation", takes: "<bot> [--last <n>]", run: bot_conversation },
     Mode { flag: "--listen-plan", takes: "[what you'd type] [--in <worktree folder>]", run: listen_plan },
     Mode { flag: "--schedule-check", takes: "<schedule>", run: schedule_check },
@@ -325,7 +326,42 @@ fn schedule_plan(_: &Args, rest: &[String]) -> Done {
     let (s, track) = schedule_named(rest)?;
     let board = engine::snapshot(true, false);
     let cfg = config::current().map_err(failed)?;
-    Ok(pretty(&crate::schedules::runner::plan_now(&board, &cfg, &s, &track, util::now_ms())))
+    let mut plan = crate::schedules::runner::plan_now(&board, &cfg, &s, &track, util::now_ms());
+    if matches!(s.when, crate::schedules::When::Spare { .. }) {
+        plan["spare"] = crate::schedules::spare::plan(&s, &track, &cfg, &with_kept_usage(board, &cfg), util::now_ms(), &crate::schedules::rule::Local);
+    }
+    Ok(pretty(&plan))
+}
+
+/// `codealong --snapshot --spare-plan <account | routing group | auto> [percent left] [how long
+/// before the reset]`: what a schedule on spare usage on it would do now (30% and 8h unless said),
+/// with no schedule made: each account it watches, in time now or why not, and the run that would
+/// go. On usage as the server last kept it, so no account's usage is asked for.
+fn spare_plan(_: &Args, rest: &[String]) -> Done {
+    use crate::schedules::{Run, Schedule, When};
+    let [account, terms @ ..] = rest else { return Err(Stop::Usage) };
+    let When::Spare { left, before } = When::spare() else { unreachable!() };
+    let left = match terms.first() {
+        Some(t) => t.trim_end_matches('%').parse().map_err(|_| Stop::Failed(format!("Couldn't read “{t}” as a percent left.")))?,
+        None => left,
+    };
+    let before = terms.get(1).cloned().unwrap_or(before);
+    let s = Schedule { id: "spare-plan".into(), name: "Spare usage".into(), when: When::Spare { left, before }, run: Run { account: account.clone(), prompt: "What the schedule says.".into(), ..Run::default() }, ..Schedule::default() };
+    let (cfg, now) = (config::current().map_err(failed)?, util::now_ms());
+    crate::schedules::check(&s, &cfg, now, &crate::schedules::rule::Local).map_err(Stop::Failed)?;
+    let board = with_kept_usage(engine::snapshot(false, false), &cfg);
+    Ok(pretty(&crate::schedules::spare::plan(&s, &crate::schedules::Track::default(), &cfg, &board, now, &crate::schedules::rule::Local)))
+}
+
+/// A snapshot's board with usage as the server last kept it (usage.json, under an hour old), which
+/// it reads without asking any account's endpoint, and who each account is signed in as on it, as
+/// the server's board has (publish.rs), from the account's files only.
+fn with_kept_usage(mut board: crate::model::Board, cfg: &config::Config) -> crate::model::Board {
+    let now = util::now_ms();
+    board.usage = crate::usage::kept(&cfg.accounts, now).into_values().collect();
+    let sign_ins: Vec<crate::signin::SignIn> = cfg.accounts.iter().filter(|a| !a.disabled).map(|a| crate::signin::current(a, now, crate::signin::Ask::Never)).collect();
+    crate::usage::with_sign_ins(&mut board.usage, &sign_ins);
+    board
 }
 
 /// `codealong --snapshot --bot-conversation <bot> [--last <n>]`: a bot's conversation as its log has

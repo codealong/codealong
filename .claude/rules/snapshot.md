@@ -220,7 +220,11 @@ Starting is checked without starting one.
   (`bots/voice.rs`: what you wrote, its replies and posts, notes of the turns you didn't start,
   where another session took over), the last `n` entries, with its status line. Reads only.
 - `--snapshot --schedule-plan <schedule>`: what a run would start or send now, as Run now would,
-  without doing it.
+  without doing it. For a schedule on spare usage, also what `--spare-plan` says of it.
+- `--snapshot --spare-plan <account | routing group | auto> [percent left] [how long before the reset]`:
+  what a schedule on spare usage on it would do now (30% and 8h unless said), with no schedule
+  made: each account it watches, in time now or why not, and the run that would go. Reads usage
+  as the server last kept it (usage.json, under an hour old), never an account's endpoint.
 - `--snapshot --schedule-check <schedule>`: runs its watch's command (or its check before each
   run) once and says what's new, noting nothing. **Real** as far as that command is: it runs
   in your login shell, and does whatever it does.

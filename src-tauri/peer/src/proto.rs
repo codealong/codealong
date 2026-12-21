@@ -144,8 +144,7 @@ pub const TABLET: &str = "tablet";
 /// `SCHEDULES_SPARE` says a machine runs schedules on spare usage (`when.kind` `spare`: once an
 /// account has much of its weekly or monthly limit left as that limit is about to reset): one from
 /// before can't read the kind, so it is sent none and told any copy it had before the switch is
-/// gone (`schedules::for_peer`), which it would otherwise go on running as it was. It joins
-/// `KNOWS` with the build that reads the kind: until then no machine says it, and none is sent one.
+/// gone (`schedules::for_peer`), which it would otherwise go on running as it was.
 /// `SESSIONS`
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
@@ -245,7 +244,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 38] = [HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 39] = [HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

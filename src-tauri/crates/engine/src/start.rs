@@ -34,6 +34,7 @@ pub use codealong_peer::api::{GroupMember, ModelOption, Place, PlaceOption, Resu
 mod auto;
 use auto::{auto_pick_indexed, in_buffer, pace_pick_indexed, PaceCandidate, FAMILIES, PACE_ACTIVE_MS};
 pub use auto::{auto_model, auto_pick, limit_moves, near_limit, preferred_names, refused_accounts, spends, AutoPick, AutoReason, Candidate, BUFFER};
+pub(crate) use auto::budget;
 
 /// What a start does. `--snapshot --start-plan` prints it.
 #[derive(Serialize, Clone, Debug, PartialEq)]

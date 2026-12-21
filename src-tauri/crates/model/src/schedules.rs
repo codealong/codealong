@@ -180,12 +180,39 @@ pub enum When {
     },
     /// Only when it's fired: `codealong schedule fire` from a script, or Run now.
     Fired,
+    /// When an account its sessions start on has much of its weekly limit left (its monthly one
+    /// where that's all it has, never the 5-hour one) as that limit is about to reset: once for
+    /// each account each time its limit comes round, a new session on that account
+    /// (the engine's schedules/spare.rs).
+    Spare {
+        /// At least this much of the limit left, in percent.
+        #[serde(default = "spare_left")]
+        left: u8,
+        /// Up to this long before the reset (`8h`).
+        #[serde(default = "spare_before")]
+        before: String,
+    },
 }
 
 impl Default for When {
     fn default() -> When {
         When::Fired
     }
+}
+
+impl When {
+    /// A new schedule on spare usage, as it starts: 30% left, up to 8 hours before the reset.
+    pub fn spare() -> When {
+        When::Spare { left: spare_left(), before: spare_before() }
+    }
+}
+
+fn spare_left() -> u8 {
+    30
+}
+
+fn spare_before() -> String {
+    "8h".to_string()
 }
 
 /// What a watch's output is: each line one thing, run for once (a list of deploys, messages),

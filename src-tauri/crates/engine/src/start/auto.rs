@@ -248,6 +248,18 @@ fn is_monthly_reset(m: &Meter) -> bool {
     !is_weekly_reset(m) && m.window.trim().to_ascii_lowercase().starts_with("monthly")
 }
 
+/// An account's budget among `meters`: its weekly limits, else its monthly ones, never a shorter
+/// window (the 5-hour session); and whether they're weekly. Pace spends it before its reset, and
+/// a schedule on spare usage runs when much of it is left as it's about to reset
+/// (schedules/spare.rs).
+pub(crate) fn budget<'m>(meters: &[&'m Meter]) -> (Vec<&'m Meter>, bool) {
+    let weekly: Vec<&Meter> = meters.iter().copied().filter(|m| is_weekly_reset(m)).collect();
+    if !weekly.is_empty() {
+        return (weekly, true);
+    }
+    (meters.iter().copied().filter(|m| is_monthly_reset(m)).collect(), false)
+}
+
 /// Minimum hours until reset when scoring burn-rate pace, so an expiring window leads without
 /// dividing by near-zero.
 const PACE_MIN_HOURS: f64 = 1.0;
@@ -276,12 +288,11 @@ pub(super) struct PaceCandidate<'a> {
 /// (`(cap - percent) / hours_left`, keeping each budget paired with its own reset), scaled by
 /// short-window (5h) headroom and damped by active/recent sessions.
 fn pace_score(meters: &[&Meter], cap: f64, active: usize, now: i64) -> (f64, Option<i64>) {
-    let weekly: Vec<&Meter> = meters.iter().copied().filter(|m| is_weekly_reset(m)).collect();
-    let monthly: Vec<&Meter> = meters.iter().copied().filter(|m| is_monthly_reset(m)).collect();
-    let budget: &[&Meter] = if !weekly.is_empty() { &weekly } else { &monthly };
+    let (budget, weekly) = budget(meters);
+    let budget: &[&Meter] = &budget;
     let short_pct = meters.iter().filter(|m| !is_weekly_reset(m) && !is_monthly_reset(m)).map(|m| m.percent).fold(0.0, f64::max);
     let (base_rate, reset) = if !budget.is_empty() {
-        let default_hours = if !weekly.is_empty() { WEEK_HOURS } else { MONTH_HOURS };
+        let default_hours = if weekly { WEEK_HOURS } else { MONTH_HOURS };
         // Ignore unstarted 0% per-model pools (e.g. an untouched Claude & GPT pool on Antigravity)
         // when another budget meter on the account is active, so they don't mask an expiring pool.
         let started: Vec<&Meter> = budget.iter().copied().filter(|m| !(m.model.is_some() && m.resets_at.is_none() && m.percent == 0.0)).collect();
