@@ -390,9 +390,10 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   are matched separately via `acp_args` and `acp_conversations` from their open `<app_data>/brain/<id>`
   directories or `conversations/<id>.db` files (workers keep `brain/<id>` directory FDs open for
   their lifetime with no `presence/<id>.lock`): they show as live non-terminal sessions (`pid: None`)
-  whose `STEP_WAITING` steps surface read-only approvals (`SessionApproval` omits the terminal
-  button when `externalNonTerminal`), and they don't use `tail.turn_open` (which stays true across
-  canceled/failed turns while the worker stays alive). Google says running the binary as a child
+  whose `STEP_WAITING` steps surface read-only approvals (`Session::no_open`, derived from
+  `harness::no_open` / `Adapter::targets`, omits the terminal button in `SessionApproval`), and they
+  don't use `tail.turn_open` (which stays true across canceled/failed turns while the worker stays
+  alive). Google says running the binary as a child
   process on the user's sign-in is supported and counts against the same limits.
 - A worker that can't reach Google as a session begins (`loadCodeAssist` on
   `daily-cloudcode-pa.googleapis.com` failing; seen with lookups failing, `no such host`, and

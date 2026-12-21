@@ -434,6 +434,25 @@ pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
     s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx::of(account), s))
 }
 
+/// Whether Codealong has no terminal or app window it can open to reach the session: its primary
+/// open target (`Adapter::targets` for `Session::open_target`) is disabled (such as an external
+/// `agy acp` worker or a non-terminal CLI run). Sessions Codealong hosts itself open in its own
+/// window, and harnesses whose CLI can attach to a live background session (OpenCode) keep their
+/// target enabled.
+pub fn no_open(s: &Session) -> bool {
+    if s.hosted {
+        return false;
+    }
+    let opens = Opens { term: "", who: String::new(), first: false, respond: false };
+    let targets = adapter(s.harness).targets(s, &opens);
+    let primary = if s.open_target.is_empty() {
+        targets.first()
+    } else {
+        targets.iter().find(|t| t.id == s.open_target).or_else(|| targets.first())
+    };
+    primary.is_some_and(|t| t.disabled)
+}
+
 /// `program`, a harness's command line, when `command` (an account's, as config.toml gives it)
 /// runs it and it isn't on this Mac: neither where `found` looks (the PATH Codealong gives
 /// programs, where its installer puts it in `home`) nor, when `home` is yours, where your shell
@@ -1012,6 +1031,34 @@ mod tests {
         // already does for Codex's terminal UI.
         assert_eq!(adapter(Harness::Claude).sends_now_with(), Some("\u{18}\u{13}"));
         assert_eq!(adapter(Harness::Codex).sends_now_with(), None);
+    }
+
+    #[test]
+    fn no_open_follows_each_adapters_primary_target() {
+        let with_target = |mut s: Session, action: &str| {
+            s.open_target = format!("s|{}|{action}", s.key);
+            s
+        };
+        // Antigravity: live non-terminal CLI session (external ACP or print run) has its resume target disabled.
+        let agy_ext = with_target(session(Harness::Antigravity, Surface::Cli, Status::Needs, true, None), "resume");
+        assert!(no_open(&agy_ext));
+        assert!(!no_open(&with_target(session(Harness::Antigravity, Surface::Cli, Status::Needs, true, Some(42)), "focus")));
+        assert!(!no_open(&with_target(session(Harness::Antigravity, Surface::Cli, Status::Idle, false, None), "resume")));
+        assert!(!no_open(&Session { hosted: true, open_target: format!("s|{}|hosted", agy_ext.key), ..agy_ext.clone() }));
+        assert!(!no_open(&with_target(session(Harness::Antigravity, Surface::App, Status::Needs, true, None), "antigravity")));
+
+        // OpenCode: a live session running in OpenCode's background service with no terminal open
+        // still opens via `opencode --session` (`|resume` is enabled), so Answer in <terminal> stays available.
+        let oc_bg = with_target(session(Harness::Opencode, Surface::Cli, Status::Needs, true, None), "resume");
+        assert!(!no_open(&oc_bg));
+
+        // Cursor matches Antigravity for non-terminal CLI runs; its app target stays enabled.
+        assert!(no_open(&with_target(session(Harness::Cursor, Surface::Cli, Status::Needs, true, None), "resume")));
+        assert!(!no_open(&with_target(session(Harness::Cursor, Surface::App, Status::Needs, true, None), "cursor")));
+
+        // Claude Code and Codex keep their primary targets enabled.
+        assert!(!no_open(&with_target(session(Harness::Claude, Surface::Cli, Status::Needs, true, None), "focus")));
+        assert!(!no_open(&with_target(session(Harness::Codex, Surface::Cli, Status::Needs, true, None), "resume")));
     }
 
     #[test]

@@ -6363,6 +6363,12 @@ stoppable?: boolean,
  */
 steerable?: boolean, 
 /**
+ * Codealong has no terminal or app window it can open to reach this session (`harness::no_open`,
+ * where `Adapter::targets` disables its `open_target`: an external `agy acp` worker or a
+ * non-terminal CLI run).
+ */
+noOpen?: boolean, 
+/**
  * Snoozed from Codealong until then (`board::apply_snooze`): the floating bar and the mark
  * leave it out of Needs you and Your turn until the time comes.
  */

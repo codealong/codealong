@@ -819,10 +819,11 @@ impl Engine {
     }
 
     /// What's worked out from a session as a whole, once nothing more is laid over it: why it
-    /// needs you (`Session::settle_need`), and whether the turn it's taking can be stopped or
-    /// take a message now (harness.rs `stoppable`, `steerable`). Settled any earlier, these
-    /// spoke of the session a later stage went on to change: one Jev read as working on a
-    /// command gone quiet, not stuck, showed as working and took no message.
+    /// needs you (`Session::settle_need`), whether the turn it's taking can be stopped or take a
+    /// message now (harness.rs `stoppable`, `steerable`), and whether its primary open target is
+    /// disabled (`harness::no_open`). Settled any earlier, these spoke of the session a later stage
+    /// went on to change: one Jev read as working on a command gone quiet, not stuck, showed as
+    /// working and took no message.
     fn settled(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let all = harness::all_accounts(&self.cfg);
         for s in &mut sessions {
@@ -830,6 +831,7 @@ impl Engine {
             let account = all.iter().find(|a| a.name == s.account);
             s.stoppable = crate::harness::stoppable(s, account);
             s.steerable = crate::harness::steerable(s, account);
+            s.no_open = crate::harness::no_open(s);
         }
         sessions
     }
@@ -837,6 +839,26 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    /// `settled` stamps `no_open` from each harness's primary target: true for a live non-terminal
+    /// Antigravity CLI session (external ACP), false for a live OpenCode background-service session
+    /// whose `|resume` target remains enabled.
+    #[test]
+    fn settled_stamps_no_open_from_harness_targets() {
+        use super::*;
+        use crate::model::{Harness, Status, Surface};
+        let (tx, _rx) = channel();
+        let e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let mut agy = Session::new(Harness::Antigravity, "antigravity", "ext-1");
+        (agy.surface, agy.status, agy.live, agy.pid) = (Surface::Cli, Status::Needs, true, None);
+        agy.open_target = format!("s|{}|resume", agy.key);
+        let mut oc = Session::new(Harness::Opencode, "opencode", "ses_1");
+        (oc.surface, oc.status, oc.live, oc.pid) = (Surface::Cli, Status::Needs, true, None);
+        oc.open_target = format!("s|{}|resume", oc.key);
+        let out = e.settled(vec![agy, oc]);
+        assert!(out[0].no_open);
+        assert!(!out[1].no_open);
+    }
+
     /// The pages a session's `codealong browser mcp` sent are on its card, after the tabs it
     /// drove through Claude in Chrome, and on no other session's. They take the place of the
     /// pages its transcript lists, which are every tab of the profile.

@@ -564,7 +564,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('shows a read-only approval card without an Answer in Rex button for a local external non-terminal session', async () => {
+  it('shows a read-only approval card without an Answer in Rex button when the engine marks the session noOpen', async () => {
     const extPending: Pending = {
       id: '5',
       label: 'Run command · `find apps/server/src`',
@@ -579,6 +579,7 @@ describe('Reply approval box on another device', () => {
       account: 'antigravity',
       pid: null,
       openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+      noOpen: true,
     });
     const { host, unmount } = renderReply(extSession);
     await settle();
@@ -592,7 +593,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('shows read-only questions without an Answer in Rex button for a local external non-terminal session', async () => {
+  it('shows read-only questions without an Answer in Rex button when the engine marks the session noOpen', async () => {
     const extQuestions: Pending = {
       id: '6',
       label: 'Asks you · Which layout should we use?',
@@ -608,6 +609,7 @@ describe('Reply approval box on another device', () => {
       account: 'antigravity',
       pid: null,
       openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+      noOpen: true,
     });
     const { host, unmount } = renderReply(extSession);
     await settle();
@@ -620,7 +622,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('shows a fallback note without an Answer in Rex button when pending is null on a local external non-terminal session', async () => {
+  it('shows a fallback note without an Answer in Rex button when pending is null on a noOpen session', async () => {
     engine.answer('session_pending', () => null);
     engine.answer('session_way', () => null);
     const extSession = waiting({
@@ -629,6 +631,7 @@ describe('Reply approval box on another device', () => {
       account: 'antigravity',
       pid: null,
       openTarget: 's|antigravity:antigravity:4cd3f3af|resume',
+      noOpen: true,
     });
     const { host, unmount } = renderReply(extSession);
     await settle();
@@ -637,6 +640,28 @@ describe('Reply approval box on another device', () => {
     const bar = host.querySelector('.ca-composer.is-waiting');
     expect(bar?.textContent).toContain('Running in another app; answer it there.');
     expect(bar?.querySelector('button')).toBeNull();
+    unmount();
+  });
+
+  it('keeps Answer in Rex for a live OpenCode background-service session when pending is null', async () => {
+    engine.answer('session_pending', () => null);
+    engine.answer('session_way', () => ({ kind: 'posted' }));
+    const openCodeSession = waiting({
+      key: 'opencode:opencode:ses_1',
+      harness: 'opencode',
+      account: 'opencode',
+      pid: null,
+      openTarget: 's|opencode:opencode:ses_1|resume',
+      noOpen: false,
+    });
+    const { host, onOpen, unmount } = renderReply(openCodeSession);
+    await settle();
+    await settle();
+
+    const button = host.querySelector<HTMLButtonElement>('.ca-composer.is-waiting button');
+    expect(button?.textContent).toContain('Answer in Rex');
+    act(() => button!.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
     unmount();
   });
 });

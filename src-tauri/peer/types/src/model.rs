@@ -434,6 +434,11 @@ pub struct Session {
     /// Code's send-now key and Codex's steer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steerable: bool,
+    /// Codealong has no terminal or app window it can open to reach this session (`harness::no_open`,
+    /// where `Adapter::targets` disables its `open_target`: an external `agy acp` worker or a
+    /// non-terminal CLI run).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_open: bool,
     /// Snoozed from Codealong until then (`board::apply_snooze`): the floating bar and the mark
     /// leave it out of Needs you and Your turn until the time comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1053,6 +1058,7 @@ impl Session {
             hosted: false,
             stoppable: false,
             steerable: false,
+            no_open: false,
             snoozed_until: None,
             snoozed_for_room: false,
             snoozed_wake: None,
