@@ -73,9 +73,17 @@ impl Unread {
     /// What it's called, for words about it: its name, else its id, else where it is.
     pub fn called(&self) -> String {
         match (&self.name, &self.id) {
+            (None, None) => format!("entry {} of schedules.json", self.at + 1),
+            _ => self.short(),
+        }
+    }
+
+    /// `called`, where what's said goes on to name schedules.json.
+    fn short(&self) -> String {
+        match (&self.name, &self.id) {
             (Some(name), _) => format!("“{name}”"),
             (None, Some(id)) => id.clone(),
-            (None, None) => format!("entry {} of schedules.json", self.at + 1),
+            (None, None) => format!("entry {}", self.at + 1),
         }
     }
 
@@ -83,6 +91,27 @@ impl Unread {
     pub fn refusal(&self) -> String {
         format!("This version of Codealong can't read {}. Change it in a version that does, or remove it.", self.called())
     }
+}
+
+/// What the windows are told while there are schedules this version can't read: that they aren't
+/// running, which unless the Schedules view is open nothing else would say. One notice for them
+/// all; its title counts them, so one more shows it again after it's put away.
+pub fn notice(file: &File) -> Option<crate::model::Notice> {
+    let names: Vec<String> = file.unread.iter().map(Unread::short).collect();
+    let (title, them, are) = match names.len() {
+        0 => return None,
+        1 => ("A schedule isn't running".to_string(), "it", "it is"),
+        n => (format!("{n} schedules aren't running"), "them", "they are"),
+    };
+    let named = match names.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} others", rest.len()),
+        [] => String::new(),
+    };
+    let text = format!("This version of Codealong can't read {named} in schedules.json. It keeps {them} as {are} and runs your other schedules. Update Codealong to run {them}, or delete {them} in Schedules.");
+    Some(crate::model::Notice { key: "schedules-unread".into(), title, text, ..Default::default() })
 }
 
 /// Why an entry doesn't read, from serde's word for it: a kind this version doesn't know, where it's
@@ -320,6 +349,22 @@ mod tests {
         assert_eq!((mine.remove_unread("Later", 9), mine.gone.len()), (Some("s-2".into()), 0));
         assert_eq!(mine.remove_unread("Later", 9), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notice_says_which_arent_running() {
+        let (_, file) = from_the_future();
+        assert_eq!(notice(&File::default()), None);
+        let one = notice(&file).unwrap();
+        assert_eq!((one.key.as_str(), one.title.as_str()), ("schedules-unread", "A schedule isn't running"));
+        assert_eq!(one.text, "This version of Codealong can't read “Later” in schedules.json. It keeps it as it is and runs your other schedules. Update Codealong to run it, or delete it in Schedules.");
+        let unread = |name: Option<&str>, id: Option<&str>, at| Unread { name: name.map(String::from), id: id.map(String::from), at, ..Unread::default() };
+        let many = File { unread: vec![unread(Some("Later"), Some("s-2"), 1), unread(None, Some("s-5"), 4), unread(None, None, 6), unread(Some("Soon"), None, 7)], ..File::default() };
+        let n = notice(&many).unwrap();
+        assert_eq!(n.title, "4 schedules aren't running");
+        assert!(n.text.starts_with("This version of Codealong can't read “Later”, s-5 and 2 others in schedules.json. It keeps them as they are"), "{}", n.text);
+        let three = File { unread: many.unread[..3].to_vec(), ..File::default() };
+        assert!(notice(&three).unwrap().text.contains("“Later”, s-5 and entry 7 in schedules.json"));
     }
 
     #[test]

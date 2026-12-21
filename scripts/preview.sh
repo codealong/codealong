@@ -93,7 +93,8 @@
 # PREVIEW_SCHEDULES=<file> shows the schedules in it (scripts/preview/schedules-sample.json has
 # some) in place of yours, "$lane:N" and "$session:N" as PREVIEW_TODOS has them, and times in
 # minutes from now (`nextIn`, a run's `atAgo`, a finished one's `finishedAgo`); its `harness`
-# list is the schedules the harnesses keep themselves.
+# list is the schedules the harnesses keep themselves, and its `unread` list the ones in
+# schedules.json this version can't read, as the board lists them (`UnreadSchedule`).
 #
 # PREVIEW_DASHBOARDS=<file> turns `[experimental] dashboards` on and lists the dashboards in it
 # (scripts/preview/dashboards-sample.json has two in the made-up Mac's Northwind), every time in it

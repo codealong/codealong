@@ -8,7 +8,7 @@ import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import type { ScheduleItem } from '../types';
 import type { PlaceActs } from './PanelSession';
-import { SchedulePanel } from './SchedulePanel';
+import { SchedulePanel, UnreadSchedulePanel } from './SchedulePanel';
 
 // The strip over the panel measures itself with ResizeObserver, which jsdom omits.
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -95,5 +95,29 @@ describe('a schedule’s panel says what it does as its kind has it', () => {
     const { el: timed } = render(panel().node);
     expect(timed.textContent).toContain('Skips a run while the last one still works or waits on you.');
     expect(timed.textContent).toContain('A time missed while the machine slept');
+  });
+});
+
+// One in schedules.json this version can't read (schedules/unread.rs): why, that it's kept and not
+// run, and deleting it, the one change made to it, which takes an id that reads.
+describe('the panel of a schedule this version can’t read', () => {
+  const later = { entry: 2, id: 's-2', name: 'Later', why: 'It’s a kind this version doesn’t know (someday).', bot: 'b-1' };
+  it('says why it doesn’t run and what wakes, and deletes it', () => {
+    const onRemove = vi.fn();
+    const { el } = render(<UnreadSchedulePanel item={later} botName={(id) => (id === 'b-1' ? 'Triage bot' : null)} onRemove={onRemove} />);
+    expect(el.querySelector('.ca-schedinsp-name')?.textContent).toBe('Later');
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe(later.why);
+    expect(el.textContent).toContain('It wakes Triage bot.');
+    expect(el.textContent).toContain('A version that reads it runs it again.');
+    click(button(el, /^Delete/));
+    expect(onRemove).toHaveBeenCalledOnce();
+  });
+  it('with no id that reads, says it’s deleted by editing the file', () => {
+    const onRemove = vi.fn();
+    const { el } = render(<UnreadSchedulePanel item={{ entry: 5, why: 'It doesn’t read: invalid type.' }} onRemove={onRemove} />);
+    expect(el.querySelector('.ca-schedinsp-name')?.textContent).toBe('Entry 5 of schedules.json');
+    expect(el.textContent).toContain('where it’s entry 5');
+    click(button(el, /^Delete/));
+    expect(onRemove).not.toHaveBeenCalled();
   });
 });

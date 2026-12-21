@@ -152,6 +152,8 @@ function withSchedules(board, fixture) {
       nextAt: h.nextIn == null ? undefined : now + h.nextIn * 60e3,
     });
   });
+  // Those in schedules.json this version can't read (`unread`), as the board lists them.
+  board.unreadSchedules = fixture.unread || [];
   fixture.schedules.forEach(function (s) {
     (s.sessions || []).forEach(function (x) {
       var hit = sessions.filter(function (y) { return y.key === at(x.session); })[0];

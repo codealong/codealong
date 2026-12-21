@@ -18,7 +18,7 @@ import { reorderGroup } from './groups';
 import { listedStatus, listedUnder, sessionPrs } from './lanes';
 import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status } from './types';
+import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
 import type { PrSessionsElsewhere } from './boardLists';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
@@ -532,9 +532,10 @@ export async function setBotArchived(b: BotItem, archived: boolean, report: Repo
 
 /** What deleting a bot does, said as it's asked: its session, when it has one, is marked done
  *  once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`), its notes are kept, and
- *  the schedules that wake it (its watch among them) go with it. */
-export function deleteWords(b: Pick<BotItem, 'triggers' | 'session'>, schedules: readonly ScheduleItem[] | undefined): string {
-  const names = triggersOf(b, schedules).map((s) => `“${s.name}”`);
+ *  the schedules that wake it (its watch among them) go with it, those this version can't read too
+ *  (schedules/unread.rs). */
+export function deleteWords(b: Pick<BotItem, 'id' | 'triggers' | 'session'>, schedules: readonly ScheduleItem[] | undefined, unread: readonly UnreadSchedule[] = []): string {
+  const names = [...triggersOf(b, schedules).map((s) => `“${s.name}”`), ...unread.filter((u) => u.bot === b.id).map((u) => `“${u.name ?? u.id ?? `entry ${u.entry}`}”`)];
   const going = names.length === 0 ? '' : ` ${names.length === 1 ? 'The schedule that wakes it' : `The ${names.length} schedules that wake it`}, ${names.join(', ')}, ${names.length === 1 ? 'is' : 'are'} deleted with it.`;
   const kept = b.session ? 'Its session is marked done once its turn is over, and its notes stay in its folder.' : 'Its notes stay in its folder.';
   return `${kept}${going}`;
@@ -543,8 +544,14 @@ export function deleteWords(b: Pick<BotItem, 'triggers' | 'session'>, schedules:
 /** Deletes a bot and the schedules that wake it, those you were shown (`deleteWords`, by the same
  *  bot and schedules): one that began to wake it since stops it, and you're asked again (bots/mod.rs
  *  `Op::Remove`'s `shown`). */
-export function deleteBot(b: Pick<BotItem, 'id' | 'triggers'>, schedules: readonly ScheduleItem[] | undefined): Promise<unknown> {
-  return botOp({ op: 'remove', id: b.id, with_schedules: true, shown: triggersOf(b, schedules).map((s) => s.id) });
+export function deleteBot(b: Pick<BotItem, 'id' | 'triggers'>, schedules: readonly ScheduleItem[] | undefined, unread: readonly UnreadSchedule[] = []): Promise<unknown> {
+  return botOp({ op: 'remove', id: b.id, with_schedules: true, shown: deleteShown(b, schedules, unread) });
+}
+
+/** The ids of the schedules `deleteWords` names, as deleting the bot says it was shown them: those
+ *  this version can't read among them, where their ids read. */
+export function deleteShown(b: Pick<BotItem, 'id' | 'triggers'>, schedules: readonly ScheduleItem[] | undefined, unread: readonly UnreadSchedule[] = []): string[] {
+  return [...triggersOf(b, schedules).map((s) => s.id), ...unread.flatMap((u) => (u.bot === b.id && u.id ? [u.id] : []))];
 }
 
 /** What's done to a bot from its rows' menus and its panel: start its session afresh, pause it or

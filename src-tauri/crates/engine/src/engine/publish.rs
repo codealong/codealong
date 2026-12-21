@@ -190,6 +190,8 @@ impl Engine {
         board.notices.extend(crate::autoreview::failure_streak_notices(&self.reviews, &self.cfg.accounts, now));
         // What waited a day for a schedule's or a bot's session and was dropped.
         board.notices.extend(crate::schedules::dropped_notices(&crate::bots::with_bots(self.schedules.clone(), &self.bots), &self.schedule_runs, now));
+        // Schedules this version can't read, which don't run.
+        board.notices.extend(crate::schedules::unread::notice(&self.schedules));
         if self.cfg.experimental.dashboards {
             board.notices.extend(crate::dashboards::stale_notices(now, &self.bots));
         }

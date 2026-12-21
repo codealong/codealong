@@ -307,7 +307,7 @@ export function MainBoardList(p: MainBoardListProps) {
   const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
   const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, kanbanActs, showSideOf, helperActions, movedByKey, botStartersByKey, showSessionFromPanel } = mainActs;
   const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
-  const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
+  const { scheduleListed, shownHarnessSchedules, shownUnread, selectedKey, scheduleSessionShown, sessionTitle, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
   // A session on another of your Macs has the PRs that Mac says it worked on, as the PRs view does.
@@ -557,9 +557,10 @@ export function MainBoardList(p: MainBoardListProps) {
             sort={scheduleSort}
             slim={scheduleLines === 'one'}
             harnessItems={shownHarnessSchedules}
+            unreadItems={shownUnread}
             problem={board.schedulesProblem ?? undefined}
             now={now}
-            selectedId={selectedHarness?.key ?? selectedSchedule?.id ?? null}
+            selectedId={selectedKey}
             sessionShown={!!scheduleSessionShown}
             sessionTitle={sessionTitle}
             botName={(id) => board.bots?.find((b) => b.id === id)?.name ?? null}
