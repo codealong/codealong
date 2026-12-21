@@ -8005,7 +8005,11 @@ account or agent*). Move carries it over (the whole conversation, Claude Code to
 handoff with a brief), and the bot goes on in it; Deny keeps it where it is, and isn't asked again
 until its account is refused again. It's never moved out of its group or a boundary group; a bot on
 one account isn't asked about. Until you answer, its session waits on you, so what's sent to it
-waits, as it would while its account is out; the question lapses once the limit lifts.
+waits, as it would while its account is out; the question lapses once the limit lifts. A bot on
+one account whose session you moved to another yourself starts its next session (one taking over
+from a session grown full, or started afresh) where you moved it while its own account is out (at
+a usage limit, or past its buffer) and that one has room, an account of the same harness on the
+same side of any boundary group, and on its own again once that has room.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
 
 Nobody answers at night, so once a question has gone unanswered for 30 minutes and this machine's
