@@ -622,13 +622,18 @@ fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
     Ok(())
 }
 
-/// Letting a bot's project's team ask it (`Bot::team`) is your user's to turn on, never an agent's:
-/// what a teammate writes then steers what it does on this machine. Turning it off is anyone's.
+/// Letting a bot's project's team ask it (`Bot::team`) is your user's to do, never an agent's: what
+/// a teammate writes then steers what it does on this machine. So is moving one a team may ask to
+/// another folder, whose project's team would then ask it (`bots::opens_to_team`). Turning it off,
+/// and other edits, are anyone's.
 fn only_you_open_it(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
-    if !b.team || was.is_some_and(|w| w.team) {
+    if !bots::opens_to_team(was, b) {
         return Ok(());
     }
     if find_me(c)?.0.is_some() {
+        if was.is_some_and(|w| w.team) {
+            bail!("Only your user can move a bot its team may ask to another worktree, whose project's team would ask it then: in the bot's settings in Codealong, or with `codealong bot edit {} --worktree …` in their own terminal. Nothing was changed.", b.slug);
+        }
         bail!("Only your user can let a bot's team ask it (--team): in the bot's settings in Codealong, or with `codealong bot edit {} --team` in their own terminal. Nothing was changed.", b.slug);
     }
     Ok(())
