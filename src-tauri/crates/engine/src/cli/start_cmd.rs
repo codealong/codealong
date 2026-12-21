@@ -351,7 +351,7 @@ fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<T
             let lane_canonical = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
             if canonical != lane_canonical {
                 let project = (l.project != crate::model::ELSEWHERE).then(|| l.project.clone());
-                let unlisted_git = canonical.ancestors().any(|a| a.join(".git").exists());
+                let unlisted_git = project.is_none() && canonical.ancestors().any(|a| a.join(".git").exists());
                 return Ok(TargetFolder { cwd: canonical.to_string_lossy().into_owned(), project, unlisted_git });
             }
         }
@@ -936,10 +936,18 @@ mod tests {
         let proj_child = resolve_target_folder(&mut c_folders, docs_child.to_str().unwrap(), "Atlas Desktop").unwrap();
         assert_eq!(proj_child.cwd, dunce::canonicalize(&docs_child).unwrap().to_string_lossy());
         assert_eq!(proj_child.project.as_deref(), Some("Northwind"));
+        assert!(!proj_child.unlisted_git);
         assert_eq!(
             pick_target_account(&mut c_folders, &cfg, cfg.apps.session_target.as_ref().unwrap(), "auto", proj_child.project.as_deref(), None, None).unwrap().0,
             "work"
         );
+        // A configured project folder with `.git` at its root (e.g. a local-only git repo) still
+        // routes children via `--account auto` instead of falsely treating them as unlisted checkouts.
+        std::fs::create_dir_all(docs_root.join(".git")).unwrap();
+        let proj_child_git = resolve_target_folder(&mut c_folders, docs_child.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert!(!proj_child_git.unlisted_git && proj_child_git.project.as_deref() == Some("Northwind"));
+        let docs_auto = parse_start(&["--in", "atlas-desktop", "--worktree", docs_child.to_str().unwrap(), "--prompt", "Check specs", "--dry-run"]);
+        start_cmd(&mut c_folders, &docs_auto, false).unwrap();
 
         // Nested checkout inside a known worktree is refused rather than silently dropping its project/boundary.
         let nested = worktree.join(".claude").join("worktrees").join("fix");
