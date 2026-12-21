@@ -1,8 +1,8 @@
 // Checks the Sessions list (SessionsView.tsx, App.tsx): Pinned first, and a
-// drag still reorders them; the rest under the headings the other views have, by status or by
-// the day they started. Sort, behind View in the bar over the list (ListBar.tsx `ViewMenu`),
-// switches between status and start and remembers it, and View says so while it's off its
-// default. The bar stays at the top as the list scrolls, inside the board's edge; its tools are
+// drag still reorders them; the rest under the headings the other views have, by status or the
+// newest started first under each. Sort, behind View in the bar over the list (ListBar.tsx
+// `ViewMenu`), switches between status and start and remembers it, and View says so while it's off
+// its default. The bar stays at the top as the list scrolls, inside the board's edge; its tools are
 // each view's own, so PRs has its own Group; the sidebar has no Sort or Rows.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/session-sort-check.js
 // It pins three of the shown project's latest sessions itself, in place of yours.
@@ -35,7 +35,6 @@
     return Array.prototype.map.call(document.querySelectorAll('.ca-sessionlist .ca-bay'), function (h) { return h.querySelector('span').textContent; });
   };
   var STATUS_HEADS = ['Pinned', 'Needs you', 'Your turn', 'Working', 'Snoozed', 'Idle'];
-  var DAY_HEADS = ['Pinned', 'Today', 'Yesterday', 'Last 7 days', 'Older'];
   // In that order, each once, none left out but those with nothing under them.
   var inOrderOf = function (heads, order) {
     var at = heads.map(function (h) { return order.indexOf(h); });
@@ -120,9 +119,9 @@
       check('each choice says its words and has a tooltip', titled);
       check('sorted by status to begin with', sortButton('Status') && sortButton('Status').classList.contains('is-on'));
       sortButton('Started').click();
-      return until(function () { return ids() !== before; }, 2000).then(function () {
-        check('Started reorders the list', true);
-        check('under the days they started', inOrderOf(headings(), DAY_HEADS), headings().join(' | '));
+      return until(function () { return localStorage.getItem('codealong.sessionSort') === 'started'; }, 2000).then(function () {
+        // Sort orders the rows; the headings are Group's (asked 2026-12-21).
+        check('Started keeps the status headings, no day’s', inOrderOf(headings(), STATUS_HEADS), headings().join(' | ') + ' (was ' + before.split(',').length + ' rows)');
         check('and is remembered', localStorage.getItem('codealong.sessionSort') === 'started');
         var said = document.querySelector('.ca-viewmenu-said');
         check('and View says so', !!said && said.textContent === 'by started', said ? said.textContent : 'nothing');
@@ -137,7 +136,7 @@
       return until(function () { return !document.querySelector('.ca-sessionlist'); }, 2000);
     })
     .then(function () {
-      return until(function () { return viewChoice('No groups', 'Group'); }, 2000, 'PRs’ View');
+      return until(function () { return viewChoice('Status', 'Group'); }, 2000, 'PRs’ View');
     })
     .then(function (none) {
       // Its own Group, apart from Sessions': grouped there, PRs starts with none.

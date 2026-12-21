@@ -16,14 +16,14 @@ afterEach(() => {
 
 const item = (over: Partial<ScheduleItem>): ScheduleItem => ({ ...blankSchedule('/Users/me/projects/northwind-app'), id: 's-1', name: 'Triage', whenWords: 'Weekdays at 9:00', runs: [], asked: 0, nextAt: NOW + 3_600_000, ...over });
 
-function mount(items: ScheduleItem[], { slim = true, folded = [] as string[] } = {}) {
+function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by = 'none' as 'none' | 'flat' } = {}) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const none = () => {};
   act(() =>
     root.render(
       <SchedulesView
-        listing={scheduleListing(items, 'next', { by: 'none', lanes: [], opened: new Set(), whole: false })}
+        listing={scheduleListing(items, 'next', { by, lanes: [], opened: new Set(), whole: false })}
         groupActs={{ onSelect: none, onOpen: none, onOpenTarget: none, onMenu: none, onPrMenu: none, onPrShow: none, onPrOpen: none, onToggle: none, sectionFolded: (id) => folded.includes(id), onFoldSection: none, onOpenSection: none }}
         sort="next"
         slim={slim}
@@ -60,6 +60,15 @@ describe('SchedulesView sections', () => {
       ['Triage', 'Repeating'],
       ['Once', 'One-off'],
       ['Off', 'Paused'],
+    ]);
+  });
+
+  it('with no groups, lists every one that isn’t finished under no heading, which a fold of Repeating doesn’t hide', () => {
+    const host = mount([item({ id: 's-run', name: 'Triage' }), item({ id: 's-off', name: 'Off', paused: true })], { by: 'flat', folded: ['active', 'paused'] });
+    const rows = [...host.querySelectorAll('.ca-schedrow')];
+    expect(rows.map((r) => [r.querySelector('.ca-schedrow-name')?.textContent, headingOf(r)])).toEqual([
+      ['Triage', null],
+      ['Off', null],
     ]);
   });
 

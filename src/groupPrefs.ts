@@ -4,7 +4,7 @@
 // rows are never hidden, matching sectionFolds.ts.
 
 import { useCallback, useMemo } from 'react';
-import { groupsOf, reorderGroup, sectionHolding, type GroupBy, type Grouped, type ListGroup, type ScheduleGroupBy } from './groups';
+import { groupsOf, placeBy, reorderGroup, sectionHolding, type GroupBy, type Grouped, type ListGroup, type ScheduleGroupBy } from './groups';
 import { groupOfRow, toggleFoldList, unfoldList } from './sectionFolds';
 import { strings, useStored, type Codec } from './stored';
 import type { GroupedSessions } from './ui/SessionsView';
@@ -33,7 +33,7 @@ export function groupCollapseKey(view: string, fold: string): string {
   return `${view}:${fold}`;
 }
 
-/** What a section of PRs, Todo or Schedules (Pinned, a status's, a day's, One-off…) folds as among
+/** What a section of PRs, Todo or Schedules (Pinned, a status's, One-off…) folds as among
  *  its view's collapsed groups: its heading folds and is remembered as a group's is. Sessions'
  *  sections fold as sectionFolds.ts says. */
 export function sectionFold(id: string): string {
@@ -81,9 +81,10 @@ export function sessionGroupFoldsHolding(grouped: GroupedSessions | null | undef
 
 /** Builds a `onPlace` handler for a grouped view, or undefined when ungrouped. */
 export function placeGroupFor(prefs: GroupPrefs, by: ScheduleGroupBy, grouped: { groups: readonly { key: string }[] } | null | undefined): ((key: string, index: number) => void) | undefined {
-  if (by === 'none') return undefined;
+  const place = placeBy(by);
+  if (!place) return undefined;
   const shown = orderedGroupKeys(grouped);
-  return (key, index) => prefs.placeGroup(by, shown, key, index);
+  return (key, index) => prefs.placeGroup(place, shown, key, index);
 }
 
 export interface GroupPrefs {

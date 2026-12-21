@@ -102,13 +102,13 @@ chip, and the last chips drop out whole.
 Sessions, PRs, Todo and Schedules list their rows alike: each row's status at the left, what it is, and its
 age at the right, with no lines between them or round them, each set in from the list's edges and
 rounded, so hover and selection float on the page. Every heading reads alike too, whatever it
-heads (a status, a day, Pinned, a project, a repo or a worktree): its words and count in grey after
+heads (a status, Pinned, a project, a repo or a worktree): its words and count in grey after
 a caret, which folds what's under it or opens it again. The bar over each of those lists starts with View,
 which opens the list's settings, each a row of choices, and stays open while you change several:
-Sort orders the list by status, as it starts, or newest first under the day each started, was
-opened or was added (Today, Yesterday, Last 7 days, Older), each row's age then saying when; Group
-puts the rows under their projects, repos or worktrees (see [Grouped by project, repo or
-worktree](#grouped-by-project-repo-or-worktree)); Rows puts each row on one line, as they start, or on two; and
+Sort orders the rows by status, as it starts, or the newest first by when each started, was
+opened or was added, each row's age then saying when; Group puts them under their status headings,
+as it starts, under their projects, repos or worktrees, or under none (see [Grouped by project, repo
+or worktree](#grouped-by-project-repo-or-worktree)); Rows puts each row on one line, as they start, or on two; and
 in Sessions, Started sessions says where a session another one started goes. Under them is what
 narrows the list (*What narrows a view*). The button names
 whichever setting isn't as it starts (View · by repo · two lines), so how the list is shown reads
@@ -131,15 +131,16 @@ lists them too, as does showing one from elsewhere, and one with a helper that w
 sight. Drag any session up among them to pin it there,
 and a pinned one down to the rest to unpin it. View, in the bar over the list, has its four
 settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-project-repo-or-worktree)), Started
-sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Sort orders the
-rest: Status puts Needs you, Your turn and Working
-first, as the floating bar orders them, then Snoozed, the soonest back first, then Idle, the one you last sent a prompt
-first. A session under Working keeps its place there while it stays: its helpers starting and
+sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Group puts the
+rest under the headings the other views have, as it starts: Needs you, Your turn and Working
+first, as the floating bar orders them, then Snoozed and Idle. Sort orders them: Status, under Needs
+you, Your turn and Working the longest first, Snoozed the soonest back first, Idle the one you last
+sent a prompt first; with no groups, every one in that order under no heading. A session under Working keeps its place there while it stays: its helpers starting and
 reporting, its going from waiting on them to working itself, or a turn starting on the heels of
 the last doesn't move it. One that comes back goes by when its status began: after a turn of
 yours, at Working's end; after its helper's ask took it to Needs you, where it was, since it
-never stopped working. Started puts the newest session first, under the day it started, and each row's age then
-says when it started. A row leads with the session's title, then what it's doing or said last; one
+never stopped working. Started puts the newest session first, under each heading or with no groups
+in all of them, and each row's age then says when it started. A row leads with the session's title, then what it's doing or said last; one
 that needs you has a label beside its title for what it waits on (Asks you, Needs approval,
 Message, Stuck, Error). Its second line says where and why: its worktree, its todo, its
 [labels](#labels) and Jev's read, then its account, with the worktree's PR and diff at the right: that's on two lines (Rows, in
@@ -150,19 +151,21 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, a day in Started sort, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place, and with no groups there are none. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
 Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts
 them all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
 with Show more at its foot for the next, and Retry where a read failed. The Done ones (see
 [Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)) are listed first, with a check
 where the Archived ones have the archive box, and a chip saying how long what was made for them is kept (`2d`), or
-Kept once that's past and something still keeps their worktree, which its tooltip names. Day headings in Started sort start open each launch. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
+Kept once that's past and something still keeps their worktree, which its tooltip names. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
 #### Grouped by project, repo or worktree
 
-Group, in View over Sessions, PRs, Todo and Schedules, lists the rows that aren't pinned under their
-project, their repo or their worktree, or as one list (No groups), as it starts; each list keeps its
-own. Grouped, the list has no status headings: each project, repo or worktree heads its rows once,
+Group, in View over Sessions, PRs, Todo and Schedules, lists the rows that aren't pinned under
+their status headings (Status), as it starts; under their project, their repo or their worktree;
+or as one list under no heading (None), in Sort's order: by status, the headings' order. Each list
+keeps its own, and either way the folded sections at the end (Done & Archived, Merged & closed,
+Done and Archived, Finished) keep their headings. Grouped by place, the list has no status headings: each project, repo or worktree heads its rows once,
 the groups in alphabetical order until you put them in an order of your own, and Sort orders the
 rows inside each group rather than the groups. A heading says how many rows it has, and the chevron
 at its left folds the group away or opens it again (a click anywhere on a project's or a repo's
@@ -1845,8 +1848,8 @@ Others and Snoozed; in Yours, Waiting on others (on a review, or checks still ru
 in Others, Snoozed and Not asking you. Grouped, the tab's headings give way to its groups, and a PR
 that needs you is never folded away in one (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)); Merged & closed stays at the end, grouped among
-its own. Sorted by when they were opened, the tab's open PRs are under the
-day each was opened, the newest first, snoozed ones too. Merged & closed is folded at the end
+its own. Sorted by when they were opened, each heading's PRs are the newest first, and with no
+groups all of them, snoozed ones too. Merged & closed is folded at the end
 either way, each launch, until its heading's caret opens it. Any other heading's caret folds its PRs
 (Pinned's too), and they stay folded across launches until it opens them, a search, or a PR of
 theirs shown from elsewhere.
@@ -2661,9 +2664,9 @@ any other files (paste, drop or attach them; files copied in the Finder paste to
 Markdown, as it will as the prompt that starts its session (its headings, lists, code and bold drawn
 as such, its lines kept as typed; click it to edit the text, or select its words to copy), colored labels,
 and a status: Todo, In progress (an agent is on it) or Done. The list has In progress, In review,
-Ready, Waiting and Done, or, sorted by when they were added (Sort, in View over the list), the ones not
-done under the day each was added, the newest first, with Done still last; your order is kept
-for when they're sorted by status again. Each heading's caret folds its todos, and they stay folded
+Ready, Waiting and Done, each in your order, or, sorted by when they were added (Sort, in View over
+the list), the newest first, with Done still last; your order is kept for when they're sorted by
+status again, and they're reordered only then, under their headings. Each heading's caret folds its todos, and they stay folded
 across launches until it opens them or a search does; Done and Archived are folded each launch
 until their carets open them. Add one with New todo at the end of the bar over the list (`n`),
 which opens a box at the top of it until you leave it empty or press Escape, reorder by dragging
@@ -2765,7 +2768,9 @@ the harnesses' own their order. On one line, as it starts, a row reads as a todo
 schedule's name, then when it runs and what it does in grey, which give way first on a narrow
 list, and its marks and when it runs next at the line's end; on two, what it does and when next are
 on a line of their own. Every schedule is under a heading that folds it: the ones that go on
-running under Repeating, then One-off, Paused, the harnesses' own and Finished.
+running under Repeating, then One-off, Paused, the harnesses' own and Finished; with no groups
+(None, in Group), every one that isn't finished is in one list under no heading, in Sort's order,
+before the harnesses' own and Finished.
 The panel beside a schedule says when it runs on its first line, with a switch at that line's end
 that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
 has its sessions, its prompt (or command), the session it keeps going, and its runs. Its sessions

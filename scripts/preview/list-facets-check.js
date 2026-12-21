@@ -1,7 +1,7 @@
 // Checks how PRs, Todo and Sessions are sorted and narrowed (PrsView.tsx, TodoView.tsx,
-// ViewFilters.tsx, boardLists.ts `Facets`): Sort, behind View over PRs and Todo, lists them under the
-// days they were opened or added, each row's age saying so, remembers it, and leaves Todo's order
-// alone; every PR row has its repo's chip, on one line and leading the second on two, whose
+// ViewFilters.tsx, boardLists.ts `Facets`): Sort, behind View over PRs and Todo, lists them the
+// newest opened or added first under the same headings, no day's, each row's age saying so,
+// remembers it, and leaves Todo's order alone; every PR row has its repo's chip, on one line and leading the second on two, whose
 // double-click shows only that repo's PRs and picks it in the View menu, and again shows them all;
 // the View menu's Repos, Labels, Authors (you first) and Agents narrow PRs, Todo and Sessions
 // (archived ones too), each pick with its count, Clear undoes them, the strip names them with the
@@ -17,8 +17,9 @@
   // A choice behind View over the list (prelude.js `viewChoice`).
   var tool = function (label) { return viewChoice(label); };
   var heads = function () { return all('.ca-board-list .ca-bay').map(function (h) { return q('span', h).textContent; }); };
-  var DAYS = ['Pinned', 'Today', 'Yesterday', 'Last 7 days', 'Older', 'Merged & closed', 'Done', 'Archived'];
-  var byDay = function () { var h = heads(); return h.length > 0 && h.every(function (x) { return DAYS.indexOf(x) >= 0; }); };
+  // Sort orders the rows; the headings are Group's (asked 2026-12-21), never a day's.
+  var DAYS = ['Today', 'Yesterday', 'Last 7 days', 'Older'];
+  var byDay = function () { return heads().some(function (x) { return DAYS.indexOf(x) >= 0; }); };
   // A facet's chips in the View menu (prelude.js `viewFilters`), under its heading: none while the
   // menu isn't up, which `filters()` waits for.
   var head = function (label) { return all('.ca-viewfilters-head.is-row').filter(function (h) { return h.firstChild.textContent === label; })[0]; };
@@ -47,13 +48,15 @@
       await until(function () { return tool('Status'); }, 3000, 'View over the list');
       check('PRs: Sort and Rows behind View over the list', !!tool('Status') && !!tool('Opened') && !!tool('One line'));
       check('sorted by status to begin with', tool('Status').classList.contains('is-on'));
+      var prHeads = heads().join(' | ');
       tool('Opened').click();
-      await until(byDay, 3000, 'PRs under the days they were opened');
-      check('Opened lists them under the days they were opened, and is remembered', localStorage.getItem('codealong.prSort') === 'opened', heads().join(' | '));
+      await until(function () { return localStorage.getItem('codealong.prSort') === 'opened'; }, 3000, 'PRs by when opened');
+      await wait(200);
+      check('Opened keeps the headings, none a day’s, and is remembered', !byDay() && heads().join(' | ') === prHeads, heads().join(' | ') + ' was ' + prHeads);
       var ages = all('.ca-prrow .ca-seg-age').map(function (a) { return a.title; });
       check('each row’s age says when it was opened', ages.length > 0 && ages.every(function (t) { return /^Opened /.test(t); }), ages[0]);
       tool('Status').click();
-      await until(function () { return localStorage.getItem('codealong.prSort') === 'status' && !byDay(); }, 3000, 'PRs by status again');
+      await until(function () { return localStorage.getItem('codealong.prSort') === 'status'; }, 3000, 'PRs by status again');
 
       // The repo chip.
       check('every PR row has its repo’s chip', all('.ca-prrow').every(function (r) { return !!q('.ca-repochip', r); }));
@@ -123,9 +126,11 @@
       nav('Todo').click();
       await until(function () { return all('.ca-todorow').length > 0 && tool('Added'); }, 5000, 'the todos');
       check('Todo: sorted by status to begin with, in your order', tool('Status').classList.contains('is-on') && all('.ca-todorow[data-pin-index]').length > 0);
+      var todoHeads = heads().join(' | ');
       tool('Added').click();
-      await until(byDay, 3000, 'todos under the days they were added');
-      check('Added lists them under the days they were added, and is remembered', localStorage.getItem('codealong.todoSort') === 'added', heads().join(' | '));
+      await until(function () { return localStorage.getItem('codealong.todoSort') === 'added'; }, 3000, 'todos by when added');
+      await wait(200);
+      check('Added keeps the headings, none a day’s, and is remembered', !byDay() && heads().join(' | ') === todoHeads, heads().join(' | ') + ' was ' + todoHeads);
       check('nothing is dragged into an order of yours', all('.ca-todorow[data-pin-index]').length === 0);
       check('each row’s age says when it was added', all('.ca-todorow .ca-seg-age').every(function (a) { return /^Added /.test(a.title); }));
       tool('Status').click();

@@ -16,7 +16,7 @@ const order = (sections: ReturnType<typeof useSessionSections>) => sections.flat
 // there (SessionsView.tsx `WorkingHeld`), however many times React runs it.
 describe('useSessionSections', () => {
   it('holds a row under Working in place as the time its status began moves, and lists one that comes back at the end', () => {
-    const view = mountHook((rows: SessionItem[]) => useSessionSections(rows, 'status', 10 * H, 'apart'), [working('a', 1 * H), working('b', 2 * H), working('c', 3 * H)]);
+    const view = mountHook((rows: SessionItem[]) => useSessionSections(rows, 'status', 'apart', false), [working('a', 1 * H), working('b', 2 * H), working('c', 3 * H)]);
     expect(order(view.current)).toEqual(['working', 'a', 'b', 'c']);
     // a's helpers' wait moves on, and it's still under Working.
     view.rerender([working('a', 1 * H, { status: 'idle', waitingHelpers: { working: 1, waiting: 0, since: 4 * H } }), working('b', 2 * H), working('c', 3 * H)]);
@@ -33,7 +33,7 @@ describe('useSessionSections', () => {
   it('holds places the same under StrictMode, which runs it twice', () => {
     let out: string[] = [];
     function Host({ rows }: { rows: SessionItem[] }): ReactNode {
-      out = order(useSessionSections(rows, 'status', 10 * H, 'apart'));
+      out = order(useSessionSections(rows, 'status', 'apart', false));
       return null;
     }
     const root = createRoot(document.body.appendChild(document.createElement('div')));

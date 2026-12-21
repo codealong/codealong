@@ -1,5 +1,7 @@
 // Checks Group in PRs and Todo (PrsView.tsx, TodoView.tsx; groups.ts, Groups.tsx): its
-// choices behind View in the bar over the list (ListBar.tsx `ViewMenu`), remembered for each list. Grouped by worktree, every row is
+// choices behind View in the bar over the list (ListBar.tsx `ViewMenu`), remembered for each list:
+// Status, as it starts, under the status headings; None, every open row under no heading, in the
+// headings' order, with the folded section at the end keeping its heading. Grouped by worktree, every row is
 // under a heading, a worktree's or the one over rows in no worktree, last in its section; a row
 // leaves out the worktree its heading names; a worktree's heading isn't a row to select, and a
 // press on it shows the worktree's panel in place of the one beside the list, with the way back.
@@ -33,14 +35,27 @@
   var foldCount = function () { var b = all('.ca-bayblock', list()).filter(function (x) { return /^(Merged & closed|Done)/i.test((q('.ca-bay', x) || {}).textContent || ''); })[0]; return b ? (q('.ca-bay-count', b) || {}).textContent : null; };
   var before = null;
   var countBefore = null;
-  until(function () { return button('No groups') && rows().length > 1; }, 20000, 'the list, with Group behind View in its bar')
+  // The open sections' headings, by their words: every one but Pinned and the folded ones.
+  var openHeads = function () { return all('.ca-bay--section > .ca-bay-toggle > span:first-of-type', list()).map(function (x) { return x.textContent; }).filter(function (t) { return !/^(Pinned|Merged & closed|Done|Archived)$/.test(t); }); };
+  var openRows = function () { return rows().filter(function (r) { var b = r.closest('.ca-bayblock'); var h = b && q('.ca-bay-toggle > span', b); return !h || !/^(Pinned|Merged & closed|Done|Archived)$/.test(h.textContent); }).map(function (r) { return r.id; }); };
+  until(function () { return button('Status') && rows().length > 1; }, 20000, 'the list, with Group behind View in its bar')
     .then(function () {
       before = glyphs();
       countBefore = foldCount();
       var labels = viewChoices('Group');
-      check('Group has its choices', labels.join('|') === 'No groups|Project|Repo|Worktree', labels.join('|'));
-      check('the list starts with no groups', on('No groups') && heads().length === 0);
-      button('Worktree').click();
+      check('Group has its choices', labels.join('|') === 'Status|Project|Repo|Worktree|None', labels.join('|'));
+      check('the list starts under its status headings', on('Status') && heads().length === 0 && openHeads().length > 0, openHeads().join(' | '));
+      var listed = openRows();
+      button('None').click();
+      return until(function () { return openHeads().length === 0 && rows().length > 0; }, 3000, 'the list under no heading').then(function () {
+        check('None lists the open rows under no heading, in the headings’ order, and is remembered', on('None') && localStorage.getItem(KEY) === 'flat' && heads().length === 0 && openRows().join(',') === listed.join(','), openRows().length + ' rows, ' + listed.length + ' before');
+        check('the folded section keeps its heading', foldCount() === countBefore, foldCount() + ' was ' + countBefore);
+        var said = q('.ca-viewmenu-said');
+        check('and View says so', !!said && said.textContent === 'no groups', said ? said.textContent : 'nothing');
+        button('Worktree').click();
+      });
+    })
+    .then(function () {
       return until(function () { return heads().length > 0; }, 3000, 'the worktrees’ headings');
     })
     .then(function () {
@@ -122,11 +137,11 @@
       });
     })
     .then(function () {
-      button('No groups').click();
+      button('Status').click();
       return until(function () { return heads().length === 0; }, 3000, 'the list without groups');
     })
     .then(function () {
-      check('No groups lists the rows alone again, and is remembered', on('No groups') && localStorage.getItem(KEY) === 'none');
+      check('Status lists the rows under its headings again, and is remembered', on('Status') && localStorage.getItem(KEY) === 'none' && openHeads().length > 0);
     })
     .then(done)
     .catch(stopped);

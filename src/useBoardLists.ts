@@ -58,7 +58,7 @@ import { memberTest, ownLabels, subjectsOf } from './boards/rules';
 import type { DeviceFilter } from './devices';
 import { needsOn, withDevices, workingOn } from './devices';
 import { sectionFold, type GroupOrders } from './groupPrefs';
-import { groupRows, rowsShown, type ListGroup, type ListGroupBy } from './groups';
+import { groupRows, placeBy, rowsShown, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
 import { botFaces, botHeadsOf, botRows, botsIn, botsListedRows, type BotListing } from './bots';
 import { leadRows } from './orchestrators';
@@ -258,12 +258,14 @@ export function useBoardLists(input: ListsInput) {
     return botParts.botKeys.length === 0 ? own : withBotCounts(own, helperCounts(sessionItemsOf(lanes)), botParts.botKeys);
   }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
-  const sessionSecs = useSessionSections(restRows, sessionSort, now, sessionStarted);
+  // Under the status headings, or with no groups or grouped by place one list in Sort's order.
+  const sessionSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none');
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
+  const sessionPlace = placeBy(sessionGroup);
   const groupedSecs = useMemo(
-    () => (sessionGroup === 'none' ? null : groupSessions(sessionSecs, sessionGroup, { order: groupOrders[sessionGroup], opened: openGroups, whole: !!query })),
-    [sessionGroup, sessionSecs, groupOrders, openGroups, query],
+    () => (sessionPlace ? groupSessions(sessionSecs, sessionPlace, { order: groupOrders[sessionPlace], opened: openGroups, whole: !!query }) : null),
+    [sessionPlace, sessionSecs, groupOrders, openGroups, query],
   );
   // The bots' band shows every bot; its rows, only the active ones unless you asked for all
   // (bots.ts `botsListedRows`), each by the helpers listed under it.
@@ -316,13 +318,14 @@ export function useBoardLists(input: ListsInput) {
   const snoozedPrPinsOpen = !sectionFolded(SNOOZED_PR_PINS);
   const pinnedPrRows = useMemo(() => pinsListed(allPinnedPrs, asleepPrs, snoozedPrPinsOpen, (r) => r.pr.key), [allPinnedPrs, asleepPrs, snoozedPrPinsOpen]);
   const asleepPrPinRows = useMemo(() => allPinnedPrs.filter((r) => asleepPrs.has(r.pr.key)), [allPinnedPrs, asleepPrs]);
-  const prSecs = useMemo(() => prSections(prRows.filter((r) => !prPins.set.has(r.pr.key)), prSort, now, prTab), [prRows, prPins.set, prSort, now, prTab]);
+  const prSecs = useMemo(() => prSections(prRows.filter((r) => !prPins.set.has(r.pr.key)), prSort, prTab, prGroup !== 'none'), [prRows, prPins.set, prSort, prTab, prGroup]);
   const prCounts = useMemo(() => prTabCounts(prRows), [prRows]);
   // Grouped by project, repo or worktree (groups.ts): a PR that needs you never folds away, and
   // Merged & closed groups among itself at the bottom.
+  const prPlaceBy = placeBy(prGroup);
   const groupedPrs = useMemo(
-    () => (prGroup === 'none' ? null : groupRows(prSecs, prGroup, (r) => prPlace(r, prGroup), { order: groupOrders[prGroup], opened: openPrGroups, whole: !!query, awake: ([r]) => prMove(r) !== null, apart: (id) => id === 'done' })),
-    [prGroup, prSecs, groupOrders, openPrGroups, query],
+    () => (prPlaceBy ? groupRows(prSecs, prPlaceBy, (r) => prPlace(r, prPlaceBy), { order: groupOrders[prPlaceBy], opened: openPrGroups, whole: !!query, awake: ([r]) => prMove(r) !== null, apart: (id) => id === 'done' }) : null),
+    [prPlaceBy, prSecs, groupOrders, openPrGroups, query],
   );
   // What a heading folds away (PrsView.tsx): Merged & closed until you show it, any other once you
   // fold it (groupPrefs.ts `sectionFold`).
@@ -351,21 +354,22 @@ export function useBoardLists(input: ListsInput) {
   const listedTodos = useMemo(() => todoItems.filter((r) => todoInQuery(r, query, said) && todoInFilter(r, filter)), [todoItems, query, said, filter]);
   const todoRows = useMemo(() => listedTodos.filter((r) => todoInFacets(r, facets)), [listedTodos, facets]);
   const todoLabels = useMemo(() => todoLabelOptions(listedTodos, labels, facets), [listedTodos, labels, facets]);
-  const todoSecs = useMemo(() => todoSections(todoRows, todos, todoSort, now), [todoRows, todos, todoSort, now]);
+  const todoSecs = useMemo(() => todoSections(todoRows, todos, todoSort, todoGroup !== 'none'), [todoRows, todos, todoSort, todoGroup]);
   // Grouped by project, repo or worktree (groups.ts): one in progress or in review never folds
   // away, Done groups among itself, and Archived stays ungrouped at the end.
+  const todoPlaceBy = placeBy(todoGroup);
   const groupedTodos = useMemo(
     () =>
-      todoGroup === 'none'
-        ? null
-        : groupRows(todoSecs.filter((s) => s.id !== 'archived'), todoGroup, (r) => todoPlace(r, todoGroup), {
-            order: groupOrders[todoGroup],
+      todoPlaceBy
+        ? groupRows(todoSecs.filter((s) => s.id !== 'archived'), todoPlaceBy, (r) => todoPlace(r, todoPlaceBy), {
+            order: groupOrders[todoPlaceBy],
             opened: openTodoGroups,
             whole: !!query,
             awake: ([r]) => AT_WORK.has(itemSection(r, todos)),
             apart: (id) => id === 'done',
-          }),
-    [todoGroup, todoSecs, groupOrders, openTodoGroups, query, todos],
+          })
+        : null,
+    [todoPlaceBy, todoSecs, groupOrders, openTodoGroups, query, todos],
   );
   // What a heading folds away (TodoView.tsx): Done and Archived until you show them, any other once
   // you fold it (groupPrefs.ts `sectionFold`). Grouped, Archived stays ungrouped at the end.

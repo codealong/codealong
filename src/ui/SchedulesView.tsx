@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
-import { groupOptions, groupsOf, noneLabel, type ListGroup, type ScheduleGroupBy } from '../groups';
+import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
 import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
 import type { HarnessSchedule, ScheduleItem } from '../types';
@@ -34,10 +34,9 @@ export const SCHEDULE_SORTS: ListOption<ScheduleSort>[] = [
 ];
 
 /** Group by's choices over Schedules (groups.ts): as the other lists', and by the bot each wakes. */
-export const SCHEDULE_GROUPS: { id: ScheduleGroupBy; label: string; icon: string; title: string }[] = [
-  ...groupOptions('schedules'),
+export const SCHEDULE_GROUPS = groupOptions<'bot'>('schedules', 'Repeating, One-off and Paused', [
   { id: 'bot', label: 'Bot', icon: 'robot', title: 'Group by bot: each bot once, with the schedules that wake it under it' },
-];
+]);
 
 /** What the heading over schedules in no worktree says: the ones that start a chat of their own,
  *  or whose worktree is gone. */
@@ -101,12 +100,12 @@ export function useSelectedSectionOpen(section: string | null, selectedId: strin
 }
 
 /** A section of the schedules under its heading, which folds it (`onFold`, none while a search
- *  opens it); none without a schedule in it. */
-function FoldingSection({ label, count, hint, folded, onFold, rows }: { label: string; count: number; hint?: string; folded: boolean; onFold?: () => void; rows: () => ReactNode }) {
+ *  opens it), or with no `label` under none, which nothing folds; none without a schedule in it. */
+function FoldingSection({ label, count, hint, folded = false, onFold, rows }: { label?: string; count: number; hint?: string; folded?: boolean; onFold?: () => void; rows: () => ReactNode }) {
   if (count === 0) return null;
   return (
     <section className="ca-bayblock">
-      <SectionHeader label={label} count={count} hint={hint} folded={folded} onToggle={onFold} />
+      {label && <SectionHeader label={label} count={count} hint={hint} folded={folded} onToggle={onFold} />}
       {!folded && <div className="ca-bay-lanes">{rows()}</div>}
     </section>
   );
@@ -145,7 +144,8 @@ export function SchedulesView(props: SchedulesViewProps) {
   // A section's groups, grouped; none for one with no row.
   const groupsIn = (id: ScheduleSection['id']) => (id === 'active' ? (grouped?.groups ?? []) : (grouped?.apart.find((x) => x.id === id)?.groups ?? []));
   // A section folds under its heading as a group does (groupPrefs.ts `sectionFold`), and Finished
-  // as it always has: out of sight each launch until you open it. Searching opens the rest.
+  // as it always has: out of sight each launch until you open it. Searching opens the rest. With no
+  // groups the one with no heading has nothing to fold it.
   const shut = (id: ScheduleSection['id'] | 'harness') => (id === 'finished' ? !showFinished : !!groupActs.sectionFolded?.(id));
   const foldFor = (id: ScheduleSection['id'] | 'harness') => {
     const fold = groupActs.onFoldSection;
@@ -156,6 +156,7 @@ export function SchedulesView(props: SchedulesViewProps) {
   const finished = section('finished');
   useSelectedSectionOpen(foldingSectionOf(listing.sections, harnessItems, selectedId), selectedId, groupActs);
   const entries: Entry[] = [
+    ...drawn(ALL_ROWS),
     ...drawn('active'),
     ...drawn('oneOff'),
     ...drawn('paused'),
@@ -325,6 +326,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           aria-activedescendant={selectedEntry && !sessionShown ? scheduleRowId(selectedEntry.id) : undefined}
           onKeyDown={keys}
         >
+          <FoldingSection count={section(ALL_ROWS).length} rows={() => rowsOf(ALL_ROWS)} />
           <FoldingSection label="Repeating" count={section('active').length} hint="Each keeps running until you pause it" folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
           <FoldingSection label="One-off" count={section('oneOff').length} hint="Each stops after its first run" folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
           <FoldingSection label="Paused" count={section('paused').length} hint="Off until you turn them back on" folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />

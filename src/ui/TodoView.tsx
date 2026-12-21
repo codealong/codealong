@@ -7,12 +7,13 @@
 // is due, its labels, what it waits on, the sessions on it with their status, and the worktree
 // it's in.
 // Type in the box at the top and press Return to add one. ⌘-click and ⇧-click pick several, to
-// start in one session. The bar over the list sorts the todos that aren't done by status or by
-// when they were added, under the days they were (`TODO_SORTS`), puts each on one line or two
-// (`TODO_ROWS`), and groups them under their worktrees or repos (groups.ts, Groups.tsx; a todo's
-// worktree is the one its actions use, `TodoItem.lane`): then they keep your order but aren't
-// reordered, Done is grouped among itself, and the ones with no worktree go under a heading of
-// their own.
+// start in one session. The bar over the list sorts the todos that aren't done by status, in
+// your order, or the newest added first (`TODO_SORTS`), puts each on one line or two
+// (`TODO_ROWS`), and groups them under their status headings, as it starts, under their
+// projects, worktrees or repos (groups.ts, Groups.tsx; a todo's worktree is the one its actions
+// use, `TodoItem.lane`), or under none (`TODO_GROUPS`): grouped by place they keep your order but
+// aren't reordered, Done is grouped among itself, and the ones with no worktree go under a heading
+// of their own. Only under the status headings, sorted by status, are they reordered.
 
 import { forwardRef, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { absolute, ago, middleTruncate } from '../format';
@@ -33,7 +34,7 @@ import { cmd } from '../platform';
 /** How much each todo's row says: when it's due, its labels, sessions, worktree and PR on a second
  *  line, or one line with them at the end, as many as fit. */
 /** Group by's buttons over Todo (groups.ts). */
-export const TODO_GROUPS = groupOptions('todos');
+export const TODO_GROUPS = groupOptions('todos', 'In progress, In review, Ready and Waiting');
 
 /** What the heading over todos in no worktree says. */
 export const TODO_NONE = 'No worktree';
@@ -51,7 +52,7 @@ export const TODO_ROWS = rowsOptions('under each todo, when it’s due, its labe
 
 export const TODO_SORTS: { id: TodoSort; label: string; icon: string; title: string }[] = [
   { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: in progress, in review, ready and waiting, each in your order' },
-  { id: 'added', label: 'Added', icon: 'sort-descending-numbers', title: 'Sort by when added: the newest todo first, under the day it was added' },
+  { id: 'added', label: 'Added', icon: 'sort-descending-numbers', title: 'Sort by when added: the newest todo first' },
 ];
 
 /** Where a new todo will be linked, when it's made from a worktree or a session. */
@@ -313,7 +314,7 @@ interface TodoViewProps {
   groupActs?: GroupActs;
   /** Every todo, in any project: what a row waits on can be anywhere. */
   todos: Todo[];
-  /** Sorted by when added, the open todos are under the days they were added. */
+  /** Sorted by when added, the open todos are the newest first. */
   sort: TodoSort;
   /** Two lines a todo, or one. */
   lines: RowLines;
@@ -377,9 +378,10 @@ function todoRow(props: TodoViewProps, r: TodoItem, section: TodoSectionId, drag
   );
 }
 
-/** A status's section, in your order, or a day's, sorted by when added, where each todo's box
- *  still says its status and nothing is reordered. Its heading folds it, as a group's does
- *  (groupPrefs.ts `sectionFold`); searching opens it. */
+/** A status's section, in your order where it can be reordered (`canReorder`), or with no groups
+ *  every open todo under no heading (`ALL_ROWS`), where each todo's box says its status and
+ *  nothing is reordered. A heading folds its section, as a group's does (groupPrefs.ts
+ *  `sectionFold`); searching opens it. */
 function Section({ section, count, props }: { section: Pick<TodoSection, 'id' | 'label'> & { rows: TodoItem[] }; count: number; props: TodoViewProps }) {
   const { todos, canReorder, onMove, groupActs } = props;
   const status = statusSection(section.id) ? section.id : null;
@@ -388,11 +390,11 @@ function Section({ section, count, props }: { section: Pick<TodoSection, 'id' | 
   const draggable = !!status && canReorder && rows.length > 1;
   const hint = draggable ? <ReorderHint hover /> : undefined;
   const sectionOf = (r: TodoItem) => status ?? itemSection(r, todos);
-  const folded = !!groupActs?.sectionFolded?.(section.id);
+  const folded = !!status && !!groupActs?.sectionFolded?.(section.id);
   const fold = groupActs?.onFoldSection;
   return (
     <section className="ca-bayblock">
-      <SectionHeader label={status ? SECTION_WORD[status] : section.label} count={count} hint={folded ? undefined : hint} folded={folded} onToggle={fold && (() => fold(section.id))} />
+      {status && <SectionHeader label={SECTION_WORD[status]} count={count} hint={folded ? undefined : hint} folded={folded} onToggle={fold && (() => fold(section.id))} />}
       {!folded && (
         <div className="ca-bay-lanes" data-drag-list>
           {rows.map((r, i) => todoRow(props, r, sectionOf(r), drag.rowProps(r.todo.id, draggable ? i : null, rows.length)))}

@@ -52,7 +52,7 @@ describe('sectionFolds', () => {
     const work = item('work', { status: 'working' });
     const arch = item('arch', { archived: true, status: 'idle' });
 
-    const sections = sessionSections([needs, work], 'status', NOW);
+    const sections = sessionSections([needs, work], 'status');
     const parts: SessionSectionParts = {
       orchestrators: [orch],
       listening: [],
@@ -98,7 +98,7 @@ describe('sectionFolds', () => {
   it('skips children of collapsed groups in visibleSessionRows while keeping worktree headings selectable', () => {
     const work = item('work', { status: 'working' }, 'lane-a');
     const needs = item('needs', { status: 'needs' }, 'lane-b');
-    const sections = sessionSections([needs, work], 'status', NOW);
+    const sections = sessionSections([needs, work], 'status');
     const groups = groupSessions(sections, 'worktree', { opened: new Set(), whole: false });
     const parts: SessionSectionParts = {
       orchestrators: [],
@@ -125,7 +125,7 @@ describe('sectionFolds', () => {
     const needs = item('needs', { status: 'needs' }, 'lane-a');
     const work = item('work', { status: 'working' }, 'lane-b');
     const arch = item('arch', { archived: true, status: 'idle' });
-    const sections = sessionSections([needs, work], 'status', NOW);
+    const sections = sessionSections([needs, work], 'status');
 
     const flat: SessionSectionParts = {
       orchestrators: [orch],
@@ -166,7 +166,7 @@ describe('sectionFolds', () => {
       pinned: [asleep, awake],
       asleepPins: new Set(['asleep']),
       topHelpers: new Map([['asleep', [helper]]]),
-      sections: sessionSections([needs], 'status', NOW),
+      sections: sessionSections([needs], 'status'),
       groups: null,
       archived: [],
     };
