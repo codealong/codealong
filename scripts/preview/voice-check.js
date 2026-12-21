@@ -1,6 +1,7 @@
 // Checks voice in the main window (src/listening.ts, ui/Listening.tsx, talk.ts). Off, as a new
 // config.toml has it, a session's menu has no Listen…. On, it has: its dialog asks what the
-// session does with what it hears and what it hears, won't start with nothing to hear, says why
+// session does with what it hears (to talk with you, through the microphone alone, until you pick
+// a meeting's role, which hears everyone else too) and what it hears, won't start with nothing to hear, says why
 // a start failed and stays, and asks the engine as picked. A session that listens wears a chip
 // on its row, is named in the window's bar with how long it has listened (a click shows it), has
 // Stop listening in its menu, leads Sessions under Listening (pinned, it's there and not under
@@ -98,9 +99,15 @@
     })
     .then(function () { return wait(300); })
     .then(function () {
-      check('its dialog names the session', q('.ca-dialog-lede', dialog()).textContent.indexOf('Voice A hears a meeting') === 0, q('.ca-dialog-lede', dialog()).textContent);
-      check('and offers to listen to one app that plays', !!button(dialog(), 'Only Meet'));
+      var lede = q('.ca-dialog-lede', dialog()).textContent;
+      check('its dialog names the session, and asks first to talk with it, through the microphone alone', lede.indexOf('Voice A hears you as you talk') === 0 && box('You, through').checked && !box('Everyone else').checked, lede + ' / ' + box('You, through').checked + ', ' + box('Everyone else').checked);
       button(dialog(), 'Coach').click();
+      return wait(150);
+    })
+    .then(function () {
+      var lede = q('.ca-dialog-lede', dialog()).textContent;
+      check('for a meeting it hears everyone else too, and says it hears a meeting', lede.indexOf('Voice A hears a meeting') === 0 && box('You, through').checked && box('Everyone else').checked, lede);
+      check('and offers to listen to one app that plays', !!button(dialog(), 'Only Meet'));
       box('You, through').click();
       box('Everyone else').click();
       return wait(150);

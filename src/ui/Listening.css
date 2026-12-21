@@ -243,7 +243,8 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  mask-image: linear-gradient(to right, transparent, var(--ink) 30%);
+  /* Fading out both ways from the middle, where what's heard now is. */
+  mask-image: linear-gradient(to right, transparent, var(--ink) 25%, var(--ink) 75%, transparent);
 }
 .ca-live-controls {
   position: absolute;

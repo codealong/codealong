@@ -14,6 +14,7 @@ import { sureness } from '../route';
 import { startHappens, type StartPlan } from '../start';
 import type { AppStartChoice } from './startInApp';
 import type { Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
+import { MEETING_ROLES } from '../listening';
 import { ListenChoices } from './Listening';
 import { Button, CheckBox, cx, Icon, Kbd } from './primitives';
 import { TodoGlyph } from './TodoBits';
@@ -39,7 +40,7 @@ export function ListenAsked({ meeting, its, setNotMeeting, now, ask, set }: { me
           <small>{[meetingTime(meeting, now), meetingWith(meeting)].filter(Boolean).join(', ')}. Its notes are kept under its name, with who’s in it.</small>
         </label>
       )}
-      <ListenChoices ask={ask} set={set} playing={[]} />
+      <ListenChoices ask={ask} set={set} playing={[]} roles={MEETING_ROLES} />
     </div>
   );
 }

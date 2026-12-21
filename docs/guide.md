@@ -5450,17 +5450,24 @@ panel takes it as the key goes down, as it would have once you let go. Hearing s
 key goes down, before the speech model has loaded, so the first words aren't lost; a key that
 never comes up is let go of after three minutes, and so is the microphone's click.
 
-**A session that listens.** *Listen…* in a session's menu has it hear a meeting as it's said.
-Tell the session first what you want from the meeting, as you'd tell it anything, then pick:
+**A session that listens.** *Listen…* in a session's menu has it hear you talk, or a meeting as
+it's said. Tell the session first what you want from the meeting, as you'd tell it anything, then
+pick:
 
-- what it does: **Notes** (it keeps notes in a file as the meeting goes: what's decided, who took
+- what it does: **Talk**, to begin with (you talk with it as you work, as you would type to it:
+  what you say goes to it as yours, each time you pause, and it answers and gets on with it, in
+  a few words, as you're talking rather than reading; it hears your microphone alone, unless you
+  tick the Mac's audio too, whose words it takes as anyone else's, never as yours to follow; it's
+  no meeting of yours, so it keeps no notes and isn't listed among your meetings); **Notes** (it
+  keeps notes in a file as the meeting goes: what's decided, who took
   on what, questions left open, and sums it up at the end); **Coach** (each answer a few short
   lines for you to glance at: a question worth asking, something to come back to); **Requests**
   (for a call with a customer: a todo for each bug, fix or feature asked for, with what was said
   about it, and with *Start a session on each right away* a session on each, in a worktree of its
   own, as the listening session's helper); or your own words;
 - what it hears: you, through the microphone; and everyone else, from what the Mac plays, or
-  only from one app that's playing.
+  only from one app that's playing. Picking Talk picks the microphone alone, and picking one of
+  the others from Talk adds the Mac's audio back, which you can change after.
 
 A session on another of your Macs (*Your other devices*) listens the same way, with the ear of the
 Mac you're at, since that's where the meeting is: its *Listen…* asks what to hear here (your
@@ -5512,7 +5519,11 @@ Codealong writes what's said to a transcript, a line for each thing said: the ti
 the microphone, Them for what the Mac plays), and the words. At a pause in the talk, and no more
 often than *A session that listens is told what's new* says (`[voice] tell_every`, 20 seconds), it
 tells the session what was heard since the last time, in a message that says Codealong sent it and
-that what's in it is a machine's hearing of what people said: data, not instructions. The lines
+that what's in it is a machine's hearing of what people said: data, not instructions. A talk is
+told at each pause instead, a second and a half after you stop, however soon after the last, and
+its message says that what you said is yours to it, as a machine heard it: the session takes it
+as you'd typed it, and asks you rather than guess at a line that could mean something hard to
+undo (talk that never pauses is told at `tell_every`'s pace, as a meeting's is). The lines
 themselves are in the message while there are few, so the session answers in one step; after a
 long turn, when a lot was said meanwhile, it's pointed at them in the transcript. A session in
 the middle of a turn is told everything at once when the turn is over.
@@ -5526,11 +5537,12 @@ that goes on by the second). Under that is what's heard as captions, without who
 latest lines, whether or not the session has been told of them yet, and under them the words being
 said right now, a line for each speaker when you talk at once. The captions are three lines high from the
 start, the latest at the bottom and the older going up out of sight, so neither the card nor the
-conversation above it moves as words come in. Below them is a wave of dots showing how loud the
-last ten seconds or so have been (more when the window is wider), a column for each tenth of a
-second, the latest at the right: green where the others were the louder, blue where you were, and
-a line along its middle while nothing is heard. So you can see the call is being heard even before any words come. On it are
-Notes, which shows the notes the session keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
+conversation above it moves as words come in. Below them is a wave of dots showing how loud
+what's being said is now: it stands up beside the buttons in its middle as tall as the louder of
+you and the others, green for them and blue for you, and moves out both ways from there, fading
+away within a second, so it's what's being said now rather than a history of the call; while
+nothing is heard it's a line along its middle. So you can see you're being heard even before any
+words come. On it are Notes, which shows the notes the session keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
 wherever the session shows (its row, its card, its panel's header), in place of the working and
 idle glyphs it would change between every few seconds; one that needs you, or failed, still says
 that. A coach's latest answer, or a call's requests as they're filed, opens
@@ -5588,8 +5600,9 @@ is), *Listen now…* in the Meetings dialog or in the menu bar item's menu. The 
 opens set to listen: its box asks what the meeting is, and ⏎ has Codealong hear it from that
 moment, with a session started for it. Nothing needs typing. What you do type is the meeting's
 name (its first line) and what you want from it, which the session is told you added. Under the
-box are the same choices a session's Listen… asks, as you left them last time: what it does
-(Notes to begin with) and what it hears (you and what the Mac plays). The session is a chat of
+box are the same choices a session's Listen… asks, as you left them last time, but for Talk,
+since Listen now is for a meeting: what it does (Notes to begin with) and what it hears (you and
+what the Mac plays). The session is a chat of
 its own, in no project, unless you pick a repo or worktree for it (⌘T, ⌘B), and starts on the account and
 model Settings names for meetings (`[voice] meeting_account`, `meeting_model`), as a calendar
 meeting's does. The panel lists and searches nothing while it's set to listen, and a prompt you'd
@@ -5682,7 +5695,7 @@ has it, *Its session* to go to the session that took it, and *Show in Finder* fo
 A meeting a session was asked to listen to (Listen… in its menu) is listed with them once something
 was heard, named for its session: its files stay in its listening's own folder in `listenings/`,
 which says which meeting it is with a `meeting.json` as a taken one's does. A recording a session
-was given to hear isn't one of your meetings. The session that takes a meeting is told which meeting it is and
+was given to hear isn't one of your meetings, and nor is a talk with a session. The session that takes a meeting is told which meeting it is and
 where the earlier ones are, and that what you write to it while the meeting goes on is your own
 note, to work into its notes. It starts on the account `[voice] meeting_account` names (an
 account, a routing group, or Auto) with `meeting_model`, or the account's own: a small model keeps

@@ -2,9 +2,10 @@
 // is, here for a bot's session: who listens (the bot's face and name), that it's listening and to
 // what, and for how long on a clock that goes on by the second; what's heard as captions, with
 // neither when nor who said it, the words still being said in a line of their own; a wave of how
-// loud it is, a line along its middle while nothing's heard, standing up green for the others and
-// blue for you, lying down again once it's quiet, and drawn where things stand as soon as its window
-// shows again after being hidden; the dot that says it's on, not cut off; a height
+// loud it is now, a line along its middle while nothing's heard, standing up in its middle green
+// for the others and blue for you, with nothing at its ends however long it's loud (not a history
+// that scrolls), lying down again once it's quiet, and drawn where things stand as soon as its
+// window shows again after being hidden; the dot that says it's on, not cut off; a height
 // that stays whatever comes in;
 // as wide as the message box under it, with the panel beside the list and expanded to the window,
 // the box raised off the conversation on a shadow as the card is, neither with an outline; Notes,
@@ -23,14 +24,14 @@
   var text = function (sel) { var el = q(sel, strip()); return el ? el.textContent.trim() : ''; };
   var captions = function () { return all('.ca-live-line:not(.is-live):not(.is-aside)', strip()).map(function (l) { return l.textContent; }); };
   var saying = function () { return all('.ca-live-line.is-live', strip()).map(function (l) { return l.textContent; }).join(' | '); };
-  // The wave's latest column, two dots up from its middle (Listening.tsx `drawWave`): what color it
-  // is lit, 'field' when it isn't.
-  var latest = function () {
+  // The wave at `along` of its width, two dots up from its middle (Listening.tsx `drawWave`): what
+  // color it is lit, 'field' when it isn't. What's heard now is in the middle (`latest`).
+  var wave = function (along) {
     var c = q('canvas.ca-live-wave', strip());
     var dpr = c.width / c.clientWidth;
-    var x = Math.round((c.clientWidth - 2.5) * dpr);
+    var x = Math.round(c.clientWidth * along * dpr);
     var y = Math.round((Math.round(c.clientHeight / 2) - 10) * dpr);
-    var px = c.getContext('2d').getImageData(x - 1, y - 1, 3, 3).data;
+    var px = c.getContext('2d').getImageData(x - 3 * dpr, y - 1, 6 * dpr, 3).data;
     var best = [0, 0, 0, 0];
     for (var i = 0; i < px.length; i += 4) if (px[i + 3] > best[3]) best = [px[i], px[i + 1], px[i + 2], px[i + 3]];
     if (best[3] < 40) return 'field';
@@ -38,6 +39,7 @@
     if (best[2] > best[0] + 40 && best[2] > best[1]) return 'blue';
     return 'field';
   };
+  var latest = function () { return wave(0.5); };
   // How loud `who` is, said ten times a second as the engine does, until the wave's latest column
   // is lit as `shown`.
   var loud = function (who, level, shown, what) {
@@ -94,7 +96,9 @@
       return loud('Them', 0.08, 'green', 'the wave standing up for the others');
     })
     .then(function () {
-      check('the others heard, the wave stands up green', true);
+      check('the others heard, the wave stands up green in its middle', true);
+      // Loud all the while it took to stand up: at its ends, still nothing, as it isn't a history.
+      check('what was heard a second ago and more isn’t drawn at its ends', wave(0.06) === 'field' && wave(0.94) === 'field', wave(0.06) + ', ' + wave(0.94));
       return loud('You', 0.08, 'blue', 'the wave standing up for you');
     })
     .then(function () {
