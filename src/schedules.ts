@@ -85,7 +85,7 @@ export function runClock(at: number): string {
 }
 
 /** What a schedule watches for, as its glyph: a clock for times, an eye for a watch, a bolt for
- *  what happens on the board or a script's fire. */
+ *  what happens on the board or a script's fire, a gauge for an account's spare usage. */
 export function whenIcon(when: ScheduleWhen): string {
   switch (when.kind) {
     case 'time':
@@ -95,6 +95,8 @@ export function whenIcon(when: ScheduleWhen): string {
     case 'event':
     case 'fired':
       return 'bolt';
+    case 'spare':
+      return 'gauge';
   }
 }
 

@@ -1674,8 +1674,7 @@ mod tests {
         let no_spare: Vec<String> = codealong_peer::proto::KNOWS.iter().filter(|k| **k != codealong_peer::proto::SCHEDULES_SPARE).map(|k| k.to_string()).collect();
         let sent = Outbox::for_device(&no_spare).next(&snapshot(&Board { shared_schedules: spare.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules.unwrap();
         assert!(sent.list.is_empty() && sent.gone == vec![codealong_peer::schedules::Gone { id: "s-3".into(), at: 19 }]);
-        let knows_spare: Vec<String> = codealong_peer::proto::KNOWS.iter().chain([&codealong_peer::proto::SCHEDULES_SPARE]).map(|k| k.to_string()).collect();
-        let sent = Outbox::for_device(&knows_spare).next(&snapshot(&Board { shared_schedules: spare.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules;
+        let sent = Outbox::for_device(&codealong_peer::proto::KNOWS.map(String::from)).next(&snapshot(&Board { shared_schedules: spare.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules;
         assert_eq!(sent, Some(spare));
     }
 

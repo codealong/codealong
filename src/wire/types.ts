@@ -6036,7 +6036,15 @@ label: string,
 /**
  * For a PR: only one of yours.
  */
-mine: boolean, } | { "kind": "fired" };
+mine: boolean, } | { "kind": "fired" } | { "kind": "spare", 
+/**
+ * At least this much of the limit left, in percent.
+ */
+left: number, 
+/**
+ * Up to this long before the reset (`8h`).
+ */
+before: string, };
 
 export type ScrollTo = "top" | "bottom" | "pageUp" | "pageDown" | "promptUp" | "promptDown";
 
