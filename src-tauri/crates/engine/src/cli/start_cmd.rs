@@ -346,6 +346,15 @@ fn resolve_target_folder(c: &mut Client, w: &str, target_name: &str) -> Result<T
         if !dir.is_dir() {
             bail!("{} isn't there any more.", tilde(dir));
         }
+        if l.origin == crate::model::Origin::Folder {
+            let canonical = dunce::canonicalize(&path).unwrap_or(path);
+            let lane_canonical = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            if canonical != lane_canonical {
+                let project = (l.project != crate::model::ELSEWHERE).then(|| l.project.clone());
+                let unlisted_git = canonical.ancestors().any(|a| a.join(".git").exists());
+                return Ok(TargetFolder { cwd: canonical.to_string_lossy().into_owned(), project, unlisted_git });
+            }
+        }
         return Ok(TargetFolder { cwd: lane_path, project: Some(l.project.clone()), unlisted_git: false });
     }
     if !path.exists() {
@@ -897,6 +906,40 @@ mod tests {
         assert_eq!(resolved.cwd, dunce::canonicalize(&scratch).unwrap().to_string_lossy());
         assert_eq!(resolved.project, None);
         assert!(!resolved.unlisted_git);
+
+        // A child folder under a plain Origin::Folder lane (like /tmp in Elsewhere or a project's
+        // configured folder) keeps its own cwd instead of collapsing up to the parent lane, while
+        // still carrying a configured project's name for boundary/default routing.
+        let elsewhere_root = dir.join("scratch-root");
+        let elsewhere_child = elsewhere_root.join("ca-check");
+        let docs_root = dir.join("northwind-docs");
+        let docs_child = docs_root.join("specs");
+        std::fs::create_dir_all(&elsewhere_child).unwrap();
+        std::fs::create_dir_all(&docs_child).unwrap();
+        let mut elsewhere_lane = crate::fixtures::lane(elsewhere_root.to_str().unwrap(), vec![]);
+        elsewhere_lane.origin = crate::model::Origin::Folder;
+        elsewhere_lane.project = crate::model::ELSEWHERE.into();
+        let mut docs_lane = crate::fixtures::lane(docs_root.to_str().unwrap(), vec![]);
+        docs_lane.origin = crate::model::Origin::Folder;
+        docs_lane.project = "Northwind".into();
+        let folder_board = crate::model::Board {
+            lanes: vec![elsewhere_lane, docs_lane],
+            sign_ins: vec![signed("work", true)],
+            ..Default::default()
+        };
+        let mut c_folders = Client::over_server(crate::engine::Handle::for_tests_extracted(folder_board), Some(cfg.clone()), None);
+        let child = resolve_target_folder(&mut c_folders, elsewhere_child.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(child.cwd, dunce::canonicalize(&elsewhere_child).unwrap().to_string_lossy());
+        assert_eq!(child.project, None);
+        let exact = resolve_target_folder(&mut c_folders, elsewhere_root.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(exact.cwd, elsewhere_root.to_string_lossy());
+        let proj_child = resolve_target_folder(&mut c_folders, docs_child.to_str().unwrap(), "Atlas Desktop").unwrap();
+        assert_eq!(proj_child.cwd, dunce::canonicalize(&docs_child).unwrap().to_string_lossy());
+        assert_eq!(proj_child.project.as_deref(), Some("Northwind"));
+        assert_eq!(
+            pick_target_account(&mut c_folders, &cfg, cfg.apps.session_target.as_ref().unwrap(), "auto", proj_child.project.as_deref(), None, None).unwrap().0,
+            "work"
+        );
 
         // Nested checkout inside a known worktree is refused rather than silently dropping its project/boundary.
         let nested = worktree.join(".claude").join("worktrees").join("fix");
