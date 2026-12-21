@@ -10,8 +10,8 @@
 //! a job stays (`verdict`):
 //! - while it's at work, which the harness's own list leaves out (`Background::finished_jobs`), and
 //!   while a process still runs it, or it's the one this process runs in;
-//! - while its session is on the board and not archived, or is live: one Codealong no longer lists
-//!   is done with. So nothing goes before the board has its account's sessions;
+//! - while its session is on the board and not archived, still live, or kept by an archived bot.
+//!   Nothing goes before the board has its account's sessions;
 //! - while another such session works in its scratch folder, which would go from under it, or a
 //!   terminal with no prompt yet is open in a worktree there;
 //! - while a repository in there has something only it has (`unsaved_in`): an agent may work in a
@@ -88,9 +88,9 @@ struct Store {
     kept: BTreeMap<String, Kept>,
 }
 
-/// The sessions on this machine's board that keep a job: not archived, or live all the same.
+/// The sessions on this machine's board that keep a job, including a bot put away for later.
 fn keepers<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> Vec<&'a Session> {
-    sessions(board, archived).filter(|s| !s.archived || s.live).collect()
+    sessions(board, archived).filter(|s| !s.archived || s.live || crate::bots::archived_bot_keeps(board, s)).collect()
 }
 
 fn sessions<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> impl Iterator<Item = &'a Session> {
@@ -103,7 +103,7 @@ fn sessions<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> impl Iterator<
 fn wait_for(job: &Finished, harness: Harness, board: &Board, archived: &ArchivedIndex, wait_ms: i64, now: i64) -> i64 {
     let own = sessions(board, archived).find(|s| s.harness == harness && s.id == job.session);
     match own {
-        Some(s) if s.archived && !crate::board::is_done(s, now) => 0,
+        Some(s) if s.archived && !crate::bots::archived_bot_keeps(board, s) && !crate::board::is_done(s, now) => 0,
         _ => wait_ms,
     }
 }
@@ -120,6 +120,9 @@ fn has_read(board: &Board, archived: &ArchivedIndex, account: &str) -> bool {
 fn kept_by(job: &Finished, harness: Harness, keepers: &[&Session], archived: &ArchivedIndex) -> Option<String> {
     let own = keepers.iter().find(|s| s.harness == harness && s.id == job.session);
     if let Some(s) = own {
+        if s.archived && !s.live {
+            return Some(format!("an archived bot keeps “{}”", s.title));
+        }
         return Some(if s.archived { format!("its session, “{}”, is live", s.title) } else { format!("its session, “{}”, isn't done", s.title) });
     }
     let inside = |path: &str| cleanup::path_in_worktree(path, &job.folder, Some(&job.folder));
@@ -377,6 +380,23 @@ mod tests {
         let inside = |archived: bool| Session { cwd: "/Users/me/.claude/jobs/1df9ebbd/tmp/kestrel".into(), ..ended("s2", archived) };
         assert_eq!(kept(vec![inside(false)], vec![]).as_deref(), Some("“Title s2” works in its folder"));
         assert_eq!(kept(vec![], vec![inside(true)]), None);
+    }
+
+    #[test]
+    fn an_archived_bot_keeps_its_finished_job_and_scratch_folder() {
+        let s = ended("s1", true);
+        let mut board = board_with(vec![lane("/r", vec![s.clone()])]);
+        board.bots.push(crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), archived_at: Some(AT), ..Default::default() },
+            kept: Some(s.key), ..Default::default()
+        });
+        let archived = ArchivedIndex::extract(&mut board);
+        let job = finished("s1");
+        let why = kept_by(&job, Harness::Claude, &keepers(&board, &archived), &archived);
+        assert_eq!(why.as_deref(), Some("an archived bot keeps “Title s1”"));
+        assert_eq!(wait_for(&job, Harness::Claude, &board, &archived, WAIT, AT), WAIT);
+        board.bots.clear();
+        assert!(kept_by(&job, Harness::Claude, &keepers(&board, &archived), &archived).is_none());
     }
 
     #[test]

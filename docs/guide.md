@@ -7919,7 +7919,8 @@ suggestions send what you type to a bot when it's for that bot (see *Suggestions
 **Archive bot…** in a bot’s right-click menu or its conversation header’s **…** hides the
 bot from Sessions and the strip of faces. Its current turn can finish. Its notes, settings,
 conversation and schedules stay, but messages, schedules and **Run now** can’t wake it.
-Archiving a single session still lets the bot start a new one.
+Codealong keeps the bot’s working files and holds helper reports that are still relevant
+when you restore it. Archiving a single session still lets the bot start a new one.
 
 At the bottom of **View** in Sessions, turn on **Show archived bots** to list them below
 the active bots, independently of the idle ones. A search by name or `bot:<slug>` finds one
