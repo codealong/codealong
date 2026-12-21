@@ -59,10 +59,11 @@
   box.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(function () { return !q('.ca-composer.is-comment [aria-label="Comment"]').disabled; });
   var received = Object.assign({}, window.teamFixture.messages[0], { id: 'inbound' });
-  window.teamRead = false;
   window.teamFixture.messages.push(received);
   window.teamFixture.unread.push(received.id);
-  await waitFor(function () { return window.teamRead; });
+  // Waits for this comment's own read, not an earlier comment's still on its way: the window
+  // finds it at its next read of the feed, every 15 seconds outside Team (useTeamFeeds.ts).
+  await waitFor(function () { return (window.teamRead || []).includes('inbound'); }, 20000, 'the new comment read');
   check('reading a new comment keeps typing focus and text', document.activeElement === box && box.value === 'I can help.');
   q('.ca-composer.is-comment [aria-label="Comment"]').click();
   await waitFor(function () { return all('.ca-sessinsp .ca-comment').some(function (c) { return c.textContent.includes('I can help.'); }); });
