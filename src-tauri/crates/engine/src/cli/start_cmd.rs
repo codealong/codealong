@@ -488,6 +488,9 @@ fn start_in_target(c: &mut Client, a: &StartArgs, target: &crate::config::Sessio
         eprintln!("Waiting for {name} to confirm...");
     })
     .map_err(|e| anyhow!("{e}"))?;
+    if let Some(hosted) = crate::session_target::receipt_hosted(&launch, &receipt) {
+        let _ = c.call_server_typed::<()>("note_hosted_session", serde_json::json!({ "receipt": hosted }));
+    }
     let out = target_started(&checked.name, &account, &harness, &cwd, receipt);
     if json {
         return print_json(&out);

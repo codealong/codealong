@@ -139,9 +139,23 @@ fn archived_key_for_target<'a>(board: &model::Board, lane_id: &str, target_id: &
         .filter(|key| board.lanes.iter().find(|l| l.id == lane_id).and_then(|l| l.sessions.iter().find(|s| s.key == *key)).is_none())
 }
 
+/// The session key when `target_id` asks to open a session hosted by `[apps.session_target]`
+/// (`s|<key>|target`). Forwarded to the server (`open_hosted_session`) because only the server
+/// owns and updates the live hosted-session map.
+fn target_open_key(target_id: &str) -> Option<&str> {
+    target_id.strip_prefix("s|")?.strip_suffix("|target").filter(|k| !k.is_empty())
+}
+
 fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, target_id: &str) -> Result<(), String> {
     if peerfeed::split_remote(lane_id).is_some() {
         return Err("That's on another device: it opens there, and its sessions show in their panel here.".into());
+    }
+    if let Some(key) = target_open_key(target_id) {
+        view::call("open_hosted_session", serde_json::json!({ "key": key }))?;
+        if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
+            eprintln!("Couldn't mark {key} seen: {e}");
+        }
+        return Ok(());
     }
     let archived = match archived_key_for_target(board, lane_id, target_id) {
         Some(key) => archived_entry(key)?.map(codealong_engine::archived::ArchivedIndex::from_entry),
@@ -675,7 +689,15 @@ fn waiting_asked(app: tauri::AppHandle) -> serde_json::Value {
 #[tauri::command]
 async fn start_in_app(mirror: State<'_, view::Mirror>, request: crate::session_target::AppStart) -> Result<(), String> {
     let board = mirror.board();
-    blocking(move || crate::session_target::send(&board, request)).await?
+    blocking(move || {
+        if let Some(receipt) = crate::session_target::send_with_receipt(&board, request)? {
+            if let Err(e) = view::call("note_hosted_session", serde_json::json!({ "receipt": receipt })) {
+                eprintln!("Couldn't note hosted session {}: {e}", receipt.key);
+            }
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Starts a session from the quick panel, which has already hidden itself, then asks macOS to

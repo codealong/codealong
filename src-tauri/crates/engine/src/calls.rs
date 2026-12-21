@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,6 +84,28 @@ fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
 
 fn team_caller(c: &Ctx) -> Result<(), String> {
     ensure_user_caller(c).map_err(|_| "Only a person in Codealong can use project sharing.".into())
+}
+
+fn open_hosted_session_with(c: &Ctx, cfg: &config::Config, key: &str) -> Result<(), String> {
+    user_only(c, "Only your user can open a session in another app.")?;
+    let (board, archived) = c.engine.snapshot();
+    let s = board
+        .session(key)
+        .map(|(_, s)| s)
+        .or_else(|| archived.get(key).map(|(_, s)| s))
+        .ok_or_else(|| "That session is gone.".to_string())?;
+    session_target::open_hosted(cfg, s)
+}
+
+fn note_hosted_session_with(c: &Ctx, cfg: &config::Config, receipt: &session_target::HostedReceipt) -> Result<(), String> {
+    user_only(c, "Only your user can note a session started in another app.")?;
+    let Some(target) = cfg.apps.session_target.as_ref() else {
+        return Ok(());
+    };
+    if session_target::record_receipt(target, &cfg.accounts, receipt) {
+        c.engine.target_hosted_changed();
+    }
+    Ok(())
 }
 
 /// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
@@ -461,6 +483,22 @@ calls! {
         prlinks::change(|store| store.set_primary(&key, &session, util::now_ms())).map_err(words)?;
         c.engine.pr_links_changed();
         Ok(())
+    }
+
+    /// Brings the configured `[apps.session_target]` app forward to a hosted session
+    /// (`session_target::open_hosted`), running on the server so it always reads the live
+    /// hosted-session registry rather than a stale client-process cache.
+    fn open_hosted_session(c, key: String) -> Result<(), String> {
+        let cfg = config::current().map_err(words)?;
+        open_hosted_session_with(c, &cfg, &key)
+    }
+
+    /// Records a native session returned in a `[apps.session_target]` launch receipt in the
+    /// server's hosted-session registry so the server remains the sole writer of the cache and
+    /// republishes the board before the next poll.
+    fn note_hosted_session(c, receipt: session_target::HostedReceipt) -> Result<(), String> {
+        let cfg = config::current().map_err(words)?;
+        note_hosted_session_with(c, &cfg, &receipt)
     }
 
     fn refresh(c) -> Result<(), String> {
@@ -2122,5 +2160,66 @@ mod tests {
         assert_ne!(dropped(&ctx(model::Board::default(), Caller::Pid(app))), refusal);
         drop(window);
         crate::views::test_gone(app);
+    }
+
+    /// `note_hosted_session` and `open_hosted_session` run on the server so receipts immediately
+    /// enter the live registry and opening always reads the latest server-side conversation id
+    /// (including after a later poll updates it), while rejecting agent callers.
+    #[test]
+    #[cfg(unix)]
+    fn hosted_session_calls_record_receipts_and_open_with_latest_id() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let dir = crate::fixtures::scratch("calls-hosted-session");
+        let sock = dir.join("start.sock");
+        let cfg = config::load_text(&format!(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "{}"
+            accounts = ["work"]
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+        "#, sock.display())).unwrap();
+
+        let mut s = model::Session::new(model::Harness::Claude, "work", "s-live");
+        crate::board::apply_host_app(&mut s, model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, true);
+        let board = model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Default::default() };
+        let user_ctx = Ctx { engine: engine::Handle::over(board.clone()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::User };
+        let agent_ctx = Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::Agent("claude:work:agent".into()) };
+
+        let receipt = session_target::HostedReceipt { key: s.key.clone(), id: Some("thr-1".into()), openable: true };
+        assert!(note_hosted_session_with(&agent_ctx, &cfg, &receipt).is_err());
+        assert!(open_hosted_session_with(&agent_ctx, &cfg, &s.key).is_err());
+
+        note_hosted_session_with(&user_ctx, &cfg, &receipt).unwrap();
+
+        let listener = crate::os::sock::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut ids = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                ids.push(req["id"].as_str().unwrap().to_string());
+                stream.write_all(b"{\"ok\":true}\n").unwrap();
+            }
+            ids
+        });
+
+        open_hosted_session_with(&user_ctx, &cfg, &s.key).unwrap();
+
+        // A later poll updates the conversation id; the next open uses the updated id immediately.
+        let mut updated = BTreeMap::new();
+        updated.insert(s.key.clone(), session_target::HostedEntry { id: Some("thr-2".into()), openable: true, live: true });
+        assert!(session_target::apply_poll_result(&session_target::PollResult {
+            socket: sock.to_string_lossy().into_owned(),
+            outcome: session_target::PollOutcome::Sessions(updated),
+        }));
+        open_hosted_session_with(&user_ctx, &cfg, &s.key).unwrap();
+
+        assert_eq!(server.join().unwrap(), vec!["thr-1", "thr-2"]);
     }
 }

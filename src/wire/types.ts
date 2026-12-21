@@ -3353,6 +3353,8 @@ you: boolean, at: number,
  */
 score?: number, };
 
+export type HostedReceipt = { key: string, id?: string | null, openable: boolean, };
+
 export type Idle = { key: string, title: string, account: string, harness: Harness, ends: IdleEnds, 
 /**
  * The process whose terminal closes.

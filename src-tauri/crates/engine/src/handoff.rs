@@ -478,10 +478,20 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
     })
 }
 
+/// Refuses moving or handing off a session owned by a configured `[apps.session_target]` app so
+/// Codealong never stops, archives or resumes it outside that app.
+fn refuse_host_app(s: &Session) -> Result<()> {
+    if let Some(app) = &s.host_app {
+        bail!("“{}” runs in {}; move or continue it there.", s.title, app.name);
+    }
+    Ok(())
+}
+
 /// Executes a move or handoff: native same-harness fast path when eligible, else generic handoff
 /// packet + full transcript file + target launch. Closes the source session when `!ask.keep`.
 pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prompt_author: Option<crate::acp::QueueAuthor>) -> Result<Outcome> {
     let (s, account, lane, cwd) = session_home(board, cfg, key, true)?;
+    refuse_host_app(s)?;
     let target = resolve_target(cfg, s, &account, &ask.account)?;
 
     if uses_native_move(s, target, ask) {
@@ -606,7 +616,9 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
 pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, to: crate::actions::params::Move, from: &crate::actions::From) -> std::result::Result<Started, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let before = engine.board();
-    find(&before, cfg, key).map_err(words)?.1.ensure_on().map_err(words)?;
+    let (s, acct) = find(&before, cfg, key).map_err(words)?;
+    refuse_host_app(s).map_err(words)?;
+    acct.ensure_on().map_err(words)?;
     if let Some(target) = cfg.accounts.iter().find(|a| a.name == to.account) {
         target.ensure_on().map_err(words)?;
     }
@@ -650,6 +662,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
     let cfg = load_cfg()?;
     // What's checked before it goes, a dry run's preview among it, changes nothing (`execute_as`).
     let (s, source_acct, lane, cwd) = session_home(&board, &cfg, key, false).map_err(words)?;
+    refuse_host_app(s).map_err(words)?;
     let check_boundary = matches!(from, crate::actions::From::Command(_) | crate::actions::From::Device);
     let check_explicit_exhausted = matches!(from, crate::actions::From::Command(Some(_)));
     let now = now_ms();
@@ -2162,5 +2175,44 @@ mod tests {
         let (_, _, _, cwd) = session_home(&board, &cfg, "claude:claude:gone", true).unwrap();
         assert_eq!(cwd, root);
         assert!(root.is_dir());
+    }
+
+    #[test]
+    fn host_app_session_refuses_move_and_handoff() {
+        let dir = crate::fixtures::scratch("handoff-host-app");
+        let other = crate::fixtures::scratch("handoff-host-app-other");
+        let acct = |name: &str, harness: &str| AccountCfg {
+            name: name.into(), harness: harness.into(), home: dir.to_string_lossy().into_owned(),
+            command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None,
+        };
+        let cfg = Config { accounts: vec![acct("antigravity", "antigravity"), acct("claude", "claude")], ..Config::default() };
+        let mut s = Session {
+            title: "Layout audit".into(),
+            status: crate::model::Status::Idle,
+            live: false,
+            cwd: dir.to_string_lossy().into_owned(),
+            ..Session::new(Harness::Antigravity, "antigravity", "s1")
+        };
+        crate::board::apply_host_app(&mut s, crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
+        let board = Board {
+            lanes: vec![
+                crate::fixtures::lane(&dir.to_string_lossy(), vec![s.clone()]),
+                crate::fixtures::lane(&other.to_string_lossy(), vec![]),
+            ],
+            ..Board::default()
+        };
+        let engine = crate::engine::Handle::over(board.clone());
+
+        // Account move refused before stopping/moving.
+        let err = run_move(&engine, &cfg, &s.key, crate::actions::params::Move { account: "claude".into(), ..Default::default() }, &crate::actions::From::Here).unwrap_err();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+
+        // Folder move refused before stopping/moving.
+        let err = run_move(&engine, &cfg, &s.key, crate::actions::params::Move { lane: other.to_string_lossy().into_owned(), ..Default::default() }, &crate::actions::From::Here).unwrap_err();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+
+        // Direct execute_as refused even with keep = true.
+        let err = execute_as(&board, &cfg, &s.key, &Ask { account: "claude".into(), keep: true, ..Default::default() }, None).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
     }
 }

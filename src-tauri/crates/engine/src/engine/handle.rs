@@ -1148,6 +1148,12 @@ impl Handle {
         }
         Ok(())
     }
+
+    /// Tells the engine that `[apps.session_target]`'s server-owned hosted map changed (e.g. a
+    /// launch handoff returned a `sessionId`), so the board republishes before the next poll.
+    pub fn target_hosted_changed(&self) {
+        let _ = self.tx.send(Msg::Hosted);
+    }
 }
 
 /// Archives a session in its harness, or takes it out of its archive, where the harness has one
