@@ -125,8 +125,10 @@ describe('the notes every session reads and the files the bundle copies', () => 
 
     const plugin = JSON.parse(readFileSync(resolve(repo, 'plugin/.claude-plugin/plugin.json'), 'utf8')) as { license?: string };
     const market = JSON.parse(readFileSync(resolve(repo, '.claude-plugin/marketplace.json'), 'utf8')) as { plugins?: { license?: string }[] };
+    const tauri = JSON.parse(readFileSync(resolve(repo, 'src-tauri/tauri.conf.json'), 'utf8')) as { bundle?: { license?: string } };
     expect(plugin.license).toBe('LicenseRef-MITNC-1.0');
     expect(market.plugins?.map((p) => p.license)).toEqual(['LicenseRef-MITNC-1.0']);
+    expect(tauri.bundle?.license).toBe('LicenseRef-MITNC-1.0');
 
     const rootLicense = resolve(repo, 'LICENSE');
     const cargoManifests = trackedFiles().filter((file) => /^src-tauri\/(?:.*\/)?Cargo\.toml$/.test(file));
