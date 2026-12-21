@@ -6539,17 +6539,28 @@ routing group), it starts the one listed first.
 
 *Settings › Experimental, or `heartbeat = true` under `[experimental]` in config.toml*
 
-An experiment, off until you turn it on. In the status bar's far corner, a line beats once for every
-model call on any of your accounts on this machine: each beat as tall as what the call wrote (a call
-that only asked for a tool is a blip, one that wrote a page reaches the top), in its account's color
-in the Analytics window. It shows the last twenty seconds, scrolling right to left a few seconds
-behind now, and lies flat while nothing asks a model anything. A click opens the Analytics window.
-Resting on it shows a card: its beats a minute (*Flatline* with none, and when the last was), the
-tokens written a second, the busiest minute of the last hour, the hour's calls, sessions, tokens and
-share of prompts read from cache, what the last hour and day would cost at API prices, the session
-writing the most in the last ten minutes (a click shows it), the hour's models, and for fun what
-that comes to: how many people typing flat out would keep up, how long a novel takes, and the last
-day's writing in copies of War and Peace (at about three words to four tokens).
+Turn on Heartbeat to combine machine load and model calls at the right end of the status bar.
+Each call makes a short beat above and below the line in its account's Analytics color. The more
+tokens the model writes, the taller the beat. The line shows twenty seconds of calls, scrolling
+right to left a few seconds behind now, and lies flat between calls. Its tip brightens a little
+with each call. The glow widens from green through amber to red with the highest warning from
+CPUs, memory or disk, even when the line is flat.
+
+Hover over the line or its tip, or Tab to it, for one card with this machine's readings,
+model calls per minute and tokens written per second over the last minute, and the last hour's
+totals. Click the heartbeat to open Analytics.
+
+For accounts with a five-hour allowance, *Plan usage* shows how much of that allowance was used
+in the last five minutes and hour. The twelve bars run from oldest to newest, five minutes each.
+Codealong keeps just over an hour of the usual plan readings in the token ledger while Heartbeat
+is on. The figures are approximate and end at the latest reading. A dash or a gap means there
+aren't enough comparable readings yet, for example just after a reset. The chips along the
+bottom still show overall usage.
+
+Open *More details* for your other machines, the busiest minute, the share of prompts read from
+cache, API prices for the last hour and day, the busiest session in the last ten minutes
+(click to show it), the hour's models, and the equivalents in typists, novels and copies of
+War and Peace.
 
 The beats are the calls the Analytics window counts, from the token ledger ([What sessions used
 and cost](#what-sessions-used-and-cost)). While the main window shows the heartbeat, the ledger
@@ -7517,8 +7528,8 @@ hover, and so does each linked machine's card in Settings › Devices while it's
 goes how much room the disk your home is on has: getting full once what's free is under 10% of it
 or 50 GB, whichever is less, and almost full under 5% or 20 GB, coming back a level once a quarter
 more is free. A full disk doesn't slow a machine, so it isn't part of the word, which is how
-quickly something started there gets going; it stops what writes there instead. The usage bar
-ends with a gauge for this machine, amber while it's busy or its disk getting full, which says
+quickly something started there gets going. It stops what writes there instead. With [Heartbeat](#heartbeat)
+off, the usage bar ends with a gauge for this machine, amber while it's busy or its disk getting full, which says
 *Machine strained* while it is, and *Disk almost full* while that is. Resting the pointer on it, or
 a Tab to it, opens a card: what the level means (as far as it was measured: on Windows, memory
 alone), a bar each for its CPUs, memory and disk, colored by its own level, with what it is in

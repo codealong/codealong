@@ -1,12 +1,13 @@
 // Checks the heartbeat in the main window's status bar (Pulse.tsx), an experiment turned on here
-// (PREVIEW_HEARTBEAT). It's in the bar's far right corner, inside its height. With the stub's
-// beats (fake-tauri.js `samplePulse`) it draws each in its account's color in the
+// (PREVIEW_HEARTBEAT). One control shows calls and machine load at the far right. With the stub's beats
+// (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
 // Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
 // the page drawing them again only for a reading, not for each step. Resting on it opens a card over it, inside the
 // window and covered by nothing, that says its beats a minute, the last hour and day at API
 // prices, the busiest session and what the writing comes to for fun; a click on the session asks
 // the main window to show it. A click on the heartbeat opens the Analytics window.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SIZE=980,700 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 (function () {
   var pulse = function () { return q('.ca-statusbar-end .ca-pulse'); };
@@ -21,14 +22,16 @@
   until(function () { return !!pulse() && calls('pulse').length > 0 && beats().length > 0 && accounts() > 0; }, 20000, 'no heartbeat with beats in the status bar')
     .then(function () {
       var end = q('.ca-statusbar-end');
-      check('the heartbeat ends the bar without a refresh button', end.lastElementChild === pulse() && !end.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 150));
+      check('the heartbeat ends the bar, with the machine’s glow', end.lastElementChild === pulse() && !!pulse().querySelector('.ca-ember') && !end.querySelector('.ca-load.is-bar'), end.innerHTML.slice(0, 150));
+      check('the old refresh button is gone', !end.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 150));
       var r = pulse().getBoundingClientRect();
       var bar = q('.ca-statusbar').getBoundingClientRect();
+      check('the pulse stays 116px wide with one connected stroke', r.width === 116 && all('.ca-pulse-wave').length === 1 && q('.ca-pulse-wave').getAttribute('d').includes('C'), r.width);
       check('in the bar’s far right corner, inside its height', r.right <= window.innerWidth && window.innerWidth - r.right <= 24 && r.top >= bar.top && r.bottom <= bar.bottom, JSON.stringify({ pulse: r, bar: bar, width: window.innerWidth }));
-      var strokes = beats().map(function (p) { return p.style.stroke; });
+      var strokes = beats().map(function (p) { return p.style.stopColor; });
       check('each beat is in its account’s color', strokes.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }), strokes.join(' '));
-      check('and drawn in a color, not the line’s', getComputedStyle(beats()[0]).stroke !== getComputedStyle(q('.ca-pulse-base')).stroke, getComputedStyle(beats()[0]).stroke);
-      check('it says its rate to a screen reader', /^Heartbeat: [\d,]+ model calls? a minute, [\d.,]+ tokens a second\. Show Analytics$/.test(pulse().getAttribute('aria-label')), pulse().getAttribute('aria-label'));
+      check('and drawn in a color, not the line’s', getComputedStyle(beats()[0]).stopColor !== getComputedStyle(pulse().querySelector('stop:not(.ca-pulse-beat)')).stopColor, getComputedStyle(beats()[0]).stopColor);
+      check('it says its rate and machine load to a screen reader', /^Heartbeat: [\d,]+ model calls? a minute, [\d.,]+ tokens a second\. This machine is (calm|busy|strained)\b.*\. Show Analytics$/.test(pulse().getAttribute('aria-label')), pulse().getAttribute('aria-label'));
       var strip = q('.ca-pulse-strip');
       var runs = strip.getAnimations();
       check('the browser moves its beats, by a run on their strip', runs.length === 1 && runs[0].playState === 'running', runs.map(function (r) { return r.playState; }).join(' ') || 'no run');
@@ -37,7 +40,7 @@
       var redraws = 0;
       var seen = new MutationObserver(function () { redraws++; });
       seen.observe(q('.ca-pulse-trace'), { subtree: true, childList: true, attributes: true, characterData: true });
-      // 4.4 pixels a second: three take a moment, and a page drawing every step would draw tens of times.
+      // 4.7 pixels a second: three take a moment, and a page drawing every step would draw tens of times.
       return until(function () { return from - strip.getBoundingClientRect().left >= 3; }, 5000).catch(function () {}).then(function () {
         seen.disconnect();
         var moved = from - strip.getBoundingClientRect().left;
@@ -56,7 +59,8 @@
       check('resting on it opens its card, with the last hour', !!c && /last hour/.test(c.textContent), c ? c.textContent : 'no card');
       if (!c) return;
       var text = c.textContent;
-      check('it says its beats a minute and how fast it writes', /[\d,]+ beats? a minute/.test(text) && /tokens a second/.test(text), text);
+      check('the same card shows the machine and its readings', /Machine load/.test(text) && c.querySelectorAll('.ca-loadbar').length >= 2 && !q('.ca-loadcard'), text);
+      check('it says its beats a minute and how fast it writes', /[\d,]+ calls\/min/.test(text) && /tokens\/s/.test(text), text);
       check('the last hour and day at API prices', /\$38\.42 the last hour, \$612\.50 the last day/.test(text), text);
       check('and for fun, the typists and War and Peace', /people typing flat out/.test(text) && /War and Peace \d+ times over/.test(text), text);
       var r = c.getBoundingClientRect();
@@ -64,6 +68,10 @@
       check('over the heartbeat, inside the window', r.bottom <= p.top + 1 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0, JSON.stringify({ card: r, pulse: p }));
       var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       check('nothing covers it', !!hit && c.contains(hit), hit ? hit.className : 'nothing there');
+      check('recent usage covers five minutes and an hour', /Plan usageLast 5 minLast hour/.test(text) && c.querySelector('.ca-pulse-history')?.children.length === 12, text);
+      var details = c.querySelector('details');
+      check('a compact card before opening the details', !!details && !details.open, text);
+      if (details) details.querySelector('summary').click();
       var session = q('.ca-pulsecard-session');
       check('it names the busiest session', !!session && session.textContent.trim().length > 0, session ? session.textContent : 'none');
       if (!session) return;

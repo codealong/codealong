@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEHIND_MS, beatHeight, beatX, drawn, LATE_SPREAD_MS, moving, novelEvery, percent, place, rate, RUN_MS, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
+import { BEHIND_MS, beatHeight, beatX, drawn, glow, waveform, LATE_SPREAD_MS, moving, novelEvery, percent, place, rate, RUN_MS, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
 import type { Beat } from './types';
 
 const NOW = 1_790_000_000_000;
@@ -27,14 +27,30 @@ describe('the heartbeat’s trace', () => {
     const strip = drawn(placed(...beats), end, STRIP_W);
     expect(strip.map((d) => d.beat)).toEqual(beats);
     // The strip's start is the trace's: a beat is where it is on the trace when the run starts.
-    expect(strip[0].d).toBe(drawn(placed(...beats), end)[0].d);
+    expect(strip[0]).toEqual(drawn(placed(...beats), end)[0]);
   });
 
-  it('draws a beat as a spike rising from where the line rests, as tall as what it wrote', () => {
-    const [small, big] = drawn(placed(beat(BEHIND_MS + 5_000, 20), beat(BEHIND_MS + 10_000, 4_000)), end);
-    const top = (d: string) => Math.min(...d.slice(1).split('L').map((p) => Number(p.split(' ')[1])));
-    expect(top(big.d)).toBeLessThan(top(small.d));
-    expect(small.d.startsWith('M')).toBe(true);
+  it('joins calls in time order and centres short beats around the resting line', () => {
+    const calls = placed(beat(BEHIND_MS + 5_000, 20), beat(BEHIND_MS + 5_500, 4_000, 'atlas'));
+    const [big, small] = drawn(calls, end);
+    expect(big.top).toBeLessThan(small.top);
+    expect(big.bottom - big.top).toBe(9.5);
+    expect(big.bottom + big.top).toBe(22);
+    expect(big.right).toBeLessThan(small.left);
+    const { path, stops } = waveform(calls, end);
+    expect(path.match(/M/g)).toHaveLength(1);
+    expect(path).toContain('C');
+    expect(stops.filter((s) => s.account).map((s) => s.account)).toEqual(['atlas', 'atlas', 'claude', 'claude']);
+    expect(stops.map((s) => s.x)).toEqual(stops.map((s) => s.x).sort((a, b) => a - b));
+    expect(waveform([], end).path).toBe(`M0 11H${STRIP_W}`);
+  });
+
+  it('brightens the halo once for a burst as it enters, then lets it rest', () => {
+    const frames = glow(placed(beat(2000), beat(1900), beat(1950)), end);
+    expect(frames.map((f) => f.opacity)).toEqual([.56, .78, .56]);
+    expect(glow(placed(beat(8_000)), end)).toEqual([]);
+    // A report dated ahead of this machine's clock can't put a keyframe past the run.
+    expect(glow(placed(beat(-RUN_MS)), end)).toEqual([]);
   });
 
   it('makes a call that wrote little a blip, and one that wrote a page the tallest', () => {
@@ -63,7 +79,7 @@ describe('the heartbeat’s trace', () => {
     const [a, b, c, d] = second.placed;
     expect([a.at, b.at]).toEqual([first.placed[0].at, first.placed[1].at]);
     // The late one is all past the right end as it's heard, and comes in from there.
-    const left = (at: number) => Number(drawn([c], at, STRIP_W)[0].d.slice(1).split(' ')[0]);
+    const left = (at: number) => drawn([c], at, STRIP_W)[0].left;
     expect(left(later - BEHIND_MS)).toBeGreaterThanOrEqual(TRACE_W);
     expect(left(later - BEHIND_MS + 1_000)).toBeLessThan(TRACE_W);
     // The one on time goes where it was made.
@@ -80,7 +96,7 @@ describe('the heartbeat’s trace', () => {
     const [, a, b] = place(reading([...first.beats, ...two]), first, later).placed;
     expect([a.beat, b.beat]).toEqual(two);
     // A beat's width apart: two spikes, not one on top of the other.
-    const left = (p: typeof a) => Number(drawn([p], later - BEHIND_MS, STRIP_W)[0].d.slice(1).split(' ')[0]);
+    const left = (p: typeof a) => drawn([p], later - BEHIND_MS, STRIP_W)[0].left;
     expect(left(a)).toBeGreaterThanOrEqual(TRACE_W);
     expect(left(b) - left(a)).toBeCloseTo(7, 0);
     // A minute's batch of forty: each at a place of its own, in order, all within the spread.

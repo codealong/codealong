@@ -18,6 +18,7 @@
 // @fixture-run: PREVIEW_USAGE=scripts/preview/usage-sample.json scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 // @fixture-run: PREVIEW_SIZE=2600,900 PREVIEW_USAGE=scripts/preview/usage-sample.json PREVIEW_TRAINING=scripts/preview/training-sample.json scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 // @fixture-run: PREVIEW_LOADING=1 scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
+// @fixture-run: PREVIEW_SIZE=980,700 PREVIEW_HEARTBEAT=1 PREVIEW_NOTICES=scripts/preview/notices-sample.json PREVIEW_INIT=scripts/preview/window-chrome-crowded-init.js scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 // @fixture-run: PREVIEW_SIZE=980,700 PREVIEW_NOTICES=scripts/preview/notices-sample.json PREVIEW_INIT=scripts/preview/window-chrome-crowded-init.js scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 (function () {
   var REPO = 'https://github.com/codealong/codealong';
@@ -124,6 +125,11 @@
 
     if (window.innerWidth <= 1000) narrow();
     var end = q('.ca-statusbar-end');
+    if (window.__PREVIEW_HEARTBEAT__) {
+      var pulse = await until(function () { return q('.ca-statusbar-end .ca-pulse'); }, 5000, 'no heartbeat');
+      var rect = pulse.getBoundingClientRect();
+      check('the whole heartbeat stays in view beside notices', rect.width === 116 && rect.right <= window.innerWidth && rect.left >= end.getBoundingClientRect().left, JSON.stringify(rect));
+    }
     check('no refresh button in the status bar', !foot.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 200));
     check('no Accounts, Analytics, Settings or theme there', !end.querySelector('[aria-label="Accounts"], [aria-label="Analytics"], [aria-label="Settings"], .ca-theme'), end.innerHTML.slice(0, 200));
 

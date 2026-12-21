@@ -1,36 +1,27 @@
-/* The heartbeat in the far corner of the main window's status bar (Pulse.tsx): a line in the
-   bar's own quiet color that each model call beats on in its account's color, and the card over
-   it. A heartbeat that couldn't be read again is dimmed, as a usage chip's stale numbers are. */
+/* Ember occupies 116px. The trace keeps 20 seconds between the leading inset and
+   the fixed tip. Only the halo brightens with each call. */
 .ca-pulse {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  width: 116px;
   height: 22px;
-  padding: 0 var(--space-1);
+  flex: none;
+  padding: 0 0 0 var(--space-1);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   cursor: pointer;
 }
-.ca-pulse:hover {
-  background: var(--surface-hover);
-}
-.ca-pulse:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.ca-pulse.is-stale {
-  opacity: 0.5;
-}
-/* The line stands still and the beats' strip slides along over it (pulse.ts), on a layer of its
-   own so the window system can move it without the page painting it again. */
+.ca-pulse:hover { background: var(--neutral-tint); }
+.ca-pulse:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.ca-pulse.is-stale .ca-pulse-trace { opacity: .5; }
 .ca-pulse-trace {
   position: relative;
   display: block;
+  flex: none;
   overflow: hidden;
-}
-.ca-pulse-line,
-.ca-pulse-strip svg {
-  display: block;
+  mask-image: linear-gradient(to right, transparent, var(--ink) 2.3%, var(--ink) 97.2%, transparent);
 }
 .ca-pulse-strip {
   position: absolute;
@@ -38,20 +29,115 @@
   left: 0;
   will-change: transform;
 }
-.ca-pulse-base,
-.ca-pulse-beat {
+.ca-pulse-strip svg { display: block; }
+.ca-pulse-wave {
   fill: none;
   stroke-width: 1.25;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.ca-pulse-base {
-  stroke: var(--line-strong);
+.ca-pulse.is-calm { --pulse-color: var(--logo-working); --pulse-size: 4.3px; --pulse-glow: 12px; --pulse-tail: 6px; }
+.ca-pulse.is-busy { --pulse-color: var(--attn-solid); --pulse-size: 5px; --pulse-glow: 17px; --pulse-tail: 30px; }
+.ca-pulse.is-strained { --pulse-color: var(--alert-solid); --pulse-size: 5.7px; --pulse-glow: 22px; --pulse-tail: 60px; }
+.ca-ember {
+  position: absolute;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--pulse-color);
+}
+.ca-ember::before {
+  content: "";
+  position: absolute;
+  width: 8px;
+  right: 11px;
+  height: 1.2px;
+  background: linear-gradient(to right, transparent, currentColor 44%);
+}
+.ca-ember::after {
+  content: "";
+  position: absolute;
+  width: var(--pulse-size);
+  height: var(--pulse-size);
+  border-radius: 50%;
+  background: currentColor;
+}
+.ca-ember-glow {
+  width: var(--pulse-glow);
+  height: var(--pulse-glow);
+  background: radial-gradient(closest-side, currentColor, transparent);
+  opacity: .56;
+}
+.ca-pulse::before {
+  content: "";
+  position: absolute;
+  right: 13px;
+  height: var(--pulse-glow, 0px);
+  width: var(--pulse-tail, 0px);
+  clip-path: polygon(0 50%, 62% 38%, 100% 0, 100% 100%, 62% 62%);
+  background: linear-gradient(to right, transparent, var(--pulse-color) 70%, transparent);
+  opacity: .17;
 }
 
-.ca-pulsecard-rate {
-  font: var(--type-heading);
+/* The machine, model activity and plan history share a single hover target. */
+.ca-hovercard.ca-pulsecard {
+  width: 376px;
+  padding: var(--space-3) var(--space-4);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
 }
+.ca-pulse-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-heading-lg);
+}
+.ca-pulse-heading .ca-load { margin-left: auto; font: var(--type-heading); color: var(--pr-open); }
+.ca-pulse-heading .ca-load.is-busy { color: var(--attn); }
+.ca-pulse-heading .ca-load.is-strained { color: var(--alert); }
+.ca-pulse-heading .ca-load-dot { box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 14%, transparent); }
+.ca-pulse-heading .ca-hovercard-meta { margin-left: auto; font: var(--type-meta); }
+.ca-pulse-load .ca-hovercard-meta { margin: var(--space-1) 0 var(--space-2); color: var(--ink-2); }
+.ca-pulse-load .ca-loadbar { grid-template-columns: 52px minmax(0, 1fr) 38px 85px; }
+.ca-pulse-load .ca-loadbar-detail { grid-column: 4; text-align: right; font: var(--type-meta); }
+.ca-pulse-load .ca-meter-value { font: var(--type-heading-sm); }
+.ca-pulse-load .is-normal .ca-meter-fill { background: var(--logo-working); }
+.ca-pulse-load .is-critical .ca-loadbar-detail { color: var(--alert); }
+.ca-pulse-load .is-warning .ca-loadbar-detail { color: var(--attn); }
+.ca-pulsecard .ca-hovercard-sec { padding-top: var(--space-3); }
+.ca-pulse-rates, .ca-pulse-hour { display: flex; align-items: baseline; flex-wrap: wrap; color: var(--ink-2); }
+.ca-pulse-rates { margin: var(--space-1) 0; gap: var(--space-4); }
+.ca-pulse-rates strong { font: var(--type-title); color: var(--ink); }
+.ca-pulse-rates span + span { border-left: 1px solid var(--line); padding-left: var(--space-4); }
+.ca-pulse-hour { justify-content: space-between; gap: var(--space-1); }
+.ca-pulsecard .ca-pulse-plans {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 61px 54px;
+  gap: 7px var(--space-3);
+  align-items: center;
+  text-align: right;
+  font: var(--type-body-strong);
+}
+.ca-pulse-plans .ca-hovercard-meta { font: var(--type-meta); }
+.ca-pulse-plans .ca-pulse-heading { grid-column: span 2; }
+.ca-pulse-plans p { grid-column: 1 / -1; text-align: left; }
+.ca-pulse-plan {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.ca-pulse-plan i { display: inline-block; height: 8px; width: 8px; margin-right: 6px; border-radius: 50%; }
+.ca-pulse-history { display: flex; align-items: flex-end; height: 16px; gap: 2px; }
+.ca-pulse-history i { background: currentColor; min-height: 2px; flex: 1; opacity: .68; border-radius: 1px; }
+.ca-pulse-history i:last-child { opacity: 1; }
+.ca-pulse-history i.is-zero { background: var(--line); }
+.ca-pulse-history i.is-missing { background: none; border-bottom: 1px dotted var(--line-strong); }
+.ca-pulse-more { margin-top: var(--space-2); border-top: 1px solid var(--line); padding-top: var(--space-2); }
+.ca-pulse-more summary { cursor: pointer; font: var(--type-body-strong); color: var(--ink-2); }
+.ca-pulse-more[open] summary { margin-bottom: var(--space-2); }
+.ca-pulse-more .ca-hovercard-meta { font: var(--type-meta); }
 .ca-pulsecard-rows {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

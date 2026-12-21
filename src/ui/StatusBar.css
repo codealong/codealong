@@ -1,7 +1,7 @@
 /* Plan usage in the window's status bar, along its foot (StatusBar.tsx): one chip per account,
    the meters, and the popover over a chip, which for an account its provider may train on says
-   why and has buttons. At the far end are the machine's load, notices and the optional
-   heartbeat. The bar draws on the window's ground, as the title bar and the sidebar do
+   why and has buttons. The bar ends with notices and machine load, on the heartbeat
+   when it’s on. The bar draws on the window's ground, as the title bar and the sidebar do
    (App.css), and the meters' tracks, a tint, read on it. */
 
 .ca-meter { display: grid; gap: 6px; min-width: 0; }

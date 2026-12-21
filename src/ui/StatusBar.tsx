@@ -39,7 +39,6 @@ import { usageNote } from '../harness';
 import { earlyNote, held, heldNote, LATER_NOTE, offered, resetsTitle, usable } from '../resets';
 import { cardTitle, flagged, readNote, trainingOf } from '../training';
 import type { DeviceView, Load, Meter, Resets, Severity, Training, Usage } from '../types';
-import { LoadTag } from './LoadTag';
 import { Pulse } from './Pulse';
 import { Button, cx, Icon } from './primitives';
 import { useDismiss } from './useDismiss';
@@ -498,8 +497,8 @@ interface StatusBarProps {
   /** Puts the accounts in this order in config.toml; a failure is the caller's to say, and the
    *  chips go back. */
   onReorder?: (accounts: string[]) => Promise<void>;
-  /** How busy this machine is and how full its disk (load.rs): a gauge at the bar's end, in words
-   *  while it's strained or the disk almost full. */
+  /** How busy this machine is and how full its disk (load.rs): on the heartbeat, or a gauge
+   *  when the heartbeat is off. */
   load?: Load | null;
   /** Your other machines, for its card to say how busy each is. */
   machines?: readonly DeviceView[];
@@ -672,9 +671,8 @@ export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onSt
         />
       )}
       <div className="ca-statusbar-end">
-        {load && <LoadTag load={load} name="This machine" bar others={machines} />}
         {notices}
-        <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} />
+        <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} load={load} machines={machines} />
       </div>
     </div>
   );

@@ -3,8 +3,8 @@ import { engine } from '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BEHIND_MS, RUN_FRAMES, RUN_MS, TRACE_W } from '../pulse';
-import type { Pulse as PulseNow, PulseCard } from '../types';
+import { BEHIND_MS, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_W } from '../pulse';
+import type { Load, Pulse as PulseNow, PulseCard } from '../types';
 import { Pulse } from './Pulse';
 
 const NOW = 1_790_000_000_000;
@@ -49,6 +49,7 @@ const beating = (over: Partial<PulseNow> = {}): PulseNow => ({
 });
 
 const CARD: PulseCard = {
+  plans: [{ account: 'work', asOf: NOW, bars: [null, 0, 1, 2, 1, 1, 2, 1, 3, 2, 2, 1.5], hour: null }],
   hour: { calls: 2441, sessions: 31, output: 1_129_786, prompt: 400_000_000, cacheRead: 394_000_000, api: 38.42, unpriced: 0 },
   day: { calls: 31_200, sessions: 74, output: 9_820_000, prompt: 5e9, cacheRead: 4.9e9, api: 612.5, unpriced: 0 },
   peakPerSecond: 521.4,
@@ -56,7 +57,9 @@ const CARD: PulseCard = {
   models: [{ key: 'claude-opus-5-5', output: 812_000 }],
 };
 
-async function mount() {
+const calm: Load = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false };
+
+async function mount(load?: Load) {
   const opened = vi.fn();
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -64,11 +67,12 @@ async function mount() {
     act(() => root.unmount());
     host.remove();
   };
-  act(() => root.render(<Pulse order={['claude', 'work']} onOpen={opened} />));
+  const render = (reading?: Load) => act(() => root.render(<Pulse order={['claude', 'work']} onOpen={opened} load={reading} />));
+  render(load);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const button = host.querySelector<HTMLButtonElement>('.ca-pulse')!;
-  button.getClientRects = () => [new DOMRect(1300, 870, 96, 22)] as unknown as DOMRectList;
-  return { host, button, opened };
+  button.getClientRects = () => [new DOMRect(1300, 870, 116, 22)] as unknown as DOMRectList;
+  return { host, button, opened, render };
 }
 
 interface FakeRun {
@@ -91,8 +95,8 @@ function playable(): FakeRun[] {
   return runs;
 }
 
-/** Where a beat's path starts, on the strip it's drawn on. */
-const leftOf = (p: Element | null | undefined) => Number(p?.getAttribute('d')?.slice(1).split(' ')[0]);
+/** Where a beat’s color starts, on the strip it's drawn on. */
+const leftOf = (p: Element | null | undefined) => Number(p?.getAttribute('offset')) * STRIP_W;
 
 async function rest(on: HTMLElement) {
   await act(async () => {
@@ -106,10 +110,66 @@ describe('the heartbeat', () => {
   it('beats once for each call, in its account’s color in the Analytics window', async () => {
     engine.answer('pulse', beating());
     const { host, button } = await mount();
-    const beats = Array.from(host.querySelectorAll<SVGPathElement>('.ca-pulse-beat'));
-    expect(beats.map((p) => p.style.stroke)).toEqual(['var(--chart-1)', 'var(--chart-2)']);
+    const beats = Array.from(host.querySelectorAll<SVGStopElement>('.ca-pulse-beat'));
+    expect(beats.map((p) => p.style.stopColor)).toEqual(['var(--chart-1)', 'var(--chart-2)']);
     expect(button.classList.contains('is-flat')).toBe(false);
     expect(button.getAttribute('aria-label')).toBe('Heartbeat: 41 model calls a minute, 314 tokens a second. Show Analytics');
+  });
+
+  it('colors the tip with the current load without restarting the beats or opening another card', async () => {
+    engine.answer('pulse', beating());
+    engine.answer('pulse_card', CARD);
+    const runs = playable();
+    const { host, button, render } = await mount(calm);
+    expect(button.querySelector('.ca-ember')).not.toBeNull();
+    expect(button.classList.contains('is-calm')).toBe(true);
+    expect(host.querySelector('.ca-load.is-bar')).toBeNull();
+    const card = await rest(button);
+    expect(card?.textContent).toContain('41 calls/min');
+    expect(card?.textContent).toContain('4 of 10 busy');
+    const plans = card!.querySelector('.ca-pulse-plans')!;
+    expect(plans.textContent).toContain('Last 5 minLast hourwork');
+    expect(plans.querySelectorAll('.ca-pulse-history i')).toHaveLength(12);
+    expect(plans.querySelectorAll('.is-missing')).toHaveLength(1);
+    expect(plans.querySelectorAll('.is-zero')).toHaveLength(1);
+    expect(plans.textContent).toContain('2%—');
+    expect(plans.textContent).not.toContain('Weekly');
+    render({ ...calm, level: 'busy', perCpu: 1.4 });
+    expect(button.classList.contains('is-busy')).toBe(true);
+    expect(button.textContent).toBe('');
+    render({ ...calm, level: 'strained', perCpu: 4 });
+    expect(button.classList.contains('is-strained')).toBe(true);
+    expect(button.textContent).toBe('');
+    expect(card?.textContent).toContain('Strained');
+    expect(button.getAttribute('aria-label')).toContain('This machine is strained');
+    expect(card?.querySelector('.ca-loadbar')?.getAttribute('title')).toContain('All 10 busy, 3 more tasks waiting for each');
+    expect(document.querySelectorAll('.ca-hovercard')).toHaveLength(1);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].cancelled).toBe(false);
+    render(undefined);
+    expect(button.querySelector('.ca-ember')).toBeNull();
+    expect(button.querySelector('.ca-pulse-beat')).not.toBeNull();
+    expect(card?.querySelector('.ca-loadbar')).toBeNull();
+  });
+
+  it('times the faint glow to a call, independently of the scrolling trace', async () => {
+    engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS + 500, account: 'work', output: 100 }] }));
+    const runs = playable();
+    await mount(calm);
+    const halo = runs.find((r) => r.frames[0].opacity != null)!;
+    expect(halo.options.easing).toBe('linear');
+    expect(Number(halo.frames[0].offset) * RUN_MS - halo.currentTime!).toBeCloseTo(500);
+  });
+
+  it('shows disk pressure even on a flat line with a calm machine', async () => {
+    engine.answer('pulse', beating({ beats: [], perMinute: 0, perSecond: 0 }));
+    const { button, render } = await mount({ ...calm, disk: { size: 1e12, free: 40e9, level: 'busy' } });
+    expect(button.classList.contains('is-busy')).toBe(true);
+    expect(button.getAttribute('aria-label')).toContain('disk free, getting full');
+    render({ ...calm, disk: { size: 1e12, free: 5e9, level: 'strained' } });
+    expect(button.classList.contains('is-strained')).toBe(true);
+    expect(button.textContent).toBe('');
+    expect(button.getAttribute('aria-label')).toContain('disk free, almost full');
   });
 
   it('leaves out a busiest session the board doesn’t list', async () => {
@@ -129,7 +189,7 @@ describe('the heartbeat', () => {
     expect(button.classList.contains('is-flat')).toBe(true);
     const card = await rest(button);
     expect(card?.textContent).toContain('Flatline');
-    expect(card?.textContent).toContain('the last was 5m ago');
+    expect(card?.textContent).toContain('The last was 5m ago');
   });
 
   it('shows nothing while the experiment’s off, asking again only now and then, and shows once it’s on', async () => {
@@ -179,12 +239,12 @@ describe('the heartbeat', () => {
     expect(runs[0]).toMatchObject({ frames: RUN_FRAMES, options: { duration: RUN_MS, easing: 'linear' }, currentTime: 0, cancelled: false });
     // Between readings, and at one with nothing new, the page leaves the strip as it was drawn.
     const drawn = path();
-    const d = drawn?.getAttribute('d');
+    const d = host.querySelector('.ca-pulse-wave')?.getAttribute('d');
     const left = leftOf(drawn);
     await act(() => vi.advanceTimersByTimeAsync(4_000));
     expect(engine.sent('pulse')).toHaveLength(3);
     expect(path()).toBe(drawn);
-    expect(path()?.getAttribute('d')).toBe(d);
+    expect(host.querySelector('.ca-pulse-wave')?.getAttribute('d')).toBe(d);
     expect(runs).toHaveLength(1);
     expect(runs[0].cancelled).toBe(false);
     // Hidden, it stops; shown again, it carries on from where the run would be.
@@ -212,7 +272,7 @@ describe('the heartbeat', () => {
   it('with no run to play, as with reduced motion, moves at each reading and not between', async () => {
     engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 }] }));
     const { host } = await mount();
-    const d = () => host.querySelector('.ca-pulse-beat')?.getAttribute('d') ?? null;
+    const d = () => host.querySelector('.ca-pulse-wave')?.getAttribute('d') ?? null;
     const before = d();
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(d()).toBe(before);
@@ -245,9 +305,12 @@ describe('the heartbeat', () => {
     const { button, opened } = await mount();
     const card = await rest(button);
     const text = card?.textContent ?? '';
-    for (const said of ['41 beats a minute', 'Fix the parser', '314 tokens a second', '521 a second', '2,441 calls by 31 sessions', '99% of what the hour’s prompts sent', '$38.42 the last hour, $612.50 the last day', 'claude-opus-5-5 72%', 'As fast as 202 people typing flat out', 'A novel every 6 minutes', 'War and Peace 13 times over']) {
+    for (const said of ['41 calls/min', 'Fix the parser', '314 tokens/s', '521 a second', '2,441 calls · 31 sessions', '99% of what the hour’s prompts sent', '$38.42 the last hour, $612.50 the last day', 'claude-opus-5-5 72%', 'As fast as 202 people typing flat out', 'A novel every 6 minutes', 'War and Peace 13 times over']) {
       expect(text).toContain(said);
     }
+    expect(card?.querySelector('details')?.open).toBe(false);
+    act(() => card!.querySelector('summary')!.click());
+    expect(card?.querySelector('details')?.open).toBe(true);
     await act(async () => card!.querySelector<HTMLButtonElement>('.ca-pulsecard-session')!.click());
     expect(engine.sent('show_main')).toEqual([{ reveal: { kind: 'session', laneId: '', key: 'claude:claude:a' } }]);
     expect(document.querySelector('.ca-pulsecard')).toBeNull();

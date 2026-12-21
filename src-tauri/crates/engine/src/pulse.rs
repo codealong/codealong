@@ -23,6 +23,8 @@ use serde::Serialize;
 
 use crate::prices::Price;
 
+pub(crate) mod plans;
+
 /// How far back the beats go: the window draws the newest part, and keeps the rest for the moments
 /// between one ask and the next.
 pub const BEATS_MS: i64 = 2 * 60_000;
@@ -169,6 +171,8 @@ pub struct Card {
     pub busiest: Option<Busiest>,
     /// The models that wrote the most in the last hour, the most first.
     pub models: Vec<Share>,
+    /// Consumption of the five-hour limits in the last hour.
+    pub plans: Vec<plans::Plan>,
 }
 
 /// What a window asking for the heartbeat is answered: that it's off while `[experimental]
@@ -200,9 +204,14 @@ pub fn read_in(db: &Connection, now: i64) -> Result<Pulse> {
 }
 
 /// What the card says now, from the app's ledger, at config.toml's prices.
-pub fn card(now: i64) -> Result<Card> {
+pub fn card(now: i64, usage: &[crate::model::Usage]) -> Result<Card> {
     let prices = crate::config::with_prices(|p| p.clone());
-    crate::ledger::with_db(|db| card_in(db, &prices, now))
+    let config = crate::config::current()?;
+    crate::ledger::with_db(|db| {
+        let mut card = card_in(db, &prices, now)?;
+        card.plans = plans::recent(db, &config.accounts, usage, now)?;
+        Ok(card)
+    })
 }
 
 pub fn card_in(db: &Connection, prices: &BTreeMap<String, Price>, now: i64) -> Result<Card> {
@@ -213,6 +222,7 @@ pub fn card_in(db: &Connection, prices: &BTreeMap<String, Price>, now: i64) -> R
     let busiest = shares(db, "SELECT s.key, sum(c.output) FROM calls c JOIN sessions s ON s.id = c.session WHERE c.at >= ?1 GROUP BY s.key ORDER BY 2 DESC LIMIT ?2", now - NOW_MS, 1)?.into_iter().next();
     let models = shares(db, "SELECT model, sum(output) FROM calls WHERE at >= ?1 GROUP BY model ORDER BY 2 DESC LIMIT ?2", now - HOUR_MS, MODELS)?;
     Ok(Card {
+        plans: Vec::new(),
         hour: span(db, prices, now - HOUR_MS)?,
         day: span(db, prices, now - crate::util::DAY_MS)?,
         peak_per_second: busiest_minute(&hour) as f64 / 60.0,
