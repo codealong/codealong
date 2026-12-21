@@ -19,8 +19,10 @@
     .then(function () {
       var log = q('.ca-botconv');
       var text = log.textContent;
-      var heads = all('.ca-botconv-quiet-head', log).filter(function (h) { return /\bupdates?\b/.test(h.textContent); });
-      check('its updates on the way fold into a line for each run of them, saying how many', heads.length === 2 && /2 updates/.test(heads[0].textContent) && /1 update\b/.test(heads[1].textContent), heads.map(function (h) { return h.textContent; }).join(' | '));
+      var counted = function (h) { var c = q('.ca-botconv-quiet-count', h); return c ? c.textContent : ''; };
+      var heads = all('.ca-botconv-quiet-head', log).filter(function (h) { return /^\d+ updates?$/.test(counted(h)); });
+      check('its updates on the way fold into a line for each run of them, saying how many', heads.map(counted).join(' | ') === '2 updates | 1 update', all('.ca-botconv-quiet-head', log).map(function (h) { return h.textContent; }).join(' | '));
+      if (heads.length !== 2) throw new Error('no line of its updates to open');
       check('a line has the latest of its updates', /Nine are due this month/.test(heads[0].textContent) && !/I’ll check the obligations list/.test(heads[0].textContent), heads[0] && heads[0].textContent);
       var said = all('.ca-botconv-said', log).map(function (x) { return x.textContent; });
       check('its answer to the message you sent into the turn shows whole', said.some(function (t) { return /Will do: the infra repo has two due this month/.test(t); }), said.join(' | '));
