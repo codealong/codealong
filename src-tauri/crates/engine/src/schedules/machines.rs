@@ -150,8 +150,9 @@ pub fn merged(file: &File, machines: &Machines, now: i64) -> Option<Merged> {
         if let Some(i) = out.schedules.iter().position(|s| s.id == g.id && s.runs_on.shared() && s.updated_at < g.at) {
             out.schedules.remove(i);
         }
+        out.drop_unread_gone(g);
         // Kept here too, so it goes on to a machine that only hears from this one.
-        let later = out.schedules.iter().any(|s| s.id == g.id && s.updated_at >= g.at);
+        let later = out.schedules.iter().any(|s| s.id == g.id && s.updated_at >= g.at) || out.unread_newer(&g.id, g.at, false);
         match out.gone.iter_mut().find(|x| x.id == g.id) {
             Some(x) if x.at < g.at && !later => x.at = g.at,
             None if !later => out.gone.push(g.clone()),
@@ -164,7 +165,10 @@ pub fn merged(file: &File, machines: &Machines, now: i64) -> Option<Merged> {
             continue;
         }
         match out.schedules.iter().position(|s| s.id == theirs.id) {
-            None => out.schedules.push(theirs),
+            None => {
+                let new = out.in_place_of_unread(theirs);
+                out.schedules.extend(new);
+            }
             Some(i) if theirs.updated_at > out.schedules[i].updated_at => out.schedules[i] = theirs,
             Some(_) => {}
         }
@@ -172,7 +176,7 @@ pub fn merged(file: &File, machines: &Machines, now: i64) -> Option<Merged> {
     // A schedule shared again since it went is back; and what went long ago is forgotten, once
     // every other machine has been heard from since without a copy from before it went (one that's
     // off keeps its copy, and it would come back from that).
-    let back = |g: &codealong_peer::schedules::Gone| out.schedules.iter().any(|s| s.id == g.id && s.runs_on.shared() && s.updated_at > g.at);
+    let back = |g: &codealong_peer::schedules::Gone| out.schedules.iter().any(|s| s.id == g.id && s.runs_on.shared() && s.updated_at > g.at) || out.unread_newer(&g.id, g.at + 1, true);
     let copy_before = |m: &crate::shared::Machine, g: &codealong_peer::schedules::Gone| m.schedules.list.iter().any(|x| x.id == g.id && x.schedule.get("updatedAt").and_then(serde_json::Value::as_i64).is_none_or(|u| u <= g.at));
     let heard = |g: &codealong_peer::schedules::Gone| machines.others.iter().all(|m| m.fed_at.is_some_and(|t| t > g.at) && !copy_before(m, g));
     let gone: Vec<_> = out.gone.iter().filter(|g| !back(g) && (now - g.at < KEEP_GONE_MS || !heard(g))).cloned().collect();
@@ -417,7 +421,7 @@ mod tests {
     #[test]
     fn takes_in_the_newest_copy_from_wherever_it_changed() {
         let mine = schedule("s-1", one(""), 10);
-        let file = File { schedules: vec![mine.clone(), schedule("s-local", RunsOn::This, 1)], gone: Vec::new() };
+        let file = File { schedules: vec![mine.clone(), schedule("s-local", RunsOn::This, 1)], ..File::default() };
         // An older copy changes nothing; a newer one replaces this one's; a new one is added.
         let older = Schedule { name: "Old".into(), ..schedule("s-1", one(""), 5) };
         assert_eq!(merged(&file, &machines(Rank::First, vec![machine(MINI, "Mini", Rank::First, true, vec![copy(&older, true)])]), NOW), None);
@@ -428,7 +432,7 @@ mod tests {
         // Resumed there, then renamed: the copy says when it was resumed, which the scheduler
         // goes from.
         let resumed_there = Schedule { resumed_at: Some(15), ..newer.clone() };
-        let paused = File { schedules: vec![Schedule { paused: true, ..mine }], gone: Vec::new() };
+        let paused = File { schedules: vec![Schedule { paused: true, ..mine }], ..File::default() };
         let m = merged(&paused, &machines(Rank::First, vec![machine(MINI, "Mini", Rank::First, true, vec![copy(&resumed_there, true)])]), NOW).unwrap();
         assert_eq!(m.file.schedules[0].resumed_at, Some(15));
         // A copy made one machine's there isn't a shared one to take in.
@@ -436,10 +440,38 @@ mod tests {
         assert_eq!(merged(&file, &machines(Rank::First, vec![machine(MINI, "Mini", Rank::First, true, vec![copy(&theirs, true)])]), NOW), None);
     }
 
+    /// A copy here this version can't read (unread.rs) isn't in this machine's feed, so it's never in
+    /// line for it; it goes when another machine says it went after it last changed, as one it reads
+    /// would; and another machine's newer copy that it can read takes its place.
+    #[test]
+    fn a_copy_this_version_cant_read_goes_and_is_replaced_as_one_it_reads_would_be() {
+        let at = |x: i64| NOW - 1000 + x;
+        let unread = |updated: i64| -> File {
+            let read = serde_json::to_string(&schedule("s-1", one(""), at(10))).unwrap();
+            serde_json::from_str(&format!(r#"{{"schedules": [{read}, {{"id": "s-2", "name": "Later", "updatedAt": {updated}, "runsOn": {{"kind": "one"}}, "when": {{"kind": "someday"}}}}]}}"#)).unwrap()
+        };
+        let file = unread(at(10));
+        assert_eq!((file.schedules.len(), file.unread.len()), (1, 1));
+        let out = outgoing(&file, &Runs::default(), &Board::default(), &Config::default(), &rule::tests::Fake::utc());
+        assert_eq!(out.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
+        // A word it went, from after its last change: it goes, and the word goes on.
+        let mut mini = machine(MINI, "Mini", Rank::First, false, Vec::new());
+        mini.schedules.gone = vec![Gone { id: "s-2".into(), at: at(20) }];
+        let m = merged(&file, &machines(Rank::First, vec![mini.clone()]), NOW).unwrap();
+        assert!(m.file.unread.is_empty() && m.file.gone == [Gone { id: "s-2".into(), at: at(20) }]);
+        // From before it: it stays, and the word isn't kept.
+        assert_eq!(merged(&unread(at(30)), &machines(Rank::First, vec![mini]), NOW), None);
+        // Another machine's newer copy that reads here takes its place; an older one doesn't.
+        let theirs = |updated| machine(STUDIO, "Studio", Rank::First, true, vec![copy(&schedule("s-2", one(""), updated), true)]);
+        let m = merged(&file, &machines(Rank::First, vec![theirs(at(15))]), NOW).unwrap();
+        assert_eq!((m.file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), m.file.unread.len()), (vec!["s-1", "s-2"], 0));
+        assert_eq!(merged(&file, &machines(Rank::First, vec![theirs(at(5))]), NOW), None);
+    }
+
     #[test]
     fn a_schedule_removed_anywhere_goes_everywhere_but_comes_back_when_shared_again() {
         let at = |x: i64| NOW - 1000 + x;
-        let file = File { schedules: vec![schedule("s-1", one(""), at(10)), schedule("s-2", one(""), at(10))], gone: Vec::new() };
+        let file = File { schedules: vec![schedule("s-1", one(""), at(10)), schedule("s-2", one(""), at(10))], ..File::default() };
         let mut mini = machine(MINI, "Mini", Rank::First, false, Vec::new());
         mini.schedules.gone = vec![Gone { id: "s-1".into(), at: at(20) }];
         let m = merged(&file, &machines(Rank::First, vec![mini.clone()]), NOW).unwrap();
@@ -453,12 +485,12 @@ mod tests {
         let back = merged(&m.file, &machines(Rank::First, vec![mini, again]), NOW).unwrap();
         assert!(back.file.schedules.iter().any(|s| s.id == "s-1") && back.file.gone.is_empty());
         // Made this machine's own here after it went there, it stays.
-        let made_mine = File { schedules: vec![schedule("s-1", RunsOn::This, at(25))], gone: Vec::new() };
+        let made_mine = File { schedules: vec![schedule("s-1", RunsOn::This, at(25))], ..File::default() };
         let mut went = machine(MINI, "Mini", Rank::First, true, Vec::new());
         went.schedules.gone = vec![Gone { id: "s-1".into(), at: at(20) }];
         assert_eq!(merged(&made_mine, &machines(Rank::First, vec![went.clone()]), NOW), None);
         // What went a month ago is forgotten, but not while a machine still has a copy from before.
-        let old = File { schedules: Vec::new(), gone: vec![Gone { id: "s-7".into(), at: NOW - KEEP_GONE_MS }] };
+        let old = File { schedules: Vec::new(), gone: vec![Gone { id: "s-7".into(), at: NOW - KEEP_GONE_MS }], ..File::default() };
         assert!(merged(&old, &machines(Rank::First, vec![went]), NOW).unwrap().file.gone.iter().all(|g| g.id != "s-7"));
         let off = machine(STUDIO, "Studio", Rank::First, false, vec![copy(&schedule("s-7", one(""), NOW - 2 * KEEP_GONE_MS), true)]);
         assert_eq!(merged(&old, &machines(Rank::First, vec![off]), NOW), None, "kept, and the copy not taken in");
@@ -475,7 +507,7 @@ mod tests {
         s.notes = true;
         let track = Track { took: Some(900), last_due: Some(900), seen: (0..400).map(|i| i.to_string()).collect(), notes: Some(KeptNotes { text: "Known noise: none".into(), at: 50, mtime: 50 }), ..Track::default() };
         let runs = Runs { of: [("s-1".to_string(), track)].into(), ..Runs::default() };
-        let file = File { schedules: vec![s, schedule("s-local", RunsOn::This, 1)], gone: vec![Gone { id: "s-9".into(), at: 7 }] };
+        let file = File { schedules: vec![s, schedule("s-local", RunsOn::This, 1)], gone: vec![Gone { id: "s-9".into(), at: 7 }], ..File::default() };
         let out = outgoing(&file, &runs, &Board::default(), &Config::default(), &rule::tests::Fake::utc());
         assert_eq!(out.list.len(), 1, "only the shared ones");
         let x = &out.list[0];
@@ -504,7 +536,7 @@ mod tests {
         let board = Board { machines: std::sync::Arc::new(machines(Rank::First, vec![machine("bbbbbbbbbbbb", "Mini", Rank::First, true, vec![x])])), ..Board::default() };
         let mine = Track { runs: vec![RunRecord { at: 9, why: "Run now".into(), ..RunRecord::default() }], ..Track::default() };
         let runs = Runs { of: [("s-1".to_string(), mine)].into(), ..Runs::default() };
-        let items = items(&File { schedules: vec![s], gone: Vec::new() }, &runs, &board, &Config::default(), NOW, &rule::tests::Fake::utc());
+        let items = items(&File { schedules: vec![s], ..File::default() }, &runs, &board, &Config::default(), NOW, &rule::tests::Fake::utc());
         let listed: Vec<(i64, Option<&str>, Option<&str>)> = items[0].runs.iter().map(|r| (r.at, r.machine.as_deref(), r.session.as_deref())).collect();
         assert_eq!(listed, [(9, None, None), (5, Some("Mini"), Some("@bbbbbbbbbb:claude:claude:9f"))]);
     }
@@ -528,15 +560,15 @@ mod tests {
         let made_once = Schedule { once: true, ..schedule("s-1", one(""), NOW - 100) };
         let told = codealong_peer::schedules::for_older(&Shared { list: vec![copy(&made_once, true)], gone: Vec::new() });
         // The older machine's copy, from before it ran once, goes.
-        let older = File { schedules: vec![schedule("s-1", one(""), NOW - 500)], gone: Vec::new() };
+        let older = File { schedules: vec![schedule("s-1", one(""), NOW - 500)], ..File::default() };
         let mini = Machine { schedules: told.clone(), ..machine(MINI, "Mini", Rank::First, true, Vec::new()) };
         let m = merged(&older, &machines(Rank::Backup, vec![mini]), NOW).unwrap();
         assert!(m.file.schedules.is_empty());
         // It says so on: this machine keeps its own, and a third that hadn't the change yet takes it in.
         let echoed = Machine { schedules: Shared { list: Vec::new(), gone: told.gone.clone() }, ..machine(STUDIO, "Studio", Rank::Backup, true, Vec::new()) };
-        let mine = File { schedules: vec![made_once.clone()], gone: Vec::new() };
+        let mine = File { schedules: vec![made_once.clone()], ..File::default() };
         assert!(merged(&mine, &machines(Rank::First, vec![echoed.clone()]), NOW).is_none_or(|m| m.file.schedules == vec![made_once.clone()]));
-        let third = File { schedules: vec![schedule("s-1", one(""), NOW - 500)], gone: Vec::new() };
+        let third = File { schedules: vec![schedule("s-1", one(""), NOW - 500)], ..File::default() };
         let from_me = machine(ME, "MacBook", Rank::First, true, vec![copy(&made_once, true)]);
         let m = merged(&third, &machines(Rank::Backup, vec![echoed.clone(), from_me.clone()]), NOW).unwrap();
         assert_eq!(m.file.schedules, vec![made_once.clone()]);

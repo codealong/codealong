@@ -280,8 +280,9 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
     let op = match cmd {
         ScheduleCmd::List => {
             let items = schedule_items(c)?;
+            let unread = schedules::load()?.unread;
             if json {
-                return print_json(&items);
+                return print_json(&listed(&items, &unread));
             }
             let board = c.board()?.clone();
             let rows = items
@@ -298,12 +299,18 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
                 })
                 .collect();
             print!("{}", table_text(&["NAME", "WHEN", "DOES", "NEXT", "LAST RUN"], rows));
+            print!("{}", unread_text(&unread));
             return Ok(());
         }
         ScheduleCmd::Show { schedule } => {
             let items = schedule_items(c)?;
             let wanted = named_by(&schedule, "schedule").trim();
-            let item = items.iter().find(|i| !wanted.is_empty() && i.schedule.id == wanted).or_else(|| items.iter().find(|i| !wanted.is_empty() && i.schedule.name.eq_ignore_ascii_case(wanted))).ok_or_else(|| anyhow!("There's no schedule named {schedule}. `codealong schedule list` lists them."))?;
+            let Some(item) = items.iter().find(|i| !wanted.is_empty() && i.schedule.id == wanted).or_else(|| items.iter().find(|i| !wanted.is_empty() && i.schedule.name.eq_ignore_ascii_case(wanted))) else {
+                let file = schedules::load()?;
+                let Some(u) = file.find_unread(wanted) else { bail!("There's no schedule named {schedule}. `codealong schedule list` lists them.") };
+                println!("{}", unread_shown(u, json)?);
+                return Ok(());
+            };
             if json {
                 return print_json(item);
             }
@@ -358,7 +365,8 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             Op::Save { schedule: with_options(c, schedules::Schedule { name: a.name, ..schedules::Schedule::default() }, o, true)? }
         }
         ScheduleCmd::Edit(e) => {
-            let was = schedules::load()?.find(&e.schedule).cloned().ok_or_else(|| anyhow!("There's no schedule named {}. `codealong schedule list` lists them.", e.schedule.trim()))?;
+            let file = schedules::load()?;
+            let was = file.find(&e.schedule).cloned().ok_or_else(|| file.missing(&e.schedule))?;
             let mut s = with_options(c, was.clone(), e.options, false)?;
             if let Some(name) = e.name {
                 s.name = name;
@@ -621,6 +629,56 @@ fn says_when(o: &ScheduleOptions) -> Result<()> {
         bail!("Say when it runs: --at <time>, --watch <command>, --on <event>, --when-fired or --spare.");
     }
     Ok(())
+}
+
+/// What `schedule list --json` prints: each schedule as the Schedules view has it, then those this
+/// version can't read, said to be.
+fn listed<'a>(items: &'a [crate::schedules::Item], unread: &[crate::schedules::unread::Unread]) -> Vec<ListedSchedule<'a>> {
+    items.iter().map(ListedSchedule::Read).chain(unread.iter().map(|u| ListedSchedule::Unread { unread: true, schedule: u.shown() })).collect()
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum ListedSchedule<'a> {
+    Read(&'a crate::schedules::Item),
+    Unread {
+        unread: bool,
+        #[serde(flatten)]
+        schedule: crate::schedules::unread::UnreadSchedule,
+    },
+}
+
+/// What `schedule list` says after its table of those this version can't read.
+fn unread_text(unread: &[crate::schedules::unread::Unread]) -> String {
+    if unread.is_empty() {
+        return String::new();
+    }
+    let rows = unread.iter().map(|u| vec![u.called(), u.id.clone().unwrap_or_default(), u.why.clone()]).collect();
+    format!("\nNot run by this version, which can't read them (kept as they are):\n{}", table_text(&["NAME", "ID", "WHY"], rows))
+}
+
+/// `schedule show` of one this version can't read: why, and the entry as schedules.json has it.
+fn unread_shown(u: &crate::schedules::unread::Unread, json: bool) -> Result<String> {
+    #[derive(serde::Serialize)]
+    struct Shown<'a> {
+        unread: bool,
+        #[serde(flatten)]
+        schedule: crate::schedules::unread::UnreadSchedule,
+        written: &'a serde_json::value::RawValue,
+    }
+    let written = serde_json::value::RawValue::from_string(u.raw.clone())?;
+    if json {
+        return Ok(serde_json::to_string_pretty(&Shown { unread: true, schedule: u.shown(), written: &written })?);
+    }
+    let id = u.id.as_deref().filter(|_| u.name.is_some()).map(|id| format!(" ({id})")).unwrap_or_default();
+    let wakes = u.bot.as_deref().map(|bot| format!("Wakes: {bot}\n")).unwrap_or_default();
+    Ok(format!(
+        "{}{id}\nNot run by this version: {}\n{wakes}Codealong keeps it as it is, and a version that reads it runs it. `schedule remove` removes it.\nAs schedules.json has it (entry {}):\n{}",
+        u.called(),
+        u.why,
+        u.at + 1,
+        u.raw
+    ))
 }
 
 /// A schedule just saved, in a line: when it runs, when next, and whether it's paused.
@@ -1016,5 +1074,27 @@ mod tests {
         let mut changed = vec![item(&Schedule { updated_at: 8, ..shared.clone() }, Some(100))];
         from_app(&mut changed, &app);
         assert_eq!(changed[0].next_at, Some(100));
+    }
+
+    /// What `schedule list` prints of the schedules that read stays as it was: one this version can't
+    /// read is only added after them, and `show` says why and what the file holds.
+    #[test]
+    fn those_this_version_cant_read_are_added_after_the_rest() {
+        use crate::schedules::{File, Item, Schedule};
+        let items = vec![Item { schedule: Schedule { id: "s-1".into(), name: "Morning".into(), ..Schedule::default() }, when_words: "Daily at 9:00".into(), ..Item::default() }];
+        let file: File = serde_json::from_str(r#"{"schedules": [{"id": "s-2", "name": "Later", "run": {"to": "bot", "bot": "b-1"}, "when": {"kind": "someday"}}]}"#).unwrap();
+        let read = serde_json::to_string_pretty(&items).unwrap();
+        assert_eq!(serde_json::to_string_pretty(&listed(&items, &[])).unwrap(), read);
+        let both = serde_json::to_string_pretty(&listed(&items, &file.unread)).unwrap();
+        assert!(both.starts_with(&read[..read.len() - 2]) && both.contains(r#""unread": true"#) && both.contains(r#""why": "It's a kind this version doesn't know (someday).""#), "{both}");
+        assert_eq!(unread_text(&[]), "");
+        let text = unread_text(&file.unread);
+        assert!(text.starts_with("\nNot run by this version") && text.contains("“Later”") && text.contains("s-2"), "{text}");
+
+        let shown = unread_shown(&file.unread[0], false).unwrap();
+        assert!(shown.starts_with("“Later” (s-2)\nNot run by this version: It's a kind this version doesn't know (someday).\nWakes: b-1\n"), "{shown}");
+        assert!(shown.ends_with(&file.unread[0].raw));
+        let json: serde_json::Value = serde_json::from_str(&unread_shown(&file.unread[0], true).unwrap()).unwrap();
+        assert_eq!((json["unread"].as_bool(), json["id"].as_str(), json["entry"].as_u64(), json["written"]["when"]["kind"].as_str()), (Some(true), Some("s-2"), Some(1), Some("someday")));
     }
 }

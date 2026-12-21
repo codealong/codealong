@@ -453,6 +453,28 @@ pub struct Pending {
     pub at: i64,
 }
 
+/// A schedule in schedules.json this version of Codealong can't read (the engine's
+/// schedules/unread.rs): kept as it is and not run, as the Schedules view and `codealong schedule`
+/// list it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnreadSchedule {
+    /// Where it is in schedules.json, from 1, for one whose id doesn't read.
+    pub entry: usize,
+    /// Its id and its name, where they read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Why it doesn't read, in a sentence.
+    pub why: String,
+    /// The bot it wakes, by id, where that reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+}
+
 /// A schedule as the Schedules view shows it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]

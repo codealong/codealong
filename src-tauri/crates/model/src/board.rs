@@ -256,6 +256,11 @@ pub struct Board {
     /// what they held before. Nothing writes over them meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules_problem: Option<String>,
+    /// The schedules in schedules.json this version can't read: kept as they are, and not run
+    /// (schedules/unread.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub unread_schedules: Vec<crate::schedules::UnreadSchedule>,
     /// The bots (bots.rs), with their sessions and what came of what was sent to them, for Sessions,
     /// Schedules and the quick panel. This machine's own: a bot runs on the machine it's on.
     #[serde(default)]
@@ -357,6 +362,7 @@ impl Board {
             repo_settings: self.repo_settings.clone(),
             schedules: Vec::new(),
             schedules_problem: self.schedules_problem.clone(),
+            unread_schedules: self.unread_schedules.clone(),
             bots: Vec::new(),
             machines: std::sync::Arc::clone(&self.machines),
             shared_schedules: self.shared_schedules.clone(),
