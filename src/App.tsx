@@ -736,6 +736,7 @@ export function App() {
   const showShared = (key: string) => {
     prefs.setView('sessions');
     clearFilters();
+    setDeviceFilter([]);
     setQuery('');
     setDrill(null);
     lists.teammates.reveal(key);
@@ -744,7 +745,7 @@ export function App() {
     setSelectedKey(key);
     setScrollTo(key);
   }, [setScrollTo]);
-  useTeammateReveal(lists.teammates, prefs.age, prefs.setAge, selectRevealed);
+  useTeammateReveal(lists.teammates, { age: prefs.age, setAge: prefs.setAge, setHelpersShownList: prefs.setHelpersShownList, listed: visible, select: selectRevealed, report: setToast });
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';

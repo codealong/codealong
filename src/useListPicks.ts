@@ -20,6 +20,12 @@ import type { PrRowItem } from './ui/PrsView';
 import type { SessionItem } from './ui/SessionsView';
 import type { Archived } from './ui/Toasts';
 
+/** A row picked with others, for what's done to them all: a session of yours. A teammate's is
+ *  theirs, and nothing done to several reaches it: ⌘-click on one only selects it. */
+export function pickedTogether(r: ListRow): r is SessionItem {
+  return r.kind === 'agent' && !r.lane.teammate;
+}
+
 /** What the picks go by, as the window has it. */
 export interface ListPicksInput {
   view: string;
@@ -86,9 +92,9 @@ export function useListPicks(input: ListPicksInput) {
   const sessionItems = useMemo(
     () =>
       view === 'sessions' && !loading
-        ? sessionRows.filter((r): r is SessionItem => r.kind === 'agent')
+        ? sessionRows.filter(pickedTogether)
         : view === 'kanban' && !loading
-          ? (kanbanRows ?? []).filter((r): r is SessionItem => r.kind === 'agent')
+          ? (kanbanRows ?? []).filter(pickedTogether)
           : null,
     [view, loading, sessionRows, kanbanRows],
   );

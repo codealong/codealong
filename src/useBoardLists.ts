@@ -195,9 +195,13 @@ export function useBoardLists(input: ListsInput) {
   // under Bots, from whatever worktree each is in.
   // With yours left out (only a teammate's picked), so are your bots and orchestrators; a
   // teammate's sessions come after yours, in Sessions alone.
-  const ownItems = useMemo(() => sessionItemsOf(yours(projectLanes, NO_LANES)).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [yours, projectLanes]);
+  // Your own (`projectItems`) are what every other view goes by, the boards among them; Sessions
+  // lists them only where yours are picked, and teammates' after them (`sessionItems`).
+  const projectItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
   const teamItems = useMemo(() => sessionItemsOf(teammates.lanes.filter((l) => inProject(l, current))), [teammates.lanes, current]);
-  const sessionItems = useMemo(() => ownItems.concat(teamItems), [ownItems, teamItems]);
+  const sessionItems = useMemo(() => yours(projectItems, NO_ITEMS).concat(teamItems), [yours, projectItems, teamItems]);
+  // Every session a row here could show, for what's counted or found by its key.
+  const allItems = useMemo(() => projectItems.concat(teamItems), [projectItems, teamItems]);
   const botList = useMemo(() => botsIn(yours(board?.bots, undefined), current, botListing.order), [yours, board?.bots, current, botListing.order]);
   // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
   const botsOfView = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
@@ -214,15 +218,15 @@ export function useBoardLists(input: ListsInput) {
   const agents = useMemo(() => agentOptions(listedSessions.filter((r) => !r.lane.teammate), facets), [listedSessions, facets]);
   const sessionLabels = useMemo(() => sessionLabelOptions(listedSessions, facets), [listedSessions, facets]);
   // A session found only by what was said in it shows the line that has the words.
-  const saidLines = useMemo(() => saidLinesOf([...sessionItems, ...archivedItems], query, said), [sessionItems, archivedItems, query, said]);
+  const saidLines = useMemo(() => saidLinesOf([...allItems, ...archivedItems], query, said), [allItems, archivedItems, query, said]);
   const saidOf = useCallback((k: string) => saidLines.get(k), [saidLines]);
-  const runs = useMemo(() => runCounts(sessionItems), [sessionItems]);
+  const runs = useMemo(() => runCounts(allItems), [allItems]);
   const runsOf = useCallback((k: string) => runs.get(k), [runs]);
   // Each session's side conversations: counted on its chip, and listed under it while one answers.
   const sides = useMemo(() => sideCounts(board?.sides), [board?.sides]);
   const sidesOf = useCallback((k: string) => sides.get(k), [sides]);
   const sideGlancesOf = useCallback((k: string) => board?.sides?.[k], [board?.sides]);
-  const shownSessionCount = useMemo(() => recentSessionCount(ownItems, cutoff, sessionPins.set), [ownItems, cutoff, sessionPins.set]);
+  const shownSessionCount = useMemo(() => recentSessionCount(projectItems, cutoff, sessionPins.set), [projectItems, cutoff, sessionPins.set]);
   // The sessions hearing a meeting lead the list, then the pinned ones, each with its helpers
   // under it (and the sessions it started when they go under it), not among the rest.
   const tops = useMemo(() => sessionTops(shownSessions, sessionPins, sessionStarted), [shownSessions, sessionPins, sessionStarted]);
@@ -250,9 +254,9 @@ export function useBoardLists(input: ListsInput) {
   const { under: topHelpers, families: botFamilies, rest: restRows } = botParts;
   // Each session's helpers, a bot's family's from every project, as its rows come (`withBotCounts`).
   const helpers = useMemo(() => {
-    const own = helperCounts(sessionItems);
+    const own = helperCounts(allItems);
     return botParts.botKeys.length === 0 ? own : withBotCounts(own, helperCounts(sessionItemsOf(lanes)), botParts.botKeys);
-  }, [sessionItems, lanes, botParts.botKeys]);
+  }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
@@ -385,8 +389,8 @@ export function useBoardLists(input: ListsInput) {
   // project's board is of that project's work alone (`boardPart`). With no board, nothing's on one.
   const boardProject = shownBoard?.project ?? current;
   const part = useMemo(
-    () => boardPart(boardProject, current, { lanes: projectLanes, sessions: sessionItems, todoItems, todoRows, prs: projectPrs }, lanes),
-    [boardProject, current, projectLanes, sessionItems, todoItems, todoRows, projectPrs, lanes],
+    () => boardPart(boardProject, current, { lanes: projectLanes, sessions: projectItems, todoItems, todoRows, prs: projectPrs }, lanes),
+    [boardProject, current, projectLanes, projectItems, todoItems, todoRows, projectPrs, lanes],
   );
   const boardArchived = useMemo(() => {
     if (!shownBoard) return [];
@@ -405,8 +409,8 @@ export function useBoardLists(input: ListsInput) {
   // (Add to board ›): under All projects the shown board's are of its own project alone, so the
   // window's go in beside them.
   const allSubjects = useMemo(
-    () => (boardProject === current ? subjects : new Map([...subjectsOf({ todoItems, todos, sessionItems, lanes: projectLanes, prs: projectPrs, labels }), ...subjects])),
-    [boardProject, current, subjects, todoItems, todos, sessionItems, projectLanes, projectPrs, labels],
+    () => (boardProject === current ? subjects : new Map([...subjectsOf({ todoItems, todos, sessionItems: projectItems, lanes: projectLanes, prs: projectPrs, labels }), ...subjects])),
+    [boardProject, current, subjects, todoItems, todos, projectItems, projectLanes, projectPrs, labels],
   );
   // Its Kanban: the board's todos listed, and its sessions listed that no open todo's card shows,
   // in its columns, those it has by hand whatever their age. A label picked shows the todos with

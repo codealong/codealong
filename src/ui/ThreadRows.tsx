@@ -718,8 +718,9 @@ export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: 
 }
 
 /** The conversation's rows with what a team said about it among them, each where its time falls
- *  (sessionComments.ts `placeNotes`). */
-export function RowsAndNotes({ rows, notes, fromStart, render }: { rows: ThreadRow[]; notes: readonly ThreadNote[]; fromStart: boolean; render: (r: ThreadRow) => ReactNode }) {
-  const placed = useMemo(() => placeNotes(rows, notes, fromStart), [rows, notes, fromStart]);
+ *  (sessionComments.ts `placeNotes`), once the conversation is read: until then none is drawn,
+ *  since it isn't known yet which go where and which wait for a page further back. */
+export function RowsAndNotes({ rows, notes, fromStart, loaded, render }: { rows: ThreadRow[]; notes: readonly ThreadNote[]; fromStart: boolean; loaded: boolean; render: (r: ThreadRow) => ReactNode }) {
+  const placed = useMemo(() => placeNotes(rows, loaded ? notes : [], fromStart), [rows, notes, fromStart, loaded]);
   return <>{placed.map((p) => ('note' in p ? <Fragment key={`note:${p.note.id}`}>{p.note.node}</Fragment> : render(p.row)))}</>;
 }
