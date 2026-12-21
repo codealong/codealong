@@ -32,14 +32,18 @@ pub(super) fn visible(dir: &Path, item: &Item, cfg: &Config) -> Result<Vec<voice
     Ok(log)
 }
 
-/// The schedules that wake a bot, which move with it. Not while one this version can't read wakes
-/// it: the move would leave it behind, waking a bot that's gone (schedules/unread.rs).
+/// The schedules that wake a bot that this version reads, which move with it.
 pub(super) fn wakes(dir: &Path, id: &str) -> Result<Vec<Schedule>> {
-    let file = schedules::load_in(dir)?;
-    if let Some(u) = file.unread.iter().find(|u| u.bot.as_deref() == Some(id)) {
-        bail!("Its wake {} can't be read by this version of Codealong: move it from a version that reads it.", u.called());
+    Ok(schedules::load_in(dir)?.schedules.into_iter().filter(|s| s.run.to == To::Bot && s.run.bot == id).collect())
+}
+
+/// A bot stays on this machine while a schedule this version can't read wakes it (schedules/unread.rs):
+/// the move takes only the wakes it reads (`wakes`), and would leave that one waking a bot that's gone.
+pub(super) fn kept_here(dir: &Path, id: &str) -> Result<()> {
+    match schedules::load_in(dir)?.unread.iter().find(|u| u.bot.as_deref() == Some(id)) {
+        Some(u) => bail!("Its wake {} can't be read by this version of Codealong: move it from a version that reads it.", u.called()),
+        None => Ok(()),
     }
-    Ok(file.schedules.into_iter().filter(|s| s.run.to == To::Bot && s.run.bot == id).collect())
 }
 
 pub(super) fn safe_id(s: &str, prefix: &str) -> bool {
@@ -56,6 +60,7 @@ impl Offer {
         ensure!(bot == item.bot && !board.loading, "Bot settings are still updating. Try again.");
         ensure!(safe_id(&bot.id, "b-"), "Invalid bot id.");
         visible(dir, item, cfg)?;
+        kept_here(dir, &bot.id)?;
         let wakes = wakes(dir, &bot.id)?;
         let lane = schedules::worktree(board, &bot.folder);
         let current = item.session.as_deref().and_then(|k| board.session(k)).map(|(_, s)| s.account.clone());
