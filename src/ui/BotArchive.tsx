@@ -42,7 +42,9 @@ export function BotArchiveDialog({ bot, board, onClose }: { bot: BotItem; board:
         </>
       }
     >
-      <p className="ca-schedinsp-line">Find it later in <b>View → Show archived bots</b>.</p>
+      <div className="ca-dialog-body">
+        <p className="ca-schedinsp-line">Find it later in <b>View → Show archived bots</b>.</p>
+      </div>
     </Dialog>
   );
 }
