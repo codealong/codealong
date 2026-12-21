@@ -335,6 +335,14 @@ pub struct Talking {
 }
 
 impl Talking {
+    /// Words heard at `now`, being said or settled into a line: only yours are talk, and an empty
+    /// one is words settling, not more said.
+    fn said(&mut self, mine: bool, text: &str, now: i64) {
+        if mine && !text.is_empty() {
+            self.heard(now);
+        }
+    }
+
     /// You were heard saying something at `now`: after a pause, a new stretch of talk.
     fn heard(&mut self, now: i64) {
         if now - self.at >= PAUSE_MS {
@@ -601,6 +609,13 @@ fn write(l: &Listening, lines: Vec<Said>) {
             }
             Err(e) => say(&l.id, |r| r.problem = Some(format!("Its transcript couldn't be written ({e})."))),
         }
+    }
+}
+
+/// A line settled into for listening `id`: talk, when it's yours (`Talking::said`).
+fn talked(state: &mut State, id: &str, said: &Said) {
+    if let Some(running) = state.running.get_mut(id) {
+        running.talking.said(said.mine, &said.text, util::now_ms());
     }
 }
 
@@ -993,9 +1008,7 @@ fn heard(id: &str, event: Event) {
                     })
                     .flatten();
                 let Some(running) = state.running.get_mut(id) else { return };
-                if mine && !text.is_empty() {
-                    running.talking.heard(now);
-                }
+                running.talking.said(mine, &text, now);
                 let session = running.session.clone();
                 let words = |text: String| Hearing { session: session.clone(), who: Some(YOU.into()), text: Some(text), ..Hearing::default() };
                 if theirs_due {
@@ -1030,9 +1043,7 @@ fn heard(id: &str, event: Event) {
             let said = Said { mine: source == YOU, text, at, until };
             let ready = {
                 let mut state = state();
-                if let Some(running) = state.running.get_mut(id).filter(|_| said.mine) {
-                    running.talking.heard(util::now_ms());
-                }
+                talked(&mut state, id, &said);
                 // Held from its first line on, for one that hears both, until its ending writes
                 // the last; an ending under way only takes what's left.
                 let start = hears_both(&l) && l.hearing() && !state.ended.contains(id);
@@ -2120,6 +2131,13 @@ mod tests {
         assert_eq!(talking, Talking { at: NOW + 2000, since: NOW });
         talking.heard(NOW + 2000 + PAUSE_MS);
         assert_eq!(talking, Talking { at: NOW + 2000 + PAUSE_MS, since: NOW + 2000 + PAUSE_MS });
+        // Only your words are talk, and words settling (none) aren't more said.
+        let was = talking;
+        talking.said(false, "And one more thing.", NOW + 9000);
+        talking.said(true, "", NOW + 9000);
+        assert_eq!(talking, was);
+        talking.said(true, "and one", NOW + 9000);
+        assert_eq!(talking, Talking { at: NOW + 9000, since: NOW + 9000 });
     }
 
     #[test]
