@@ -228,6 +228,10 @@ pub const PERSONAL_TODOS: &str = "personal-todos-1";
 /// (`api::SESSION_LISTEN`, `api::EAR_START`, `api::EAR_STOP`, `api::LISTENING_TAIL`,
 /// `Msg::Ears`): a Mac asks those only of one that says it, and sends it `Msg::Ears` only then.
 pub const EARS: &str = "ears-1";
+/// A Mac's word that its sessions can talk with you (`listen::Role::Talk`, asked 2026-12-21):
+/// one from before reads `api::SESSION_LISTEN`'s role `talk` as no role it knows and refuses the
+/// whole request, so a talk is asked only of a Mac that says it; the meeting roles need `EARS`.
+pub const LISTEN_TALK: &str = "listen-talk-1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PersonalTodos {
@@ -235,7 +239,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 37] = [HTML_ASSETS, EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 38] = [HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

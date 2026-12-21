@@ -233,7 +233,9 @@ describe('a listening, in words', () => {
   it('hears what goes with what it does: you, to talk with; everyone, for a meeting', () => {
     const talk = { role: 'talk' as const, system: false, apps: [] };
     expect(withRole(talk, 'notes')).toEqual({ role: 'notes', system: true });
-    expect(withRole({ role: 'coach', system: true, apps: ['us.example.meet'] }, 'talk')).toEqual({ role: 'talk', system: false, apps: [] });
+    expect(withRole({ role: 'coach', system: true, apps: ['us.example.meet'] }, 'talk')).toEqual({ role: 'talk', mic: true, system: false, apps: [] });
+    // The microphone unticked for a meeting is ticked again to talk: there'd be nothing to hear.
+    expect(askProblem({ ...ASK, role: 'notes', mic: false, system: true, ...withRole({ role: 'notes', system: true, apps: [] }, 'talk') })).toBeNull();
     // Between two meeting roles, or to the one it is, what it hears stays as you picked it.
     expect(withRole({ role: 'notes', system: false, apps: [] }, 'coach')).toEqual({ role: 'coach' });
     expect(withRole({ ...talk, system: true }, 'talk')).toEqual({ role: 'talk' });

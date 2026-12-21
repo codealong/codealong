@@ -95,10 +95,11 @@ export const MEETING_ROLES = ROLES.filter((r) => r.id !== 'talk');
 export const ASK: ListenAsk = { mic: true, system: false, apps: [], role: 'talk', prompt: '', start: false };
 
 /** `ask` with `role` picked, and what it hears picked to go with it when that changes between
- *  talking with a session, which is you alone, and a meeting, which is everyone. */
+ *  talking with a session, which is you alone, through the microphone, and a meeting, which is
+ *  everyone. */
 export function withRole(ask: Pick<ListenAsk, 'role' | 'system' | 'apps'>, role: ListenRole): Partial<ListenAsk> {
   if ((ask.role === 'talk') === (role === 'talk')) return { role };
-  return role === 'talk' ? { role, system: false, apps: [] } : { role, system: true };
+  return role === 'talk' ? { role, mic: true, system: false, apps: [] } : { role, system: true };
 }
 
 /** Why a listening can't be asked for as it stands, in the engine's words (listen.rs

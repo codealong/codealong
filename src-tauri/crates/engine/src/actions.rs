@@ -496,7 +496,7 @@ const REQUESTS: &[Request] = &[
     // Mac it's asked from (farear.rs), which are its user's to turn on, at that Mac: the command
     // may end a listening, and start one only on a recording. Starting one waits on macOS asking
     // whether the microphone may be used.
-    Request { name: LISTEN, here: listen, command: listening_is_yours, knows: ears, wait: Some(Duration::from_secs(150)), ..ANY },
+    Request { name: LISTEN, here: listen, command: listening_is_yours, knows: listen_knows, wait: Some(Duration::from_secs(150)), ..ANY },
     // A Mac whose session listens with this Mac's ear asks for it, and has it stop (farear.rs).
     // The windows here lend it for one listening; nothing else does, the command least of all.
     Request { name: api::EAR_START, here: ear_start, command: in_windows_only, knows: ears, wait: Some(Duration::from_secs(150)), ..ANY },
@@ -612,6 +612,15 @@ fn in_windows_only(_: &Value) -> Result<(), String> {
 /// (`proto::EARS`): one from before hears only for its own sessions.
 fn ears(_: &Value) -> Option<(&'static str, &'static str)> {
     Some((codealong_peer::proto::EARS, "to listen with another Mac's ear."))
+}
+
+/// What a Mac must say to be asked for a listening: a talk with one of its sessions needs
+/// `proto::LISTEN_TALK`, which one from before can't read; the rest, `ears`.
+fn listen_knows(params: &Value) -> Option<(&'static str, &'static str)> {
+    match params.pointer("/ask/role").and_then(Value::as_str) {
+        Some("talk") => Some((codealong_peer::proto::LISTEN_TALK, "to talk with its sessions from here.")),
+        _ => ears(params),
+    }
 }
 
 fn in_windows(_: &Value) -> Result<(), String> {
@@ -1649,6 +1658,12 @@ mod tests {
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&allow_run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "run-123", "answer": "deny" })), None);
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "tool-1", "answer": "allow" })), None);
+        // A talk is asked only of a Mac that can read one; a meeting's listening, and Stop, of one
+        // with ears, as before.
+        let listen = find(LISTEN).unwrap();
+        assert_eq!((listen.knows)(&json!({ "on": true, "ask": { "mic": true, "role": "talk" } })).map(|(k, _)| k), Some(codealong_peer::proto::LISTEN_TALK));
+        assert_eq!((listen.knows)(&json!({ "on": true, "ask": { "mic": true, "system": true, "role": "notes" } })).map(|(k, _)| k), Some(codealong_peer::proto::EARS));
+        assert_eq!((listen.knows)(&json!({ "on": false })).map(|(k, _)| k), Some(codealong_peer::proto::EARS));
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
