@@ -1,5 +1,5 @@
 // A linked bot opens Bot settings read from its machine, its schedules under Its work, each edit
-// sent back to that machine, and nothing in the dialog runs off its right edge.
+// sent back to that machine, as Rename… in its menu is, and nothing in the dialog runs off its right edge.
 // @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/bot-wakes-check.js
 (async function () {
   localStorage.setItem('codealong.project', 'All projects');
@@ -75,5 +75,19 @@
   const savedBot = sent('bot_settings').find((a) => a.save);
   check('its settings save on its own machine only', savedBot.bot === id && savedBot.save.prompt === 'Keep watch over the deploys and the advisories.' && savedBot.save.updatedAt === 40 && !sent('bot_op').length, JSON.stringify(savedBot));
   await until(() => !q('.ca-botdlg'), 5000, 'the dialog to close');
+
+  // Rename… in its menu opens for one there too, and names the bot in its settings there.
+  rightClick(q('.ca-sidebot[aria-label*="Patrol"]'));
+  await wait(100);
+  menuItem('Rename…')();
+  const sheet = await until(() => q('.ca-renamedlg'), 5000, 'its rename sheet');
+  const named = q('input', sheet);
+  check('Rename… opens on the bot’s own name', /Rename bot/.test(sheet.textContent) && named.value === 'Patrol', named.value);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(named, 'Lookout');
+  named.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(50);
+  q('button[type="submit"]', sheet).click();
+  await until(() => sent('bot_settings').some((a) => a.save && a.save.name === 'Lookout'), 5000, 'the name saved there');
+  check('and saves it on its machine', sent('bot_settings').at(-1).bot === id);
   done();
 })().catch(stopped);

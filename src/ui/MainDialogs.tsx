@@ -139,7 +139,7 @@ export function MainDialogs(p: MainDialogsProps) {
   // The worktree the preview URL sheet is for, as the latest board has it.
   const previewLane = previewFor ? board?.lanes.find((l) => l.id === previewFor) : undefined;
   // The session the rename sheet is for, in its own worktree.
-  const renamed = useMemo(() => homeOf(board?.lanes ?? [], renaming), [renaming, board]);
+  const renamed = useMemo(() => homeOf([...(board?.lanes ?? []), ...deviceLanes], renaming), [renaming, board, deviceLanes]);
   return (
     <>
       {settings && (
