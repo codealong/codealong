@@ -68,10 +68,9 @@
 }
 
 /* Its header, kept to a few lines so the tabs are near the top: the number and title with the
-   panel's buttons beside them, as a session's header has them (SessionHeader.css); one line of
-   where it comes from, which gives way at the branch; a lane of where it stands on GitHub; and
-   where it lives on this Mac, as chips (PanelSession.css). Two lanes, by what they're about, so
-   none holds a chip or two on a line of its own. With its details open the title is whole, and
+   panel's buttons beside them, as a session's header has them (SessionHeader.css); a line of
+   where it comes from; a lane of where it stands on GitHub; and
+   the sessions on it, a line each (PanelSession.css). With its details open the title is whole, and
    the rest is under the merge box. */
 .ca-prinsp-head {
   display: grid;
@@ -116,29 +115,26 @@
   gap: 2px;
   margin: -2px 0 -2px auto;
 }
+.ca-prinsp-tools > .ca-detailsbtn.is-on {
+  background: var(--surface-selected);
+  color: var(--ink);
+}
 .ca-prinsp-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 2px 5px;
   min-width: 0;
-  overflow: hidden;
   font: var(--type-meta);
   color: var(--ink-3);
   white-space: nowrap;
 }
-/* Short of room, the branch gives way first, then the rest, each cut short with an ellipsis; the
-   dots and the arrow between them stay. */
+/* On a narrow panel it takes a second line rather than cut every part of it short; one longer than
+   a line by itself, a branch say, is cut short with an ellipsis. */
 .ca-prinsp-meta > * {
-  flex: 0 1 auto;
-  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.ca-prinsp-meta > [aria-hidden='true'] {
-  flex: none;
-}
-.ca-prinsp-meta > .ca-branch {
-  flex-shrink: 8;
 }
 .ca-prinsp-base {
   font: var(--type-code);

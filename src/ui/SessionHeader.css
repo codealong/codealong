@@ -101,11 +101,28 @@
   background: transparent;
   color: var(--ink-2);
   font: var(--type-code);
+  white-space: nowrap;
   cursor: pointer;
 }
 .ca-sessinsp-lane .ca-icon {
   flex: none;
   color: var(--ink-3);
+}
+/* On another of your Macs, that Mac's color and name before it, as its chip says them. */
+.ca-sessinsp-lane > .ca-labeldot,
+.ca-sessinsp-lane > .ca-lanename-device {
+  flex: none;
+}
+.ca-lanename-device {
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-lanename-device::after {
+  content: ' /';
+}
+.ca-sessinsp-lane:hover .ca-lanename-device {
+  color: var(--ink-3);
+  text-decoration: none;
 }
 .ca-sessinsp-lane span {
   overflow: hidden;

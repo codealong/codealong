@@ -111,9 +111,9 @@
         .then(function () {
           check('and the way back brings the schedule’s panel back', !q('.ca-laneinsp'));
           // Shown from a session picked in a schedule's panel, the way back is to the session's panel.
-          var chip = all('.ca-schedinsp .ca-schedinsp-sessions .ca-places-group > .ca-chip:not(.ca-wtchip)')[0];
-          if (!chip) return void note('no session in the schedule’s panel here, so a heading’s press from one went unchecked');
-          chip.click();
+          var line = all('.ca-schedinsp .ca-psline .ca-sessinsp-kin')[0];
+          if (!line) return void note('no session in the schedule’s panel here, so a heading’s press from one went unchecked');
+          line.click();
           return until(function () { return q('.ca-sessinsp'); }, 3000, 'a session’s panel in its schedule’s place')
             .then(function () {
               press(h);

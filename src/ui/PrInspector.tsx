@@ -1,9 +1,9 @@
 // A PR in the right sidebar: a short header first, as a session's is (SessionHeader.tsx): its
-// number and title with the panel's buttons, one line of where it comes from, one lane of where it
-// stands on GitHub (its pills, the checks that fail, its size and its labels, PrLabels.tsx), and
-// one of where it lives as chips (the worktrees and the sessions that worked on it, on this
-// Mac and your others, PanelSession.tsx `PanelPlaces`). Its details, open for every PR once you open them, add the
-// whole title, its times and commits, and the chips as a tree, under the merge box. Then its
+// number and title with the panel's buttons, one line of where it comes from, the worktree that
+// holds it too, one lane of where it stands on GitHub (its pills, the checks that fail, its size and
+// its labels, PrLabels.tsx), and the sessions that worked on it, on this Mac and your others, a line
+// each (PanelSession.tsx `PanelSessions`). Its details, open for every PR once you open them, add
+// the whole title, its times and commits, under the merge box. Then its
 // parts as tabs, one shown at a time, by whose words they are: Description (the author's, as
 // GitHub renders it), Changes (its changed files with their diffs, PrFiles.tsx, which the file
 // count in the header and ⌥⌘F go to) and Reviews (yours first: the agent's, your draft on GitHub,
@@ -43,19 +43,21 @@ import type { Board, Lane, PrDetail, PrFile, PrItem, ReviewsCfg, Session, TeamFi
 import { PrReview } from './AgentReview';
 import { PrBoxView, usePrBox } from './PrBox';
 import { MergeBox, type MergeGoesOn } from './MergeBox';
-import { DetailsButton, PanelPlaces, useDetailsOpen, type ShowSession } from './PanelSession';
+import { LaneName } from './LaneName';
+import { PanelSessions, type ShowSession } from './PanelSession';
 import { PrFiles, type FileOpener, type FilesFinder } from './PrFiles';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { PrReviewers } from './PrReviewers';
 import { prActions, PrStrip } from './PrStrip';
 import { BranchLabel, Button, cx, headerMenu, Icon, Tabs, type PanelBackTo } from './primitives';
-import { ProjectPrefix } from './ProjectSaid';
+import { ProjectPrefix, ProjectSaidHere } from './ProjectSaid';
 import { PrGlyph, prIsOpen, reviewSnoozed, snoozedFrom, syncWords, type PrPlace, type PrRowItem } from './PrsView';
 import type { Queue } from './SessionPanel';
 import { Tip } from './Tip';
 import { untilWords } from '../snooze';
 import { errorText, githubDidntAnswer } from '../report';
+import { flag, useStored } from '../stored';
 import { onReload, reloadCount, useReloads } from '../reload';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { cmd, keysIn, keysSaid } from '../platform';
@@ -236,7 +238,7 @@ function Unread({ error, reading }: { error: string | undefined; reading: string
 export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
   // Its details, open or not as you left them for every PR.
-  const [open, toggleOpen] = useDetailsOpen(DETAILS_KEY);
+  const [open, setOpen] = useStored(DETAILS_KEY, flag, false);
   const icons = useEditorIcons(apps);
   const files = useRef<FilesFinder>(null);
   const idBase = `prtab${useId()}`;
@@ -360,9 +362,10 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
   useEffect(() => onUnanswered?.(unanswered), [onUnanswered, unanswered]);
   const requested = pr.reviewRequested && prIsOpen(pr);
 
-  // Where it lives on this Mac: chips under the header, the tree with its details.
+  // Where it lives: the worktree that holds it on the line of where it comes from, and the sessions
+  // on it, wherever they are, under the header.
   const places = item.places.map((p) => ({ lane: p.lane, sessions: p.sessions, note: placeNote(p, pr.number, pr.head) }));
-  const placesProps = { places, label: 'Worktrees and sessions', project: pr.project, now, onShowLane, onLaneMenu, onShowSession, onOpenSession, onSessionMenu, primary: item.primary && { key: item.primary.key, means: primaryWords(item.primary) } };
+  const home = places[item.places.findIndex((p) => p.holds)];
 
   // Links in the description open in the browser rather than inside the app, but for a link to a
   // PR, which shows here as one in a conversation does (PrLink.tsx `followPrLink`).
@@ -397,7 +400,16 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
                 onClick={onMaximize}
               />
             )}
-            <DetailsButton open={open} says="when it was opened, its commits, and what each session on it is doing" onToggle={toggleOpen} />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={open ? 'chevron-up' : 'chevron-down'}
+              aria-label="Details"
+              aria-expanded={open}
+              title={open ? 'Fewer details' : 'More details: its whole title, when it was opened and its commits'}
+              className={cx('ca-detailsbtn', open && 'is-on')}
+              onClick={() => setOpen(!open)}
+            />
             {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Review with, approve, snooze, pin, copy and more" onClick={(e) => onMenu(below(e.currentTarget))} />}
           </div>
         </div>
@@ -405,6 +417,14 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
           <ProjectPrefix project={pr.project} beside={[pr.repo]} />
           <span title={pr.repoSlug}>{pr.repo}</span>
           <span aria-hidden="true">·</span>
+          {home && (
+            <>
+              <ProjectSaidHere project={pr.project}>
+                <LaneName lane={home.lane} withDevice note={home.note} onShow={() => onShowLane(home.lane)} onMenu={() => onLaneMenu(home.lane)} />
+              </ProjectSaidHere>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <BranchLabel branch={pr.head} />
           {pr.base && (
             <>
@@ -453,7 +473,20 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
           </span>
           <PrLabels labels={pr.labels} />
         </div>
-        {places.length > 0 && !open && <PanelPlaces {...placesProps} open={false} />}
+        <PanelSessions
+          key={pr.key}
+          places={places}
+          label="Its sessions"
+          project={pr.project}
+          now={now}
+          home={home?.lane.id}
+          primary={item.primary && { key: item.primary.key, means: primaryWords(item.primary) }}
+          onShowLane={onShowLane}
+          onLaneMenu={onLaneMenu}
+          onShowSession={onShowSession}
+          onOpenSession={onOpenSession}
+          onSessionMenu={onSessionMenu}
+        />
       </header>
       <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} />
 
@@ -479,13 +512,6 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
             </>
           )}
         </dl>
-      )}
-
-      {open && places.length > 0 && (
-        <section className="ca-insp-sec">
-          <h4 className="ca-label">Worktrees and sessions</h4>
-          <PanelPlaces {...placesProps} open />
-        </section>
       )}
 
       <div ref={bar} className="ca-prtabs">

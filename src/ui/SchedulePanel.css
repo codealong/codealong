@@ -26,23 +26,9 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* Its sessions under its header (PanelSession.css `.ca-places`), with the way to the rest after
-   them on their line, as a todo's are (TodoPanel.css `.ca-todoinsp-places`). */
-.ca-schedinsp-sessions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  min-width: 0;
+/* Its sessions, a line each (PanelSession.css), clear of the line over them. */
+.ca-schedinsp-meta + .ca-pslines {
   margin-top: var(--space-2);
-}
-.ca-schedinsp-sessions > .ca-places {
-  display: contents;
-}
-/* Under its details' heading, after the tree. */
-.ca-insp-sec > .ca-schedinsp-more {
-  justify-self: start;
-  margin-top: var(--space-1);
 }
 .ca-schedinsp-line {
   margin: 0;

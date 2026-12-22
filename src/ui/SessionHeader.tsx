@@ -69,7 +69,6 @@ import { ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
-import { ProjectIcon, ProjectPrefix, useProjectAvatar } from './ProjectSaid';
 import { PrChipCard } from './PrLink';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
 import { runFolder } from './RunButton';
@@ -77,6 +76,8 @@ import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
 import { BotStatus } from './BotConversation';
 import { KinCard } from './KinCard';
+import { FinishedFold, KinIcon, KinList } from './KinList';
+import { LaneName } from './LaneName';
 import { useHoverCard } from './HoverCard';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
@@ -254,7 +255,7 @@ function KinRow({ kin, now, parent = false, onShow, onMenu }: { kin: Kin; now: n
       {parent ? <span className="ca-sessinsp-kin-phrase">{phrase}</span> : <span className="ca-sessinsp-elbow" aria-hidden="true" />}
       <SessionGlyph s={t} size={11} />
       <span className="ca-sessinsp-kin-title">{t.title}</span>
-      {kin.how !== 'started' && !parent && <Icon name={kin.how === 'fork' ? 'git-fork' : kin.how === 'helper' ? 'subtask' : 'user'} size={11} />}
+      {!parent && <KinIcon how={kin.how} />}
       {!parent && kinWaits(t) && <FlagChip session={t} />}
       <span className="ca-sessinsp-kin-age">{t.status === 'working' && t.statusSince ? duration(t.statusSince, now) : ago(t.lastActivity, now)}</span>
     </button>
@@ -504,48 +505,10 @@ function CameTree({
   onStartingMenu?: (starting: Starting) => void;
 }) {
   const came = finished ? [...tree.shown, ...tree.folded] : tree.shown;
-  const listRef = useRef<HTMLDivElement>(null);
-  const [more, setMore] = useState({ start: false, end: false });
-  const count = came.length;
-  const firstKey = count > 0 ? cameKey(came[0]) : null;
-  const lastKey = count > 0 ? cameKey(came[count - 1]) : null;
-
-  // Fallback for WebViews without scroll-driven animations (`animation-timeline: scroll()`):
-  // observe the first and last rows inside the scroller so the top/bottom fade classes appear only
-  // when more rows sit beyond that edge.
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || count === 0) {
-      setMore((m) => (m.start || m.end ? { start: false, end: false } : m));
-      return;
-    }
-    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timeline', 'scroll()')) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-    const first = el.firstElementChild;
-    const last = el.lastElementChild;
-    if (!first || !last) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setMore((prev) => {
-          let { start, end } = prev;
-          for (const { target, intersectionRatio } of entries) {
-            if (target === first) start = intersectionRatio < 1;
-            if (target === last) end = intersectionRatio < 1;
-          }
-          return start === prev.start && end === prev.end ? prev : { start, end };
-        });
-      },
-      { root: el, threshold: 1, rootMargin: '1px' },
-    );
-    observer.observe(first);
-    if (last !== first) observer.observe(last);
-    return () => observer.disconnect();
-  }, [count, firstKey, lastKey]);
-
   return (
     <div className="ca-sessinsp-tree">
       {came.length > 0 && (
-        <div ref={listRef} className={cx('ca-sessinsp-kids', more.start && 'more-start', more.end && 'more-end')} role="list" aria-label="What came of this session">
+        <KinList label="What came of this session" rows={came.map(cameKey)}>
           {came.map((line, i) => (
             <div key={cameKey(line)} className={cx('ca-sessinsp-kid', (i < came.length - 1 || tree.folded.length > 0) && 'goes-on')} role="listitem">
               {line.kind === 'kin' ? (
@@ -559,21 +522,9 @@ function CameTree({
               )}
             </div>
           ))}
-        </div>
+        </KinList>
       )}
-      {tree.folded.length > 0 && (
-        <button
-          type="button"
-          className={cx('ca-sessinsp-kids-more', came.length > 0 && 'has-above')}
-          aria-expanded={finished}
-          title={finished ? 'Hide what’s finished' : tree.folded.map(cameLineWords).join('\n')}
-          onClick={onToggleFinished}
-        >
-          <span className="ca-sessinsp-elbow" aria-hidden="true" />
-          <Icon name={finished ? 'chevron-up' : 'chevron-down'} size={11} />
-          {finished ? 'Hide finished' : `Show ${tree.folded.length} finished`}
-        </button>
-      )}
+      {tree.folded.length > 0 && <FinishedFold open={finished} folded={tree.folded.map(cameLineWords)} onToggle={onToggleFinished} hangs={came.length > 0 ? 'on' : 'alone'} />}
     </div>
   );
 }
@@ -602,10 +553,6 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const [allArtifacts, setAllArtifacts] = useState(false);
   const [allTabs, setAllTabs] = useState(false);
   const [allTasks, setAllTasks] = useState(false);
-  // Its place leads with its project's org avatar where the window says the project, in the
-  // folder's stead, as a worktree's chip does: the two side by side said the same thing twice.
-  const avatar = useProjectAvatar(lane.project);
-  const placeIcon = <ProjectIcon src={avatar} size={12} fallback />;
   const artifacts = s.artifacts ?? [];
   const browserTabs = s.browserTabs ?? [];
   const tasksShown = allTasks && (s.tasks?.length ?? 0) > 0;
@@ -734,19 +681,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           <>
             <span>{status}</span>
             <span aria-hidden="true">·</span>
-            {onShowLane ? (
-              <button type="button" className="ca-sessinsp-lane" title={`Show ${lane.callsign}: ${tildePath(lane.path)}`} onClick={() => onShowLane(lane)}>
-                {placeIcon}
-                <ProjectPrefix project={lane.project} beside={[lane.callsign]} withIcon={false} />
-                <span>{lane.callsign}</span>
-              </button>
-            ) : (
-              <span className="ca-sessinsp-lane is-plain" title={tildePath(lane.path)}>
-                {placeIcon}
-                <ProjectPrefix project={lane.project} beside={[lane.callsign]} withIcon={false} />
-                <span>{lane.callsign}</span>
-              </span>
-            )}
+            <LaneName lane={lane} onShow={onShowLane && (() => onShowLane(lane))} />
             {branch && (
               <>
                 <span aria-hidden="true">·</span>

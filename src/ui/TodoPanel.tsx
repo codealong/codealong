@@ -1,7 +1,6 @@
-// A todo in the right panel: a header as a PR's and a session's have (its title, where it stands,
-// and the worktrees and sessions it's linked to, as chips, or with their details as a tree under
-// its actions, as a PR's panel shows them: PanelSession.tsx `PanelPlaces`), then its labels, when
-// it's due, what it waits on (other todos, and what it's marked as waiting for), and the
+// A todo in the right panel: a header as a PR's and a session's have (its title; where it stands and
+// the worktree its work is in; its labels, when it's due and what it waits on, TodoFields.tsx; and
+// the sessions on it, a line each, PanelSession.tsx `PanelSessions`), then its status and the
 // description with its screenshots.
 // Everything saves as you go. Start session opens the new-session sheet with the todo as the
 // prompt, and the session it starts is linked to the todo.
@@ -10,25 +9,22 @@
 // With several todos picked in the list, `TodoPickPanel` shows them instead, to start in one
 // session, in the pick panel every list's picks share (PickPanel.tsx).
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { suggestTodo } from '../api';
 import { below } from '../contextMenu';
-import { dayKey, dueChoices, dueDate, dueWords } from '../due';
 import { absolute, ago, middleTruncate } from '../format';
 import { branchLabel } from '../lanes';
-import { blockedBy, cantWaitOn, dependents, depsOf, isOpen, itemSection, newId, nextColor, SECTION_WORD, sectionOf, STATUSES, STATUS_WORD, todoSuggestions, waitsOnTodos, worthSuggesting, type TodoItem, type TodoOp } from '../todos';
+import { blockedBy, isOpen, itemSection, SECTION_WORD, sectionOf, STATUSES, STATUS_WORD, todoSuggestions, worthSuggesting, type TodoItem, type TodoOp } from '../todos';
 import type { Label, Lane, Session, Todo, TodoHint, TodoSuggested } from '../types';
 import { DescriptionEditor, useTodoDraft } from './DescriptionEditor';
-import { DetailsButton, PanelPlaces, TODO_PRIMARY, useDetailsOpen, type ShowSession } from './PanelSession';
+import { LaneName } from './LaneName';
+import { PanelSessions, TODO_PRIMARY, type ShowSession } from './PanelSession';
 import { PickList, PickPanel, PickRow } from './PickPanel';
-import { Button, Chip, cx, headerMenu, Icon, Seg } from './primitives';
-import { ProjectTag } from './ProjectSaid';
-import { LabelPicker, PickerBox, PickerFilter } from './LabelPicker';
-import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
+import { BranchLabel, Button, headerMenu, Icon, Seg } from './primitives';
+import { ProjectSaidHere, ProjectTag } from './ProjectSaid';
+import { AddChip, TodoGlyph } from './TodoBits';
+import { TodoFields } from './TodoFields';
 import { keysIn } from '../platform';
-
-/** Whether a todo's worktrees and sessions show their details, for every todo, as you left them. */
-const PLACES_KEY = 'codealong.todoPlacesOpen';
 
 /** How long the title and description have to rest before Jev is asked about them. */
 const SUGGEST_AFTER_MS = 800;
@@ -139,146 +135,6 @@ export function TitleField({ value, onSave }: { value: string; onSave: (title: s
   );
 }
 
-/** Pick a todo for this one to wait on, or type what else it waits for: a person, a release.
- *  Done and archived ones and this one aren't offered; ones that already wait on this one are shown greyed,
- *  since waiting on them would make a loop. */
-function WaitPicker({ todo, todos, onPick, onWaitFor, onClose }: { todo: Todo; todos: Todo[]; onPick: (id: string) => void; onWaitFor: (note: string) => void; onClose: () => void }) {
-  const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
-  const offered = todos
-    .filter((t) => t.id !== todo.id && isOpen(t) && !depsOf(todo).includes(t.id))
-    .map((t) => ({ t, why: cantWaitOn(todo, t, todos) }))
-    .filter(({ t }) => (t.title || 'Untitled').toLowerCase().includes(q))
-    // The todo's own project first; the rest keep your order.
-    .sort((a, b) => Number(a.t.project !== todo.project) - Number(b.t.project !== todo.project));
-  const first = offered.find((o) => !o.why);
-  // A done todo can't be marked as waiting.
-  const note = todo.status !== 'done' ? query.replace(/\s+/g, ' ').trim() : '';
-  return (
-    <PickerBox label="Waits on" className="ca-waitpick" onClose={onClose}>
-      <PickerFilter
-        value={query}
-        placeholder={todo.status !== 'done' ? 'Find a todo, or say what else' : 'Find a todo'}
-        onChange={setQuery}
-        onEnter={() => {
-          if (first) {
-            onPick(first.t.id);
-            setQuery('');
-          } else if (note) {
-            onWaitFor(note);
-            onClose();
-          }
-        }}
-        onClose={onClose}
-      />
-      <div className="ca-labelpick-list">
-        {offered.map(({ t, why }) => (
-          <button
-            key={t.id}
-            type="button"
-            className="ca-menu-item"
-            disabled={!!why}
-            title={why ? `${why}: waiting on it would make a loop.` : undefined}
-            onClick={() => {
-              onPick(t.id);
-              setQuery('');
-            }}
-          >
-            <TodoGlyph status={t.status} />
-            <span className="ca-menu-label">{t.title || 'Untitled'}</span>
-            {why ? <span className="ca-waitpick-note">{why}</span> : t.project !== todo.project && t.project ? <span className="ca-waitpick-note">{t.project}</span> : null}
-          </button>
-        ))}
-        {offered.length === 0 && <p className="ca-labelpick-note">{q ? 'No open todo matches.' : 'No other open todos.'}</p>}
-        {note && (
-          <button
-            type="button"
-            className="ca-menu-item"
-            onClick={() => {
-              onWaitFor(note);
-              onClose();
-            }}
-          >
-            <Icon name="hourglass" size={14} />
-            <span className="ca-menu-label">Wait for “{note}”</span>
-          </button>
-        )}
-      </div>
-      {todo.status !== 'done' && !note && <p className="ca-labelpick-note">Or type what else it waits for: a person’s answer, a release, a date.</p>}
-    </PickerBox>
-  );
-}
-
-/** Pick the day a todo is due: today, tomorrow, the coming Friday or Monday, or any day in the
- *  date field, which takes the keyboard (⏎ sets it). */
-function DuePicker({ due, now, onPick, onClose }: { due: string | null; now: number; onPick: (due: string | null) => void; onClose: () => void }) {
-  const [day, setDay] = useState(due ?? dayKey(now));
-  const pick = (d: string | null) => {
-    onPick(d);
-    onClose();
-  };
-  return (
-    <PickerBox label="Due date" className="ca-duepick" onClose={onClose}>
-      <form
-        className="ca-duepick-day"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (dueDate(day)) pick(day);
-        }}
-      >
-        <input
-          type="date"
-          className="ca-labelpick-input"
-          aria-label="Due on"
-          value={day}
-          autoFocus
-          onChange={(e) => setDay(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              onClose();
-            }
-          }}
-        />
-        <Button type="submit" size="sm" variant="primary" disabled={!dueDate(day) || day === due}>
-          Set
-        </Button>
-      </form>
-      <div className="ca-labelpick-list">
-        {dueChoices(now).map((c) => (
-          <button key={c.due} type="button" role="menuitemradio" aria-checked={due === c.due} className="ca-menu-item" onClick={() => pick(c.due)}>
-            <span className="ca-labelpick-check">{due === c.due && <Icon name="check" size={14} stroke={2} />}</span>
-            <span className="ca-menu-label">{c.label}</span>
-            <span className="ca-waitpick-note">{dueDate(c.due)?.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-          </button>
-        ))}
-        {due && (
-          <button type="button" className="ca-menu-item" onClick={() => pick(null)}>
-            <span className="ca-labelpick-check">
-              <Icon name="x" size={12} stroke={2} />
-            </span>
-            <span className="ca-menu-label">Remove due date</span>
-          </button>
-        )}
-      </div>
-    </PickerBox>
-  );
-}
-
-/** Another todo, as the Waits on and Needed by lines show it. Click it to show it. */
-function TodoRef({ todo, onShow, onRemove }: { todo: Todo; onShow: (t: Todo) => void; onRemove?: () => void }) {
-  const title = todo.title || 'Untitled';
-  return (
-    <Chip kind="label" className={`ca-todoref is-${todo.status}`} remove={onRemove && { label: `Stop waiting on ${title}`, title: 'Stop waiting on it', run: onRemove }}>
-      <button type="button" className="ca-todoref-show" title={`${STATUS_WORD[todo.status]}: ${title}. Click to show it.`} onClick={() => onShow(todo)}>
-        <TodoGlyph status={todo.status} size={11} />
-        <span className="ca-todoref-title">{title}</span>
-      </button>
-    </Chip>
-  );
-}
-
 /** What a linked worktree says of itself: its PR, else its branch when that says more. */
 function placeNote(lane: Lane): string | null {
   const branch = branchLabel(lane);
@@ -336,97 +192,17 @@ interface TodoPanelProps {
 export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, onStart, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, onLinkMenu, onMoreMenu, onMenu, onLabelMenu, onError, hint, onDismissHint, suggest = false, projects = [], pickDue = false, onPickDue, strip }: TodoPanelProps) {
   const { todo } = item;
   const section = itemSection(item, todos);
-  const [picking, setPicking] = useState(false);
-  const [pickingWait, setPickingWait] = useState(false);
-  const [pickingDue, setPickingDue] = useState(false);
-  useEffect(() => {
-    if (!pickDue) return;
-    setPickingDue(true);
-    onPickDue?.();
-  }, [pickDue, onPickDue]);
-  const due = todo.due ? dueWords(todo.due, now) : null;
-  const waitsOn = waitsOnTodos(todo, todos);
-  const neededBy = dependents(todo, todos);
-  const setDeps = (dependsOn: string[]) => update({ dependsOn });
   const update = (patch: Extract<TodoOp, { op: 'update' }>['patch']) => onRun({ op: 'update', id: todo.id, patch });
-  const toggleLabel = (id: string) => update({ labels: todo.labels.includes(id) ? todo.labels.filter((l) => l !== id) : [...todo.labels, id] });
-  const shownLabels = todo.labels.flatMap((id) => labels.find((l) => l.id === id) ?? []);
   // The section where it says more than the status switch (STATUS_WORD's In progress and Done).
   const sectionSays = SECTION_WORD[section] !== STATUS_WORD[todo.status];
   const changedApart = todo.updatedAt > todo.createdAt && ago(todo.updatedAt, now) !== ago(todo.createdAt, now);
   const waiting = todo.pending.map((p) => ({ p, lane: lanes.get(p.lane) }));
   const suggested = useSuggested(todo, suggest);
   const offer = suggested ? todoSuggestions(suggested, todo, labels, todos, projects) : null;
-  // A field it has none of yet shows only its way to add one, gathered with the others in one row:
-  // a heading over nothing but "Add due date" said the same thing twice.
-  const hasLabels = shownLabels.length > 0 || (offer?.labels.length ?? 0) > 0;
-  const hasWaits = waitsOn.length > 0 || !!todo.waiting || (offer?.dependsOn.length ?? 0) > 0 || neededBy.length > 0;
-  const addLabel = (
-    <span className="ca-labelpick-anchor">
-      <AddChip icon="tag" label={hasLabels ? 'Label' : 'Add label'} open={picking} onToggle={() => setPicking(!picking)} />
-      {picking && (
-        <LabelPicker
-          labels={labels}
-          chosen={todo.labels}
-          onToggle={toggleLabel}
-          onCreate={(name) => {
-            const label: Label = { id: newId('l'), name, color: nextColor(labels) };
-            onRun({ op: 'labels', labels: [...labels, label] });
-            update({ labels: [...todo.labels, label.id] });
-          }}
-          onRename={(id, name) => onRun({ op: 'labels', labels: labels.map((l) => (l.id === id ? { ...l, name } : l)) })}
-          onMenu={onLabelMenu}
-          onClose={() => setPicking(false)}
-        />
-      )}
-    </span>
-  );
-  const addDue = (
-    <span className="ca-labelpick-anchor ca-duepick-anchor">
-      {due ? (
-        <Chip kind="label" className={cx('ca-duenote', todo.status !== 'done' && `is-${due.tone}`)} remove={{ label: 'Remove the due date', title: 'Remove the due date', run: () => update({ due: null }) }}>
-          <button type="button" className="ca-duenote-show" aria-expanded={pickingDue} title="Change the due date (D)" onClick={() => setPickingDue(!pickingDue)}>
-            <Icon name="calendar" size={12} />
-            <span>{due.long}</span>
-          </button>
-        </Chip>
-      ) : (
-        <AddChip icon="calendar" label="Add due date" title="Add a due date (D)" open={pickingDue} onToggle={() => setPickingDue(!pickingDue)} />
-      )}
-      {pickingDue && <DuePicker due={todo.due ?? null} now={now} onPick={(d) => update({ due: d })} onClose={() => setPickingDue(false)} />}
-    </span>
-  );
-  const addWait = (
-    <span className="ca-labelpick-anchor ca-waitpick-anchor">
-      <AddChip icon="lock" label={hasWaits ? 'Add' : 'Add what it waits on'} open={pickingWait} onToggle={() => setPickingWait(!pickingWait)} />
-      {pickingWait && (
-        <WaitPicker
-          todo={todo}
-          todos={todos}
-          onPick={(id) => setDeps([...depsOf(todo), id])}
-          onWaitFor={(note) => update({ waiting: { note, since: 0 } })}
-          onClose={() => setPickingWait(false)}
-        />
-      )}
-    </span>
-  );
-  // Its worktrees and sessions as chips, or with their details as a tree, as you left them.
-  const [placesOpen, togglePlaces] = useDetailsOpen(PLACES_KEY);
-
-  // The tree goes under the actions, as a PR's does; the chips stay in the header.
-  const tree = placesOpen && item.places.length > 0;
-  const placesProps = {
-    places: item.places.map((p) => ({ lane: p.lane, sessions: p.sessions, note: placeNote(p.lane) })),
-    label: 'Worktrees and sessions',
-    project: item.todo.project,
-    now,
-    onShowLane,
-    onLaneMenu: (lane: Lane) => onLaneMenu(lane, !!item.places.find((p) => p.lane.id === lane.id)?.linked),
-    onShowSession,
-    onOpenSession,
-    onSessionMenu,
-    primary: item.primary && { key: item.primary.session.key, means: TODO_PRIMARY },
-  };
+  // The worktree the work is in: its primary session's while that runs, else the one its actions use.
+  const home = item.primary?.lane ?? item.lane;
+  const linkedTo = (lane: Lane) => !!item.places.find((p) => p.lane.id === lane.id)?.linked;
+  const link = (e: MouseEvent<HTMLButtonElement>) => onLinkMenu(below(e.currentTarget));
 
   return (
     <aside className="ca-insp ca-todoinsp" aria-label="Todo details">
@@ -437,7 +213,6 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
           <TodoGlyph status={todo.status} waiting={section === 'waiting'} review={section === 'review'} size={14} />
           <TitleField value={todo.title} onSave={(title) => update({ title })} />
           <div className="ca-todoinsp-tools">
-            {item.places.length > 0 && <DetailsButton open={placesOpen} says="each session’s title and what it’s doing" onToggle={togglePlaces} />}
             <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Move, copy, archive or delete" onClick={(e) => onMoreMenu(below(e.currentTarget))} />
           </div>
         </div>
@@ -450,15 +225,26 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
               <span aria-hidden="true">·</span>
             </>
           )}
-          {todo.project && (
+          {todo.project && <span>{todo.project}</span>}
+          {home && (
             <>
-              <span>{todo.project}</span>
-              <span aria-hidden="true">·</span>
+              {/* In its project, the worktree is a step into it. */}
+              {todo.project && <span aria-hidden="true">{home.project === todo.project ? '/' : '·'}</span>}
+              <ProjectSaidHere project={todo.project}>
+                <LaneName lane={home} withDevice note={placeNote(home)} onShow={() => onShowLane(home)} onMenu={() => onLaneMenu(home, linkedTo(home))} />
+              </ProjectSaidHere>
+              {home.branch && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <BranchLabel branch={home.branch} />
+                </>
+              )}
             </>
           )}
-          <span title={absolute(todo.createdAt)}>added {ago(todo.createdAt, now)} ago</span>
-          {(todo.doneAt || changedApart) && <span aria-hidden="true">·</span>}
-          {todo.doneAt ? <span title={absolute(todo.doneAt)}>done {ago(todo.doneAt, now)} ago</span> : changedApart ? <span title={absolute(todo.updatedAt)}>changed {ago(todo.updatedAt, now)} ago</span> : null}
+          {(todo.project || home) && <span aria-hidden="true">·</span>}
+          <span title={[`Added ${absolute(todo.createdAt)}`, changedApart && `changed ${absolute(todo.updatedAt)}`, todo.doneAt && `done ${absolute(todo.doneAt)}`].filter(Boolean).join(', ')}>
+            {todo.doneAt ? `done ${ago(todo.doneAt, now)} ago` : changedApart ? `changed ${ago(todo.updatedAt, now)} ago` : `added ${ago(todo.createdAt, now)} ago`}
+          </span>
           {offer?.project && (
             <button type="button" className="ca-tag ca-suggestchip" title="Suggested. Click to move it there." onClick={() => update({ project: offer.project ?? undefined })}>
               <Icon name="sparkles" size={11} />
@@ -466,17 +252,31 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
             </button>
           )}
         </div>
-        {!tree && (
-          <div className="ca-todoinsp-places">
-            {item.places.length > 0 && <PanelPlaces {...placesProps} open={false} />}
-            <AddChip
-              icon="link"
-              label={item.places.length > 0 ? 'Link' : 'Link a worktree or session'}
-              title={item.places.length > 0 ? 'Link another worktree or session' : keysIn('Link a worktree or session you already have. A session started from this todo (⌘N) is linked by itself.')}
-              open={false}
-              onToggle={(e) => onLinkMenu(below(e.currentTarget))}
-            />
-          </div>
+        <TodoFields key={todo.id} todo={todo} todos={todos} labels={labels} now={now} offer={offer} onRun={onRun} onShowTodo={onShowTodo} onLabelMenu={onLabelMenu} pickDue={pickDue} onPickDue={onPickDue}>
+          {item.places.length === 0 && (
+            <AddChip icon="link" label="Link a worktree or session" title={keysIn('Link a worktree or session you already have. A session started from this todo (⌘N) is linked by itself.')} open={false} onToggle={link} />
+          )}
+        </TodoFields>
+        {item.places.length > 0 && (
+          <PanelSessions
+            key={`${todo.id}:sessions`}
+            places={item.places.map((p) => ({ lane: p.lane, sessions: p.sessions, note: placeNote(p.lane) }))}
+            label="Its sessions"
+            project={todo.project}
+            now={now}
+            home={home?.id}
+            primary={item.primary && { key: item.primary.session.key, means: TODO_PRIMARY }}
+            onShowLane={onShowLane}
+            onLaneMenu={(lane) => onLaneMenu(lane, linkedTo(lane))}
+            onShowSession={onShowSession}
+            onOpenSession={onOpenSession}
+            onSessionMenu={onSessionMenu}
+          >
+            <button type="button" className="ca-pslines-link" title="Link another worktree or session" onClick={link}>
+              <Icon name="link" size={11} />
+              Link
+            </button>
+          </PanelSessions>
         )}
         {waiting.map(({ p, lane }) => (
           <p key={`${p.lane}@${p.at}`} className="ca-todoinsp-waiting">
@@ -488,7 +288,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
         ))}
       </header>
       <div className="ca-insp-actions ca-todoinsp-actions">
-        {/* While its primary session runs, its chip in the header shows it, and another start is
+        {/* While its primary session runs, its line in the header shows it, and another start is
             ⌘N or the todo's menu, so the way on isn't a button here. */}
         {!item.primary && (
           <Button variant="primary" icon="player-play" title={keysIn('Start a session for this todo (⌘N). ⌘-click other todos in the list to start them with it, in one session.')} onClick={onStart}>
@@ -514,88 +314,6 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
         </div>
       )}
 
-      {tree && (
-        <section className="ca-insp-sec">
-          <h4 className="ca-label ca-todoinsp-linkhead">
-            <span>Worktrees and sessions</span>
-            <button type="button" className="ca-linkbtn" title="Link another worktree or session" onClick={(e) => onLinkMenu(below(e.currentTarget))}>
-              <Icon name="link" size={12} />
-              Link
-            </button>
-          </h4>
-          <PanelPlaces {...placesProps} open />
-        </section>
-      )}
-
-      {hasLabels && (
-      <section className="ca-insp-sec">
-        <h4 className="ca-label">Labels</h4>
-        <div className="ca-todoinsp-labels">
-          {shownLabels.map((l) => (
-            <LabelChip key={l.id} label={l} remove={() => toggleLabel(l.id)} />
-          ))}
-          {offer?.labels.map((l) => (
-            <LabelChip key={l.id} label={l} suggested title={`Suggested. Click to add “${l.name}”.`} onClick={() => toggleLabel(l.id)} />
-          ))}
-          {addLabel}
-        </div>
-      </section>
-      )}
-
-      {due && (
-      <section className="ca-insp-sec">
-        <h4 className="ca-label">Due</h4>
-        <div className="ca-todoinsp-labels">{addDue}</div>
-      </section>
-      )}
-
-      {hasWaits && (
-      <section className="ca-insp-sec">
-        <h4 className="ca-label">Waits on</h4>
-        <div className="ca-todoinsp-labels ca-todoinsp-waits">
-          {waitsOn.map((t) => (
-            <TodoRef key={t.id} todo={t} onShow={onShowTodo} onRemove={() => setDeps(depsOf(todo).filter((d) => d !== t.id))} />
-          ))}
-          {todo.waiting && (
-            <Chip
-              kind="label"
-              className="ca-waitnote"
-              title={`Marked as waiting${todo.waiting.since > 0 ? ` ${ago(todo.waiting.since, now)} ago` : ''}. It stays under Waiting until you say it’s ready, start it, or finish it.`}
-              remove={{ label: 'Stop waiting', title: 'Stop waiting', run: () => update({ waiting: null }) }}
-            >
-              <Icon name="hourglass" size={12} />
-              <span className="ca-waitnote-text">{todo.waiting.note || 'Marked as waiting'}</span>
-            </Chip>
-          )}
-          {offer?.dependsOn.map((t) => (
-            <Chip key={t.id} kind="label" className="ca-suggestchip" title={`Suggested: it may need “${t.title || 'Untitled'}” done first. Click to wait on it.`} act={() => setDeps([...depsOf(todo), t.id])}>
-              <Icon name="sparkles" size={11} />
-              <span className="ca-waitnote-text">{middleTruncate(t.title || 'Untitled', 40)}?</span>
-            </Chip>
-          ))}
-          {addWait}
-        </div>
-        {neededBy.length > 0 && (
-          <div className="ca-todoinsp-neededby">
-            <span className="ca-todoinsp-neededby-head">Needed by</span>
-            {neededBy.map((t) => (
-              <TodoRef key={t.id} todo={t} onShow={onShowTodo} />
-            ))}
-          </div>
-        )}
-      </section>
-      )}
-
-      {/* What it has none of yet, as one row of ways to add it rather than a heading each. */}
-      {(!hasLabels || !due || !hasWaits) && (
-        <section className="ca-insp-sec">
-          <div className="ca-todoinsp-labels ca-todoinsp-adds">
-            {!hasLabels && addLabel}
-            {!due && addDue}
-            {!hasWaits && addWait}
-          </div>
-        </section>
-      )}
       <section className="ca-insp-sec">
         <h4 className="ca-label">Description</h4>
         <DescriptionEditor key={todo.id} value={todo.description} onSave={(description) => update({ description })} onError={onError} />

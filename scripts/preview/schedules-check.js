@@ -28,9 +28,9 @@
   };
   var bare = function (l) { return l.replace(/ ✓$/, ''); };
 
-  // The sessions the panel's chips name, and its button to the rest (SchedulePanel.tsx).
-  var chips = function () { return all('.ca-schedinsp .ca-schedinsp-sessions .ca-places-group > .ca-chip:not(.ca-wtchip)'); };
-  var fold = function () { return q('.ca-schedinsp .ca-schedinsp-more'); };
+  // The sessions the panel lists, a line each, and its button to the rest (PanelSession.tsx).
+  var lines = function () { return all('.ca-schedinsp .ca-psline .ca-sessinsp-kin'); };
+  var fold = function () { return q('.ca-schedinsp .ca-sessinsp-kids-more'); };
   var shownCount = 0;
   var moreCount = 0;
 
@@ -38,28 +38,28 @@
   until(function () { return rows().length >= 5; }, 20000, 'the sample schedules')
     .then(function () {
       check('no session is set in under a schedule’s row', !q('.ca-schedlist .ca-lane.is-nested'), all('.ca-schedlist .ca-lane.is-nested').map(function (el) { return el.textContent; }).join(' | '));
-      try { localStorage.removeItem('codealong.scheduleSessionsOpen'); } catch (e) { /* its details as they start */ }
       press(named('Morning triage'));
-      return until(function () { return q('.ca-schedinsp-name') && q('.ca-schedinsp-name').textContent === 'Morning triage' && chips().length > 0; }, 3000, 'its panel, with its sessions');
+      return until(function () { return q('.ca-schedinsp-name') && q('.ca-schedinsp-name').textContent === 'Morning triage' && lines().length > 0; }, 3000, 'its panel, with its sessions');
     })
     .then(function () {
       // The board is this Mac's: its sessions may have started others of their own, so the counts
       // go by what the button says.
-      shownCount = chips().length;
-      check('its panel names its latest run’s session and the two it started at least', shownCount >= 3, chips().map(function (el) { return el.textContent; }).join(' | '));
-      var more = fold() && /List (\d+) more sessions?/.exec(fold().textContent);
+      shownCount = lines().length;
+      check('its panel names its latest run’s session and the two it started at least', shownCount >= 3, lines().map(function (el) { return el.textContent; }).join(' | '));
+      check('what the run’s session started hangs from it', all('.ca-schedinsp .ca-psline .ca-sessinsp-elbow').length >= 2, String(all('.ca-schedinsp .ca-psline .ca-sessinsp-elbow').length));
+      var more = fold() && /Show (\d+) finished/.exec(fold().textContent);
       moreCount = more ? Number(more[1]) : 0;
       check('an earlier run’s, done with, a click away', moreCount >= 1, fold() ? fold().textContent : 'none');
       fold().click();
-      return until(function () { return chips().length === shownCount + moreCount; }, 3000, 'every session listed');
+      return until(function () { return lines().length === shownCount + moreCount; }, 3000, 'every session listed');
     })
     .then(function () {
-      check('and back to the latest and those at work', /List only the latest run/.test(fold().textContent), fold().textContent);
+      check('and back to the latest and those at work', fold().textContent === 'Hide finished', fold().textContent);
       fold().click();
-      return until(function () { return chips().length === shownCount; }, 3000, 'the fold');
+      return until(function () { return lines().length === shownCount; }, 3000, 'the fold');
     })
     .then(function () {
-      chips()[1].click();
+      lines()[1].click();
       return until(function () { return !!q('.ca-panelback'); }, 3000, 'the session’s own panel');
     })
     .then(function () {

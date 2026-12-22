@@ -1,6 +1,7 @@
 // An archived session on a PR (board.rs `pr_item`, boardLists.ts's PR rows read from every
-// session, archived ones too): the PR's panel still lists it, its chip drawn with an archive box
-// for its status glyph and said to be archived, and it isn't tagged primary. The check archives
+// session, archived ones too): the PR's panel still lists it, among what's finished
+// where others are at work, its line drawn with an archive box for its status glyph and said to be
+// archived, and it isn't tagged primary. The check archives
 // one of a listed PR's sessions in every board the page gets, as the engine lists it once it's
 // archived (no longer the PR's primary).
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-archived-check.js
@@ -52,23 +53,26 @@
         return cmd === 'get_board' ? got.then(archived) : got;
       };
       window.__emit('board', archived(board));
-      var chip = function () {
+      var line = function () {
         var head = q('.ca-prinsp-head');
         if (!head || head.textContent.indexOf(pr.title) < 0) return null;
-        return all('.ca-places .ca-chip', head).filter(function (c) { return (c.getAttribute('title') || '').indexOf(session.title) === 0; })[0];
+        var fold = q('.ca-sessinsp-kids-more[aria-expanded="false"]', head);
+        if (fold) fold.click();
+        return all('.ca-psline', head).filter(function (l) { return (q('.ca-sessinsp-kin', l) || { title: '' }).title.indexOf(session.title) === 0; })[0];
       };
       return until(function () { return rowOf(pr); }, 20000, 'the row of #' + pr.number)
         .then(function (row) {
           press(row);
-          return until(chip, 5000, 'the chip of “' + session.title + '” in the panel of #' + pr.number);
+          return until(line, 5000, 'the line of “' + session.title + '” in the panel of #' + pr.number);
         })
         .then(function (c) {
           var glyph = q('.ca-glyph', c);
           check('its panel lists the archived session', !!c, session.title);
           check('with an archive box for its status glyph', !!glyph && glyph.classList.contains('ca-glyph--archived'), glyph ? glyph.getAttribute('class') : 'no glyph');
-          check('its chip says it’s archived', (c.getAttribute('title') || '').indexOf(' · Archived') > 0, (c.getAttribute('title') || '').replace(/\n/g, ' | '));
-          check('its chip is dimmed as archived', c.classList.contains('is-archived'), c.getAttribute('class'));
-          check('it isn’t tagged primary', !q('.ca-places-primary', c), c.textContent);
+          var says = q('.ca-sessinsp-kin', c).title;
+          check('its line says it’s archived', says.indexOf(' · Archived') > 0, says.replace(/\n/g, ' | '));
+          check('its line is dimmed as archived', c.classList.contains('is-archived'), c.getAttribute('class'));
+          check('it isn’t tagged primary', !q('.ca-psline-primary', c), c.textContent);
         });
     })
     .then(done)

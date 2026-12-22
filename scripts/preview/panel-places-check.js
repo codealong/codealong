@@ -1,18 +1,17 @@
-// The worktrees and sessions behind a PR or a todo, in its panel (PanelSession.tsx `PanelPlaces`).
-// In PRs: the header is short, so the tabs start near the panel's top; under it the PR's worktrees
-// and sessions are chips, a worktree's then its sessions', the primary session's worktree and that
-// session leading, whichever worktree it's in; the chevron beside the title opens the
-// details, which list them as a tree, with a row for each session, and stay open for the next PR
-// until it's pressed again; the button beside it, and ⇧⌘F, expand the panel to the whole window
-// and back. In Todo: the todo's are chips too, and its chevron beside Link makes them a tree.
-// A session's chip, there and on the PR's or todo's row (on two lines), says its title, with its
-// account on hover.
+// The sessions behind a PR or a todo, in its panel (PanelSession.tsx `PanelSessions`). In PRs: the
+// header is short, so the tabs start near the panel's top; the worktree that holds the PR is on the
+// line of where it comes from, and under the header are its sessions, a line each, the primary one
+// first and marked, each naming its worktree only where that's another, with what's finished folded
+// under Show N finished; the chevron beside the title opens the details, which stay open for the
+// next PR until it's pressed again; the button beside it, and ⇧⌘F, expand the panel to the whole
+// window and back. In Todo: the same lines, with Link after them, under one line of its labels, due
+// date and waits. A session's chip on the PR's or todo's row (on two lines) says its title, with
+// its account on hover, as its line in the panel does.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/panel-places-check.js
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-places-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.removeItem('codealong.prPanelMax');
-  localStorage.removeItem('codealong.todoPlacesOpen');
   localStorage.setItem('codealong.prRows', 'two');
   localStorage.setItem('codealong.todoRows', 'two');
   var press = function (el) {
@@ -33,13 +32,43 @@
     });
   };
   var sayChips = function (chips) { return chips.map(function (c) { return c.textContent + ' [' + (c.getAttribute('title') || '').split('\n').slice(0, 2).join(' / ') + ']'; }).join(' | '); };
-  // Whether the primary session's chip, if one is marked, comes right after the first worktree's.
-  var primaryLeads = function (places) {
-    var marked = q('.ca-places-primary', places);
-    return !marked || all('.ca-chip', places)[1] === marked.closest('.ca-chip');
+  // The sessions' lines in a panel, those that name one, and the title each says.
+  var linesOf = function (panel) { return all('.ca-psline', panel).filter(function (l) { return !!q('.ca-sessinsp-kin', l); }); };
+  var titled = function (l) { return q('.ca-sessinsp-kin-title', l).textContent; };
+  var sayLines = function (ls) { return ls.map(function (l) { return l.textContent; }).join(' | '); };
+  // Whether each line says its title, and on hover its title, then its account (harness).
+  var linesNamed = function (ls) {
+    return ls.length > 0 && ls.every(function (l) {
+      var tip = q('.ca-sessinsp-kin', l).title.split('\n');
+      return titled(l) !== '' && tip[0] === titled(l) && /^\S+ \(.+\) · /.test(tip[1] || '');
+    });
+  };
+  // Whether the primary session, if one is marked, is the first line, hanging from none.
+  var primaryLeads = function (ls) {
+    var marked = ls.filter(function (l) { return !!q('.ca-psline-primary', l); });
+    return marked.length === 0 || (marked.length === 1 && ls[0] === marked[0] && !q('.ca-sessinsp-elbow', ls[0]));
+  };
+  // No line names the worktree the header's line says, as `home` does by its tooltip's path.
+  var saidOnce = function (ls, home) {
+    var path = home ? home.title.replace(/^Show [^:]+: /, '').split('\n')[0] : null;
+    return ls.every(function (l) { var at = q('.ca-sessinsp-lane', l); return at ? !path || at.title.indexOf(path) !== 0 : !!home; });
+  };
+  // The fold under a panel's lines lists the finished ones and puts them away again.
+  var folds = function (panel) {
+    var fold = q('.ca-sessinsp-kids-more', panel());
+    if (!fold) return note('nothing finished in this panel to fold'), Promise.resolve();
+    var before = linesOf(panel()).length;
+    var n = Number((/^Show (\d+) finished$/.exec(fold.textContent) || [])[1]);
+    check('what’s finished is folded, counted', n > 0, fold.textContent);
+    press(fold);
+    return wait(100).then(function () {
+      check('a click lists it', linesOf(panel()).length === before + n && fold.textContent === 'Hide finished', linesOf(panel()).length + ' lines, ' + before + ' and ' + n);
+      press(fold);
+      return wait(100).then(function () { check('and another puts it away', linesOf(panel()).length === before); });
+    });
   };
 
-  // Every PR's primary session leads its chips (PanelSession.tsx `primaryFirst`); the PRs whose
+  // Every PR's primary session leads its lines (lineage.ts `workTree`); the PRs whose
   // sessions are over several worktrees are the ones that tell.
   var primaries = function (rows) {
     var marked = 0;
@@ -49,11 +78,11 @@
       if (i >= Math.min(rows.length, 30)) return null;
       press(rows[i]);
       return wait(200).then(function () {
-        var places = q('.ca-prinsp-head .ca-places');
-        if (places && q('.ca-places-primary', places)) {
+        var ls = linesOf(q('.ca-prinsp-head'));
+        if (ls.some(function (l) { return !!q('.ca-psline-primary', l); })) {
           marked++;
-          if (all('.ca-places-group', places).length > 1) apart++;
-          if (!primaryLeads(places)) wrong.push(q('.ca-prinsp-head .ca-insp-call').textContent);
+          if (ls.some(function (l) { return !!q('.ca-sessinsp-lane', l); })) apart++;
+          if (!primaryLeads(ls)) wrong.push(q('.ca-prinsp-head .ca-insp-call').textContent);
         }
         return step(i + 1);
       });
@@ -61,7 +90,7 @@
     return Promise.resolve(step(0)).then(function () {
       if (marked === 0) return note('no PR here has a primary session marked');
       if (apart === 0) note('no PR with a primary has sessions over several worktrees');
-      check('a PR’s primary session leads its chips, after its worktree’s', wrong.length === 0, marked + ' with one, ' + apart + ' over several worktrees' + (wrong.length ? '; not first in ' + wrong.join(', ') : ''));
+      check('a PR’s primary session is its first line', wrong.length === 0, marked + ' with one, ' + apart + ' over several worktrees' + (wrong.length ? '; not first in ' + wrong.join(', ') : ''));
     });
   };
 
@@ -75,25 +104,25 @@
     return primaries(rows)
       .then(function () {
         press(rows[0]);
-        return until(function () { return q('.ca-prinsp-head .ca-places'); }, 5000, 'the PR panel’s chips');
+        return until(function () { return linesOf(q('.ca-prinsp-head')).length > 0; }, 5000, 'the PR panel’s sessions');
       })
-      .then(function (places) {
-        var chips = all('.ca-chip', places);
-        check('its worktree comes first, as a chip', chips.length > 0 && chips[0].classList.contains('ca-wtchip'), chips.map(function (c) { return c.className; }).join(' | '));
-        check('then its sessions, as chips', chips.length >= 2, String(chips.length));
-        check('no tree while its details are closed', !q('.ca-prinsp .ca-tree'));
+      .then(function () {
+        var head = q('.ca-prinsp-head');
+        var ls = linesOf(head);
+        check('its sessions are a line each, saying their titles, with the account on hover', linesNamed(ls), sayLines(ls));
+        check('none is a chip', all('.ca-sesschip, .ca-wtchip', head).length === 0);
+        var home = q('.ca-prinsp-meta .ca-sessinsp-lane');
+        check('the worktree that holds it is on the line of where it comes from, and not said again', saidOnce(ls, home), (home ? home.textContent : 'none holds it') + ': ' + sayLines(ls));
         var panel = q('.ca-prpanel').getBoundingClientRect();
         var tabs = q('.ca-prtabs').getBoundingClientRect();
         check('the tabs start near the panel’s top', tabs.top - panel.top < 360, Math.round(tabs.top - panel.top) + 'px down');
-        var sessionChips = all('.ca-prinsp-head .ca-places .ca-chip:not(.ca-wtchip)');
-        check('its sessions’ chips say their titles, with the account on hover', named(sessionChips), sayChips(sessionChips));
-        var sessions = sessionChips.length;
+        return folds(function () { return q('.ca-prinsp-head'); });
+      })
+      .then(function () {
+        var sessions = linesOf(q('.ca-prinsp-head')).length;
         press(q('.ca-prinsp-head .ca-detailsbtn'));
-        return until(function () { return q('.ca-prinsp .ca-tree'); }, 3000, 'the tree, with the details open').then(function () {
-          check('the details list each session as a row', all('.ca-prinsp .ca-tree .ca-psess').length === sessions, all('.ca-prinsp .ca-tree .ca-psess').length + ' rows, ' + sessions + ' chips');
-          var tagged = q('.ca-prinsp .ca-tree .ca-psess-primary');
-          if (tagged) check('its primary session the first row', q('.ca-prinsp .ca-tree .ca-psess').contains(tagged));
-          check('in place of the chips', !q('.ca-prinsp-head .ca-places'));
+        return until(function () { return q('.ca-prinsp .ca-prinsp-kv'); }, 3000, 'the details').then(function () {
+          check('its sessions stay as they were with its details open', linesOf(q('.ca-prinsp-head')).length === sessions);
           check('the button says they’re open', q('.ca-prinsp-head .ca-detailsbtn').getAttribute('aria-expanded') === 'true');
         });
       })
@@ -141,8 +170,8 @@
           var meta = q('.ca-prinsp-meta');
           check('the panel is 300px wide', Math.abs(q('.ca-prpanel').getBoundingClientRect().width - 300) < 2, String(q('.ca-prpanel').getBoundingClientRect().width));
           check('at 300px nothing in it scrolls sideways', body.scrollWidth <= body.clientWidth + 1, body.scrollWidth + ' in ' + body.clientWidth);
-          var last = meta.lastElementChild.getBoundingClientRect().right;
-          check('and its one line of where it comes from fits, cut short rather than cut off', meta.getBoundingClientRect().right <= body.getBoundingClientRect().right + 1 && last <= meta.getBoundingClientRect().right + 1, Math.round(last) + ' in ' + Math.round(meta.getBoundingClientRect().right));
+          var last = Math.max.apply(null, Array.prototype.map.call(meta.children, function (c) { return c.getBoundingClientRect().right; }));
+          check('and where it comes from fits, on another line rather than cut off', meta.getBoundingClientRect().right <= body.getBoundingClientRect().right + 1 && last <= meta.getBoundingClientRect().right + 1, Math.round(last) + ' in ' + Math.round(meta.getBoundingClientRect().right));
         });
       });
   };
@@ -152,29 +181,21 @@
     if (rowChips.length > 0) check('a todo’s row names its sessions by their titles', named(rowChips), sayChips(rowChips));
     else note('no todo row here has a session');
     press(q('.ca-todorow'));
-    return until(function () { return q('.ca-todoinsp-places'); }, 5000, 'the todo panel’s worktrees and sessions')
+    var head = function () { return q('.ca-todoinsp-head'); };
+    return until(function () { return q('.ca-todofields', head()); }, 5000, 'the todo’s panel')
       .then(function () {
-        var places = q('.ca-todoinsp .ca-places');
-        if (!places) return stopped('the sample’s first todo has no worktree or session on this board');
-        check('they are in its header, as a PR’s are', !!places.closest('.ca-todoinsp-head'));
-        var link = q('.ca-todoinsp-places > .ca-labelchip--add');
-        check('with Link after them', !!link && link.previousElementSibling === places && link.textContent === 'Link', link ? link.textContent : 'no Link');
-        var chips = all('.ca-chip', places);
-        check('the todo’s worktree is a chip, then its sessions', chips.length >= 2 && chips[0].classList.contains('ca-wtchip'), chips.map(function (c) { return c.textContent; }).join(' | '));
-        var primary = chips.filter(function (c) { return !!q('.ca-places-primary', c); });
-        check('its primary session’s chip says so', primary.length === 1, String(primary.length));
-        check('and comes first, after its worktree’s', primaryLeads(places), chips.map(function (c) { return c.textContent; }).join(' | '));
-        check('its sessions’ chips say their titles, with the account on hover', named(chips.filter(function (c) { return !c.classList.contains('ca-wtchip'); })), sayChips(chips));
-        var sessions = chips.filter(function (c) { return !c.classList.contains('ca-wtchip'); }).length;
-        press(q('.ca-todoinsp .ca-detailsbtn'));
-        return until(function () { return q('.ca-todoinsp .ca-tree'); }, 3000, 'the todo’s tree').then(function () {
-          var rows = all('.ca-todoinsp .ca-psess').length;
-          check('its chevron makes them a tree', rows === sessions && !q('.ca-todoinsp .ca-places'), rows + ' rows, ' + sessions + ' chips');
-          var tree = q('.ca-todoinsp .ca-tree');
-          check('under its actions, out of the header', !tree.closest('.ca-todoinsp-head') && !!(q('.ca-todoinsp-actions').compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING));
-          check('the primary one tagged there', all('.ca-todoinsp .ca-psess-primary').length === 1);
-          check('as its first row', q('.ca-todoinsp .ca-psess').contains(q('.ca-todoinsp .ca-psess-primary')));
-        });
+        var ls = linesOf(head());
+        if (ls.length === 0) return stopped('the sample’s first todo has no session on this board');
+        check('its sessions are lines in its header, as a PR’s are', linesNamed(ls), sayLines(ls));
+        check('its primary session’s says so, first', ls.filter(function (l) { return !!q('.ca-psline-primary', l); }).length === 1 && primaryLeads(ls), sayLines(ls));
+        var home = q('.ca-todoinsp-meta .ca-sessinsp-lane');
+        check('its worktree is on the line of where it stands, and not said again', !!home && saidOnce(ls, home), (home ? home.textContent : 'none') + ': ' + sayLines(ls));
+        var link = q('.ca-pslines-link', head());
+        check('with Link after them', !!link && link.textContent === 'Link');
+        var fields = q('.ca-todofields', head());
+        check('its labels, due date and Add are one line over them', all('.ca-labelchip', fields).length >= 3 && !!(fields.compareDocumentPosition(ls[0]) & Node.DOCUMENT_POSITION_FOLLOWING), all('.ca-labelchip', fields).map(function (c) { return c.textContent; }).join(' | '));
+        check('with no section of their own', all('.ca-todoinsp .ca-insp-sec > .ca-label').map(function (h) { return h.textContent; }).join('|') === 'Description', all('.ca-todoinsp .ca-insp-sec > .ca-label').map(function (h) { return h.textContent; }).join('|'));
+        return folds(head);
       });
   };
 

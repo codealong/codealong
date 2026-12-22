@@ -112,6 +112,11 @@ const quickReady = `await sd.waitFor(() => window.__calls.some((c) => c[0] === '
 const pngPaste = (selector) => `const box = await sd.waitFor(${JSON.stringify(selector)}); box.focus(); const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', { type: 'image/png' })); dt.items.add(new File(['log'], 'send.log', { type: 'text/plain' })); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));`;
 const settings = (section) => [`await sd.click('button[aria-label="Settings"]'); await sd.waitFor('.ca-settings');`, `await sd.click(sd.byText('.ca-settings-nav button', ${JSON.stringify(section)})); await sd.sleep(300);`];
 const first = (selector) => `await sd.click(await sd.waitFor(${JSON.stringify(selector)}));`;
+// Opens Add in a todo's panel (TodoFields.tsx), then the picker it offers there.
+const addTo = (at) => [
+  first('.ca-todoadd-chip > button'),
+  `await sd.waitFor('.ca-todoadd'); [...document.querySelectorAll('.ca-todoadd .ca-menu-item')].at(${at}).click();`,
+];
 // Picks choices behind the View button over the list (ListBar.tsx `ViewMenu`), by their words, and
 // puts the popover away again, so the scene shows the list as they leave it.
 const viewChoices = (...words) => [
@@ -172,9 +177,9 @@ export function scenes(board) {
     { name: 'todo-twolines', view: 'todo', todos: all.todos, steps: viewChoices('Two lines') },
     { name: 'todo-samples', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`] },
     { name: 'todo-jev', view: 'todo', todos: S + 'todos-jev-sample.json', steps: [`const r = [...document.querySelectorAll('.ca-todorow')].find((x) => x.querySelector('.ca-todorow-done')) || document.querySelector('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`] },
-    { name: 'todo-labels', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-labelpick-anchor .ca-labelchip--add, .ca-labelchip--add')] },
-    { name: 'todo-due', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-duenote-show, .ca-duepick-anchor button')] },
-    { name: 'todo-wait', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-waitpick-anchor button')] },
+    { name: 'todo-labels', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, ...addTo(0)] },
+    { name: 'todo-due', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-duenote-show')] },
+    { name: 'todo-wait', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, ...addTo(-1)] },
     { name: 'todo-several', view: 'todo', todos: all.todos, steps: [`const rows = [...document.querySelectorAll('.ca-todorow')]; rows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); rows[2].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, metaKey: true }));`] },
     { name: 'todo-compose', view: 'todo', todos: all.todos, steps: [`await sd.click('.ca-listbar-add');`, `await sd.type('.ca-todonew textarea, .ca-todonew input', 'Write the release notes #docs');`, `const b = sd.byText('.ca-linkbtn', 'done'); if (b) b.click();`] },
     { name: 'canvas', view: 'canvas' },
