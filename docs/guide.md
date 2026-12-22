@@ -7251,9 +7251,9 @@ begins on admission. You can choose activity, titles and text separately in **Sh
 Agents on teammates’ computers can read shared session summaries, including branch names
 and any titles you share. Agents may send those details to their model providers. The
 team command doesn’t give them access to your conversation text.
-To let teammates tell when they're on the same work as your bots, choose **List work your bots
-start and sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
-It lists what your bots start, helpers included, and your sessions on a boundary group's accounts
+To let teammates tell when they're on the same work as your bots, choose **List your bots’ work and
+sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
+It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary group's accounts
 (*Boundary groups*), each with its title, repository, branch, PR, status and activity time. Their
 conversations never open, and a bot's own conversation, reviews of pull requests and headless runs
 stay off the list. For you to see a teammate's, they choose it on their computer.

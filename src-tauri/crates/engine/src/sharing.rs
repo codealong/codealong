@@ -35,8 +35,8 @@ pub struct PublishOptions {
     pub conversations: bool,
     #[serde(default)]
     pub helpers: bool,
-    /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start,
-    /// and sessions on a boundary group's accounts. With `titles`; its conversations never open.
+    /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
+    /// you put under one, and sessions on a boundary group's accounts. With `titles`; its conversations never open.
     #[serde(default, rename = "titlesOnly")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub titles_only: bool,
@@ -200,8 +200,8 @@ impl Publication {
     }
 
     /// The sessions listed by title alone (`PublishOptions::titles_only`): those on a boundary
-    /// group's accounts, whose titles any session may see (boundary.rs), and what a bot started,
-    /// itself or through a helper of its. One already shared with its turns isn't among them, nor
+    /// group's accounts, whose titles any session may see (boundary.rs), and a bot's work: what it
+    /// started, itself or through a helper of its, and what you put under it. One already shared with its turns isn't among them, nor
     /// a review of a pull request, a run a script reads or a fork.
     fn named_sessions<'a>(&self, cfg: &Config, board: &'a Board, outside: &BTreeSet<&String>) -> BTreeSet<&'a str> {
         if !self.options.titles || !self.options.titles_only {
@@ -449,12 +449,14 @@ mod tests {
         review.helper = Some(Helper { pr: Some("test/r#7".into()), ..Default::default() });
         let started = Session { helper: None, ..from("started", "bot", OriginHow::Started) };
         let away = Session { cwd: "/other".into(), ..from("away", "bot", OriginHow::Started) };
+        // One you put under the bot has no origin of its own.
+        let attached = Session { origin: None, ..from("attached", "bot", OriginHow::Started) };
         let mut handed = from("handed", "bot", OriginHow::Started);
         handed.origin.as_mut().unwrap().key = "earlier".into();
         let run = Session { headless: true, ..from("run", "bot", OriginHow::Started) };
         let protected = Session { account: "kept".into(), excerpt: Some("customer details".into()), ..titled("protected") };
         b.lanes[0].sessions.extend([bot, from("child", "bot", OriginHow::Started), from("grandchild", "child", OriginHow::Started), started,
-            from("fork", "bot", OriginHow::Fork), from("orphan", "gone", OriginHow::Started), from("loop", "loop", OriginHow::Started), review, away, run, handed, protected]);
+            from("fork", "bot", OriginHow::Fork), from("orphan", "gone", OriginHow::Started), from("loop", "loop", OriginHow::Started), review, away, run, handed, attached, protected]);
         cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":"kept"}]})).unwrap());
         b.todos.push(Todo { project: "P".into(), title: "Private".into(), sessions: vec!["protected".into()], ..Todo::default() });
         assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
@@ -463,7 +465,7 @@ mod tests {
         let v = p.project_view(&cfg, &b);
         let mut listed: Vec<&str> = v.keys.values().map(String::as_str).collect();
         listed.sort();
-        assert_eq!(listed, ["child", "grandchild", "handed", "private-key", "protected", "started"]);
+        assert_eq!(listed, ["attached", "child", "grandchild", "handed", "private-key", "protected", "started"]);
         for s in &v.feed.worktrees[0].sessions {
             let yours = v.keys[&s.id] == "private-key";
             assert_eq!((s.conversation, s.parent.is_none(), s.title.is_some()), (yours, true, true));
