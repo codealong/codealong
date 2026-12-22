@@ -26,6 +26,13 @@ describe('a PR’s words', () => {
     expect(turn('replyNeeded', { checks: failing })?.text).toBe('1 check fails');
     expect(turn('rereviewAsked', { merge: 'conflicts' })?.text).toBe('Conflicts');
   });
+  it('say first that a teammate’s agent asked you something', () => {
+    const teamAsks = [{ from: 'Alex', text: 'Which scope?' }] as PrItem['teamAsks'];
+    expect([prEndWord(pr({ teamAsks, reviewRequested: true }), 'requested'), prEndWord(pr({ teamAsks, mine: true, checks: failing }))]).toEqual([
+      { text: 'ana · question', tone: 'attn' },
+      { text: 'Question', tone: 'attn' },
+    ]);
+  });
   it('say an approval is of an earlier commit', () => {
     expect(prEndWord(pr({ mine: true, state: 'approved', staleApproval: { commit: '1234567890', by: ['ken'] } as PrItem['staleApproval'] }))?.text).toBe('Stale approval');
   });

@@ -149,7 +149,7 @@ const questionWords = (asks: TeamAsk[]) => asks.map((a) => `${askerOf(a)} asks: 
 
 /** A teammate's agent waits on your answer, ahead of where its review stands: someone's waiting
  *  for your words, which no review state says. */
-function questionPill(pr: PrFacts): PrPill | null {
+export function questionPill(pr: PrFacts): PrPill | null {
   if (!pr.teamAsks?.length || !isOpen(pr.state)) return null;
   return reviewPillOf('attn', pr.teamAsks.length === 1 ? 'Question' : `${pr.teamAsks.length} questions`, questionWords(pr.teamAsks), 'help');
 }
