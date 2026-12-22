@@ -87,12 +87,15 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
    without moving `lastPromptAt`), whether it's a `helper`, and whether it's `finished`, with
    nothing left for them but to read it (*Reading, tagging and suggesting*); `prs` opened,
    approved, sent back, merged or closed; `todos`; `shared`, worktrees a second agent started
-   working in; and `headless`, how many headless runs (`claude -p`, `codex exec`, which a script
+   working in; `teammates`, sessions teammates share that are new (`new`) or turned to other work
+   (`moved`), each with who, repo, branch and title, and `overlaps` where one names the same
+   branch or issue as a session of your user's (*Overlaps*); and `headless`, how many headless runs (`claude -p`, `codex exec`, which a script
    or an agent ran and reads itself) changed in each folder. Those aren't sessions to read or
    overlaps: mention them only when they bear on something else, such as load or a folder's
    owner. `notes` says what it couldn't read this time (PRs while GitHub doesn't answer, sessions
-   and todos while the app starts); those come next tick, so their absence isn't news. If the
-   command fails, say so in one line and stop: the cursor stays, and the next tick picks it up.
+   and todos while the app starts, teammates' sessions); those come next tick, so their absence
+   isn't news. If the command fails, say so in one line and stop: the cursor stays, and the next
+   tick picks it up.
 3. Nothing changed, every waiting session has suggestions or a tag, and nothing in Codealong got
    in your way: end with `Nothing new.` and stop. Codealong folds the tick into a line in your
    conversation, which your user opens only when they want to.
@@ -209,6 +212,16 @@ What costs your user when agents don't know of each other:
 - Peer ping-pong (`chatter` in `codealong changes`): two non-helper sessions exchanging messages
   back and forth, which usually means unclear ownership of a branch, PR or deliverable. Flag the
   pair and suggest consolidating under one owner or making one a helper.
+- A teammate on the same work as one of your user's sessions. Compare both ways: each row in
+  `teammates` against your user's sessions and open PRs, and each new session of your user's
+  against what teammates have under way (`codealong sessions team --project <name> --since 3d`).
+  - `overlaps` on a row, or a run that says a teammate's session may be the same work, means both
+    name one branch or issue. Check it: read your user's session, and say so only if it holds.
+  - Otherwise go by what the titles, branches and repos say the work is, not by a shared word or
+    a file both change: people on one repo touch the same files all day.
+  - A teammate's session on your user's PR is most likely their review of it, not the same work.
+  - You see only what teammates share: titles, never what was said. No match doesn't mean nobody
+    is on it, and a title can mislead, so say it as a question to settle, not a fact.
 - PRs touching the same code: for a PR just opened, `gh pr diff <number> -R <owner/name>
   --name-only` against the repo's other open PRs in that area. Migrations above all: two in one
   release can collide on order or schema.
@@ -219,6 +232,12 @@ What costs your user when agents don't know of each other:
 
 Flag an overlap to your user (`codealong bot say`), and in the note of the sessions' suggestions (a
 suggested reply can tell a session about the other), never by messaging them.
+
+With a teammate's, tell your user alone, once: who, both titles, what makes you think it's one piece
+of work, and what you'd do (leave it to them, carry on, or split it). Whether
+to stop their own session or talk to the teammate is your user's to decide. Don't message the
+teammate or post to the team; their own orchestrator tells them what it finds. Note the pair, so
+you don't bring it up again unless either changes.
 
 ## Lessons
 

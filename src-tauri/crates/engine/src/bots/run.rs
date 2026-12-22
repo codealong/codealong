@@ -508,7 +508,7 @@ mod tests {
         let runs = schedules::Runs { of: [("b-1".to_string(), Track { queued: Some(q.clone()), ..track })].into(), ..Default::default() };
         let file = schedules::File { schedules: vec![s], ..Default::default() };
         let cfg = Config::default();
-        let cx = runner::Cx { cfg: &cfg, noticed: &Default::default(), woke_at: 0, moving: |_| false, crossing: |_| false };
+        let cx = runner::Cx { cfg: &cfg, noticed: &Default::default(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
         let (jobs, _, _) = runner::plan_in(&file, &runs, &board, &Default::default(), &cx, now_ms(), &crate::schedules::rule::Local);
         assert!(matches!(jobs.as_slice(), [runner::Job::Deliver { queued, .. }] if queued.messages.len() == 2), "{jobs:?}");
     }

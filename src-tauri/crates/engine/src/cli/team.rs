@@ -95,7 +95,7 @@ fn select(mut rows: Vec<TeamSessionSummary>, args: &TeamArgs, now: i64) -> Resul
 }
 
 // A teammate's text, including titles and branch names, is untrusted terminal data.
-fn cell(value: &str) -> String {
+pub(super) fn cell(value: &str) -> String {
     value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
@@ -140,7 +140,7 @@ mod tests {
 
     fn rows() -> Vec<TeamSessionSummary> {
         let one = TeamSessionSummary {
-            person: "Alex Smith".into(), project: "Shop".into(), repo: "store/web".into(),
+            id: "teammate:1".into(), person: "Alex Smith".into(), project: "Shop".into(), repo: "store/web".into(),
             branch: Some("cart-retry".into()), title: Some("Invoice error #42".into()),
             status: Status::Working, last_activity: 200_000, pr: Some(107), offline: false,
         };
@@ -185,7 +185,11 @@ mod tests {
             owner: "private-endpoint".into(), person: "private-key".into(), room: "private-room".into(),
             name: "Sam".into(), project: "Shop".into(), offline: false, worktrees: vec![lane.clone(), lane],
         };
-        assert_eq!(serde_json::to_value(summaries(vec![feed])).unwrap(), serde_json::json!([{
+        let mut told = serde_json::to_value(summaries(vec![feed])).unwrap();
+        // Its id tells it from other rows, and says nothing of where it's shared.
+        let id = told[0].as_object_mut().unwrap().remove("id").unwrap();
+        assert!(id.as_str().unwrap().strip_prefix("teammate:").is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit())));
+        assert_eq!(told, serde_json::json!([{
             "person":"Sam", "project":"Shop", "repo":"shop/web", "branch":"cart",
             "title":null, "pr":null, "status":"working", "lastActivity":5, "offline":false
         }]));

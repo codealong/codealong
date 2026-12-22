@@ -212,7 +212,10 @@ Commands:
                 can't be read); todos added, started, done, reopened, set waiting,
                 archived or unarchived; worktrees a second agent started working in
                 (`shared`; not an app's chats, which are listed together for having no
-                folder of yours). Headless runs (`claude -p`, `codex exec`, which a
+                folder of yours); teammates' shared sessions that are new or turned to
+                other work (`teammates`, as `sessions team` lists them, null when they
+                can't be read), with `overlaps` where one names the same branch or issue
+                as a session of yours. Headless runs (`claude -p`, `codex exec`, which a
                 script or an agent started and reads itself) aren't sessions there, nor
                 a second agent: they're counted by the worktree they ran in
                 (`headless`). With them, every session that waits on you now (`waiting`,
@@ -6838,19 +6841,21 @@ session, `codealong` for Codealong's own); PRs in your repos opened, out of draf
 approved, sent back, merged or closed, or asking your review (`prs`, null when they
 can't be read); todos added, started, done, reopened, set waiting, archived or
 unarchived; worktrees a second agent started working in (`shared`; not an app's chats,
-which are listed together for having no folder of yours). Headless runs (`claude -p`,
-`codex exec`, which a script or an agent started and reads itself) aren't sessions
-there, nor a second agent: they're counted by the worktree they ran in (`headless`).
-With them, every session that waits on you now (`waiting`, as `sessions --waiting` lists
-them), each saying whether it has suggested replies or a tag, why Codealong took away
-ones it had (`untagged`, `unsuggested`: it was sent a prompt, or a turn of its started,
-since), and `helper` when it works for another agent or a PR (`start --helper`, an
-automatic review), whose reply is that agent's or PR's to read, not a question for you.
-It prints a `cursor`: give it to --since next time, and what changed is told by
-difference from what this look saw, so a busy app or a GitHub error never makes a
-session or a PR look new. What it couldn't read is said in `notes`, and told once it can
-be. Without --since, or with a duration, it goes by times alone, which can't tell a
-review's change. The session running it is left out
+which are listed together for having no folder of yours); teammates' shared sessions
+that are new or turned to other work (`teammates`, as `sessions team` lists them, null
+when they can't be read), with `overlaps` where one names the same branch or issue as a
+session of yours. Headless runs (`claude -p`, `codex exec`, which a script or an agent
+started and reads itself) aren't sessions there, nor a second agent: they're counted by
+the worktree they ran in (`headless`). With them, every session that waits on you now
+(`waiting`, as `sessions --waiting` lists them), each saying whether it has suggested
+replies or a tag, why Codealong took away ones it had (`untagged`, `unsuggested`: it was
+sent a prompt, or a turn of its started, since), and `helper` when it works for another
+agent or a PR (`start --helper`, an automatic review), whose reply is that agent's or
+PR's to read, not a question for you. It prints a `cursor`: give it to --since next
+time, and what changed is told by difference from what this look saw, so a busy app or a
+GitHub error never makes a session or a PR look new. What it couldn't read is said in
+`notes`, and told once it can be. Without --since, or with a duration, it goes by times
+alone, which can't tell a review's change. The session running it is left out
 
 Usage: codealong changes [OPTIONS]
 

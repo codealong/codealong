@@ -2,7 +2,8 @@
 //! session on a loop (`codealong changes`, the orchestrate skill's tick): sessions that started,
 //! took a turn, ended one, wait on their user or stopped; PRs in the user's repos opened,
 //! reviewed, merged or closed; todos added, started, finished, set waiting or put in review; and worktrees a
-//! second agent started working in. With it, the sessions that wait on the user now, so a quiet
+//! second agent started working in; and teammates' shared sessions that are new, or that turned to
+//! other work. With it, the sessions that wait on the user now, so a quiet
 //! tick is one command. Headless runs (`Session::headless`: `claude -p`, `codex exec`) are
 //! counted by the worktree they ran in rather than told one by one, since a script or an agent
 //! can run hundreds and reads what they say itself, and they don't make a worktree shared. Nor
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::api;
 use crate::board::MovedOn;
 use crate::model::{Board, Lane, Origin, PrItem, PrState, Session, Status};
+use crate::sharing::team::TeamSessionSummary;
 use crate::todos::{Todo, TodoStatus};
 use crate::util::DAY_MS;
 
@@ -37,6 +39,9 @@ const KEEP_MS: i64 = 7 * DAY_MS;
 const KEEP_LOOKS: usize = 12;
 /// How long a PR the board stopped listing keeps its mark.
 const PR_KEPT_MS: i64 = 7 * DAY_MS;
+/// How long a teammate's session that isn't listed keeps its mark: their computer going offline
+/// takes a hosted team's off the list, and its return isn't news.
+const TEAM_KEPT_MS: i64 = 7 * DAY_MS;
 /// How recently a live session must have done something to count as working in its worktree,
 /// besides one working or waiting on its user.
 const ACTIVE_MS: i64 = 60 * 60_000;
@@ -77,6 +82,9 @@ pub struct Look {
     /// message count last reported.
     #[serde(default)]
     pub chatter: Option<Part<u32>>,
+    /// Teammates' shared sessions, by the id an agent knows each by.
+    #[serde(default)]
+    pub teammates: Option<Part<TeammateMark>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -111,6 +119,16 @@ pub struct PrMark {
 
 fn never() -> i64 {
     i64::MIN
+}
+
+/// What a teammate's session is on. Not where it stands: its turns are its own user's to follow.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeammateMark {
+    pub title: Option<String>,
+    pub branch: Option<String>,
+    /// When the team last listed it.
+    pub seen: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -364,6 +382,37 @@ pub struct ChatterRow {
     pub last_at: i64,
 }
 
+/// What happened to a teammate's shared session since the earlier look.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TeammateChange {
+    New,
+    /// Its title or its branch is another: it may be on other work now.
+    Moved,
+}
+
+/// A teammate's shared session that's new or on other work, as `sessions team` lists it: what they
+/// chose to share of it, never what was said in it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeammateRow {
+    pub change: TeammateChange,
+    #[serde(flatten)]
+    pub session: TeamSessionSummary,
+    /// The session of its user's that's plainly the same work (sharing/overlaps.rs). None says
+    /// only that the two name no branch or issue in common.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<TeammateOverlap>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeammateOverlap {
+    pub key: String,
+    pub title: String,
+    pub why: String,
+}
+
 /// What a look found.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -390,13 +439,17 @@ pub struct Changes {
     /// Non-helper peer pairs that crossed the ping-pong chatter threshold since the earlier look.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chatter: Vec<ChatterRow>,
+    /// Teammates' shared sessions that are new or on other work, the newest activity first. None
+    /// when they couldn't be read; empty with no team too.
+    #[serde(default)]
+    pub teammates: Option<Vec<TeammateRow>>,
 }
 
 impl Changes {
     /// Nothing changed and nothing waits on the user without a suggestion or a tag. Headless
     /// runs don't count: what ran them reads them.
     pub fn quiet(&self) -> bool {
-        self.sessions.is_empty() && self.prs.as_ref().map_or(true, Vec::is_empty) && self.todos.is_empty() && self.shared.is_empty() && self.chatter.is_empty()
+        self.sessions.is_empty() && self.prs.as_ref().map_or(true, Vec::is_empty) && self.todos.is_empty() && self.shared.is_empty() && self.chatter.is_empty() && self.teammates.as_ref().is_none_or(Vec::is_empty)
     }
 }
 
@@ -410,6 +463,8 @@ pub struct Sight<'a> {
     /// The todos are there: the app's first scan has ended, and todos.json read. A board without
     /// them has none, and every todo would look removed.
     pub todos: bool,
+    /// Teammates' shared sessions, or none when they couldn't be read.
+    pub team: Option<&'a [TeamSessionSummary]>,
     /// The session asking, which is left out.
     pub me: Option<&'a str>,
     /// Only this project's changes are told; every item is still marked.
@@ -617,7 +672,37 @@ pub fn compare(sight: &Sight, earlier: Option<&Look>, since: i64, now: i64) -> (
         look.shared = earlier.and_then(|l| l.shared.clone());
         look.chatter = earlier.and_then(|l| l.chatter.clone());
     }
+    let team_part = earlier.and_then(|l| l.teammates.as_ref());
+    match sight.team {
+        Some(rows) => {
+            let (told, part) = teammate_changes(board, rows, team_part, since, now);
+            out.teammates = Some(told.into_iter().filter(|r| in_project(&r.session.project)).collect());
+            look.teammates = Some(part);
+        }
+        None => look.teammates = Some(kept(team_part, since)),
+    }
     (out, look)
+}
+
+/// Teammates' shared sessions that are new since `earlier`, or on other work, and their marks. One
+/// with no mark is new only when something was done in it since: someone who starts sharing brings
+/// all of their past work at once.
+fn teammate_changes(board: &Board, rows: &[TeamSessionSummary], earlier: Option<&Part<TeammateMark>>, since: i64, now: i64) -> (Vec<TeammateRow>, Part<TeammateMark>) {
+    let from = earlier.map_or(since, |p| p.at);
+    let mut marks: BTreeMap<String, TeammateMark> = earlier.map(|p| p.marks.iter().filter(|(_, m)| now - m.seen < TEAM_KEPT_MS).map(|(k, m)| (k.clone(), m.clone())).collect()).unwrap_or_default();
+    let mut out = Vec::new();
+    for t in rows {
+        let mark = marks.insert(t.id.clone(), TeammateMark { title: t.title.clone(), branch: t.branch.clone(), seen: now });
+        let change = match mark {
+            None if t.last_activity >= from => TeammateChange::New,
+            Some(m) if m.title != t.title || m.branch != t.branch => TeammateChange::Moved,
+            _ => continue,
+        };
+        let overlaps = crate::sharing::overlaps::overlap(board, t, now).map(|o| TeammateOverlap { key: o.key, title: o.title, why: o.same.words() });
+        out.push(TeammateRow { change, session: t.clone(), overlaps });
+    }
+    out.sort_by_key(|r| -r.session.last_activity);
+    (out, Part { at: now, marks, repos: BTreeMap::new() })
 }
 
 /// The part a look keeps for one it couldn't read: the earlier look's, or with none, one with no
@@ -1003,7 +1088,7 @@ mod tests {
         let t = NOW - 30 * MIN;
         let suggested = Session { suggestions: Some(Default::default()), ..s("c", Status::Unread, t) };
         let b = board(vec![s("a", Status::Unread, t), s("b", Status::Unread, t), suggested], vec![]);
-        let sight = Sight { board: &b, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] };
+        let sight = Sight { board: &b, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] };
         let (mut out, _) = compare(&sight, None, NOW - 60 * MIN, NOW);
         let gone: BTreeMap<String, MovedOn> = [("a".to_string(), MovedOn::Turn { at: NOW - 5 * MIN }), ("c".to_string(), MovedOn::Prompt { at: NOW - 4 * MIN })].into();
         untagged_and_unsuggested(&mut out, &gone, &gone);
@@ -1120,7 +1205,7 @@ mod tests {
     #[test]
     fn a_repo_that_isnt_current_holds_its_time_while_others_move_on() {
         let other = |n: u64, state: PrState| PrItem { key: format!("x/y#{n}"), repo_slug: "x/y".into(), ..pr(n, state) };
-        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] };
+        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] };
         let current = |or: i64, xy: Option<i64>| [("o/r".to_string(), Some(or)), ("x/y".to_string(), xy)].into_iter().collect();
         // The first look comes while x/y has never been read: it goes from where the look begins.
         let closed = PrItem { closed_at: Some(NOW - DAY_MS), ..other(3, PrState::Closed) };
@@ -1143,7 +1228,7 @@ mod tests {
 
     #[test]
     fn a_repo_never_read_keeps_where_the_first_look_began() {
-        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] };
+        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] };
         // x/y is polled but its read has never come, and the board has no PRs of it.
         let unread = |at: i64| Board { github_at: Some(at), github_current: [("o/r".to_string(), Some(at)), ("x/y".to_string(), None)].into_iter().collect(), ..board(vec![], vec![]) };
         let (first_board, second_board) = (unread(NOW - 10 * MIN), unread(NOW + 5 * MIN));
@@ -1159,7 +1244,7 @@ mod tests {
 
     #[test]
     fn a_pr_changes_only_by_github_word_newer_than_its_mark() {
-        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] };
+        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] };
         let at = |t: i64, p: PrItem| Board { github_at: Some(t), github_current: [("o/r".to_string(), Some(t))].into_iter().collect(), ..board(vec![], vec![p]) };
         let read = at(NOW - 10 * MIN, pr(1, PrState::Open));
         let (_, first) = compare(&sight(&read), None, NOW - 15 * MIN, NOW);
@@ -1183,7 +1268,7 @@ mod tests {
         // The board stops listing a closed PR (its repo fails after a restart): its mark stays for a
         // week, so its reopening is told once it's back.
         let closed = PrItem { closed_at: Some(NOW - DAY_MS), ..pr(4, PrState::Closed) };
-        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] };
+        let sight = |b| Sight { board: b, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] };
         let (listed, gone, back) = (board(vec![], vec![closed]), board(vec![], vec![]), board(vec![], vec![pr(4, PrState::Open)]));
         let (_, first) = compare(&sight(&listed), None, NOW - 15 * MIN, NOW);
         let (_, second) = compare(&sight(&gone), Some(&first), first.at, NOW + MIN);
@@ -1195,11 +1280,11 @@ mod tests {
     fn prs_are_as_of_when_github_last_answered_so_an_outage_hides_nothing() {
         // GitHub stopped answering an hour ago; a PR opened during it shows once it answers again.
         let stale = Board { github_at: Some(NOW - 60 * MIN), ..board(vec![], vec![pr(1, PrState::Open)]) };
-        let (_, first) = compare(&Sight { board: &stale, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] }, None, NOW - 2 * 60 * MIN, NOW);
+        let (_, first) = compare(&Sight { board: &stale, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] }, None, NOW - 2 * 60 * MIN, NOW);
         assert_eq!(first.prs.as_ref().unwrap().at, NOW - 60 * MIN);
         let opened = PrItem { created_at: NOW - 30 * MIN, ..pr(2, PrState::Open) };
         let back = Board { github_at: Some(NOW + MIN), ..board(vec![], vec![pr(1, PrState::Open), opened]) };
-        let (out, _) = compare(&Sight { board: &back, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] }, Some(&first), first.at, NOW + 2 * MIN);
+        let (out, _) = compare(&Sight { board: &back, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] }, Some(&first), first.at, NOW + 2 * MIN);
         assert_eq!(out.prs.unwrap().iter().map(|r| (r.key.as_str(), r.change)).collect::<Vec<_>>(), vec![("o/r#2", PrChange::Opened)]);
     }
 
@@ -1211,7 +1296,7 @@ mod tests {
     fn prs_that_cant_be_read_keep_the_earlier_marks_so_nothing_comes_back_new() {
         let since = NOW - 15 * MIN;
         let b = board(vec![], vec![PrItem { created_at: NOW - 20 * MIN, ..pr(1, PrState::Open) }]);
-        let sight = |prs| Sight { board: &b, sessions: true, prs, todos: true, me: None, project: None, skip: &[] };
+        let sight = |prs| Sight { board: &b, sessions: true, prs, todos: true, team: None, me: None, project: None, skip: &[] };
         let (_, first) = compare(&sight(true), None, NOW - 30 * MIN, since);
         assert!(first.prs.as_ref().unwrap().marks.contains_key("o/r#1"));
         // GitHub doesn't answer: PRs aren't told, and the marks stay.
@@ -1220,7 +1305,7 @@ mod tests {
         assert_eq!(second.prs, first.prs);
         // A board whose PRs miss one (its repo didn't answer) keeps its mark; when it's back, it isn't new.
         let empty = board(vec![], vec![]);
-        let (_, third) = compare(&Sight { board: &empty, sessions: true, prs: true, todos: true, me: None, project: None, skip: &[] }, Some(&second), second.at, NOW + MIN);
+        let (_, third) = compare(&Sight { board: &empty, sessions: true, prs: true, todos: true, team: None, me: None, project: None, skip: &[] }, Some(&second), second.at, NOW + MIN);
         assert!(third.prs.as_ref().unwrap().marks.contains_key("o/r#1"));
         let (out, _) = compare(&sight(true), Some(&third), third.at, NOW + 2 * MIN);
         assert_eq!(out.prs, Some(vec![]));
@@ -1230,17 +1315,17 @@ mod tests {
     fn sessions_are_left_alone_until_the_app_has_read_them() {
         let b = board(vec![s("a", Status::Unread, NOW - MIN)], vec![]);
         let earlier = Look { at: NOW - 15 * MIN, sessions: Some(Part { at: NOW - 15 * MIN, marks: BTreeMap::from([("a".to_string(), mark(Status::Working, NOW - MIN))]), repos: BTreeMap::new() }), ..Look::default() };
-        let (out, look) = compare(&Sight { board: &b, sessions: false, prs: false, todos: true, me: None, project: None, skip: &[] }, Some(&earlier), earlier.at, NOW);
+        let (out, look) = compare(&Sight { board: &b, sessions: false, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, Some(&earlier), earlier.at, NOW);
         assert!(out.sessions.is_empty() && !out.notes.is_empty());
         assert_eq!(look.sessions, earlier.sessions);
-        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] }, Some(&earlier), earlier.at, NOW);
+        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, Some(&earlier), earlier.at, NOW);
         assert_eq!(out.sessions.iter().map(|r| (r.key.as_str(), r.change)).collect::<Vec<_>>(), vec![("a", SessionChange::Finished)]);
     }
 
     #[test]
     fn the_asking_session_is_left_out_and_what_waits_is_listed() {
         let b = board(vec![s("me", Status::Unread, NOW - MIN), s("b", Status::Needs, NOW - MIN), s("c", Status::Unread, NOW - DAY_MS)], vec![]);
-        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: Some("me"), project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
+        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: Some("me"), project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
         assert_eq!(out.sessions.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), vec!["b"]);
         let waiting: Vec<(&str, bool)> = out.waiting.iter().map(|w| (w.key.as_str(), w.changed)).collect();
         assert_eq!(waiting, vec![("c", false), ("b", true)]);
@@ -1250,7 +1335,7 @@ mod tests {
     fn a_helper_that_waits_says_its_a_helper() {
         let review = Session { helper: Some(crate::model::Helper { pr: Some("o/r#7".into()), ..Default::default() }), ..s("h", Status::Needs, NOW - MIN) };
         let b = board(vec![review, s("mine", Status::Needs, NOW - 2 * MIN)], vec![]);
-        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
+        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
         let waiting: Vec<(&str, bool)> = out.waiting.iter().map(|w| (w.key.as_str(), w.helper)).collect();
         assert_eq!(waiting, vec![("mine", false), ("h", true)]);
         // Said only of a helper, so an orchestrator's rows stay as they were otherwise.
@@ -1265,7 +1350,7 @@ mod tests {
         let idle_long = Session { live: false, ..s("c", Status::Idle, NOW - DAY_MS) };
         let alone = board(vec![one.clone(), idle_long.clone()], vec![]);
         let both = board(vec![one, two, idle_long], vec![]);
-        let sight = |b| Sight { board: b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] };
+        let sight = |b| Sight { board: b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] };
         let (out, first) = compare(&sight(&alone), None, NOW - 15 * MIN, NOW - 10 * MIN);
         assert!(out.shared.is_empty());
         let (out, second) = compare(&sight(&both), Some(&first), first.at, NOW);
@@ -1278,7 +1363,7 @@ mod tests {
     #[test]
     fn the_asking_session_shares_no_worktree() {
         let b = board(vec![s("a", Status::Working, NOW - MIN), s("me", Status::Working, NOW - MIN)], vec![]);
-        let sight = |me| Sight { board: &b, sessions: true, prs: false, todos: true, me, project: None, skip: &[] };
+        let sight = |me| Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me, project: None, skip: &[] };
         let (out, look) = compare(&sight(Some("me")), None, NOW - 15 * MIN, NOW);
         assert!(out.shared.is_empty());
         assert_eq!(look.shared.unwrap().marks["/r"], vec!["a".to_string()]);
@@ -1295,7 +1380,7 @@ mod tests {
     fn an_apps_chats_share_nothing() {
         let chats = Lane { chats: true, ..lane("/Users/me/.gemini/antigravity-cli/scratch", vec![s("a", Status::Working, NOW - MIN), s("b", Status::Working, NOW - MIN)]) };
         let b = Board { lanes: vec![chats], ..Board::default() };
-        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
+        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
         assert_eq!(out.sessions.len(), 2);
         assert!(out.shared.is_empty());
     }
@@ -1310,7 +1395,7 @@ mod tests {
             ],
             ..Board::default()
         };
-        let (out, look) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
+        let (out, look) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, None, NOW - 15 * MIN, NOW);
         assert_eq!(out.sessions.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), vec!["a"]);
         let counted: Vec<(&str, usize, usize)> = out.headless.iter().map(|h| (h.callsign.as_str(), h.runs, h.working)).collect();
         assert_eq!(counted, vec![("tmp/judge", 3, 2), ("r", 1, 1)]);
@@ -1320,15 +1405,45 @@ mod tests {
         assert!(Changes { sessions: vec![], ..out.clone() }.quiet(), "headless runs alone are quiet");
         // Marked like any session, so the next look tells only what changed again.
         assert!(look.sessions.as_ref().unwrap().marks.contains_key("j3"));
-        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, me: None, project: None, skip: &[] }, Some(&look), look.at, NOW + MIN);
+        let (out, _) = compare(&Sight { board: &b, sessions: true, prs: false, todos: true, team: None, me: None, project: None, skip: &[] }, Some(&look), look.at, NOW + MIN);
         assert!(out.headless.is_empty());
+    }
+
+    #[test]
+    fn a_teammates_session_is_told_when_its_new_or_on_other_work_and_not_for_its_turns() {
+        let mut mine = crate::fixtures::lane("/w", vec![Session { title: "Checkout retries (#42)".into(), ..s("mine", Status::Working, NOW - MIN) }]);
+        (mine.project, mine.repo_slug) = ("P".into(), Some("o/r".into()));
+        let b = Board { lanes: vec![mine], ..Board::default() };
+        let theirs = |id: &str, title: &str, at: i64| TeamSessionSummary {
+            id: id.into(), project: "P".into(), person: "Sam".into(), repo: "o/r".into(), branch: Some("b".into()), pr: None,
+            title: Some(title.into()), status: Status::Working, last_activity: at, offline: false,
+        };
+        let look = |rows: Option<&[TeamSessionSummary]>, earlier: Option<&Look>, since: i64, now: i64| {
+            let (out, look) = compare(&Sight { board: &b, sessions: true, prs: true, todos: true, team: rows, me: None, project: Some("p"), skip: &[] }, earlier, since, now);
+            (out.teammates.map(|t| t.into_iter().map(|r| (r.session.id, r.change, r.overlaps.map(|o| format!("{} {}", o.key, o.why)))).collect::<Vec<_>>()), look)
+        };
+        use TeammateChange::*;
+        let first = [theirs("old", "Search page", NOW - 60 * MIN), theirs("new", "Retry checkouts #42", NOW - MIN), TeamSessionSummary { project: "Docs".into(), ..theirs("docs", "Docs", NOW - MIN) }];
+        let (told, one) = look(Some(&first), None, NOW - 15 * MIN, NOW);
+        assert_eq!(told.unwrap(), vec![("new".to_string(), New, Some("mine both name #42".to_string()))]);
+        // Another turn of it isn't news; other work in it is. One shared for the first time with
+        // nothing done in it since isn't new.
+        let next = [theirs("old", "Billing page", NOW + MIN), theirs("new", "Retry checkouts #42", NOW + 2 * MIN), theirs("late", "Last week's", NOW - 60 * MIN)];
+        let (told, two) = look(Some(&next), Some(&one), one.at, NOW + 5 * MIN);
+        assert_eq!(told.unwrap(), vec![("old".to_string(), Moved, None)]);
+        // Their computer off the list, or a look that couldn't read them, and back: nothing new.
+        let (told, three) = look(Some(&[]), Some(&two), two.at, NOW + 6 * MIN);
+        assert_eq!(told.unwrap(), vec![]);
+        let (told, four) = look(None, Some(&three), three.at, NOW + 7 * MIN);
+        assert_eq!(told, None);
+        assert_eq!(look(Some(&[theirs("new", "Retry checkouts #42", NOW + 8 * MIN)]), Some(&four), four.at, NOW + 9 * MIN).0.unwrap(), vec![]);
     }
 
     #[test]
     fn todos_are_left_alone_until_they_can_be_read() {
         let mut b = board(vec![], vec![]);
         b.todos = vec![todo("t1"), Todo { status: TodoStatus::Done, ..todo("t2") }];
-        let sight = |b, todos| Sight { board: b, sessions: true, prs: false, todos, me: None, project: None, skip: &[] };
+        let sight = |b, todos| Sight { board: b, sessions: true, prs: false, todos, team: None, me: None, project: None, skip: &[] };
         let (_, first) = compare(&sight(&b, true), None, NOW - 15 * MIN, NOW - 10 * MIN);
         assert_eq!(first.todos.as_ref().unwrap().marks.len(), 2);
         // Right after a restart the app's board has no todos yet: none is gone, and the marks stay.
@@ -1348,7 +1463,7 @@ mod tests {
             todos: vec![Todo { created_at: NOW - 90 * MIN, ..todo("t1") }],
             ..Board::default()
         };
-        let sight = |read| Sight { board: &b, sessions: read, prs: false, todos: read, me: None, project: None, skip: &[] };
+        let sight = |read| Sight { board: &b, sessions: read, prs: false, todos: read, team: None, me: None, project: None, skip: &[] };
         // The first look, asked for two hours, comes while the app is starting.
         let (_, first) = compare(&sight(false), None, NOW - 120 * MIN, NOW - 60 * MIN);
         // The next goes from that look, and still tells what happened in the two hours.
@@ -1479,7 +1594,7 @@ mod tests {
         a.peers = vec![peer(&b.key, "Beta", 4, 2)];
         b.peers = vec![peer(&a.key, "Alpha", 4, 2)];
         let board = Board { lanes: vec![crate::fixtures::lane("/r/app", vec![a.clone(), b.clone()])], ..Board::default() };
-        let sight = Sight { board: &board, sessions: true, prs: false, todos: false, me: None, project: None, skip: &[] };
+        let sight = Sight { board: &board, sessions: true, prs: false, todos: false, team: None, me: None, project: None, skip: &[] };
         let (first, look1) = compare(&sight, None, NOW - 60_000, NOW);
         assert_eq!(first.chatter.len(), 1);
         assert_eq!((first.chatter[0].count, first.chatter[0].flips), (4, 2));

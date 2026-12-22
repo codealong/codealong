@@ -59,6 +59,12 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
     };
     let me = find_me(c)?.0;
     c.board()?;
+    // What teammates share is the server's to say: with none running, they're told once it is.
+    let team = c.app.is_some().then(|| c.call_server_typed::<Vec<crate::sharing::team::TeamSessionSummary>>("team_session_index", serde_json::json!({})));
+    if let Some(Err(_)) = &team {
+        notes.push("Teammates: their shared sessions didn't read, so they're told next time.".into());
+    }
+    let team = team.and_then(Result::ok);
     let (from_app, app_up) = (c.from_app, c.app.is_some());
     let board = c.board()?;
     let github = board.notices.iter().find(|n| n.key == "github").map(|n| n.title.clone());
@@ -87,7 +93,7 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
         }
         (None, None) => (None, Vec::new()),
     };
-    let sight = ch::Sight { board, sessions: !board.loading, prs: from_app && board.github_polled, todos, me: me.as_deref(), project: project.as_deref(), skip: &skip };
+    let sight = ch::Sight { board, team: team.as_deref(), sessions: !board.loading, prs: from_app && board.github_polled, todos, me: me.as_deref(), project: project.as_deref(), skip: &skip };
     let (mut out, look) = ch::compare(&sight, earlier.as_ref(), since_ms, now);
     ch::untagged_and_unsuggested(&mut out, &crate::tags::current().gone, &crate::suggestions::current().gone);
     out.cursor = ch::keep(look)?;
@@ -171,6 +177,14 @@ fn print_changes(out: &crate::changes::Changes, now: i64) {
     for s in &out.shared {
         let who: Vec<String> = s.sessions.iter().map(|x| format!("{} ({})", truncate(&x.title, 30), word(&x.status))).collect();
         println!("\nShared: {}{} has {} agents at work: {}", tilde(Path::new(&s.worktree)), if s.main { " (main checkout)" } else { "" }, s.sessions.len(), who.join(", "));
+    }
+    if let Some(team) = out.teammates.as_ref().filter(|t| !t.is_empty()) {
+        println!("\nTeammates");
+        let rows = team.iter().map(|r| {
+            let t = &r.session;
+            vec![word(&r.change), super::team::cell(&t.person), super::team::cell(&t.repo), super::team::cell(t.branch.as_deref().unwrap_or("")), truncate(&super::team::cell(t.title.as_deref().unwrap_or("(title private)")), 50), r.overlaps.as_ref().map(|o| format!("{}: {}", o.why, truncate(&o.title, 30))).unwrap_or_default()]
+        }).collect();
+        print!("{}", table_text(&["CHANGE", "PERSON", "REPO", "BRANCH", "TITLE", "SAME WORK AS"], rows));
     }
     for c in &out.chatter {
         println!("\nChatter: {} ↔ {} exchanged {} messages ({} flips)", truncate(&c.a.title, 30), truncate(&c.b.title, 30), c.count, c.flips);

@@ -144,6 +144,11 @@ pub fn sessions(engine: &Handle, project: Option<&str>) -> Result<Vec<TeamSessio
         .flat_map(|(name, r)| r.sessions(name, &st.local.me, st.live.get(&r.id).unwrap_or(&empty), now)).collect())
 }
 
+/// Teammates' shared sessions as an agent may read them, none while they can't be read.
+pub fn summaries(engine: &Handle) -> Vec<super::team::TeamSessionSummary> {
+    sessions(engine, None).map(super::team::summaries).unwrap_or_default()
+}
+
 pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Option<TeamPresence>) -> Result<Option<TeamView>> {
     let Some(s) = service(engine, false)? else { return Ok(None) };
     let now = now_ms();

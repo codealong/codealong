@@ -33,6 +33,14 @@ impl Key {
         format!("{PREFIX}{room}:{owner}:{id}")
     }
 
+    /// What an agent knows the session by: a hash, so it names neither the room nor the computer,
+    /// and no command takes it for a session's key.
+    pub fn told(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(Key::of(&self.room, &self.owner, &self.id).as_bytes());
+        format!("teammate:{}", data_encoding::HEXLOWER.encode(&hash[..8]))
+    }
+
     /// A teammate's session key, or none for any other.
     pub fn parse(key: &str) -> Option<Key> {
         let mut parts = key.strip_prefix(PREFIX)?.split(':');
