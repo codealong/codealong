@@ -914,6 +914,9 @@ fn env_line(env: &BTreeMap<String, String>) -> String {
 fn icon_value(icon: &super::ProjectPicture) -> toml_edit::Value {
     let mut t = toml_edit::InlineTable::new();
     t.insert("picture", toml_edit::Value::from(icon.picture.as_str()));
+    if let Some(dark) = &icon.dark_picture {
+        t.insert("dark_picture", toml_edit::Value::from(dark.as_str()));
+    }
     if icon.monochrome {
         t.insert("monochrome", toml_edit::Value::from(true));
     }
@@ -1719,7 +1722,8 @@ mod tests {
     fn project_icon_edits_keep_other_settings_and_refuse_a_stale_drawing() {
         let text = "[[projects]]\nname = 'Atlas' # keep\nfolders = ['~/atlas']\n\n[[projects]]\nname = 'Northwind'\n";
         let project = &from_text(text).unwrap().projects[0];
-        let icon = ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true };
+        let icon = ProjectPicture { picture: "0123456789abcdef.png".into(), dark_picture: Some("fedcba9876543210.png".into()), monochrome: true };
+        assert_eq!(icon.files().collect::<Vec<_>>(), ["0123456789abcdef.png", "fedcba9876543210.png"]);
         let chosen = with_project_icon(text, project, Some(&icon)).unwrap();
         let cfg = from_text(&chosen).unwrap();
         assert_eq!(cfg.projects[0].icon.as_ref(), Some(&icon));
@@ -1728,7 +1732,9 @@ mod tests {
         assert_eq!(from_text(&with_config(text, &cfg).unwrap()).unwrap().projects, cfg.projects);
         assert!(with_project_icon(&chosen, project, None).is_err());
         assert_eq!(with_project_icon(&chosen, &cfg.projects[0], None).unwrap(), text);
-        let invalid = ProjectPicture { picture: "../other.png".into(), monochrome: false };
+        let invalid = ProjectPicture { dark_picture: Some("../other.png".into()), ..icon.clone() };
+        assert!(with_project_icon(text, project, Some(&invalid)).is_err());
+        let invalid = ProjectPicture { picture: "../other.png".into(), dark_picture: None, monochrome: false };
         assert!(with_project_icon(text, project, Some(&invalid)).is_err());
         assert!(with_project_icon("", project, Some(&icon)).is_err());
     }

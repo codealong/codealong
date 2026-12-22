@@ -466,7 +466,7 @@ mod tests {
         let owners = crate::orgavatars::project_owners(&engine.cfg.projects, &engine.seeds, |_| None);
         assert_eq!(engine.org_avatars.to_fetch(&owners, Instant::now(), now_ms()), Some(vec!["northwind".to_string()]));
         // Picking a picture while the fetch is in flight wins. Reset reveals the new avatar.
-        let icon = crate::config::ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true };
+        let icon = crate::config::ProjectPicture { picture: "0123456789abcdef.png".into(), dark_picture: None, monochrome: true };
         engine.cfg.projects[0].icon = Some(icon.clone());
         let updated = "data:image/png;base64,R0lGOD==".to_string();
         engine.on_org_avatars(Some(vec![("northwind".into(), crate::orgavatars::Outcome::Avatar(updated.clone()))]));

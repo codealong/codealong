@@ -6303,18 +6303,21 @@ Options:
           Keep a small copy of a PNG (also JPEG, GIF or WebP on macOS). Transparency is
           preserved
 
-      --draw <DESCRIPTION>
-          Draw a new icon from these words alone. Uses an image turn and waits for the
-          result
+      --dark-picture <FILE>
+          A second image to use in dark mode when the artwork needs different colors
 
       --table
           Tables, even when piped
 
-      --monochrome
-          Show a transparent mark in the text color, in light and dark mode
+      --draw <DESCRIPTION>
+          Draw a new icon from these words alone. Uses an image turn and waits for the
+          result
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --monochrome
+          Show a transparent mark in the text color, in light and dark mode
 
       --reset
           Go back to the automatic icon

@@ -918,7 +918,7 @@ impl Engine {
         // Only after reading every source of kept images. An unreadable file would make its
         // pictures look unused.
         if let (false, None, Some(pictures)) = (self.todos_unreadable, self.trouble(Trouble::Config), self.emblems.pictures()) {
-            let icons = self.cfg.projects.iter().filter_map(|p| p.icon.as_ref()).map(|i| format!("{}{}", attachments::IMAGES, i.picture));
+            let icons = self.cfg.projects.iter().filter_map(|p| p.icon.as_ref()).flat_map(|i| i.files()).map(|name| format!("{}{name}", attachments::IMAGES));
             let texts: Vec<String> = self.todos.todos.iter().map(|t| t.description.clone()).chain(pictures).chain(icons).collect();
             let _ = std::thread::Builder::new().name("codealong-attachments".into()).spawn(move || {
                 attachments::collect_garbage(&texts.iter().map(String::as_str).collect::<Vec<_>>());

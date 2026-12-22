@@ -40,8 +40,10 @@ makes the mark follow the surrounding text, including in dark mode. Leave it off
 
 A session can make or regenerate an icon. `codealong project icon Northwind` shows the current
 choice and its local path. Give it `--picture ~/Pictures/northwind.png` to install a new image,
-adding `--monochrome` for a transparent mark. PNG works everywhere, and macOS also reads JPEG,
-GIF and WebP. Or give it `--draw "a green sailboat"` to have the account that draws emblems
+adding `--monochrome` for a single-color mark. If a logo uses different colors in dark mode,
+pair the light image with `--dark-picture ~/Pictures/northwind-dark.png`. Codealong shows the
+version for the app’s current theme. Choosing a new image replaces the pair.
+PNG works everywhere, and macOS also reads JPEG, GIF and WebP. Or give it `--draw "a green sailboat"` to have the account that draws emblems
 draw a new icon from those words. Each drawing uses an image turn. Use `--reset` to restore the
 default. The choice is saved as `icon` in the project's `[[projects]]` table and takes effect
 as soon as the file is saved.
