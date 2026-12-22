@@ -35,7 +35,7 @@ struct State {
     /// What this computer's bots have been asked by their teams (botasks.rs), once read.
     asks: Option<botasks::Asks>,
     /// The teammates' questions the board has shown on their PRs (requests.rs `answered_since`).
-    shown: BTreeSet<String>,
+    shown: requests::Shown,
 }
 
 struct Service {

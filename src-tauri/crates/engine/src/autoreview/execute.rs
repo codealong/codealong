@@ -698,8 +698,9 @@ pub(super) fn codealongs_only(whole: &str) -> bool {
 /// Submits a review of a PR as you for a round's review of `head` (`[reviews] submit`), as
 /// `verdict`: your draft review, its text and comments, else `text` (`without_draft`). Only while
 /// the PR still waits on your review at that commit, and not when your draft holds words of yours.
-/// The draft found is the one submitted, so what's checked is what goes.
-pub(super) fn submit(engine: &Handle, pr: &PrItem, head: &str, verdict: Verdict, text: Option<&str>) -> Went {
+/// The draft found is the one submitted, so what's checked is what goes. `commit` is set to the
+/// commit it was submitted of, which the board hears of once the round is kept (`run`).
+pub(super) fn submit(engine: &Handle, pr: &PrItem, head: &str, verdict: Verdict, text: Option<&str>, commit: &mut Option<Option<String>>) -> Went {
     let reply = author_reply(pr).unwrap_or(0);
     let board = engine.board();
     let cfg = match crate::config::current() {
@@ -722,7 +723,7 @@ pub(super) fn submit(engine: &Handle, pr: &PrItem, head: &str, verdict: Verdict,
     };
     match crate::github::review_with(&pr.repo_slug, pr.number, verdict, &body, draft.as_ref()) {
         Ok(done) => {
-            engine.approved(&pr.repo_slug, pr.number, verdict, done.commit);
+            *commit = Some(done.commit);
             Went::Submitted
         }
         Err(e) => Went::PostFailed(format!("{e:#}")),
@@ -1017,6 +1018,7 @@ pub fn send_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str) -> Resul
 /// Does a job and tells `reviewer` how it went, and the engine, which says a failure as a notice
 /// until a later job goes through.
 pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
+    let mut submitted = None;
     let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &job {
         Job::Review { pr, head, since, prev_diff_hash, seat, by_hand } => review(engine, pr, head, since.as_deref(), prev_diff_hash.as_deref(), seat, *by_hand),
         Job::Read { session, at, .. } => read(engine, session, *at),
@@ -1025,7 +1027,7 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Post { pr, head, review, agent, round, by_hand, reply } => post(engine, pr, head, review, agent, *round, *by_hand, *reply),
         Job::Send { .. } => send(engine, &job, false),
         Job::SendHeld { pr, head, session, handbacks } => send_held(engine, pr, head, session, *handbacks),
-        Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),
+        Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref(), &mut submitted),
         Job::Allow { session, .. } => allow(engine, session),
         Job::Close { key, session, at } => {
             close_unseen(engine, key, session, *at);
@@ -1038,6 +1040,16 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         return;
     }
     let said = reviewer.lock().unwrap_or_else(|e| e.into_inner()).told(&job, went, now_ms());
+    show(engine, &job, said, submitted);
+}
+
+/// Has the board show how a job went. A review it submitted for you comes after the round that
+/// says so, never before: a board with the review alone takes it for yours, and what waits on
+/// your own word (board/teamasks.rs) for answered.
+pub(super) fn show(engine: &Handle, job: &Job, said: Result<(), Said>, submitted: Option<Option<String>>) {
     engine.reviewed(said);
+    if let (Job::Submit { pr, verdict, .. }, Some(commit)) = (job, submitted) {
+        engine.approved(&pr.repo_slug, pr.number, *verdict, commit);
+    }
 }
 
