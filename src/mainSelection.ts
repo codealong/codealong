@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { ListRow } from './boardLists';
 import { BOT_PREFIX, isStandIn } from './bots';
 import type { RefKind } from './canvas/model';
+import { moveDraft } from './drafts';
 import type { LaneItem } from './lanes';
 import type { View } from './mainViews';
 import type { TodoItem } from './todos';
@@ -103,21 +104,25 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
   );
 }
 
-/** Tracks whether the main window's reply composer textarea holds keyboard focus, surviving DOM
- *  removal when a bot's panel remounts across a session takeover so focus returns to the new box
- *  without stealing focus from elsewhere (search bar, list, dialog). */
-function usePanelComposerFocus(): { readonly current: boolean } {
-  const focused = useRef(false);
+/** Whether `el` is a session's or bot's ordinary reply textarea in the main panel (never the New
+ *  session panel's prompt box or a `/side` question box). */
+function isReplyComposer(el: EventTarget | null): el is HTMLTextAreaElement {
+  return el instanceof HTMLTextAreaElement && !!el.closest('.ca-sessinsp:not(.ca-newsess) .ca-composer:not(.is-aside)');
+}
+
+/** Tracks the main panel's focused reply textarea element, surviving DOM removal when a bot's panel
+ *  remounts across a session takeover so focus returns to the new box (re-checking `isReplyComposer`
+ *  at handoff time so toggling `/side` without a new `focusin` never transfers focus to the live bot). */
+function usePanelComposerFocus(): { readonly current: HTMLTextAreaElement | null } {
+  const focused = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    const isComposer = (el: EventTarget | null): boolean =>
-      el instanceof HTMLTextAreaElement && !!el.closest('.ca-sessinsp .ca-composer');
     const onFocusIn = (e: FocusEvent) => {
-      focused.current = isComposer(e.target);
+      focused.current = isReplyComposer(e.target) ? e.target : null;
     };
     const onFocusOut = (e: FocusEvent) => {
-      if (!isComposer(e.target)) return;
+      if (e.target !== focused.current) return;
       if (e.relatedTarget !== null || (e.target instanceof Node && e.target.isConnected)) {
-        focused.current = isComposer(e.relatedTarget);
+        focused.current = isReplyComposer(e.relatedTarget) ? e.relatedTarget : null;
       }
     };
     document.addEventListener('focusin', onFocusIn, true);
@@ -139,13 +144,16 @@ export interface UseSelectedRowInput {
   has: Omit<SelectionHas, 'followedBotId'>;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
   setBoxFocus: Dispatch<SetStateAction<string | null>>;
+  /** Notifies callers that pin UI to `selectedKey` (such as an open New session panel) when a
+   *  bot's session key advances automatically, so they stay open instead of closing on the swap. */
+  onFollowKey?: { readonly current: (fromKey: string, toKey: string) => void };
 }
 
 /** Resolves the selected row for the main window, pins the initial top row once the board loads,
- *  and keeps selection (plus any drilled panel and composer focus) on a bot when another of its
- *  sessions takes over or briefly drops to its stand-in. */
+ *  and keeps selection (plus any drilled panel, unsent draft, and composer focus) on a bot when
+ *  another of its sessions takes over or briefly drops to its stand-in. */
 export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean } {
-  const { view, loading, selectedKey, setSelectedKey, visible, has, setDrill, setBoxFocus } = input;
+  const { view, loading, selectedKey, setSelectedKey, visible, has, setDrill, setBoxFocus, onFollowKey } = input;
   const [followedBot, setFollowedBot] = useState<{ key: string; botId: string } | null>(null);
   const composerFocused = usePanelComposerFocus();
   const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
@@ -176,20 +184,28 @@ export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow 
     if (botFollowed && selectedKey !== null && selectedRowKey !== null && botIdNow !== null) {
       const fromKey = selectedKey;
       const toKey = selectedRowKey;
+      const fromSession = fromKey.split('::')[1] ?? '';
+      const toSession = toKey.split('::')[1] ?? '';
+      moveDraft(fromSession, toSession);
+      onFollowKey?.current(fromKey, toKey);
       setSelectedKey((k) => (k === fromKey ? toKey : k));
       setFollowedBot({ key: toKey, botId: botIdNow });
       setDrill((d) => (d && d.from === fromKey ? { ...d, from: toKey } : d));
-      if (composerFocused.current && !dialogUp()) setBoxFocus(toKey);
+      if (isReplyComposer(composerFocused.current) && !dialogUp() && !document.querySelector('.ca-newsess')) {
+        setBoxFocus(toKey);
+      }
       return;
     }
     const nextKey = selectedKey ?? selectedRowKey;
     if (botIdNow !== null && selectedRowKey !== null && (selectedRowKey === nextKey || sameSession)) {
       const trackKey = nextKey ?? selectedRowKey;
       setFollowedBot((prev) => (prev?.key === trackKey && prev.botId === botIdNow ? prev : { key: trackKey, botId: botIdNow }));
-    } else {
+    } else if (followedBot?.key !== selectedKey) {
+      // Keep the bot association while `selectedKey` is unchanged and the bot temporarily has no
+      // row in this view (e.g. a watched orchestrator bot during its rotation gap).
       setFollowedBot((prev) => (prev === null ? prev : null));
     }
-  }, [loading, view, botFollowed, selectedKey, selectedRowKey, botIdNow, sameSession, setSelectedKey, setDrill, setBoxFocus, composerFocused]);
+  }, [loading, view, botFollowed, selectedKey, selectedRowKey, botIdNow, sameSession, followedBot?.key, setSelectedKey, setDrill, setBoxFocus, composerFocused, onFollowKey]);
 
   return { selected, botFollowed };
 }

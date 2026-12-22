@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, returnQueuedLocked, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftLockManager, type DraftStorage } from './drafts';
+import { addSpoken, addToDraft, answersDraft, draftChange, moveDraft, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, returnQueuedLocked, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftLockManager, type DraftStorage } from './drafts';
 
 /** Local storage as the app's windows share it, in memory. */
 function memoryStorage(): DraftStorage & { items: Map<string, string> } {
@@ -429,5 +429,26 @@ describe('drafts', () => {
     expect(readAnswers('"c"', 'c')).toBeNull();
     expect(readAnswers(JSON.stringify({ call: 'c', picks: { a: ['x', 2], b: 'y' }, own: { a: 'w', b: 3 }, at: -1 }), 'c')).toEqual({ call: 'c', picks: { a: ['x'] }, own: { a: 'w' }, at: 0 });
     expect(readAnswers(JSON.stringify({ call: 'c' }), 'c')).toEqual({ call: 'c', picks: {}, own: {}, at: 0 });
+  });
+
+  it('moves an unsent draft to a replacement key, preserving attachments and existing text', () => {
+    const store = memoryStorage();
+    writeDraft('claude:claude:s23', 'check logs\n\n![image](images/shot.png)', store);
+    expect(moveDraft('claude:claude:s23', 'bot:b-ops', store)).toBe(true);
+    expect(readDraft('claude:claude:s23', store)).toBe('');
+    expect(readDraft('bot:b-ops', store)).toBe('check logs\n\n![image](images/shot.png)');
+
+    // When the target already has text, the moved draft goes ahead of it.
+    writeDraft('claude:claude:s24', 'and alerts', store);
+    expect(moveDraft('bot:b-ops', 'claude:claude:s24', store)).toBe(true);
+    expect(readDraft('bot:b-ops', store)).toBe('');
+    expect(readDraft('claude:claude:s24', store)).toBe('check logs\n\n![image](images/shot.png)\n\nand alerts');
+
+    // Empty, whitespace-only, or same-key moves are no-ops.
+    writeDraft('claude:claude:blank', '   \n', store);
+    expect(moveDraft('claude:claude:blank', 'claude:claude:s24', store)).toBe(false);
+    expect(moveDraft('claude:claude:s24', 'claude:claude:s24', store)).toBe(false);
+    expect(moveDraft('', 'claude:claude:s24', store)).toBe(false);
+    expect(readDraft('claude:claude:s24', store)).toBe('check logs\n\n![image](images/shot.png)\n\nand alerts');
   });
 });
