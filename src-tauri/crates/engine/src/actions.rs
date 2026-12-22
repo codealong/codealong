@@ -1302,6 +1302,26 @@ mod tests {
         assert_eq!(back_for_its_starter(&on(moved_on).0, &from, key), Ok(false));
     }
 
+    /// An agent files its helper as it's told to, though you put it away first: yours stands, so
+    /// its message doesn't bring the helper back (found in Codex's review of #1085).
+    #[test]
+    fn an_agent_marking_done_what_you_put_away_leaves_it_yours() {
+        use crate::model::{DoneKept, Helper, Session, Status};
+        let (boss, key) = ("claude:northwind:boss", "claude:northwind:helper");
+        let from = From::Command(Some(boss.into()));
+        let at = crate::util::now_ms();
+        for done in [Some(DoneKept { at, until: at + crate::util::DAY_MS, ..Default::default() }), None] {
+            let helper = Session { archived: true, live: false, status: Status::Stopped, helper: Some(Helper { parent: Some(boss.into()), report: true, ..Default::default() }), done, ..crate::fixtures::session(key) };
+            let (engine, moved) = Handle::for_tests_archiving(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![crate::fixtures::session(boss), helper])], ..Default::default() });
+            let said = local(&engine, &from, api::SESSION_DONE, key, json!({ "archive": true })).unwrap();
+            assert_eq!(said["done"], false, "nothing to undo: {said}");
+            assert!(said["message"].as_str().unwrap().contains("done with already"), "{said}");
+            let text = json!({ "text": "Make the logo bigger." });
+            assert!(send_prompt(&engine, &Call { key, params: &text, from: &from }).unwrap_err().contains("nothing was sent"));
+            assert!(moved.lock().unwrap().is_empty(), "left where you put it");
+        }
+    }
+
     /// What you write to a bot's session goes in its conversation as yours, as a send and a resume
     /// on it both note it (`ToBot`): a resume once didn't, and the turn it began showed as one you
     /// didn't start, folded away, with nothing of what you wrote. From a window or your phone, as
