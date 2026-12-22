@@ -8060,9 +8060,10 @@ method. Both use your GitHub sign-in, as the PR's merge box does.
 
 Before showing a merge card, Codealong checks with GitHub that the PR is open, ready for
 review, at that commit, in a repo you can write to and using a method the repo allows.
-If any check fails, Codealong tells the bot why and leaves the card out. A repo whose base merges through a queue
-picks the method itself, and the choice adds the PR to the queue. Only one choice of a one-question
-ask can merge. In the ask's tray (the main window, the notch, the waiting window, the peek and a
+If any check fails, Codealong tells the bot why and asks you nothing. A merge queue picks
+the method itself. Only one choice of a one-question ask can merge.
+
+In the ask's tray (the main window, the notch, the waiting window, the peek and a
 bot's face on the desktop) that choice is a card of its own, set apart from the others with the
 merge's mark and merged PRs' purple: the bot's label for it, then in Codealong's words what it
 does, from what GitHub said (the PR's title, repo and number, the commit, *Squash and merge* or

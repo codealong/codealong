@@ -42,7 +42,9 @@ use crate::schedules::{self, Fired};
 /// Keep the bot's prompt, its ask tool and the refusal of a direct merge request in step.
 /// The question goes back to the bot with the answer, even if a new session has taken over.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Check GitHub's `isMergeQueueEnabled` before asking to merge a PR. ",
+    "Before asking to merge a PR and again before merging it, check the queue and head with ",
+    r#"`gh api graphql -f query='{repository(owner:"<owner>",name:"<name>"){pullRequest(number:<n>){isMergeQueueEnabled headRefOid}}}'`. "#,
+    "If you can't verify both, stop and say why. ",
     "Without a queue, ask with plain choices like “Merge now” and “Wait”, omitting `merge` so your user can answer on any device. ",
     "Name the repo, PR, method and commit in the question and keep the full head SHA in your notes. ",
     "Only if your user picks merging it, recheck the head, queue, reviews and required checks. ",
@@ -142,7 +144,7 @@ pub fn offer(w: &AskMerge, b: &MergeBox) -> Result<AskMerge, String> {
         // The queue picks how it merges, whatever the bot said.
         None
     } else {
-        let m = w.method.ok_or_else(|| format!("Say how {key} merges: `method` merge, squash or rebase ({} allows {}).", w.repo, methods_allowed(b)))?;
+        let m = w.method.ok_or_else(|| format!("{key} has no merge queue. Ask with plain choices and omit `merge` so your user can answer on any device. Only for an explicit merge card, include `method` ({} allows {}).", w.repo, methods_allowed(b)))?;
         if !b.methods.contains(&engine_method(m)) {
             return Err(format!("{} doesn't allow {} merges: it allows {}.", w.repo, method_word(m), methods_allowed(b)));
         }
