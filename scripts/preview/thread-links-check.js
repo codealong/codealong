@@ -1,9 +1,10 @@
 // Checks the links in a session's conversation that aren't in a reply: a call that made a page on
 // the web (an artifact Claude Code published) says so under its line, as a link that opens it,
 // and stays in view while the calls around it fold; web links in a tool's output open too, with
-// the output's text as it was; and a call that sent you files lists them under its line with its
-// caption, each opening on a click, and one that's gone says so in a toast; a call that read a file
-// names it in its line, the name opening it and the line offering its menu. The conversation is a
+// the output's text as it was; and a call that presented files shows them as a card in its line's
+// place, with its caption, each opening in the file preview on a click, which says so of one that's
+// gone; a call that read a file names it in its line, the name opening it and the line offering its
+// menu. The conversation is a
 // stand-in, on the first session:
 // @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-links-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=thread-links) it leaves the panel open on it, the publish's
@@ -45,11 +46,6 @@
         item('result', '', 16, { id: 't7', output: '[server]' }),
       ] });
     }
-    // A sent file in a scratch folder that's been cleared since.
-    if (cmd === 'open_file' && /gone/.test((args || {}).path)) {
-      window.__calls.push([cmd, args, options]);
-      return Promise.reject('before.png isn’t on this machine any more.');
-    }
     var p = real(cmd, args, options);
     if (cmd !== 'get_board') return p;
     return p.then(function (board) {
@@ -83,7 +79,7 @@
       check('under its own call’s line', /^Artifact · security-dashboard\.html/.test(tool.querySelector('.ca-thread-toollabel').textContent));
       // Three calls ahead of it fold into a line and the latest of them; it and the one after show.
       var heads = panel('.ca-thread-toollabel').map(function (h) { return h.textContent.split(' · ')[0]; });
-      check('the calls before it fold and it stays in view', panel('.ca-thread-runhead').length === 1 && /^2 tool calls/.test(panel('.ca-thread-runhead')[0].textContent.trim()) && heads.join(',') === 'Bash,Artifact,Bash,SendUserFile,View file', heads.join(','));
+      check('the calls before it fold and it stays in view', panel('.ca-thread-runhead').length === 1 && /^2 tool calls/.test(panel('.ca-thread-runhead')[0].textContent.trim()) && heads.join(',') === 'Bash,Artifact,Bash,View file', heads.join(','));
       made[0].querySelector('a').click();
       return until(function () { return opened().length === 1; }, 3000).then(function () {
         check('a click on it opens the page', opened()[0][1].url === URL, JSON.stringify(opened()[0][1]));
@@ -102,29 +98,28 @@
       });
     })
     .then(function () {
-      // Files a call sent you: listed under its line with what it said of them, each opening.
-      var sent = panel('.ca-thread-sent');
-      check('a call that sent files lists them under its line', sent.length === 1 && /^SendUserFile · dashboard\.png and 1 more/.test(sent[0].closest('.ca-thread-tool').querySelector('.ca-thread-toollabel').textContent), sent.length + '');
-      check('with what it said of them', sent[0].querySelector('.ca-thread-sentcaption').textContent === CAPTION);
-      var files = Array.prototype.slice.call(sent[0].querySelectorAll('button.ca-md-file'));
-      var names = files.map(function (f) { return f.querySelector('.ca-md-file-name').textContent + ' in ' + f.querySelector('.ca-md-file-dir').textContent; });
-      check('each by its name and folder', names.join('|') === 'dashboard.png in ~/projects/halyard/tmp|before.png in /private/tmp/claude-501/-Users-me-projects-halyard/20898bb3/scratchpad/gone', names.join('|'));
-      var opens = function () { return window.__calls.filter(function (c) { return c[0] === 'open_file'; }); };
+      // Files a call presented: a card in its line's place, with what it said of them.
+      var cards = panel('.ca-present');
+      check('a call that presented files shows them as a card', cards.length === 1 && !cards[0].closest('.ca-thread-tool'), cards.length + '');
+      check('with what it said of them', cards[0].querySelector('.ca-present-caption').textContent === CAPTION);
+      var files = Array.prototype.slice.call(cards[0].querySelectorAll('.ca-present-shot'));
+      var names = files.map(function (f) { return f.querySelector('.ca-midcut').textContent; });
+      check('each by its name', names.join('|') === 'dashboard.png|before.png', names.join('|'));
       files[0].click();
-      return until(function () { return opens().length === 1; }, 3000).then(function () {
-        check('a click opens the file', opens()[0][1].path === SENT[0], JSON.stringify(opens()[0][1]));
-        check('and leaves its call closed', !sent[0].closest('.ca-thread-tool').querySelector('.ca-thread-tooldetail'));
+      return until(function () { return q('.ca-fileview'); }, 3000, 'the preview').then(function () {
+        check('a click shows the file', q('.ca-fileview-title').textContent === 'dashboard.png', q('.ca-fileview-title').textContent);
+        q('.ca-fileview-tools [aria-label="Close"]').click();
         files[1].click();
-        return until(function () { var t = document.querySelector('.ca-toast:not(.is-busy)'); return t && /before\.png/.test(t.textContent) ? t : null; }, 3000, 'the toast');
-      }).then(function (toast) {
-        check('one that’s gone says so in a toast', toast.textContent === 'before.png isn’t on this machine any more.', toast.textContent);
-        check('and not under the call', !sent[0].querySelector('.ca-md-file-why'), (sent[0].querySelector('.ca-md-file-why') || {}).textContent);
+        return until(function () { var n = q('.ca-fileview-note'); return n && /It’s gone/.test(n.textContent) ? n : null; }, 3000, 'the one that’s gone');
+      }).then(function () {
+        check('one that’s gone says so', q('.ca-fileview-title').textContent === 'before.png');
+        q('.ca-fileview-tools [aria-label="Close"]').click();
       });
     })
     .then(function () {
       // The folded calls, opened: a link in JSON ends where its string does.
       panel('.ca-thread-runhead')[0].click();
-      return until(function () { return panel('.ca-thread-toollabel').length === 7; }, 3000).then(function () {
+      return until(function () { return panel('.ca-thread-toollabel').length === 6; }, 3000).then(function () {
         var read = panel('.ca-thread-toolhead').filter(function (h) { return /^Read/.test(h.textContent.trim()); })[0];
         read.click();
         return until(function () { return read.parentElement.querySelector('.ca-thread-out'); }, 3000).then(function () {
@@ -135,10 +130,10 @@
           // the call as it was; a right-click on the line offers the file's menu.
           var name = read.querySelector('.ca-thread-toolfile');
           check('a call that read a file names it as a link', !!name && name.textContent === 'slots.json' && name.title === 'Open ' + READ, name ? name.outerHTML : 'none');
-          var opens = function () { return window.__calls.filter(function (c) { return c[0] === 'open_file' && c[1].path === READ; }); };
           name.click();
-          return until(function () { return opens().length === 1; }, 3000).then(function () {
-            check('a click on the name opens the file', true);
+          return until(function () { return q('.ca-fileview'); }, 3000).then(function () {
+            check('a click on the name shows the file', q('.ca-fileview-title').textContent === 'slots.json', q('.ca-fileview-title').textContent);
+            q('.ca-fileview-tools [aria-label="Close"]').click();
             check('and leaves its call open as it was', !!read.parentElement.querySelector('.ca-thread-out'));
             // Each is a button of its own, neither inside another, for the keyboard and a screen
             // reader: the name, and the chevron, which says whether the call is open.

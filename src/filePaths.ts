@@ -1,6 +1,7 @@
-// Paths a conversation writes in backticks, which open on a click (Markdown.tsx `PathCode`). Only
-// a full path, or one under home (`~/…`), can be one, and only once the engine has said something
-// is there (launch.rs `path_kinds`): a route (`/api/v1/users`), a command or a scratch file
+// Paths a conversation writes in backticks, which open on a click (Markdown.tsx `PathCode`). A
+// full path, one under home (`~/…`), or one from the folder the session works in
+// (`drafts/rooms.json`, `relativeIn`) can be one, and only once the engine has said something is
+// there (launch.rs `path_kinds`; fileLooks.ts for one from a folder, or on another machine): a route (`/api/v1/users`), a command or a scratch file
 // cleared since stays as it's written. A window asks once for each path it shows, the paths that
 // come up together in one ask, and keeps what it heard; a path that wasn't there is asked again
 // when it next shows, a while later, since an agent often names a file before writing it.
@@ -14,11 +15,6 @@ import type { PathKind, SentState } from './types';
 export interface PathAt {
   path: string;
   line: number | null;
-}
-
-/** Whether a path names a Markdown file Codealong can preview in place (`read_markdown`). */
-export function isMarkdownFile(path: string): boolean {
-  return /\.(?:md|markdown)$/i.test(path);
 }
 
 /** Parses a local `file://` URL (with optional `localhost`, percent-encoding, `#L12` / `#L12-L20`
@@ -121,6 +117,12 @@ export function localImagePath(target: string): string | null {
   return mediaKind(path) === 'image' ? path : null;
 }
 
+/** A picture written from a folder (`![Plan](img/plan.png)`), by its path from there. */
+export function relativeImagePath(target: string): string | null {
+  const at = relativeAt(target);
+  return at && mediaKind(`/${at.path}`) === 'image' ? at.path : null;
+}
+
 /** A path written as a Markdown link's target, which is a URL: there a space, which a bare target
  *  can't hold, is `%20` (`/Users/me/Library/Application%20Support/…`), and the file is the one
  *  the escapes spell. A `%` that starts no escape (`50% off.png`) leaves the path as written. */
@@ -146,6 +148,37 @@ export function pathIn(code: string): PathAt | null {
   if (named.length < (path.startsWith('~/') ? 1 : 2) || named.length < parts.length - 1) return null;
   return { path, line: m?.[2] ? Number(m[2]) : null };
 }
+
+/** A path written from a folder (`img/plan.png`, `../notes.md#L4`), as a link's or a picture's
+ *  target, with the line it points at: its escapes spelled out, no `./` at its start, and nothing
+ *  of a page's `#part` or `?query`. Null for a full path, a web address, or a place in the page
+ *  itself. The engine reads one the same way (sentfile/cited.rs `relative_path`). */
+export function relativeAt(target: string): PathAt | null {
+  const raw = target.trim().replace(/^<(.+)>$/, '$1').replace(/\s+(?:"[^"]*"|'[^']*')$/, '');
+  if (!raw || raw.length > 1024 || /^[/~#?]/.test(raw) || /[\\\n]/.test(raw) || raw.includes('//')) return null;
+  const [path, ...hash] = raw.split('#');
+  const anchor = /^L?(\d+)(?:-L?\d+)?$/i.exec(hash.join('#'));
+  const m = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(path.split('?')[0]);
+  const bare = unescaped(m?.[1] ?? '').replace(/^\.\//, '');
+  // `mailto:…`, `C:…`, `crate::module`: something else's name.
+  if (!bare || bare === '.' || bare.includes(':')) return null;
+  const line = m?.[2] ?? anchor?.[1];
+  return { path: bare, line: line ? Number(line) : null };
+}
+
+/** The path from a folder a piece of code may be: one with a folder in it, or a name with an
+ *  extension; no spaces, and none of what a command or an expression is written with. Whether
+ *  it's there is the engine's to say (sentfile/cited.rs `looks_like_a_path` is the same). */
+export function relativeIn(code: string): PathAt | null {
+  if (code !== code.trim() || /^[-@$]/.test(code) || /[\s*<>|"'$;=,{}`!]/.test(code)) return null;
+  const at = relativeAt(code);
+  if (!at) return null;
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(at.path)?.[1];
+  return at.path.includes('/') || (ext && /[A-Za-z]/.test(ext) && !at.path.startsWith('.')) ? at : null;
+}
+
+/** Whether a path is a full one, or under home, rather than from a folder. */
+export const isFullPath = (path: string) => /^(\/|~\/|~$|[A-Za-z]:[\\/]|\\\\)/.test(path);
 
 /** What a path is, as this window last heard, and when. */
 const known = new Map<string, { kind: PathKind | null; at: number }>();

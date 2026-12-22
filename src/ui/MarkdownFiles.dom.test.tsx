@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as contextMenu from '../contextMenu';
+import type { FileAt, FileEntry } from '../types';
 import { drawerOf } from '../terminals';
 import { ItemAt, PICTURES_AT_ONCE, PicturesFrom } from './awayPictures';
 import { ImagesFrom } from './DescriptionEditor';
@@ -32,8 +33,21 @@ function mount(node: React.ReactNode) {
   };
 }
 
+/** What the app says of files here: each path's text, or null for a file that isn't text. */
+function filesHere(files: Record<string, string | null>, more: Partial<FileEntry> = {}) {
+  const entry = (path: string): FileEntry | null => (path in files ? { path, shown: path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file', size: files[path]?.length ?? 9, changed: 1, ...more } : null);
+  engine.answer('file_look', (args: Record<string, unknown>) => (args.files as FileAt[]).map((at) => entry(at.path)));
+  engine.answer('file_text', (args: Record<string, unknown>) => {
+    const text = files[args.path as string];
+    return text == null ? { kind: 'binary' } : { kind: 'text', text, clipped: false };
+  });
+}
+const preview = () => document.body.querySelector('.ca-dialog.ca-fileview');
+const titleOf = (el: Element | null | undefined) => el?.querySelector('.ca-fileview-title')?.textContent;
+const closeIt = () => act(() => preview()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+
 describe('local file links, images and Markdown previews', () => {
-  it('opens a file:// Markdown link in the in-app preview dialog with carousel navigation, and opens #L anchors in the editor', async () => {
+  it('opens a file:// link in the file preview, a document with its carousel and code at its #L line', async () => {
     const MD = '/Users/me/.gemini/antigravity-cli/brain/id/mocks.md';
     const RS = '/Users/me/projects/app/src/main.rs';
     const IMG_A = '/Users/me/.gemini/antigravity-cli/brain/id/light.png';
@@ -45,20 +59,9 @@ describe('local file links, images and Markdown previews', () => {
     });
     engine.answer('sent_files', (args: Record<string, unknown>) => (args.paths as string[]).map(() => 'here'));
     engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
-    engine.answer('read_markdown', (args: Record<string, unknown>) => {
-      expect(args.path).toBe(MD);
-      return {
-        kind: 'text',
-        text: [
-          '# Mocks',
-          '',
-          '````carousel',
-          `![Light mode](${IMG_A})`,
-          '<!-- slide -->',
-          `![Dark mode](${IMG_B})`,
-          '````',
-        ].join('\n'),
-      };
+    filesHere({
+      [MD]: ['# Mocks', '', '````carousel', `![Light mode](${IMG_A})`, '<!-- slide -->', `![Dark mode](${IMG_B})`, '````'].join('\n'),
+      [RS]: Array.from({ length: 60 }, (_, i) => `let a${i + 1} = ${i};`).join('\n'),
     });
 
     const view = mount(
@@ -71,18 +74,23 @@ describe('local file links, images and Markdown previews', () => {
     const links = [...view.el.querySelectorAll('a.ca-md-a')];
     expect(links.map((a) => a.textContent)).toEqual(['mocks.md', 'main.rs']);
 
-    // Clicking a line-anchored file:// link opens it in the editor at that line.
+    // One with a line shows it there, and Open in Zed goes on to it.
     act(() => links[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     await settle();
+    await settle();
+    expect(titleOf(preview())).toBe('main.rs');
+    expect(preview()!.querySelector('.ca-fileview-ln.is-at code')?.textContent).toBe('let a42 = 41;');
+    act(() => preview()!.querySelector<HTMLButtonElement>('button[aria-label="Open in Zed"]')!.click());
+    await settle();
     expect(engine.sent('edit_file')).toEqual([{ path: RS, line: 42 }]);
+    closeIt();
 
-    // Clicking a file:// Markdown link opens the in-app preview dialog and renders the carousel.
+    // A Markdown document renders, its carousel too.
     act(() => links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     await settle();
     await settle();
-    const dlg = document.body.querySelector('.ca-dialog.ca-mdpreview');
-    expect(dlg).not.toBeNull();
-    expect(dlg?.querySelector('h2')?.textContent).toBe('mocks.md');
+    const dlg = preview();
+    expect(titleOf(dlg)).toBe('mocks.md');
     expect(dlg?.querySelector('.ca-md-carousel-head')?.textContent).toContain('Slide 1 of 2');
     expect(dlg?.querySelector('.ca-md-carousel img')?.getAttribute('alt')).toBe('Light mode');
 
@@ -250,40 +258,12 @@ describe('local file links, images and Markdown previews', () => {
     view.unmount();
   });
 
-  it('previews a Markdown artifact listed in SentFiles and handles asksFirst before reading', async () => {
-    const DOC = '/Users/me/Documents/plan.md';
-    engine.answer('sent_files', () => []);
-    engine.answer('your_editor', () => ({ id: 'cursor', name: 'Cursor' }));
-    engine.answer('read_markdown', (args: Record<string, unknown>) => {
-      if (!args.asked) return { kind: 'asksFirst' };
-      return { kind: 'text', text: '# Plan\n\nReady to build.' };
-    });
-
-    const view = mount(<SentFiles sent={{ files: [DOC], caption: 'Review the plan' }} at={7} />);
-    await settle();
-    const btn = view.el.querySelector('button.ca-md-file') as HTMLButtonElement;
-    expect(btn.title).toBe(`Preview ${DOC}`);
-
-    act(() => btn.click());
-    await settle();
-    await settle();
-    const dlg = document.body.querySelector('.ca-dialog.ca-mdpreview')!;
-    expect(dlg.querySelector('.ca-mdpreview-ask')).not.toBeNull();
-
-    const allow = dlg.querySelector('.ca-mdpreview-ask button') as HTMLButtonElement;
-    act(() => allow.click());
-    await settle();
-    await settle();
-    expect(dlg.textContent).toContain('Ready to build.');
-
-    view.unmount();
-  });
-
   it('copies a picture as a picture from its right-click: one an agent wrote, sent or you pasted', async () => {
     const LOCAL = '/Users/me/projects/atlas/shot.png';
     const SENT = '/Users/me/projects/atlas/sent.jpg';
     const KEPT = '0123456789abcdef.png';
     engine.answer('sent_files', (args: Record<string, unknown>) => (args.paths as string[]).map(() => 'here'));
+    filesHere({ [SENT]: null });
     engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
     engine.answer('your_terminal', () => ({ id: 'codealong', name: 'Codealong' }));
     let shown: contextMenu.MenuSpec = [];
@@ -300,16 +280,16 @@ describe('local file links, images and Markdown previews', () => {
       const view = mount(
         <div onContextMenu={message}>
           <Markdown text={`![shot](${LOCAL})\n\n![pasted](images/${KEPT})`} />
-          <SentFiles sent={{ files: [SENT], caption: '' }} at={3} />
+          <SentFiles sent={{ files: [SENT], caption: '' }} cursor={3} n={0} />
         </div>,
       );
       await settle();
       await settle();
-      const [local, kept, sent] = ['.ca-md-img .ca-desc-img', '.ca-desc-img:not(.ca-md-img .ca-desc-img)', '.ca-thread-sentbox.is-image'].map((q) => view.el.querySelector(q)!);
+      const [local, kept, sent] = ['.ca-md-img .ca-desc-img', '.ca-desc-img:not(.ca-md-img .ca-desc-img)', '.ca-present-shot'].map((q) => view.el.querySelector(q)!);
 
       rightClick(local);
       await settle();
-      expect(labels()).toEqual(['Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy image', 'Copy path']);
+      expect(labels()).toEqual(['Preview', 'Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy image', 'Copy path']);
       pick('Copy image');
       rightClick(sent);
       await settle();
@@ -382,7 +362,7 @@ describe('local file links, images and Markdown previews', () => {
 
       act(() => codes[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
       await settle();
-      expect(labels()).toEqual(['Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open in Rex', '-', 'Copy path']);
+      expect(labels()).toEqual(['Look inside', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open in Rex', '-', 'Copy path']);
       pick('New terminal in Codealong');
       await settle();
       expect(engine.sent('terminal_open')[0]).toMatchObject({ key: 'claude:claude:s1', folder: FOLDER });
@@ -393,7 +373,7 @@ describe('local file links, images and Markdown previews', () => {
 
       act(() => codes[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
       await settle();
-      expect(labels()).toEqual(['Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open folder in Rex', '-', 'Copy path']);
+      expect(labels()).toEqual(['Preview', 'Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open folder in Rex', '-', 'Copy path']);
       pick('Open folder in Rex');
       await settle();
       expect(engine.sent('terminal_file')).toEqual([{ path: FOLDER }, { path: FILE }]);
@@ -407,7 +387,7 @@ describe('local file links, images and Markdown previews', () => {
       const folderCode = outside.el.querySelector('.ca-ic-path')!;
       act(() => folderCode.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
       await settle();
-      expect(labels()).toEqual(['Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy path']);
+      expect(labels()).toEqual(['Look inside', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy path']);
       pick('New terminal in Codealong');
       await settle();
       expect(engine.sent('terminal_open')[1]).toMatchObject({ key: '', folder: FOLDER });
@@ -417,7 +397,7 @@ describe('local file links, images and Markdown previews', () => {
     }
   });
 
-  it('renders angle-bracket and bare local file Markdown links (including spaces, bold, and tables) and opens them on click', async () => {
+  it('renders angle-bracket and bare local file Markdown links (including spaces, bold, and tables) and previews them on click', async () => {
     const BRIEF = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/brief (final).pdf';
     const ZIP = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/datasets.zip';
     const DOC = '~/projects/northwind/guide.md';
@@ -430,7 +410,7 @@ describe('local file links, images and Markdown previews', () => {
     engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
     engine.answer('open_file', () => null);
     engine.answer('edit_file', () => null);
-    engine.answer('read_markdown', () => ({ kind: 'text', text: '# Guide\n\nHello.' }));
+    filesHere({ [BRIEF]: null, [ZIP]: null, [PAGE]: 'export default 1;', [DOC]: '# Guide\n\nHello.' });
 
     const md = [
       `**[View the side-by-side comparison](<${BRIEF}>)**`,
@@ -455,22 +435,26 @@ describe('local file links, images and Markdown previews', () => {
     expect(view.el.textContent).toContain('Gone');
     expect(view.el.textContent).toContain(`[Unquoted space](${PREFIX} draft.pdf)`);
 
-    act(() => links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    const click = async (link: Element) => {
+      act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await settle();
+      await settle();
+      return titleOf(preview());
+    };
+    // One Codealong can't show says so, and opens in its app from there.
+    expect(await click(links[0])).toBe('brief (final).pdf');
+    expect(preview()!.querySelector('.ca-fileview-note')?.textContent).toContain('Codealong can’t show PDFs. Open it in an app that can.');
+    act(() => preview()!.querySelector<HTMLButtonElement>('.ca-fileview-acts button')!.click());
     await settle();
-    act(() => links[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
-    await settle();
-    expect(engine.sent('open_file')).toEqual([{ path: BRIEF }, { path: ZIP }]);
-
-    // Balanced parentheses in bare path open the full path in the editor at line 10.
-    act(() => links[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
-    await settle();
-    expect(engine.sent('edit_file')).toEqual([{ path: PAGE, line: 10 }]);
-
-    // Markdown file link opens in-app preview.
-    act(() => links[3].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
-    await settle();
-    await settle();
-    expect(document.body.querySelector('.ca-dialog.ca-mdpreview h2')?.textContent).toBe('guide.md');
+    expect(engine.sent('open_file')).toEqual([{ path: BRIEF }]);
+    closeIt();
+    expect(await click(links[1])).toBe('datasets.zip');
+    closeIt();
+    // Balanced parentheses in a bare path are the path's.
+    expect(await click(links[2])).toBe('page.tsx');
+    closeIt();
+    expect(await click(links[3])).toBe('guide.md');
+    expect(preview()!.querySelector('.ca-fileview-doc')?.textContent).toContain('Hello.');
 
     view.unmount();
   });
@@ -482,10 +466,16 @@ describe('local file links, images and Markdown previews', () => {
     engine.answer('open_file', () => {
       throw new Error(SLOW);
     });
+    engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+    engine.answer('your_terminal', () => ({ id: 'codealong', name: 'Codealong' }));
+    const spy = vi.spyOn(contextMenu, 'showContextMenu').mockImplementation(async (spec) => {
+      spec.find((i): i is contextMenu.MenuAction => i !== 'separator' && !('items' in i) && i.label === 'Open')!.run();
+    });
     const click = async (el: HTMLElement) => {
       const link = el.querySelector('a.ca-md-a');
       expect(link?.textContent).toBe('Plan and mocks');
-      act(() => link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      act(() => link?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      await settle();
       await settle();
     };
     const md = `See [Plan and mocks](<${PLAN}>) for the release criteria.`;
@@ -514,5 +504,6 @@ describe('local file links, images and Markdown previews', () => {
     await click(alone.el);
     expect(alone.el.querySelector('.ca-md-file-why')?.textContent).toBe(SLOW);
     alone.unmount();
+    spy.mockRestore();
   });
 });

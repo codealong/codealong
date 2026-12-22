@@ -30,7 +30,7 @@ export const PICTURES_AT_ONCE = 2;
 const asking = new Map<string, { out: number; waiting: (() => void)[] }>();
 
 /** `ask`, once fewer than `PICTURES_AT_ONCE` pictures are being asked of the machine `key` is on. */
-function inTurn<T>(key: string, ask: () => Promise<T>): Promise<T> {
+export function inTurn<T>(key: string, ask: () => Promise<T>): Promise<T> {
   const machine = key.slice(0, key.indexOf(':') + 1) || key;
   const line = asking.get(machine) ?? { out: 0, waiting: [] };
   asking.set(machine, line);

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+pub use crate::actions::Pulled;
 use crate::util::{self, words};
 use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
@@ -1848,6 +1849,38 @@ calls! {
     fn session_picture(c, key: String, cursor: u64, n: u32, path: String) -> Result<String, String> {
         actions::picture_from(&c.engine, &c.peers, &key, (cursor, n), &path)
     }
+
+    /// The files and folders a session presented to you (`codealong present`, a harness's own
+    /// tool), each call's with what it said of them, on whichever machine it is (presented.rs).
+    fn session_files(c, key: String) -> Result<api::SessionFiles, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FILES, &key, actions::params::Session::default())?)
+    }
+
+    /// What each file a session on another machine names is there; none for one that isn't. This
+    /// machine's own are the app's to look up (`file_look`).
+    fn session_file_stat(c, key: String, files: Vec<api::FileAt>) -> Result<Vec<Option<api::FileEntry>>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FILE_STAT, &key, actions::params::FileStat { files, ..Default::default() })?)
+    }
+
+    /// What's in a folder a session on another machine names; `asked` says you clicked to show
+    /// one macOS asks about there first.
+    fn session_folder(c, key: String, at: api::FileAt, asked: bool) -> Result<api::FolderList, String> {
+        app_only_asked(c, asked)?;
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FOLDER_LIST, &key, actions::params::FolderList { at, asked, ..Default::default() })?)
+    }
+
+    /// Brings the next part of a file a session on another machine names, kept here as it comes
+    /// (actions/files.rs `pull`): how much has, and where it is once it's whole.
+    fn session_file_pull(c, key: String, at: api::FileAt, asked: bool) -> Result<Pulled, String> {
+        app_only_asked(c, asked)?;
+        actions::pull(&c.engine, &c.peers, &key, &at, asked)
+    }
+}
+
+/// `asked` is a click in the app's own windows: whatever else calls the server isn't you, and
+/// macOS's question on another machine isn't its to bring up.
+fn app_only_asked(c: &Ctx, asked: bool) -> Result<(), String> {
+    if asked { app_only(c, "A file in a folder macOS protects is shown only by a click in Codealong's windows.") } else { Ok(()) }
 }
 
 #[cfg(test)]

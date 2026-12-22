@@ -31,5 +31,7 @@ export function mediaKind(path: string): MediaKind | null {
   if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) return null;
   const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? (KINDS[name.slice(dot + 1).toLowerCase()] ?? null) : null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  // Its own entry, never what every object has: a file can be named anything.
+  return dot > 0 && Object.hasOwn(KINDS, ext) ? KINDS[ext] : null;
 }

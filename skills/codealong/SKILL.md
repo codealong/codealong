@@ -1,6 +1,6 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, checking teammates' shared sessions or sharing a session link, messaging or linking a session/todo, paging your user's phone, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, checking teammates' shared sessions or sharing a session link, messaging or linking a session/todo, presenting files you made to your user, paging your user's phone, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
@@ -889,6 +889,28 @@ but only while every connection to Chrome's debugging port comes from a chrome-d
   their screen is locked, and while another program is connected.
 - A `chrome-devtools` server started before Codealong had this doesn't ask for it: reconnecting
   the MCP server (`/mcp` in Claude Code) or a new session does.
+
+## Showing your user what you made
+
+`codealong present <path>… --caption "<what they are>"` puts files and folders in front of your
+user: images, films, recordings, documents, pages, code, or a whole folder of them. They show as a
+card in your session's conversation where you ran it, images and players in place and a folder to
+look through, and stay on the session's list of files. Your user can be at another of their
+machines, or on their phone: the files show there too, read from this one.
+
+- **Present finished work made to be looked at** (renders, screenshots, a report, a mock), once
+  it's done. A path you only write in a reply (`` `docs/plan.md` ``, in full or from the folder you
+  work in) opens on a click as well, but isn't on the list: that's right for a file you mention.
+- **One call for what goes together**, with a caption that says what it is in a sentence. Present a
+  folder rather than its forty files; hidden files in it aren't shown.
+- **Name real paths.** Each has to be there, or nothing is presented. Write them out rather than
+  through a shell variable, and leave them where they are afterwards: they're read as they're
+  opened.
+- **`warnings` in what it prints** says when one is in a folder macOS protects (Desktop,
+  Documents, Downloads, a removable volume): it shows only once your user clicks to, and may bring
+  up a question on this machine's screen. Put a copy in your worktree or a temporary folder.
+- Where your harness has its own way to hand over a file (Claude Code's SendUserFile, an
+  Antigravity artifact), either shows the same. In the others, this is the way.
 
 ## Running a command in your user's terminal
 

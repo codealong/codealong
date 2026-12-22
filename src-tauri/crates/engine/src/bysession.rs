@@ -1,5 +1,6 @@
 //! A file of what agents put on sessions, by the session's key, while the session hasn't moved
-//! on: tags (tags.rs) and replies suggested (suggestions.rs) are each one. Putting one on in
+//! on: tags (tags.rs) and replies suggested (suggestions.rs) are each one, and so are the files
+//! each presented (presented.rs), which stay whatever it does. Putting one on in
 //! place of another, taking away those not put on again since a time while keeping what moved
 //! each session on in their place (`Kept::gone`, for `codealong changes`), leaving out what's
 //! older than a week as the file changes, and the file as last read, read again when it changes.
@@ -69,6 +70,15 @@ impl<T: Stamped + Clone + PartialEq + Serialize + DeserializeOwned> File<T> {
             changed || moved
         })?;
         Ok(changed)
+    }
+
+    /// Puts on the session `key` what `f` makes of what it had, read and written in one step.
+    pub fn update(&self, path: &Path, key: &str, now: i64, f: impl FnOnce(Option<T>) -> T) -> Result<()> {
+        self.change(path, now, |s| {
+            let was = s.sessions.remove(key);
+            s.sessions.insert(key.to_string(), f(was));
+            true
+        })
     }
 
     /// Takes away what's on these sessions, when it was put on at the time given with each, so

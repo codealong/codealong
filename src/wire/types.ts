@@ -2833,6 +2833,56 @@ dashboards?: boolean,
  */
 heartbeat?: boolean, };
 
+export type FileAt = { cursor: number, n: number, path: string, 
+/**
+ * Inside the folder at `path`: the way there from it, `light/hero.png`.
+ */
+entry?: string, 
+/**
+ * What a Markdown file or HTML page names in itself, as it writes it (`img/plan.png`): of
+ * the page at `path`, or, where `path` is a folder, of the one at `entry` in it. A folder a
+ * Markdown file at `path` names can be opened too, `entry` being inside that one then.
+ */
+asset?: string, };
+
+export type FileBundle = { 
+/**
+ * The call's place in the conversation (`FileAt`). One Codealong only kept a note of
+ * (`codealong present` run by a script) has no call: `n` is `NOTED`, and `cursor` its time.
+ */
+cursor: number, n: number, at: number, caption?: string, files: Array<FileEntry>, };
+
+export type FileEntry = { 
+/**
+ * Its full path on its machine.
+ */
+path: string, 
+/**
+ * The path with its machine's home as `~`, to show.
+ */
+shown: string, name: string, kind: FileKind, 
+/**
+ * A file's bytes.
+ */
+size: number, 
+/**
+ * When it last changed, in milliseconds since the epoch.
+ */
+changed: number, 
+/**
+ * macOS asks before it's read, on the screen of the machine it's on: it's read only for
+ * someone who said to (`asked`).
+ */
+protected?: boolean, 
+/**
+ * What's in a folder; none for one that wasn't looked into.
+ */
+holds?: FolderHolds, };
+
+export type FileKind = "file" | "folder" | "gone";
+
+export type FileText = { "kind": "text", text: string, clipped: boolean, } | { "kind": "binary" } | { "kind": "asksFirst" };
+
 export type Finished = { 
 /**
  * Something besides its last reply says so: a PR of its merged, a todo of its done, or its
@@ -2844,6 +2894,31 @@ sure: boolean,
  * Why, each in a few words, what's known first: `#12 merged`, `todo done`.
  */
 why: Array<string>, };
+
+export type FolderHolds = { images: number, others: number, bytes: number, 
+/**
+ * There's more than was counted.
+ */
+more?: boolean, 
+/**
+ * The first few pictures right in it, by name, for a card to show.
+ */
+peek?: Array<string>, 
+/**
+ * The first few files right in it, by name.
+ */
+names?: Array<string>, };
+
+export type FolderList = { folder: FileEntry, 
+/**
+ * What's right in it, by name, its folders among them; none in one macOS asks about first
+ * (`FileEntry::protected`) until it's asked for.
+ */
+entries: Array<FileEntry>, 
+/**
+ * It holds more than were listed.
+ */
+more?: boolean, };
 
 export type FolderLook = { 
 /**
@@ -3845,8 +3920,6 @@ who: string,
  */
 level: number, };
 
-export type MarkdownRead = { "kind": "text", text: string, } | { "kind": "asksFirst" };
-
 export type Mcp = { account: string, 
 /**
  * Connectors first, then its settings' servers, then its plugins', each once.
@@ -4343,6 +4416,8 @@ max_rounds?: number,
 drafts?: boolean, };
 
 export type OwnReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, prompt?: string | null, send?: boolean | null, send_comments?: boolean | null, max_rounds?: number | null, drafts?: boolean | null, };
+
+export type PageFrom = { key: string, at: FileAt, };
 
 export type PageRect = { x: number, y: number, w: number, h: number, };
 
@@ -5141,6 +5216,8 @@ rerequest_after_fixes?: boolean,
 reviews_first?: boolean, };
 
 export type PullRequestsPatch = { nudge_by_default?: boolean | null, nudge_about?: NudgeAbout | null, triage_nudges?: boolean | null, nudge_bots?: Array<string> | null, rerequest_after_fixes?: boolean | null, reviews_first?: boolean | null, };
+
+export type Pulled = { got: number, size: number, path?: string, };
 
 export type Pulse = { 
 /**
@@ -6739,6 +6816,8 @@ current?: boolean,
  * The bot is paused: the schedules that wake it are skipped.
  */
 paused?: boolean, };
+
+export type SessionFiles = { bundles: Array<FileBundle>, };
 
 export type SessionHostApp = { 
 /**

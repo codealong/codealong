@@ -1,0 +1,51 @@
+{
+  "version": 3,
+  "eye_height_m": 1.55,
+  "sun": {
+    "date": "2026-06-21",
+    "time": "15:00"
+  },
+  "rooms": [
+    {
+      "id": "living-room",
+      "size_m": [
+        8.4,
+        8
+      ],
+      "light": "west",
+      "finishes": [
+        "oak",
+        "moss"
+      ],
+      "note": "The island ends 1.2 m from the rug, which leaves room to pull a stool out without lifting the rug’s edge."
+    },
+    {
+      "id": "drawing-studio",
+      "size_m": [
+        8.6,
+        9
+      ],
+      "light": "west",
+      "finishes": [
+        "stone",
+        "oak",
+        "clay"
+      ]
+    },
+    {
+      "id": "plan-room",
+      "size_m": [
+        8,
+        6.6
+      ],
+      "light": "west",
+      "finishes": [
+        "oak",
+        "sand"
+      ],
+      "note": "Samples run the full width of the back wall. Heaviest pieces go on the two lowest shelves."
+    }
+  ],
+  "draft": true,
+  "approved_by": null
+}

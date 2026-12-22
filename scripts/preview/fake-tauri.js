@@ -1510,17 +1510,6 @@ window.__TAURI_INTERNALS__ = {
       return new Promise(function (done) { setTimeout(function () { done({ picture: drawnPic, name: drawnPic.replace('.png', '') }); }, window.__BOT_DRAW_DELAY__ || 0); });
     }
     if (cmd === 'bot_emoji') return new Promise(function (done) { setTimeout(function () { done(['🛡️', '🔐', '🚨', '🧯', '🔒', '🕵️', '🗝️', '🚧', '🧱', '👮', '🦺', '🔍', '📋', '⚖️', '🧭', '🐛']); }, window.__BOT_EMOJI_DELAY__ || 0); });
-    if (cmd === 'read_markdown') {
-      var mdPath = String((args || {}).path || '');
-      if (window.__BOTS__ && /\/bots\/b-[^/]+\/notes\.md$/.test(mdPath)) return Promise.resolve({ kind: 'text', text: BOT_NOTES });
-      if (/^\/Users\/[^/]+\/(Desktop|Documents|Downloads)\//.test(mdPath) && !(args || {}).asked) {
-        return Promise.resolve({ kind: 'asksFirst' });
-      }
-      return fetch('./files/' + encodeURIComponent(mdPath)).then(function (r) {
-        if (!r.ok) return Promise.reject(mdPath.split('/').pop() + ' isn’t on this machine any more.');
-        return r.text().then(function (text) { return { kind: 'text', text: text }; });
-      });
-    }
     if (cmd === 'your_editor') return Promise.resolve({ id: 'cursor', name: 'Cursor' });
     if (cmd === 'your_terminal') return Promise.resolve({ id: 'ghostty', name: 'Ghostty' });
     // Chrome's profiles, for a link's menu and an account's pages: this Mac's, as Settings has them.
@@ -1787,6 +1776,9 @@ window.__TAURI_INTERNALS__ = {
         return fx && fx.jev && fx.jev.suggest ? fx.jev.suggest : Promise.reject(new Error('Todo suggestions are off.'));
       });
     }
+    // The files a session presented and names (`FILES`): PREVIEW_FILES' sample, for whichever
+    // session is asked about, and the files under ./files.
+    if (Object.hasOwn(FILES, cmd)) return filesSample().then(function (sample) { return FILES[cmd](args || {}, sample); });
     // A picture a session on another machine shows, fetched from there and kept here
     // (actions.rs `picture_from`): the kept image's name `window.__PICTURES__` gives its path,
     // which a check or an init sets, served from ./images as a kept one is; else why it can't.
@@ -1798,9 +1790,10 @@ window.__TAURI_INTERNALS__ = {
     // older ones PREVIEW_PAGES snapshotted (the rest end there), else its title as your prompt, a
     // tool call and its excerpt as the reply.
     if (cmd === 'session_page') {
-      return Promise.all([optionalJson('./transcript-key.json'), optionalJson('./transcript.json'), fetch('./board.json').then(function (r) { return r.json(); })]).then(function (all) {
+      return Promise.all([optionalJson('./transcript-key.json'), optionalJson('./transcript.json'), fetch('./board.json').then(function (r) { return r.json(); }), filesSample()]).then(function (all) {
         var key = (args || {}).key;
         var before = (args || {}).before;
+        if (all[3]) return before == null ? filesPage(all[3]) : { items: [], before: null, after: 900 };
         if (all[0] && all[1] && all[0].key === key) {
           if (before == null) return all[1];
           return optionalJson('./transcript-before-' + before + '.json').then(function (p) { return p || { items: [], before: null, after: all[1].after }; });
@@ -2483,6 +2476,83 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unlistened[eventId] = true;
   },
 };
+// What a session presented, from PREVIEW_FILES (src-tauri/crates/engine/src/fixture/presented.json, which says what
+// it holds); null without it.
+var filesAsked = null;
+function filesSample() {
+  if (!filesAsked) filesAsked = optionalJson('./files-fixture.json').then(function (s) {
+    if (!s) return null;
+    var now = Date.now();
+    s.bundles.forEach(function (b) { b.at = now + b.at * 60e3; });
+    s.known = {};
+    var keep = function (f) { s.known[f.path] = f; };
+    s.bundles.forEach(function (b) { b.files.forEach(keep); });
+    Object.keys(s.folders).forEach(function (p) { s.folders[p].forEach(keep); });
+    return s;
+  });
+  return filesAsked;
+}
+// The conversation it was presented in: what was asked, the work, each call that presented, and
+// the reply that names the files.
+function filesPage(s) {
+  var last = s.bundles[s.bundles.length - 1].at + 60e3;
+  var item = function (kind, text, cursor, extra) { return Object.assign({ at: last - (900 - cursor) * 1e3, kind: kind, text: text, failed: false, cursor: cursor, n: 0 }, extra || {}); };
+  var call = function (id, text, cursor, extra) { return [item('tool', text, cursor, Object.assign({ id: id, input: '' }, extra)), item('result', '', cursor + 1, { id: id, output: 'Done' })]; };
+  var items = [item('you', 'Finish the eye-level views, and put the extra ones in a folder I can look through.', 100)].concat(
+    call('f1', 'Edit · `rooms.json`', 200, { file: s.root + 'drafts/rooms.json' }),
+    call('f2', 'Bash · `npm run render`', 300, { input: 'npm run render' }),
+    call('f3', 'Write · `README.md`', 400, { file: s.root + 'README.md' })
+  );
+  s.bundles.forEach(function (b, i) {
+    items = items.concat(call('p' + i, 'Bash · `codealong present`', b.cursor, { at: b.at, input: 'codealong present', sent: { files: b.files.map(function (f) { return f.path; }), caption: b.caption } }));
+  });
+  return { before: null, after: 900, items: items.concat([item('agent', s.said, 800, { at: last })]) };
+}
+var isProtected = function (path) { return /^\/Users\/[^/]+\/(Desktop|Documents|Downloads)\//.test(path); };
+// The file commands, over the sample and what's under ./files: one the sample doesn't know is a
+// folder where it ends in a slash or its last part has no dot, else a file, as `path_kinds` has it.
+var FILES = {
+  session_files: function (a, s) { return { bundles: s ? s.bundles : [] }; },
+  session_file_stat: function (a, s) { return a.files.map(function (at) { return fileFound(at, s); }); },
+  file_look: function (a, s) { return a.files.map(function (at) { return fileFound(at, s); }); },
+  session_folder: function (a, s) { return folderFound(a, s); },
+  file_folder: function (a, s) { return folderFound(a, s); },
+  // `window.__PULLS__` holds a file on its way: given the ask, what to answer in place of the whole.
+  session_file_pull: function (a, s) {
+    var held = window.__PULLS__ && window.__PULLS__(a);
+    if (held) return held;
+    var f = fileFound(a.at, s);
+    if (f && f.protected && !a.asked) return Promise.reject(new Error(f.name + ' is in a folder macOS asks about before Codealong reads it.'));
+    return f ? { got: f.size, size: f.size, path: f.path } : Promise.reject(new Error('That session sent no such file.'));
+  },
+  file_text: function (a) {
+    if (window.__BOTS__ && /\/bots\/b-[^/]+\/notes\.md$/.test(a.path)) return { kind: 'text', text: BOT_NOTES, clipped: false };
+    if (isProtected(a.path) && !a.asked) return { kind: 'asksFirst' };
+    return fetch('./files' + encodeURI(a.path)).then(function (r) {
+      if (!r.ok) return Promise.reject(new Error(a.path.split('/').pop() + ' isn’t on this machine any more.'));
+      return r.text().then(function (text) { return text.indexOf('\0') >= 0 ? { kind: 'binary' } : { kind: 'text', text: text, clipped: false }; });
+    });
+  },
+  file_page: function () { return 'page'; },
+  save_copies: function () { return '~/Downloads'; },
+};
+function fileFound(at, s) {
+  var clean = function (p) { return p.replace(/\/$/, ''); };
+  var from = function (p, dir) { return /^\//.test(p) ? clean(p) : dir ? dir + clean(p) : null; };
+  var path = from(at.path, s && s.root);
+  if (!path || /gone/.test(at.path + (at.asset || ''))) return null;
+  if (at.asset) path = from(at.asset, s ? s.root : path.slice(0, path.lastIndexOf('/') + 1));
+  if (at.entry) path += '/' + clean(at.entry);
+  if (s && s.known[path]) return s.known[path];
+  // The made-up Mac has only what the sample says it has.
+  if (s && path.indexOf(s.root) === 0) return null;
+  var name = path.slice(path.lastIndexOf('/') + 1);
+  return { path: path, shown: path.replace(/^\/Users\/[^/]+(?=\/)/, '~'), name: name, kind: /\.[^.]+$/.test(name) ? 'file' : 'folder', size: 2048, changed: 1, protected: isProtected(path) || undefined };
+}
+function folderFound(a, s) {
+  var folder = fileFound(a.at, s);
+  return { folder: folder, entries: folder.protected && !a.asked ? [] : (s && s.folders[folder.path]) || [] };
+}
 // The side conversations a check keeps here (`window.__sides`, open, `window.__closing`, closed
 // and answering, and `window.__past`, kept), as the board lists them (side.rs `glances`): by
 // session, the latest started first, an open one in place of what's kept of it.

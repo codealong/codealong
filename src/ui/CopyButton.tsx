@@ -9,7 +9,7 @@ import { isCommandBlock, RunButton, RunContext, useShellCommands, type RunPlace 
 /** With a `label` it's one of a window's own actions, drawn as they are (a labeled button),
  *  and says how it went where its label was; without one it's the small button a code block or
  *  a message has, which says so beside its icon. */
-export function CopyButton({ text, title = 'Copy', className, label, disabled }: { text: string; title?: string; className?: string; label?: string; disabled?: boolean }) {
+export function CopyButton({ text, title = 'Copy', className, label, icon = 'copy', disabled }: { text: string; title?: string; className?: string; label?: string; icon?: string; disabled?: boolean }) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   useEffect(() => {
     if (!copied) return;
@@ -25,7 +25,7 @@ export function CopyButton({ text, title = 'Copy', className, label, disabled }:
   };
   if (label !== undefined) {
     return (
-      <Button variant="ghost" size="sm" icon={copied === 'yes' ? 'check' : 'copy'} title={title} disabled={disabled} className={className} onClick={copy}>
+      <Button variant="ghost" size="sm" icon={copied === 'yes' ? 'check' : icon} title={title} aria-label={label} disabled={disabled} className={className} onClick={copy}>
         {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Couldn’t copy' : label}
       </Button>
     );

@@ -42,7 +42,11 @@ const FIXTURE_FILES = {
   'mcp-fixture.json': 'PREVIEW_MCP',
   'skills-fixture.json': 'PREVIEW_SKILLS',
   'tokens-fixture.json': 'PREVIEW_TOKENS',
+  'files-fixture.json': 'PREVIEW_FILES',
 };
+
+/** Where the stand-ins for PREVIEW_FILES' files are by the paths it names, as preview.sh puts them. */
+const SAMPLE_FILES = ['/Users/me/projects/kestrel-site/', '/tmp/kestrel-preview/'];
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -399,6 +403,14 @@ export function createPreviewHandler({ dir, repo, fixture, bin, runs }) {
     if (earlier) {
       const body = await getEarlier(vars, earlier[1]);
       return body ? { body, type: MIME['.json'] } : null;
+    }
+
+    if (relPath.startsWith('files/') && vars.PREVIEW_FILES) {
+      const named = `/${relPath.slice('files/'.length).replace(/^\/+/, '')}`;
+      const root = SAMPLE_FILES.find((r) => named.startsWith(r));
+      const samples = join(absRepo, 'scripts/preview/files');
+      const file = root && resolve(samples, named.slice(root.length));
+      return file && file.startsWith(samples + '/') && existsSync(file) ? { path: file } : null;
     }
 
     if (relPath.startsWith('files/')) {

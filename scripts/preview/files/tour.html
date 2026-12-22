@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Office tour</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #f4f1ea; color: #26302c; font: 14px/20px system-ui, sans-serif }
+header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px }
+h1 { margin: 0; font-size: 17px }
+header span { color: #6d6a60 }
+main { flex: 1; min-height: 0; margin: 0 20px; position: relative; overflow: hidden; border-radius: 4px }
+main img { width: 100%; height: 100%; object-fit: cover }
+main b { position: absolute; left: 14px; bottom: 14px; padding: 6px 10px; border-radius: 3px; background: #26302c; color: #fff; font-weight: 500 }
+nav { display: flex; gap: 8px; padding: 12px 20px 16px }
+button { padding: 7px 11px; border: 1px solid #cfc8b8; border-radius: 3px; background: none; color: inherit; font: inherit }
+button.on { background: #35614f; border-color: #35614f; color: #fff }
+</style>
+</head>
+<body>
+<header><h1>Office tour</h1><span>Pick a room to walk into it</span></header>
+<main>
+<img src="renders/06-living-room-and-kitchen.jpg" alt="Living room">
+<img src="renders/07-drawing-studio.jpg" alt="Drawing studio" hidden>
+<img src="renders/08-plan-room-and-sample-library.jpg" alt="Plan room" hidden>
+<b></b>
+</main>
+<nav></nav>
+<script>
+const rooms = [...document.querySelectorAll('main img')];
+const nav = document.querySelector('nav');
+const go = (at) => {
+  rooms.forEach((room, i) => (room.hidden = i !== at));
+  document.querySelector('main b').textContent = rooms[at].alt;
+  [...nav.children].forEach((button, i) => (button.className = i === at ? 'on' : ''));
+};
+rooms.forEach((room, i) => {
+  const button = document.createElement('button');
+  button.textContent = room.alt;
+  button.onclick = () => go(i);
+  nav.append(button);
+});
+go(0);
+</script>
+</body>
+</html>

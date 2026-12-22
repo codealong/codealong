@@ -10,6 +10,7 @@ export * from './api/side';
 export * from './api/prs';
 export * from './api/settings';
 export * from './api/todos';
+export * from './api/files';
 export * from './api/devices';
 export * from './api/team';
 export * from './api/terminals';

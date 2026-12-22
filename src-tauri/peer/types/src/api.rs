@@ -254,7 +254,11 @@ pub const IMAGE_READ: &str = "image-read";
 /// (`params::SentFile::path`), which the device asked finds among that reply's pictures in the
 /// same record: only of a Mac that says `proto::SENT_PICTURES`. With `proto::HTML_ASSETS`, a
 /// device may also ask for a relative asset of an HTML file. The sender checks both the session
-/// record for the page and the page for that asset.
+/// record for the page and the page for that asset. A Mac that says `proto::SESSION_FILES` also
+/// reads a file inside a folder the session named (`params::SentFile::entry`), what a Markdown
+/// file it named names in turn, and every other file the item writes a path to; and, asked for
+/// by its user (`params::SentFile::asked`), one macOS asks about first, which every other ask
+/// is refused.
 pub const SENT_FILE: &str = "session-sent-file";
 /// The most of a file one `session-sent-file` answers with.
 pub const FILE_PART_BYTES: usize = 1024 * 1024;
@@ -374,7 +378,10 @@ pub const BOT_DISMISS: &str = "bot-dismiss";
 /// empty when it's missing, as the requests of older devices may leave it out. Where makers
 /// once wrote a request differently, the shape is the engine's windows', which every Mac has
 /// read from other Macs (`answers: null`, `now: false`, which Macs before them ignore).
+pub mod files;
 pub mod params;
+
+pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, SessionFiles, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST};
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -391,7 +398,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 95] = [
+pub const REQUESTS: [(&str, Reach); 98] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -427,6 +434,10 @@ pub const REQUESTS: [(&str, Reach); 95] = [
     (PR_MERGE_BOX, Reach::Read),
     (IMAGE_READ, Reach::Read),
     (SENT_FILE, Reach::Read),
+    // What a session's record names, and nothing else on its machine.
+    (SESSION_FILES, Reach::Read),
+    (SESSION_FILE_STAT, Reach::Read),
+    (SESSION_FOLDER_LIST, Reach::Read),
     (BOT_CONVERSATION, Reach::Read),
     (TODO_LIST, Reach::Read),
     (TODO_CHANGE, Reach::Control),
@@ -1637,6 +1648,13 @@ mod tests {
         assert_eq!(v(&clip), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": 2, "from": 4096, "asset": "cuts/a.mp4" }));
         let picture = params::SentFile { key: key(), cursor: 400, n: 1, file: u32::MAX, from: 0, path: "/Users/me/shot.png".into(), ..Default::default() };
         assert_eq!(v(&picture), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": u32::MAX, "from": 0, "path": "/Users/me/shot.png" }));
+        let inside = params::SentFile { entry: "light/hero.png".into(), asked: true, ..picture.clone() };
+        assert_eq!(v(&inside), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": u32::MAX, "from": 0, "path": "/Users/me/shot.png", "entry": "light/hero.png", "asked": true }));
+        // Unsaid, nobody asked: a device from before never has a protected folder read.
+        assert!(!serde_json::from_value::<params::SentFile>(v(&picture)).unwrap().asked);
+        let at = FileAt { cursor: 400, n: 1, path: "renders/".into(), entry: "hero.png".into(), asset: String::new() };
+        assert_eq!(v(&params::FolderList { key: key(), at: at.clone(), asked: false }), json!({ "key": "claude:claude:abc", "at": { "cursor": 400, "n": 1, "path": "renders/", "entry": "hero.png" } }));
+        assert_eq!(v(&params::FileStat { key: String::new(), files: vec![at] }), json!({ "files": [{ "cursor": 400, "n": 1, "path": "renders/", "entry": "hero.png" }] }));
         let answer = params::Answer { key: String::new(), id: "t1".into(), answer: Some(Answer::Deny), answers: None, message: None };
         assert_eq!(v(&answer), json!({ "id": "t1", "answer": "deny", "answers": null }));
         let saying = params::Answer { message: Some("Explain it first".into()), ..answer.clone() };

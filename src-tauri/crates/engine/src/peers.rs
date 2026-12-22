@@ -2086,6 +2086,15 @@ mod tests {
                         serde_json::to_value(page).map_err(|e| e.to_string())
                     }
                     "session-page" => Ok(json!({ "items": [], "before": null, "after": 0, "key": params["key"] })),
+                    // A session that presented a film of three parts, which comes as any device sends one.
+                    codealong_peer::api::SESSION_FILES => Ok(json!({ "bundles": [{ "cursor": 40, "n": 1, "at": 9, "caption": "The tour", "files": [{ "path": "/w/tour.mp4", "shown": "/w/tour.mp4", "name": "tour.mp4", "kind": "file", "size": FILM, "changed": 7 }] }] })),
+                    codealong_peer::api::SESSION_FILE_STAT => Ok(json!(vec![Value::Null; params["files"].as_array().map_or(0, Vec::len)])),
+                    codealong_peer::api::SESSION_FOLDER_LIST => Ok(json!({ "folder": { "path": "/w/renders", "name": "renders", "kind": "folder", "protected": params["asked"] != json!(true) }, "entries": [] })),
+                    codealong_peer::api::SENT_FILE => {
+                        let from = params["from"].as_u64().unwrap().min(FILM);
+                        let bytes = vec![b'f'; (FILM - from).min(codealong_peer::api::FILE_PART_BYTES as u64) as usize];
+                        Ok(json!({ "data": data_encoding::BASE64.encode(&bytes), "size": FILM, "changed": 7 }))
+                    }
                     "search" => Ok(json!({ "hits": [{ "key": "claude:claude:s1", "snippet": "the webhook", "you": true, "at": 5 }], "building": false, "off": false })),
                     "session-send" | codealong_peer::api::AGENT_MESSAGE => Ok(json!({ "message": "Sent.", "opened": false })),
                     "session-stream" | "side-get" | "side-close" | "side-forget" => Ok(Value::Null),
@@ -3607,6 +3616,48 @@ mod tests {
         // Whichever survived, the two ends agree: one side dialed it and the other didn't.
         let (ad, bd) = (a.peers.0.lock().conns.values().next().unwrap().dialed, b.peers.0.lock().conns.values().next().unwrap().dialed);
         assert_ne!(ad, bd);
+        for m in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&m.dir);
+        }
+    }
+
+    /// How big the film a stand-in session presented is: two whole parts and a bit.
+    const FILM: u64 = 2 * codealong_peer::api::FILE_PART_BYTES as u64 + 100;
+
+    /// A session's files on another machine, over a connection: what it presented, a folder looked
+    /// into, and a film brought here a part at a time, as a window asks (calls.rs). A Mac from
+    /// before is told to update, and still asked for what it always sent.
+    #[test]
+    fn a_linked_macs_files_come_as_its_sessions_name_them() {
+        use codealong_peer::api::{self, FileAt};
+        let a = device("Book", vec![]);
+        let b = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);
+        join(&a, &b);
+        link(&a, &b);
+        let engine = crate::engine::Handle::over(Board::default());
+        let key = format!("@{}:claude:claude:s2", short_of(&key_of(&b)));
+        let ask = |name: &str, params: Value| crate::actions::run(&engine, &a.peers, name, &key, params);
+        let files: api::SessionFiles = crate::actions::typed(ask(api::SESSION_FILES, json!({})).unwrap()).unwrap();
+        assert_eq!((files.bundles[0].caption.as_deref(), files.bundles[0].files[0].size), (Some("The tour"), FILM));
+        let at = FileAt { cursor: 40, n: 1, path: "/w/tour.mp4".into(), ..Default::default() };
+        let kept = crate::fixtures::scratch("peers-pulled");
+        let pull = |asked| crate::actions::pull_to(&kept, &engine, &a.peers, &key, &at, asked);
+        assert_eq!((pull(false).unwrap().got, pull(false).unwrap().path), (api::FILE_PART_BYTES as u64, None));
+        let whole = pull(false).unwrap();
+        assert_eq!(std::fs::metadata(whole.path.unwrap()).unwrap().len(), FILM);
+        // Asked by the key it has there, and not as asked for: nobody clicked.
+        let sent = b.asked.lock().unwrap().iter().rfind(|(m, _)| m == api::SENT_FILE).unwrap().1["params"].clone();
+        assert_eq!((sent["key"].as_str(), sent["path"].as_str(), sent.get("asked")), (Some("claude:claude:s2"), Some("/w/tour.mp4"), None));
+        let list = |asked| crate::actions::typed::<api::FolderList>(ask(api::SESSION_FOLDER_LIST, json!({ "at": { "path": "/w/renders" }, "asked": asked })).unwrap()).unwrap();
+        assert_eq!((list(false).folder.protected, list(true).folder.protected), (true, false));
+
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::SESSION_FILES);
+        let before = b.asked.lock().unwrap().len();
+        for (name, params) in [(api::SESSION_FILES, json!({})), (api::SESSION_FILE_STAT, json!({ "files": [] })), (api::SESSION_FOLDER_LIST, json!({})), (api::SENT_FILE, json!({ "path": "/w/a.png", "asked": true }))] {
+            assert_eq!(ask(name, params).unwrap_err(), "Update Codealong on Mini to look through its sessions' files from here.", "{name}");
+        }
+        assert_eq!(b.asked.lock().unwrap().len(), before, "nothing went to the older Mac");
+        assert!(ask(api::SENT_FILE, json!({ "path": "/w/a.png", "from": 0 })).is_ok());
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }

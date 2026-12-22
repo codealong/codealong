@@ -49,7 +49,10 @@ describe('inline', () => {
     // Not one it keeps: a photo, then its link's words, a web link opening, with no `!` left over.
     expect(links(inline('![chart](https://a.io/c.png) and ![x](images/elsewhere.png)'))).toEqual([['chart', 'https://a.io/c.png']]);
     const text = (n: ReactNode): string => (Array.isArray(n) ? n.map(text).join('') : isValidElement<{ children?: ReactNode }>(n) ? text(n.props.children) : n == null ? '' : String(n));
-    expect(text(inline('![x](images/elsewhere.png) [y](files/nope/y)'))).toBe('x y');
+    expect(text(inline('![x](images/elsewhere.mp4) [y](files/nope/y)'))).toBe('x y');
+    // One written from a folder, which may be found from where its session works, reads the same
+    // until it is.
+    expect(renderToStaticMarkup(createElement(Fragment, null, ...inline('![x](images/elsewhere.png)')))).toMatch(/^<span class="ca-md-imglink"[^>]*><svg[\s\S]*<\/svg>x<\/span>$/);
     const html = renderToStaticMarkup(createElement(Fragment, null, ...inline('See ![Router (H2D)](https://a.io/r.jpg).')));
     expect(html).not.toContain('!');
     expect(html).toMatch(/^See <span class="ca-md-imglink"><svg[^>]*class="ca-icon[^"]*"[\s\S]*<\/svg><a class="ca-md-a" href="https:\/\/a.io\/r.jpg"[^>]*>Router \(H2D\)<\/a><\/span>\.$/);

@@ -1,16 +1,19 @@
-// An inline local image written in Markdown (`![alt](/abs/path.png)` or `![alt](file:///…)`),
-// served through `codealong-file://` (sentfiles.rs) with the same privacy and existence checks as
-// SentFiles.tsx: macOS-protected folders wait for a click, missing images say so cleanly, a click
-// opens the image in Preview, and ResizeObserver keeps the conversation scrolled in place. One a
-// session on another machine shows comes from there (awayPictures.ts) and shows as a kept image;
-// until it has, or where it can't be asked for, it's named as on the session's machine.
+// A picture written in Markdown (`![alt](/abs/path.png)`, `![alt](file:///…)`, or from the folder a
+// page or a session works in, `![alt](img/plan.png)`), in place where it's written: loaded through
+// `codealong-file://` (sentfiles.rs) with the same privacy and existence checks as SentFiles.tsx.
+// One in a folder macOS protects waits for a click, one that's missing says so, a click opens it in
+// the file preview, and a ResizeObserver keeps the conversation scrolled in place. One a session on
+// another machine shows comes from there (awayPictures.ts) and shows as a kept image; until it has,
+// or where it can't be asked for, it's named as on the session's machine.
 
 import { useContext, useState } from 'react';
-import { sentFileUrl } from '../api';
-import { useSentState } from '../filePaths';
+import { imageUrl, sentFileUrl } from '../api';
+import { isFullPath, useSentState } from '../filePaths';
 import { useAwayPicture } from './awayPictures';
-import { ImagesFrom, KeptImage } from './DescriptionEditor';
-import { FileWhy, useFileActions } from './fileActions';
+import { ImagesFrom } from './DescriptionEditor';
+import { FileWhy, useNamedFileActions } from './fileActions';
+import { Thumb } from './filePreview/FileBits';
+import { useFilesFrom, useNamedFile, type NamedFile } from './filePreview/filesHere';
 import { Button, Icon } from './primitives';
 import { useGrowsThread } from './SentFiles';
 
@@ -21,26 +24,48 @@ function fileName(path: string): string {
 
 export function LocalImage({ path, alt }: { path: string; alt: string }) {
   const away = useContext(ImagesFrom);
-  const state = useSentState(away ? null : path);
-  const [asked, setAsked] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const f = useFileActions({ path, line: null }, 'file');
-  const root = useGrowsThread();
-
   const label = alt.trim() || fileName(path);
+  if (!isFullPath(path)) return <NamedImage path={path} alt={alt} label={label} />;
+  return away ? <AwayImage path={path} alt={alt} label={label} /> : <HereImage path={path} alt={alt} label={label} file={{ at: { cursor: 0, n: 0, path }, kind: 'file', path, away: false }} />;
+}
 
-  if (away) return <AwayImage path={path} alt={alt} label={label} />;
-
-  if (state === null) return null;
-
-  if (state === 'gone' || failed) {
+/** One written from a folder: found from the page or the session it's in. Until its machine has
+ *  said it's there, and for one written where there's no folder to find it from (a PR's
+ *  description), it's its words, with a photo as any other picture that can't show has. */
+function NamedImage({ path, alt, label }: { path: string; alt: string; label: string }) {
+  const file = useNamedFile(path);
+  if (!file) {
     return (
-      <span className="ca-desc-noimg" title={path}>
-        <Icon name="photo" size={13} />
-        <span>{label} · not on this machine</span>
+      <span className="ca-md-imglink" title={path}>
+        <Icon name="photo" size={12} />
+        {label}
       </span>
     );
   }
+  return file.away ? <BroughtImage file={file} alt={alt} /> : <HereImage path={file.path} alt={alt} label={label} file={file} />;
+}
+
+function Missing({ label, path }: { label: string; path: string }) {
+  const away = useContext(ImagesFrom);
+  return (
+    <span className="ca-desc-noimg" title={path}>
+      <Icon name="photo" size={13} />
+      <span>
+        {label} · {away ? 'on the session’s machine' : 'not on this machine'}
+      </span>
+    </span>
+  );
+}
+
+function HereImage({ path, alt, label, file }: { path: string; alt: string; label: string; file: NamedFile }) {
+  const state = useSentState(path);
+  const [asked, setAsked] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const f = useNamedFileActions(file, null);
+  const root = useGrowsThread();
+
+  if (state === null) return null;
+  if (state === 'gone' || failed) return <Missing label={label} path={path} />;
 
   if (state === 'asksFirst' && !asked) {
     return (
@@ -81,6 +106,34 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
         {alt.trim() && <figcaption className="ca-md-img-cap">{alt.trim()}</figcaption>}
       </figure>
       <FileWhy why={f.why} />
+      {f.dialog}
+    </div>
+  );
+}
+
+/** One a page on another machine names, brought from there as a card's pictures are. */
+function BroughtImage({ file, alt }: { file: NamedFile; alt: string }) {
+  const from = useFilesFrom();
+  const f = useNamedFileActions(file, null);
+  const root = useGrowsThread();
+  return (
+    <div className="ca-md-img" ref={root}>
+      <figure className="ca-md-img-fig">
+        <button
+          type="button"
+          className="ca-desc-img"
+          title={`Open ${file.path}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            f.open();
+          }}
+          onContextMenu={f.pictureMenu}
+        >
+          <Thumb from={from?.from ?? null} at={file.at} entry={file.entry ?? null} icon={20} className="is-whole" />
+        </button>
+        {alt.trim() && <figcaption className="ca-md-img-cap">{alt.trim()}</figcaption>}
+      </figure>
+      <FileWhy why={f.why} />
     </div>
   );
 }
@@ -92,12 +145,27 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
 function AwayImage({ path, alt, label }: { path: string; alt: string; label: string }) {
   const { picture, again } = useAwayPicture(path);
   const root = useGrowsThread();
+  const file = useNamedFile(picture.kind === 'here' ? path : null);
+  const src = picture.kind === 'here' ? imageUrl(picture.name) : null;
+  const f = useNamedFileActions(file, null, { poster: src ?? undefined });
   const why = picture.kind === 'failed' ? picture.why : null;
   return (
     <div className="ca-md-img" ref={root}>
-      {picture.kind === 'here' ? (
+      {src ? (
         <figure className="ca-md-img-fig">
-          <KeptImage name={picture.name} alt={alt} />
+          <button
+            type="button"
+            className="ca-desc-img"
+            title={`Open ${path}`}
+            disabled={!file}
+            onClick={(e) => {
+              e.stopPropagation();
+              f.open();
+            }}
+            onContextMenu={f.pictureMenu}
+          >
+            <img src={src} alt={alt} draggable={false} />
+          </button>
           {alt.trim() && <figcaption className="ca-md-img-cap">{alt.trim()}</figcaption>}
         </figure>
       ) : (
@@ -118,6 +186,7 @@ function AwayImage({ path, alt, label }: { path: string; alt: string; label: str
           )}
         </span>
       )}
+      <FileWhy why={f.why} />
     </div>
   );
 }

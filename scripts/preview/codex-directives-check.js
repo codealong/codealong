@@ -71,8 +71,8 @@
       file.click();
       return until(function () { return /Start Monday/.test(text(panel('.ca-md-card')[1].querySelector('.ca-md-card-body'))); }, 3000)
         .then(function () {
-          var opens = window.__calls.filter(function (c) { return c[0] === 'open_file'; });
-          check('and a click opens it', opens.length === 1 && opens[0][1].path === '/Users/me/projects/app/.local/review-v3.pdf', JSON.stringify(opens));
+          check('and a click opens it', text(q('.ca-fileview-title')) === 'review-v3.pdf', text(q('.ca-fileview-title')));
+          q('.ca-fileview-tools [aria-label="Close"]').click();
           check('picking a version shows it', true);
           panel('.ca-md-card')[0].querySelector('.ca-copybtn').click();
           panel('.ca-md-card')[1].querySelector('.ca-copybtn').click();

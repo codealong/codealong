@@ -7,8 +7,9 @@
 // open in the browser; a file or an image Codealong keeps (`[name](files/…)`, `![image](images/…)`,
 // as a message sent with attachments refers to them) shows as a chip that opens it, or the image
 // in place, on lines of its own (`paragraph`); any other image as a photo and its link, since the
-// window doesn't fetch web images; any other link shows as its text. A full path written as code
-// opens its file on a click once the engine has said it's there (`PathCode`, filePaths.ts), and a
+// window doesn't fetch web images; any other link shows as its text. A path written as code, a full
+// one or one from the folder its session works in, opens in the file preview on a click once its
+// machine has said it's there (`PathCode`, filePaths.ts), as a link to a file does, and a
 // right-click on it, or on any file shown, offers your editor and the Finder too. A link to a GitHub PR is the PR's
 // (PrLink.tsx): a bare one reads `name#123`, hovering it shows the PR and its sessions, and a
 // click shows the PR in Codealong. A link to a session or a todo (`codealong://session/<key>`,
@@ -29,7 +30,7 @@
 import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import { openUrl } from '../api';
 import { BARE_SOURCE, codealongLinkOf, codealongNameOf, type CodealongLink } from '../codealongLinks';
-import { isMarkdownFile, localFileAt, localImagePath, pathIn, usePathKind, type PathAt } from '../filePaths';
+import { localFileAt, localImagePath, pathIn, relativeAt, relativeIn, relativeImagePath, type PathAt } from '../filePaths';
 import { showLinkMenu } from '../menus';
 import { annotationWords, ATTRS, attrsOf, cardAt, cardFields, cardKind, leafShown, leavesAt, opensCard, opensLeaf, tonesOf, toneLabel, type Card, type Leaf } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
@@ -40,14 +41,14 @@ import { fenceNamesLanguage, useSyntax, type Run, type Syntax } from '../syntax'
 import { isKeptFile, keptImageOf } from '../todos';
 import { CodeBlock, CopyButton } from './CopyButton';
 import { FileChip, ImagesFrom, KeptImage } from './DescriptionEditor';
-import { FileWhy, useFileActions } from './fileActions';
+import { FileWhy, useNamedFileActions } from './fileActions';
+import { useNamedFile } from './filePreview/filesHere';
 import { LocalImage } from './LocalImage';
-import { MarkdownPreviewDialog } from './MarkdownPreview';
 import { PrLink } from './PrLink';
 import { Button, cx, Icon, Seg } from './primitives';
 import { BotLink, ScheduleLink, SessionLink, TodoLink } from './SessionLink';
 
-export { FileWhy, useFileActions } from './fileActions';
+export { FileWhy } from './fileActions';
 
 const WEB = /^https?:\/\//i;
 /** A bare web link in text, without the punctuation that ends a sentence around it. */
@@ -394,8 +395,8 @@ export function inline(text: string, links = true): ReactNode[] {
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(...(links ? bare(text.slice(last, m.index), n++) : [text.slice(last, m.index)]));
     if (m[1] != null) {
-      const at = links ? pathIn(m[1]) : null;
-      const named = links && !at ? codealongNameOf(m[1]) : null;
+      const named = links ? codealongNameOf(m[1]) : null;
+      const at = links && !named ? (pathIn(m[1]) ?? relativeIn(m[1])) : null;
       if (at) out.push(<PathCode key={n++} code={m[1]} at={at} />);
       else if (named) out.push(<OwnLink key={n++} to={named} words={<code className="ca-ic ca-ic-path">{m[1]}</code>} unknown={<code className="ca-ic">{m[1]}</code>} plain />);
       else out.push(<code key={n++} className="ca-ic">{m[1]}</code>);
@@ -407,7 +408,7 @@ export function inline(text: string, links = true): ReactNode[] {
     else if (m[7] != null) {
       const target = linkTarget(m[8]);
       const own = links ? codealongLinkOf(target) : null;
-      const fileAt = links && !own ? localFileAt(target) : null;
+      const fileAt = links && !own ? (localFileAt(target) ?? relativeAt(target)) : null;
       out.push(
         links && WEB.test(target) ? (
           <Link key={n++} url={target}>
@@ -418,7 +419,7 @@ export function inline(text: string, links = true): ReactNode[] {
         ) : links && isKeptFile(target) ? (
           <FileChip key={n++} name={m[7]} path={target} />
         ) : fileAt ? (
-          <FileHref key={n++} at={fileAt}>
+          <FileHref key={n++} at={fileAt} words={inline(m[7], links)}>
             {inline(m[7], false)}
           </FileHref>
         ) : (
@@ -436,7 +437,7 @@ export function inline(text: string, links = true): ReactNode[] {
       // only Codealong's own and GitHub's), so a click opens it in the browser. With no words, it
       // still has some to click.
       const kept = keptImageOf(m[16]);
-      const local = kept ? null : localImagePath(m[16]);
+      const local = kept ? null : (localImagePath(m[16]) ?? relativeImagePath(m[16]));
       out.push(
         kept ? (
           <KeptImage key={n++} name={kept} alt={m[15]} />
@@ -512,64 +513,51 @@ function selectedIn(el: Element): boolean {
   return !!s && !s.isCollapsed && s.containsNode(el, true);
 }
 
-/** A local file Markdown link (`[label](file:///…)`, `[label](/abs/path)`, `[label](</path with spaces>)`):
- *  underlined and clickable once the engine confirms it's on this Mac (`usePathKind`). Markdown
- *  files without a `#L` line anchor open in Codealong's in-app preview dialog; other files open
- *  in their app or your editor at the linked line. */
-function FileHref({ at, children }: { at: PathAt; children: ReactNode }) {
-  const away = useContext(ImagesFrom);
-  const kind = usePathKind(away ? null : at.path);
-  const [previewing, setPreviewing] = useState(false);
-  const canPreview = kind === 'file' && at.line == null && isMarkdownFile(at.path);
-  const f = useFileActions(at, kind ?? 'file', canPreview ? () => setPreviewing(true) : undefined);
-  if (!kind) return <>{children}</>;
-  const title =
-    kind === 'folder'
-      ? `Reveal ${at.path} in Finder`
-      : at.line != null
-        ? `Open ${at.path} at line ${at.line} in your editor`
-        : canPreview
-          ? `Preview ${at.path}`
-          : `Open ${at.path}`;
+/** What a click on a file's name does, in its tooltip. */
+const opensIt = (path: string, line: number | null) => `Open ${path}${line != null ? ` at line ${line}` : ''}`;
+
+/** A Markdown link to a file (`[label](file:///…)`, `[label](/abs/path)`, `[label](docs/plan.md)`):
+ *  underlined, and opening in the file preview, once its machine has said it's there
+ *  (`useNamedFile`); its words alone until then (`words`, which can hold links of their own). */
+function FileHref({ at, words, children }: { at: PathAt; words: ReactNode; children: ReactNode }) {
+  const file = useNamedFile(at.path);
+  const f = useNamedFileActions(file, at.line);
+  if (!file) return <>{words}</>;
   return (
     <>
       <a
         className="ca-md-a"
-        href={`file://${encodeURI(at.path)}`}
-        title={title}
+        href={`file://${encodeURI(file.path)}`}
+        title={opensIt(file.path, at.line)}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (selectedIn(e.currentTarget)) return;
-          if (canPreview) setPreviewing(true);
-          else f.open();
+          if (!selectedIn(e.currentTarget)) f.open();
         }}
         onContextMenu={f.menu}
       >
         {children}
       </a>
       <FileWhy why={f.why} />
-      {previewing && <MarkdownPreviewDialog path={at.path} onClose={() => setPreviewing(false)} render={(text) => <Markdown text={text} />} />}
+      {f.dialog}
     </>
   );
 }
 
-/** A path written as code (`/…` or `~/…`, filePaths.ts `pathIn`), as it's written, which opens
- *  once the engine has said something is there (`usePathKind`); until then, and for a session on
- *  another device, whose files are there, it's plain code. */
+/** A path written as code (`/…`, `~/…` or one from the folder its session works in, filePaths.ts
+ *  `pathIn`, `relativeIn`), as it's written, which opens in the file preview once its machine has
+ *  said something is there (`useNamedFile`); until then it's plain code. */
 function PathCode({ code, at }: { code: string; at: PathAt }) {
-  const away = useContext(ImagesFrom);
-  const kind = usePathKind(away ? null : at.path);
-  const f = useFileActions(at, kind ?? 'file');
-  if (!kind) return <code className="ca-ic">{code}</code>;
-  const title = kind === 'folder' ? `Reveal ${at.path} in Finder` : at.line != null ? `Open ${at.path} at line ${at.line} in your editor` : `Open ${at.path}`;
+  const file = useNamedFile(at.path);
+  const f = useNamedFileActions(file, at.line);
+  if (!file) return <code className="ca-ic">{code}</code>;
   return (
     <>
       <code
         className="ca-ic ca-ic-path"
         role="link"
         tabIndex={0}
-        title={title}
+        title={opensIt(file.path, at.line)}
         onClick={(e) => {
           if (selectedIn(e.currentTarget)) return;
           e.stopPropagation();
@@ -586,31 +574,31 @@ function PathCode({ code, at }: { code: string; at: PathAt }) {
         {code}
       </code>
       <FileWhy why={f.why} />
+      {f.dialog}
     </>
   );
 }
 
 /** A file on the session's Mac, as Codex's app shows one it cites: the file's name, then its
- *  folder. A file Codex cites and one a call sent you (SessionThread.tsx) both show this way, and
- *  open and offer their menu as a path written as code does (`useFileActions`). A session on
- *  another device has its files there, so they don't open here, nor does a path that isn't a
- *  full one; inside a link's text (`opens` false) it's only the name. */
-export function FileLink({ path, opens = true, preview = false }: { path: string; opens?: boolean; preview?: boolean }) {
+ *  folder, which opens and offers its menu as a path written as code does. Named by a full path,
+ *  it's a file here without asking; one on another machine only once that has said so. Inside a
+ *  link's text (`opens` false) it's only the name. */
+export function FileLink({ path, opens = true }: { path: string; opens?: boolean }) {
   const away = useContext(ImagesFrom);
-  const [previewing, setPreviewing] = useState(false);
-  const canPreview = preview && opens && !away && path.startsWith('/') && isMarkdownFile(path);
-  const f = useFileActions({ path, line: null }, 'file', canPreview ? () => setPreviewing(true) : undefined);
+  const there = useNamedFile(opens && away ? path : null);
+  const file = useMemo(() => (away ? there : opens && path.startsWith('/') ? { at: { cursor: 0, n: 0, path }, kind: 'file' as const, path, away: false } : null), [away, there, opens, path]);
+  const f = useNamedFileActions(file, null);
   const cut = path.lastIndexOf('/');
   const name = path.slice(cut + 1) || path;
   const folder = cut > 0 ? tildePath(path.slice(0, cut)) : '';
   const shown = (
     <>
-      <Icon name={canPreview ? 'file-text' : 'file'} size={12} />
+      <Icon name="file" size={12} />
       <span className="ca-md-file-name">{name}</span>
       {folder && <span className="ca-md-file-dir">{folder}</span>}
     </>
   );
-  if (!opens || away || !path.startsWith('/')) {
+  if (!file) {
     return (
       <span className="ca-md-file" title={away ? `${path}, on the session’s machine` : path}>
         {shown}
@@ -622,18 +610,17 @@ export function FileLink({ path, opens = true, preview = false }: { path: string
       <button
         type="button"
         className="ca-md-file is-open"
-        title={canPreview ? `Preview ${path}` : `Open ${path}`}
+        title={opensIt(path, null)}
         onClick={(e) => {
           e.stopPropagation();
-          if (canPreview) setPreviewing(true);
-          else f.open();
+          f.open();
         }}
         onContextMenu={f.menu}
       >
         {shown}
       </button>
       <FileWhy why={f.why} />
-      {previewing && <MarkdownPreviewDialog path={path} onClose={() => setPreviewing(false)} render={(text) => <Markdown text={text} />} />}
+      {f.dialog}
     </>
   );
 }

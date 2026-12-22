@@ -29,7 +29,7 @@ pub trait Conversation: Base {
     }
 
     /// What the session said and did at `cursor`, a place one of its items has: for the files a
-    /// call there handed you or an agent reply linked in Markdown (`transcript::sent_at`).
+    /// call there handed you or an agent reply linked in Markdown (`transcript::cited_at`).
     fn conversation_at(&self, _ctx: &Ctx, _session: &Session, _cursor: u64) -> Result<Vec<crate::transcript::Item>> {
         Ok(Vec::new())
     }

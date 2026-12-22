@@ -2,8 +2,12 @@
 //! file links written in an agent's Markdown reply), read for another device that shows its
 //! conversation: a part at a time (`part`), since a film or archive can be hundreds of megabytes
 //! and an answer is one line. Which file is only ever the session's own record's to say
-//! (`transcript::sent_at`), and any kind of file is read, as any opens on a click here. The app
+//! (`transcript::cited_at`), and any kind of file is read, as any opens on a click here. The app
 //! serves its own windows theirs (src-tauri/src/sentfiles.rs), which goes by `asks_first` too.
+//!
+//! `cited` says every path an item names (files handed over, links, pictures, paths written as
+//! code, the file a call worked on); `folder` looks a file or folder up, lists one, and finds
+//! what's inside a named folder or what a named page names in turn, never past either.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,7 +17,12 @@ use codealong_peer::api::{FilePart, FILE_PART_BYTES};
 
 use crate::os;
 
-pub(crate) mod html;
+mod cited;
+mod folder;
+pub mod html;
+
+pub(crate) use cited::{cited, Cited};
+pub use folder::{entry_of, find, list, look_up, within};
 
 /// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on
 /// another volume, in iCloud Drive or a cloud folder, or in another app's container (held.rs,
@@ -21,6 +30,10 @@ pub(crate) mod html;
 /// Downloads, or a path through `..`, reads Downloads all the same, and so does one through the
 /// data volume's own name for it, which realpath keeps. No other OS asks.
 pub fn asks_first(real: &Path) -> bool {
+    #[cfg(test)]
+    if protects::holds(real) {
+        return true;
+    }
     if !os::is_macos() {
         return false;
     }
@@ -36,14 +49,43 @@ pub fn asks_first(real: &Path) -> bool {
             || (first == "Library" && second.is_some_and(|s| matches!(s.as_ref(), "Mobile Documents" | "CloudStorage" | "Containers" | "Group Containers"))))
 }
 
-/// The part of the file at `path` that starts at `from`, up to `FILE_PART_BYTES` of it, or why it
-/// can't be read, said to someone at another device. One where macOS asks first isn't read: the
-/// prompt would come up on a machine they aren't at, and the read wait on it there.
-pub fn part(path: &Path, from: u64) -> Result<FilePart, String> {
-    read_part(&readable(path)?, from)
+/// A folder this thread's tests take for one macOS asks about, since none of its own can be made.
+#[cfg(test)]
+pub(crate) mod protects {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local!(static HELD: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
+
+    pub struct Held;
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            HELD.with(|h| *h.borrow_mut() = None);
+        }
+    }
+
+    /// `folder` is one until what this gives back is dropped.
+    pub fn folder(folder: &Path) -> Held {
+        HELD.with(|h| *h.borrow_mut() = dunce::canonicalize(folder).ok());
+        Held
+    }
+
+    pub fn holds(real: &Path) -> bool {
+        HELD.with(|h| h.borrow().as_ref().is_some_and(|f| real.starts_with(f)))
+    }
 }
 
-fn readable(path: &Path) -> Result<std::path::PathBuf, String> {
+/// The part of the file at `path` that starts at `from`, up to `FILE_PART_BYTES` of it, or why it
+/// can't be read, said to someone at another device. One where macOS asks first is read only for
+/// someone who said to, knowing (`asked`): the prompt comes up on a machine they aren't at, and
+/// the read waits on it there.
+pub fn part(path: &Path, from: u64, asked: bool) -> Result<FilePart, String> {
+    read_part(&readable(path, asked)?, from)
+}
+
+/// The file at `path` where its links lead, when it's one that may be read.
+fn readable(path: &Path, asked: bool) -> Result<std::path::PathBuf, String> {
     let name = crate::util::file_name(path);
     let gone = || format!("{name} is gone from the machine it was on.");
     // A path written from another folder would be read from the server's.
@@ -51,7 +93,7 @@ fn readable(path: &Path) -> Result<std::path::PathBuf, String> {
         return Err(gone());
     }
     let real = dunce::canonicalize(path).map_err(|_| gone())?;
-    if asks_first(&real) {
+    if asks_first(&real) && !asked {
         return Err(format!("{name} is in a folder macOS asks about before Codealong reads it, so it opens only on the machine it's on."));
     }
     // Looked up before it's opened: opening a pipe waits for whoever writes to it.
@@ -100,7 +142,7 @@ const POSIX_ROOTS: &[&str] = &[
 /// Local file paths linked in Markdown (`[label](</abs/path with spaces>)`, `[label](/Users/…)`,
 /// `[label](~/…)`, `[label](file:///…)`), in first-appearance order without duplicates. Skips
 /// fenced code blocks, inline code spans, and `![alt](…)` images. Used both when enriching an
-/// agent reply's `Item::sent` for remote devices and when `transcript::sent_at` verifies a
+/// agent reply's `Item::sent` for remote devices and when `transcript::cited_at` verifies a
 /// `session-sent-file` request against the session's own record.
 pub fn linked_files(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -503,20 +545,20 @@ mod tests {
         let whole: Vec<u8> = (0..FILE_PART_BYTES + 10).map(|i| i as u8).collect();
         std::fs::write(&film, &whole).unwrap();
         let bytes = |p: &FilePart| data_encoding::BASE64.decode(p.data.as_bytes()).unwrap();
-        let first = part(&film, 0).unwrap();
-        let rest = part(&film, FILE_PART_BYTES as u64).unwrap();
+        let first = part(&film, 0, false).unwrap();
+        let rest = part(&film, FILE_PART_BYTES as u64, false).unwrap();
         assert_eq!((first.size, bytes(&first).len(), bytes(&rest).len()), (whole.len() as u64, FILE_PART_BYTES, 10));
         assert!(first.changed > 0 && first.changed == rest.changed);
         assert_eq!([bytes(&first), bytes(&rest)].concat(), whole);
         // Past its end there's nothing, and it says how big it is all the same.
-        let past = part(&film, whole.len() as u64 + 5).unwrap();
+        let past = part(&film, whole.len() as u64 + 5, false).unwrap();
         assert_eq!((past.data.as_str(), past.size), ("", whole.len() as u64));
         std::fs::write(dir.join("empty.txt"), b"").unwrap();
-        assert_eq!(part(&dir.join("empty.txt"), 0).unwrap().size, 0);
+        assert_eq!(part(&dir.join("empty.txt"), 0, false).unwrap().size, 0);
 
-        assert_eq!(part(&dir.join("gone.png"), 0), Err("gone.png is gone from the machine it was on.".into()));
-        assert_eq!(part(Path::new("shots/after.png"), 0), Err("after.png is gone from the machine it was on.".into()));
-        assert!(part(&dir, 0).unwrap_err().ends_with(" isn't a file."));
+        assert_eq!(part(&dir.join("gone.png"), 0, false), Err("gone.png is gone from the machine it was on.".into()));
+        assert_eq!(part(Path::new("shots/after.png"), 0, false), Err("after.png is gone from the machine it was on.".into()));
+        assert!(part(&dir, 0, false).unwrap_err().ends_with(" isn't a file."));
     }
 
     #[test]

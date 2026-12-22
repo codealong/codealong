@@ -1,7 +1,7 @@
 // Checks paths an agent writes as code in a reply: a full path, or one under home, that's on this
-// Mac reads as it's written, underlined, and opens on a click, in your editor at its line where
-// it gives one; a right-click offers Open, your editor, the Finder and its path, in place of the
-// message's own menu. A name with a dash, an ampersand or a quote in it is a path like any other;
+// Mac reads as it's written, underlined, and opens in the file preview on a click, at its line where
+// it gives one, a folder too; a right-click offers Preview, Open, your editor, the Finder and its
+// path, in place of the message's own menu. A name with a dash, an ampersand or a quote in it is a path like any other;
 // what only looks like one (a route, a skill, a command, a file that's gone) stays code, and every
 // path in the reply is asked about in one go. A file Codex cites has
 // the same menu. The conversation is a stand-in, on the first session:
@@ -62,6 +62,17 @@
   var links = function () { return all('.ca-ic-path', reply()); };
   var linkTo = function (text) { return links().filter(function (c) { return c.textContent === text; })[0]; };
 
+  // A click on a path shows its file in the preview, which is then closed.
+  var preview = function (path, name) {
+    linkTo(path).click();
+    // A folder's name has its slash once it's been looked up.
+    return until(function () { return q('.ca-fileview-title') && q('.ca-fileview-title').textContent === name; }, 3000, name).catch(function () {}).then(function () {
+      check('a click on ' + name + ' shows it in the preview', q('.ca-fileview-title').textContent === name, q('.ca-fileview-title').textContent);
+      q('.ca-fileview-tools [aria-label="Close"]').click();
+      return until(function () { return !q('.ca-fileview'); }, 3000, 'the preview closed');
+    });
+  };
+
   say('path links check: waiting for the list');
   until(function () { return row(); }, 20000)
     .then(function () {
@@ -79,13 +90,13 @@
       check('a skill is never asked about', asked.length === 1 && asked[0].paths.indexOf('/release') < 0, JSON.stringify(asked));
       check('underlined as a link is', getComputedStyle(linkTo(STEPS)).textDecorationLine === 'underline');
 
-      linkTo(STEPS).click();
-      check('a click opens the file', (last('open_file') || {}).path === STEPS, JSON.stringify(last('open_file')));
-      linkTo(MAIN + ':42').click();
-      check('one with a line opens in your editor there', JSON.stringify(last('edit_file')) === JSON.stringify({ path: MAIN, line: 42 }), JSON.stringify(last('edit_file')));
-      linkTo(FOLDER).click();
-      check('a folder opens as the Finder shows it', (last('open_file') || {}).path === FOLDER, JSON.stringify(last('open_file')));
-      linkTo(CLEARED).click();
+      return preview(STEPS, 'export-steps.md');
+    })
+    .then(function () { return preview(MAIN + ':42', 'main.rs'); })
+    .then(function () { return preview(FOLDER, 'docs/'); })
+    .then(function () { return menuOf(linkTo(CLEARED)); })
+    .then(function () {
+      menuItem('Open')();
       return until(function () { var t = q('.ca-toast:not(.is-busy)'); return t && /cleared\.md/.test(t.textContent) ? t : null; }, 3000, 'the toast');
     })
     .then(function (toast) {
@@ -94,7 +105,7 @@
       return menuOf(linkTo(STEPS));
     })
     .then(function (labels) {
-      check('a right-click offers its own menu, not the message’s', labels.join('|') === 'Open|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open folder in Ghostty|Copy path', labels.join('|'));
+      check('a right-click offers its own menu, not the message’s', labels.join('|') === 'Preview|Open|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open folder in Ghostty|Copy path', labels.join('|'));
       menuItem('Reveal in Finder')();
       check('Reveal in Finder shows it', (last('reveal_file') || {}).path === STEPS, JSON.stringify(last('reveal_file')));
       menuItem('Open in Cursor')();
@@ -106,7 +117,7 @@
       return menuOf(linkTo(FOLDER));
     })
     .then(function (labels) {
-      check('a folder’s has no Open and offers both terminals', labels.join('|') === 'Open in Cursor|Reveal in Finder|New terminal in Codealong|Open in Ghostty|Copy path', labels.join('|'));
+      check('a folder’s has no Open and offers both terminals', labels.join('|') === 'Look inside|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open in Ghostty|Copy path', labels.join('|'));
       menuItem('Open in Ghostty')();
       check('Open in Ghostty opens a terminal at the folder', (last('terminal_file') || {}).path === FOLDER, JSON.stringify(last('terminal_file')));
       return menuOf(q('button.ca-md-file', reply()));

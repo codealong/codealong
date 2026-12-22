@@ -1070,63 +1070,88 @@ share a name), and **Copy link**; one that doesn't open says why beside the link
 too, as a line that opens to each question with its choices, your picks marked; your answers show
 under it, where you gave them, as a message of yours: a line for each question, by its header (the
 whole question on hover), with what you picked or wrote. The agent's reply after them heads itself
-again, and ⌘F finds what you answered. Files Claude Code sent you (its SendUserFile tool, which the Claude app and your
-phone show as cards) show under their call with what the agent said of them, and the call stays out
-of a fold. An image, a video or an audio file shows in place, over its name, side by side as they
-fit: an image opens on a click, and a video or audio plays where it is, with its controls. It shows
-the file as it is now, so one the agent changed after sending it shows the change. One in Desktop,
-Documents or Downloads, on another volume, in iCloud Drive or in another app's folder waits for a
-click on Show image (or video, or audio), since reading a file there can bring up macOS's prompt to
-allow it. Any other file is listed by its name and folder. Click a name to open the file in the app
-that opens its kind, as a double-click in the Finder would; an app, a script or a program is shown
-in the Finder instead, so a click never runs anything. A file sent from a scratch folder is often
-cleared by the time you look: it's left as its name, which says so where you clicked. One
-Codealong can't play (a format its web view doesn't take) says so in its place. A session on
-another machine has its files there, so they're listed, not shown, and don't open. On your phone an
-image shows in place too and any of the files opens on a tap, read from the session's machine, which
-checks each file against the conversation. An HTML page can also show local pictures and play
-films and recordings on your phone. The machine checks that the page names each asset, including
-scripts, stylesheets and the pictures and fonts those stylesheets use, and that it stays in the
-page’s folder or a folder under it. Files in folders macOS asks about open only there. An Antigravity
-conversation shows the files it writes for you to read (the ones it marks for you, a plan or a
-walkthrough) the same way, under their call with the summary it gave and the images they hold, and
-the call stays out of a fold; a carousel it writes is drawn as one, a slide at a time. A full path an agent writes as code in a reply (`/private/tmp/…/plan.md`,
-`~/notes.md`) is underlined, as it's written, once Codealong has found something there, and opens
-the same way on a click; one with a line (`main.rs:42`) opens in your editor at that line. What only
-looks like a path (a route such as `/api/v1/users`, a skill, a command, a file that isn't here)
-stays plain code: each path is only looked up, never read, so one in Documents or Downloads asks
-for no permission. A tool call that read or changed a file (Read, Edit, Write, and their likes in
-each harness) names it in its line, underlined where Codealong knows the whole path (a Codex change
-named from the folder its turn worked in is only named, since that isn't always the session's
-folder): a click on the name opens it the same way, and a click elsewhere on the line opens its
-input and output, or the file when the call has nothing more to show (Codex's look at an image).
-Right-click a path, a file sent or cited, or such a call's line, for Open, Open in your editor
-(`[apps] editor`), Reveal in Finder, New terminal in Codealong, Open in your terminal app (`[apps]
-terminal`, phrased as Open folder in your terminal for a file, and left out when `[apps] terminal`
-is already `"codealong"`), and Copy path. Both terminal items open in the folder itself or, for a
+again, and ⌘F finds what you answered. Files a session presents to you
+show in the conversation as a card, with what the agent said of them: images side by side, films
+and recordings in their players, folders with their first few images and what they hold, and any
+other file on a line with its kind and size. The call that presented them stays out of a fold, and
+its card stands in its line's place. An agent in any harness presents files with `codealong present
+<path>… --caption "…"`; Claude Code's SendUserFile tool and the files Antigravity marks for you to
+read (a plan, a walkthrough, with the images they hold) show the same way. The session's header
+counts them (*4 files, 2 folders*: what was presented, however much its folders hold), and a click
+there opens the **file preview** on its list.
+
+The file preview shows any file a session presents or names, in one window: an image fitted or at
+its own size, a film or a recording in its player, a Markdown document drawn as a reply is or as its
+source, code and text with its lines numbered and in its colors (**Wrap lines**, **Copy content**),
+an HTML page or its source, and a folder as a grid of its images with its other files under them,
+or a list. Beside it, a list of all the session presented, together as it presented them, with
+folders that open in place; it's shut for a file the session only wrote about, and opens from the
+button at the top's start. ← and → turn through the images, those in the folders among them; ↑ and
+↓ go through the list; esc closes it. A folder is as far up as you can go: only what's in it shows,
+without its hidden files or anything a link in it leads out to. An HTML page runs in a sandbox: its
+scripts work, and it loads the pictures, styles and scripts it names from its own folder, but nothing
+from the network. (On Windows a page's source shows, not the page.) Along the top: **Copy image**,
+**Open in** your editor (`[apps] editor`), **Open** in the app that opens its kind, **Reveal in
+Finder** and **Copy path**. An app, a script or a program is shown in the Finder rather than opened,
+so a click never runs anything. A file of a kind Codealong can't show (a 3D model, a PDF) says
+so, and opens from there.
+
+It's the same for a session on another of your machines, both on a Codealong that has this: its cards
+show there and here, its images come as you scroll to them, and a file you open comes from that
+machine, with how much has come and **Cancel**. In place of the editor and the Finder there's **Open
+locally**, which opens a copy here, and **Save copy…** (**Save copies…** for a folder's files), which
+asks where. While that machine is away the preview says since when, and shows the file once it's
+back. It hands over only what the session's own conversation names (a file it presented, linked or
+wrote as a path, one a call worked on, what's in a folder it named, and what a page or document it
+named names in turn), each checked there again as it's asked for, and nothing of a session a
+boundary group keeps from other machines. Copies are kept in Codealong's folder and cleared three
+days after they came.
+
+macOS protects some folders (Desktop, Documents, Downloads, another volume, iCloud Drive, another
+app's folder): reading a file there can bring up its question. So one shows with a lock, and isn't
+read, until you click **Show file** (or **Show folder**), which says where the question comes up: for a
+session on another machine, on that machine's screen, not the one you're at.
+
+A path an agent writes as code in a reply (`/private/tmp/…/plan.md`, `~/notes.md`, or from the folder
+it works in, `drafts/rooms.json`) is underlined, as it's written, once the session's machine has said
+something is there, and opens in the file preview on a click, a folder too; one with a line
+(`main.rs:42`) shows from that line, where Open in your editor goes on to it. What only looks like a
+path (a route such as `/api/v1/users`, a skill, a command, a file that isn't there) stays plain code:
+each path is only looked up, never read, so one in Documents or Downloads asks for no permission.
+A link to a file (`[plan](file:///…/plan.md)`, `[plan](/path/to/plan.md)`, `[plan](docs/plan.md)`,
+with `<…>` around a path with spaces, and `#L42` or `:42` for a line) opens the same way. So does a
+tool call that read or changed a file (Read, Edit, Write, and their likes in each harness), which
+names it in its line, underlined where Codealong knows the whole path (a Codex change named from the
+folder its turn worked in is only named, since that isn't always the session's folder): a click on
+the name opens it, and a click elsewhere on the line opens its input and output, or the file when the
+call has nothing more to show (Codex's look at an image).
+
+Right-click a path, a file presented or cited, or such a call's line, for Preview (Look inside, for a
+folder), Open, Open in your editor, Reveal in Finder, New terminal in Codealong, Open in your
+terminal app (`[apps] terminal`, phrased as Open folder in your terminal for a file, and left out when
+`[apps] terminal` is already `"codealong"`), and Copy path; for a file on another machine, Preview,
+Open locally, Save copy… and Copy path. Both terminal items open in the folder itself or, for a
 file, in its parent folder: New terminal in Codealong (not on Windows) opens in the session's
 drawer when right-clicked inside a session panel, or in a terminal window of its own outside one,
-and your terminal app follows `[apps] new_terminal`. A link a reply makes to a file on your Mac
-(`[plan](file:///…/plan.md)`, `[plan](/path/to/plan.md)` or `[plan](~/notes.md)`, with `<…>`
-around a path with spaces, and `#L42` or `:42` for a line) opens the same way once Codealong has
-found the file, except a Markdown file linked without a line, or one sent you, which opens in a
-preview inside Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder and
-Copy path along its top (its right-click menu has Preview first); one in Desktop, Documents or
-Downloads waits for Show file. An image a reply draws from your Mac (`![chart](/tmp/chart.png)`, or
-a `file://` one) shows in place as an image sent you does: one in those folders waits for Show
-image, and a click opens it; a web image (which the window doesn't fetch) shows as a photo icon and
-its link to open in the browser. One a session on another of your machines draws comes from there and is kept on this Mac, so a
-click opens the copy; it's named as on the session's machine until it has come, and says why where
-it didn't (that machine is away, its Codealong is from before 2026-12-15, or the image is in a folder macOS
-asks about there), with Try again. Right-click an image shown in place, one a
-reply draws, one sent you or one in a prompt or a todo, for Copy image, which puts the picture itself
-on the clipboard (as PNG and TIFF on a Mac) to paste into a message, a document or another session. A Markdown file named any other way opens in the app macOS has for `.md`
-files: to have a click open it in your editor, choose it in the Finder's Get Info › Open with and
-Change All, or right-click and use Open in. A file that won't open (one gone since the agent named
-it, say) says why in a toast in the main window, not in the middle of the reply, and beside the
-link in a window that shows a session as a card; and when the app that opens it is slow to start and macOS stops waiting for it
-(a busy Mac, a big app), it says that the app didn't answer in time and the file may still open,
-which it usually does. A prompt shows the images you sent with it in place, whether you sent them from
+and your terminal app follows `[apps] new_terminal`. An image a reply draws from your Mac
+(`![chart](/tmp/chart.png)`, a `file://` one, or one from the folder it works in) shows in place: one in
+a folder macOS protects waits for Show image, and a click opens it in the file preview; a web image
+(which the window doesn't fetch) shows as a photo icon and its link to open in the browser. One a
+session on another of your machines draws comes from there and is kept on this Mac; it's named as on
+the session's machine until it has come, and says why where it didn't (that machine is away, its
+Codealong is from before 2026-12-15, or the image is in a folder macOS asks about there), with Try
+again. Right-click an image shown in place, one a reply draws, one presented or one in a prompt or a
+todo, for Copy image, which puts the picture itself on the clipboard (as PNG and TIFF on a Mac) to
+paste into a message, a document or another session. On your phone an image shows in place too and
+any of the files opens on a tap, read from the session's machine, which checks each file against the
+conversation; an HTML page can also show local pictures and play films and recordings there. A
+file that won't open in its app (one gone since the agent named it, say) says why in a toast in the
+main window, not in the middle of the reply, and beside the link in a window that shows a session as
+a card; and when the app that opens it is slow to start and macOS stops waiting for it (a busy Mac, a
+big app), it says that the app didn't answer in time and the file may still open, which it usually
+does.
+
+A prompt shows the images you sent with it in place, whether you sent them from
 Codealong, pasted them into the session's terminal or attached them in the Claude or Codex app;
 click one to open it. It opens at the newest and loads older pages as you scroll up, and follows the
 session as it goes. A copy of a conversation reads on back into the session it was copied from: Claude

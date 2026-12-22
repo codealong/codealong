@@ -1,93 +1,220 @@
-/* The files a call sent you (SentFiles.tsx), under its line as a page it made is: what it said of
-   them, then the pictures, films and recordings in place, each over its name and side by side as
-   they fit, then any other file on a line of its own. */
-.ca-thread-sent {
+/* What a call presented (SentFiles.tsx): one card, whichever way the agent handed it over. */
+.ca-present {
   min-width: 0;
-  margin: 0 6px 3px 25px;
-  font: var(--type-meta);
+  margin: 3px 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
 }
-.ca-thread-sentcaption {
-  margin: 0 0 2px;
-  color: var(--ink-2);
+.ca-present-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 34px;
+  padding: 4px 6px 0 12px;
+}
+.ca-present-head > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-present-caption {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-reading);
   overflow-wrap: anywhere;
 }
-.ca-thread-sent ul {
+.ca-present-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 12px 12px;
+}
+.ca-present ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.ca-thread-sent li {
-  min-width: 0;
-  padding: 1px 0;
-}
-.ca-thread-sent .ca-thread-sentmedia {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding: 4px 0 2px;
-}
-.ca-thread-sentmedia > li {
-  max-width: 100%;
-  padding: 0;
-}
-.ca-thread-sentfile {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  max-width: 100%;
-  margin: 0;
-}
-/* Each at most a few lines of the conversation tall, at its own shape: a portrait film narrow,
-   a wide one wide. */
-.ca-thread-sentbox {
-  display: block;
-  max-width: 100%;
+.ca-present :is(button):focus-visible {
+  outline: none;
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  box-shadow: var(--shadow-focus);
 }
-video.ca-thread-sentbox,
-.ca-thread-sentbox img {
-  display: block;
+
+.ca-present-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  gap: 10px;
+}
+.ca-present-media > li {
+  min-width: 0;
+}
+/* Alone, a picture keeps its own shape, and one that can't show is no bigger than among others. */
+.ca-present-media.is-one {
+  grid-template-columns: minmax(0, 420px);
+}
+.is-one > li > .ca-present-shot > .ca-filethumb {
+  width: min(190px, 100%);
+}
+.ca-present-shot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-code-caption);
+  text-align: left;
+  cursor: zoom-in;
+}
+.ca-present-shot:disabled {
+  cursor: default;
+}
+.ca-present-shot > .ca-filethumb {
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.is-one > li > .ca-present-shot > .ca-filethumb:has(> img) {
+  aspect-ratio: auto;
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+}
+.is-one > li > .ca-present-shot > .ca-filethumb > img {
   width: auto;
   max-width: 100%;
   height: auto;
   max-height: 240px;
 }
-.ca-thread-sentbox.is-image {
-  padding: 0;
-  border: 1px solid var(--line);
-  overflow: hidden;
-  cursor: zoom-in;
+.ca-present-shot:hover {
+  color: var(--ink);
 }
-/* In its place, the way to show one macOS asks about first, or why one can't be shown. */
-.ca-thread-sentbox.is-note {
+.ca-present-shot:hover > .ca-filethumb {
+  border-color: var(--line-strong);
+}
+
+.ca-present-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 10px;
+}
+.ca-present-folders > div {
+  min-width: 0;
+}
+.ca-foldercard {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 180px;
-  height: 100px;
-  padding: 0 var(--space-3);
-  border: 1px dashed var(--line-strong);
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 52px;
+  padding: 0 10px 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-foldercard:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+.ca-foldercard.is-gone {
   color: var(--ink-3);
-  text-align: center;
 }
-.ca-thread-sentfile audio {
-  width: 320px;
+.ca-foldercard > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-foldercard-words {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ca-foldercard-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-code);
+}
+.ca-foldercard-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-foldercard-peek {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+.ca-foldercard-peek > .ca-filethumb {
+  width: 50px;
+  height: 30px;
+  border-radius: var(--radius-xs);
+}
+
+/* A film with the other files beside it, where there's room for both. */
+.ca-present-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+.ca-present-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 340px));
+  gap: 10px;
+}
+.ca-present-player {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+video.ca-present-player {
+  max-height: 240px;
+  background: var(--surface-sunken);
+}
+.ca-present-player.is-still {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface-sunken);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ca-present-player.is-still:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+.ca-present-playername {
+  display: block;
   max-width: 100%;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-code-caption);
+  text-align: left;
+  cursor: pointer;
 }
-/* Its name, as wide as what it names and no wider, without the folder (on hover, and in its
-   menu's Reveal in Finder): side by side, a long folder would push the next one away. */
-.ca-thread-sentfile figcaption {
-  width: 0;
-  min-width: 100%;
-}
-.ca-thread-sentfile .ca-md-file-dir {
-  display: none;
+.ca-present-playername:hover {
+  color: var(--ink);
 }
 /* Why one didn't open, on a line of its own under its name: a scratch folder's path is long. */
-.ca-thread-sent .ca-md-file-why {
+.ca-present .ca-md-file-why {
   display: block;
-  margin: 1px 0 0 18px;
+  margin: 2px 0 0;
 }

@@ -237,7 +237,7 @@ export interface FileCan {
   report: Report;
   /** Your editor (`[apps] editor`), which Open in names. */
   editor: Profile;
-  /** Opens a rendered preview inside Codealong, for Markdown files that offer one. */
+  /** Opens it in Codealong's file preview, as a click does. */
   preview?: () => void;
   /** In the app that opens its kind, as a double-click in the Finder (launch.rs `open_file`). */
   open: () => void;
@@ -256,7 +256,7 @@ export interface FileCan {
 /** A file's menu, wherever a conversation names one (Markdown.tsx `PathCode`, `FileLink`). A
  *  folder has no Open: opening one shows it in the Finder, as Reveal does. */
 export function fileMenu(path: string, kind: PathKind, can: FileCan): MenuSpec {
-  const preview: MenuSpec = kind === 'file' && can.preview ? [{ label: 'Preview', run: can.preview }] : [];
+  const preview: MenuSpec = can.preview ? [{ label: kind === 'file' ? 'Preview' : 'Look inside', run: can.preview }] : [];
   const open: MenuSpec = kind === 'file' ? [{ label: 'Open', run: can.open }] : [];
   const terminals: MenuAction[] = [
     ...(can.ownTerminal ? [{ label: 'New terminal in Codealong', run: can.ownTerminal }] : []),
@@ -265,6 +265,13 @@ export function fileMenu(path: string, kind: PathKind, can: FileCan): MenuSpec {
   const copy = copyItem('Copy path', path, 'path', can.report);
   const copies: MenuAction[] = [...(can.copyImage ? [{ label: 'Copy image', run: can.copyImage }] : []), ...(copy ? [copy] : [])];
   return sections([...preview, ...open, { label: `Open in ${can.editor.name}`, run: can.edit }, { label: 'Reveal in Finder', run: can.reveal }], terminals, copies);
+}
+
+/** The menu of a file on another machine that a conversation here names: the preview, and a copy of
+ *  it brought here to open or keep, but for a folder or one macOS protects there. */
+export function awayFileMenu(path: string, can: { report: Report; preview: () => void; open?: () => void; save?: () => void; copyImage?: () => void }): MenuSpec {
+  const copy = copyItem('Copy path', path, 'path', can.report);
+  return sections([{ label: 'Preview', run: can.preview }, ...(can.open ? [{ label: 'Open locally', run: can.open }] : []), ...(can.save ? [{ label: 'Save copy…', run: can.save }] : [])], [...(can.copyImage ? [{ label: 'Copy image', run: can.copyImage }] : []), ...(copy ? [copy] : [])]);
 }
 
 /** A kept picture's menu (DescriptionEditor.tsx `KeptImage`: one pasted into a prompt or a

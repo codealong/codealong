@@ -28,7 +28,7 @@ const bot = fx.bot({ id: 'b-ops', name: 'Ops', triggers: ['s-once', 's-perf'] })
 /** Bot settings on `b`, and what the window was asked to show. */
 async function settings(b = bot) {
   // Its notes and the settings that say who draws faces, which this doesn't need, stay unread.
-  engine.answer('read_markdown', () => new Promise(() => {}));
+  engine.answer('file_text', () => new Promise(() => {}));
   engine.answer('get_config', () => new Promise(() => {}));
   // An emoji for one that has none, picked for it as it opens (BotFacePicker.tsx `useBotFace`).
   engine.answer('bot_emoji', ['🛡️']);
@@ -99,7 +99,7 @@ describe('leaving Bot settings', () => {
 
   /** The page as the window hosts it, open on `on`. */
   async function page(on: 'new' | typeof bot = bot) {
-    engine.answer('read_markdown', () => new Promise(() => {}));
+    engine.answer('file_text', () => new Promise(() => {}));
     engine.answer('get_config', () => new Promise(() => {}));
     engine.answer('bot_emoji', ['🛡️']);
     const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" setToast={() => {}} onShowSchedule={() => {}} onShowBot={() => {}} onShowSession={(...a) => went.push(a)} />);

@@ -1,0 +1,178 @@
+//! HTML pages a session made, shown in the file preview (src/ui/filePreview/) at
+//! `codealong-page://localhost/<token>/`, in a frame sandboxed to its scripts alone, with the
+//! pictures, styles and scripts the page itself names beside it (the engine's sentfile/html.rs
+//! checks the page for each). A page can come from anywhere an agent got it, so it's kept as a
+//! dashboard's are (dashpage.rs, which says why each part of that holds): a policy of its own
+//! that reaches no network, an origin of its own, and none of the app's calls, which is why none
+//! is served where the webview would give a frame those (Windows).
+//!
+//! Which page a token is for is kept here, not said in the address, where another page could
+//! write a file's path. One from another machine is there with all it names: the page came whole
+//! before it was shown, and what it names is brought as the frame asks for it.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use codealong_engine::api::FileAt;
+use tauri::http::{header, Response, StatusCode};
+
+use crate::{dashpage, sentfiles, view};
+
+/// What a page may do: run what it has, load what it names, and nothing over the network.
+const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' codealong-page:; style-src 'unsafe-inline' codealong-page:; img-src codealong-page: data: blob:; media-src codealong-page: data: blob:; font-src codealong-page: data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+/// How many pages stay open to their frames, the latest.
+const OPEN: usize = 24;
+
+/// Where a page's session is, when that's another machine, and what it named the page by.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PageFrom {
+    pub key: String,
+    pub at: FileAt,
+}
+
+#[derive(Clone)]
+struct Page {
+    token: String,
+    /// The page here: itself, or the copy that came.
+    path: PathBuf,
+    asked: bool,
+    from: Option<PageFrom>,
+}
+
+static PAGES: Mutex<VecDeque<Page>> = Mutex::new(VecDeque::new());
+
+/// Opens a page to a frame, and gives the token its address has.
+pub fn open(path: PathBuf, asked: bool, from: Option<PageFrom>) -> Result<String, String> {
+    if !dashpage::served_on(crate::os::current()) {
+        return Err("Pages aren’t shown on Windows yet: open it in your browser.".into());
+    }
+    if !path.is_absolute() || page_mime(&path) != Some(HTML) {
+        return Err("That isn’t an HTML page.".into());
+    }
+    let mut token = [0u8; 16];
+    crate::os::system::random_bytes(&mut token);
+    let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
+    let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    pages.push_back(Page { token: token.clone(), path, asked, from });
+    while pages.len() > OPEN {
+        pages.pop_front();
+    }
+    Ok(token)
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+
+/// What a page, or a file it loads, is served as; none for one it can't.
+fn page_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "html" | "htm" => HTML,
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "vtt" => "text/vtt; charset=utf-8",
+        "ogg" => "audio/ogg",
+        _ => return crate::util::media_mime(path),
+    })
+}
+
+pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    let path = request.uri().path().to_string();
+    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
+    std::thread::spawn(move || responder.respond(respond(&path, range.as_deref()).unwrap_or_else(sentfiles::status_only)));
+}
+
+/// `/<token>/` is the page, and anything under that what it loads by that name.
+fn respond(path: &str, range: Option<&str>) -> Result<Response<Vec<u8>>, StatusCode> {
+    let (token, name) = path.trim_start_matches('/').split_once('/').ok_or(StatusCode::NOT_FOUND)?;
+    let name = urlencoding::decode(name).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let page = PAGES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.token == token).cloned().ok_or(StatusCode::NOT_FOUND)?;
+    let built = Response::builder()
+        .header("Content-Security-Policy", POLICY)
+        // The frame has an origin of its own, which a font or a module is asked for from.
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    if name.is_empty() {
+        let real = dunce::canonicalize(&page.path).map_err(|_| StatusCode::NOT_FOUND)?;
+        if page_mime(&real) != Some(HTML) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if page.from.is_none() && codealong_engine::sentfile::asks_first(&real) && !page.asked {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        return sentfiles::answer(&real, HTML, range, built);
+    }
+    let file = match &page.from {
+        None => codealong_engine::sentfile::html::shared(&page.path, &name, page.asked).ok(),
+        Some(from) => brought(from, &name, page.asked),
+    };
+    let file = file.ok_or(StatusCode::NOT_FOUND)?;
+    sentfiles::answer(&file, page_mime(&file).ok_or(StatusCode::FORBIDDEN)?, range, built)
+}
+
+/// What a page on another machine names as `name`, brought here whole.
+fn brought(from: &PageFrom, name: &str, asked: bool) -> Option<PathBuf> {
+    let at = FileAt { asset: name.to_string(), ..from.at.clone() };
+    let mut got = 0u64;
+    loop {
+        let args = serde_json::json!({ "key": from.key, "at": at, "asked": asked });
+        let pulled: codealong_engine::calls::Pulled = view::call_as("session_file_pull", args).ok()?;
+        if let Some(path) = pulled.path {
+            return Some(path.into());
+        }
+        if pulled.got <= got {
+            return None;
+        }
+        got = pulled.got;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_served_with_what_it_names_and_nothing_else() {
+        let _mac = crate::os::AsIf::new(crate::os::Os::MacOs);
+        let dir = std::env::temp_dir().join(format!("codealong-filepage-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("css")).unwrap();
+        let page = dir.join("tour.html");
+        std::fs::write(&page, "<link rel=stylesheet href='css/tour.css'><script src='tour.js'></script>").unwrap();
+        for (name, text) in [("css/tour.css", "b{}"), ("tour.js", "go()"), ("other.js", "no()")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let token = open(page.clone(), false, None).unwrap();
+        let get = |path: &str| respond(&format!("/{token}/{path}"), None);
+        let served = get("").unwrap();
+        assert_eq!((served.headers()[header::CONTENT_TYPE].to_str().unwrap(), served.headers()["Content-Security-Policy"].to_str().unwrap()), (HTML, POLICY));
+        let css = get("css%2Ftour.css").unwrap();
+        assert_eq!((css.body().as_slice(), css.headers()[header::CONTENT_TYPE].to_str().unwrap()), (b"b{}".as_slice(), "text/css; charset=utf-8"));
+        assert!(get("tour.js").is_ok());
+        assert_eq!(get("other.js").unwrap_err(), StatusCode::NOT_FOUND);
+        assert_eq!(get("../tour.html").unwrap_err(), StatusCode::NOT_FOUND);
+        assert_eq!(respond("/0000/", None).unwrap_err(), StatusCode::NOT_FOUND);
+        assert!(open(dir.join("tour.js"), false, None).is_err());
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "secret").unwrap();
+        let link = dir.join("tricky.html");
+        crate::os::files::symlink(&secret, &link).unwrap();
+        let tricky = open(link, false, None).unwrap();
+        assert_eq!(respond(&format!("/{tricky}/"), None).unwrap_err(), StatusCode::FORBIDDEN);
+        assert!(crate::os::as_if(crate::os::Os::Windows, || open(page, false, None)).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_page_reaches_no_network() {
+        assert!(POLICY.contains("default-src 'none'") && POLICY.contains("connect-src 'none'") && POLICY.contains("frame-src 'none'"));
+        assert!(!POLICY.contains("http") && !POLICY.contains("codealong-file"), "nor a file it doesn't name");
+    }
+}

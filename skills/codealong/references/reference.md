@@ -197,6 +197,20 @@ Commands:
                 Codealong every time, exactly the command you give, and the app opens to
                 ask them when it isn't open. Needs a session Codealong lists running
                 this
+  present       Put files and folders in front of your user: images, films, recordings,
+                documents, pages, code or whole folders you made for them to look at.
+                They show in your session's conversation where you ran this, with what
+                you say of them (--caption), images and players in place and a folder to
+                look through, and stay on the session's list of files; from any of their
+                machines, wherever this one's files are. Use it when you've made
+                something to be looked at, once it's finished, rather than only writing
+                its path (a path in your reply opens too, but isn't listed). It works in
+                every harness; where yours has its own way to hand over a file (Claude
+                Code's SendUserFile, an Antigravity artifact), that shows the same. A
+                relative path is taken from the folder this runs in, and each has to be
+                there. `warnings` says when one is in a folder macOS protects (Desktop,
+                Documents, Downloads, a removable volume), which your user has to click
+                to show
   changes       What changed since an earlier look, for an agent that keeps watch over
                 every session on a loop (an orchestrator: the skill's
                 references/orchestrate.md). Sessions that started (`new`), began a turn
@@ -6970,6 +6984,51 @@ Options:
 
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong present
+
+```
+Put files and folders in front of your user: images, films, recordings, documents,
+pages, code or whole folders you made for them to look at. They show in your session's
+conversation where you ran this, with what you say of them (--caption), images and
+players in place and a folder to look through, and stay on the session's list of files;
+from any of their machines, wherever this one's files are. Use it when you've made
+something to be looked at, once it's finished, rather than only writing its path (a path
+in your reply opens too, but isn't listed). It works in every harness; where yours has
+its own way to hand over a file (Claude Code's SendUserFile, an Antigravity artifact),
+that shows the same. A relative path is taken from the folder this runs in, and each has
+to be there. `warnings` says when one is in a folder macOS protects (Desktop, Documents,
+Downloads, a removable volume), which your user has to click to show
+
+Usage: codealong present [OPTIONS] <PATH>...
+
+Arguments:
+  <PATH>...
+          The files and folders, each a path
+
+Options:
+      --caption <CAPTION>
+          What they are, in a sentence: it's shown over them, and names them on the
+          session's list
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --session <SESSION>
+          The session to show them in: `me` (the default), or another session on this
+          machine, by its key
+          
+          [default: me]
 
       --table
           Tables, even when piped

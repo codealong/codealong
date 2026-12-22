@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, engine, settle } from '../../testing/dom';
+import { createRoot, type Root } from 'react-dom/client';
+import type { FileAt, FileBundle, FileEntry, FolderList } from '../../types';
+import { ImagesFrom } from '../DescriptionEditor';
+import { Markdown } from '../Markdown';
+import { SentFiles } from '../SentFiles';
+import { NamesAt } from './filesHere';
+import { FilesChip, SessionFilesHost } from './SessionFiles';
+
+const file = (path: string, more: Partial<FileEntry> = {}): FileEntry => ({ path, shown: path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file', size: 2_100_000, changed: 5, ...more });
+const DIR = '/Users/sam/projects/northwind';
+const HERO = file(`${DIR}/hero.png`);
+const STUDIO = file(`${DIR}/studio.png`);
+const VIEWS = file(`${DIR}/eye-level`, { kind: 'folder', holds: { images: 2, others: 1, bytes: 4_200_000, peek: ['01-entry.png', '02-desks.png'], names: ['01-entry.png', '02-desks.png', 'cameras.json'] } });
+const README = file(`${DIR}/README.md`, { size: 2100 });
+const LOBBY = file('/Users/sam/Documents/lobby.png', { protected: true, shown: '~/Documents/lobby.png' });
+const BUNDLES: FileBundle[] = [
+  { cursor: 40, n: 1, at: 1_790_000_000_000, caption: 'The two views, and more at eye level', files: [HERO, STUDIO, VIEWS] },
+  { cursor: 90, n: 0, at: 1_790_000_100_000, caption: 'What it’s built from', files: [README, LOBBY] },
+];
+const INSIDE = [file(`${DIR}/eye-level/cameras.json`, { size: 1200 }), file(`${DIR}/eye-level/01-entry.png`), file(`${DIR}/eye-level/02-desks.png`)];
+const KEY = '@9f8e7d6c5b:claude:claude:northwind-1';
+const MINI = { name: 'Kestrel mini', color: 'teal' as const, online: true, lastSeen: null };
+const TEXTS: Record<string, string> = { 'README.md': '# Views\n\n![Hero](hero.png)\n\nSizes are in `rooms.json`, and `gone.json` went.', 'cameras.json': '{\n  "eye": 1.55\n}\n' };
+
+const nameOf = (at: FileAt) => (at.entry || at.asset || at.path).split('/').filter(Boolean).pop()!;
+const folder = (more: Partial<FileEntry> = {}): FolderList => ({ folder: { ...VIEWS, ...more }, entries: INSIDE });
+
+let root: Root;
+let el: HTMLElement;
+const roomy = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = roomy;
+  el = document.body.appendChild(document.createElement('div'));
+  root = createRoot(el);
+  const known = [HERO, STUDIO, VIEWS, README, LOBBY, ...INSIDE, file(`${DIR}/rooms.json`, { size: 40 })];
+  const look = (at: FileAt) => (/gone/.test(nameOf(at)) ? null : (known.find((f) => f.name === nameOf(at)) ?? null));
+  engine.answer('session_files', () => ({ bundles: BUNDLES }));
+  engine.answer('session_file_stat', (a: Record<string, unknown>) => (a.files as FileAt[]).map(look));
+  engine.answer('file_look', (a: Record<string, unknown>) => (a.files as FileAt[]).map(look));
+  engine.answer('path_kinds', (a: Record<string, unknown>) => (a.paths as string[]).map(() => 'file'));
+  engine.answer('sent_files', (a: Record<string, unknown>) => (a.paths as string[]).map(() => 'here'));
+  engine.answer('session_folder', () => folder());
+  engine.answer('file_folder', () => folder());
+  engine.answer('session_file_pull', (a: Record<string, unknown>) => ({ got: 9, size: 9, path: `/fetched/${nameOf(a.at as FileAt)}` }));
+  engine.answer('file_text', (a: Record<string, unknown>) => ({ kind: 'text', text: TEXTS[(a.path as string).split('/').pop()!] ?? '', clipped: false }));
+  engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  el.remove();
+  vi.unstubAllGlobals();
+});
+
+/** A session's panel, near enough: its files' host with a header's chip and a conversation. */
+async function panel(device: typeof MINI | null, children: React.ReactNode = <FilesChip />, key = device ? KEY : 'claude:claude:northwind-1') {
+  act(() =>
+    root.render(
+      <ImagesFrom.Provider value={device ? '9f8e7d6c5b' : null}>
+        <SessionFilesHost sessionKey={key} device={device} folder={DIR} worktree={DIR} moved={1}>
+          {children}
+        </SessionFilesHost>
+      </ImagesFrom.Provider>,
+    ),
+  );
+  await settled();
+}
+const settled = async () => {
+  for (let i = 0; i < 5; i++) await settle();
+};
+const dialog = () => document.querySelector<HTMLElement>('.ca-fileview')!;
+const q = (sel: string) => dialog().querySelector<HTMLElement>(sel);
+const title = () => q('.ca-fileview-title')?.textContent;
+const foot = () => q('.ca-fileview-foot')?.textContent ?? '';
+const tool = (label: string) => q(`button[aria-label="${label}"]`) as HTMLButtonElement | null;
+const click = async (target: Element | null | undefined) => {
+  act(() => target!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+  await settled();
+};
+const press = async (key: string, on: Element = dialog()) => {
+  act(() => on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  await settled();
+};
+const rows = () => [...dialog().querySelectorAll('.ca-fileview-row .ca-midcut')].map((n) => n.textContent);
+const row = (name: string) => [...dialog().querySelectorAll('.ca-fileview-pick')].find((r) => r.querySelector('.ca-midcut')?.textContent === name);
+
+describe('the header’s files', () => {
+  it('counts what the session presented, and opens the preview on its list', async () => {
+    await panel(MINI);
+    const chip = el.querySelector('.ca-fileschip')!;
+    expect(chip.textContent).toBe('4 files, 1 folder');
+    await click(chip);
+    expect(title()).toBe('README.md');
+    expect([...dialog().querySelectorAll('.ca-fileview-group > :first-child')].map((g) => g.textContent)).toEqual(['The two views, and more at eye level', 'What it’s built from']);
+    expect(rows()).toEqual(['hero.png', 'studio.png', 'eye-level/', 'README.md', 'lobby.png']);
+    expect(row('README.md')?.getAttribute('aria-current')).toBe('true');
+    expect(q('.ca-devbadge')?.textContent).toBe('Kestrel mini');
+    // What the document names is asked for as named by it.
+    const looked = engine.sent('session_file_stat').flatMap((a) => (a as { files: FileAt[] }).files);
+    expect(looked).toContainEqual({ cursor: 90, n: 0, path: README.path, asset: 'rooms.json' });
+  });
+
+  it('isn’t there for a session that presented none, or that can’t say', async () => {
+    engine.answer('session_files', () => ({ bundles: [] }));
+    await panel(null);
+    expect(el.querySelector('.ca-fileschip')).toBeNull();
+    engine.answer('session_files', () => {
+      throw new Error('Update Codealong on Kestrel mini.');
+    });
+    await panel(MINI, <FilesChip />, '@9f8e7d6c5b:claude:claude:northwind-2');
+    expect(el.querySelector('.ca-fileschip')).toBeNull();
+  });
+});
+
+describe('the file preview', () => {
+  it('turns through the pictures with ← and →, and goes down the list with ↑ and ↓', async () => {
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('hero.png'));
+    expect(title()).toBe('hero.png');
+    expect(q('.ca-fileview-nth')?.textContent).toBe('1 / 5');
+    await press('ArrowRight');
+    expect([title(), q('.ca-fileview-nth')?.textContent]).toEqual(['studio.png', '2 / 5']);
+    // Into the folder, which opens in the list as its picture shows.
+    await press('ArrowRight');
+    expect(title()).toBe('01-entry.png');
+    expect(q('.ca-fileview-up')?.textContent).toBe('eye-level');
+    expect(rows()).toContain('02-desks.png');
+    await press('ArrowUp');
+    expect(title()).toBe('cameras.json');
+    await press('ArrowUp');
+    expect(title()).toBe('eye-level/');
+    expect(dialog().querySelectorAll('.ca-fileview-tile')).toHaveLength(2);
+    expect(foot()).toContain('2 images, 1 file · 4.2 MB');
+    // A file's own controls keep their arrows, and Escape closes it.
+    await click(row('cameras.json'));
+    await press('ArrowDown', q('input[type="checkbox"]')!);
+    expect(title()).toBe('cameras.json');
+    await press('Escape');
+    expect(document.querySelector('.ca-fileview')).toBeNull();
+  });
+
+  it('shows text with its lines numbered, and a document rendered or as its source', async () => {
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+    // Its picture and the paths it names are found from it, and open here too.
+    const names = q('.ca-fileview-doc')!;
+    expect(names.querySelector('.ca-md-img img')?.getAttribute('alt')).toBe('Hero');
+    expect([...names.querySelectorAll('.ca-ic-path')].map((c) => c.textContent)).toEqual(['rooms.json']);
+    await click(dialog().querySelector('.ca-fileview-foot [role="radio"]:last-child'));
+    expect(q('.ca-fileview-ln code')?.textContent).toBe('# Views');
+    await click(row('eye-level/'));
+    await click(row('cameras.json'));
+    expect([...dialog().querySelectorAll('.ca-fileview-no')].map((n) => n.textContent)).toEqual(['1', '2', '3']);
+    expect(foot()).toContain('JSON · 3 lines · 1.2 KB');
+    // In its language's colors once those are in (syntax.ts).
+    await vi.waitFor(async () => {
+      await settle();
+      expect(q('.ca-fileview-ln .ca-syn-constant')?.textContent).toBe('"eye"');
+    });
+    expect(q('.ca-fileview-code')?.classList.contains('is-wrap')).toBe(true);
+    await click(q('.ca-fileview-wrap input'));
+    expect(q('.ca-fileview-code')?.classList.contains('is-wrap')).toBe(false);
+  });
+
+  it('keeps its sidebar shut for a file only written about', async () => {
+    await panel(null, <Markdown text="See `rooms.json`." />);
+    await click(el.querySelector('.ca-ic-path'));
+    expect(title()).toBe('rooms.json');
+    expect(q('.ca-fileview-side')).toBeNull();
+    expect(tool('Open in Zed')).not.toBeNull();
+    await click(tool('Show the files'));
+    expect(rows()).toHaveLength(5);
+  });
+});
+
+describe('a file on another machine', () => {
+  const said = (path: string) => ({ cursor: 120, n: 2, path });
+
+  it('is asked for by where its session names it, and comes with its progress, which stops', async () => {
+    const parts: ((v: unknown) => void)[] = [];
+    engine.answer('session_file_pull', () => new Promise((resolve) => parts.push(resolve)));
+    await panel(
+      MINI,
+      <NamesAt.Provider value={said}>
+        <Markdown text="Sizes are in `rooms.json`, not `gone.json`." />
+      </NamesAt.Provider>,
+    );
+    expect(engine.sent('session_file_stat')).toContainEqual({ key: KEY, files: [said('rooms.json'), said('gone.json')] });
+    expect([...el.querySelectorAll('.ca-ic-path')].map((c) => c.textContent)).toEqual(['rooms.json']);
+    await click(el.querySelector('.ca-ic-path'));
+    expect(q('.ca-fileview-get')?.textContent).toContain('Getting it from Kestrel mini');
+    expect(tool('Open locally')?.disabled).toBe(true);
+    expect(tool('Copy path')?.disabled).toBe(false);
+    await act(async () => parts.shift()!({ got: 1_000_000, size: 2_600_000 }));
+    await settled();
+    expect(q('.ca-fileview-got')?.textContent).toContain('1.0 of 2.6 MB');
+    await click(q('.ca-fileview-got button'));
+    expect(q('.ca-fileview-note')?.textContent).toContain('You stopped it');
+    const asked = engine.sent('session_file_pull').length;
+    await act(async () => parts.splice(0).forEach((p) => p({ got: 2_000_000, size: 2_600_000 })));
+    await settled();
+    expect(engine.sent('session_file_pull')).toHaveLength(asked);
+    // Got again, it's shown from the copy here.
+    engine.answer('session_file_pull', () => ({ got: 9, size: 9, path: '/fetched/rooms.json' }));
+    await click(q('.ca-fileview-acts button'));
+    expect(engine.sent('file_text')).toContainEqual({ path: '/fetched/rooms.json', asked: true });
+    expect(tool('Open in Zed')).toBeNull();
+    expect(tool('Reveal in Finder')).toBeNull();
+    await click(tool('Open locally'));
+    expect(engine.sent('open_file')).toContainEqual({ path: '/fetched/rooms.json' });
+  });
+
+  it('in a folder macOS protects is read only once you say so, there or here', async () => {
+    await panel(MINI);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('lobby.png'));
+    const pulls = () => engine.sent('session_file_pull').filter((a) => (a as { at: FileAt }).at.path === LOBBY.path);
+    expect(q('.ca-fileview-note')?.textContent).toContain('It’s in Documents on Kestrel mini. Showing it may bring up a question from macOS on that machine’s screen, not this one.');
+    expect(pulls()).toEqual([]);
+    await click(q('.ca-fileview-acts button'));
+    expect(pulls().length).toBeGreaterThan(0);
+    expect(pulls().every((a) => (a as { asked: boolean }).asked)).toBe(true);
+    expect(q('.ca-fileview-pic')).not.toBeNull();
+  });
+
+  it('waits for its machine, and shows once it’s back', async () => {
+    await panel(MINI);
+    await panel({ ...MINI, online: false });
+    await click(el.querySelector('.ca-fileschip'));
+    expect(q('.ca-fileview-note')?.textContent).toContain('Kestrel mini is away');
+    expect(tool('Save copy…')?.disabled).toBe(true);
+    await panel(MINI);
+    expect(q('.ca-fileview-doc')?.textContent).toContain('Sizes are in');
+  });
+
+  it('of a kind Codealong can’t show comes only to be opened or saved', async () => {
+    const model = file(`${DIR}/sculpture.glb`, { size: 14_200_000 });
+    engine.answer('session_files', () => ({ bundles: [{ cursor: 5, n: 0, at: 0, files: [model] }] }));
+    engine.answer('save_copies', () => '~/Downloads');
+    await panel(MINI, <FilesChip />, '@9f8e7d6c5b:claude:claude:northwind-3');
+    await click(el.querySelector('.ca-fileschip'));
+    expect(q('.ca-fileview-note')?.textContent).toContain('Codealong can’t show 3D models. Open a copy in an app on this machine.');
+    expect(engine.sent('session_file_pull')).toEqual([]);
+    await click([...dialog().querySelectorAll('.ca-fileview-acts button')][1]);
+    expect(engine.sent('save_copies')).toEqual([{ files: ['/fetched/sculpture.glb'] }]);
+  });
+});
+
+describe('a card of what a call presented', () => {
+  const sent = { files: BUNDLES[0].files.map((f) => f.path), caption: BUNDLES[0].caption };
+
+  it('is the same here and on another machine: pictures, folders to look in, and Open all', async () => {
+    for (const device of [null, MINI]) {
+      await panel(device, <SentFiles sent={sent} cursor={40} n={1} />);
+      expect(el.querySelector('.ca-present-caption')?.textContent).toBe(BUNDLES[0].caption);
+      expect([...el.querySelectorAll('.ca-present-shot .ca-midcut')].map((n) => n.textContent)).toEqual(['hero.png', 'studio.png']);
+      const srcs = [...el.querySelectorAll('.ca-present-shot img')].map((i) => i.getAttribute('src'));
+      expect(srcs).toHaveLength(2);
+      expect(srcs[0]).toContain(encodeURIComponent(device ? '/fetched/hero.png' : HERO.path));
+      const card = el.querySelector('.ca-foldercard')!;
+      expect(card.querySelector('.ca-foldercard-what')?.textContent).toBe('2 images, 1 file');
+      expect(card.querySelectorAll('.ca-foldercard-peek img')).toHaveLength(2);
+      await click(card);
+      expect(title()).toBe('eye-level/');
+      expect(q('.ca-fileview-side')).not.toBeNull();
+      await click(tool('Close'));
+      await click(el.querySelector('.ca-present-head button'));
+      expect(title()).toBe('hero.png');
+      await click(tool('Close'));
+    }
+  });
+
+  it('asks nothing of a protected picture, and names what’s gone', async () => {
+    await panel(MINI, <SentFiles sent={{ files: [LOBBY.path, '/tmp/gone.png'] }} cursor={90} n={0} />);
+    expect(engine.sent('session_file_pull').filter((a) => (a as { at: FileAt }).at.path === LOBBY.path)).toEqual([]);
+    expect(el.querySelectorAll('.ca-present-shot img')).toHaveLength(0);
+    expect([...el.querySelectorAll('.ca-midcut')].map((n) => n.textContent)).toEqual(['lobby.png', 'gone.png']);
+  });
+});

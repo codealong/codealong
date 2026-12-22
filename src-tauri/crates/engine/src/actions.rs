@@ -26,6 +26,7 @@ mod aside;
 mod bots;
 mod device;
 mod done;
+mod files;
 mod lifecycle;
 pub(crate) mod linked;
 mod prompts;
@@ -38,11 +39,15 @@ pub(crate) use bots::WITHOUT_UPDATES;
 pub(crate) use terminals::FROM_A_MAC as TERMINALS_FROM_A_MAC;
 use device::*;
 use done::*;
+use files::*;
 use lifecycle::*;
 use prompts::*;
 use session::*;
 
 pub use device::{image_from, picture_from};
+pub use files::{pull, Present, Pulled, PRESENT};
+#[cfg(test)]
+pub(crate) use files::pull_to;
 pub use done::{clean_up_archived, end_after_turn};
 pub(crate) use done::done_after_close;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
@@ -412,7 +417,15 @@ const REQUESTS: &[Request] = &[
     Request { name: api::IMAGE_KEEP, here: image_keep, wait: Some(IMAGE_WAIT), ..ANY },
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
     // So is a part of a file a session handed you.
-    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), knows: sent_file_kind, ..ANY },
+    Request { name: api::SENT_FILE, here: sent_file, command: unasked, wait: Some(IMAGE_WAIT), knows: sent_file_kind, ..ANY },
+    // What a session presented and names is listed and looked up on its Mac. Its whole record is
+    // read the first time, which can take a while.
+    Request { name: api::SESSION_FILES, here: session_files, wait: Some(IMAGE_WAIT), knows: files_known, ..ANY },
+    Request { name: api::SESSION_FILE_STAT, here: file_stat, knows: files_known, ..ANY },
+    // A folder macOS protects waits there for its question to be answered.
+    Request { name: api::SESSION_FOLDER_LIST, here: folder_list, command: unasked, wait: Some(IMAGE_WAIT), knows: files_known, ..ANY },
+    // `codealong present`, from a session on the Mac the files are on.
+    Request { name: PRESENT, only_here: Some("Present files on the machine they're on, for a session there."), here: present, ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
     Request {
@@ -974,10 +987,10 @@ pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
 }
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
-/// printed, the files it sent, a side conversation about it, its terminals' screens, and a
+/// printed, the files it sent or names, a side conversation about it, its terminals' screens, and a
 /// listening's notes and what its session makes of what's heard, which a listening another Mac
 /// started shows that Mac (farear.rs).
-pub(crate) const READS_TEXT: [&str; 19] = [api::SESSION_LISTEN, api::LISTENING_TAIL, api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
+pub(crate) const READS_TEXT: [&str; 22] = [api::SESSION_FILES, api::SESSION_FILE_STAT, api::SESSION_FOLDER_LIST, api::SESSION_LISTEN, api::LISTENING_TAIL, api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which

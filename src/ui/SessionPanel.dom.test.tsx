@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
+import * as contextMenu from '../contextMenu';
 import * as fx from '../testing/fixtures';
 import { setSessionView } from '../terminals';
 import type { BotItem, Lane, TerminalGlance } from '../types';
@@ -298,8 +299,15 @@ describe('SessionPanel in a card', () => {
     await settle();
     const link = [...el.querySelectorAll<HTMLAnchorElement>('a.ca-md-a')].find((a) => a.textContent === 'plan.pdf');
     expect(link).toBeDefined();
-    act(() => link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+    engine.answer('your_terminal', () => ({ id: 'codealong', name: 'Codealong' }));
+    const menu = vi.spyOn(contextMenu, 'showContextMenu').mockImplementation(async (spec) => {
+      spec.find((i): i is contextMenu.MenuAction => i !== 'separator' && !('items' in i) && i.label === 'Open')!.run();
+    });
+    act(() => link?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
     await settle();
+    await settle();
+    menu.mockRestore();
     expect(el.querySelector('.ca-md-file-why')?.textContent).toBe('plan.pdf isn’t on this machine any more.');
     expect(reported).toEqual([]);
   });

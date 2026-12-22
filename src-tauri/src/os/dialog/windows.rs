@@ -5,14 +5,15 @@ use std::path::PathBuf;
 
 use tauri::Window;
 
-/// Shows a multi-select folder picker attached to `window`, calling `done` once closed.
-pub(super) fn open(window: Window, start: Option<PathBuf>, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
-    let mut dialog = rfd::FileDialog::new().set_title("Add folder").set_parent(&window);
+/// Shows a folder picker attached to `window`, calling `done` once closed.
+pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
+    let mut dialog = rfd::FileDialog::new().set_title(picks.title).set_parent(&window);
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
     std::thread::spawn(move || {
-        done(dialog.pick_folders().unwrap_or_default());
+        let picked = if picks.many { dialog.pick_folders() } else { dialog.pick_folder().map(|f| vec![f]) };
+        done(picked.unwrap_or_default());
     });
     Ok(())
 }

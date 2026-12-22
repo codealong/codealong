@@ -1115,6 +1115,15 @@ pub fn page(board: &Board, key: &str, before: Option<u64>) -> Option<Page> {
         item("you", "Go on, and open the PR when it's green."),
         item("agent", s.excerpt.as_deref().filter(|_| s.status != Status::Needs).unwrap_or("On it.")),
     ];
+    // One presented what it made, each of its files among the stand-ins the checks have
+    // (scripts/preview/files): its call, as the record of one that ran the command has it.
+    if key.ends_with(":kestrel-hero") {
+        let command = "codealong present renders/07-drawing-studio.jpg renders/eye-level README.md --caption 'The hero, and the views it was picked from'";
+        let at = items.len() - 1;
+        items.insert(at, transcript::Item { shell: true, cwd: Some(lane.path.clone()), ..call(item("tool", "Bash · `codealong present`"), "call-present", command) });
+        items.insert(at + 1, result("call-present", "{\"presented\": true}"));
+        crate::presented::show_in(&mut items, key, &lane.path);
+    }
     if let Some(p) = pending(board, key) {
         items.push(transcript::Item { questions: p.questions.clone(), ..call(item("tool", &p.label), &p.id, p.input.as_deref().unwrap_or_default()) });
     }
@@ -1226,6 +1235,37 @@ mod tests {
         assert!(pending(&b, &c.key("claude2", "forms-wake")).is_some_and(|p| p.message && p.wake.is_some()));
         assert_eq!(pending(&b, &key("search-filters")), None);
         assert_eq!(page(&b, "claude:claude:nobody", None), None);
+    }
+
+    /// What the browser checks show of a session's files (fixture/presented.json, by
+    /// PREVIEW_FILES) reads as what the engine answers, and has its files.
+    #[test]
+    fn the_sample_of_presented_files_is_what_the_engine_would_say() {
+        use codealong_peer::api::{FileBundle, FileEntry, FileKind};
+        #[derive(serde::Deserialize)]
+        struct Sample {
+            root: String,
+            bundles: Vec<FileBundle>,
+            folders: std::collections::BTreeMap<String, Vec<FileEntry>>,
+        }
+        let sample: Sample = serde_json::from_str(include_str!("fixture/presented.json")).unwrap();
+        assert_eq!(sample.root, format!("{SITE}/"));
+        let presented: Vec<&FileEntry> = sample.bundles.iter().flat_map(|b| &b.files).collect();
+        assert_eq!(presented.iter().filter(|f| f.kind == FileKind::Folder).count(), 2);
+        assert!(presented.iter().any(|f| f.protected));
+        for folder in presented.iter().filter(|f| f.kind == FileKind::Folder) {
+            let inside = &sample.folders[&folder.path];
+            let holds = folder.holds.as_ref().unwrap();
+            assert_eq!((holds.images + holds.others) as usize, inside.len(), "{}", folder.path);
+            assert!(holds.peek.iter().all(|name| inside.iter().any(|f| f.name == *name)), "{}", folder.path);
+        }
+        // And a session of the made-up Mac's own presented some of them, by the command.
+        let _mac = crate::os::AsIf::new(crate::os::Os::MacOs);
+        let (b, c) = (board(NOW), Cast::at(NOW));
+        let sent = page(&b, &c.key("claude", "kestrel-hero"), None).unwrap().items.into_iter().find_map(|i| i.sent).expect("a call that presented files");
+        assert_eq!(sent.caption.as_deref(), Some("The hero, and the views it was picked from"));
+        let known = |path: &String| presented.iter().any(|f| f.path == *path);
+        assert!(sent.files.len() == 3 && sent.files.iter().all(known), "{:?}", sent.files);
     }
 
     #[test]

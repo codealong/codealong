@@ -124,32 +124,6 @@ pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
     serde_json::to_value(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(&p.path).into() }).map_err(words)
 }
 
-/// A part of a file a session's agent handed you, for another device to show in the conversation:
-/// which file, its record says (`transcript::sent_at`). Only that file or a local asset
-/// an HTML page names can be read.
-/// Asked by its place among them (`file`), or a picture a reply shows by its path (`path`).
-pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
-    let p: params::SentFile = c.read()?;
-    let (board, archived) = engine.snapshot();
-    let cfg = config::current().map_err(words)?;
-    let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
-    let sent = transcript::sent_at(&board, &archived, &cfg, c.session()?, (p.cursor, p.n), may_read).map_err(words)?;
-    let file = if p.path.is_empty() { sent.get(p.file as usize) } else { sent.iter().find(|f| **f == p.path) };
-    let page = std::path::Path::new(file.ok_or("That session sent no such file.")?);
-    if !p.asset.is_empty() {
-        return to_value(crate::sentfile::html::asset(page, &p.asset, p.from)?);
-    }
-    to_value(crate::sentfile::part(page, p.from)?)
-}
-
-/// A Mac from before either addition reads only `file`.
-pub(super) fn sent_file_kind(params: &Value) -> Option<(&'static str, &'static str)> {
-    if params.get("asset").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
-        return Some((codealong_peer::proto::HTML_ASSETS, "to load local files in HTML previews."));
-    }
-    params.get("path").and_then(Value::as_str).is_some_and(|p| !p.is_empty()).then_some((codealong_peer::proto::SENT_PICTURES, "to show the pictures in its sessions' replies here."))
-}
-
 /// A picture a session on another device shows in a reply or sent you (`path`, as the item at
 /// `(cursor, n)` writes it), for a window here to show: asked of that device a part at a time
 /// (`api::SENT_FILE`) and kept here by its bytes (`attachments::keep_image_in`), as a picture in
