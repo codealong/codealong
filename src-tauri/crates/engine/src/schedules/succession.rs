@@ -29,6 +29,12 @@ pub fn kept(runs: &Runs, key: &str) -> bool {
     runs.of.values().any(|t| t.thread.as_deref() == Some(key) || t.was.iter().any(|p| p.key == key))
 }
 
+/// Whether a schedule or a bot keeps session `key` going as its own, or did: not one it only sends
+/// to (`Track::follows`), which was there before it and goes on being itself (`own_sessions`).
+pub fn keeps_going(runs: &Runs, key: &str) -> bool {
+    runs.of.values().any(|t| (t.follows.is_none() && t.thread.as_deref() == Some(key)) || t.was.iter().any(|p| p.key == key))
+}
+
 /// Notes a new session taking over the one a schedule kept going (a start, not a copy that goes
 /// on with it): the one before goes on its list, with why (`full` where it had grown past the
 /// context cap, `PastSession::full`), and the new one is numbered after it.

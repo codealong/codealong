@@ -37,6 +37,14 @@ pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, since: Op
     said
 }
 
+impl Reviewer {
+    /// Whether session `key` is kept for a reviewer's next round of a PR, made your own or not: the
+    /// round is sent to it.
+    pub fn keeps(&self, key: &str) -> bool {
+        self.store.prs.values().any(|t| t.sessions.values().any(|s| s == key))
+    }
+}
+
 /// The PR each session reviews, by the session's key: every session a round of a PR's reviews
 /// asked, and the one kept for its next round; and among `sessions`, one no round holds whose
 /// first prompt opens as a review of a PR here does, started since its first round
@@ -535,6 +543,14 @@ pub fn failure_streak_notices(store: &Store, accounts: &[AccountCfg], now: i64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_kept_for_a_reviewers_next_round_is_the_reviews_own() {
+        let mut r = Reviewer::default();
+        assert!(!r.keeps("claude:k:rev"));
+        r.store.prs.entry("northwind/app#7".into()).or_default().sessions.insert("claude opus".into(), "claude:k:rev".into());
+        assert!(r.keeps("claude:k:rev") && !r.keeps("claude:k:mine"));
+    }
 
     #[test]
     fn lane_index_matches_linear_lookups() {

@@ -71,10 +71,15 @@ pub fn compacted(name: &str, slug: &str, standing: &str, notes: &Path, n: u32) -
     format!("Your conversation has just been compacted. What this session was told as it started still holds:\n\n{}", start(name, slug, standing, notes, n, None, &[], &[]))
 }
 
+/// What a session made a bot is asked for with the first of what's sent to it: what it knows is only
+/// in its conversation, and the session that takes over from it goes on from the notes.
+const ADOPTED_NOTES: &str = "First, write what you know of this work into your notes: what it's for, what's done, what's going on and where, what's next, and what was decided and why.";
+
 /// What a session of yours made a bot is told with the first of what's sent to it: that it is one
 /// now, with the conversation it has, then what a bot's session is told as it starts (`start`).
 pub fn adopted(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, messages: &[String]) -> String {
-    format!("Your user has made this session a bot. You keep this conversation and go on from it, where you are; what changes is what follows.\n\n{}", start(name, slug, standing, notes, n, None, &[], messages))
+    let asked: Vec<String> = std::iter::once(ADOPTED_NOTES.to_string()).chain(messages.iter().cloned()).collect();
+    format!("Your user has made this session a bot. You keep this conversation and go on from it, where you are; what changes is what follows.\n\n{}", start(name, slug, standing, notes, n, None, &[], &asked))
 }
 
 /// What a bot's session that's there already is sent: what's sent to it, in the order it came.

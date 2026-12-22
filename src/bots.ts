@@ -607,9 +607,10 @@ export function canAttachToBot(lane: Pick<Lane, 'device'>, s: Pick<Session, 'arc
 }
 
 /** Whether `s` in `lane` can be made a bot, going on as its first session: as `canAttachToBot`, and
- *  working for nobody but you (the engine's `check_adopt`). */
-export function canBecomeBot(lane: Pick<Lane, 'device' | 'teammate'>, s: Pick<Session, 'archived' | 'visitor' | 'headless' | 'bot' | 'helper' | 'orchestrator'>): boolean {
-  return canAttachToBot(lane, s) && !lane.teammate && !helpsAnAgent(s) && !s.orchestrator;
+ *  working for nobody but you, a PR's review among them, where Codealong can send to it (the engine's
+ *  `check_adopt`). */
+export function canBecomeBot(lane: Pick<Lane, 'device' | 'teammate'>, s: Pick<Session, 'archived' | 'visitor' | 'headless' | 'bot' | 'helper' | 'orchestrator' | 'hostApp' | 'movedTo'>): boolean {
+  return canAttachToBot(lane, s) && !lane.teammate && !helpsAnAgent(s) && !s.helper?.pr && !s.orchestrator && !s.hostApp && !s.movedTo;
 }
 
 /** What a new bot made of your session `s` starts out as, for you to change: named for it, on its
