@@ -74,6 +74,11 @@ enum Action {
     /// The bot's settings as its home has them, after a guarded edit (`edit_bot`) when `save`
     /// has one. Only a machine that says `proto::BOT_SETTINGS` is asked (actions.rs).
     Settings { bot: String, save: Option<super::Bot> },
+    /// Archives the bot, which only its home restores: no other machine is told of an archived one.
+    /// Asked, as `Remove` is, only of a machine that says `proto::BOT_PUT_AWAY`.
+    Archive { bot: String },
+    /// Deletes the bot with the schedules that wake it, `shown` as they were asked about.
+    Remove { bot: String, shown: Vec<String> },
 }
 
 /// What another machine must say it knows to be asked `params`, a `Request`: a read or an edit of
@@ -81,6 +86,9 @@ enum Action {
 pub(crate) fn knows(params: &serde_json::Value) -> (&'static str, &'static str) {
     if params["action"].get("Settings").is_some() {
         return (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here.");
+    }
+    if ["Archive", "Remove"].iter().any(|a| params["action"].get(a).is_some()) {
+        return (codealong_peer::proto::BOT_PUT_AWAY, "to archive or delete its bots from here.");
     }
     (codealong_peer::proto::BOT_HOME, "to move bots or edit their schedules.")
 }
@@ -119,7 +127,35 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
             Ok(serde_json::to_value(wakes)?)
         }
         Action::Settings { bot, save } => Ok(serde_json::to_value(settings(&dir, &board, &cfg, &bot, save, util::now_ms())?)?),
+        Action::Archive { bot } => put_away(&dir, &board, &cfg, &bot, None, util::now_ms()).map(|_| serde_json::Value::Null),
+        Action::Remove { bot, shown } => put_away(&dir, &board, &cfg, &bot, Some(shown), util::now_ms()).map(|_| serde_json::Value::Null),
     }
+}
+
+/// Archives a bot for a linked window, or deletes it with the schedules it was shown (`remove`), as
+/// a window here would, so the same checks run: not while it's moving, and not with a schedule that
+/// has begun to wake it since it was asked about.
+fn put_away(dir: &Path, board: &Board, cfg: &Config, bot: &str, remove: Option<Vec<String>>, now: i64) -> Result<super::OpResult> {
+    let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(|| anyhow!("The bot is no longer here."))?;
+    transfer::visible(dir, item, cfg)?;
+    let op = match remove {
+        Some(shown) => Op::Remove { id: bot.into(), with_schedules: true, shown: Some(shown) },
+        None => Op::Archive { id: bot.into(), archived: true },
+    };
+    super::apply_op_in(dir, op, None, Some(board), cfg, now)
+}
+
+/// Archives or deletes a linked bot at its home, for an op that names one there; none for any
+/// other op.
+pub(crate) fn remote_put_away(peers: &Peers, op: &Op) -> Option<Result<super::OpResult>> {
+    let (Op::Archive { id, .. } | Op::Remove { id, .. }) = op else { return None };
+    let (device, own) = split_remote(id)?;
+    let action = match op {
+        Op::Remove { shown, .. } => Action::Remove { bot: own.into(), shown: shown.clone().unwrap_or_default() },
+        Op::Archive { archived: false, .. } => return Some(Err(anyhow!("Restore it in Codealong on its own machine."))),
+        _ => Action::Archive { bot: own.into() },
+    };
+    Some(ask::<serde_json::Value>(peers, device, action).map(|_| super::OpResult::Removed { removed: id.clone() }))
 }
 
 /// A bot's settings for a linked window (`Action::Settings`), after its edit when there's one:
@@ -1252,6 +1288,34 @@ mod tests {
         assert_eq!(bots::load_in(&a).unwrap().bots[0].updated_at, 80);
     }
 
+    /// A linked window archives or deletes a bot here as a window here does: never one that's
+    /// moving, nor with a schedule it wasn't shown.
+    #[test]
+    fn a_linked_window_archives_and_deletes_a_bot_at_its_home() {
+        let cfg = bots::tests::atlas();
+        let a = scratch("put-away-archive");
+        let (board, _) = example(&a, &cfg);
+        put_away(&a, &board, &cfg, "b-1", None, 60).unwrap();
+        assert_eq!(bots::load_in(&a).unwrap().bots[0].archived_at, Some(60));
+        assert!(put_away(&a, &board, &cfg, "b-9", None, 60).is_err());
+
+        let b = scratch("put-away-remove");
+        let (board, bundle) = example(&b, &cfg);
+        let shown: Vec<String> = bundle.offer.wakes.iter().map(|w| w.id.clone()).collect();
+        assert!(!shown.is_empty());
+        let unasked = put_away(&b, &board, &cfg, "b-1", Some(Vec::new()), 60).unwrap_err();
+        assert!(unasked.to_string().contains("Since you were asked"), "{unasked}");
+        assert_eq!(bots::load_in(&b).unwrap().bots.len(), 1, "nothing goes with one it wasn't shown");
+        put_away(&b, &board, &cfg, "b-1", Some(shown), 70).unwrap();
+        assert!(bots::load_in(&b).unwrap().bots.is_empty());
+
+        let c = scratch("put-away-moving");
+        let (board, bundle) = example(&c, &cfg);
+        draining(&c, &bundle);
+        assert!(put_away(&c, &board, &cfg, "b-1", None, 60).is_err());
+        assert_eq!(bots::load_in(&c).unwrap().bots[0].archived_at, None);
+    }
+
     #[test]
     fn only_a_machine_that_knows_linked_settings_is_asked_for_them() {
         let ask = |action| serde_json::to_value(Request { device: String::new(), action }).unwrap();
@@ -1259,6 +1323,9 @@ mod tests {
         assert_eq!(knows(&settings), (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here."));
         assert_eq!(knows(&ask(Action::Schedules { bot: "b-1".into(), save: None })).0, codealong_peer::proto::BOT_HOME);
         assert_eq!(knows(&ask(Action::Cancel { ticket: "t".into() })).0, codealong_peer::proto::BOT_HOME);
+        for action in [Action::Archive { bot: "b-1".into() }, Action::Remove { bot: "b-1".into(), shown: Vec::new() }] {
+            assert_eq!(knows(&ask(action)).0, codealong_peer::proto::BOT_PUT_AWAY);
+        }
     }
 
     #[test]

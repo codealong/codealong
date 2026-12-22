@@ -712,9 +712,9 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     fresh: orchestrating.fresh ?? botFresh,
     turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
     ...botViews(lane, s, can),
-    archiveBot: s.bot?.current && !s.archived && !s.visitor && !lane.device && can.archiveBot ? { label: 'Archive bot…', run: () => can.archiveBot?.(s.bot!.id) } : undefined,
-    editBot: s.bot && !s.visitor && !lane.device && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
-    deleteBot: s.bot?.current && !s.visitor && !lane.device && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
+    archiveBot: s.bot?.current && !s.archived && !s.visitor && can.archiveBot ? { label: 'Archive bot…', run: () => can.archiveBot?.(s.bot!.id) } : undefined,
+    editBot: s.bot && !s.visitor && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
+    deleteBot: s.bot?.current && !s.visitor && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
   };
 }
 

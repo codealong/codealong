@@ -3,7 +3,7 @@
 // `bot_cards`), so its settings are read from its machine as the dialog opens, and Save sends them
 // back there (bots/home.rs `edit_bot` says what may change from here). It starts in that machine's
 // worktrees, as its feed has them, and on its accounts, as it says it has them. Drawing its
-// picture, moving it and deleting it stay on that machine. Its work is the schedules that wake it,
+// picture and moving it stay on that machine. Its work is the schedules that wake it,
 // each opened over the page and saved there (ScheduleDialog's `linked`). A machine from
 // before linked settings says to update it there (`proto::BOT_SETTINGS`), and still offers the
 // schedules.
@@ -22,7 +22,9 @@ import { ScheduleDialog } from './ScheduleDialog';
 
 /** What Bot settings has from a bot's own machine in place of this one's (BotDialog.tsx). */
 export interface LinkedSettings {
-  /** Where it lives, said under the dialog's title. */
+  /** The machine it lives on, by name. */
+  machine: string;
+  /** That, said under the page's title. */
   lede: string;
   /** The accounts and routing groups it can start on there. */
   accounts: StartAccount[];
@@ -104,7 +106,8 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
   );
   if (loaded) {
     const linked: LinkedSettings = {
-      lede: `Lives on ${machine}, where what you save here goes. Draw its picture, move it or delete it there.`,
+      machine,
+      lede: `Lives on ${machine}, where what you save here goes. Draw its picture or move it there.`,
       accounts,
       groups,
       lanes,

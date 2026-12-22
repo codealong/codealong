@@ -40,7 +40,7 @@
   check('its settings come from its machine', sent('bot_settings').length === 1 && sent('bot_settings')[0].bot === id && !sent('bot_settings')[0].save, JSON.stringify(sent('bot_settings')));
   check('it is Bot settings, saying where it lives', q('.ca-botdlg h2').textContent === 'Bot settings' && /Lives on Mac mini/.test(q('.ca-botdlg .ca-dialog-lede').textContent));
   check('its prompt shows as its machine has it', name.value === 'Patrol' && /Keep watch over the deploys/.test(q('.ca-botdlg textarea').value));
-  check('who it is, a move and deleting it stay there', q(`.ca-botdlg input[aria-label="What it's named by in a command or a message"]`).readOnly && !all('.ca-botdlg button').some((b) => /Delete bot/.test(b.textContent)) && !q('.ca-botdlg select[aria-label="Home machine"]'));
+  check('who it is and a move stay there', q(`.ca-botdlg input[aria-label="What it's named by in a command or a message"]`).readOnly && all('.ca-botdlg button').some((b) => /Delete bot/.test(b.textContent)) && !q('.ca-botdlg select[aria-label="Home machine"]'));
   check('nothing in its settings runs off the edge', !spills(), spills());
 
   q('#ca-botdlg-work-tab').click();

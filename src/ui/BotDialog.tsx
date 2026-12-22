@@ -141,7 +141,7 @@ export interface BotDialogProps {
   /** Shows one of the schedules that wake it in Schedules (Its work), the page going. */
   onShowSchedule?: (id: string) => void;
   /** A bot on another of your machines: what it starts on and in there, and its work, all from
-   *  there, and Save sends it there. Its picture, a move and Delete stay there. */
+   *  there, and Save sends it there. Its picture and a move stay there. */
   linked?: LinkedSettings;
 }
 
@@ -209,7 +209,7 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
     if (linked?.over) return linked.over;
     if (pending && bot) return <PendingMoveDialog bot={bot} pending={pending} onMoved={onMoved} />;
     if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
-    if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
+    if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} machine={linked?.machine} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
     if (leaving) return <LeaveBotPage name={bot ? bot.name : draft.name.trim() || 'the new bot'} isNew={!bot} busy={busy} savable={savable} onSave={save} />;
     return null;
   };
@@ -229,7 +229,7 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
       aside={
         error ? (
           <span className="ca-form-error">{error}</span>
-        ) : bot && !linked ? (
+        ) : bot ? (
           // Asks first, saying what goes with it (BotDelete.tsx).
           <Button variant="ghost" size="sm" onClick={() => setDeleting(true)}>
             Delete bot…

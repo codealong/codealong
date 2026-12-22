@@ -320,7 +320,7 @@ describe('deleting a bot', () => {
     // Its card's own menu: nothing to edit it in there.
     expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {} }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Show in Codealong', 'Remove from desktop']);
     // Another Mac's bot isn't on this one's board, which its card would read: its schedules alone.
-    expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { desktop: new Set() }))).toEqual(['Bot schedules…']);
+    expect(labels(botMenu(bot('@abc:x'), report, () => {}, () => {}, { desktop: new Set(), archive: () => {} }))).toEqual(['Archive bot…', 'Edit bot…', 'Delete bot…']);
     expect(botPin({ id: '@abc:x' })).toBeNull();
     expect(botPin({ id: 'x' })).toEqual({ ref: 'bot', key: 'x' });
   });

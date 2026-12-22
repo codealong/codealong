@@ -325,9 +325,9 @@ describe('sessionMenu', () => {
     expect(editBot).toHaveBeenCalledWith('b-sec');
     // An earlier session of the bot's is the bot's too.
     expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, editBot }).editBot?.label).toBe('Edit bot…');
-    // Not where the window has no bot settings, on another device, or for a session of no bot.
+    // Not where the window has no bot settings, or for a session of no bot; on another device, its settings there.
     expect(sessionActions(lane(), own, base).editBot).toBeUndefined();
-    expect(sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), own, { ...base, editBot }).editBot).toBeUndefined();
+    expect(sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), own, { ...base, editBot }).editBot?.label).toBe('Edit bot…');
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
   });
 
@@ -375,6 +375,9 @@ describe('sessionMenu', () => {
     const [archiveBot, editBot, deleteBot] = [vi.fn(), vi.fn(), vi.fn()];
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
     expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 5)).toEqual(['Start afresh', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
+    // One on another of your machines too, where it's done.
+    const away = lane({ device: { short: 'mini', name: 'Mac mini', color: 'blue', online: true, lastSeen: null } });
+    expect(labels(sessionMenu(away, own, { ...base, archiveBot, editBot, deleteBot }))).toEqual(expect.arrayContaining(['Archive bot…', 'Edit bot…', 'Delete bot…']));
     sessionActions(lane(), own, { ...base, archiveBot }).archiveBot?.run();
     expect(archiveBot).toHaveBeenCalledWith('b-sec');
     expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, archiveBot }).archiveBot).toBeUndefined();
