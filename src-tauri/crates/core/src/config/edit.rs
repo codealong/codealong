@@ -11,10 +11,10 @@ use super::{
     check_harnesses_with, check_projects, config_path, default_decider, default_glass,
     default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse_with,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
-    AccountCfg, AgentMove, AsideCfg, BrowserCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
-    ExperimentalCfg, HarnessCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, AutomationsRank,
+    AccountCfg, AgentMove, ArchiveTargetCfg, AsideCfg, BrowserCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
+    ExperimentalCfg, HarnessCfg, LimitsCfg, OwnReviewsCfg, ProjectArchiveCfg, ProjectCfg, PullRequestsCfg, QueueCfg, AutomationsRank,
     RepoCfg, ReviewsCfg, RoutingCfg, RunIn, SearchCfg, SessionsCfg, ShortcutsCfg, SoundsCfg, Theme,
-    TmuxUse, ToolDisplay, UpdatesCfg, VoiceCfg, CLOSE_COMMAND_TABS_AFTER, DEFAULT_DEVICES_PORT,
+    TmuxUse, ToolDisplay, TranscriptArchiveCfg, UpdatesCfg, VoiceCfg, CLOSE_COMMAND_TABS_AFTER, DEFAULT_DEVICES_PORT,
 };
 
 /// Writes what a repo's team suggests into your table for it (`[repos."github.com/…"]`),
@@ -888,12 +888,130 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
         }
     }
 
+    set_transcript_archive(&mut doc, &cfg.transcript_archive);
+
     ensure_table(&mut doc, "debug", &debug_comment());
     set_value(&mut doc["debug"]["perf_log"], Value::from(cfg.debug.perf_log));
 
     set_accounts(&mut doc, &cfg.accounts);
     set_projects(&mut doc, &cfg.projects);
     Ok(doc.to_string())
+}
+
+const TRANSCRIPT_ARCHIVE_COMMENT: &str = "# Per-project transcript archiving to GCS, S3/R2 or a local folder. Each project opts in via\n# `archive = { target = \"<name>\" }` on [[projects]]; credentials live in the OS secret store\n# or cloud CLI/ADC, never here.\n";
+
+fn set_transcript_archive(doc: &mut toml_edit::DocumentMut, ta: &TranscriptArchiveCfg) {
+    use toml_edit::{ArrayOfTables, Item, Value};
+    if *ta == TranscriptArchiveCfg::default() && doc.get("transcript_archive").is_none() {
+        return;
+    }
+    ensure_table(doc, "transcript_archive", TRANSCRIPT_ARCHIVE_COMMENT);
+    set_value(&mut doc["transcript_archive"]["idle_minutes"], Value::from(ta.idle_minutes as i64));
+    set_value(&mut doc["transcript_archive"]["redact"], Value::from(ta.redact.as_str()));
+    set_value(&mut doc["transcript_archive"]["include_images"], Value::from(ta.include_images));
+    set_value(&mut doc["transcript_archive"]["normalize_paths"], Value::from(ta.normalize_paths));
+    set_value(&mut doc["transcript_archive"]["include_git_diff"], Value::from(ta.include_git_diff));
+    set_value(&mut doc["transcript_archive"]["max_patch_bytes"], Value::from(ta.max_patch_bytes as i64));
+    if ta.targets.is_empty() {
+        if let Some(t) = doc["transcript_archive"].as_table_like_mut() {
+            t.remove("targets");
+        }
+        return;
+    }
+    let mut tables = ArrayOfTables::new();
+    for t in &ta.targets {
+        tables.push(archive_target_table(t));
+    }
+    doc["transcript_archive"]["targets"] = Item::ArrayOfTables(tables);
+}
+
+fn archive_target_table(t: &ArchiveTargetCfg) -> toml_edit::Table {
+    use toml_edit::{Item, Table, Value};
+    let mut row = Table::new();
+    row.decor_mut().set_prefix("\n");
+    row["name"] = Item::Value(Value::from(t.name.trim()));
+    row["provider"] = Item::Value(Value::from(t.provider.as_str()));
+    row["bucket"] = Item::Value(Value::from(t.bucket.trim()));
+    row["prefix"] = Item::Value(Value::from(t.prefix.trim()));
+    if let Some(v) = t.endpoint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["endpoint"] = Item::Value(Value::from(v));
+    }
+    if let Some(v) = t.region.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["region"] = Item::Value(Value::from(v));
+    }
+    if t.path_style {
+        row["path_style"] = Item::Value(Value::from(true));
+    }
+    if let Some(a) = t.auth {
+        row["auth"] = Item::Value(Value::from(a.as_str()));
+    }
+    if let Some(v) = t.impersonate_service_account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["impersonate_service_account"] = Item::Value(Value::from(v));
+    }
+    if let Some(v) = t.gcloud_account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["gcloud_account"] = Item::Value(Value::from(v));
+    }
+    if let Some(v) = t.aws_profile.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["aws_profile"] = Item::Value(Value::from(v));
+    }
+    if let Some(v) = t.credentials_file.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["credentials_file"] = Item::Value(Value::from(v));
+    }
+    if let Some(v) = t.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        row["project_id"] = Item::Value(Value::from(v));
+    }
+    row
+}
+
+fn transcript_archive_section(ta: &TranscriptArchiveCfg) -> String {
+    if *ta == TranscriptArchiveCfg::default() {
+        return String::new();
+    }
+    let mut doc = toml_edit::DocumentMut::new();
+    set_transcript_archive(&mut doc, ta);
+    doc.to_string()
+}
+
+fn project_archive_value(a: &ProjectArchiveCfg) -> toml_edit::Value {
+    use toml_edit::{Array, InlineTable, Value};
+    let strings = |items: &[String]| Value::Array(Array::from_iter(items.iter().map(|s| s.trim())));
+    let mut t = InlineTable::new();
+    t.insert("target", Value::from(a.target.trim()));
+    if let Some(p) = a.prefix.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        t.insert("prefix", Value::from(p));
+    }
+    if a.include_boundary {
+        t.insert("include_boundary", Value::from(true));
+    }
+    if !a.only_repos.is_empty() {
+        t.insert("only_repos", strings(&a.only_repos));
+    }
+    if !a.exclude_repos.is_empty() {
+        t.insert("exclude_repos", strings(&a.exclude_repos));
+    }
+    if !a.include_accounts.is_empty() {
+        t.insert("include_accounts", strings(&a.include_accounts));
+    }
+    if !a.exclude_accounts.is_empty() {
+        t.insert("exclude_accounts", strings(&a.exclude_accounts));
+    }
+    if let Some(v) = a.include_git_diff {
+        t.insert("include_git_diff", Value::from(v));
+    }
+    if let Some(v) = a.include_images {
+        t.insert("include_images", Value::from(v));
+    }
+    if let Some(v) = a.redact {
+        t.insert("redact", Value::from(v.as_str()));
+    }
+    if let Some(files) = &a.env_redact_files {
+        t.insert("env_redact_files", strings(files));
+    }
+    if !a.custom_redact_patterns.is_empty() {
+        // Preserve regex patterns verbatim: leading/trailing whitespace can be meaningful in regexes.
+        t.insert("custom_redact_patterns", Value::Array(Array::from_iter(a.custom_redact_patterns.iter().map(String::as_str))));
+    }
+    Value::InlineTable(t)
 }
 
 /// `{ NAME = "value", … }`: the environment `[sessions]` or a project gives its sessions, as
@@ -977,6 +1095,9 @@ fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
             if !p.env.is_empty() {
                 t["env"] = Item::Value(env_value(&p.env));
             }
+            if let Some(arch) = &p.archive {
+                t["archive"] = Item::Value(project_archive_value(arch));
+            }
             t
         })
         .collect();
@@ -1003,7 +1124,7 @@ pub fn with_folder(text: &str, folder: &str, project: Option<&str>) -> Result<(S
     match cfg.projects.iter_mut().find(|p| p.name.trim() == name) {
         Some(p) => p.folders.push(folder.to_string()),
         None if project.is_some() => return Err(anyhow!("There's no project named {name} any more.")),
-        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() }),
+        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }),
     }
     check_projects(&cfg.projects).map_err(anyhow::Error::msg)?;
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before adding a folder")?;
@@ -1679,6 +1800,7 @@ pub fn render(cfg: &Config) -> String {
     let mut projects = toml_edit::DocumentMut::new();
     set_projects(&mut projects, &cfg.projects);
     s.push_str(&projects.to_string());
+    s.push_str(&transcript_archive_section(&cfg.transcript_archive));
     if !cfg.repos.is_empty() {
         let mut repos = toml_edit::DocumentMut::new();
         set_repos(&mut repos, &cfg.repos);

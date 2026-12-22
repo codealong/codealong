@@ -73,6 +73,9 @@ Commands:
                 optionally with a local reviewer, a mechanical gate command, and one
                 blind judge or a panel of them, ranking the results or comparing them in
                 pairs
+  archive       Archive scrubbed coding-agent transcripts and lightweight git workspace
+                deltas per project to GCS, S3/R2, or a local folder
+                (`[transcript_archive]` and `[[projects]] archive` in config.toml)
   whoami        Which session runs this command, its worktree, the other agents running
                 in that worktree now (`others`: none means no other agent shares the
                 checkout, however many sessions worked there before), and its open
@@ -1038,6 +1041,185 @@ Arguments:
 Options:
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong archive
+
+```
+Archive scrubbed coding-agent transcripts and lightweight git workspace deltas per
+project to GCS, S3/R2, or a local folder (`[transcript_archive]` and `[[projects]]
+archive` in config.toml)
+
+Usage: codealong archive [OPTIONS] <COMMAND>
+
+Commands:
+  status   Show configured archive targets, credential status, and per-project upload
+           counts
+  inspect  Build a session's scrubbed archive manifest locally and inspect redactions
+           without uploading
+  run      Run an archive pass now (use --dry-run to preview without uploading,
+           --backfill to include active/un-idled sessions)
+  test     Verify authentication and write permissions for a named archive target
+  auth     Store or remove S3 credentials in the OS keychain for a target (`auth =
+           "keychain"`)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong archive status
+
+```
+Show configured archive targets, credential status, and per-project upload counts
+
+Usage: codealong archive status [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong archive inspect
+
+```
+Build a session's scrubbed archive manifest locally and inspect redactions without
+uploading
+
+Usage: codealong archive inspect [OPTIONS] <SESSION>
+
+Arguments:
+  <SESSION>
+          Session key, prefix, id, or `me`
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong archive run
+
+```
+Run an archive pass now (use --dry-run to preview without uploading, --backfill to
+include active/un-idled sessions)
+
+Usage: codealong archive run [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          Limit to one project name
+
+      --session <SESSION>
+          Limit to one session key or id
+
+      --table
+          Tables, even when piped
+
+      --dry-run
+          Preview what would upload without writing to the bucket or local ledger
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --backfill
+          Ignore the idle debounce wait and sweep eligible live + archived sessions
+          immediately
+
+      --force
+          Re-upload even when the session's transcript and outcome fingerprints haven't
+          changed
+
+  -h, --help
+          Print help
+```
+
+## codealong archive test
+
+```
+Verify authentication and write permissions for a named archive target
+
+Usage: codealong archive test [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>
+          Target name from `[[transcript_archive.targets]]`
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong archive auth
+
+```
+Store or remove S3 credentials in the OS keychain for a target (`auth = "keychain"`)
+
+Usage: codealong archive auth [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>
+          Target name from `[[transcript_archive.targets]]`
+
+Options:
+      --access-key <ACCESS_KEY>
+          AWS / R2 Access Key ID (for S3 targets; secret access key is read from stdin
+          without echo, and optional STS session token from `AWS_SESSION_TOKEN` or line
+          2 of piped stdin)
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --delete
+          Remove the stored credentials for this target from the OS secret store
 
       --table
           Tables, even when piped

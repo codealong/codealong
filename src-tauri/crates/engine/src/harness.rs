@@ -73,7 +73,7 @@ pub trait Base: Sync {
 /// What the rest of the app asks of a harness (this file's header). Its own methods are what every
 /// caller needs of any harness; each capability it extends is a trait of its own in
 /// `harness/<capability>.rs`, named for what asks for it, and holds the rest.
-pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Schedules + Starting + Models + Accounts + Limits + Training + Skills + Installing + Search + Ledger + Links + Chrome {
+pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Export + Schedules + Starting + Models + Accounts + Limits + Training + Skills + Installing + Search + Ledger + Links + Chrome {
     /// What finds its accounts on this Mac: its folder, the variable that moves it, and the
     /// command wrappers and aliases are made of (detect.rs).
     fn spec(&self) -> &'static crate::detect::Spec;
@@ -334,6 +334,8 @@ mod approvals;
 pub use approvals::Approvals;
 mod archiving;
 pub use archiving::Archiving;
+mod export;
+pub use export::{files_fingerprint, read_file_blob, Export, ExportedBlob};
 mod asks_aside;
 pub use asks_aside::AsksAside;
 mod background;
@@ -1169,6 +1171,7 @@ mod tests {
         impl Sides for Stub {}
         impl Renaming for Stub {}
         impl Archiving for Stub {}
+        impl Export for Stub {}
         impl Schedules for Stub {}
         impl Starting for Stub {}
         impl Models for Stub {}

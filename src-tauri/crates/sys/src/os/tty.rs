@@ -103,6 +103,64 @@ pub fn user_id() -> u32 {
 #[cfg(unix)]
 static SAVED: std::sync::OnceLock<libc::termios> = std::sync::OnceLock::new();
 
+/// Reads a single secret line from stdin, disabling terminal echo while reading when stdin is a
+/// TTY so credentials typed interactively don't print to the terminal.
+#[cfg(unix)]
+pub fn read_secret_line(prompt: &str) -> std::io::Result<String> {
+    use std::io::{self, BufRead, IsTerminal, Write};
+    struct EchoGuard(Option<libc::termios>);
+    impl Drop for EchoGuard {
+        fn drop(&mut self) {
+            if let Some(saved) = self.0 {
+                // SAFETY: restores the termios previously read from fd 0.
+                unsafe {
+                    let _ = libc::tcsetattr(0, libc::TCSANOW, &saved);
+                }
+            }
+        }
+    }
+    let _guard = if io::stdin().is_terminal() {
+        eprint!("{prompt}");
+        let _ = io::stderr().flush();
+        // SAFETY: tcgetattr/tcsetattr on stdin fd 0 with plain-old-data termios.
+        let saved = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut t) != 0 {
+                return Err(std::io::Error::other("could not read terminal settings to disable echo"));
+            }
+            let mut no_echo = t;
+            no_echo.c_lflag &= !libc::ECHO;
+            if libc::tcsetattr(0, libc::TCSANOW, &no_echo) != 0 {
+                return Err(std::io::Error::other("could not disable terminal echo for secret input"));
+            }
+            Some(t)
+        };
+        EchoGuard(saved)
+    } else {
+        EchoGuard(None)
+    };
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line)?;
+    if io::stdin().is_terminal() {
+        eprintln!();
+    }
+    Ok(line)
+}
+
+#[cfg(windows)]
+pub fn read_secret_line(_prompt: &str) -> std::io::Result<String> {
+    use std::io::{self, BufRead, IsTerminal};
+    if io::stdin().is_terminal() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "interactive secret input isn't supported on Windows without echo suppression; pipe the secret on stdin instead",
+        ));
+    }
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line)?;
+    Ok(line)
+}
+
 /// Puts this process's terminal (its stdin) in raw mode: every key reaches it as it's typed,
 /// nothing echoed or taken by the terminal's line discipline (Ctrl+C included).
 #[cfg(unix)]

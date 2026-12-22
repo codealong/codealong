@@ -163,6 +163,7 @@ mod todojev;
 pub mod todos;
 pub mod training;
 mod transcript;
+pub mod transcript_archive;
 mod turns;
 mod unread;
 mod usage;

@@ -4,6 +4,7 @@
 //! they're waiting on. Permission and question requests never reach the database, so they come
 //! from the service alone. See .claude/rules/opencode.md.
 
+mod export;
 pub mod session;
 
 use std::collections::{HashMap, HashSet};

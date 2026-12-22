@@ -319,7 +319,11 @@ pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
             let parsed = crate::harness::parse_config(&text).map_err(|e| format!("{e:#}"));
             // Boundary members' sign-ins, asked of their providers: one that doesn't qualify is
             // outside its group until it does (boundary.rs).
-            let warnings = parsed.as_ref().map(|cfg| crate::boundary::warnings(cfg, |a| crate::signin::current(a, now_ms(), crate::signin::Ask::IfStale))).unwrap_or_default();
+            let warnings = parsed.as_ref().map(|cfg| {
+                let mut w = crate::boundary::warnings(cfg, |a| crate::signin::current(a, now_ms(), crate::signin::Ask::IfStale));
+                w.extend(config::transcript_archive_warnings(cfg));
+                w
+            }).unwrap_or_default();
             let result = parsed.map(|_| ());
             if json {
                 return print_json(&serde_json::json!({ "path": path, "ok": result.is_ok(), "error": result.clone().err(), "warnings": warnings })).and_then(|_| result.map_err(|e| anyhow!("{e}")));

@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -308,6 +308,42 @@ export async function testDecider(provider: string, model: string): Promise<stri
 export async function jevUsage(days: number): Promise<JevReport> {
   if (!inTauri) throw new Error('The decision models’ usage needs the app.');
   return serverCall('jev_usage', { days });
+}
+
+/** Per-target and per-project transcript archive status. */
+export async function archiveStatus(): Promise<ArchiveOverview> {
+  if (!inTauri) return { targets: [], projects: [] };
+  return serverCall('archive_status');
+}
+
+/** Verifies credentials and write access for a named transcript archive target. */
+export async function archiveTest(target: string): Promise<string> {
+  if (!inTauri) throw new Error('Testing archive targets needs the app.');
+  return serverCall('archive_test', { target });
+}
+
+/** Runs an on-demand transcript archive pass (live or dry-run). */
+export async function archiveRun(opts?: { project?: string; session?: string; dryRun?: boolean; backfill?: boolean; force?: boolean }): Promise<ArchiveRunSummary> {
+  if (!inTauri) throw new Error('Running transcript archive needs the app.');
+  return serverCall('archive_run', {
+    project: opts?.project ?? null,
+    session: opts?.session ?? null,
+    dryRun: opts?.dryRun ?? null,
+    backfill: opts?.backfill ?? null,
+    force: opts?.force ?? null,
+  });
+}
+
+/** Stores S3 credentials for a named archive target in the OS secret store. */
+export async function archiveSetS3Credentials(target: string, accessKeyId: string, secretAccessKey: string, sessionToken?: string): Promise<void> {
+  if (!inTauri) return;
+  await serverCall('archive_set_s3_credentials', { target, accessKeyId, secretAccessKey, sessionToken: sessionToken ?? null });
+}
+
+/** Removes stored S3 credentials for a named archive target from the OS secret store. */
+export async function archiveDeleteS3Credentials(target: string): Promise<void> {
+  if (!inTauri) return;
+  await serverCall('archive_delete_s3_credentials', { target });
 }
 
 /** Saves the theme to config.toml. Every window follows. */

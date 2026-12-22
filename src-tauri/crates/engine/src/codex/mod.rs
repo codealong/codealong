@@ -18,6 +18,7 @@ mod background;
 pub use background::{LeftRunning, Terminals};
 mod conversation;
 mod draw;
+mod export;
 mod mcp;
 pub mod ipc;
 mod models;

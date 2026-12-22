@@ -144,8 +144,8 @@ fn others() -> Vec<Pair> {
         of!(crate::signin: SignIn),
         of!(crate::peers: DeviceView, DeviceScreen, ProjectThere),
         of!(
-            crate::config: AccountCfg, AsideCfg, AsideProfile, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg, ExperimentalCfg, GroupMemberCfg, OwnReviewsCfg, PagingCfg, Profile, ProjectCfg, PullRequestsCfg, RepoCfg, ReviewsCfg, ReviewsPatch,
-            RoutingCfg, RoutingGroupCfg, SessionsCfg, SoundsCfg, VoiceCfg
+            crate::config: AccountCfg, ArchiveAction, ArchiveAuth, ArchiveOverview, ArchiveProjectStatus, ArchiveProvider, ArchiveRunSummary, ArchiveSessionResult, ArchiveTargetCfg, ArchiveTargetStatus, AsideCfg, AsideProfile, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg, ExperimentalCfg, GroupMemberCfg, OwnReviewsCfg, PagingCfg, Profile, ProjectArchiveCfg, ProjectCfg, PullRequestsCfg, RedactMode, RepoCfg, ReviewsCfg, ReviewsPatch,
+            RoutingCfg, RoutingGroupCfg, SessionsCfg, SoundsCfg, TranscriptArchiveCfg, VoiceCfg
         ),
         of!(
             codealong_peer::api: FormField, GroupMember, HeldMessage, ModeSwitched, MoveAsk, Pending, Question, Ran, ResumeIn, Route, RoutingGroup, Sent, Side, SideKept, SideTurn, StartAccount, StartOptions, StartSpec, Started, ToolOutput, Unqueued, WakeAsk

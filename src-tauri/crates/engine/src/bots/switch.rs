@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn the_limit_cards_suggestion_keeps_to_the_bots_group() {
         let mut cfg = cfg();
-        cfg.projects = vec![crate::config::ProjectCfg { name: "Northwind".into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: Some("lone".into()), decisions: None, routing_prompt: None, icon: None, env: Default::default() }];
+        cfg.projects = vec![crate::config::ProjectCfg { name: "Northwind".into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: Some("lone".into()), decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }];
         let bots = vec![Bot { id: "b-auto".into(), account: String::new(), ..Bot::default() }];
         let of = |id: &str| Some(crate::model::SessionBot { id: id.into(), ..Default::default() });
         let in_northwind = |_: &str| Some("Northwind".to_string());

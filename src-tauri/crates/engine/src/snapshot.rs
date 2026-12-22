@@ -135,6 +135,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedule-check", takes: "<schedule>", run: schedule_check },
     Mode { flag: "--schedule-run", takes: "<schedule>", run: schedule_run },
     Mode { flag: "--schedule-times", takes: "<time, as a schedule writes it>", run: |_, rest| Ok(pretty(&crate::schedules::times(&rest.join(" "), util::now_ms(), &crate::schedules::rule::Local))) },
+    Mode { flag: "--archive-plan", takes: "[--project <name>]", run: archive_plan },
 ];
 
 /// `codealong --snapshot --fixture [what]`: what a mode prints, for a made-up Mac in place of
@@ -291,6 +292,21 @@ fn hibernating(_: &Args, rest: &[String]) -> Done {
         None => Some(crate::hibernate::after_ms(&cfg)).filter(|ms| *ms > 0).unwrap_or(2 * 3_600_000),
     };
     Ok(pretty(&crate::hibernate::plan_now(&engine::snapshot(false, false), &cfg, after_ms)))
+}
+
+/// `codealong --snapshot --archive-plan [--project <name>]`: dry-run preview of what transcript
+/// archiving would upload on the current board, without writing to any target or local ledger.
+fn archive_plan(_: &Args, rest: &[String]) -> Done {
+    let project = match rest {
+        [] => None,
+        [flag, name] if flag == "--project" => Some(name.clone()),
+        _ => return Err(Stop::Usage),
+    };
+    let cfg = config::current().map_err(failed)?;
+    let board = engine::snapshot(false, false);
+    let opts = crate::transcript_archive::RunOptions { project, session_key: None, dry_run: true, ignore_idle: true, force: false };
+    let summary = crate::transcript_archive::run(&cfg, &board, None, &opts).map_err(failed)?;
+    Ok(pretty(&summary))
 }
 
 /// `codealong --snapshot --schedules`: the schedules as the Schedules view lists them, with when

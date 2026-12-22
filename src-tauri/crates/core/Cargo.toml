@@ -27,6 +27,7 @@ data-encoding = { workspace = true }
 dunce = { workspace = true }
 libc = { workspace = true }
 plist = { workspace = true }
+regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -105,6 +105,8 @@ lists, a subject each). Adding one:
    - `Renaming`: `rename_support` and `name_kept` with `rename`;
    - `Archiving`: `archive` with `has_own_archive`, and `deletes` and `delete`
      (permanent deletion of a session's records on this Mac);
+   - `Export`: `export_fingerprint` and `export_raw` (session-scoped raw transcript extraction for
+     per-project transcript archiving, never exporting shared databases);
    - `Schedules`, the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the
      harness keeps itself (a loop in a session's process, its app's automations), and `open_link`
      for a link one of them gives;
