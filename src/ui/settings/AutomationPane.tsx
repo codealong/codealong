@@ -171,8 +171,13 @@ const REVIEW_SUBMITS: (Profile & { id: ReviewSubmit; says: string })[] = [
 export function AutomationPane({ cfg, disabled, onSave, onReload, defaultPrompt, usage, now, lanes, teamFiles, focus }: PaneProps & { onReload: () => void; defaultPrompt: string; usage: Usage[]; now: number; lanes: Lane[]; teamFiles: TeamFile[]; focus: string | null }) {
   const choices = useMemo(() => repoChoices(lanes, cfg.repos, teamFiles), [lanes, cfg.repos, teamFiles]);
   const [repo, setRepo] = useState<string | null>(focus);
-  // A worktree's menu asks for its repo while Settings is open.
-  useEffect(() => setRepo(focus), [focus]);
+  // A worktree's menu asks for its repo while Settings is open. Followed as it renders: an effect
+  // runs after the pane first shows too, and on a busy machine put back a repo picked by then.
+  const [asked, setAsked] = useState(focus);
+  if (asked !== focus) {
+    setAsked(focus);
+    setRepo(focus);
+  }
   const [all, setAll] = useState<StartAccount[]>([]);
   useEffect(() => {
     // Without them the box says there are no accounts, and config.toml's choice stays as it is.

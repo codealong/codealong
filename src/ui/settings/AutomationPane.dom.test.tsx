@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from '../../testing/dom';
 import type { Config } from '../../types';
-import { handBackCap, LimitsField } from './AutomationPane';
+import { AutomationPane, handBackCap, LimitsField } from './AutomationPane';
 
 let cleanup: (() => void) | null = null;
 
@@ -70,5 +70,59 @@ describe('LimitsField', () => {
     expect(networkBox?.checked).toBe(true);
     const liftedBox = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Carry on when the limit lifts'))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(liftedBox?.checked).toBe(false);
+  });
+});
+
+describe('AutomationPane', () => {
+  const pane = (focus: string | null) => (
+    <AutomationPane cfg={{ projects: [], repos: { 'github.com/me/app': {}, 'github.com/me/site': {} } } as unknown as Config} disabled={false} onSave={async () => true} onReload={() => {}} defaultPrompt="" usage={[]} now={0} lanes={[]} teamFiles={[]} focus={focus} />
+  );
+  const picker = () => document.querySelector<HTMLSelectElement>('.ca-settings-scope select');
+  const pick = (repo: string) => {
+    picker()!.value = repo;
+    picker()!.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const mount = () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    return { host, root };
+  };
+
+  it('keeps a repo picked as soon as the picker shows', async () => {
+    const { host, root } = mount();
+    // Outside `act`, which would run the pane's effects before the pick: on a busy machine they
+    // come after one made in between, as the settings are read and the pane first shows.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      await new Promise<void>((picked) => {
+        const shows = new MutationObserver(() => {
+          if (!picker()) return;
+          shows.disconnect();
+          pick('me/app');
+          picked();
+        });
+        shows.observe(host, { childList: true, subtree: true });
+        root.render(pane(null));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+    expect(picker()!.value).toBe('me/app');
+  });
+
+  it('goes to the repo a worktree’s menu asks for while it is open, over the one picked', () => {
+    const { root } = mount();
+    act(() => root.render(pane('me/app')));
+    expect(picker()!.value).toBe('me/app');
+    act(() => pick(''));
+    expect(picker()!.value).toBe('');
+    act(() => root.render(pane('me/site')));
+    expect(picker()!.value).toBe('me/site');
   });
 });
