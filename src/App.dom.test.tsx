@@ -4,6 +4,8 @@ import { act, engine, press, settle } from './testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { readDraft, sideDraft, writeDraft } from './drafts';
+import { showSides } from './side';
 import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
 import type { ShortcutKeys } from './types';
 import type { AppCommands, CommandName, ServerCommands } from './wire/commands';
@@ -252,7 +254,72 @@ describe('a bot whose session rotates while selected', () => {
     await settle();
   };
 
-  it('stays on the bot across a stand-in gap to the new session and keeps composer focus', async () => {
+  const writeBox = (el: HTMLTextAreaElement, text: string) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  it('stays on the bot across a stand-in gap to the new session, keeping draft and composer focus', async () => {
+    const initial = makeState(nextRev(), [s23, sec], devopsBot({ n: 23, session: s23.key }));
+    const gap = makeState(nextRev(), [sec], devopsBot({ n: 24, session: undefined, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 });
+    const rotated = makeState(nextRev(), [s24, sec], devopsBot({ n: 24, session: s24.key, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 });
+
+    window.localStorage.setItem('codealong.project', 'All projects');
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/r/infra::${s23.key}` }));
+    stubEngine(initial);
+    engine.answer('save_attachment', { kind: 'image', path: 'images/0123456789abcdef.png', name: 'shot.png' });
+    engine.answer('bot_conversation', { start: 0, entries: [] });
+    engine.answer('archived_sessions', (args: Record<string, unknown>) => {
+      const keys = (args.query as { keys?: string[] } | undefined)?.keys ?? [];
+      const items = keys.includes(s23.key) ? [{ lane: infraLane([]), session: s23Archived }] : [];
+      return { items, total: items.length, nextCursor: null };
+    });
+
+    await withApp(async (c) => {
+      // Initially showing Northwind Ops session 23 with keyboard focus and unsent text in its reply box.
+      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(s23.key);
+      const box23 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
+      act(() => {
+        box23.focus();
+        writeBox(box23, 'check prod logs');
+      });
+      expect(document.activeElement).toBe(box23);
+
+      // Push 1: session 23 retired and archived before session 24 lands on the board.
+      await pushBoard(gap);
+      // Stays on Northwind Ops (its stand-in BotPanel), carrying over the draft and focus.
+      expect(c.querySelector('.ca-botinsp')?.getAttribute('aria-label')).toBe('The bot Northwind Ops');
+      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBeNull();
+      const standInBox = c.querySelector<HTMLTextAreaElement>('.ca-botinsp .ca-composer textarea')!;
+      expect(document.activeElement).toBe(standInBox);
+      expect(standInBox.value).toBe('check prod logs');
+
+      // Typing more and pasting an attachment during the gap survive when session 24 lands.
+      act(() => writeBox(standInBox, 'check prod logs and alerts'));
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { files: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', { type: 'image/png' })], items: [], getData: () => '' },
+      });
+      act(() => void standInBox.dispatchEvent(pasteEvent));
+      await settle();
+      await settle();
+      expect(c.querySelector('.ca-botbox .ca-imgthumb img')).not.toBeNull();
+
+      // Push 2: session 24 arrives on the board.
+      await pushBoard(rotated);
+      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(s24.key);
+      const box24 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
+      expect(document.activeElement).toBe(box24);
+      expect(box24.value).toBe('check prod logs and alerts');
+      expect(box24.selectionStart).toBe('check prod logs and alerts'.length);
+      expect(c.querySelector('.ca-sessinsp .ca-composer .ca-imgthumb img')).not.toBeNull();
+      const kept = JSON.parse(window.localStorage.getItem('codealong.selected') ?? '{}') as Record<string, string>;
+      expect(kept.sessions).toBe(`/r/infra::${s24.key}`);
+    });
+  });
+
+  it('keeps an open New session panel open and focused when the bot behind it rotates', async () => {
     const initial = makeState(nextRev(), [s23, sec], devopsBot({ n: 23, session: s23.key }));
     const gap = makeState(nextRev(), [sec], devopsBot({ n: 24, session: undefined, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 });
     const rotated = makeState(nextRev(), [s24, sec], devopsBot({ n: 24, session: s24.key, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 });
@@ -262,34 +329,139 @@ describe('a bot whose session rotates while selected', () => {
     window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/r/infra::${s23.key}` }));
     stubEngine(initial);
     engine.answer('bot_conversation', { start: 0, entries: [] });
+    engine.answer('archived_sessions', { items: [], total: 0, nextCursor: null });
+
+    await withApp(async (c) => {
+      await act(async () => {
+        engine.emit('reveal', {
+          kind: 'new',
+          draft: {
+            spec: { laneId: '/r/infra', account: 'claude', place: 'background', prompt: '', worktree: false },
+            does: 'Starts in the background.',
+            placeLabel: 'Background',
+            harness: 'claude',
+          },
+        });
+      });
+      await settle();
+      const newBox = c.querySelector<HTMLTextAreaElement>('.ca-newsess textarea')!;
+      expect(newBox).not.toBeNull();
+      act(() => {
+        newBox.focus();
+        writeBox(newBox, 'first prompt for new session');
+      });
+      expect(document.activeElement).toBe(newBox);
+
+      // Rotation behind the New session panel neither closes it nor steals focus.
+      await pushBoard(gap);
+      expect(c.querySelector<HTMLTextAreaElement>('.ca-newsess textarea')).toBe(newBox);
+      expect(document.activeElement).toBe(newBox);
+      expect(newBox.value).toBe('first prompt for new session');
+
+      await pushBoard(rotated);
+      expect(c.querySelector<HTMLTextAreaElement>('.ca-newsess textarea')).toBe(newBox);
+      expect(document.activeElement).toBe(newBox);
+      expect(newBox.value).toBe('first prompt for new session');
+
+      // Picking another row still closes the New session panel as usual.
+      const personalRow = c.querySelector<HTMLElement>(`#row-${CSS.escape(`/r/personal::${personal.key}`)}`)!;
+      await act(async () => void personalRow.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })));
+      await settle();
+      expect(c.querySelector('.ca-newsess')).toBeNull();
+    });
+  });
+
+  it('follows a watched orchestrator bot under its watched project even when it has no stand-in during the gap', async () => {
+    const chatsLane = (sessions: ReturnType<typeof makeSession>[]) =>
+      makeLane({ id: '/chats', path: '/chats', project: '', repo: 'Chats', callsign: 'Chats', startsChats: true, sessions });
+    const w1 = at('claude:claude:w1', 'Northwind Watch', 'idle', {
+      bot: { id: 'b-watch', slug: 'watch', name: 'Northwind Watch', n: 1, current: true },
+      orchestrator: { schedule: 's-watch', project: 'Northwind', paused: false },
+    });
+    const w1Archived = { ...w1, archived: true, live: false, bot: { ...w1.bot!, current: false } };
+    const w2 = at('claude:claude:w2', 'Northwind Watch', 'working', {
+      bot: { id: 'b-watch', slug: 'watch', name: 'Northwind Watch', n: 2, current: true },
+      orchestrator: { schedule: 's-watch', project: 'Northwind', paused: false },
+    });
+    const other = at('claude:claude:other', 'Regular work', 'unread');
+    const watchBot = (over: Partial<ReturnType<typeof makeBot>> = {}) =>
+      makeBot({ id: 'b-watch', slug: 'watch', name: 'Northwind Watch', project: undefined, worktree: '/chats', said: now - 1000, ...over });
+    const boardFor = (rev: number, chatSessions: ReturnType<typeof makeSession>[], bot: ReturnType<typeof makeBot>, archivedCounts: Record<string, number> = {}) =>
+      makeBoard({
+        generatedAt: now + rev * 1000,
+        rev,
+        loading: false,
+        lanes: [chatsLane(chatSessions), infraLane([other])],
+        projects: [{ name: 'Northwind', lanes: 1, repos: [{ name: 'infra', lanes: 1, folder: false }] }],
+        bots: [bot],
+        archivedCounts,
+        archivedRev: rev,
+      });
+
+    const initial = boardFor(nextRev(), [w1], watchBot({ n: 1, session: w1.key }));
+    const gap = boardFor(nextRev(), [], watchBot({ n: 2, session: undefined, kept: w2.key, past: [{ key: w1.key, n: 1, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Elsewhere: 1 });
+    const rotated = boardFor(nextRev(), [w2], watchBot({ n: 2, session: w2.key, kept: w2.key, past: [{ key: w1.key, n: 1, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Elsewhere: 1 });
+
+    window.localStorage.setItem('codealong.project', 'Northwind');
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/chats::${w1.key}` }));
+    stubEngine(initial);
+    engine.answer('bot_conversation', { start: 0, entries: [] });
     engine.answer('archived_sessions', (args: Record<string, unknown>) => {
       const keys = (args.query as { keys?: string[] } | undefined)?.keys ?? [];
-      const items = keys.includes(s23.key) ? [{ lane: infraLane([]), session: s23Archived }] : [];
+      const items = keys.includes(w1.key) ? [{ lane: chatsLane([]), session: w1Archived }] : [];
       return { items, total: items.length, nextCursor: null };
     });
 
     await withApp(async (c) => {
-      // Initially showing Northwind Ops session 23 with keyboard focus in its reply box.
-      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(s23.key);
+      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(w1.key);
+      const box1 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
+      act(() => {
+        box1.focus();
+        writeBox(box1, 'keep watching');
+      });
+
+      // Gap: watched bot has no stand-in under Northwind, so selection momentarily falls back,
+      // but the bot association stays alive while `selectedKey` is unchanged.
+      await pushBoard(gap);
+      // Replacement arrives: follows straight to w2 with draft and composer focus restored.
+      await pushBoard(rotated);
+      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(w2.key);
+      const box2 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
+      expect(box2.value).toBe('keep watching');
+      expect(document.activeElement).toBe(box2);
+    });
+  });
+
+  it('does not transfer focus or draft from a /side box into the live bot’s ordinary reply box on rotation', async () => {
+    const initial = makeState(nextRev(), [s23, sec], devopsBot({ n: 23, session: s23.key }));
+    const rotated = makeState(nextRev(), [s24, sec], devopsBot({ n: 24, session: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 });
+
+    window.localStorage.setItem('codealong.project', 'All projects');
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/r/infra::${s23.key}` }));
+    stubEngine(initial);
+    engine.answer('bot_conversation', { start: 0, entries: [] });
+    engine.answer('archived_sessions', { items: [], total: 0, nextCursor: null });
+
+    await withApp(async (c) => {
       const box23 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
       act(() => box23.focus());
       expect(document.activeElement).toBe(box23);
+      // Toggling `/side` changes the box's purpose without firing a new `focusin`.
+      act(() => {
+        showSides(s23.key, { kind: 'starting', at: now });
+        writeDraft(sideDraft(s23.key), 'throwaway side question');
+      });
+      await settle();
+      expect(box23.closest('.ca-composer')?.classList.contains('is-aside')).toBe(true);
 
-      // Push 1: session 23 retired and archived before session 24 lands on the board.
-      await pushBoard(gap);
-      // Stays on Northwind Ops (its stand-in BotPanel), never jumps to Security, Personal, or archived s23.
-      expect(c.querySelector('.ca-botinsp')?.getAttribute('aria-label')).toBe('The bot Northwind Ops');
-      expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBeNull();
-      const standInBox = c.querySelector<HTMLTextAreaElement>('.ca-botinsp .ca-composer textarea')!;
-      expect(document.activeElement).toBe(standInBox);
-
-      // Push 2: session 24 arrives on the board.
       await pushBoard(rotated);
       expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(s24.key);
       const box24 = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea')!;
-      expect(document.activeElement).toBe(box24);
-      const kept = JSON.parse(window.localStorage.getItem('codealong.selected') ?? '{}') as Record<string, string>;
-      expect(kept.sessions).toBe(`/r/infra::${s24.key}`);
+      expect(document.activeElement).not.toBe(box24);
+      expect(box24.value).toBe('');
+      expect(readDraft(sideDraft(s23.key))).toBe('throwaway side question');
     });
   });
 

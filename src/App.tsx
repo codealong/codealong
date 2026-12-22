@@ -361,6 +361,7 @@ export function App() {
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
+  const followNew = useRef<(from: string, to: string) => void>(() => {});
   const { selected, botFollowed } = useSelectedRow({
     view,
     loading,
@@ -378,6 +379,7 @@ export function App() {
     },
     setDrill,
     setBoxFocus,
+    onFollowKey: followNew,
   });
   useKeepSelection(view, selected?.key);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
@@ -593,6 +595,7 @@ export function App() {
   // panel shows it in place of the selected row's until another row is picked, and once sent, until
   // the board lists the session it started, which then takes its place with the cursor in its box.
   const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast });
+  followNew.current = (from, to) => setNewShown((n) => (n && n.over === from ? { ...n, over: to } : n));
   // A session you click in Sessions is one you mean to answer: the cursor goes to its panel's box,
   // once the click has given the list the keyboard, as a press does. The list's chords work from
   // the box too (`listChord`), and Escape in the box gives the list the keyboard back.

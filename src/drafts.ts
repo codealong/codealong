@@ -205,6 +205,22 @@ export function restoreDraft(key: string, text: string, store: DraftStorage | nu
   tell(key, text, false);
 }
 
+/** Moves any unsent draft from `from` to `to` (when a bot's session rotates or transitions through
+ *  its stand-in), prepending ahead of anything already written in `to` and notifying open boxes on
+ *  both keys without moving the cursor. Returns true when something moved. */
+export function moveDraft(from: string, to: string, store: DraftStorage | null = storage(), now = Date.now()): boolean {
+  if (!from || !to || from === to) return false;
+  const raw = readDraft(from, store);
+  if (!raw.trim()) return false;
+  const existing = readDraft(to, store);
+  const merged = existing.trim() ? `${raw.trimEnd()}\n\n${existing}` : raw;
+  writeDraft(to, merged, store, now);
+  writeDraft(from, '', store, now);
+  tell(from, '', false);
+  tell(to, merged, false);
+  return true;
+}
+
 /** `said` as it goes on after `before`: a space between, unless there's nothing before or it ends
  *  in white space already. Empty when nothing was said. */
 export function saidAfter(before: string, said: string): string {

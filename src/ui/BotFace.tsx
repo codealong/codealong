@@ -4,14 +4,15 @@
 // its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
 // a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { closeBotDialog } from '../botDialog';
-import { botActions, botHandle, botPicked, botPlaces, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { botActions, botHandle, botPicked, botPlaces, BOT_PREFIX, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { onDraftChange, readDraft, writeDraft } from '../drafts';
 import { keysIn } from '../platform';
 import { useLatest } from '../latest';
-import { mergeAttachments, withAttachments } from '../todos';
+import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import { enterEndsTalk } from '../talk';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
@@ -238,6 +239,88 @@ export function BotChip({
   );
 }
 
+/** Persists a bot stand-in box's unsent text and attachments in `drafts.ts` under `draftKey`, so
+ *  anything typed or attached during a session-takeover gap survives into the replacement session. */
+function useBotDraft(draftKey: string, box: RefObject<HTMLTextAreaElement | null>) {
+  const draftNow = useLatest(draftKey);
+  const [draftInit] = useState(() => splitAttachments(readDraft(draftKey)));
+  const [text, setTextNow] = useState(draftInit.text);
+  const [attached, setAttachedNow] = useState<Attachment[]>(draftInit.attachments);
+  const [drafting, setDrafting] = useState(draftKey);
+  if (drafting !== draftKey) {
+    const next = splitAttachments(readDraft(draftKey));
+    setDrafting(draftKey);
+    setTextNow(next.text);
+    setAttachedNow(next.attachments);
+  }
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const sentAttached = useRef<Attachment[]>([]);
+  const textNow = useLatest(text);
+  const attachedNow = useLatest(attached);
+  const keepDraft = (t: string, a: Attachment[]) => {
+    const unsent = sendingRef.current ? a.filter((x) => !sentAttached.current.some((w) => w.path === x.path)) : a;
+    writeDraft(draftNow.current, withAttachments(sendingRef.current ? '' : t, unsent));
+  };
+  const setText = (t: string) => {
+    setTextNow(t);
+    keepDraft(t, attachedNow.current);
+  };
+  const setAttached = (next: Attachment[]) => {
+    setAttachedNow(next);
+    keepDraft(textNow.current, next);
+  };
+  const removeAttachment = (a: Attachment) => setAttached(attachedNow.current.filter((x) => x.path !== a.path));
+  const mergeAttached = (added: Attachment[]) => setAttached(mergeAttachments(attachedNow.current, added));
+  useEffect(
+    () =>
+      onDraftChange(draftKey, (raw, focus) => {
+        const next = splitAttachments(raw);
+        setTextNow(next.text);
+        setAttachedNow(next.attachments);
+        const el = box.current;
+        if (!el) return;
+        if (focus) el.focus();
+        if (focus || document.activeElement === el) {
+          window.requestAnimationFrame(() => el.setSelectionRange(next.text.length, next.text.length));
+        }
+      }),
+    [draftKey, box],
+  );
+  const startSend = () => {
+    const sentKey = draftKey;
+    const sentText = textNow.current;
+    const went = attachedNow.current;
+    setSending(true);
+    sendingRef.current = true;
+    sentAttached.current = went;
+    // Clear the stored draft while this send is in flight so a session landing meanwhile doesn't carry it over.
+    writeDraft(sentKey, '');
+    return {
+      sent: () => {
+        sendingRef.current = false;
+        sentAttached.current = [];
+        const same = draftNow.current === sentKey;
+        const remaining = same ? attachedNow.current.filter((a) => !went.some((w) => w.path === a.path)) : [];
+        if (same) {
+          setTextNow('');
+          setAttachedNow(remaining);
+        }
+        writeDraft(sentKey, withAttachments('', remaining));
+        setSending(false);
+      },
+      failed: () => {
+        sendingRef.current = false;
+        sentAttached.current = [];
+        const restore = draftNow.current === sentKey ? withAttachments(textNow.current, attachedNow.current) : withAttachments(sentText, went);
+        writeDraft(sentKey, restore);
+        setSending(false);
+      },
+    };
+  };
+  return { text, attached, sending, setText, removeAttachment, mergeAttached, startSend };
+}
+
 /** The box of a bot with no session, drawn as a session's box is (SessionReply.tsx): what's
  *  written, then where its sessions run and its `bot:` handle, and at the right the account,
  *  model and effort they start on (AgentMenu.tsx), with its usage, the microphone and Send, which
@@ -247,11 +330,9 @@ export function BotChip({
  *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
  *  it hands a session's. */
 function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report; autoFocus?: boolean }) {
-  const [text, setText] = useState('');
-  const [attached, setAttached] = useState<Attachment[]>([]);
-  const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const field = useRef<HTMLDivElement>(null);
+  const { text, attached, sending, setText, removeAttachment, mergeAttached, startSend } = useBotDraft(`${BOT_PREFIX}${bot.id}`, box);
   useLayoutEffect(() => {
     const el = box.current;
     if (!autoFocus || !el) return;
@@ -259,9 +340,8 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
     el.setSelectionRange(el.value.length, el.value.length);
   }, [autoFocus]);
   // Files are kept before they go in, while you may go on writing: they join what's there then.
-  const attachedNow = useLatest(attached);
   const attach = (added: Attachment[]) => {
-    setAttached(mergeAttachments(attachedNow.current, added));
+    mergeAttached(added);
     window.requestAnimationFrame(() => box.current?.focus());
   };
   useFileDrop(field, attach, (why) => report.error(why), !sending);
@@ -292,18 +372,14 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
   };
   const send = () => {
     if (!message || sending) return;
-    setSending(true);
-    const went = attached;
+    const inflight = startSend();
     sendToBot(bot, message).then(
       () => {
-        setText('');
-        // Only what went: one kept while it was on its way waits for the next.
-        setAttached((now) => now.filter((a) => !went.some((w) => w.path === a.path)));
-        setSending(false);
+        inflight.sent();
         report.info(`Sent to ${bot.name}: a session starts for it.`);
       },
       (e: unknown) => {
-        setSending(false);
+        inflight.failed();
         report.error(errorText(e));
       },
     );
@@ -311,7 +387,7 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
   return (
     <div className="ca-composer ca-botbox">
       <div ref={field} className="ca-composer-field">
-        {attached.length > 0 && <AttachmentStrip items={attached} onRemove={sending ? undefined : (a) => setAttached(attachedNow.current.filter((x) => x.path !== a.path))} />}
+        {attached.length > 0 && <AttachmentStrip items={attached} onRemove={sending ? undefined : removeAttachment} />}
         <BoxText
           ref={box}
           className="ca-botbox-text"
