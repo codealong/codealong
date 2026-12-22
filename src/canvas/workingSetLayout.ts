@@ -278,6 +278,11 @@ function rectOverlapArea(a: NodeBox, b: NodeBox, pad = 0): number {
   return ox > 0 && oy > 0 ? ox * oy : 0;
 }
 
+/** How much an edge label is scaled in the map's own units, so it keeps its size on screen however
+ *  far the map is zoomed out (a big board fits at under 30%); zoomed in, it grows with the map.
+ *  What's drawn and where it's placed both go by it. */
+export const edgeLabelScale = (zoom: number): number => Math.max(1, 1 / (zoom || 1));
+
 /** Picks a readable point along `curve` for an active edge label that stays clear of card boxes
  *  and previously placed sibling edge labels whenever open space along the curve exists. */
 export function edgeLabelPos(
@@ -332,6 +337,10 @@ export function edgeLabelPos(
   if (Number.isFinite(botClear) && Math.abs(botClear - mid.y) <= 92) {
     candidates.push({ x: mid.x, y: botClear, bias: 60 });
   }
+  // And just above or below each label already placed: past the last of them there's always room.
+  const steps = placedLabels.flatMap((l) => [l.y - h / 2 - 5, l.y + l.h + h / 2 + 5]);
+  steps.sort((a, b) => Math.abs(a - mid.y) - Math.abs(b - mid.y));
+  steps.forEach((y, i) => candidates.push({ x: mid.x, y, bias: 62 + i }));
 
   let best = { x: mid.x, y: mid.y, box: boxAt(mid.x, mid.y) };
   let bestScore = Infinity;
@@ -340,7 +349,8 @@ export function edgeLabelPos(
     const b = boxAt(c.x, c.y);
     let penalty = c.bias;
     for (const card of boxes) penalty += rectOverlapArea(b, card, 3) * 4;
-    for (const prev of placedLabels) penalty += rectOverlapArea(b, prev, 4) * 6;
+    // Any other place is better than on another label, whose words it would hide.
+    for (const prev of placedLabels) penalty += rectOverlapArea(b, prev, 2) * 1e4;
     if (penalty < bestScore) {
       bestScore = penalty;
       best = { x: c.x, y: c.y, box: b };

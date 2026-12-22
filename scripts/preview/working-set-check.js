@@ -88,8 +88,16 @@
         if (labels.length > 0 && labelLayer && lastCard) {
           var z = parseInt(getComputedStyle(labelLayer).zIndex, 10) || 0;
           var afterCards = !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING);
+          // Readable is the size it was designed at (offsetHeight is before the map's zoom), however
+          // far the map zoomed out to fit its cards: the board's size mustn't decide this.
           var lr = labels[0].getBoundingClientRect();
-          check('edge labels render above cards with readable dimensions', z >= 4 && afterCards && lr.width > 16 && lr.height >= 12, 'z=' + z + ' rect=' + Math.round(lr.width) + 'x' + Math.round(lr.height));
+          var own = labels[0].offsetHeight;
+          check('edge labels render above cards at their own size', z >= 4 && afterCards && own > 0 && lr.height >= own - 0.5, 'z=' + z + ' ' + lr.height.toFixed(1) + 'px of ' + own + 'px at ' + q('.ca-ws-zoom').textContent);
+          var at = labels.map(function (l) { return l.getBoundingClientRect(); });
+          var covered = at.filter(function (a, i) {
+            return at.slice(i + 1).some(function (b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; });
+          }).length;
+          check('no edge label covers another', covered === 0, covered + ' of ' + labels.length + ' covered');
         } else {
           check('edge labels render above cards when a connected node is hovered', false, 'no edge label rendered');
         }

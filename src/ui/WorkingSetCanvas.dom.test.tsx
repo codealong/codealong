@@ -94,6 +94,16 @@ describe('WorkingSetCanvas', () => {
     expect(edgeLabels[0]?.textContent).toBe('refs');
     expect(labelLayer && lastCard && !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
+    // Zoomed out as far as the map goes, a label is still drawn at its own size on screen
+    const world = el.querySelector<HTMLElement>('.ca-ws-world');
+    const zoomOut = el.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]');
+    act(() => {
+      for (let i = 0; i < 20; i++) zoomOut?.click();
+    });
+    const zoom = Number(world?.style.getPropertyValue('--z'));
+    expect(zoom).toBeLessThan(0.3);
+    expect(Number(world?.style.getPropertyValue('--label-scale')) * zoom).toBeCloseTo(1, 2);
+
     // Action-only spotlight fades the non-actionable working card
     const spotlight = el.querySelector<HTMLButtonElement>('.ca-ws-pill');
     act(() => spotlight?.click());
