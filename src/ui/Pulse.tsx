@@ -12,17 +12,16 @@
 // it's asked again only now and then, to show soon after it's turned on.
 //
 // It asks for the beats every couple of seconds while the window is shown, which keeps the ledger
-// reading calls as they're written (pulse.rs `ask`), and not while it's hidden. It moves only
-// while a beat is on it or still to come in, and then by an animation the window system runs, not
-// the page (pulse.ts says how): the page draws again only when a reading changes what's on it, so
-// a busy main thread doesn't make it stutter, and a flat line isn't drawn again at all. With
-// reduced motion asked for, it moves only as each reading comes.
+// reading calls as they're written (pulse.rs `ask`), and not while it's hidden. The browser
+// slides the strip and swells each incoming beat out of the dot (pulse.ts). The page only
+// draws on readings, and a flat line needs no animation. With reduced motion asked for,
+// the trace moves only as each reading comes.
 
-import { memo, useId, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { pulse as readPulse, pulseCard, showMain } from '../api';
 import { agoPhrase, count } from '../format';
 import { loadSentence, loadWorst } from '../machineLoad';
-import { BEHIND_MS, glow, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, TRACE_W, typists, warAndPeace, type Placed, type Placing } from '../pulse';
+import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { money, seriesColor, tokenCount } from '../spend';
 import type { DeviceView, Load, PulsePlan, Pulse as PulseNow } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
@@ -128,7 +127,7 @@ export function Pulse({ order, onOpen, load, machines }: Props) {
   );
 }
 
-/** The tip keeps its size between calls. Only pressure changes its color and spread. */
+/** The dot keeps its size between calls. Only pressure changes its color and spread. */
 function Ember({ beats, runs }: Pick<TraceProps, 'beats' | 'runs'>) {
   const halo = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -141,7 +140,12 @@ function Ember({ beats, runs }: Pick<TraceProps, 'beats' | 'runs'>) {
     run.currentTime = 720;
     return () => run.cancel();
   }, [beats, runs]);
-  return <span className="ca-ember" aria-hidden="true"><span ref={halo} className="ca-ember-glow" /></span>;
+  return (
+    <span className="ca-ember" aria-hidden="true">
+      <span ref={halo} className="ca-ember-glow" />
+      <svg width={TRACE_H} height={TRACE_H}><circle cx={TRACE_H / 2} cy={TRACE_H / 2} /></svg>
+    </span>
+  );
 }
 
 interface TraceProps {
@@ -151,17 +155,43 @@ interface TraceProps {
   runs: boolean;
 }
 
+interface LineProps extends Omit<ReturnType<typeof waveform>, 'stops'> {
+  stroke: string;
+  children?: ReactNode;
+}
+
+/** The strip's line in one ink, swelling as SVG plays its frames. An engine can leave those out of
+ *  a `<use>`, so each ink draws the line for itself. */
+function Line({ path, frames, duration, stroke, children }: LineProps) {
+  const swell = useRef<SVGAnimateElement>(null);
+  const values = frames.join(';');
+  useLayoutEffect(() => {
+    swell.current?.beginElement?.();
+  }, [values]);
+  return (
+    <svg width={STRIP_W} height={TRACE_H} viewBox={`0 0 ${STRIP_W} ${TRACE_H}`}>
+      {children}
+      <path className="ca-pulse-wave" d={path} stroke={stroke}>
+        {duration > 0 && <animate ref={swell} attributeName="d" begin="indefinite" values={values} dur={`${duration}ms`} fill="freeze" />}
+      </path>
+    </svg>
+  );
+}
+
 /** The line and its beats. The beats are drawn on a strip that an animation slides along behind
  *  the trace, from the time the run starts at its right end (`from`) for `RUN_MS`, when it's laid
- *  out again; the page draws again only with a reading, and the board's own updates leave it be. */
+ *  out again; the page draws again only with a reading, and the board's own updates leave it be.
+ *  Its last few pixels, the arm to the dot, are the same line again in the load's color, faded in
+ *  over the accounts' by a mask that stays put as both strips slide. */
 const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
   const strip = useRef<HTMLSpanElement>(null);
+  const arm = useRef<HTMLSpanElement>(null);
   const [from, setFrom] = useState(() => Date.now() - BEHIND_MS);
   const end = Date.now() - BEHIND_MS;
   const moves = runs && canRun() && !stillAsked() && moving(beats, end);
   useLayoutEffect(() => {
-    const el = strip.current;
-    if (!moves || !el) return;
+    const strips = [strip.current, arm.current].filter((el) => el !== null);
+    if (!moves || !strips.length) return;
     const into = Date.now() - BEHIND_MS - from;
     // A run that would have ended, or one laid out before a clock went back, starts again from now,
     // before the page is painted.
@@ -169,30 +199,35 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
       setFrom(Date.now() - BEHIND_MS);
       return;
     }
-    const run = el.animate(RUN_FRAMES, { duration: RUN_MS, easing: 'linear', fill: 'forwards' });
-    run.currentTime = into;
-    run.onfinish = () => setFrom(Date.now() - BEHIND_MS);
-    return () => run.cancel();
+    const slides = strips.map((el) => {
+      const run = el.animate(RUN_FRAMES, { duration: RUN_MS, easing: 'linear', fill: 'forwards' });
+      run.currentTime = into;
+      return run;
+    });
+    slides[0].onfinish = () => setFrom(Date.now() - BEHIND_MS);
+    return () => slides.forEach((run) => run.cancel());
   }, [moves, from]);
   // Without a run (nothing on it, reduced motion, the window hidden), the strip stands still with
   // its right end now, and is drawn afresh at each reading.
   const origin = moves ? from : end;
   const ink = useId();
-  const { path, stops } = waveform(beats, origin);
+  const { stops, ...line } = waveform(beats, origin, end - origin, moves);
   return (
-    <span className="ca-pulse-trace" aria-hidden="true" style={{ width: TRACE_W, height: TRACE_H }}>
+    <span className="ca-pulse-trace" aria-hidden="true" style={{ width: LINE_W, height: TRACE_H }}>
       <span ref={strip} className="ca-pulse-strip">
-        <svg width={STRIP_W} height={TRACE_H} viewBox={`0 0 ${STRIP_W} ${TRACE_H}`}>
-          <defs>
-            <linearGradient id={ink} gradientUnits="userSpaceOnUse" x1="0" x2={STRIP_W}>
-              {stops.map(({ account, x, key }, i) => (
-                <stop key={key ?? i} className={key ? 'ca-pulse-beat' : undefined} offset={Math.max(0, Math.min(1, x / STRIP_W))}
-                  style={{ stopColor: account ? seriesColor(account, order) : 'var(--line-strong)' }} />
-              ))}
-            </linearGradient>
-          </defs>
-          <path className="ca-pulse-wave" d={path} stroke={`url(#${ink})`} />
-        </svg>
+        <Line {...line} stroke={`url(#${ink})`}>
+          <linearGradient id={ink} gradientUnits="userSpaceOnUse" x1="0" x2={STRIP_W}>
+            {stops.map(({ account, x, key }, i) => (
+              <stop key={key ?? i} className={key ? 'ca-pulse-beat' : undefined} offset={Math.max(0, Math.min(1, x / STRIP_W))}
+                style={{ stopColor: account ? seriesColor(account, order) : 'var(--line-strong)' }} />
+            ))}
+          </linearGradient>
+        </Line>
+      </span>
+      <span className="ca-pulse-arm">
+        <span ref={arm} className="ca-pulse-strip">
+          <Line {...line} stroke="var(--pulse-color, transparent)" />
+        </span>
       </span>
     </span>
   );

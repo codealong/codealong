@@ -34,7 +34,7 @@ describe('the heartbeat’s trace', () => {
     const calls = placed(beat(BEHIND_MS + 5_000, 20), beat(BEHIND_MS + 5_500, 4_000, 'atlas'));
     const [big, small] = drawn(calls, end);
     expect(big.top).toBeLessThan(small.top);
-    expect(big.bottom - big.top).toBe(9.5);
+    expect(big.bottom - big.top).toBe(11);
     expect(big.bottom + big.top).toBe(22);
     expect(big.right).toBeLessThan(small.left);
     const { path, stops } = waveform(calls, end);
@@ -43,6 +43,55 @@ describe('the heartbeat’s trace', () => {
     expect(stops.filter((s) => s.account).map((s) => s.account)).toEqual(['atlas', 'atlas', 'claude', 'claude']);
     expect(stops.map((s) => s.x)).toEqual(stops.map((s) => s.x).sort((a, b) => a - b));
     expect(waveform([], end).path).toBe(`M0 11H${STRIP_W}`);
+  });
+
+  /** Where each curve of a line ends. */
+  const knots = (d: string) => d.split('C').slice(1).map((c) => c.split('H')[0].split(' ').slice(-2).map(Number));
+
+  it('swells a beat out of the dot along one line, then leaves it at full height as the strip slides', () => {
+    const call = placed(beat(BEHIND_MS - 1_000, 4_000));
+    const { frames, duration, path } = waveform(call, end, 0, true);
+    // Behind the dot's rim the line's flat. The beat is on it already, where it stays.
+    expect(path).toBe(frames[0]);
+    expect(knots(path).map(([, y]) => y)).toEqual([11, 11, 11]);
+    expect(new Set(frames.map((d) => String(knots(d).map(([x]) => x)))).size).toBe(1);
+    const heights = frames.map((d) => knots(d)[0][1]);
+    expect(heights).toEqual([...heights].sort((a, b) => b - a));
+    expect(heights.some((h) => h < 11 && h > 5.5)).toBe(true);
+    expect(knots(frames.at(-1)!).map(([, y]) => y)).toEqual([5.5, 16.5, 11]);
+    // A new reading partway through resumes the curve at the same point.
+    const step = duration / (frames.length - 1);
+    expect(waveform(call, end, 3 * step).path).toBe(frames[3]);
+    expect(waveform(call, end, duration, true)).toMatchObject({ frames: [], duration: 0 });
+    expect(knots(waveform(call, end, duration).path)).toEqual(knots(frames.at(-1)!));
+  });
+
+  it('starts a call heard late flat behind the dot, not partway up', () => {
+    const first = place(reading([]), null, NOW);
+    const late = place(reading([beat(20_000, 4_000)]), first, NOW).placed;
+    for (const [, y] of knots(waveform(late, end).path)) expect(Math.abs(y - 11)).toBeLessThan(0.15);
+  });
+
+  it('leaves beats long gone off the left end out of the line, without changing what shows', () => {
+    const gone = beat(BEHIND_MS + 19_500), near = beat(BEHIND_MS + 19_000), shown = beat(BEHIND_MS + 5_000);
+    const later = 5_000;
+    const all = knots(waveform(placed(gone, near, shown), end).path);
+    const left = (later * TRACE_W) / SHOWN_MS;
+    const kept = waveform(placed(gone, near, shown), end, later);
+    expect(kept.stops.filter((s) => s.key)).toHaveLength(1);
+    expect(knots(kept.path)).toEqual(all.slice(-3));
+    // One that has only just gone still shapes the line that shows.
+    const just = waveform(placed(gone, near, shown), end, 2_000);
+    expect(just.stops.filter((s) => s.key)).toHaveLength(3);
+    expect(all.slice(-3).every(([x]) => x > left)).toBe(true);
+  });
+
+  it('gives a burst matching curves throughout, without animating a distant clock skew', () => {
+    const calls = placed(beat(BEHIND_MS + 500), beat(BEHIND_MS), beat(BEHIND_MS - 300));
+    const { frames, path } = waveform(calls, end, 0, true);
+    const commands = (d: string) => d.replace(/[^MHC]/g, '');
+    expect(new Set(frames.map(commands))).toEqual(new Set([commands(path)]));
+    expect(waveform(placed(beat(-RUN_MS)), end, 0, true).frames).toEqual([]);
   });
 
   it('brightens the halo once for a burst as it enters, then lets it rest', () => {

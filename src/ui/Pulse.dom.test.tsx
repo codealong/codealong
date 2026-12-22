@@ -76,6 +76,7 @@ async function mount(load?: Load) {
 }
 
 interface FakeRun {
+  on: Element;
   frames: Keyframe[];
   options: KeyframeAnimationOptions;
   currentTime: number | null;
@@ -87,8 +88,8 @@ interface FakeRun {
 /** Runs as the window system would play them, as a WebKit page has them (jsdom has none). */
 function playable(): FakeRun[] {
   const runs: FakeRun[] = [];
-  (Element.prototype as { animate?: unknown }).animate = (frames: Keyframe[], options: KeyframeAnimationOptions) => {
-    const run: FakeRun = { frames, options, currentTime: null, onfinish: null, cancelled: false, cancel: () => void (run.cancelled = true) };
+  (Element.prototype as { animate?: unknown }).animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+    const run: FakeRun = { on: this, frames, options, currentTime: null, onfinish: null, cancelled: false, cancel: () => void (run.cancelled = true) };
     runs.push(run);
     return run;
   };
@@ -144,8 +145,8 @@ describe('the heartbeat', () => {
     expect(button.getAttribute('aria-label')).toContain('This machine is strained');
     expect(card?.querySelector('.ca-loadbar')?.getAttribute('title')).toContain('All 10 busy, 3 more tasks waiting for each');
     expect(document.querySelectorAll('.ca-hovercard')).toHaveLength(1);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].cancelled).toBe(false);
+    expect(runs).toHaveLength(2);
+    expect(runs.some((r) => r.cancelled)).toBe(false);
     render(undefined);
     expect(button.querySelector('.ca-ember')).toBeNull();
     expect(button.querySelector('.ca-pulse-beat')).not.toBeNull();
@@ -230,13 +231,20 @@ describe('the heartbeat', () => {
   });
 
   it('moves by a run the window system plays, drawing again only for a reading, and stops once the last beat has gone', async () => {
-    const runs = playable();
-    const one = { at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 };
+    const played = playable();
+    const slides = (arm: boolean) => played.filter((r) => !!r.on.closest('.ca-pulse-arm') === arm);
+    /** The line's runs. The arm to the dot is the same line, so its strip has to slide in step. */
+    const runs = () => {
+      const at = (r: FakeRun) => [r.frames, r.options, r.currentTime, r.cancelled];
+      expect(slides(true).map(at)).toEqual(slides(false).map(at));
+      return slides(false);
+    };
+    const one = { at: NOW - BEHIND_MS - 2_000, account: 'claude', output: 500 };
     engine.answer('pulse', beating({ beats: [one] }));
     const { host } = await mount();
     const path = () => host.querySelector('.ca-pulse-beat');
-    expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ frames: RUN_FRAMES, options: { duration: RUN_MS, easing: 'linear' }, currentTime: 0, cancelled: false });
+    expect(runs()).toHaveLength(1);
+    expect(runs()[0]).toMatchObject({ frames: RUN_FRAMES, options: { duration: RUN_MS, easing: 'linear' }, currentTime: 0, cancelled: false });
     // Between readings, and at one with nothing new, the page leaves the strip as it was drawn.
     const drawn = path();
     const d = host.querySelector('.ca-pulse-wave')?.getAttribute('d');
@@ -245,34 +253,51 @@ describe('the heartbeat', () => {
     expect(engine.sent('pulse')).toHaveLength(3);
     expect(path()).toBe(drawn);
     expect(host.querySelector('.ca-pulse-wave')?.getAttribute('d')).toBe(d);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].cancelled).toBe(false);
+    expect(runs()).toHaveLength(1);
+    expect(runs()[0].cancelled).toBe(false);
     // Hidden, it stops; shown again, it carries on from where the run would be.
     act(() => hide(true));
-    expect(runs[0].cancelled).toBe(true);
+    expect(runs()[0].cancelled).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     act(() => hide(false));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(runs).toHaveLength(2);
-    expect(runs[1].currentTime).toBe(7_000);
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1].currentTime).toBe(7_000);
     // A run over, the strip's laid out again from now, the beat where it's got to.
-    await act(async () => runs[1].onfinish?.());
-    expect(runs).toHaveLength(3);
-    expect(runs[2].currentTime).toBe(0);
+    await act(async () => runs()[1].onfinish?.());
+    expect(runs()).toHaveLength(3);
+    expect(runs()[2].currentTime).toBe(0);
     expect(leftOf(path())).toBeCloseTo(left - (7_000 * TRACE_W) / 20_000, 0);
     // Twenty seconds on, it's gone off the left end, and nothing moves the flat line.
     await act(() => vi.advanceTimersByTimeAsync(21_000));
     expect(path()).toBeNull();
-    expect(runs.at(-1)?.cancelled).toBe(true);
-    const ran = runs.length;
+    expect(runs().at(-1)?.cancelled).toBe(true);
+    const ran = runs().length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(runs).toHaveLength(ran);
+    expect(runs()).toHaveLength(ran);
+  });
+
+  it('swells a beat out of the dot in both inks, only while it enters, leaving the strips running when it finishes', async () => {
+    const runs = playable();
+    engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS + 500, account: 'atlas', output: 4_000 }] }));
+    const { host } = await mount();
+    const [line, arm] = Array.from(host.querySelectorAll('.ca-pulse-wave'));
+    const swell = (of: Element) => of.querySelector('animate[attributeName="d"]');
+    expect(swell(line)?.getAttribute('values')?.split(';').length).toBeGreaterThan(1);
+    expect(arm.closest('.ca-pulse-arm')).not.toBeNull();
+    expect(arm.innerHTML).toBe(line.innerHTML);
+    expect(arm.getAttribute('d')).toBe(line.getAttribute('d'));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect([line, arm].map(swell)).toEqual([null, null]);
+    expect(arm.getAttribute('d')).toBe(line.getAttribute('d'));
+    expect(runs.map((r) => r.cancelled)).toEqual([false, false]);
   });
 
   it('with no run to play, as with reduced motion, moves at each reading and not between', async () => {
     engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 }] }));
     const { host } = await mount();
     const d = () => host.querySelector('.ca-pulse-wave')?.getAttribute('d') ?? null;
+    expect(host.querySelector('.ca-pulse-wave animate')).toBeNull();
     const before = d();
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(d()).toBe(before);
