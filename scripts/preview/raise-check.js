@@ -7,6 +7,8 @@
 // it back, its chip gone at once.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/raise-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // This runs before the app's script: the board it gets has two that need you, one an agent
   // moved to the top and a turn that ended, made from real sessions on this device that aren't
   // pinned (which list apart), and nothing else waiting.

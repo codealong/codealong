@@ -5,6 +5,8 @@
 // bot-started-check.js has Started sessions under their session.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-helpers-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // The session it started, by an earlier session of the bot's, which isn't on the board; in the
   // bot's project, which showing the bot keeps.
   window.__BOTS__ = { started: 'earlier', asks: true };

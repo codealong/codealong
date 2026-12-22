@@ -221,8 +221,9 @@ describe('AgentRow signal cleanup', () => {
       // Working duration moves to the age column and is stripped from detail.
       expect(r1.querySelector('.ca-seg-age')?.textContent).toBe('16h');
       expect(r1.querySelector('.ca-agentline-detail')?.textContent).toBe('running git status');
-      // Disposable worktree slug is omitted.
-      expect(r1.querySelector('.ca-wtchip')?.textContent).toBe('Atlas');
+      // Where it is, as its project's picture or a folder: its panel names the worktree.
+      expect(r1.querySelector('.ca-rowend-place :is(img, .ca-icon)')).not.toBeNull();
+      expect(r1.querySelector('.ca-rowend-place')?.textContent).toBe('');
 
       const r2 = view.el.querySelector('#row-work-active-kids')!;
       expect(r2.querySelector('.ca-helperschip')).not.toBeNull();
@@ -230,11 +231,11 @@ describe('AgentRow signal cleanup', () => {
       const r3 = view.el.querySelector('#row-orch')!;
       expect(r3.querySelector('.ca-quietchip')).toBeNull();
 
-      // Bots never display a code-landing chip, while regular sessions still do.
+      // Bots never say how far their code got, while regular sessions still do.
       const rBot = view.el.querySelector('#row-bot')!;
-      expect(rBot.querySelector('.ca-insight')).toBeNull();
+      expect(rBot.querySelector('.ca-rowend-word')).toBeNull();
       const rDirty = view.el.querySelector('#row-dirty')!;
-      expect(rDirty.querySelector('.ca-insight')?.textContent).toBe('Not committed');
+      expect(rDirty.querySelector('.ca-rowend-word')?.textContent).toBe('Not committed');
     } finally {
       view.unmount();
     }
@@ -492,13 +493,13 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
       });
       expect(actions).toEqual([`collapse:worktree/${lane.id}`]);
       // ProjectHead names the project with no avatar, as every heading reads alike, and wraps
-      // children in ProjectSaidHere so WorktreeChip omits Northwind prefix.
+      // children in ProjectSaidHere, so a row says its repo rather than the project again.
       const projHead = openView.el.querySelector('#proj-open .ca-grouphead.is-project-head');
       expect(projHead?.querySelector('.ca-grouphead-name')?.textContent).toBe('Northwind');
       expect(projHead?.querySelector('img.ca-projicon')).toBeNull();
-      const childChip = openView.el.querySelector('#proj-open .ca-group-body .ca-wtchip');
-      expect(childChip?.textContent).toBe('web');
-      expect(childChip?.querySelector('img.ca-projicon')).toBeNull();
+      const childPlace = openView.el.querySelector('#proj-open .ca-group-body .ca-rowend-place');
+      expect(childPlace?.textContent).toBe('web');
+      expect(childPlace?.querySelector('img.ca-projicon')).toBeNull();
       // Clicking a ProjectHead toggles collapse.
       act(() => {
         (projHead as HTMLElement)?.click();
@@ -517,8 +518,8 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         </>,
       );
       try {
-        expect(repoView.el.querySelector('#repo-main .ca-wtchip')).toBeNull();
-        expect(repoView.el.querySelector('#repo-slot .ca-wtchip-name')?.textContent).toBe('ci-landing');
+        expect(repoView.el.querySelector('#repo-main .ca-rowend-place')?.childElementCount).toBe(0);
+        expect(repoView.el.querySelector('#repo-slot .ca-rowend-place')?.textContent).toBe('ci-landing');
       } finally {
         repoView.unmount();
       }
@@ -551,20 +552,22 @@ describe('Another device on a row', () => {
       </>,
     );
     try {
-      for (const id of ['slim', 'two', 'head']) {
+      // One line leaves it to the panel and where it is' tooltip.
+      expect(view.el.querySelector('#slim .ca-devbadge')).toBeNull();
+      expect(view.el.querySelector<HTMLElement>('#slim .ca-rowend-place')?.title).toMatch(/^On Studio Mac: /);
+      for (const id of ['two', 'head']) {
         const badges = [...view.el.querySelectorAll(`#${id} .ca-devbadge`)];
         expect(badges, id).toHaveLength(1);
         expect(badges[0].closest('.ca-chips, .ca-lane-sub'), id).toBeNull();
         // Said once: the worktree's chip leaves it to the badge.
         expect(view.el.querySelector(`#${id} .ca-wtchip-device`), id).toBeNull();
       }
-      expect(view.el.querySelector('#slim .ca-wtchip-name')?.textContent).toBe('kestrel');
     } finally {
       view.unmount();
     }
   });
 
-  it('shows helper open PR chips (with +N overflow) on main bot/session rows without showing them on nested helper rows', () => {
+  it('shows its helpers’ open PRs on a main bot’s or session’s row, one icon with how many, and none on a nested helper’s', () => {
     const mainLane = fx.lane({ id: '/r/main', callsign: 'main', branch: 'main', pr: null });
     const bot = fx.session({ key: 'claude:a:bot', title: 'Spotbot' });
     const helper = fx.session({ key: 'claude:a:h1', title: 'Fix triage' });
@@ -585,13 +588,11 @@ describe('Another device on a row', () => {
       </>,
     );
     try {
-      expect(view.el.querySelector('#one .ca-pr')?.textContent).toContain('#544');
-      expect(view.el.querySelector('#one .ca-chip--more')).toBeNull();
-      expect(view.el.querySelector('#many .ca-row-prs .ca-pr')?.textContent).toContain('#544');
-      const more = view.el.querySelector<HTMLElement>('#many .ca-row-prs .ca-chip--more');
-      expect(more?.textContent).toBe('+1');
-      expect(more?.title).toBe('#547 Cap activity');
-      expect(view.el.querySelector('#nested .ca-pr')).toBeNull();
+      const icon = (id: string) => view.el.querySelector(`#${id} .ca-rowend-pr`)!;
+      expect(icon('one').getAttribute('aria-label')).toContain('#544');
+      expect(icon('one').querySelector('.ca-rowend-count')).toBeNull();
+      expect(icon('many').querySelector('.ca-rowend-count')?.textContent).toBe('2');
+      expect(icon('nested').childElementCount).toBe(0);
     } finally {
       view.unmount();
     }

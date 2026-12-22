@@ -144,12 +144,23 @@ in all of them, and each row's age then says when it started. A row leads with t
 that needs you has a label beside its title for what it waits on (Asks you, Needs approval,
 Message, Stuck, Error). Its second line says where and why: its worktree, its todo, its
 [labels](#labels) and Jev's read, then its account, with the worktree's PR and diff at the right: that's on two lines (Rows, in
-View). On one line, as it starts, a row is its title, then its status, worktree and PR chips at
-the line's end, and its status says its account when you point at it. A reusable worktree's chip
+View). On one line, as it starts, a row is its title, what it's doing or said last, and at the
+line's end only what would change which row you open next, since the panel beside the list has the
+rest. A pill says what waits on you some other way than by asking (Needs approval, Message, Stuck)
+or went wrong (Cut off, Blocked, a destructive command); grey words, that the next step is yours,
+that its work isn't committed or pushed, or that it's finished. Then come the helpers it has at
+work, its labels as dots (a double-click shows only the sessions with one), and two columns that
+line up down the list: its project's picture (its repo in words when one project shows), and its
+PRs. That's one icon, for the open PR that needs something most, with what holds it up in words
+beside it (1 check fails, Conflicts, Changes requested, Out of date) and how many are open when
+there are several. Resting the pointer on it brings up the PR's card, or with several a card of all
+of them, the ones that need something first and the merged and closed folded at its foot: a click
+on one shows it, its arrow opens it on GitHub, and a right-click has its menu. Its status says its
+account when you point at it. On two lines, a reusable worktree's chip
 names it; any other names its repo (a main checkout adds `/ main` on two lines), since a one-off
 worktree's own name says nothing, and under a repo's heading a row names only a reusable worktree,
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
-back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
+back, and on two lines a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
 too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place, and with no groups there are none. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
 Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts

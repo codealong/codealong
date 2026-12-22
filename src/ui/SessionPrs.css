@@ -1,0 +1,115 @@
+/* The card of a session's PRs (SessionPrs.tsx), its rows as the helpers' card's are. */
+.ca-hovercard.ca-prscard {
+  width: 400px;
+}
+.ca-prscard > .ca-hovercard-head {
+  font: var(--type-meta-strong);
+}
+.ca-prscard-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin: 0 calc(0px - var(--space-2));
+}
+.ca-prscard-row {
+  position: relative;
+  display: flex;
+  border-radius: var(--radius-sm);
+}
+.ca-prscard-row:hover {
+  background: var(--surface-hover);
+}
+.ca-prscard-main {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  padding: 5px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ca-prscard-main > .ca-prglyph {
+  margin-top: 1px;
+}
+.ca-prscard-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ca-prscard-title,
+.ca-prscard-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-prscard-title {
+  font: var(--type-meta-strong);
+  color: var(--ink);
+}
+.ca-prscard-facts,
+.ca-prscard-age {
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-prscard-facts > code {
+  font: var(--type-code-caption);
+}
+.ca-prscard-facts > b {
+  font: var(--type-caption-strong);
+  color: var(--ink-2);
+}
+.ca-prscard-facts > b.is-alert { color: var(--alert); }
+.ca-prscard-facts > b.is-attn { color: var(--attn); }
+.ca-prscard-facts > b.is-pass { color: var(--pr-open); }
+.ca-prscard-row.is-over .ca-prscard-title {
+  font: var(--type-meta);
+  color: var(--ink-2);
+}
+/* Opens it on GitHub: in the age's place while the row is pointed at. */
+.ca-prscard-open {
+  position: absolute;
+  top: 3px;
+  right: var(--space-1);
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-2);
+  opacity: 0;
+  cursor: pointer;
+}
+.ca-prscard-row:hover .ca-prscard-open,
+.ca-prscard-open:focus-visible {
+  opacity: 1;
+}
+.ca-prscard-open:hover {
+  background: var(--surface-selected);
+}
+.ca-prscard-row:hover:has(.ca-prscard-open) .ca-prscard-age {
+  visibility: hidden;
+}
+.ca-prscard-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px calc(0px - var(--space-2)) 0;
+  padding: 7px var(--space-2) 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  font: var(--type-meta);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ca-prscard-fold:hover {
+  color: var(--ink-2);
+}
+:is(.ca-prscard-main, .ca-prscard-open, .ca-prscard-fold):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

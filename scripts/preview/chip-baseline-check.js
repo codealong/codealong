@@ -8,6 +8,8 @@
 // shown has a PR, so its header shows PR chips whole, with their state.
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/chip-baseline-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   var CHIPS = '.ca-chip, .ca-pr, .ca-labelchip, .ca-tag, .ca-pill';
   var ZOOMS = [1, 1.1, 1.25];
   var ascents = {};

@@ -1,0 +1,61 @@
+/* The end of a session's one-line row (RowEnd.tsx): grey words and icons after what it says, which
+   gives way before them. */
+.ca-rowend {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  margin-left: auto;
+  font: var(--type-meta);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-rowend-word.is-alert { color: var(--alert); }
+.ca-rowend-word.is-attn { color: var(--attn); }
+/* The chips it shares with two-line rows, as words and icons here. */
+.ca-rowend .ca-chip:is(.ca-helperschip, .ca-runschip, .ca-sideschip, .ca-snoozechip, .ca-donechip) {
+  gap: 3px;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.ca-rowend-labels {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+/* Two columns down the list, each keeping its room when a row has nothing in it. */
+.ca-rowend-place {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 14px;
+  height: 20px;
+}
+.ca-rowend-repo {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: var(--type-meta);
+}
+.ca-rowend-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 28px;
+  height: 20px;
+}
+/* How many are open, when more than one. */
+.ca-rowend-count {
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A PR's icon in the color of where it stands (prStatus.ts `prStand`). */
+.ca-prglyph { display: inline-flex; flex: none; color: var(--ink-3); }
+.ca-prglyph.is-alert { color: var(--alert); }
+.ca-prglyph.is-attn { color: var(--attn); }
+.ca-prglyph.is-pass { color: var(--pr-open); }
+.ca-prglyph.is-merged { color: var(--pr-merged); }

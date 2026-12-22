@@ -623,7 +623,7 @@ export function followPrLink(url: string, ref: PrRef, browser: boolean) {
  *  card while it's up. Without a window that says what to do with it (a page that never called
  *  usePrLinks), there's no card. `clickShows`: a click on what it's beside shows the PR in
  *  Codealong, so the card has no button for it. */
-function usePrCard(url: string, ref: PrRef, clickShows = false) {
+export function usePrCard(url: string, ref: PrRef, clickShows = false) {
   const hosted = host.actions !== null;
   const c = useHoverCard();
 

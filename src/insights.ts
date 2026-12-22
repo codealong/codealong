@@ -4,7 +4,7 @@
 // works that out from the read and what it knows of the session's work (board.rs `finished_of`).
 // Kept free of React so the rules have tests.
 
-import { isFinished } from './lanes';
+import { isFinished, sessionFlag } from './lanes';
 import type { Ending, Session, SessionInsight } from './types';
 
 export type Tone = 'good' | 'info' | 'warn' | 'bad' | 'quiet';
@@ -99,4 +99,32 @@ export function endingLabel(s: Pick<Session, 'status' | 'insight' | 'finished'>)
   const l = s.insight?.ending && ENDING[s.insight.ending as Ending];
   if (!l || s.status !== 'unread' || s.finished) return null;
   return { label: l.label, tone: l.tone, title: `${readOf(s.insight, 'the last reply')}: ${l.says}.${noteWords(s.insight)}` };
+}
+
+/** What a session's one-line row says at its end: the words that would change which row you open
+ *  next. A `pill` is something wrong or waiting on you in a way its heading doesn't say. */
+export interface RowWord extends InsightLabel {
+  pill: boolean;
+}
+
+/** The labels of `sessionFlag`, `riskLabel` and the rest that a one-line row keeps. Left out are
+ *  the ones its glyph, heading or reply say already: Asks you, Landed, Pushed, and an ending that
+ *  leaves you nothing. The session's panel has them all. */
+export function rowWords(s: Session): RowWord[] {
+  const pill = (l: InsightLabel | null): RowWord[] => (l ? [{ ...l, pill: true }] : []);
+  const quiet = (l: InsightLabel | null): RowWord[] => (l ? [{ ...l, pill: false }] : []);
+  const flag = sessionFlag(s);
+  const out = pill(flag?.label === 'Asks you' ? null : flag);
+  const risk = riskLabel(s);
+  if (risk) return [...out, { ...risk, pill: risk.tone === 'warn' || risk.tone === 'bad' }];
+  // A lost connection's read is of the error, not of the work.
+  if (s.connectionLost && s.status !== 'working') return out;
+  const finished = finishedLabel(s);
+  if (finished) return [...out, ...quiet(finished)];
+  const ending = endingLabel(s);
+  out.push(...quiet(ending?.tone === 'quiet' ? null : ending));
+  const landing = s.bot ? null : landingLabel(s.insight);
+  if (landing?.tone === 'bad') out.push(...pill(landing));
+  else if (landing?.tone === 'warn') out.push(...quiet(landing));
+  return out;
 }

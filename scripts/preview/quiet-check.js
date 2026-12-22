@@ -5,6 +5,8 @@
 // one that's quiet makes it heard again, its chip gone at once.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/quiet-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // This runs before the app's script: the board it gets has two turns that ended, then one
   // that's quiet already, made from real sessions on this device, and nothing else waiting.
   localStorage.setItem('codealong.project', 'All projects');

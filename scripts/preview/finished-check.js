@@ -8,6 +8,8 @@
 // finished sessions are listed, which picks them all to mark as done together.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/finished-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // This runs before the app's script: the board it gets has five turns that ended, made from
   // real sessions on this device that aren't pinned (which list apart). The finished ones have
   // waited longest, so only their being finished puts them after the others.
