@@ -274,10 +274,12 @@ function workRoot(row: WorkRow, rows: ReadonlyMap<string, WorkRow>, primary: str
  * `PanelSessions`): side by side, since none of them came of the PR or the todo, but for one that
  * came of another listed, which goes under that one as in a session's header. The primary session
  * is first, then what waits on you, then the latest active, archived ones last; the ones `apart`
- * says (a worktree's earlier work) come after all of those, in the same order. `shown` keeps the
- * primary, what's active (`active`), and what `keeps` says (a schedule's latest run), each with
- * the one it's under; with none of those, the first, so there's always one to go to. The rest are
- * finished, and fold (`folded`) until every one is asked for (`all`).
+ * says (a worktree's earlier work) come after all of those, in the same order. One with others
+ * under it goes by whichever of them comes first, so a helper that waits on you brings up the
+ * finished session it's under. `shown` keeps the primary, what's active (`active`), and what
+ * `keeps` says (a schedule's latest run), each with the one it's under; with none of those, the
+ * one that comes first, so there's always one to go to. The rest are finished, and fold (`folded`)
+ * until every one is asked for (`all`).
  */
 export function workTree(placed: readonly Placed[], { primary = null, keeps, apart }: { primary?: string | null; keeps?: (key: string) => boolean; apart?: (s: Session) => boolean } = {}): { shown: WorkRow[]; all: WorkRow[]; folded: Session[] } {
   const rows = new Map(placed.map((p) => [p.session.key, { lane: p.lane, session: p.session, from: null, kids: [] } as WorkRow]));
@@ -294,13 +296,14 @@ export function workTree(placed: readonly Placed[], { primary = null, keeps, apa
   const away = ({ session: s }: WorkRow) => Number(!!apart?.(s));
   const order = (a: WorkRow, b: WorkRow) => away(a) - away(b) || place(a) - place(b) || cameSessionAt(b.session) - cameSessionAt(a.session);
   const kept = ({ session: s }: WorkRow) => s.key === primary || active(s) || !!keeps?.(s.key);
+  const first = (row: WorkRow) => [row, ...row.kids].sort(order)[0];
   for (const row of all) row.kids.sort(order);
-  all.sort(order);
+  all.sort((a, b) => order(first(a), first(b)));
   const some = all.flatMap((row) => {
     const kids = row.kids.filter(kept);
     return kids.length > 0 || kept(row) ? [{ ...row, kids }] : [];
   });
-  const shown = some.length > 0 ? some : all.slice(0, 1).map((row) => ({ ...row, kids: [] }));
+  const shown = some.length > 0 ? some : all.slice(0, 1).map((row) => ({ ...row, kids: row.kids.filter((kid) => kid === first(row)) }));
   const inIt = new Set(shown.flatMap((row) => [row.session.key, ...row.kids.map((k) => k.session.key)]));
   return { shown, all, folded: all.flatMap((row) => [row, ...row.kids]).flatMap((r) => (inIt.has(r.session.key) ? [] : [r.session])) };
 }

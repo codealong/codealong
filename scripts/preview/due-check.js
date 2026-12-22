@@ -77,13 +77,13 @@
       check('x takes it off', lastOp() === JSON.stringify({ op: 'update', id: 't-sample4', patch: { due: null } }), lastOp());
       check('and its chip goes', panelDue() === 'none', panelDue());
       document.querySelector('.ca-todoadd-chip > button').click();
-      return wait(100);
+      return until(function () { return document.querySelector('.ca-todoadd'); }, 3000, 'Add’s menu');
     })
     .then(function () {
       var offers = Array.prototype.map.call(document.querySelectorAll('.ca-todoadd .ca-menu-item'), function (b) { return b.textContent; }).join('|');
       check('Add offers one, with what else it can have', /^Label…\|Due date…D?\|What it waits on…$/.test(offers), offers);
       document.querySelector('.ca-todoadd-chip > button').click();
-      return wait(100);
+      return until(function () { return !document.querySelector('.ca-todoadd'); }, 3000, 'its menu to go');
     })
     .then(function () {
       document.activeElement && document.activeElement.blur && document.activeElement.blur();

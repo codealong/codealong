@@ -66,7 +66,7 @@
       // Add again puts away what it had opened, and offers what there is to add.
       press(add());
       add().click();
-      return wait(100).then(function () { check('its own chip puts it away', !labels()); return adding('Due date'); }).then(function () { return until(function () { return q('.ca-duepick'); }, 3000); }).then(function () {
+      return until(function () { return !labels(); }, 3000, 'its own chip to put it away').then(function () { return adding('Due date'); }).then(function () { return until(function () { return q('.ca-duepick'); }, 3000); }).then(function () {
         check('another picker opens alone', !labels() && !!q('.ca-duepick'));
         var e = escape(q('.ca-duepick input'));
         return wait(100).then(function () { check('Escape in its field closes it', !q('.ca-duepick') && e.defaultPrevented); });

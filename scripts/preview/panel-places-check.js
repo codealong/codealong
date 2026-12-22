@@ -64,10 +64,10 @@
     var n = Number((/^Show (\d+) finished$/.exec(fold.textContent) || [])[1]);
     check('what’s finished is folded, counted', n > 0, fold.textContent);
     press(fold);
-    return wait(100).then(function () {
-      check('a click lists it', linesOf(panel()).length === before + n && fold.textContent === 'Hide finished', linesOf(panel()).length + ' lines, ' + before + ' and ' + n);
+    return until(function () { return fold.textContent === 'Hide finished'; }, 3000, 'the finished ones').then(function () {
+      check('a click lists it', linesOf(panel()).length === before + n, linesOf(panel()).length + ' lines, ' + before + ' and ' + n);
       press(fold);
-      return wait(100).then(function () { check('and another puts it away', linesOf(panel()).length === before); });
+      return until(function () { return fold.textContent !== 'Hide finished'; }, 3000, 'the fold').then(function () { check('and another puts it away', linesOf(panel()).length === before); });
     });
   };
 
