@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BotItem, Session } from './types';
-import { arrowhead, cameLines, cameLineWords, cameOf, cameTree, kinWaits, cameWord, connector, lineageOf, botStarters, movedTargets, originWord, pathOf, pointAt, polyline, screenHeadline, sortStarting, startingState } from './lineage';
+import { arrowhead, cameLines, cameLineWords, cameOf, cameTree, kinWaits, cameWord, connector, lineageOf, botStarters, movedTargets, originWord, pathOf, pointAt, polyline, screenHeadline, sortStarting, startingState, workTree, type WorkRow } from './lineage';
 import * as fx from './testing/fixtures';
 
 const card = (x: number, y: number) => ({ x, y, w: 200, h: 50 });
@@ -285,5 +285,68 @@ describe('botStarters', () => {
     // And by its current one, before that session is on the board.
     const fresh = { lane, session: fx.session({ key: 'claude:claude:new', origin: { key: 'claude:claude:bot', how: 'started' } }) };
     expect(botStarters(homesOf(fresh), [item()]).get('claude:claude:new')?.id).toBe('b1');
+  });
+});
+
+describe('workTree, the sessions a PR’s, a todo’s or a schedule’s panel lists', () => {
+  const at = (minutes: number) => fx.NOW - minutes * 60_000;
+  const lane = fx.lane({ id: '/w/atlas' });
+  const placed = (...sessions: Session[]) => sessions.map((session) => ({ lane, session }));
+  const said = (rows: WorkRow[]) => rows.map((r) => (r.kids.length > 0 ? [r.session.key, r.kids.map((k) => k.session.key)] : r.session.key));
+  const busy = fx.session({ key: 'busy', status: 'working', statusSince: at(5), lastActivity: at(0) });
+  const asks = fx.session({ key: 'asks', status: 'needs', lastActivity: at(300) });
+  const idle = fx.session({ key: 'idle', status: 'idle', lastActivity: at(60) });
+  const old = fx.session({ key: 'old', status: 'idle', lastActivity: at(600) });
+
+  it('has the primary session first, then what waits on you, then the latest', () => {
+    const t = workTree(placed(old, busy, idle, asks), { primary: 'old' });
+    expect(said(t.shown)).toEqual(['old', 'asks', 'busy']);
+    expect(said(t.all)).toEqual(['old', 'asks', 'busy', 'idle']);
+    expect(t.folded.map((s) => s.key)).toEqual(['idle']);
+  });
+
+  it('hangs a session from the listed one it came of, and leaves the rest side by side', () => {
+    const review = fx.session({ key: 'review', status: 'working', statusSince: at(2), helper: { parent: 'idle' }, origin: { key: 'idle', how: 'started' } });
+    const fork = fx.session({ key: 'fork', status: 'idle', lastActivity: at(90), origin: { key: 'idle', how: 'fork' } });
+    const apart = fx.session({ key: 'apart', status: 'unread', lastActivity: at(30), origin: { key: 'not-listed', how: 'started' } });
+    const t = workTree(placed(fork, review, idle, apart));
+    // Finished itself, it stays for the one at work under it, whose fold leaves out the other.
+    expect(said(t.shown)).toEqual(['apart', ['idle', ['review']]]);
+    expect(said(t.all)).toEqual(['apart', ['idle', ['review', 'fork']]]);
+    expect(t.folded.map((s) => s.key)).toEqual(['fork']);
+    expect(t.all[1].kids.map((k) => [k.from?.session.key, k.from?.how])).toEqual([
+      ['idle', 'helper'],
+      ['idle', 'fork'],
+    ]);
+  });
+
+  it('puts one that came of one under another under that one too, a level deep', () => {
+    const kid = fx.session({ key: 'kid', status: 'working', origin: { key: 'idle', how: 'started' } });
+    const grandkid = fx.session({ key: 'grandkid', status: 'needs', helper: { parent: 'kid' }, origin: { key: 'kid', how: 'started' } });
+    const t = workTree(placed(idle, kid, grandkid));
+    expect(said(t.shown)).toEqual([['idle', ['grandkid', 'kid']]]);
+    expect(t.shown[0].kids[0].from).toMatchObject({ how: 'helper', session: { key: 'kid' } });
+  });
+
+  it('hangs the primary session from none, and goes round no circle', () => {
+    const led = fx.session({ key: 'led', status: 'idle', origin: { key: 'idle', how: 'started' } });
+    expect(said(workTree(placed(idle, led), { primary: 'led' }).all)).toEqual(['led', 'idle']);
+    const a = fx.session({ key: 'a', origin: { key: 'b', how: 'started' } });
+    const b = fx.session({ key: 'b', origin: { key: 'a', how: 'started' } });
+    const c = fx.session({ key: 'c', origin: { key: 'a', how: 'started' } });
+    expect(said(workTree(placed(a, b, c)).all).sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('shows the latest when they’re all finished, an archived one only for want of another', () => {
+    const gone = fx.session({ key: 'gone', status: 'idle', lastActivity: at(1), archived: true });
+    expect(said(workTree(placed(old, gone, idle)).shown)).toEqual(['idle']);
+    expect(workTree(placed(old, gone, idle)).folded.map((s) => s.key)).toEqual(['old', 'gone']);
+    expect(said(workTree(placed(gone)).shown)).toEqual(['gone']);
+    expect(workTree([])).toEqual({ shown: [], all: [], folded: [] });
+  });
+
+  it('keeps what it’s told to, a schedule’s latest run', () => {
+    const t = workTree(placed(old, idle, busy), { keeps: (key) => key === 'old' });
+    expect(said(t.shown)).toEqual(['busy', 'old']);
   });
 });

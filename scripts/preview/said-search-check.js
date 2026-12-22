@@ -162,9 +162,11 @@
           .then(function () {
             check('a PR is found by what a session that worked on it said', !!prRow());
             prRow().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-            // Its chip among the PR's places, or its row once the details are open.
+            // Its line among the PR's sessions, with the finished ones asked for.
             return until(function () {
-              return all('.ca-prpanel .ca-sesschip, .ca-prpanel .ca-psess-main').filter(function (b) { var t = q('.ca-sesschip-title, .ca-psess-title', b); return !!t && t.textContent === 'Said A'; })[0];
+              var fold = q('.ca-prpanel .ca-sessinsp-kids-more[aria-expanded="false"]');
+              if (fold) fold.click();
+              return all('.ca-prpanel .ca-psline .ca-sessinsp-kin').filter(function (b) { return q('.ca-sessinsp-kin-title', b).textContent === 'Said A'; })[0];
             }, 5000, 'A in the PR’s panel');
           })
           .then(function (b) {

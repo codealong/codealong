@@ -206,9 +206,9 @@
       check('which shows it in the PRs view', shown === '#' + picked.pr.number, shown + ', not #' + picked.pr.number);
       check('widening the age filter as far as lists it', localStorage.getItem('codealong.age') === '7d', localStorage.getItem('codealong.age'));
       check('and closes the card', !card());
-      // The panel names its sessions as chips, each by its title (panel-peek-check.js has what a
-      // click on one does).
-      var sess = Array.prototype.filter.call(document.querySelectorAll('.ca-prinsp .ca-places .ca-sesschip'), function (el) { var t = el.querySelector('.ca-sesschip-title'); return !!t && t.textContent === picked.title; })[0];
+      // The panel lists its sessions by their titles (panel-peek-check.js has what a click on one
+      // does).
+      var sess = Array.prototype.filter.call(document.querySelectorAll('.ca-prinsp .ca-psline .ca-sessinsp-kin-title'), function (t) { return t.textContent === picked.title; })[0];
       check('the PR panel lists its session', !!sess);
     })
     .then(done)

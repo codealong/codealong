@@ -1,7 +1,7 @@
 // Checks how popovers go away (ui/useDismiss.ts), in the Todo view: a picker under its chip
 // closes on a press anywhere else, a press on a chip that keeps its mousedown from its row
 // included; a press inside it or on its own chip leaves it up; opening another picker closes
-// the first; Escape closes the one that's up from wherever the keyboard is and is taken, so the
+// the first, as Add's menu gives way to the one asked for; Escape closes the one that's up from wherever the keyboard is and is taken, so the
 // window's own Escape (leaving several picked todos) doesn't run too; and the project menu
 // closes the same two ways.
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/dismiss-check.js
@@ -17,27 +17,31 @@
     return e;
   };
   var rows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-todorow')); };
-  var add = function (anchor) { return q('.ca-todoinsp ' + anchor + ' > .ca-labelchip--add'); };
-  var LABEL = '.ca-labelpick-anchor:not(.ca-duepick-anchor):not(.ca-waitpick-anchor)';
-  var labels = function () { return q('.ca-todoinsp ' + LABEL + ' .ca-labelpick'); };
+  var add = function () { return q('.ca-todoinsp .ca-todoadd-chip > .ca-labelchip--add'); };
+  var labels = function () { return q('.ca-todoinsp .ca-labelpick[aria-label="Labels"]'); };
+  // Add, then what it asks for by name (TodoFields.tsx `AddMenu`).
+  var adding = function (what) {
+    add().click();
+    return until(function () { return all('.ca-todoadd .ca-menu-item').filter(function (b) { return b.textContent.indexOf(what) === 0; })[0]; }, 3000, 'Add’s menu').then(function (b) { b.click(); });
+  };
   var openLabels = function () {
-    if (!labels()) add(LABEL).click();
-    return until(labels, 3000);
+    if (labels()) return Promise.resolve(labels());
+    return adding('Label').then(function () { return until(labels, 3000); });
   };
 
   say('dismiss check: waiting for the todos');
   until(function () { return rows().length > 1; }, 20000, 'the todos')
     .then(function () {
-      // A todo without a due date, so its Due line has the chip that adds one.
+      // A todo without a due date, so Add offers one.
       var row = rows().filter(function (r) { return !r.querySelector('.ca-duechip'); })[0] || rows()[0];
       press(row);
-      return until(function () { return add(LABEL); }, 5000);
+      return until(add, 5000);
     })
     .then(openLabels)
     .then(function () {
-      check('the picker opens under its chip', !!labels());
+      check('the picker opens under its chip, in place of Add’s menu', !!labels() && !q('.ca-todoadd'));
       press(labels().querySelector('.ca-labelpick-list'));
-      press(add(LABEL));
+      press(add());
       return wait(100);
     })
     .then(function () {
@@ -58,12 +62,12 @@
     })
     .then(openLabels)
     .then(function () {
-      var due = add('.ca-duepick-anchor');
-      if (!due) return note('another picker: the todo has a due date, skipped');
-      press(due);
-      due.click();
-      return until(function () { return q('.ca-duepick'); }, 3000).then(function () {
-        check('opening another picker closes the first', !labels() && !!q('.ca-duepick'));
+      if (q('.ca-todoinsp .ca-duenote')) return note('another picker: the todo has a due date, skipped');
+      // Add again puts away what it had opened, and offers what there is to add.
+      press(add());
+      add().click();
+      return wait(100).then(function () { check('its own chip puts it away', !labels()); return adding('Due date'); }).then(function () { return until(function () { return q('.ca-duepick'); }, 3000); }).then(function () {
+        check('another picker opens alone', !labels() && !!q('.ca-duepick'));
         var e = escape(q('.ca-duepick input'));
         return wait(100).then(function () { check('Escape in its field closes it', !q('.ca-duepick') && e.defaultPrevented); });
       });

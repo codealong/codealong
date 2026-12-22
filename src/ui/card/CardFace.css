@@ -387,7 +387,6 @@
 /* A device that's away: what it last said still shows, faded, until it's back. */
 .ca-lane.is-away,
 .ca-cv-card.is-away,
-.ca-tree-node.is-away,
 .ca-nav.is-away {
   opacity: 0.55;
 }

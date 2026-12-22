@@ -1,11 +1,10 @@
 // A session a PR's or todo's panel lists shows in the peek, beside the panel (MainPanel.tsx
 // `peekFromPanel`, PanelSession.tsx `usePeekOnHover`, peek.rs `beside`), while the pointer rests
-// on it: resting on its chip a moment asks for the peek without the keyboard, as a hover over a
-// pill does, by the panel's sides and the chip's line, and the PR's or todo's panel stays, its row
-// still selected; a pointer that leaves or presses before then asks for nothing. With the details
-// open, resting on a session's row asks by that row, and a double-click opens the session where
-// it runs without the peek (in Sessions, for one Codealong runs), putting the peek away. A click
-// on a session's chip shows it in Sessions, as the peek's Main window button does, putting the
+// on it: resting on its line a moment asks for the peek without the keyboard, as a hover over a
+// pill does, by the panel's sides and the line's, and the PR's or todo's panel stays, its row
+// still selected; a pointer that leaves or presses before then asks for nothing. A double-click
+// opens the session where it runs without the peek (in Sessions, for one Codealong runs), putting
+// the peek away. A click shows it in Sessions, as the peek's Main window button does, putting the
 // peek away and asking for none. What another window asks the main window to say shows as a
 // toast. In the peek's own page, an open with a search's words opens its find bar on them, and
 // what goes wrong in a peek opened beside the main window is said there as a toast, where one
@@ -15,7 +14,6 @@
 // @fixture-run: scripts/preview.sh peek '' scripts/preview/panel-peek-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
-  localStorage.removeItem('codealong.todoPlacesOpen');
   localStorage.removeItem('codealong.prPanelMax');
   // On two lines, a PR's row names its sessions, so the check can pick one that has some.
   localStorage.setItem('codealong.prRows', 'two');
@@ -39,7 +37,7 @@
   var go = function (letter) { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: letter, code: 'Key' + letter, metaKey: true, shiftKey: true })); };
   var shown = function () { var m = q('main.ca-board'); return m ? m.getAttribute('aria-label') : null; };
   var near = function (a, b) { return Math.abs(a - b) < 1; };
-  var titleOf = function (el) { var t = q('.ca-sesschip-title, .ca-psess-title', el); return t ? t.textContent : null; };
+  var titleOf = function (el) { var t = q('.ca-sessinsp-kin-title', el); return t ? t.textContent : null; };
   var board = null;
   var keysTitled = function (title) {
     var keys = [];
@@ -63,79 +61,68 @@
     check('level with what it rests on', !!p.pill && near(p.pill.y, at.top) && near(p.pill.h, at.height), JSON.stringify(p.pill) + ' / ' + Math.round(at.top) + '+' + Math.round(at.height));
   };
 
-  // The panel's chips, its details closed: they stay open for the next PR or todo once opened.
-  var chips = function (panel) {
-    if (q('.ca-tree', panel())) press(q('.ca-detailsbtn', panel()));
-    return until(function () { return all('.ca-places .ca-sesschip', panel())[0]; }, 3000, 'the panel’s session chips');
+  // The panel's sessions, a line each: the first's button.
+  var line = function (panel) {
+    return until(function () { return all('.ca-psline .ca-sessinsp-kin', panel())[0]; }, 3000, 'the panel’s sessions');
   };
 
   // `kind`: 'pr' or 'todo'; `panel` the panel, `row` the list's row it's for, `select` its view
   // with the row selected again, from wherever a click went.
   var run = function (kind, panel, row, select) {
-    var chip = q('.ca-places .ca-sesschip', panel());
-    if (!chip) return stopped('the ' + kind + '’s panel lists no session');
+    var main = q('.ca-psline .ca-sessinsp-kin', panel());
+    if (!main) return stopped('the ' + kind + '’s panel lists no session');
     var from = sent('peek_open').length;
-    enter(chip);
-    check('resting on a session’s chip asks for nothing at once', sent('peek_open').length === from);
+    enter(main);
+    check('resting on a session’s line asks for nothing at once', sent('peek_open').length === from);
     return wait(400)
       .then(function () {
-        asked('resting on a session’s chip', from, panel(), chip, chip);
+        asked('resting on a session’s line', from, panel(), main, main);
         check('the ' + kind + '’s panel stays', !!panel() && !q('.ca-panelback') && !q('.ca-sessinsp'));
         check('its row still selected', row().getAttribute('aria-selected') === 'true');
-        leave(chip);
+        leave(main);
         // Gone before the moment's up, then back and pressed.
         from = sent('peek_open').length;
-        enter(chip);
+        enter(main);
         return wait(100);
       })
       .then(function () {
-        leave(chip);
-        enter(chip);
-        down(chip);
+        leave(main);
+        enter(main);
+        down(main);
         return wait(400);
       })
       .then(function () {
         check('a pointer that leaves or presses before the moment’s up asks for nothing', sent('peek_open').length === from, String(sent('peek_open').length - from));
-        press(q('.ca-detailsbtn', panel()));
-        return until(function () { return q('.ca-psess-main', panel()); }, 3000, 'the tree, with the details open');
-      })
-      .then(function (main) {
+        // It opens where it runs, but for one on another Mac.
+        if (main.title.indexOf('double-click') < 0) return note('its first session is on another Mac: a double-click wasn’t checked');
+        // One Codealong runs lives in Sessions' panel, which is where it opens.
+        var hosted = keysTitled(titleOf(main)).some(function (k) {
+          return board.lanes.some(function (l) { return l.sessions.some(function (s) { return s.key === k && /\|hosted$/.test(s.openTarget || ''); }); });
+        });
         from = sent('peek_open').length;
-        enter(main);
+        var opened = sent('open_target').length;
+        var hid = sent('peek_hide').length;
+        twice(main);
         return wait(400).then(function () {
-          asked('resting on a session’s row', from, panel(), main, main);
-          leave(main);
-          var opens = q('.ca-psess-open', main.closest('.ca-psess'));
-          if (opens.disabled) return note('its first session is on another Mac: a double-click wasn’t checked');
-          // One Codealong runs lives in Sessions' panel, which is where it opens.
-          var hosted = keysTitled(titleOf(main)).some(function (k) {
-            return board.lanes.some(function (l) { return l.sessions.some(function (s) { return s.key === k && /\|hosted$/.test(s.openTarget || ''); }); });
-          });
-          from = sent('peek_open').length;
-          var opened = sent('open_target').length;
-          var hid = sent('peek_hide').length;
-          twice(main);
-          return wait(400).then(function () {
-            if (hosted) check('a double-click shows one Codealong runs in Sessions, where it lives', !panel() && !!q('.ca-sessinsp'));
-            else check('a double-click opens it where it runs', sent('open_target').length === opened + 1, String(sent('open_target').length - opened));
-            check('without the peek, putting it away', sent('peek_open').length === from && sent('peek_hide').length > hid, (sent('peek_open').length - from) + ' opens, ' + (sent('peek_hide').length - hid) + ' hides');
-          });
+          if (hosted) check('a double-click shows one Codealong runs in Sessions, where it lives', !panel() && !!q('.ca-sessinsp'));
+          else check('a double-click opens it where it runs', sent('open_target').length === opened + 1, String(sent('open_target').length - opened));
+          check('without the peek, putting it away', sent('peek_open').length === from && sent('peek_hide').length > hid, (sent('peek_open').length - from) + ' opens, ' + (sent('peek_hide').length - hid) + ' hides');
         });
       })
       .then(function () { return panel() ? null : select(); })
-      .then(function () { return chips(panel); })
-      .then(function (chip2) {
-        var title = titleOf(chip2);
+      .then(function () { return line(panel); })
+      .then(function (again) {
+        var title = titleOf(again);
         from = sent('peek_open').length;
         var hid = sent('peek_hide').length;
-        press(chip2);
+        press(again);
         var heading = function () { var h = q('.ca-sessinsp .ca-sessinsp-title'); return h ? h.textContent : null; };
         // Sessions lists it whatever it is, a finished review of the PR too (boardLists.ts
         // `revealing`), so it's that session's panel there, not the top row's.
         return until(function () { return !panel() && heading() === title; }, 3000)
           .catch(function () {})
           .then(function () {
-            check('a click on a session’s chip shows it in Sessions', shown() === 'Sessions', shown());
+            check('a click on a session’s line shows it in Sessions', shown() === 'Sessions', shown());
             check('that session', heading() === title, title + ' / ' + heading());
             check('putting the peek away, asking for none', sent('peek_open').length === from && sent('peek_hide').length > hid, (sent('peek_open').length - from) + ' opens, ' + (sent('peek_hide').length - hid) + ' hides');
           });
@@ -169,7 +156,7 @@
     var rowOf = function () { var row = pick(); return row.closest('[role="option"]') || row; };
     var select = selecting('P', '.ca-prrow', pick, panel);
     return select()
-      .then(function () { return chips(panel); })
+      .then(function () { return line(panel); })
       .then(function () { return run('PR', panel, rowOf, select); });
   };
 
@@ -179,7 +166,7 @@
     var rowOf = function () { var row = pick(); return row.closest('[role="option"]') || row; };
     var select = selecting('T', '.ca-todorow', pick, panel);
     return select()
-      .then(function () { return chips(panel); })
+      .then(function () { return line(panel); })
       .then(function () { return run('todo', panel, rowOf, select); });
   };
 

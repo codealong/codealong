@@ -265,8 +265,8 @@
 }
 
 /* A session named by its title (HarnessChip `named`), where the chip stands for it: on a PR's or
-   a todo's row and in their panels. The title is words, so it's sans where the account is mono,
-   and it shortens with an ellipsis; the account is on hover. */
+   a todo's row. The title is words, so it's sans where the account is mono, and it shortens with
+   an ellipsis; the account is on hover. */
 .ca-chip.ca-sesschip {
   min-width: 0;
   max-width: 240px;

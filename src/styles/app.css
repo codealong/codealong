@@ -19,7 +19,6 @@
 @import './rows.css';
 @import './nav.css';
 @import './menus.css';
-@import './tree.css';
 @import './dialog.css';
 @import './panel.css';
 @import './glass.css';
@@ -90,6 +89,7 @@
 @import '../ui/TodoView.css';
 @import '../ui/LabelPicker.css';
 @import '../ui/TodoPanel.css';
+@import '../ui/TodoFields.css';
 @import '../ui/TodoCard.css';
 @import '../ui/SchedulesView.css';
 @import '../ui/SchedulePanel.css';

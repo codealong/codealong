@@ -1,26 +1,32 @@
-// The worktrees and sessions behind a PR, a todo or a schedule, as their panels show them
-// (`PanelPlaces`): as chips at first, a worktree's chip and its sessions' after it, as the lists'
-// rows name them, the primary session's worktree and that session leading (`primaryFirst`); and
-// with the panel's details open, drawn like the sidebar's tree (`PanelPlace`), each session under
-// its worktree (`PanelSession`) with its title, then who runs it and what it's doing, as the
-// Sessions view says it. A worktree on another of your Macs wears that Mac's badge in both. In
-// the main window, the pointer resting on a session, chip or row, shows it in the peek beside
+// The sessions behind a PR, a todo or a schedule, as their panels list them (`PanelSessions`): a
+// line each under the header, as a session's header lists what came of it, and by the same rules
+// (lineage.ts `workTree`): the primary session first, then what waits on you, with what's finished
+// folded under Show N finished. They're side by side, since none came of the PR or the todo; one
+// hangs from another only where that one started it. The header's line says the worktree the work is
+// in (`home`), and a line says its own only where it's another, or on another of your Macs. In
+// the main window, the pointer resting on a session shows it in the peek beside
 // the panel (`usePeekOnHover`, peek.rs `beside`), as resting on a pill of the floating bar does,
 // the panel staying as it was; a click shows it in Sessions (`ShowSession`), as the peek's Main
-// window button does (a schedule's, in Schedules, in its schedule's panel's place). On a row, double-click or the arrow opens it where it runs, as
-// double-click does in every list, a click waiting a moment for the second, but for one on
-// another Mac, which has nowhere here to open. A click on a worktree shows it in Worktrees; a
-// right-click on either gives its menu.
+// window button does (a schedule's, in Schedules, in its schedule's panel's place), and a
+// double-click opens it where it runs, as it does in every list, a click waiting a moment for the
+// second, but for one on another Mac, which has nowhere here to open. A click on a worktree shows
+// it in Worktrees; a right-click on either gives its menu.
+//
+// `PanelSession` is one session on two lines, who runs it and what it's doing under its title: the
+// card of a link to it (SessionLink.tsx) or to its PR (PrLink.tsx), where nothing else says so.
 
-import { createContext, useContext, useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { PEEK_AFTER_MS } from '../api';
-import { absolute, ago } from '../format';
+import { absolute, ago, duration } from '../format';
+import { HARNESS_WORD } from '../harness';
 import { sessionWhy } from '../lanes';
 import { useLatest } from '../latest';
-import { flag, useStored } from '../stored';
+import { kinWaits, originWord, workTree, type WorkRow } from '../lineage';
 import type { Lane, Session } from '../types';
-import { DeviceBadge } from './DeviceBadge';
-import { Button, chipHandlers, cx, HarnessChip, Icon, LaneGlyph, SessionEmblem, SessionGlyph, WorktreeChip, type ClickWait, type HoverHandlers } from './primitives';
+import { FlagChip } from './InsightBits';
+import { FinishedFold, KinIcon, KinList } from './KinList';
+import { LaneName } from './LaneName';
+import { chipHandlers, cx, Icon, SessionEmblem, SessionGlyph, STATUS_WORD, type ClickWait, type HoverHandlers } from './primitives';
 import { ProjectSaidHere } from './ProjectSaid';
 
 /** What the Primary tag on a todo's session means. */
@@ -133,58 +139,17 @@ export function PanelSession({ lane, session: s, now, onShow, onOpen, onMenu, pr
   );
 }
 
-interface PanelPlaceProps {
-  lane: Lane;
-  /** The sessions listed under it. */
-  sessions: Session[];
-  /** What the panel says after the worktree's name: its PR or branch, how it stands. */
-  note?: string | null;
-  now: number;
+/** What a panel's worktrees and sessions do: a click shows one, a double-click opens a session where
+ *  it runs, and a right-click gives either's menu. */
+export interface PlaceActs {
   onShowLane: (lane: Lane) => void;
-  /** A right-click on the worktree. */
   onLaneMenu: (lane: Lane) => void;
   onShowSession: ShowSession;
   onOpenSession: (lane: Lane, session: Session) => void;
   onSessionMenu: (lane: Lane, session: Session) => void;
-  /** The todo's primary session, while it runs, or the PR's: its key, and what its Primary tag
-   *  says that means. */
-  primary?: { key: string; means: string } | null;
 }
 
-/** What a panel's worktrees and sessions do: a click shows one, a double-click (or the arrow)
- *  opens a session where it runs, and a right-click gives either's menu. */
-export type PlaceActs = Pick<PanelPlaceProps, 'onShowLane' | 'onLaneMenu' | 'onShowSession' | 'onOpenSession' | 'onSessionMenu'>;
-
-/** A worktree and its sessions in a panel, as the sidebar's tree draws them. */
-export function PanelPlace({ lane, sessions, note, now, onShowLane, onLaneMenu, onShowSession, onOpenSession, onSessionMenu, primary = null }: PanelPlaceProps) {
-  return (
-    <div role="treeitem" aria-expanded={sessions.length > 0 ? true : undefined}>
-      <div
-        className="ca-tree-node"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          onLaneMenu(lane);
-        }}
-      >
-        <button type="button" className="ca-tree-label" title={`${lane.device ? `On ${lane.device.name}: ` : ''}${lane.path}. Click to show it in Worktrees.`} onClick={() => onShowLane(lane)}>
-          <LaneGlyph lane={lane} />
-          <span className="ca-nav-label">{lane.callsign}</span>
-          {lane.device && <DeviceBadge device={lane.device} now={now} />}
-          {note && <span className="ca-tree-note">{note}</span>}
-        </button>
-      </div>
-      {sessions.length > 0 && (
-        <div className="ca-tree-children" role="group">
-          {sessions.map((s) => (
-            <PanelSession key={s.key} lane={lane} session={s} now={now} onShow={onShowSession} onOpen={onOpenSession} onMenu={onSessionMenu} primary={s.key === primary?.key ? primary.means : undefined} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A worktree and the sessions listed under it, in a PR's or a todo's panel. */
+/** A worktree and the sessions listed in it, behind a PR or a todo. */
 export interface Place {
   lane: Lane;
   sessions: Session[];
@@ -192,102 +157,97 @@ export interface Place {
   note?: string | null;
 }
 
-interface PanelPlacesProps extends Omit<PanelPlaceProps, 'lane' | 'sessions' | 'note'> {
+interface PanelSessionsProps extends PlaceActs {
   places: Place[];
-  /** The tree, each session's title and what it's doing said; else the chips. */
-  open: boolean;
   /** What a screen reader calls the list. */
   label: string;
-  /** The project of the PR or todo the panel is about, which its header says, so its worktrees'
-   *  chips don't say it again (ProjectSaid.tsx). */
+  /** The project of the PR or todo the panel is about, which its header says, so its worktrees
+   *  don't say it again (ProjectSaid.tsx). */
   project?: string;
+  now: number;
+  /** The worktree the header's line says, which its sessions' lines leave out. */
+  home?: string | null;
+  /** The todo's primary session, while it runs, or the PR's: its key, and what that means. */
+  primary?: { key: string; means: string } | null;
+  /** Kept in sight though it's finished (a schedule's latest run). */
+  keeps?: (key: string) => boolean;
+  /** What goes after Show N finished: a todo's Link. */
+  children?: ReactNode;
 }
 
-/** The places with the primary session's worktree first and that session first in it, the one the
- *  work goes on in; the rest keep their order. */
-export function primaryFirst(places: Place[], key: string | null | undefined): Place[] {
-  const at = places.findIndex((p) => p.sessions.some((s) => s.key === key));
-  if (at < 0) return places;
-  const p = places[at];
-  const lifted = { ...p, sessions: [...p.sessions.filter((s) => s.key === key), ...p.sessions.filter((s) => s.key !== key)] };
-  return [lifted, ...places.slice(0, at), ...places.slice(at + 1)];
-}
-
-/** The worktrees and sessions behind a PR or a todo: chips, or with `open` the tree. */
-export function PanelPlaces({ places: given, open, label, project, now, onShowLane, onLaneMenu, onShowSession, onOpenSession, onSessionMenu, primary = null }: PanelPlacesProps) {
-  const places = primaryFirst(given, primary?.key);
-  // A session's chip opens the peek level with its own line, the chips wrapping.
+/** One session's line: how it stands, its title, what it waits on you for, the worktree it's in
+ *  where the header's line says another, and how long since it moved. */
+function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { row: WorkRow; under: boolean; goesOn: boolean; note?: string | null; now: number; home?: string | null; primary: PanelSessionsProps['primary']; acts: PlaceActs }) {
+  const { lane, session: s } = row;
+  const opens = !!s.openTarget;
+  // A click waiting for a second, which opens it where it runs instead, so the main window doesn't
+  // go to Sessions on its way.
+  const wait: ClickWait = useRef(null);
   const hover = usePeekOnHover();
-  if (open) {
-    return (
-      <div className="ca-tree" role="tree" aria-label={label}>
-        {places.map((p) => (
-          <PanelPlace
-            key={p.lane.id}
-            lane={p.lane}
-            sessions={p.sessions}
-            note={p.note}
-            now={now}
-            onShowLane={onShowLane}
-            onLaneMenu={onLaneMenu}
-            onShowSession={onShowSession}
-            onOpenSession={onOpenSession}
-            onSessionMenu={onSessionMenu}
-            primary={primary}
-          />
-        ))}
-      </div>
-    );
-  }
+  const main = s.key === primary?.key;
+  const from = row.from ? `${originWord(row.from.how)} “${row.from.session.title}”\n` : '';
   return (
-    <div className="ca-places" role="list" aria-label={label}>
-      {places.map(({ lane, sessions, note }) => (
-        <span key={lane.id} className="ca-places-group" role="listitem">
-          <ProjectSaidHere project={project}>
-            <WorktreeChip lane={lane} short alwaysName note={note} onShow={() => onShowLane(lane)} onMenu={() => onLaneMenu(lane)} />
-          </ProjectSaidHere>
-          {sessions.map((s) => {
-            const main = s.key === primary?.key;
-            return (
-              <HarnessChip
-                key={s.key}
-                session={s}
-                named
-                className={cx(s.visitor && 'is-visitor', s.archived && 'is-archived')}
-                detail={`${s.visitor ?? sessionWhy(s.detail, s.headline, now)}${main ? `\nPrimary: ${primary.means}` : ''}`}
-                onShow={() => onShowSession(lane, s)}
-                onMenu={() => onSessionMenu(lane, s)}
-                hover={hover(lane, s)}
-              >
-                {main && <span className="ca-places-primary">primary</span>}
-              </HarnessChip>
-            );
-          })}
-        </span>
-      ))}
+    <div
+      role="listitem"
+      className={cx('ca-psline', under && 'ca-sessinsp-kid', goesOn && 'goes-on', s.visitor && 'is-visitor', s.archived && 'is-archived')}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        acts.onSessionMenu(lane, s);
+      }}
+    >
+      <button
+        type="button"
+        className="ca-sessinsp-kin"
+        title={`${s.title}\n${s.account} (${HARNESS_WORD[s.harness]}) · ${s.archived ? 'Archived' : STATUS_WORD[s.status]}\n${s.visitor ?? sessionWhy(s.detail, s.headline, now)}\n${from}${main ? `Primary: ${primary?.means}\n` : ''}Click to show it${opens ? ', double-click to open it where it runs' : ''}`}
+        {...hover(lane, s)}
+        {...chipHandlers(() => acts.onShowSession(lane, s), false, opens ? { run: () => acts.onOpenSession(lane, s), wait } : undefined)}
+      >
+        {under && <span className="ca-sessinsp-elbow" aria-hidden="true" />}
+        <SessionGlyph s={s} size={under ? 11 : 12} />
+        <SessionEmblem emblem={s.emblem} of={s.key} size={14} />
+        <span className="ca-sessinsp-kin-title">{s.title}</span>
+        {row.from && <KinIcon how={row.from.how} />}
+        {kinWaits(s) && <FlagChip session={s} />}
+        {main && <span className="ca-psline-primary">primary</span>}
+      </button>
+      {lane.id !== home && <LaneName lane={lane} withDevice note={note} onShow={() => acts.onShowLane(lane)} onMenu={() => acts.onLaneMenu(lane)} />}
+      <span className="ca-sessinsp-kin-age" title={absolute(s.lastActivity)}>
+        {s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now)}
+      </span>
     </div>
   );
 }
 
-/** Whether a panel's details are open, kept for every PR or todo as you left it, under `key`. */
-export function useDetailsOpen(key: string): [boolean, () => void] {
-  const [open, setOpen] = useStored(key, flag, false);
-  return [open, () => setOpen((o) => !o)];
-}
-
-/** The button that opens a panel's details and closes them again. `says` is what they add, for
- *  its tooltip: "each session's title and what it's doing". */
-export function DetailsButton({ open, says, onToggle, className }: { open: boolean; says: string; onToggle: () => void; className?: string }) {
+/** The sessions behind a PR, a todo or a schedule, a line each. */
+export function PanelSessions({ places, label, project, now, home, primary = null, keeps, children, ...acts }: PanelSessionsProps) {
+  const [finished, setFinished] = useState(false);
+  const { shown, all, folded } = workTree(places.flatMap(({ lane, sessions }) => sessions.map((session) => ({ lane, session }))), { primary: primary?.key, keeps });
+  const rows = finished ? all : shown;
+  // A worktree with no session of its own, which no line would say.
+  const bare = places.filter((p) => p.sessions.length === 0 && p.lane.id !== home);
+  const notes = new Map(places.map((p) => [p.lane.id, p.note]));
+  if (rows.length + bare.length === 0 && !children) return null;
+  const line = (row: WorkRow, under: boolean, goesOn: boolean) => <SessionLine key={row.session.key} row={row} under={under} goesOn={goesOn} note={notes.get(row.lane.id)} now={now} home={home} primary={primary} acts={acts} />;
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      icon={open ? 'chevron-up' : 'chevron-down'}
-      aria-label="Details"
-      aria-expanded={open}
-      title={open ? 'Fewer details' : `More details: ${says}`}
-      className={cx('ca-detailsbtn', open && 'is-on', className)}
-      onClick={onToggle}
-    />
+    <ProjectSaidHere project={project}>
+      <div className="ca-sessinsp-tree ca-pslines">
+        {rows.length + bare.length > 0 && (
+          <KinList label={label} rows={[...rows.flatMap((r) => [r.session.key, ...r.kids.map((k) => k.session.key)]), ...bare.map((p) => p.lane.id)]}>
+            {rows.flatMap((row) => [line(row, false, false), ...row.kids.map((kid, i) => line(kid, true, i < row.kids.length - 1))])}
+            {bare.map((p) => (
+              <div key={p.lane.id} role="listitem" className="ca-psline is-bare">
+                <LaneName lane={p.lane} withDevice note={p.note} onShow={() => acts.onShowLane(p.lane)} onMenu={() => acts.onLaneMenu(p.lane)} />
+              </div>
+            ))}
+          </KinList>
+        )}
+        {(folded.length > 0 || children) && (
+          <div className="ca-pslines-foot">
+            {folded.length > 0 && <FinishedFold open={finished} folded={folded.map((s) => s.title)} onToggle={() => setFinished(!finished)} />}
+            {children}
+          </div>
+        )}
+      </div>
+    </ProjectSaidHere>
   );
 }

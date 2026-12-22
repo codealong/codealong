@@ -219,13 +219,16 @@ export function kinWaits(s: Pick<Session, 'status' | 'snoozedUntil' | 'aside' | 
   return !heldBack(s) && (status === 'needs' || status === 'error');
 }
 
+/** Whether a session is at work, waits on you or has a turn to see, so a list that folds what's
+ *  finished keeps it in sight. */
+const active = (s: Session): boolean => !s.archived && AGENT_BAY[listedStatus(s)] != null;
+
 /** Whether a line of what came of a session stays in sight in its header's tree, as Sessions keeps
  *  a helper listed under its session (lanes.ts `staysListed`): a session at work, waiting on you or
  *  with a turn to see; the headless runs while one is at work or waits on you; a side conversation
  *  answering, open above the box, or with an answer you haven't read (`answeredAt`); a start on its
  *  way. */
 function inSight(l: CameLine): boolean {
-  const active = (s: Session) => !s.archived && AGENT_BAY[listedStatus(s)] != null;
   if (l.kind === 'kin') return active(l.kin.session);
   if (l.kind === 'runs') return l.runs.some((k) => active(k.session) && listedStatus(k.session) !== 'unread');
   return l.kind === 'side' ? l.side.running || l.side.open || l.side.answeredAt != null : true;
@@ -238,6 +241,66 @@ export function cameTree(lineage: Pick<Lineage, 'to' | 'runs' | 'sides' | 'start
   const lines = cameLines(lineage);
   const waits = (l: CameLine) => (l.kind === 'kin' && kinWaits(l.kin.session)) || (l.kind === 'starting' && !!l.starting.stuck);
   return { shown: lines.filter(inSight).sort((a, b) => Number(waits(b)) - Number(waits(a))), folded: lines.filter((l) => !inSight(l)) };
+}
+
+/** A session in the list of the ones behind a PR, a todo or a schedule (`workTree`): the listed one
+ *  it came of and how, where it's under another, and the ones under it. */
+export interface WorkRow extends Placed {
+  from: { session: Session; how: KinHow } | null;
+  kids: WorkRow[];
+}
+
+/** The listed session `row` came of: the one it helps, else the one that started it or that it's a
+ *  fork of. */
+const cameFrom = ({ session: s }: WorkRow, rows: ReadonlyMap<string, WorkRow>) => rows.get(s.helper?.parent ?? '') ?? rows.get(s.origin?.key ?? '');
+
+/** The listed session `row` goes under: the first it came of, whatever came between, or none. The
+ *  primary session is under no other, as it leads. */
+function workRoot(row: WorkRow, rows: ReadonlyMap<string, WorkRow>, primary: string | null): WorkRow | null {
+  const seen = new Set<string>();
+  let at = row;
+  while (at.session.key !== primary && !seen.has(at.session.key)) {
+    seen.add(at.session.key);
+    const from = cameFrom(at, rows);
+    if (!from) return at === row ? null : at;
+    at = from;
+  }
+  // Round in a circle, which no record should say, each stands on its own.
+  return at === row || seen.has(at.session.key) ? null : at;
+}
+
+/**
+ * The sessions behind a PR, a todo or a schedule as its panel lists them (PanelSession.tsx
+ * `PanelSessions`): side by side, since none of them came of the PR or the todo, but for one that
+ * came of another listed, which goes under that one as in a session's header. The primary session
+ * is first, then what waits on you, then the latest active, archived ones last. `shown` keeps the
+ * primary, what's active (`active`), and what `keeps` says (a schedule's latest run), each with
+ * the one it's under; with none of those, the first, so there's always one to go to. The rest are
+ * finished, and fold (`folded`) until every one is asked for (`all`).
+ */
+export function workTree(placed: readonly Placed[], { primary = null, keeps }: { primary?: string | null; keeps?: (key: string) => boolean } = {}): { shown: WorkRow[]; all: WorkRow[]; folded: Session[] } {
+  const rows = new Map(placed.map((p) => [p.session.key, { lane: p.lane, session: p.session, from: null, kids: [] } as WorkRow]));
+  const all: WorkRow[] = [];
+  for (const row of rows.values()) {
+    const root = workRoot(row, rows, primary);
+    if (root) {
+      const of = (cameFrom(row, rows) ?? root).session;
+      row.from = { session: of, how: kinHow(row.session.origin?.how ?? 'started', of, row.session) };
+      root.kids.push(row);
+    } else all.push(row);
+  }
+  const place = ({ session: s }: WorkRow) => (s.key === primary ? 0 : kinWaits(s) ? 1 : s.archived ? 3 : 2);
+  const order = (a: WorkRow, b: WorkRow) => place(a) - place(b) || cameSessionAt(b.session) - cameSessionAt(a.session);
+  const kept = ({ session: s }: WorkRow) => s.key === primary || active(s) || !!keeps?.(s.key);
+  for (const row of all) row.kids.sort(order);
+  all.sort(order);
+  const some = all.flatMap((row) => {
+    const kids = row.kids.filter(kept);
+    return kids.length > 0 || kept(row) ? [{ ...row, kids }] : [];
+  });
+  const shown = some.length > 0 ? some : all.slice(0, 1).map((row) => ({ ...row, kids: [] }));
+  const inIt = new Set(shown.flatMap((row) => [row.session.key, ...row.kids.map((k) => k.session.key)]));
+  return { shown, all, folded: all.flatMap((row) => [row, ...row.kids]).flatMap((r) => (inIt.has(r.session.key) ? [] : [r.session])) };
 }
 
 /** A line of what came of a session in words, for the tooltip that lists the ones folded away. */

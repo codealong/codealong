@@ -1,0 +1,137 @@
+/* What a todo's panel says of the todo in one line (TodoFields.tsx): its labels, when it's due, what
+   it waits on and what waits on it, with Add after them, and the pickers they open. */
+
+.ca-todofields {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--chip-gap);
+  min-width: 0;
+}
+/* A picker drops under the whole line, level with what opened it (`--picker-x`), or as near that as
+   keeps it in the panel. */
+.ca-todofields > .ca-labelpick-anchor {
+  position: static;
+}
+.ca-todofields .ca-menu.ca-labelpick {
+  --picker-w: 260px;
+  left: max(0px, min(var(--picker-x, 0px), 100% - var(--picker-w)));
+  box-sizing: border-box;
+  width: var(--picker-w);
+  min-width: 0;
+  max-width: 100%;
+}
+.ca-todofields .ca-menu.ca-todoadd {
+  --picker-w: 220px;
+}
+.ca-todofields .ca-menu.ca-waitpick {
+  --picker-w: 360px;
+}
+.ca-todoadd .ca-menu-label {
+  flex: 1;
+}
+/* Another todo, one it waits on or that waits on it; click it to show it. */
+.ca-labelchip.ca-todoref {
+  max-width: 100%;
+  min-width: 0;
+}
+.ca-labelchip.ca-todoref > .ca-todoref-show {
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-2);
+  font: inherit;
+}
+.ca-labelchip.ca-todoref > .ca-todoref-show:hover {
+  color: var(--ink);
+}
+.ca-labelchip.ca-todoref > .ca-todoref-show:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-todoref-says {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-todoref-title {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-todoref.is-done .ca-todoref-title {
+  color: var(--ink-3);
+}
+/* What a todo is marked as waiting for, among the todos it waits on. */
+.ca-labelchip.ca-waitnote {
+  max-width: 100%;
+  min-width: 0;
+}
+.ca-waitnote > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-waitnote-text {
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-waitpick .ca-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-waitpick-note {
+  flex: none;
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+
+/* The due date in the panel: the date opens the picker, the x takes it off. */
+.ca-labelchip.ca-duenote > .ca-duenote-show {
+  gap: 5px;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.ca-labelchip.ca-duenote > .ca-duenote-show:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-duenote > .ca-duenote-show .ca-icon {
+  color: var(--ink-3);
+}
+.ca-labelchip.ca-duenote.is-today {
+  color: var(--attn);
+  background: var(--attn-tint);
+}
+.ca-labelchip.ca-duenote.is-overdue {
+  color: var(--alert);
+  background: var(--alert-tint);
+}
+.ca-duenote.is-today > .ca-duenote-show .ca-icon,
+.ca-duenote.is-overdue > .ca-duenote-show .ca-icon {
+  color: inherit;
+}
+.ca-duepick-day {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--space-1);
+}
+.ca-duepick-day .ca-labelpick-input {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  font-variant-numeric: tabular-nums;
+}

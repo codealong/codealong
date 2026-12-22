@@ -91,9 +91,6 @@ interface ChipProps {
   label?: string;
   /** A chip whose click shows a list: whether it's up. */
   expanded?: boolean;
-  /** What the pointer resting on it does: a session's chip in a panel shows it in the peek
-   *  (PanelSession.tsx `usePeekOnHover`). */
-  hover?: HoverHandlers;
   children?: ReactNode;
 }
 
@@ -103,7 +100,7 @@ export type HoverHandlers = Pick<DOMAttributes<HTMLElement>, 'onPointerEnter' | 
 /** A chip: one shape and size wherever it shows, and one answer to clicks (`chipHandlers`). The
  *  named chips below and in TodoBits.tsx say what's in one; anything else a row labels goes
  *  through this too, with its own class for its fill. */
-export function Chip({ kind = 'chip', className, title, does, act, inRow = false, twice, onMenu, remove, label, expanded, hover, children }: ChipProps) {
+export function Chip({ kind = 'chip', className, title, does, act, inRow = false, twice, onMenu, remove, label, expanded, children }: ChipProps) {
   const base = CHIP_CLASS[kind];
   const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tip =
@@ -131,7 +128,7 @@ export function Chip({ kind = 'chip', className, title, does, act, inRow = false
   );
   if (!act || (inRow && !twice)) {
     return (
-      <span className={cx(base, className)} title={tip} onContextMenu={onContextMenu} {...hover} {...chipHandlers(act, inRow)}>
+      <span className={cx(base, className)} title={tip} onContextMenu={onContextMenu} {...chipHandlers(act, inRow)}>
         {inner}
       </span>
     );
@@ -145,7 +142,6 @@ export function Chip({ kind = 'chip', className, title, does, act, inRow = false
       aria-haspopup={expanded === undefined ? undefined : 'menu'}
       aria-expanded={expanded}
       onContextMenu={onContextMenu}
-      {...hover}
       {...chipHandlers(act, false, twice && { run: twice.run, wait })}
     >
       {inner}
@@ -165,31 +161,19 @@ export function MoreChip({ names, className }: { names: string[]; className?: st
 
 /** A session's account and where it runs. With `onOpen`, a click opens it where it runs; with
  *  `inRow` too, it's on a list's row, where a click selects the row, so a double-click opens it.
- *  A panel that lists it (PanelSession.tsx `PanelPlaces`) shows it instead (`onShow`), with its
- *  menu on a right-click, the peek on a hover in the main window (`hover`), and says more of it
- *  in its tooltip (`detail`).
  *  `named` says its title instead, with the account on hover, where the chip stands for the
- *  session: on a PR's or a todo's row and in their panels, where nothing else names it. */
-export function HarnessChip({ session, withStatus = true, named = false, onOpen, onShow, onMenu, hover, inRow = false, className, detail, children }: { session: Session; withStatus?: boolean; named?: boolean; onOpen?: () => void; onShow?: () => void; onMenu?: () => void; hover?: HoverHandlers; inRow?: boolean; className?: string; detail?: string; children?: ReactNode }) {
+ *  session: on a PR's or a todo's row, where nothing else names it. */
+export function HarnessChip({ session, withStatus = true, named = false, onOpen, inRow = false }: { session: Session; withStatus?: boolean; named?: boolean; onOpen?: () => void; inRow?: boolean }) {
   const status = archivedShows(session) ? 'Archived' : STATUS_WORD[session.status];
   const said = named ? `${session.title}\n${session.account} (${HARNESS_WORD[session.harness]}) · ${status}` : `${session.account} · ${session.title} · ${status}`;
   const surfaceIcon = session.hostApp ? 'app' : SURFACE_ICON[session.surface];
   const canOpen = !session.hostApp || session.hostApp.openable;
   return (
-    <Chip
-      className={cx(named && 'ca-sesschip', className)}
-      title={`${said}${detail ? `\n${detail}` : ''}`}
-      does={onShow ? 'show it, right-click for its menu' : !canOpen ? undefined : session.hosted ? 'show it in the main window' : `open in ${sessionPlace(session, 'terminal')}`}
-      act={onShow ?? (canOpen ? onOpen : undefined)}
-      inRow={inRow}
-      onMenu={onMenu}
-      hover={hover}
-    >
+    <Chip className={cx(named && 'ca-sesschip')} title={said} does={!canOpen ? undefined : session.hosted ? 'show it in the main window' : `open in ${sessionPlace(session, 'terminal')}`} act={canOpen ? onOpen : undefined} inRow={inRow}>
       {withStatus && <SessionGlyph s={session} size={10} />}
       {/* Named, the chip stands for the session: its emblem, where it has one, says which. */}
       {named && session.emblem ? <SessionEmblem emblem={session.emblem} of={session.key} size={14} /> : <Icon name={surfaceIcon} size={12} />}
       {named ? <span className="ca-sesschip-title">{session.title}</span> : <span>{session.account}</span>}
-      {children}
     </Chip>
   );
 }
@@ -207,23 +191,17 @@ export function AccountLabel({ session, small = false }: { session: Session; sma
 }
 
 /** A worktree as a chip, wherever a row names one: its project/repo for disposable worktrees, or
- *  its own name for reusable slots and panels that inspect a specific worktree (`alwaysName`),
+ *  its own name for reusable slots and rows that stand for a specific worktree (`alwaysName`),
  *  with `/ main` on two lines for main checkouts. When a project's org icon is shown, it replaces
  *  the generic folder icon. Another device's says which first, unless its row does (`withDevice`). */
-export function WorktreeChip({ lane, short = false, note, alwaysName = false, withDevice = true, onShow, onMenu }: { lane: Lane; short?: boolean; note?: string | null; alwaysName?: boolean; withDevice?: boolean; onShow?: () => void; onMenu?: () => void }) {
+export function WorktreeChip({ lane, short = false, alwaysName = false, withDevice = true }: { lane: Lane; short?: boolean; alwaysName?: boolean; withDevice?: boolean }) {
   const branch = branchLabel(lane);
   const shown = useContext(ProjectShown);
   const avatar = useProjectAvatar(lane.project);
   const p = worktreeChipParts(lane, shown, { short, alwaysName });
   const icon = <Icon name={p.fallbackIcon} size={12} />;
   return (
-    <Chip
-      className="ca-wtchip"
-      title={`${lane.device ? `On ${lane.device.name}: ` : ''}${lane.path}${branch ? `\nOn ${branch}` : ''}${note ? `\n${note}` : ''}`}
-      does="show it in Worktrees, right-click for its menu"
-      act={onShow}
-      onMenu={onMenu}
-    >
+    <Chip className="ca-wtchip" title={`${lane.device ? `On ${lane.device.name}: ` : ''}${lane.path}${branch ? `\nOn ${branch}` : ''}`}>
       {!avatar && icon}
       {withDevice && lane.device && (
         <span className="ca-wtchip-device">

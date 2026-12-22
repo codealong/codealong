@@ -47,39 +47,33 @@ function panel(over: { item?: ScheduleItem; places?: Partial<PlaceActs> } = {}) 
 }
 
 describe('a schedule’s panel lists the sessions its runs started, as a PR’s or a todo’s does', () => {
-  it('as chips under its header: the latest run’s and what it started, the rest a click away', () => {
-    window.localStorage.clear();
+  it('a line each under its header: the latest run’s and what it started, the rest a click away', () => {
     const { node, places } = panel();
     const { el } = render(node);
-    const chips = el.querySelector('header .ca-schedinsp-sessions');
-    expect(chips?.textContent).toContain('Morning triage');
-    expect(chips?.textContent).toContain('Fix the flaky check');
-    expect(chips?.textContent).not.toContain('Yesterday’s triage');
-    click(button(el, /List 1 more session/));
-    expect(el.querySelector('header .ca-schedinsp-sessions')?.textContent).toContain('Yesterday’s triage');
+    const lines = () => [...el.querySelectorAll('header .ca-psline')];
+    const titles = () => lines().map((l) => l.querySelector('.ca-sessinsp-kin-title')?.textContent);
+    expect(titles()).toEqual(['Morning triage', 'Fix the flaky check']);
+    // What the run's session started hangs from it.
+    expect(lines().map((l) => !!l.querySelector('.ca-sessinsp-elbow'))).toEqual([false, true]);
+    // The header says the worktree it runs in, a line its own where that's another.
+    expect(el.querySelector('.ca-schedinsp-meta .ca-sessinsp-lane')?.textContent).toBe('atlas');
+    expect(lines().map((l) => l.querySelector('.ca-sessinsp-lane')?.textContent)).toEqual([undefined, 'kestrel']);
     // A click on one shows it, as the window says (its schedule's panel's place, in Schedules).
-    click([...el.querySelectorAll('header .ca-chip')].find((c) => c.textContent?.includes('Fix the flaky check')));
+    vi.useFakeTimers();
+    try {
+      click(lines()[1].querySelector('.ca-sessinsp-kin'));
+      act(() => void vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
     expect(places.onShowSession).toHaveBeenCalledWith(kestrel, handed);
-  });
-
-  it('under their worktrees with its details open, as you left them for every schedule', () => {
-    window.localStorage.clear();
-    const { el } = render(panel().node);
-    click(button(el, /Details/));
-    expect(el.querySelector('header .ca-schedinsp-sessions')).toBeNull();
-    const tree = el.querySelector('[role="tree"][aria-label="Its sessions"]');
-    expect([...(tree?.querySelectorAll('.ca-nav-label') ?? [])].map((n) => n.textContent)).toEqual(['atlas', 'kestrel']);
-    expect(tree?.textContent).toContain('Morning triage');
-    // Another schedule's panel opens with its details open too.
-    const other = render(panel({ item: { ...item, id: 's-other' } }).node);
-    expect(other.el.querySelector('[role="tree"][aria-label="Its sessions"]')).not.toBeNull();
+    click(button(el, /Show 1 finished/));
+    expect(titles()).toEqual(['Morning triage', 'Fix the flaky check', 'Yesterday’s triage']);
   });
 
   it('says nothing of sessions for one whose runs started none', () => {
-    window.localStorage.clear();
     const { el } = render(panel({ item: { ...item, runs: [] } }).node);
-    expect(el.querySelector('.ca-schedinsp-sessions')).toBeNull();
-    expect(button(el, /Details/)).toBeUndefined();
+    expect(el.querySelector('.ca-pslines')).toBeNull();
   });
 });
 

@@ -2584,16 +2584,13 @@ apply to the PR (Approve on your own, Snooze when neither your review nor your m
 with what's written in the box at the panel's foot, and their keys work from the box, since ⌘⏎
 elsewhere is the list's; the others work from anywhere in the window while the panel shows the PR,
 one shown in place of a session's too, rather than acting on the row selected. Under it, a short
-header: its number and title, one line of its repo, branch, author and last update, one of where it stands on GitHub
-(its pills, the names of any checks that fail, its size and its labels, wrapping as one), and one
-of the worktrees and sessions behind it on this Mac as chips (a worktree's
-chip, then its sessions', each named by its title with its account on hover, the PR's primary
-session marked and first, after its worktree's chip; resting the pointer on a session shows it in the
-peek beside the panel and a click shows it in Sessions, a click on a worktree shows its panel in the
-PR's place, and a right-click gives either's menu). A PR's row on two lines names one of its sessions the same
-way, its primary one first, and how many more; a todo's row names up to three. The chevron
+header: its number and title, a line of its repo, the worktree that holds it, its branch, author and
+last update, one of where it stands on GitHub (its pills, the names of any checks that fail, its size
+and its labels, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
+behind it](#the-sessions-behind-it)). A PR's row on two lines names one of its sessions by its title,
+its primary one first, and how many more; a todo's row names up to three. The chevron
 beside the title opens its details, and they stay open for the next PR until you close them: the
-whole title, its repo, branch, author, when it was opened and its commits, and the chips as a tree.
+whole title, its repo, branch, author, when it was opened and its commits.
 ⇧⌘F (or the button beside the chevron) expands the panel to the whole window, as a session's does
 in Sessions, for reading its description and diffs at the window's width. Under the merge box are
 its parts as tabs, by whose words they are, which stay at the top as what's under them scrolls
@@ -2691,10 +2688,10 @@ session started from a todo is told to run when it hands the work back). A mark 
 todo is done, a session starts on it, or you send it back (`r` again, Back to in progress);
 marking it waiting ends it too, and a todo not started that's marked goes in progress. The
 sidebar's In review lists what's under it, and a todo whose PR is a draft. A todo can wait on
-other todos (Waits on, in its panel): until they're done it's
+other todos (Add › What it waits on, in its panel): until they're done it's
 under Waiting and shows what it's waiting on, and a dependency that would make a loop is refused.
 One an agent is already on stays In progress. Mark a todo as waiting by hand (`w`, the right-click
-menu, or type what it waits for in Waits on) when it waits on something outside the list, like a
+menu, or type what it waits for under Add) when it waits on something outside the list, like a
 person's answer or a release; it stays there until you stop it waiting, start it or finish it. Stop
 waiting (`w` again) also drops what it waits on that isn't done, so it's Ready at once; the toast
 can undo it. Start session (⌘N) opens the quick panel with the todo as the prompt, and the session
@@ -2728,15 +2725,28 @@ it's out of what waits on you until its time comes, its due date as it was.
 Link worktrees and sessions you already have from the todo, or from a session's or worktree's
 right-click menu (Add to todo). A session or worktree on a todo shows the todo's chip; double-click
 it (click it in a panel) to go to the todo. The todo's panel has a header as a PR's and a
-session's do: its box and title with the chevron and ⋯ beside them, a line of where it stands, its
-project and when it was added and changed, and its worktrees and sessions as chips, with Link after
-them. The chevron makes them a tree under its actions, with each session's title and what it's
-doing, which stays so for the next todo.
+session's do: its box and title with ⋯ beside them; a line of where it stands, its project, the
+worktree its work is in and that one's branch, and when it last changed (when it was added on hover);
+a line of its labels, when it's due, what it waits on and what waits on it, each taken off by its x,
+with Add for a label, a due date or something to wait on; and the sessions on it, with Link after them.
+
+#### The sessions behind it
+
+A PR's panel, a todo's and a schedule's list the sessions behind them the same way, a line each: how
+it stands, its title, what it waits on you for, and how long since it moved. The primary session is
+first and marked, then what waits on you, then the latest. The header's line above says the
+worktree the work is in, and a session's line names its own only when that's another one, or on
+another of your machines. A session one of the others started, or its helper, hangs from that one, as in a
+session's own header; the rest are side by side. What's finished, archived ones among it, is folded
+under Show N finished, but for one when they're all finished. Its account and what it's doing are on
+hover, and resting the pointer on it shows it in the peek beside the panel. A click shows it in
+Sessions, a double-click opens it where it runs, and a right-click has its menu; a click on a worktree
+shows its panel in place of this one, and a right-click has that one's menu.
 
 #### The primary session
 
 The first session on a todo is its primary session, so two agents don't do the same work: while it
-runs, the todo opens it, its panel has no Start session (its chip, marked primary, shows it; ⌘N or
+runs, the todo opens it, its panel has no Start session (its line, marked primary, shows it; ⌘N or
 Start session… in the todo's menu starts another), and a session started for it works alongside it
 and is told to send it what it finds. Once it stops, the next session on
 the todo takes over and is told where the last one's records are. A session's right-click menu makes
@@ -2786,13 +2796,10 @@ The panel beside a schedule says when it runs on its first line, with a switch a
 that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
 has its sessions, its prompt (or command), the session it keeps going, and its runs. Its sessions
 are the ones its runs started or sent to, each with the sessions it started (what a triage handed
-on), as a PR's or a todo's panel has theirs: chips under its header, or with its details open (the
-chevron beside its switch, kept for every schedule), each under its worktree with what it's doing.
-Listed are the latest run's and any other still at work or waiting on you, with the rest, archived
-ones too, a click away (List N more). Resting the pointer on one shows it in the peek; a click
-shows its own panel in place of the schedule's, with the way back; with its details open, a
-double-click on one's row (or its arrow) opens it where it lives; and its right-click menu is a
-session's. Beside their label a tick for
+on), a line each under its header, as a PR's or a todo's panel has theirs (see [The sessions behind
+it](#the-sessions-behind-it)). Listed are the latest run's and any other still at work or waiting on
+you, with the rest, archived ones too, a click away (Show N finished). A click on one shows its own
+panel in place of the schedule's, with the way back. Beside their label a tick for
 each run, the oldest first, says at a glance how it's been going: grey for one that went as it
 should (started, sent, went on, ran), hollow for one that did nothing (skipped, missed), amber for
 one waiting for its session, red for one that failed. Under it the latest six are a line each, the

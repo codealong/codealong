@@ -1,8 +1,9 @@
-/* The todo panel (TodoPanel.tsx): title, labels and their picker, due date, waits, what it's
-   linked to, and the picker for several todos at once. */
+/* The todo panel (TodoPanel.tsx): its header, status and hints, and the picker for several todos at
+   once. What the header says of it in chips is TodoFields.css's, its sessions PanelSession.css's. */
 
 /* The header, as a PR's (PrInspector.css) and a session's have it: the box and the title you type
-   in with the tools beside it, a line of where it stands, then its worktrees and sessions. */
+   in with the tools beside it, a line of where it stands, one of its labels, due date and waits,
+   then its sessions. */
 .ca-todoinsp-head {
   display: grid;
   gap: 6px;
@@ -60,173 +61,17 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
+/* A worktree or branch longer than a line is cut short. */
+.ca-todoinsp-meta > .ca-sessinsp-lane,
+.ca-todoinsp-meta > .ca-branch {
+  max-width: 100%;
+}
 .ca-todoinsp-meta > .ca-tag {
   margin-left: 0;
-}
-/* Its worktrees and sessions (PanelSession.css `.ca-places`), with Link after them on their line. */
-.ca-todoinsp-places {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  min-width: 0;
-}
-.ca-todoinsp-places > .ca-places {
-  display: contents;
 }
 .ca-insp-actions.ca-todoinsp-actions {
   flex-wrap: wrap;
   margin-right: 0;
-}
-.ca-todoinsp-labels {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-}
-.ca-label.ca-todoinsp-linkhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.ca-todoinsp-linkhead .ca-linkbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  letter-spacing: 0;
-  text-transform: none;
-}
-/* Waits on and Needed by: other todos as chips; click one to show it. */
-.ca-labelchip.ca-todoref {
-  max-width: 100%;
-  min-width: 0;
-}
-.ca-labelchip.ca-todoref > .ca-todoref-show {
-  gap: 5px;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  color: var(--ink-2);
-  font: inherit;
-}
-.ca-labelchip.ca-todoref > .ca-todoref-show:hover {
-  color: var(--ink);
-}
-.ca-labelchip.ca-todoref > .ca-todoref-show:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.ca-todoref-title {
-  min-width: 0;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-todoref.is-done .ca-todoref-title {
-  color: var(--ink-3);
-}
-/* What a todo is marked as waiting for, among the todos it waits on. */
-.ca-labelchip.ca-waitnote {
-  max-width: 100%;
-  min-width: 0;
-}
-.ca-waitnote > .ca-icon {
-  flex: none;
-  color: var(--ink-3);
-}
-.ca-waitnote-text {
-  min-width: 0;
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-todoinsp-neededby {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
-}
-.ca-todoinsp-neededby-head {
-  margin-right: var(--space-1);
-  font: var(--type-meta);
-  color: var(--ink-3);
-}
-/* The picker hangs from the whole row, not the add button, so it stays inside the panel
-   however many todos come before the button: Waits on's row, or the row of ways to add what a
-   todo has none of yet (TodoPanel.tsx), where its add button is while it waits on nothing. */
-.ca-todoinsp-waits,
-.ca-todoinsp-adds {
-  position: relative;
-}
-.ca-labelpick-anchor.ca-waitpick-anchor,
-.ca-todoinsp-adds > .ca-labelpick-anchor {
-  position: static;
-}
-.ca-menu.ca-waitpick {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-.ca-waitpick .ca-menu-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-waitpick-note {
-  flex: none;
-  font: var(--type-caption);
-  color: var(--ink-3);
-}
-
-/* The due date in the panel: the date opens the picker, the x takes it off. */
-.ca-labelchip.ca-duenote > .ca-duenote-show {
-  gap: 5px;
-  align-items: center;
-  margin: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-}
-.ca-labelchip.ca-duenote > .ca-duenote-show:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.ca-duenote > .ca-duenote-show .ca-icon {
-  color: var(--ink-3);
-}
-.ca-labelchip.ca-duenote.is-today {
-  color: var(--attn);
-  background: var(--attn-tint);
-}
-.ca-labelchip.ca-duenote.is-overdue {
-  color: var(--alert);
-  background: var(--alert-tint);
-}
-.ca-duenote.is-today > .ca-duenote-show .ca-icon,
-.ca-duenote.is-overdue > .ca-duenote-show .ca-icon {
-  color: inherit;
-}
-.ca-menu.ca-duepick {
-  min-width: 260px;
-}
-.ca-duepick-day {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: var(--space-1);
-}
-.ca-duepick-day .ca-labelpick-input {
-  flex: 1;
-  min-width: 0;
-  margin-bottom: 0;
-  font-variant-numeric: tabular-nums;
 }
 .ca-todoinsp-waiting {
   display: flex;

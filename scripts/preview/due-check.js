@@ -28,7 +28,9 @@
   var select = function (title, meta) { row(title).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, metaKey: !!meta })); };
   var item = function (label) { return (window.__menu().find(function (x) { return x[0] === label; }) || [])[1]; };
   var labels = function (prefix) { return window.__menu().map(function (x) { return x[0]; }).filter(function (l) { return l.indexOf(prefix) === 0; }).map(function (l) { return l.slice(prefix.length); }); };
-  var panelDue = function () { var n = document.querySelector('.ca-todoinsp .ca-duenote'); return n ? n.textContent : (document.querySelector('.ca-todoinsp .ca-duepick-anchor') || {}).textContent; };
+  var panelDue = function () { var n = document.querySelector('.ca-todoinsp .ca-duenote'); return n ? n.textContent : 'none'; };
+  // The whole day is in its tooltip.
+  var panelDay = function () { var b = document.querySelector('.ca-todoinsp .ca-duenote-show'); return b ? b.title : 'none'; };
   var setDate = function (input, value) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -51,7 +53,7 @@
       return until(function () { return document.querySelector('.ca-todoinsp .ca-duenote'); }, 6000);
     })
     .then(function () {
-      check('the panel says the day', /, tomorrow$/.test(panelDue()), panelDue());
+      check('the panel says when, and the day on hover', panelDue() === 'Due tomorrow' && /, tomorrow\. Click to change it/.test(panelDay()), panelDue() + ' / ' + panelDay());
       document.querySelector('.ca-duenote-show').click();
       return until(function () { return document.querySelector('.ca-duepick input[type="date"]'); }, 6000);
     })
@@ -67,13 +69,23 @@
     .then(function () {
       check('a typed day is set', lastOp() === JSON.stringify({ op: 'update', id: 't-sample4', patch: { due: day(10) } }), lastOp());
       check('and the picker closes', !document.querySelector('.ca-duepick'));
-      check('the panel shows it', /in 10 days$/.test(panelDue()), panelDue());
+      check('the panel shows it', panelDue() === 'Due ' + dated(10) && /in 10 days\. /.test(panelDay()), panelDue() + ' / ' + panelDay());
       document.querySelector('.ca-duenote [aria-label="Remove the due date"]').click();
       return wait(200);
     })
     .then(function () {
       check('x takes it off', lastOp() === JSON.stringify({ op: 'update', id: 't-sample4', patch: { due: null } }), lastOp());
-      check('then it offers one', /Add due date/.test(panelDue()), panelDue());
+      check('and its chip goes', panelDue() === 'none', panelDue());
+      document.querySelector('.ca-todoadd-chip > button').click();
+      return wait(100);
+    })
+    .then(function () {
+      var offers = Array.prototype.map.call(document.querySelectorAll('.ca-todoadd .ca-menu-item'), function (b) { return b.textContent; }).join('|');
+      check('Add offers one, with what else it can have', /^Label…\|Due date…D?\|What it waits on…$/.test(offers), offers);
+      document.querySelector('.ca-todoadd-chip > button').click();
+      return wait(100);
+    })
+    .then(function () {
       document.activeElement && document.activeElement.blur && document.activeElement.blur();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true }));
       return until(function () { return document.querySelector('.ca-duepick input[type="date"]'); }, 6000).catch(function () { return null; });

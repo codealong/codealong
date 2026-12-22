@@ -17,12 +17,12 @@
   var rowOf = function (pr) {
     return all('.ca-prrow').filter(function (r) { var n = q('.ca-prrow-num', r); return n && n.textContent === '#' + pr.number && q('.ca-lane-headline', r).textContent === pr.title; })[0];
   };
-  // The panel's chip tagged primary, once the panel shows the PR.
+  // The panel's line of the session tagged primary, by its button, once the panel shows the PR.
   var tagged = function (pr) {
     var head = q('.ca-prinsp-head');
     if (!head || head.textContent.indexOf(pr.title) < 0) return null;
-    var tag = q('.ca-places .ca-places-primary', head);
-    return tag && tag.closest('.ca-chip');
+    var tag = q('.ca-pslines .ca-psline-primary', head);
+    return tag && tag.closest('.ca-sessinsp-kin');
   };
 
   say('Other machine’s PR primary check: waiting for the list');
@@ -61,7 +61,7 @@
           var first = q('.ca-prrow-agents > .ca-chip:not(.ca-chip--more)', row);
           check('its row names ' + machine + '’s primary session', !!first && first.textContent.indexOf(session.title) >= 0, first ? first.textContent : 'no chip');
           press(row);
-          return until(function () { return tagged(pr); }, 5000, 'a primary chip in the panel of #' + pr.number);
+          return until(function () { return tagged(pr); }, 5000, 'a primary session in the panel of #' + pr.number);
         })
         .then(function (chip) {
           var title = chip.getAttribute('title') || '';

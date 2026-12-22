@@ -10,7 +10,6 @@
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'Northwind');
   localStorage.setItem('codealong.scheduleGroup', 'bot');
-  localStorage.removeItem('codealong.scheduleSessionsOpen');
   var rows = function () { return all('.ca-schedrow'); };
   var nameOf = function (r) { return r.querySelector('.ca-schedrow-name').textContent; };
   var named = function (name) { return rows().filter(function (r) { return nameOf(r) === name; })[0]; };
@@ -41,9 +40,9 @@
       return until(function () { return q('.ca-schedinsp-name') && q('.ca-schedinsp-name').textContent === 'Weekday sweep'; }, 3000, 'its panel');
     })
     .then(function () {
-      var chips = all('.ca-schedinsp .ca-schedinsp-sessions .ca-places-group > .ca-chip:not(.ca-wtchip)');
-      var bot = chips.filter(function (c) { return c.textContent.indexOf('Security obligations') >= 0; })[0];
-      check('its panel names the bot’s session among its sessions', !!bot, chips.map(function (c) { return c.textContent; }).join(' | '));
+      var lines = all('.ca-schedinsp .ca-psline .ca-sessinsp-kin');
+      var bot = lines.filter(function (c) { return c.textContent.indexOf('Security obligations') >= 0; })[0];
+      check('its panel names the bot’s session among its sessions', !!bot, lines.map(function (c) { return c.textContent; }).join(' | '));
       bot.click();
       return until(function () { return q('.ca-panelback'); }, 3000, 'the session’s panel in the schedule’s place');
     })
