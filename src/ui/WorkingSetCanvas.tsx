@@ -49,7 +49,7 @@ import {
   type WorkingNode,
   type WorkingSetPrefs,
 } from '../canvas/workingSet';
-import { edgeLabelPos } from '../canvas/workingSetLayout';
+import { edgeLabelPos, edgeLabelScale } from '../canvas/workingSetLayout';
 import { CardFace } from './card/CardFace';
 import { cx, Icon } from './primitives';
 import { WorkingSetClusterPanel } from './WorkingSetClusterPanel';
@@ -220,7 +220,7 @@ export function WorkingSetCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
       worldRef.current.style.setProperty('--z', String(c.zoom));
-      worldRef.current.style.setProperty('--label-scale', Math.min(2.2, Math.max(1, 1 / c.zoom)).toFixed(3));
+      worldRef.current.style.setProperty('--label-scale', edgeLabelScale(c.zoom).toFixed(3));
     }
     if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(c.zoom * 100)}%`;
   }, []);
@@ -822,7 +822,7 @@ export function WorkingSetCanvas({
     const labelsOut: { id: string; text: string; x: number; y: number }[] = [];
     const allCardBoxes = [...liveBoxes.values()];
     const placedLabelBoxes: NodeBox[] = [];
-    const labelScale = Math.min(1.5, Math.max(1, 1 / (cam.current.zoom || 1)));
+    const labelScale = edgeLabelScale(cam.current.zoom);
 
     const labelFocusId = hoveredId ?? (selection.size === 1 ? [...selection][0] : null);
     for (const e of graph.edges) {

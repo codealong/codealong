@@ -7,7 +7,7 @@ import { NOW } from '../testing/fixtures';
 import type { Lane, ScheduleItem, Session } from '../types';
 import { entitiesOf, overlaps, refId } from './model';
 import { connector } from '../lineage';
-import { edgeLabelPos } from './workingSetLayout';
+import { edgeLabelPos, edgeLabelScale } from './workingSetLayout';
 import {
   actionOf,
   buildWorkingSet,
@@ -416,5 +416,25 @@ describe('edgeLabelPos', () => {
     const tightPos = edgeLabelPos(connector(pairL, pairR), 'same worktree', [pairL, pairR], []);
     expect(overlaps(tightPos.box, pairL)).toBe(false);
     expect(overlaps(tightPos.box, pairR)).toBe(false);
+  });
+
+  it('keeps a label its own size on screen at every zoom out, and lets it grow zoomed in', () => {
+    for (const zoom of [0.25, 0.27, 0.45, 0.8, 1]) expect(edgeLabelScale(zoom) * zoom).toBeCloseTo(1);
+    expect(edgeLabelScale(2)).toBe(1);
+  });
+
+  it('never puts a label on another, however many a card has and however far the map is zoomed out', () => {
+    for (const cols of [2, 3])
+      for (const gap of [14, 24, 34])
+        for (const zoom of [0.25, 0.27, 0.45, 1])
+          for (let from = 0; from < 6; from++) {
+            const cards = [0, 1, 2, 3, 4, 5].map((i) => ({ x: (i % cols) * (296 + gap), y: Math.floor(i / cols) * (120 + gap), w: 296, h: 120 }));
+            const placed: (typeof cards)[number][] = [];
+            for (const to of cards.filter((_, i) => i !== from)) {
+              const { box } = edgeLabelPos(connector(cards[from], to), 'same worktree', cards, placed, edgeLabelScale(zoom));
+              expect(placed.filter((other) => overlaps(box, other)), `${cols} columns, ${gap} apart, from ${from} at ${zoom}`).toEqual([]);
+              placed.push(box);
+            }
+          }
   });
 });
