@@ -150,9 +150,9 @@ rest. A pill says what waits on you some other way than by asking (Needs approva
 or went wrong (Cut off, Blocked, a destructive command); grey words, that the next step is yours,
 that its work isn't committed or pushed, or that it's finished. Then come the helpers it has at
 work, its labels as dots (a double-click shows only the sessions with one), and two columns that
-line up down the list: its project's picture (its repo in words when one project shows), and its
-PRs. That's one icon, for the open PR that needs something most, with what holds it up in words
-beside it (1 check fails, Conflicts, Changes requested, Out of date) and how many are open when
+line up down the list: its project's picture, or a folder when it has none, with the project's name
+and the path in its tooltip (its repo in words when one project shows), and its PRs. The PRs are
+one icon, for the open PR that needs something most, with what holds it up in words beside it (1 check fails, Conflicts, Changes requested, Out of date) and how many are open when
 there are several. Resting the pointer on it brings up the PR's card, or with several a card of all
 of them, the ones that need something first and the merged and closed folded at its foot: a click
 on one shows it, its arrow opens it on GitHub, and a right-click has its menu. Its status says its

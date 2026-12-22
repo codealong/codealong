@@ -11,7 +11,7 @@ import { prStand } from '../prStatus';
 import { ALL_PROJECTS } from '../quick';
 import { worktreeChipParts } from '../rowSignal';
 import type { Label, Lane, Session } from '../types';
-import { ProjectIcon, ProjectShown, useProjectAvatar } from './ProjectSaid';
+import { ProjectIcon, ProjectShown, useProjectAvatar, useProjectSaid } from './ProjectSaid';
 import { ProviderFlagChip } from './InsightBits';
 import { cx, Icon } from './primitives';
 import { SessionPrs, type PrActs, type useRowPrs } from './SessionPrs';
@@ -32,10 +32,13 @@ function Word({ w }: { w: RowWord }) {
 }
 
 /** Where a session is: its project's picture, or a folder; under one project, whose picture would
- *  be on every row, the repo in words. `named` says the worktree where the heading has the rest. */
+ *  be on every row, the repo in words. `named` says the worktree where the heading has the rest.
+ *  Nothing else on the row names the project a picture or a folder stands for, so its tooltip does,
+ *  on a line before the path. */
 function Place({ lane, session, named }: { lane: Lane; session: Session; named: boolean }) {
   const shown = useContext(ProjectShown);
   const avatar = useProjectAvatar(lane.project);
+  const said = useProjectSaid(lane.project);
   const o = session.orchestrator;
   const title = `${lane.device ? `On ${lane.device.name}: ` : ''}${o ? `The orchestrator for ${o.project ?? 'every project'}` : lane.path}`;
   const one = shown !== null && shown !== ALL_PROJECTS && lane.project === shown;
@@ -47,7 +50,7 @@ function Place({ lane, session, named }: { lane: Lane; session: Session; named: 
     );
   const icon = <Icon name={o ? 'compass' : 'folder'} size={14} />;
   return (
-    <span className="ca-rowend-place" title={title}>
+    <span className="ca-rowend-place" title={said && !o ? `${said}\n${title}` : title}>
       {avatar ? <ProjectIcon src={avatar} size={14} fallback={icon} /> : icon}
     </span>
   );

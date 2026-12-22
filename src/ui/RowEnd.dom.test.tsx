@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALL_PROJECTS } from '../quick';
 import * as fx from '../testing/fixtures';
 import type { Lane, PrItem, Session } from '../types';
-import { ProjectShown } from './ProjectSaid';
+import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { BoardPrs } from './primitives';
 import { RowEnd, shortRepo } from './RowEnd';
 import { prFactWords, useRowPrs, type PrActs } from './SessionPrs';
@@ -27,7 +27,7 @@ afterEach(() => {
 const pr = (number: number, over: Partial<PrItem> = {}) =>
   ({ key: `northwind/app#${number}`, repo: 'app', number, title: `Change ${number}`, url: `https://github.com/northwind/app/pull/${number}`, state: 'open', checks: { passed: 2, failed: 0, pending: 0 }, merge: 'clean', updatedAt: NOW - number, mergedAt: null, closedAt: null, sessions: [{ key: 's1' }], ...over }) as unknown as PrItem;
 
-function mount({ session = {}, lane = {}, prs = [], all = prs, acts = {}, shown = ALL_PROJECTS }: { session?: Partial<Session>; lane?: Partial<Lane>; prs?: PrItem[]; all?: PrItem[]; acts?: PrActs; shown?: string } = {}) {
+function mount({ session = {}, lane = {}, prs = [], all = prs, acts = {}, shown = ALL_PROJECTS, icon }: { session?: Partial<Session>; lane?: Partial<Lane>; prs?: PrItem[]; all?: PrItem[]; acts?: PrActs; shown?: string; icon?: string } = {}) {
   const s = fx.session({ key: 's1', ...session });
   const l = fx.lane({ project: 'Northwind', repo: 'northwind-app', origin: 'main', ...lane });
   function End() {
@@ -35,7 +35,7 @@ function mount({ session = {}, lane = {}, prs = [], all = prs, acts = {}, shown 
   }
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  act(() => root.render(<ProjectShown.Provider value={shown}><BoardPrs.Provider value={new Map(all.map((p) => [p.url.toLowerCase(), p]))}><End /></BoardPrs.Provider></ProjectShown.Provider>));
+  act(() => root.render(<ProjectShown.Provider value={shown}><ProjectIcons.Provider value={projectIconMap([{ name: l.project, icon }])}><BoardPrs.Provider value={new Map(all.map((p) => [p.url.toLowerCase(), p]))}><End /></BoardPrs.Provider></ProjectIcons.Provider></ProjectShown.Provider>));
   cleanup = () => {
     act(() => root.unmount());
     host.remove();
@@ -53,6 +53,22 @@ describe('the end of a one-line row', () => {
   it('says the repo in words under one project, less the project’s name', () => {
     expect(mount({ shown: 'Northwind' }).textContent).toBe('app');
     expect([shortRepo('northwind-api', 'Northwind'), shortRepo('northwind', 'Northwind'), shortRepo('tools', 'Northwind')]).toEqual(['api', 'northwind', 'tools']);
+  });
+
+  it('names the project its folder or picture stands for in the tooltip, before the path', () => {
+    const place = (over: Parameters<typeof mount>[0]) => {
+      const el = mount(over).querySelector<HTMLElement>('.ca-rowend-place')!;
+      const said = { title: el.title, picture: !!el.querySelector('img'), words: el.textContent };
+      cleanup();
+      return said;
+    };
+    const lane = { path: '/r/app' };
+    expect(place({ lane })).toEqual({ title: 'Northwind\n/r/app', picture: false, words: '' });
+    expect(place({ lane, icon: 'data:image/png;base64,AA==' })).toEqual({ title: 'Northwind\n/r/app', picture: true, words: '' });
+    expect(place({ lane: { project: 'Elsewhere', path: '/r/notes' } }).title).toBe('Elsewhere\n/r/notes');
+    // One that leads a project says which already, and under one project every row is its.
+    expect(place({ lane, session: { orchestrator: { project: 'Northwind' } } as Partial<Session> }).title).toBe('The orchestrator for Northwind');
+    expect(place({ lane, shown: 'Northwind' }).title).toBe('/r/app');
   });
 
   it('shows the PR that needs something most, what holds it up, and how many are open', () => {
