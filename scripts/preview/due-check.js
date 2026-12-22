@@ -7,6 +7,8 @@
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
 // @fixture-run: PREVIEW_DATE=2026-12-28 PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
 (function () {
+  // The due chip is a two-line row's: one line has it in words, in a column.
+  localStorage.setItem('codealong.todoRows', 'two');
   var day = function (n) {
     var d = new Date();
     d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);

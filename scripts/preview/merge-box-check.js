@@ -18,6 +18,8 @@
 // someone else's that doesn't ask for your review.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/merge-box-check.js
 (function () {
+  // A PR's pills are a two-line row's: one line says where it stands by its icon and in words.
+  localStorage.setItem('codealong.prRows', 'two');
   localStorage.removeItem('codealong.merge.methods');
   localStorage.removeItem('codealong.merge.deleteBranch');
   var pr = null;
