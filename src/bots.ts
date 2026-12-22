@@ -1,7 +1,7 @@
 // Bots in the windows (the engine's bots/): an agent Codealong keeps going under a name of its own
 // (`bot:security`), one session at a time, with a standing prompt, notes it keeps between its
-// sessions, and the schedules that wake it. Its session leads Sessions, the orchestrators with
-// it (`botRows`), under a band of every bot's face (BotsBand.tsx) that lists in rows only the active
+// sessions, and the schedules that wake it. The sidebar lists every bot (SideBots.tsx), and its
+// session leads Sessions under Bots, the orchestrators with it (`botRows`), only the active
 // ones unless you ask for all (`botsListedRows`); a bot with no session is listed by a stand-in (`standIn`),
 // a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
 // which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
@@ -30,6 +30,11 @@ export const BOT_PREFIX = 'bot:';
 /** A bot's name as a command takes it: `bot:security`. */
 export function botHandle(bot: Pick<BotItem, 'slug'>): string {
   return `${BOT_PREFIX}${bot.slug}`;
+}
+
+/** A bot's name: its own, which its session's title may not be. */
+export function botName(s: Pick<Session, 'bot' | 'title'> | undefined): string {
+  return s?.bot?.name ?? s?.title ?? '';
 }
 
 /** Whether a session is a bot's stand-in (`standIn`), not a session: nothing it lists is asked of
@@ -208,7 +213,7 @@ export function archivedBotRows(bots: readonly BotItem[], lanes: readonly Lane[]
   return rows;
 }
 
-/** Which bots Sessions lists in rows under their band (BotsBand.tsx): only the active ones
+/** Which bots Sessions lists in rows under Bots (BotRows.tsx): only the active ones
  *  (`botActive`), as it starts, or every one. Kept as your bots' order is (`useBotOrder`). */
 export type BotsShown = 'active' | 'all';
 
@@ -222,7 +227,7 @@ const standsAt = (s: Standing, ...status: Status[]): boolean => s.snoozedUntil =
 
 export type BotBadge = Status | 'listening';
 
-/** What a bot's avatar says at its corner (BotsBand.tsx), the most urgent first, of where it and
+/** What a bot's row in the sidebar says (SideBots.tsx), and its face at its corner, the most urgent first, of where it and
  *  the helpers under it stand as Sessions lists them: that it needs you, when it or a helper asks
  *  you something or stopped with an error, or a reporting helper it waits on needs you
  *  (`waitingHelpers`); that it's your turn, when it or one of them has said something for you;
@@ -254,23 +259,24 @@ export function botHeadsOf(rows: readonly SessionItem[]): SessionItem[] {
 
 /** The rows that lead Sessions (orchestrators.ts `leadRows`) as they're listed: every bot's with
  *  `all`, and while a search is on (`searching`), which lists what it finds, a helper under an
- *  idle bot too; else the active ones' (`botActive`, by the helpers listed under each, `under`);
+ *  idle bot too; else the active ones' (`botActive`, by the helpers listed under each, `under`)
+ *  and the one whose session the panel shows (`held`), so what's selected is always in the list;
  *  and an orchestrator's session, which is no bot's, either way. */
-export function botsListedRows(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined, shown: BotsShown, searching = false): SessionItem[] {
+export function botsListedRows(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined, shown: BotsShown, searching = false, held: string | null = null): SessionItem[] {
   if (shown === 'all' || searching) return [...rows];
-  return rows.filter((r) => !r.session.bot || botActive(r.session, (under(r.session.key) ?? []).map((h) => h.session)));
+  return rows.filter((r) => !r.session.bot || r.session.key === held || botActive(r.session, (under(r.session.key) ?? []).map((h) => h.session)));
 }
 
 /** The bots only the active ones' rows leave out (`botsListedRows`): the idle ones, and those with
- *  no session, which the link at the band's right end shows or hides (BotsBand.tsx). */
+ *  no session, which the link at the heading's right end shows or hides (BotRows.tsx). */
 export function idleBots(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined): SessionItem[] {
   const listed = new Set(botsListedRows(rows, under, 'active').map((r) => r.key));
   return rows.filter((r) => !listed.has(r.key));
 }
 
-/** The bots whose faces lead Sessions (BotsBand.tsx): every bot's row of those that lead it
+/** The bots the sidebar lists (SideBots.tsx): every bot's row of those that lead Sessions
  *  (orchestrators.ts `leadRows`), each bot once, so one whose session keeps watch over this project
- *  from another has its face, and its filter, here too. */
+ *  from another is here too. */
 export function botFaces(rows: readonly SessionItem[]): SessionItem[] {
   const seen = new Set<string>();
   return rows.filter((r) => {

@@ -24,6 +24,7 @@ import { statusSection, useTodoStore, type TodoItem } from './todos';
 import type { ScheduleItem, Session } from './types';
 import { useKeptSessions } from './kept';
 import { shortOf, type DeviceFilter } from './devices';
+import { leaveBotPage } from './botDialog';
 import { NEW_PROJECT } from './ui/SettingsDialog';
 import { useMergeDone } from './ui/MergeDone';
 import { useBusyNotice } from './ui/useServerWait';
@@ -83,7 +84,7 @@ import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
 import { MainBoardList } from './ui/MainBoardList';
 import { DashboardsHost } from './ui/dashboards/DashboardsHost';
-import { MainDialogs } from './ui/MainDialogs';
+import { BotPageHost, MainDialogs } from './ui/MainDialogs';
 import { canvasBatchKeys, canvasPanelKind, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { Toasts, useToasts } from './ui/Toasts';
@@ -100,6 +101,7 @@ import { domIdOf, useMainReveal } from './useMainReveal';
 import { useMainActions, useMainBasicActions } from './useMainActions';
 import { useMainCanvas } from './useMainCanvas';
 import { useMainSidebar } from './useMainSidebar';
+import { useSideBots } from './useSideBots';
 import { useMainWindowChrome, useNewWindowMenu } from './useMainWindowChrome';
 
 const NO_PICKS: readonly string[] = [];
@@ -718,7 +720,12 @@ export function App() {
     setToast,
     takeLink,
   });
-  reveal.current = withDashboards((r) => mainReveal.current(r), dashView.show);
+  const revealed = withDashboards((r) => mainReveal.current(r), dashView.show);
+  // Shown in place of a bot's settings, which hold it off while they ask about what you changed.
+  reveal.current = (r) => {
+    leaveBotPage();
+    revealed(r);
+  };
   // A teammate's session that Team shows: in Sessions, picked once it's read (useTeammates.ts).
   const showShared = (key: string) => {
     prefs.setView('sessions');
@@ -852,6 +859,7 @@ export function App() {
     now,
     loading,
   });
+  const sideBots = useSideBots({ view, selectedKey: selected?.key, now, board, lists, botOrder, picks, reveal, pressRow, unfoldSection, focusBox, onMenu: (r) => mainActs.sessionMenu(r.lane, r.session, 'session') });
   const filterChips = <FilterChips filters={sidebar.listFilters} onClearAll={sidebar.clearListFilters} />;
 
   // PR links in conversations and descriptions (PrLink.tsx): a click shows the PR as its chip
@@ -906,8 +914,8 @@ export function App() {
         onToggleSidebar={prefs.sidebarToggle(maxed)}
         history={sessionHistory}
         historyTitle={historyTitle}
-        onTravel={(dir) => travel.current(dir, false)}
-        switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={pickProject} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
+        onTravel={(dir) => (leaveBotPage(), travel.current(dir, false))}
+        switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={(name) => (leaveBotPage(), pickProject(name))} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
         onQuick={() => newSession({ laneId: startLaneId })}
         onShowListening={(l) => reveal.current({ kind: 'session', laneId: l.laneId, key: l.key })}
         onListen={() => void showQuick({ listen: true, project: projectNow.current, opener: windowLabel() })}
@@ -935,6 +943,7 @@ export function App() {
           onBoardMenu={(id) => boardEdits.boardMenu(id === null ? null : (boards.boards.find((b) => b.id === id) ?? null))}
           onNewBoard={() => boardEdits.setBoardEdit({ board: null })}
           dashboards={board?.experimental?.dashboards ? dashView.side : null}
+          bots={sideBots}
           needs={sidebar.sideStatuses.find((x) => x.id === 'needs')?.count ?? 0}
           onSettings={() => openSettings()}
           onAnalytics={() => setUsageOf({ account: null })}
@@ -1119,6 +1128,7 @@ export function App() {
             }
           />
         )}
+        <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} />
       </div>
       {/* The window's status bar: what every account has left, what's under way
           and what isn't working, at its foot, out of the way of what you read and act on. */}

@@ -1,0 +1,38 @@
+/* The bots in the sidebar (SideBots.tsx): rows as the views' are, each with its bot's face and where
+   it stands at its end; on the rail, the faces with that at their corner. */
+.ca-sidebots { display: flex; flex: none; flex-direction: column; gap: 1px; }
+.ca-sidebots.is-rail { align-items: center; gap: 2px; }
+.ca-sidebot { position: relative; }
+/* As wide as the views' icons, so the names line up with theirs. */
+.ca-nav .ca-sidebot-face { display: grid; flex: none; place-items: center; width: 14px; height: 16px; }
+.ca-sidebot.ca-nav.is-waiting { color: var(--ink); font: var(--type-body-strong); }
+.ca-sidebot-badge { display: grid; flex: none; place-items: center; }
+.ca-rail-btn .ca-sidebot-badge { position: absolute; right: 2px; bottom: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--ground); }
+.ca-side-newbot { color: var(--ink-3); }
+
+/* Dragged among the others: a line where it lands. */
+.ca-sidebot.is-drop-before::before,
+.ca-sidebot.is-drop-after::after { content: ''; position: absolute; inset-inline: 4px; height: 2px; border-radius: 1px; background: var(--focus); }
+.ca-sidebot.is-drop-before::before { top: -2px; }
+.ca-sidebot.is-drop-after::after { bottom: -2px; }
+
+/* A bot's card: where it stands, what it last said, and its helpers. */
+.ca-botcard-name { font: var(--type-body-strong); color: var(--ink); }
+.ca-botcard-says { margin: 0; font: var(--type-meta); color: var(--ink-2); }
+.ca-botcard-helpers { display: grid; gap: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--line); }
+.ca-botcard-helper { display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-meta); }
+.ca-botcard-helpername { min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.ca-botcard-helperstands { flex: none; color: var(--ink-3); }
+
+/* Dropping a session row onto a bot in the sidebar or its row to put it under that bot. */
+.ca-sidebot.is-drop { box-shadow: inset 0 0 0 2px var(--focus); }
+.ca-botdrop-row { border-radius: var(--radius-md); box-shadow: inset 0 0 0 1.5px var(--focus); background: color-mix(in srgb, var(--focus) 8%, transparent); }
+
+/* Put under bot dialog (BotAttach.tsx). */
+.ca-botattach-body { display: grid; gap: var(--space-3); }
+
+.ca-check.ca-show-archived-bots { margin: var(--space-2) var(--space-2) 0; font: var(--type-meta); color: var(--ink-2); }
+.ca-archived-bot { color: var(--ink-2); }
+.ca-archived-bot .ca-emblem, .ca-archived-bot-head .ca-emblem { filter: grayscale(1); opacity: 0.7; }
+.ca-archived-bot .ca-agentline-detail { color: var(--ink-3); }
+.ca-archived-bot .ca-lane-tags { flex: none; }

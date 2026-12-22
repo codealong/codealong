@@ -102,8 +102,9 @@ export function useHoverCard(): HoverCardState {
 }
 
 /** The card itself, for a component that renders it only while `card.open`: in the page's body,
- *  beside `card.anchor`, scrolling within itself when the window is short of room. */
-export function HoverCard({ card: c, label, className, children }: { card: HoverCardState; label: string; className?: string; children: ReactNode }) {
+ *  under or over `card.anchor`, or with `beside` to its right (the sidebar's, whose next rows it
+ *  would cover), scrolling within itself when the window is short of room. */
+export function HoverCard({ card: c, label, className, beside = false, children }: { card: HoverCardState; label: string; className?: string; beside?: boolean; children: ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
   const anchor = c.anchor.current;
   /** Whether it was last placed under what it's beside. */
@@ -122,6 +123,14 @@ export function HoverCard({ card: c, label, className, children }: { card: Hover
     const scrolled = box.scrollTop;
     box.style.maxHeight = '';
     const natural = box.offsetHeight;
+    if (beside) {
+      const room = window.innerHeight - 2 * EDGE;
+      box.style.maxHeight = `${room}px`;
+      box.style.top = `${Math.max(EDGE, Math.min(first.top, window.innerHeight - EDGE - Math.min(natural, room)))}px`;
+      box.style.left = `${Math.max(EDGE, Math.min(first.right + GAP, window.innerWidth - box.offsetWidth - EDGE))}px`;
+      box.scrollTop = scrolled;
+      return;
+    }
     const below = window.innerHeight - last.bottom - GAP - EDGE;
     const above = first.top - GAP - EDGE;
     const under = c.held() && side.current !== null ? side.current : natural <= below || below >= above;

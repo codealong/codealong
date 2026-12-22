@@ -173,6 +173,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
 
   return {
     sideViews,
+    /** The view showing, by name. */
+    viewLabel: sideViews.find((v) => v.id === (boardShowing ? 'board' : view))?.label ?? 'Back',
     sideBoards,
     sideStatuses,
     ageApplies,

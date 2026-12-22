@@ -6,7 +6,7 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
-  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  // Every bot listed in rows, not only the active ones a window starts with (BotRows.tsx).
   localStorage.setItem('codealong.botsShown', 'all');
   var id = 0;
   var real = window.__TAURI_INTERNALS__.invoke;

@@ -21,6 +21,7 @@ import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
 import { readStored, strings, writeStored } from '../stored';
 import { useTeamMentions } from './TeamMentions';
+import { isBotPage, leaveBotPage, useBotDialog } from '../botDialog';
 import { teamBots } from '../teamMentions';
 import { TeamDrafts } from './TeamThread';
 
@@ -256,6 +257,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   }, (p, text) => setErrors((m) => new Map(m).set(p, text)));
   function browse(next: TeamList) {
     clear();
+    leaveBotPage();
     feeds.stopTyping();
     setPlace(null);
     setList(next);
@@ -266,6 +268,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const pick = (picker: Picker, rooms: string[]) => {
     setOverlay({picker, rooms});
     if (!shown) show();
+    leaveBotPage();
   };
 
   function roomFor(project: string, view: TeamView): RoomProps {
@@ -282,6 +285,8 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
       feeds.stopTyping();
       if (!shown) show();
       setPlace({...base, to, message, thread});
+      // From the sidebar, beside a bot's settings: Team shows in their place.
+      leaveBotPage();
     });
     const key = 'codealong.team-saved.' + view.room;
     const bookmarks = saved.get(key) ?? readStored(key, strings, [] as string[]);
@@ -441,13 +446,15 @@ export function ProjectTag({project}: {project: string}) {
  *  in a group that folds. Team's own pages, Inbox and Threads, are tabs on its page. */
 export function TeamNav() {
   const ctx = useContext(Team);
+  // A bot's settings in Team's place light the bot, not a row here.
+  const page = isBotPage(useBotDialog());
   if (!ctx || !ctx.all && !ctx.rooms.length) return null;
   const { rooms, all, current, shown, folds, fold } = ctx;
   return <>
     {all && <div className="ca-label ca-side-label ca-team-label">Project teams
       {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
     </div>}
-    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={shown && current === r} first={i === 0} folds={folds} fold={fold} />)}
+    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={shown && !page && current === r} first={i === 0} folds={folds} fold={fold} />)}
   </>;
 }
 

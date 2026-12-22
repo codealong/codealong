@@ -5,7 +5,7 @@
 (function () {
   window.__BOTS__ = { drawn: true };
   localStorage.setItem('codealong.project', 'All projects');
-  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  // Every bot listed in rows, not only the active ones a window starts with (BotRows.tsx).
   localStorage.setItem('codealong.botsShown', 'all');
   var step = 0;
   var tick = setInterval(function () {

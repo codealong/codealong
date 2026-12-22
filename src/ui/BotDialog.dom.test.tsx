@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import type { ScheduleItem } from '../types';
+import { closeBotDialog, leaveBotPage, openBotDialog } from '../botDialog';
 import { BotDialog } from './BotDialog';
+import { BotPageHost } from './MainDialogs';
 
 function render(node: ReactNode) {
   const el = document.body.appendChild(document.createElement('div'));
@@ -31,7 +33,7 @@ async function settings(b = bot) {
   // An emoji for one that has none, picked for it as it opens (BotFacePicker.tsx `useBotFace`).
   engine.answer('bot_emoji', ['🛡️']);
   const shown = vi.fn();
-  const el = render(<BotDialog bot={b} board={fx.board({ schedules, bots: [b], projects: [{ name: 'Northwind', lanes: 1, repos: [] }] })} now={fx.NOW} onShowSchedule={shown} />);
+  const el = render(<BotDialog page={{ back: 'Sessions' }} bot={b} board={fx.board({ schedules, bots: [b], projects: [{ name: 'Northwind', lanes: 1, repos: [] }] })} now={fx.NOW} onShowSchedule={shown} />);
   await settle();
   return { el, shown };
 }
@@ -88,5 +90,92 @@ describe('Bot settings’ Its work', () => {
     click(byText(el, '[role="tab"]', 'Its work'));
     click(el.querySelector('.ca-botface-trigger'));
     expect(shown).toHaveBeenCalledWith('s-perf');
+  });
+});
+
+describe('leaving Bot settings', () => {
+  const other = fx.bot({ id: 'b-rel', slug: 'release', name: 'Release captain' });
+
+  /** The page as the window hosts it, open on `on`. */
+  async function page(on: 'new' | typeof bot = bot) {
+    engine.answer('read_markdown', () => new Promise(() => {}));
+    engine.answer('get_config', () => new Promise(() => {}));
+    engine.answer('bot_emoji', ['🛡️']);
+    const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" setToast={() => {}} onShowSchedule={() => {}} onShowBot={() => {}} />);
+    act(() => openBotDialog(on));
+    await settle();
+    return el;
+  }
+  const rename = (el: Element, name: string) =>
+    act(() => {
+      const field = el.querySelector<HTMLInputElement>('.ca-botdlg-name')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, name);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const named = (el: Element) => el.querySelector<HTMLInputElement>('.ca-botdlg-name')?.value;
+  const asked = (el: Element) => el.querySelector('.ca-scrim h2')?.textContent;
+  afterEach(() => act(() => { closeBotDialog(); closeBotDialog(); }));
+
+  it('goes straight away with nothing changed, by the way back or as the window goes elsewhere', async () => {
+    const el = await page();
+    expect(el.querySelector('.ca-panelback')?.textContent).toBe('Sessions');
+    click(el.querySelector('.ca-panelback'));
+    expect(named(el)).toBeUndefined();
+    act(() => openBotDialog(bot));
+    await settle();
+    act(() => leaveBotPage());
+    expect(named(el)).toBeUndefined();
+  });
+
+  it('asks about what you changed, and stays, or drops it and goes on to the bot you picked', async () => {
+    const el = await page();
+    rename(el, 'Operations');
+    act(() => openBotDialog(other));
+    expect(asked(el)).toBe('Save your changes?');
+    click(byText(el.querySelector('.ca-scrim')!, 'button', 'Keep editing'));
+    expect([named(el), asked(el)]).toEqual(['Operations', undefined]);
+    act(() => openBotDialog(other));
+    click(byText(el.querySelector('.ca-scrim')!, 'button', 'Discard'));
+    await settle();
+    expect([named(el), asked(el)]).toEqual(['Release captain', undefined]);
+  });
+
+  it('saves from there and goes on, and stays saying why when it can’t', async () => {
+    const el = await page();
+    rename(el, 'Operations');
+    engine.answer('bot_op', () => { throw 'Another bot has that name.'; });
+    act(() => leaveBotPage());
+    click(byText(el.querySelector('.ca-scrim')!, 'button', 'Save'));
+    await settle();
+    expect([named(el), asked(el), el.querySelector('.ca-form-error')?.textContent]).toEqual(['Operations', undefined, 'Another bot has that name.']);
+    engine.answer('bot_op', { id: 'b-ops', slug: 'ops' });
+    act(() => leaveBotPage());
+    click(byText(el.querySelector('.ca-scrim')!, 'button', 'Save'));
+    await settle();
+    expect(engine.sent('bot_op').at(-1)).toMatchObject({ op: { op: 'save', bot: { name: 'Operations' } } });
+    expect(named(el)).toBeUndefined();
+  });
+
+  it('asks about a new bot only once something is written, which can’t be made without its prompt', async () => {
+    const el = await page('new');
+    act(() => leaveBotPage());
+    expect(named(el)).toBeUndefined();
+    act(() => openBotDialog('new'));
+    await settle();
+    rename(el, 'Triage');
+    act(() => leaveBotPage());
+    expect(asked(el)).toBe('Make this bot?');
+    expect((byText(el.querySelector('.ca-scrim')!, 'button', 'Make bot') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Bot settings’ Team', () => {
+  it('turns on asking it for its project’s team, a change Save makes', async () => {
+    const { el, shown } = await settings();
+    click(byText(el, '[role="tab"]', 'Team'));
+    expect(el.querySelector('.ca-botdlg-team')?.textContent).toContain('Team can ask it');
+    // A chat of its own has no project, and so no team.
+    expect(el.querySelector<HTMLInputElement>('.ca-botdlg-team input')?.disabled).toBe(true);
+    expect(shown).not.toHaveBeenCalled();
   });
 });

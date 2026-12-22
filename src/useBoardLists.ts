@@ -143,6 +143,7 @@ export interface ListsInput {
 
 const NO_LANES: Lane[] = [];
 const NO_ITEMS: SessionItem[] = [];
+const NO_PICKED: ReadonlySet<string> = new Set();
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
@@ -202,8 +203,20 @@ export function useBoardLists(input: ListsInput) {
   const sessionItems = useMemo(() => yours(projectItems, NO_ITEMS).concat(teamItems), [yours, projectItems, teamItems]);
   // Every session a row here could show, for what's counted or found by its key.
   const allItems = useMemo(() => projectItems.concat(teamItems), [projectItems, teamItems]);
-  const botList = useMemo(() => botsIn(yours(board?.bots, undefined), current, botListing.order), [yours, board?.bots, current, botListing.order]);
-  // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
+  // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves. The sidebar
+  // lists every one, whoever's sessions Sessions does and whichever devices' (`sideBots`).
+  const everyLane = useMemo(() => unarchived(withDevices(board?.lanes ?? [], deviceLanes, [])), [board?.lanes, deviceLanes]);
+  const everyBot = useMemo(() => botsIn(board?.bots, current, botListing.order), [board?.bots, current, botListing.order]);
+  const sideLeads = useMemo(() => leadRows(botRows(everyBot, sessionItemsOf(everyLane), everyLane, now), sessionItemsOf(everyLane), everyBot, current), [everyBot, everyLane, now, current]);
+  const sideBots = useMemo(() => botFaces(sideLeads), [sideLeads]);
+  // What's under each there, as Sessions has it under its row with nothing narrowed: the helpers at
+  // work or that want you, and with Started sessions under their session, those too.
+  const sideUnder = useMemo(() => {
+    const all = sessionItemsOf(everyLane).filter((r) => !r.session.bot?.current);
+    const started = sessionStarted === 'under' ? all.filter((r) => !r.session.helper && !r.session.headless) : NO_ITEMS;
+    return botTops(botHeadsOf(sideBots), started, unlistedHelpers(all, NO_PICKED, NO_PICKED), sessionStarted).under;
+  }, [everyLane, sideBots, sessionStarted]);
+  const botList = useMemo(() => yours(everyBot, []), [yours, everyBot]);
   const botsOfView = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
   const orchestratorRows = useMemo(() => leadRows(botsOfView, sessionItemsOf(yours(lanes, NO_LANES)), botList, current), [yours, botsOfView, botList, lanes, current]);
   // Helpers under the sessions that started them, or out of sight while they don't need you.
@@ -267,11 +280,11 @@ export function useBoardLists(input: ListsInput) {
     () => (sessionPlace ? groupSessions(sessionSecs, sessionPlace, { order: groupOrders[sessionPlace], opened: openGroups, whole: !!query }) : null),
     [sessionPlace, sessionSecs, groupOrders, openGroups, query],
   );
-  // The bots' band shows every bot; its rows, only the active ones unless you asked for all
-  // (bots.ts `botsListedRows`), each by the helpers listed under it.
+  // Under Bots go only the active bots unless you asked for all (bots.ts `botsListedRows`), each by
+  // the helpers listed under it, and the one the panel shows, picked in the sidebar, say.
   const archivedBots = useMemo(() => archivedBotRows(botList, lanes, now, !!botListing.showArchivedBots, query), [botList, lanes, now, botListing.showArchivedBots, query]);
-  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => botFamilies.get(k), botListing.shown, !!query).concat(archivedBots), [orchestratorRows, botFamilies, botListing.shown, query, archivedBots]);
-  // Every bot's face, and of their rows the ones listed, which a drag or ⌃⌘↑ ⌃⌘↓ moves among, the
+  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => botFamilies.get(k), botListing.shown, !!query, heldSession).concat(archivedBots), [orchestratorRows, botFamilies, botListing.shown, query, heldSession, archivedBots]);
+  // Every bot, and of their rows the ones listed, which a drag or ⌃⌘↑ ⌃⌘↓ moves among, the
   // bots not listed keeping their places in your order (bots.ts `botOrderAfter`).
   const botFaceRows = useMemo(() => botFaces(orchestratorRows), [orchestratorRows]);
   const botsListed = useMemo(() => leadListed.filter((r) => botsOfView.includes(r)), [leadListed, botsOfView]);
@@ -472,6 +485,8 @@ export function useBoardLists(input: ListsInput) {
     orchestratorRows,
     leadListed,
     botFaceRows,
+    sideBots,
+    sideUnder,
     botsShown: botListing.shown,
     showArchivedBots: !!botListing.showArchivedBots,
     botsListed,

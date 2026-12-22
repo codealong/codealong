@@ -235,7 +235,7 @@ links macOS opens with it) is in `tauri.md`.
   that the page reads its window's place (`window.screenX`/`screenY`, `screen.availTop`/`availLeft`)
   as AppKit has it, so the bubble goes under a face near the top of the screen and out toward the
   screen's middle, on a second screen too; that a choice in the bubble answers with a click while
-  the card never takes the keyboard; that a face dragged off the bots' band or a bot's row
+  the card never takes the keyboard; that a bot dragged off the sidebar or its row
   dragged out of Sessions pins it where it's let go; and that a click on the face opens the peek
   under it with its tail at the face (peek.rs `from_face`), the face measured in the card's page
   as AppKit has it. The preview shows the page in each way and the commands it sends

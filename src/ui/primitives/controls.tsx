@@ -7,6 +7,7 @@ import { typed } from '../../platform';
 import { useFocusTrap } from '../focusTrap';
 import { useEscape } from '../useDismiss';
 import { cx, Icon, Kbd } from './glyphs';
+import { PanelBack } from './list';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost';
@@ -108,6 +109,10 @@ interface DialogProps {
   /** Drawn in its host's place (`DialogHost`) rather than where it's rendered: one opened from
    *  deep inside a card or from a card the pointer brought up (a PR's merge box, MergeBox.tsx). */
   lifted?: boolean;
+  /** A page in place of what the window shows, rather than over it with a scrim (a bot's settings,
+   *  BotDialog.tsx): the way back in place of its ✕, and what else its strip offers. It keeps the
+   *  keyboard as a dialog does; the pointer can go to what's beside it. */
+  page?: { back: string; end?: ReactNode };
   children?: ReactNode;
 }
 
@@ -138,7 +143,7 @@ export function useDialogPlace(): [(el: HTMLElement | null) => void, DialogHost]
  *  its header and ✕, and the keyboard, which it takes as it opens, keeps (Tab goes round it,
  *  not out to the window behind, `useFocusTrap`) and hands back to what had it; and, opened from
  *  a card the pointer brought up, the card kept up under it (`DialogHost`). */
-export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, aside, className, lifted = false, children }: DialogProps) {
+export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, aside, className, lifted = false, page, children }: DialogProps) {
   const id = useId();
   const box = useRef<HTMLDivElement & HTMLFormElement>(null);
   const host = useContext(DialogHostContext);
@@ -153,48 +158,53 @@ export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, asi
   useLayoutEffect(() => keep?.(), [keep]);
   const Box = onSubmit ? 'form' : 'div';
   const dialog = (
+    <Box
+      ref={box}
+      className={cx('ca-dialog', page && 'is-page', className)}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={id}
+      // It takes the keyboard itself when nothing in it does, only so Tab starts inside it:
+      // it draws no ring for that.
+      tabIndex={-1}
+      style={{ outline: 'none' }}
+      onSubmit={
+        onSubmit &&
+        ((e: FormEvent) => {
+          e.preventDefault();
+          onSubmit();
+        })
+      }
+    >
+      <header className="ca-dialog-head">
+        {page && <PanelBack back={{ label: page.back, onBack: close }} strip />}
+        <h2 id={id}>{title}</h2>
+        {page ? page.end : <Button variant="ghost" size="sm" icon="x" aria-label="Close" onClick={onClose} disabled={busy} />}
+      </header>
+      {lede && <p className="ca-dialog-lede">{lede}</p>}
+      {children}
+      {/* One that does what it shows as it's used (a team's settings) has nothing for a foot. */}
+      {(foot != null || aside != null) && (
+        <footer className="ca-dialog-foot">
+          {aside ?? <span />}
+          {/* The two names the styles have for a foot's buttons, until they have one. */}
+          <span className="ca-previewdlg-actions ca-idle-actions">{foot}</span>
+        </footer>
+      )}
+    </Box>
+  );
+  if (page) return dialog;
+  const over = (
     <div
       className="ca-scrim"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <Box
-        ref={box}
-        className={cx('ca-dialog', className)}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
-        // It takes the keyboard itself when nothing in it does, only so Tab starts inside it:
-        // it draws no ring for that.
-        tabIndex={-1}
-        style={{ outline: 'none' }}
-        onSubmit={
-          onSubmit &&
-          ((e: FormEvent) => {
-            e.preventDefault();
-            onSubmit();
-          })
-        }
-      >
-        <header className="ca-dialog-head">
-          <h2 id={id}>{title}</h2>
-          <Button variant="ghost" size="sm" icon="x" aria-label="Close" onClick={onClose} disabled={busy} />
-        </header>
-        {lede && <p className="ca-dialog-lede">{lede}</p>}
-        {children}
-        {/* One that does what it shows as it's used (a team's settings) has nothing for a foot. */}
-        {(foot != null || aside != null) && (
-          <footer className="ca-dialog-foot">
-            {aside ?? <span />}
-            {/* The two names the styles have for a foot's buttons, until they have one. */}
-            <span className="ca-previewdlg-actions ca-idle-actions">{foot}</span>
-          </footer>
-        )}
-      </Box>
+      {dialog}
     </div>
   );
-  return lifted ? createPortal(dialog, host.place ?? document.body) : dialog;
+  return lifted ? createPortal(over, host.place ?? document.body) : over;
 }
 
 /** One choice of a segmented control. */

@@ -52,11 +52,13 @@
   first.click();
   await until(() => q('[aria-label="What it asks of the bot"]'), 5000, 'schedule editor');
   check('it cannot be redirected', !q('[aria-label="The bot it wakes"]') && q('[aria-label="Only if this command succeeds and prints something"]').readOnly);
-  const schedName = q('.ca-scheddlg input');
+  // Over its settings, which stay under it.
+  const editor = q('.ca-scrim .ca-scheddlg');
+  const schedName = q('input', editor);
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(schedName, 'Morning sweep');
   schedName.dispatchEvent(new Event('input', { bubbles: true }));
-  q('.ca-scheddlg button[type="submit"]').click();
-  await until(() => q('.ca-botdlg .ca-botface-trigger'), 5000, 'back to its work');
+  q('button[type="submit"]', editor).click();
+  await until(() => !q('.ca-scrim') && q('.ca-botdlg .ca-botface-trigger'), 5000, 'back to its work');
   const savedWake = sent('bot_schedules').filter((a) => a.save);
   check('the schedule saves on its own machine only', savedWake.length === 1 && savedWake[0].bot === id && savedWake[0].save.name === 'Morning sweep' && savedWake[0].save.updatedAt === 120 && !sent('schedule_op').length);
 

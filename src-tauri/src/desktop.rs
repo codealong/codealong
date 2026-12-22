@@ -6,7 +6,7 @@
 //! bot across its sessions.
 //!
 //! A thing can also be dragged onto the desktop: a session off the bar's pills (floating or in the
-//! notch), a row out of a list in the main window, a bot's face out of the bots' band, a result out
+//! notch), a row out of a list in the main window, a bot out of the sidebar, a result out
 //! of the quick panel. Its card is pinned as the drag leaves its window and follows the pointer
 //! until the button comes up (`drag_out`); let go back over that window, the drag pinned nothing.
 //!
@@ -232,7 +232,7 @@ fn bot_heads(bot: &codealong_engine::bots::Item) -> Vec<String> {
 
 /// A bot's session and the sessions that work for it, where they're listed as their own, each
 /// lane cut down to them: its helpers, theirs, and the sessions you put under it. Its face says
-/// the most urgent of where they stand, as its face on the bots' band does (bots.ts `botBadge`).
+/// the most urgent of where they stand, as its row in the sidebar does (bots.ts `botBadge`).
 fn bot_lanes(shown: Shown, bot: &codealong_engine::bots::Item) -> Vec<Lane> {
     let heads = bot_heads(bot);
     let own = |s: &crate::model::Session| s.visitor.is_none() && !s.archived;

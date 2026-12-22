@@ -3,7 +3,7 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
-  var faces = function () { return all('.ca-botsband-face'); };
+  var faces = function () { return all('.ca-sidebot'); };
   var row = function () { return q('.ca-archived-bot'); };
   var ops = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'archive'; }); };
   // The engine publishes a new board after the current turn finishes.
@@ -39,14 +39,14 @@
     check('archives the bot itself', ops()[0].id === 'b-sec' && ops()[0].archived === true);
     await publish(true);
     await until(function () { return faces().length === 1; }, 5000, 'only the idle face remains');
-    check('hidden by default, with no archive button or count in the band', !row() && !/archived/i.test(q('.ca-botsband').textContent));
+    check('hidden by default, with no archive button or count under Bots', !row() && !/archived/i.test(q('.ca-orchestrators').textContent));
     q('.ca-viewmenu-btn').click();
     var toggle = await until(function () { return q('.ca-show-archived-bots input'); }, 3000, 'the checkbox in View');
     check('the last filter is off by default', !toggle.checked && q('.ca-viewmenu-filters').lastElementChild.contains(toggle));
     toggle.click();
     await until(row, 5000, 'the archived row');
     q('.ca-viewmenu-btn').click();
-    check('shown separately from idle, without a restore button or avatar in the band', /Archived/.test(row().textContent) && !q('button', row()) && faces().length === 1 && !q('[id$="::bot:b-rel"]'));
+    check('shown separately from idle, without a restore button or row in the sidebar', /Archived/.test(row().textContent) && !q('button', row()) && faces().length === 1 && !q('[id$="::bot:b-rel"]'));
     var chip = q('.ca-chip', row()).getBoundingClientRect();
     var lane = q('.ca-chips', row()).getBoundingClientRect();
     check('the badge stays visible beside a long status', chip.right <= lane.right + 1 && chip.top >= lane.top && chip.bottom <= lane.bottom + 1 && chip.left >= lane.left - 1);
@@ -58,7 +58,7 @@
     await until(function () { return ops().length === 2; }, 3000, 'restore requested');
     check('restores the same bot', ops()[1].id === 'b-sec' && ops()[1].archived === false);
     await publish(false);
-    await until(function () { return faces().length === 2 && !row(); }, 5000, 'back in the band');
+    await until(function () { return faces().length === 2 && !row(); }, 5000, 'back in the sidebar');
   }
   run().then(done).catch(stopped);
 })();

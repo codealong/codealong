@@ -21,8 +21,8 @@
   });
   (async function () {
     try {
-      var face = await until(function () { return q('.ca-botsband-face[aria-label*="Builder"]'); }, 20000, 'no remote bot');
-      check('the face names its home machine', face.getAttribute('aria-label').includes('Mac mini'));
+      var face = await until(function () { return q('.ca-sidebot[aria-label*="Builder"]'); }, 20000, 'no remote bot');
+      check('its row in the sidebar names its home machine', face.getAttribute('aria-label').includes('Mac mini'));
       face.click();
       var panel = await until(function () { return q('.ca-botinsp'); }, 5000, 'no remote conversation');
       check('the bot can be written to without a current session', !!q('.ca-composer-send', panel), panel.textContent);
@@ -34,7 +34,7 @@
       q('.ca-composer-send', panel).click();
       await until(function () { return sent; }, 3000, 'no send');
       check('send targets the stable bot on its home machine', sent.id === botId && sent.op === 'send' && sent.text === 'Check the build', JSON.stringify(sent));
-      q('.ca-botsband-new').click();
+      q('.ca-side-newbot').click();
       var select = await until(function () { return q('select[aria-label="Where helpers run"]'); }, 5000, 'no helper placement');
       check('local by default', select.value === '');
       check('automatic and specific machines available', !!q('option[value="auto"]', select) && /Mac mini/.test(select.textContent), select.textContent);
