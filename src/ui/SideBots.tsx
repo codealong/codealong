@@ -5,10 +5,11 @@
 // Sessions, its conversation in the panel; a right-click has its row's menu; resting on one shows a
 // card of where it stands, what it last said and its helpers (HoverCard.tsx); dragged among the
 // others it moves there, and out of the window it's pinned to the desktop (DesktopBot.tsx). A session
-// dragged onto one goes under it (SessionsView.tsx `botDropAt`).
+// dragged onto one goes under it, and onto New bot or the heading is made a bot (SessionsView.tsx
+// `botDropAt`).
 
 import { botBadge, botName, botPin, type BotBadge } from '../bots';
-import { isBotPage, openBotDialog, useBotDialog, useBotDropOver } from '../botDialog';
+import { isBotPage, isBotThere, NEW_BOT_DROP, openBotDialog, useBotDialog, useBotDropOver } from '../botDialog';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
 import type { Session } from '../types';
@@ -41,16 +42,17 @@ export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPl
   const over = useBotDropOver();
   // Its settings' page stands for the bot in place of the row Sessions has selected.
   const on = useBotDialog();
-  const page = isBotPage(on) ? (on === 'new' ? 'new' : on.id) : null;
+  const page = isBotPage(on) ? (isBotThere(on) ? on.id : 'new') : null;
   return (
     <>
-      {rail ? <span className="ca-rail-sep" aria-hidden="true" /> : <div className="ca-label ca-side-label ca-sidebots-label">Bots</div>}
+      {rail ? <span className="ca-rail-sep" aria-hidden="true" /> : <div className={cx('ca-label ca-side-label ca-sidebots-label', over === NEW_BOT_DROP && 'is-drop')} data-new-bot-drop>Bots</div>}
       <div className={cx('ca-sidebots', rail && 'is-rail')} {...drag.listProps}>
         {rows.map((r, i) => (
           <SideBot
             key={r.key}
             row={r}
             rail={rail}
+            moves={rows.length > 1}
             helpers={under.get(r.session.key) ?? []}
             active={page ? r.session.bot?.id === page : r.key === selectedKey}
             drop={!!over && r.session.bot?.id === over}
@@ -61,7 +63,7 @@ export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPl
           />
         ))}
       </div>
-      <button type="button" className={cx(rail ? 'ca-rail-btn' : 'ca-nav ca-side-newbot', page === 'new' && (rail ? 'is-on' : 'is-active'))} aria-label="New bot" title={NEW_BOT} onClick={() => openBotDialog('new')}>
+      <button type="button" className={cx(rail ? 'ca-rail-btn' : 'ca-nav ca-side-newbot', page === 'new' && (rail ? 'is-on' : 'is-active'), 'ca-sidebots-new', over === NEW_BOT_DROP && 'is-drop')} data-new-bot-drop aria-label="New bot" title={NEW_BOT} onClick={() => openBotDialog('new')}>
         <Icon name="plus" size={rail ? 16 : 14} />
         {!rail && <span className="ca-nav-label">New bot</span>}
       </button>
@@ -78,6 +80,8 @@ const BADGE_WORD: Record<BotBadge, string> = { needs: 'needs you', error: 'stopp
 interface SideBotProps {
   row: SessionItem;
   rail: boolean;
+  /** There are others to drag it among. */
+  moves: boolean;
   helpers: readonly SessionItem[];
   active: boolean;
   /** A session is held over it, to go under it. */
@@ -88,7 +92,7 @@ interface SideBotProps {
   onMenu: (row: SessionItem) => void;
 }
 
-function SideBot({ row, rail, helpers, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
+function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
@@ -123,6 +127,12 @@ function SideBot({ row, rail, helpers, active, drop, now, drag, onSelect, onMenu
         onMouseEnter={card.show}
         onMouseLeave={card.hide}
       >
+        {/* As a list's row shows it can be dragged, while there's another to drag it past. */}
+        {!rail && moves && (
+          <span className="ca-grip" aria-hidden="true">
+            <Icon name="grip-vertical" size={10} />
+          </span>
+        )}
         <span className="ca-sidebot-face">{s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={rail ? 20 : 16} /> : <Icon name="robot" size={rail ? 18 : 14} />}</span>
         {!rail && <span className="ca-nav-label">{name}</span>}
         {!quiet && (

@@ -15,7 +15,7 @@ import { botOp } from './api';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { reorderGroup } from './groups';
-import { listedStatus, listedUnder, sessionPrs } from './lanes';
+import { helpsAnAgent, listedStatus, listedUnder, sessionPrs } from './lanes';
 import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
 import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
@@ -604,6 +604,26 @@ export function sendToBot(b: Pick<BotItem, 'id' | 'name'>, text: string): Promis
  *  not a visitor copy, not a headless run, and not a bot's own session. */
 export function canAttachToBot(lane: Pick<Lane, 'device'>, s: Pick<Session, 'archived' | 'visitor' | 'headless' | 'bot'>): boolean {
   return !lane.device && !s.archived && !s.visitor && !s.headless && !s.bot;
+}
+
+/** Whether `s` in `lane` can be made a bot, going on as its first session: as `canAttachToBot`, and
+ *  working for nobody but you (the engine's `check_adopt`). */
+export function canBecomeBot(lane: Pick<Lane, 'device' | 'teammate'>, s: Pick<Session, 'archived' | 'visitor' | 'headless' | 'bot' | 'helper' | 'orchestrator'>): boolean {
+  return canAttachToBot(lane, s) && !lane.teammate && !helpsAnAgent(s) && !s.orchestrator;
+}
+
+/** What a new bot made of your session `s` starts out as, for you to change: named for it, on its
+ *  account, with a standing prompt that has it run the work it's on; its later sessions starting
+ *  in the repo's main checkout, which outlives the branch it's on (asked 2026-12-22), or where it
+ *  is with none on the board, and in a chat of their own for one in no repo. */
+export function botOfSession(s: Pick<Session, 'title' | 'account'>, lane: Lane, lanes: readonly Lane[]): Pick<Bot, 'name' | 'prompt' | 'folder' | 'account'> {
+  const main = lanes.find((l) => !l.device && l.origin === 'main' && l.repo === lane.repo && l.project === lane.project);
+  return {
+    name: s.title,
+    prompt: `You run “${s.title}” through to the end. Keep track of what’s done, what’s going on and what’s next. Start a helper for each piece of work that can go on by itself, check what comes back, and keep its branches and pull requests moving. Tell your user when something needs their decision, or the plan changes.`,
+    folder: lane.startsChats ? '' : (main ?? lane).path,
+    account: s.account,
+  };
 }
 
 /** The bot id `s` is currently a helper of, if any: by explicit attachment (`BotItem.attached`)

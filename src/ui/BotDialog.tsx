@@ -15,15 +15,15 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
-import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botUnsaved } from '../bots';
-import { closeBotDialog, holdBotPage, leaveBotPage, stayOnBotPage, useLeavingBotPage } from '../botDialog';
+import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botOfSession, botUnsaved } from '../bots';
+import { closeBotDialog, holdBotPage, leaveBotPage, stayOnBotPage, useLeavingBotPage, type BotOfSession } from '../botDialog';
 import { tildePath } from '../format';
 import { useLatest } from '../latest';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
-import type { Board, Bot, BotHomePlan, BotItem, DevicesView, PendingMove, StartPlace } from '../types';
+import type { Board, Bot, BotHomePlan, BotItem, DevicesView, Lane, PendingMove, StartPlace } from '../types';
 import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
@@ -106,6 +106,11 @@ function usePendingMove(id: string | undefined, onError: (words: string) => void
   return pending;
 }
 
+/** A new bot's draft, made of a session of yours (bots.ts `botOfSession`). */
+function newBotOf({ session, lane }: BotOfSession['of'], lanes: readonly Lane[]): Bot {
+  return { ...newBot(''), ...botOfSession(session, lane, lanes) };
+}
+
 /** Where the page's way back goes, by name, and showing its bot's conversation. */
 export interface BotPagePlace {
   back: string;
@@ -123,6 +128,10 @@ export interface BotDialogProps {
   page: BotPagePlace;
   /** The bot to change, or none for a new one. */
   bot: BotItem | null;
+  /** The session of yours a new one is made of, which goes on as its first. */
+  from?: BotOfSession['of'];
+  /** It was made of that session. */
+  onMade?: () => void;
   devices?: DevicesView | null;
   board: Board;
   now: number;
@@ -136,8 +145,10 @@ export interface BotDialogProps {
   linked?: LinkedSettings;
 }
 
-export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved, onShowSchedule, linked }: BotDialogProps) {
-  const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : newBot(folder)));
+export function BotDialog({ page, bot, from, onMade, board, devices, now, folder = '', onMoved, onShowSchedule, linked }: BotDialogProps) {
+  // As a new one starts out: what you write over it is yours to lose.
+  const [blank] = useState(() => (from ? newBotOf(from, board.lanes) : newBot(folder)));
+  const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : blank));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -158,7 +169,7 @@ export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved
 
   // Saved here, a picture drawn here and picked is its face, while its face is a picture, and what
   // it keeps watch over follows the bot as it's saved, a new one by the id it was given.
-  const saveHere = (b: Bot) => botOp({ op: 'save', bot: b }, b.drawn != null ? face.chosen : null).then((done) => watch.apply(done && 'slug' in done ? done.id : b.id));
+  const saveHere = (b: Bot) => botOp(from ? { op: 'adopt', bot: b, session: from.session.key } : { op: 'save', bot: b }, b.drawn != null ? face.chosen : null).then((done) => watch.apply(done && 'slug' in done ? done.id : b.id));
   const save = () => {
     setBusy(true);
     setError(null);
@@ -167,6 +178,7 @@ export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved
       () => {
         setBusy(false);
         closeBotDialog();
+        onMade?.();
       },
       (e: unknown) => {
         setBusy(false);
@@ -179,8 +191,8 @@ export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved
   // A schedule that wakes it shows in Schedules, the page going, once nothing Save would change
   // waits here: closing would lose it.
   const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed, picture: face.chosen != null });
-  // A new one holds something once it's named or told anything.
-  const holds = useLatest(() => busy || (bot ? unsaved(bot) : !!draft.name.trim() || !!draft.prompt.trim()));
+  // A new one holds something once you name it or tell it anything.
+  const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt));
   useEffect(() => holdBotPage(() => holds.current()), [holds]);
   const leaving = useLeavingBotPage();
   const savable = !!draft.name.trim() && !!draft.prompt.trim();
@@ -210,7 +222,7 @@ export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved
       // What a bot is, said once and short, as one is made, with the way round all these settings:
       // a session with Codealong's skill makes one from what you ask (`codealong bot add`). Where
       // one on another machine lives.
-      lede={bot ? linked?.lede : NEW_BOT_LEDE}
+      lede={bot ? linked?.lede : from ? `Your session “${from.session.title}” goes on as its first, with its conversation, where it is. The ones after it start where you say here, from its notes.` : NEW_BOT_LEDE}
       busy={busy}
       onClose={leaveBotPage}
       onSubmit={save}

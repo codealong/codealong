@@ -5,7 +5,7 @@
 
 import { botName, idleBots, type BotsShown } from '../bots';
 import type { BotItem } from '../types';
-import { Chip, Icon, Row, SectionHeader, SessionEmblem } from './primitives';
+import { Chip, cx, Icon, Row, SectionHeader, SessionEmblem } from './primitives';
 import type { SessionItem } from './SessionsView';
 
 interface BotsHeadingProps {
@@ -23,15 +23,22 @@ interface BotsHeadingProps {
   onToggle?: () => void;
   /** The row the panel shows, listed whether its bot is idle or not. */
   selectedKey: string | null;
+  /** A session is held over it, to be made a bot. */
+  drop: boolean;
 }
 
-export function BotsHeading({ bots, count, under, shown, onShown, folded, onToggle, selectedKey }: BotsHeadingProps) {
+export function BotsHeading({ bots, count, under, shown, onShown, folded, onToggle, selectedKey, drop }: BotsHeadingProps) {
   const active = shown === 'active';
   const idle = idleBots(bots, under).filter((r) => !active || r.key !== selectedKey);
   // Its caret has no toggle only while a search is on, which lists every bot (bots.ts
   // `botsListedRows`): the link then only counts them, as Pinned's does its snoozed pins.
   const hint = !folded && idle.length > 0 && <IdleBotsToggle idle={idle} shown={!active} onToggle={onToggle && (() => onShown(active ? 'all' : 'active'))} />;
-  return <SectionHeader label="Bots" count={count} hint={hint || undefined} folded={folded} onToggle={onToggle} />;
+  // A session let go on it is made a bot (SessionsView.tsx `botDropAt`).
+  return (
+    <div data-new-bot-drop className={cx('ca-bots-head', drop && 'is-drop')}>
+      <SectionHeader label="Bots" count={count} hint={hint || undefined} folded={folded} onToggle={onToggle} />
+    </div>
+  );
 }
 
 /** How many bots are idle, and a link to list their rows or hide them again, as Pinned's for its

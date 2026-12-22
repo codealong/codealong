@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeBotDialog, openBotDialog, useBotDialog } from '../botDialog';
 import type { BotsShown } from '../bots';
-import { setBotDropOver } from '../botDialog';
+import { NEW_BOT_DROP, setBotDropOver } from '../botDialog';
 import { bot as botItem, lane, session } from '../testing/fixtures';
 import type { Session } from '../types';
 import { BotsHeading } from './BotRows';
@@ -70,6 +70,12 @@ describe('the bots in the sidebar', () => {
     expect(rows(host).map((r) => r.textContent)).toEqual(['Bot quiet', 'Bot busy', 'Bot asking']);
   });
 
+  it('shows a grip only where there’s another to drag it past', () => {
+    expect(side([bot('one'), bot('two')]).host.querySelectorAll('.ca-sidebot > .ca-grip').length).toBe(2);
+    cleanup?.();
+    expect(side([bot('one')]).host.querySelector('.ca-grip')).toBeNull();
+  });
+
   it('shows their faces alone on the rail, each named to a reader', () => {
     const { host } = side([bot('notes', { listening: true })], { rail: true });
     const [face] = rows(host);
@@ -107,6 +113,10 @@ describe('the bots in the sidebar', () => {
     const { host } = side([bot('one'), bot('two')]);
     act(() => setBotDropOver('two'));
     expect(rows(host).map((r) => r.classList.contains('is-drop'))).toEqual([false, true]);
+    // Over New bot or the heading, it would be made one.
+    act(() => setBotDropOver(NEW_BOT_DROP));
+    expect(rows(host).some((r) => r.classList.contains('is-drop'))).toBe(false);
+    expect([...host.querySelectorAll('[data-new-bot-drop]')].map((r) => r.classList.contains('is-drop'))).toEqual([true, true]);
     act(() => setBotDropOver(null));
   });
 
@@ -153,6 +163,7 @@ function heading(bots: SessionItem[], over: { folded?: boolean; selectedKey?: st
       // A search withholds the caret's toggle (sectionFolds.ts `toggleFor`).
       onToggle={over.searching ? undefined : () => void seen.toggles++}
       selectedKey={over.selectedKey ?? null}
+      drop={false}
     />,
   );
   return { host, seen };

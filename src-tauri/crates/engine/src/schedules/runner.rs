@@ -968,7 +968,7 @@ pub fn claim(runs: &mut Runs, job: &Job) {
     runs.fired.retain(|f| !cause.fired.contains(&f.id));
 }
 
-fn apply_done(runs: &mut Runs, id: &str, done: Done) {
+pub(crate) fn apply_done(runs: &mut Runs, id: &str, done: Done) {
     let t = runs.of.entry(id.to_string()).or_default();
     if let Some(due) = done.due {
         t.last_due = Some(t.last_due.map_or(due, |d| d.max(due)));
@@ -1462,10 +1462,10 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
             // A session kept going (a bot's, a thread's) that has gone on long enough is taken
             // over from once its turn has ended: while it's at work or waiting on you, the run
             // waits for it, so nothing it asked you is put away unanswered and no turn is cut
-            // short. A bot's whose context has grown past the cap waits only for its turn: what it
+            // short, and one made a bot's of yours is told so first (`Track::adopted`). A bot's whose context has grown past the cap waits only for its turn: what it
             // asked you (`bot ask`, a reply that asks) goes on in its bot's conversation, which the
             // next session reads, and could hold it there for days (`automate::in_turn`).
-            Some(k) if busy(board, &k) && (in_turn(board, &k) || !full(board, s, &k)) => Some(k),
+            Some(k) if track.adopted || busy(board, &k) && (in_turn(board, &k) || !full(board, s, &k)) => Some(k),
             k => k.filter(|k| !stale(s, track, now) && !full(board, s, k)),
         },
         To::Bot => return Step::Bot { bot: s.run.bot.clone() },
@@ -2626,6 +2626,10 @@ mod tests {
         assert!(matches!(step_on(&bot, &on(Status::Working, over)), Step::Wait { key, needs_you: false } if key == "k"));
         assert!(matches!(step_on(&bot, &on(Status::Needs, over)), Step::Wait { key, needs_you: true } if key == "k"));
         assert!(full(&on(Status::Working, over), &bot, "k"), "past the cap all the same: the turn's end hands it over");
+        // One of yours made a bot's hasn't written notes, so it's told what it is first, however full.
+        let adopted = Track { adopted: true, ..track.clone() };
+        assert!(matches!(step_in(&on(Status::Idle, over), &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+        assert!(matches!(step_in(&on(Status::Working, over), &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Wait { key, .. } if key == "k"));
         // Its turn over, the next message starts a new session.
         assert!(matches!(step_on(&bot, &on(Status::Idle, over)), Step::Start { .. }), "{:?}", step_on(&bot, &on(Status::Idle, over)));
         // So it does while its bot asks you something (`bot ask`), which shows it as needing you

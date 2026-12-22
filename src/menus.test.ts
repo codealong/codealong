@@ -420,6 +420,11 @@ describe('sessionMenu', () => {
     expect(attachRun).toHaveBeenCalledWith('b-sec');
     expect(has(session({ archived: true }), 'Put under Security…', { attachBot })).toBe(false);
     expect(has(session({ bot: { id: 'b-sec', slug: 'sec', name: 'Security', n: 1, current: true, paused: false } }), 'Put under Security…', { attachBot })).toBe(false);
+    // Or made a bot of its own, where the window has the page for it: yours alone, not a helper.
+    expect(has(session(), 'Make it a bot…', { makeBot: noop })).toBe(true);
+    expect(has(session(), 'Make it a bot…')).toBe(false);
+    expect(has(session({ helper: { parent: 'claude:c:boss' } }), 'Make it a bot…', { makeBot: noop })).toBe(false);
+    expect(has(session({ archived: true }), 'Make it a bot…', { makeBot: noop })).toBe(false);
     // Renaming, where the window asks for a name and the harness keeps one.
     expect(has(session(), 'Rename…')).toBe(false);
     expect(has(session(), 'Rename…', { rename: noop })).toBe(true);
@@ -805,6 +810,7 @@ describe('what each window can do to a session', () => {
     deleteBot: ['main'],
     deleteSession: ['main'],
     attachBot: ['main'],
+    makeBot: ['main'],
     botSessions: ['main'],
   };
 
@@ -834,6 +840,7 @@ describe('what each window can do to a session', () => {
     deleteBot: noop,
     deleteSession: noop,
     attachBot: { bots: [], run: noop },
+    makeBot: noop,
     botSessions: () => ({ past: [], show: noop }),
     worktrees: lanes,
     pin: { label: 'Pin session', run: noop },
@@ -880,7 +887,7 @@ describe('what each window can do to a session', () => {
     const plain = labels(sessionMenu(lane(), mine, base));
     const more = (menu: Menu) => labels(sessionMenu(lane(), mine, canOf(menu))).filter((l) => l !== '-' && !plain.includes(l));
     expect(Object.fromEntries(Object.entries(MENUS).map(([name, menu]) => [name, more(menu)]))).toEqual({
-      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…', 'Select 2 finished', 'Delete…'],
+      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Make it a bot…', 'Merge #7 and done…', 'Select 2 finished', 'Delete…'],
       'the quick panel': ['Open in main window', 'Reply here', 'Move to worktree ›', 'Labels ›', 'Rename…', 'Pin to desktop'],
       'a pill on the bar': ['Fix login · api', 'Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],
       'a card on the desktop': ['Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],

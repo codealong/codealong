@@ -25,7 +25,7 @@ import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './sn
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
-import { underBotMenu } from './bots';
+import { canBecomeBot, underBotMenu } from './bots';
 import type { AccountInfo, BotItem, ForkPoint, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
 import { botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
@@ -78,6 +78,8 @@ export interface SessionCan {
   /** Asks whether to delete a session for good (sessionDelete.ts `openSessionDelete`). */
   deleteSession?: (s: Session) => void;
   /** Puts an existing session under a bot as its helper (botDialog.ts `openBotAttach`). */
+  /** Makes a bot of a session of yours (botDialog.ts `openBotOf`). */
+  makeBot?: () => void;
   attachBot?: { bots: readonly BotItem[]; run: (botId: string) => void };
   /** The earlier sessions of the bot whose session it is that the window can show, and what shows
    *  one, where the window shows a bot's conversation in its session's panel (the main window):
@@ -172,7 +174,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'archiveBot', 'editBot', 'deleteBot', 'deleteSession', 'attachBot', 'botSessions'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'archiveBot', 'editBot', 'deleteBot', 'deleteSession', 'attachBot', 'makeBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -350,6 +352,8 @@ export interface SessionActions {
   own?: MenuAction;
   /** Puts an existing local session under a bot as its helper (`underBotMenu`). */
   underBot?: MenuAction | MenuGroup;
+  /** Makes it a bot, going on as its first session (`canBecomeBot`). */
+  makeBot?: MenuAction;
   /** Its labels: each one checked while it wears it (`labelsMenu`). */
   labels?: MenuGroup;
   /** Puts labels on it and takes others off, by name (ahead.ts `labelAhead`), from the labels
@@ -679,6 +683,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Kept on the Mac it runs on too, for good: its agent can still read it and send to it.
     own: s.helper && !s.archived ? { label: 'Make it my own', run: () => void said(`Making ${s.title} your own…`, ownSessions([s.key]).then(() => `“${s.title}” is a session of your own now.`)) } : undefined,
     underBot: underBotMenu(lane, s, can.attachBot),
+    makeBot: can.makeBot && canBecomeBot(lane, s) ? { label: 'Make it a bot…', run: can.makeBot } : undefined,
     // Closed, it's done with for now, as one marked seen is: a window working through what
     // waits on you goes on.
     close: closable(s)
@@ -819,7 +824,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
+  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
   ['delete'],
 ] as const;

@@ -71,7 +71,7 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     let all = wake_messages(track, &attached, &messages);
     let mut cause = cause;
     cause.codealong |= track.queued.as_ref().is_some_and(|q| q.codealong);
-    let sent = prompt::send(&all);
+    let sent = words_for(s, track, &all, support);
     // Started afresh, or on the account you said it may start on across a boundary (cross.rs); a
     // bot on one account goes on where its session was moved while its own is out (switch.rs).
     let on = super::switch::moved_on(board, cfg, s, &engine.archived(), now);
@@ -175,6 +175,16 @@ fn wake_messages(track: &Track, attached: &[String], messages: &[String]) -> Vec
         .collect()
 }
 
+/// What a bot's session that's there is sent: `messages`, and first, to one of yours made a bot's
+/// that hasn't been told so (`Track::adopted`), who it is now.
+fn words_for(s: &Schedule, track: &Track, messages: &[String], support: &Path) -> String {
+    if !track.adopted || messages.is_empty() {
+        return prompt::send(messages);
+    }
+    let notes = super::folder_in(support, &s.id).join("notes.md");
+    prompt::adopted(&s.name, s.bot.as_deref().unwrap_or_default(), &s.run.prompt, &notes, track.n.max(1), messages)
+}
+
 /// What waits for a bot's session: what waited already, and this.
 fn waiting(track: &Track, cause: &Cause, messages: Vec<String>, now: i64) -> Queued {
     let mut q = track.queued.clone().unwrap_or(Queued { at: now, ..Queued::default() });
@@ -220,7 +230,7 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     delivered_msgs.extend(attached);
     let count = delivered_msgs.len().max(q.why.len());
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
-    let sent = prompt::send(&delivered_msgs);
+    let sent = words_for(s, track, &delivered_msgs, &support);
     // On the account you said it may start on across a boundary, a session of its own (cross.rs);
     // on one account, where its session was moved while its own is out (switch.rs).
     let on = super::switch::moved_on(&board, cfg, s, &engine.archived(), now);
@@ -511,6 +521,29 @@ mod tests {
         let cx = runner::Cx { cfg: &cfg, noticed: &Default::default(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
         let (jobs, _, _) = runner::plan_in(&file, &runs, &board, &Default::default(), &cx, now_ms(), &crate::schedules::rule::Local);
         assert!(matches!(jobs.as_slice(), [runner::Job::Deliver { queued, .. }] if queued.messages.len() == 2), "{jobs:?}");
+    }
+
+    /// A session of yours made a bot is told what it is with the first of what's sent to it, which
+    /// it's told until something has gone, and never again.
+    #[test]
+    fn a_session_made_a_bot_is_told_so_once() {
+        let dir = crate::fixtures::scratch("bot-adopted");
+        let bot = super::super::Bot { id: "b-1".into(), slug: "kestrel".into(), name: "Kestrel".into(), prompt: "Watch the deploys.".into(), ..Default::default() };
+        let s = super::super::schedule(&bot);
+        let mut runs = schedules::Runs::default();
+        runs.of.insert("b-1".into(), Track { thread: Some("claude:atlas:k".into()), n: 1, adopted: true, ..Track::default() });
+        let sent = |runs: &schedules::Runs| words_for(&s, &runs.of["b-1"], &["Write your notes.".into()], &dir);
+        let done = |outcome: Outcome| Done { record: Some(runner::record(&Cause::default(), outcome, "", Some("claude:atlas:k".into()))), ..Done::default() };
+        let text = sent(&runs);
+        assert!(text.starts_with("Your user has made this session a bot.") && text.contains("Watch the deploys.") && text.contains("in its session 1.") && text.ends_with("Write your notes."), "{text}");
+        assert!(prompt::glance(&text).is_some(), "it shows as Codealong's own, on a card");
+        // Waiting for its turn, or failing, tells it nothing.
+        for outcome in [Outcome::Queued, Outcome::Failed] {
+            runner::apply_done(&mut runs, "b-1", done(outcome));
+            assert!(sent(&runs).starts_with("Your user has made"), "{outcome:?}");
+        }
+        runner::apply_done(&mut runs, "b-1", done(Outcome::Sent));
+        assert_eq!(sent(&runs), "Write your notes.");
     }
 
     /// A session grown past the context cap hands over as one started afresh does: the next is told

@@ -6,7 +6,7 @@
 
 import type { Dispatch, SetStateAction } from 'react';
 import { sessionItemOf, type HelperCount, type ListRow, type RunCount, type SideCount } from './boardLists';
-import { openBotArchive, openBotAttach, openBotDelete, openBotDialog } from './botDialog';
+import { openBotArchive, openBotAttach, openBotDelete, openBotDialog, openBotOf } from './botDialog';
 import { openSessionDelete } from './sessionDelete';
 import type { RefKind } from './canvas/model';
 import type { MenuAction, MenuSpec } from './contextMenu';
@@ -128,6 +128,7 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDelete(bot);
     },
+    makeBot: () => openBotOf(s, lane),
     attachBot: board?.bots?.length ? { bots: board.bots.filter((b) => b.archivedAt == null && !b.id.startsWith('@')), run: (botId) => openBotAttach({ botId, session: s, lane }) } : undefined,
     botSessions: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);

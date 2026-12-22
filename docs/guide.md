@@ -7874,6 +7874,18 @@ sent to it: by the schedules that wake it, by you, by other sessions and by the 
 So rather than fill in New bot, you can start a session and ask it for the bot you want, as New
 bot's page says: it makes one with these.
 
+A session of yours can become a bot too, when what it's on has grown into something that goes on: an
+epic it should see through, say. Drag it onto the **Bots** heading in Sessions or onto **New bot** in
+the sidebar, or pick **Make it a bot…** in its menu. New bot's page opens filled in from it: its
+name, its account, a standing prompt that has it run the work, and the repo's main checkout, which
+outlives the branch it's on, for the sessions after it. Nothing changes until you press **Make bot**.
+The session then goes on as the bot's first, with its conversation, where it is: Codealong tells it
+that it's a bot now and how one works, and has it write what it knows into its notes, which the next
+session goes on from, before any other takes over. The bot's own conversation begins there; what was
+said before is in the session. Dragged onto a bot instead, it goes under that bot as its helper. A
+helper, a headless run, an archived session, a session a schedule keeps going, or one on another
+machine can't become a bot, and no agent can make a bot of a session of yours.
+
 A bot's folder (`bots/<id>/` in Codealong's data folder, which `bot notes` and `bot show` name) is
 its home for whatever it keeps between sessions: its notes (`notes.md`), and runbooks, a state file
 for each of its duties, the scripts it runs, reports and scratch, in folders of their own if it
@@ -7957,8 +7969,8 @@ active ones are listed: a bot stays while it needs you, waits on your turn, list
 while the panel shows it. **Show N idle** at the heading's right end lists the idle ones too (its
 tooltip names them), as Pinned's Show N snoozed does, and **Hide idle** puts them away again; your
 choice is kept as your bots' order is. While a search is on, every bot is listed, so a helper it
-finds under an idle bot shows. The bots go by name until you drag one above or below another, in the
-sidebar or in Sessions (or move its row with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
+finds under an idle bot shows. The bots go by name until you drag one above or below another, by its row in
+the sidebar or in Sessions (or move its row with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
 new bot going after the rest. A bot's row is its session's, saying what it's
 doing and where it works, listing under it only the helpers that want you (asking you something —
 kept there, not in Needs you, though Next and the count of what waits still take it — stopped with

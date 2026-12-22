@@ -61,7 +61,7 @@ afterEach(() => {
 function mount() {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  act(() => root.render(<BotPageHost board={board()} devices={devices} now={Date.now()} back="Sessions" setToast={() => {}} onShowSchedule={(id) => shown.push(id)} onShowBot={() => {}} />));
+  act(() => root.render(<BotPageHost board={board()} devices={devices} now={Date.now()} back="Sessions" setToast={() => {}} onShowSchedule={(id) => shown.push(id)} onShowBot={() => {}} onShowSession={() => {}} />));
   cleanup = () => act(() => root.unmount());
   return host;
 }

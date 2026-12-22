@@ -926,6 +926,44 @@ members = [{ account = "work" }]
     assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
 }
 
+/// Your session made a bot goes on as the bot's first: numbered 1, its conversation beginning now
+/// rather than with what it said as yours, and asked for its notes, once. Only you do it, of a
+/// session that's yours alone; and with nothing taken, no bot is left.
+#[test]
+fn a_session_of_yours_made_a_bot_goes_on_as_its_first() {
+    let dir = support("adopt");
+    let cfg = Config::default();
+    let mut mine = session("claude:claude:epic");
+    mine.title = "Move checkout to the new API".into();
+    let mut helper = session("claude:claude:help");
+    helper.helper = Some(crate::model::Helper { parent: Some("claude:claude:epic".into()), pr: None, report: true, yours: false });
+    let mut run = session("claude:claude:run");
+    run.headless = true;
+    let board = Board { lanes: vec![lane("/r/app", vec![mine, helper, run, session("claude:claude:kept")])], ..Board::default() };
+    let of = |key: &str, name: &str| Op::Adopt { bot: Bot { name: name.into(), prompt: "Run the move.".into(), ..Bot::default() }, session: key.into() };
+
+    assert!(apply_op_in(&dir, of("claude:claude:epic", "Checkout"), Some("claude:claude:x"), Some(&board), &cfg, 100).unwrap_err().to_string().contains("Only your user"));
+    assert!(apply_op_in(&dir, of("claude:claude:help", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("works for another session"));
+    assert!(apply_op_in(&dir, of("claude:claude:run", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("headless"));
+    assert!(apply_op_in(&dir, of("claude:claude:gone", "Checkout"), None, Some(&board), &cfg, 100).is_err());
+    schedules::change_runs_in(&dir, |r| r.of.entry("s-1".into()).or_default().thread = Some("claude:claude:kept".into())).unwrap();
+    assert!(apply_op_in(&dir, of("claude:claude:kept", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("keeps"));
+    assert!(apply_op_in(&dir, of("claude:claude:epic", " "), None, Some(&board), &cfg, 100).is_err(), "it needs a name");
+    assert!(load_in(&dir).unwrap().bots.is_empty(), "nothing refused leaves a bot");
+
+    let OpResult::Bot(b) = apply_op_in(&dir, of("claude:claude:epic", "Checkout"), None, Some(&board), &cfg, 100).unwrap() else { panic!() };
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    let t = &runs.of[&b.id];
+    assert_eq!((t.thread.as_deref(), t.thread_since, t.n, t.adopted), (Some("claude:claude:epic"), Some(100), 1, true));
+    assert!(matches!(runs.fired.as_slice(), [f] if f.schedule == b.id && f.codealong && f.text.contains("into your notes now")), "{:?}", runs.fired);
+    let now = sessions(&load_in(&dir).unwrap(), &runs);
+    assert!(now["claude:claude:epic"].current && now["claude:claude:epic"].n == 1);
+    let log = voice::read_in(&dir, &b.id);
+    assert!(log[0].text.contains("Move checkout to the new API"), "{log:?}");
+    assert_eq!(voice::known(&log, "claude:claude:epic", 1), voice::Known::Read(100), "what it said as yours isn't the bot's");
+    assert!(apply_op_in(&dir, of("claude:claude:epic", "Again"), None, Some(&board), &cfg, 101).unwrap_err().to_string().contains("keeps"), "it's one bot's");
+}
+
 #[test]
 fn archive_blocks_wakes_and_restore_keeps_the_thread_and_skips_missed_runs() {
     let dir = support("archive");

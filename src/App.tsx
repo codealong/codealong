@@ -1127,7 +1127,7 @@ export function App() {
             }
           />
         )}
-        <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} />
+        <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} onShowSession={(laneId, key) => reveal.current({ kind: 'session', laneId, key })} />
       </div>
       {/* The window's status bar: what every account has left, what's under way
           and what isn't working, at its foot, out of the way of what you read and act on. */}
