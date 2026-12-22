@@ -1293,6 +1293,7 @@ mod tests {
             requested_by: None,
             requested_at: None,
             reviewers_asked: Vec::new(),
+            team_asks: Vec::new(),
             snoozed_until: None, snoozed_wake: None,
             nudge: state.is_open(),
             nudge_by_default: false,

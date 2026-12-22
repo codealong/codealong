@@ -62,7 +62,7 @@ function Publish({ project, view: v, change, busy }: Props) {
       setOpts({ ...opts, [field]: on });
     }} />{label}</label>;
   }
-  const off = { activity: false, titles: false, todos: false, conversations: false, helpers: false, agentLinks: false };
+  const off = { activity: false, titles: false, todos: false, conversations: false, helpers: false, agentLinks: false, agentAsks: false };
   return <div className="ca-team-group">
     <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
@@ -76,6 +76,8 @@ function Publish({ project, view: v, change, busy }: Props) {
       {option('todos', 'Project todo titles and completion, including unlinked todos')}
       {option('agentLinks', 'Let agents on this Mac send links to shared sessions')}
       {opts.agentLinks && <p>Agents can send a direct message with a link to an existing session on this team. They can’t change access or include files.</p>}
+      {option('agentAsks', 'Let agents on this Mac ask teammates about a PR')}
+      {opts.agentAsks && <p>Agents can send a teammate one short question about a PR in these repositories, in their own words and without asking you first. The PR waits on them until they answer it on GitHub.</p>}
       {opts.conversations && <p className="ca-team-callout">Conversation text may contain secrets or code. People can keep copies after you stop sharing.</p>}
     </>}
     <div className="ca-team-line">

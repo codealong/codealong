@@ -334,6 +334,16 @@ describe('boardAhead', () => {
     expect(boardAhead(merged, [change({ kind: 'pr-merge', key: asked.key })])).toBe(merged);
   });
 
+  it('takes a teammate’s agent’s question away with a review, but not one asked after it, and snoozes a PR for one', () => {
+    const q = (id: string, at: number) => ({ id, project: 'Northwind', from: 'Sam', text: 'Ship it?', at });
+    const pr = fx.prItem({ key: 'northwind/shop#12', reviewRequested: false, teamAsks: [q('before', NOW - 60_000), q('after', NOW + 60_000)] });
+    const board = fx.board({ prs: [pr] });
+    const [left] = boardAhead(board, [change({ kind: 'pr-review', key: pr.key, verdict: 'comment', commit: null })]).prs;
+    expect(left.teamAsks?.map((a) => a.id)).toEqual(['after']);
+    const [snoozed] = boardAhead(board, [change({ kind: 'review-snooze', keys: [pr.key], until: NOW + 900_000 })]).prs;
+    expect(snoozed.snoozedUntil).toBe(NOW + 900_000);
+  });
+
   it('takes a PR you reviewed out of what waits on your review as it’s asked', () => {
     const asked = fx.prItem({ number: 1, reviewRequested: true, snoozedUntil: null });
     const other = fx.prItem({ number: 2 });

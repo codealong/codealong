@@ -3,7 +3,7 @@
 // they fold into a single "Ready to merge". The PRs view also flags the rows that are your move.
 
 import { absolute, count } from './format';
-import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrComment, PrDeploy, PrItem, PrimaryBy, PrState, PrStopped, StaleApproval, Turn } from './types';
+import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrComment, PrDeploy, PrItem, PrimaryBy, PrState, PrStopped, StaleApproval, TeamAsk, Turn } from './types';
 
 /** A pill's color: green for approved and passing, amber for what needs you, red for failing. */
 export type PrTone = 'ready' | 'pass' | 'attn' | 'alert' | 'plain' | 'quiet' | 'merged';
@@ -41,6 +41,8 @@ export interface PrFacts {
   staleApproval?: StaleApproval;
   /** Whose move it is, where its review state doesn't say (`turnPill`). */
   turn?: Turn;
+  /** What teammates' agents asked you about it (`questionPill`). */
+  teamAsks?: TeamAsk[];
   /** How far a merged one has gone toward production, where its repo records deploys
    *  (`mergedPill`). */
   deploy?: PrDeploy;
@@ -125,11 +127,31 @@ function reReviewPill(pr: PrFacts): PrPill | null {
 
 const isOpen = (state: PrState) => state !== 'merged' && state !== 'closed';
 
+/** Something is asked of you on it: your review, or an answer to a teammate's agent (model
+ *  `PrItem::asks_you`). It waits on you for either, and is snoozed and dealt with alike. */
+export function asksYou(pr: { reviewRequested?: boolean; teamAsks?: TeamAsk[] }): boolean {
+  return !!pr.reviewRequested || !!pr.teamAsks?.length;
+}
+
 /** Codealong's agent hasn't finished reviewing the PR's commit (autoreview.rs, `[reviews] auto`):
  *  it's out of what waits on you until it has, as a snoozed review is until its time (model.rs
- *  `PrItem::waits_on_review`). */
-export function heldForAgent(pr: { autoReview?: { holds?: boolean } }): boolean {
-  return !!pr.autoReview?.holds;
+ *  `PrItem::waits_on_review`). One a teammate's agent asked you about isn't: no review answers
+ *  that. */
+export function heldForAgent(pr: { autoReview?: { holds?: boolean }; teamAsks?: TeamAsk[] }): boolean {
+  return !!pr.autoReview?.holds && !pr.teamAsks?.length;
+}
+
+/** Who asked, in words, as the engine says it (`TeamAsk::asker`). */
+export const askerOf = (a: TeamAsk): string => (a.bot ? `${a.bot}, ${a.from}’s bot` : `${a.from}’s agent`);
+
+/** What teammates' agents asked you about it, each on a line, for a title. */
+const questionWords = (asks: TeamAsk[]) => asks.map((a) => `${askerOf(a)} asks: ${a.text}`).join('\n');
+
+/** A teammate's agent waits on your answer, ahead of where its review stands: someone's waiting
+ *  for your words, which no review state says. */
+function questionPill(pr: PrFacts): PrPill | null {
+  if (!pr.teamAsks?.length || !isOpen(pr.state)) return null;
+  return reviewPillOf('attn', pr.teamAsks.length === 1 ? 'Question' : `${pr.teamAsks.length} questions`, questionWords(pr.teamAsks), 'help');
 }
 
 /** Codealong's agent is reviewing the commit the PR is at: one it holds out of what waits on you
@@ -146,7 +168,7 @@ export function reviewUnderWay(pr: Pick<PrFacts, 'autoReview' | 'headOid'>): boo
   return a?.stage === 'reviewing' && !!pr.headOid && a.head === pr.headOid;
 }
 
-type AgentFacts = Pick<PrFacts, 'state' | 'reviewRequested' | 'autoReview' | 'headOid'>;
+type AgentFacts = Pick<PrFacts, 'state' | 'reviewRequested' | 'autoReview' | 'headOid' | 'teamAsks'>;
 
 /** Codealong's agent approves the commit someone else's PR is at, and the PR waits on your review:
  *  what's asked of you is a sign-off (autoreview.rs `approved`). */
@@ -218,7 +240,7 @@ function reviewPill(pr: PrFacts): PrPill {
   const pill = reviewPillOf;
   // A draft that asks for your review is reviewed too ([reviews] drafts): where the agent stands
   // says more than Draft, which its chip's icon still says.
-  const agent = agentPill(pr);
+  const agent = questionPill(pr) ?? agentPill(pr);
   if (agent) return agent;
   const turn = turnPill(pr);
   if (turn) return turn;
@@ -269,8 +291,10 @@ export interface ReviewMark {
  *  while it only awaits review, for a draft, whose icon says so, or once it's merged or closed. A
  *  worktree's PR (`Pr`) has only its state and its approvals to go by; the board's (`PrItem`)
  *  says what's asked of you. */
-export function reviewMark(pr: Pick<PrItem, 'state'> & Partial<Pick<PrItem, 'reviewRequested' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'headOid' | 'lastReview' | 'mine' | 'staleApproval' | 'turn'>>): ReviewMark | null {
-  if (!isOpen(pr.state) || pr.state === 'draft') return null;
+export function reviewMark(pr: Pick<PrItem, 'state'> & Partial<Pick<PrItem, 'reviewRequested' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'headOid' | 'lastReview' | 'mine' | 'staleApproval' | 'turn' | 'teamAsks'>>): ReviewMark | null {
+  if (!isOpen(pr.state)) return null;
+  if (pr.teamAsks?.length && !pr.snoozedUntil) return { key: 'asked', tone: 'attn', icon: 'help', title: questionWords(pr.teamAsks) };
+  if (pr.state === 'draft') return null;
   if (heldForAgent(pr)) {
     const before = approvedBefore(pr);
     return { key: 'agent', tone: 'pending', icon: 'hourglass', title: before ? `${rereviewWords(before)}: it waits on your sign-off once the agent approves them` : 'Codealong’s agent is reviewing it: it waits on your review once that’s done' };
@@ -345,9 +369,10 @@ export function prPills(pr: PrFacts): PrPill[] {
   if (prReady(pr)) {
     const why = [pr.state === 'approved' ? 'Approved' : null, c.passed > 0 ? `${plural(c.passed, 'check')} passed` : null, 'no conflicts'].filter(Boolean).join(', ');
     const ready: PrPill = { key: 'ready', tone: 'ready', icon: 'merge', text: 'Ready to merge', short: null, title: `${why[0].toUpperCase()}${why.slice(1)}: GitHub can merge it` };
-    // Where the agent stands goes beside it, else whose move it is, else, asked for your review
-    // again, Re-review: a review it waits on isn't to be taken for one done.
-    const first = agentPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
+    // A teammate's agent's question goes beside it, else where the agent stands, else whose move
+    // it is, else, asked for your review again, Re-review: a review it waits on isn't to be taken
+    // for one done.
+    const first = questionPill(pr) ?? agentPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
     return [first, ready].filter((p): p is PrPill => p !== null);
   }
   const base = pr.base ?? 'its base';
@@ -416,7 +441,7 @@ export function worstFirst<P extends StandFacts & { updatedAt: number }>(prs: re
 export function prFlag(pr: PrItem): 'ready' | 'attn' | 'alert' | null {
   if (!isOpen(pr.state)) return null;
   // A review you snoozed waits until its time, and one the agent is on until it's done.
-  if (pr.reviewRequested && !pr.snoozedUntil && !heldForAgent(pr)) return 'attn';
+  if (asksYou(pr) && !pr.snoozedUntil && !heldForAgent(pr)) return 'attn';
   if (!pr.mine) return null;
   // A merge you snoozed waits until its time, as a review does.
   if (prReady(pr)) return pr.snoozedUntil ? null : 'ready';

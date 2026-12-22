@@ -19,6 +19,7 @@ import { snoozeAhead, snoozedFrom, snoozeReviewsAhead } from './ahead';
 import { showMain, todoOp } from './api';
 import type { MenuAction, MenuGroup } from './contextMenu';
 import { readBy, readerOf } from './insights';
+import { asksYou } from './prStatus';
 import type { Pr, PrItem, Session, SessionLimit, SnoozeWake, Todo } from './types';
 
 const MIN = 60_000;
@@ -314,7 +315,7 @@ export function autoSnooze(
  * review or merge (mirrors src-tauri/crates/engine/src/autosnooze.rs `for_pr`).
  */
 export function autoPrSnooze(
-  pr: Pick<PrItem, 'state' | 'reviewRequested'> & Partial<Pick<PrItem, 'number' | 'checks' | 'waitsToMerge' | 'additions' | 'deletions' | 'changedFiles'>>,
+  pr: Pick<PrItem, 'state' | 'reviewRequested'> & Partial<Pick<PrItem, 'teamAsks' | 'number' | 'checks' | 'waitsToMerge' | 'additions' | 'deletions' | 'changedFiles'>>,
   now: number,
 ): AutoSnooze {
   const num = pr.number != null ? `#${pr.number}` : 'this PR';
@@ -329,7 +330,7 @@ export function autoPrSnooze(
     const until = nextMorning(now).getTime();
     return { until, wake: 'pr-activity', short: morningShort(now), label: `Until ${untilWords(until, now)}`, why: `draft PR ${num}; wakes early on updates`, tier: 1 };
   }
-  if (pr.waitsToMerge && !pr.reviewRequested) {
+  if (pr.waitsToMerge && !asksYou(pr)) {
     return { until: now + HOUR, short: '1h', label: 'For 1 hour', why: `${num} is ready to merge; check back in 1 hour`, tier: 3 };
   }
   const large = (pr.additions ?? 0) + (pr.deletions ?? 0) >= 500 || (pr.changedFiles ?? 0) >= 15;
@@ -549,12 +550,12 @@ export function todoSnoozeMenu(t: Pick<Todo, 'id' | 'snoozedUntil'>, now: number
  *  that waits on you to merge it (`PrItem.waitsToMerge`): Auto snooze first, the times, and Wake
  *  now for one that's snoozed already. None for any other PR. */
 export function reviewSnoozeMenu(
-  pr: Pick<PrItem, 'key' | 'reviewRequested' | 'waitsToMerge' | 'state' | 'snoozedUntil'> & Partial<Pick<PrItem, 'number' | 'snoozedWake' | 'checks' | 'additions' | 'deletions' | 'changedFiles'>>,
+  pr: Pick<PrItem, 'key' | 'reviewRequested' | 'waitsToMerge' | 'state' | 'snoozedUntil'> & Partial<Pick<PrItem, 'teamAsks' | 'number' | 'snoozedWake' | 'checks' | 'additions' | 'deletions' | 'changedFiles'>>,
   now: number,
   onDone: SnoozeOpts['onDone'],
   chords = false,
 ): MenuGroup | undefined {
-  if (!(pr.reviewRequested || pr.waitsToMerge) || pr.state === 'merged' || pr.state === 'closed') return undefined;
+  if (!(asksYou(pr) || pr.waitsToMerge) || pr.state === 'merged' || pr.state === 'closed') return undefined;
   const until = pr.snoozedUntil;
   const words = snoozedWords(pr, now);
   const label = pr.reviewRequested ? (until ? `Review snoozed until ${words}` : 'Snooze review') : until ? `Snoozed until ${words}` : 'Snooze';

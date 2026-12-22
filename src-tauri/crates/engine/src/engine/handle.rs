@@ -710,6 +710,11 @@ impl Handle {
         let _ = self.tx.send(Msg::Terminals);
     }
 
+    /// What teammates' agents ask you about PRs changed (sharing/network/requests.rs).
+    pub fn team_asks_changed(&self) {
+        let _ = self.tx.send(Msg::TeamAsks);
+    }
+
     /// What the board lists of the listenings may have changed (listen.rs).
     pub fn listenings_changed(&self) {
         let _ = self.tx.send(Msg::Listenings);

@@ -153,6 +153,8 @@ Commands:
                 by hand. A session is linked by itself when its records show it made,
                 edited or commented on the PR (`gh pr create` and the like), or when it
                 worked in a worktree on the PR's branch while the PR was open
+  team          The people you share a project with (Team). `sessions team` lists what
+                they share, and `session share` points one to a session
   preview       A worktree's app, to open in the browser: the URL set for it, the Chrome
                 profile it opens in, and whether a server in its folder serves it now.
                 Set the URL when you know where the worktree's app opens (you started
@@ -5699,6 +5701,80 @@ Options:
 
       --wake
           Wake it now, ending its snooze
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong team
+
+```
+The people you share a project with (Team). `sessions team` lists what they share, and
+`session share` points one to a session
+
+Usage: codealong team [OPTIONS] <COMMAND>
+
+Commands:
+  ask   Ask a teammate one question about a PR: something only they can say (a decision,
+        a check of something they own), when a review request on GitHub wouldn't tell
+        them what you need. The PR waits on them in Codealong with your question over
+        its box, said to be an agent's, until they answer on the PR or put it away.
+        Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>` has
+        your session told of it. Asking again about the same PR replaces your question.
+        It goes at once, to each of their computers, or waits here until one connects.
+        Needs a person's permission in Team settings > Sharing on this computer, and a
+        PR in a repo the project shares. Never put secrets in it
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong team ask
+
+```
+Ask a teammate one question about a PR: something only they can say (a decision, a check
+of something they own), when a review request on GitHub wouldn't tell them what you
+need. The PR waits on them in Codealong with your question over its box, said to be an
+agent's, until they answer on the PR or put it away. Their answer comes on the PR:
+`codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it. Asking again
+about the same PR replaces your question. It goes at once, to each of their computers,
+or waits here until one connects. Needs a person's permission in Team settings > Sharing
+on this computer, and a PR in a repo the project shares. Never put secrets in it
+
+Usage: codealong team ask [OPTIONS] --pr <PR> <TO> <QUESTION>
+
+Arguments:
+  <TO>
+          A unique teammate name or first name, with or without @
+
+  <QUESTION>
+          The question: what you need from them and why, in a sentence or two (up to
+          1,000 characters)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --pr <PR>
+          The PR: its URL, owner/name#number, or a number (#123) in the repo of the
+          current folder's worktree
 
       --table
           Tables, even when piped

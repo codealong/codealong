@@ -359,6 +359,8 @@ pub enum Msg {
     Terminals,
     /// A listening started, ended, or has something new to say of itself (listen.rs `glances`).
     Listenings,
+    /// What teammates' agents ask you about PRs changed (sharing/network/requests.rs `open`).
+    TeamAsks,
     /// A read of a folder's files came back after the scan that asked for it went on (held.rs).
     Landed,
     /// A background repo scan finished (`engine/reposcan.rs`), or none when it fell over or its
@@ -1229,6 +1231,7 @@ impl Engine {
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
+                Ok(Msg::TeamAsks) => self.mark_dirty("teammates' questions"),
                 Ok(Msg::BeginHandOver { from, copy, leg_id, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, leg_id, was_pinned, reply),
                 Ok(Msg::VerifyArchiveOp { key, op_id, reply }) => {
                     let _ = reply.send(self.on_verify_archive_op(&key, op_id));

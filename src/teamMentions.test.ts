@@ -35,7 +35,7 @@ describe('inline mentions', () => {
   it('uses the person behind a computer, and only the intended person in a DM', () => {
     const v: TeamView = {host: 'a', room: 'r', waiting: false, online: true, pending: [], active: [], unread: [],
       channels: [], messages: [], queued: [], error: null, localKeys: {},
-      options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false}, members: [...members, person('a', 'Me'), person('mini', 'Computer')], me: 'a', identity: {owners: {mini: 'b'}, requests: [], requesting: null}};
+      options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false, agentAsks: false}, members: [...members, person('a', 'Me'), person('mini', 'Computer')], me: 'a', identity: {owners: {mini: 'b'}, requests: [], requesting: null}};
     expect(mentionPeople(v)).toEqual(members);
     expect(mentioned('@Sam @Alex', mentionPeople(v, 'mini'))).toEqual(['b']);
   });
@@ -46,7 +46,7 @@ describe('bots the team may ask', () => {
     ({member, feed: {worktrees: [], todos: []}, presence: {looking: null, typing: false, bots}});
   const room = (over: Partial<TeamView> = {}): TeamView => ({host: 'a', room: 'r', waiting: false, online: true, pending: [], unread: [],
     channels: ['general'], messages: [], queued: [], error: null, localKeys: {}, me: 'a',
-    options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false},
+    options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false, agentAsks: false},
     members: [person('a', 'Alex'), person('b', 'Sam Chen'), person('mini', 'Mac mini')], identity: {owners: {mini: 'b'}, requests: [], requesting: null},
     active: [at('a', [{id: 'y', name: 'Notes'}]), at('b', [{id: 't', name: 'Triage', emoji: '🦉'}]), at('mini', [{id: 'm', name: 'Deploys'}])], ...over});
 

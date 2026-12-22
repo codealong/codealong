@@ -160,7 +160,7 @@ pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prom
 pub use own::{back_message, nest_own, review_file};
 #[cfg(test)]
 pub use own::held_message;
-pub use project::{apply, asked_again, failure_streak_notices, reviewers, reviews_for, to_come, written, WrittenReview};
+pub use project::{apply, asked_again, done_elsewhere, failure_streak_notices, submissions, reviewers, reviews_for, to_come, written, WrittenReview};
 
 pub fn path() -> PathBuf {
     support_dir().join("reviews.json")
@@ -1836,6 +1836,7 @@ mod tests {
             requested_by: None,
             requested_at: Some(NOW - 60_000 + n as i64),
             reviewers_asked: Vec::new(),
+            team_asks: Vec::new(),
             snoozed_until: None, snoozed_wake: None,
             nudge: false,
             nudge_by_default: false,

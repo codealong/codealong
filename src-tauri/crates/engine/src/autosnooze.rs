@@ -500,6 +500,7 @@ mod tests {
         let base = PrItem {
             key: "o/r#7".into(), repo_slug: "o/r".into(), repo: "r".into(), project: "P".into(), number: 7, title: "T".into(), url: String::new(),
             state: PrState::Open, author: None, mine: false, review_requested: true, requested_by: None, requested_at: None, reviewers_asked: vec![],
+            team_asks: Vec::new(),
             snoozed_until: None, snoozed_wake: None, nudge: false, nudge_by_default: false, watched: false, review_first: false, waits_to_merge: false,
             taken_over: false, primary: None, primary_by: None, head: "f".into(), base: None, checks: Checks::default(), merge: Merge::Clean,
             additions: 20, deletions: 10, changed_files: 2, created_at: 0, updated_at: 0, merged_at: None, closed_at: None, lanes: vec![],

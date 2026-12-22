@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentApproves, approvedBefore, asksFor, chipWord, commentPreview, commentText, commentsToAsk, heldForAgent, mayApprove, nudgeKind, nudgeMerges, nudgeWords, prFlag, prPills, prReady, primaryHere, primaryWords, reviewedBefore, reviewMark, reviewersWords, staleWords, withMerges, yourReview, yourVerdictStands, type PrFacts } from './prStatus';
+import { asksYou, agentApproves, approvedBefore, asksFor, chipWord, commentPreview, commentText, commentsToAsk, heldForAgent, mayApprove, nudgeKind, nudgeMerges, nudgeWords, prFlag, prPills, prReady, primaryHere, primaryWords, reviewedBefore, reviewMark, reviewersWords, staleWords, withMerges, yourReview, yourVerdictStands, type PrFacts } from './prStatus';
 import * as fx from './testing/fixtures';
 import type { LastReview, PrComment, PrDeploy, PrItem, Turn } from './types';
 
@@ -530,5 +530,30 @@ describe('agentApproves', () => {
     expect(prPills(pr)[0]).toMatchObject({ text: 'Agent approves', tone: 'pass' });
     expect(chipWord(pr)).toBe('Agent approves');
     expect(prPills(asked({ ...approving, approves: null }, { state: 'changes' }))[0].text).toBe('Changes requested');
+  });
+});
+
+describe('a teammate’s agent’s question', () => {
+  const teamAsks = [{ id: 'q', project: 'Northwind', from: 'Sam', text: 'Is the retry limit right?', at: 5 }];
+  const pr = item({ mine: false, teamAsks });
+
+  it('has the PR ask you, though GitHub asks nobody and an agent of yours is reviewing it', () => {
+    expect(asksYou(pr)).toBe(true);
+    expect(asksYou({ ...pr, teamAsks: [] })).toBe(false);
+    const held = { ...pr, autoReview: { stage: 'reviewing' as const, head: '309811a', at: 0, rounds: 1, holds: true } };
+    expect(heldForAgent(held)).toBe(false);
+    expect(heldForAgent({ ...held, teamAsks: undefined })).toBe(true);
+    expect(prFlag(held)).toBe('attn');
+    expect(prFlag({ ...held, snoozedUntil: 9 })).toBeNull();
+  });
+
+  it('is what its pill and its chip’s mark say, whose and which', () => {
+    expect(prPills(pr).find((p) => p.key === 'review')).toMatchObject({ text: 'Question', tone: 'attn', title: 'Sam’s agent asks: Is the retry limit right?' });
+    const two = { ...pr, teamAsks: [...teamAsks, { ...teamAsks[0], id: 'r', bot: 'Triage' }] };
+    expect(prPills(two).find((p) => p.key === 'review')).toMatchObject({ text: '2 questions', title: expect.stringContaining('Triage, Sam’s bot asks') });
+    // Beside Ready to merge, which said nothing of the question.
+    expect(prPills({ ...pr, merge: 'clean', checks: checks({ passed: 12 }) }).map((p) => p.text)).toEqual(['Question', 'Ready to merge']);
+    expect(reviewMark(pr)).toMatchObject({ key: 'asked', title: 'Sam’s agent asks: Is the retry limit right?' });
+    expect(prPills({ ...pr, state: 'merged' }).some((p) => p.text === 'Question')).toBe(false);
   });
 });

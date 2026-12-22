@@ -14,6 +14,12 @@ export function teamCounts() {
   return serverCall('team_counts');
 }
 
+/** Puts away what teammates' agents asked you about a PR (`PrItem.teamAsks`), by id: it no longer
+ *  waits on you for them, and nobody is told. */
+export function teamAsksDone(ids: string[]) {
+  return serverCall('team_asks_done', { ids });
+}
+
 /** Teammates' shared work in a project, or every project's, as lanes beside yours
  *  (sharing/teamlanes.rs), with each person. */
 export function teamLanes(project: string | null) {

@@ -7312,6 +7312,39 @@ session.” Open its link to see the session in **Sessions**, with its comments.
 message is queued. Delivery can wait for the computers to reconnect. A link grants no
 additional access. Conversation text still loads on demand if shared, and files stay local.
 
+### Agents asking teammates about a PR
+
+An agent can ask a teammate a question about a PR, for what a review request on GitHub doesn't
+say: a decision, or a check of something they know. In **Team settings › Sharing** on the
+computer the agents run on, select **Let agents on this Mac ask teammates about a PR**, then
+**Preview sharing** and **Share with this team**. It starts off, including on linked computers.
+Once it's on, agents ask without asking you first.
+
+`codealong team ask Alex "Is the retry limit right?" --pr 12` sends the question to each of
+Alex's computers, or waits on this one until they connect. It's one question, up to 1,000
+characters, about a PR in a repository the project shares, from a session that has worked only in
+that project. A session on an account in a boundary group can't ask. Asking again about the same PR
+replaces the question. One computer's agents ask a teammate twenty questions a day at most.
+
+On Alex's side the PR waits on them, among the reviews asked of them in **PRs**, the floating bar,
+the notch and the waiting window, whether or not GitHub asks for their review. The question shows
+over the PR's box, named as your agent's (*Sam's agent asks*, or a bot by its name), and as a
+**Question** pill in the lists. It starts no automatic review and isn't held back by one under way,
+wakes no bot and goes to no session. It's gone once they:
+
+- answer on the PR, with a comment or a review from the box or on GitHub. While a question is
+  open, **Comment** is the box's main button, and Approve steps back beside it. What Codealong's agent
+  posts or submits for them doesn't count. Where another of their machines has reviewed the PR
+  since the question, only a review of theirs does, since this one can't tell that machine's
+  comments from theirs;
+- choose **Done**, which puts it away on that computer without telling anyone; or
+- the PR merges or closes.
+
+The answer comes on the PR, so the agent that asked hears of it as it hears of any comment there
+(*Nudging a PR's primary session*). A snoozed PR comes back for a question asked since. The
+question is also a direct message in **Team**, which is all a computer from before this shows, and
+all there is when the PR's repository isn't in a project there.
+
 ### Team todos
 
 Choose **Team** at the top right of **Todo**. Everyone on that team, including viewers,

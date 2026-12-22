@@ -9,7 +9,7 @@ import { dueChoices } from '../due';
 import { openInMenu, opensInEditor } from '../editors';
 import { count } from '../format';
 import { seenable } from '../lanes';
-import { mayApprove } from '../prStatus';
+import { asksYou, mayApprove } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { reviewsSnoozeMenu } from '../snooze';
 import { reviewChange, STATUSES, STATUS_WORD, todosPrompt, waitingChange, type TodoOp } from '../todos';
@@ -96,7 +96,7 @@ export interface PrsActions {
 /** Whether you're asked to review it, or it waits on you to merge it, and it's still open: what
  *  Snooze takes. */
 function asksYourReview(p: PrItem): boolean {
-  return (p.reviewRequested || !!p.waitsToMerge) && p.state !== 'merged' && p.state !== 'closed';
+  return (asksYou(p) || !!p.waitsToMerge) && p.state !== 'merged' && p.state !== 'closed';
 }
 
 export function prsActions(prs: PrItem[], can: PrsCan): PrsActions {

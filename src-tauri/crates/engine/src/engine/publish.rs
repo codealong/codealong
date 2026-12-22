@@ -52,6 +52,9 @@ impl Engine {
             nudge_by_default: self.cfg.pull_requests.nudge_by_default,
             nudge_by_default_in: self.team_files.settings(&self.cfg.repos).nudges_by_default(),
             agent_posts: self.reviews.prs.values().flat_map(|t| t.rounds.iter().filter_map(|r| r.comment.clone())).collect(),
+            agent_submitted: crate::autoreview::submissions(&self.reviews, &self.machines),
+            reviewed_elsewhere: crate::autoreview::done_elsewhere(&self.machines),
+            team_asks: crate::sharing::network::requests::open().as_ref().clone(),
         }
     }
 
@@ -875,6 +878,7 @@ mod tests {
             requested_by: None,
             requested_at: None,
             reviewers_asked: Vec::new(),
+            team_asks: Vec::new(),
             snoozed_until: None,
             snoozed_wake: None,
             nudge: true,

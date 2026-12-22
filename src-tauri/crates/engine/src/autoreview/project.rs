@@ -177,8 +177,43 @@ pub(super) fn back_with_you(pr: &PrItem, t: &Tracked) -> bool {
 /// and, through its feed, on your other machines (`back_there`).
 pub(super) fn submitted_for_you(t: &Tracked) -> Option<codealong_peer::pr::Submitted> {
     let (r, s) = t.rounds.iter().rev().find_map(|r| Some((r, r.submitted.as_ref().filter(|s| s.failed.is_none())?)))?;
-    let by_hand = s.by_hand.unwrap_or_else(|| r.ended_at.is_none_or(|posted| s.at - posted > SUBMITS_WITHIN_MS));
-    (!by_hand).then(|| codealong_peer::pr::Submitted { head: r.head.clone(), verdict: s.verdict.into(), at: s.at })
+    (!by_hand(r, s)).then(|| codealong_peer::pr::Submitted { head: r.head.clone(), verdict: s.verdict.into(), at: s.at })
+}
+
+/// Whether round `r`'s review was submitted from the PR's box, yours, as `Submission::by_hand`
+/// says, or for one kept from before it did, as it came later than Codealong submits one.
+fn by_hand(r: &Round, s: &Submission) -> bool {
+    s.by_hand.unwrap_or_else(|| r.ended_at.is_none_or(|posted| s.at - posted > SUBMITS_WITHIN_MS))
+}
+
+/// When reviews were submitted for you by themselves, by PR (`pr_key`): every one of this
+/// machine's, and the latest of each of your others. They answer no question a teammate's agent
+/// asked you (board/teamasks.rs).
+pub fn submissions(store: &Store, machines: &Machines) -> HashMap<String, Vec<i64>> {
+    let here = store.prs.iter().flat_map(|(key, t)| {
+        t.rounds.iter().filter_map(move |r| r.submitted.as_ref().filter(|s| s.failed.is_none() && !by_hand(r, s)).map(|s| (key.clone(), s.at)))
+    });
+    let there = shared_reviews(machines).filter_map(|(key, r)| Some((key, r.submitted.as_ref()?.at)));
+    let mut out: HashMap<String, Vec<i64>> = HashMap::new();
+    for (key, at) in here.chain(there) {
+        out.entry(key).or_default().push(at);
+    }
+    out
+}
+
+/// When another machine of yours last finished a review of each PR (`PrLinks::reviewed_elsewhere`).
+pub fn done_elsewhere(machines: &Machines) -> HashMap<String, i64> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for (key, at) in shared_reviews(machines).filter_map(|(key, r)| Some((key, r.last_done?))) {
+        let latest = out.entry(key).or_insert(at);
+        *latest = at.max(*latest);
+    }
+    out
+}
+
+/// What each of your other machines says of its reviews of a PR, by `pr_key`.
+fn shared_reviews(machines: &Machines) -> impl Iterator<Item = (String, &codealong_peer::pr::SharedReview)> {
+    machines.others.iter().flat_map(|m| &m.prs).filter_map(|c| Some((pr_key(&c.key), c.shared_review.as_ref()?)))
 }
 
 /// Whether review `s`, submitted for you as a comment or a request for changes, brings a PR that

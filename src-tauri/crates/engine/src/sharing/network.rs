@@ -7,6 +7,7 @@ pub mod botasks;
 pub mod links;
 mod mesh;
 mod people;
+pub mod requests;
 mod computers;
 pub(crate) use computers::computer_link;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,8 @@ struct State {
     live: BTreeMap<String, Live>,
     /// What this computer's bots have been asked by their teams (botasks.rs), once read.
     asks: Option<botasks::Asks>,
+    /// The teammates' questions the board has shown on their PRs (requests.rs `answered_since`).
+    shown: BTreeSet<String>,
 }
 
 struct Service {
@@ -629,6 +632,7 @@ impl Service {
                 });
             }
             self.bot_asks();
+            self.team_asks();
             std::thread::park_timeout(Duration::from_secs(2));
         }
     }

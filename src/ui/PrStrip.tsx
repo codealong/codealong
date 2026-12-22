@@ -21,6 +21,7 @@ import { useLatest } from '../latest';
 import * as menus from '../menus';
 import { agentsWords } from '../agentReview';
 import { verdictWords } from '../prDraft';
+import { asksYou } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { reviewItems } from '../review';
 import { AUTO_SNOOZE_CHORD, autoPrSnooze, autoSnoozeIn, reviewSnoozeMenu } from '../snooze';
@@ -69,7 +70,7 @@ export function prActions(pr: PrItem, box: PrBox, { report, lanes, usage, review
       },
       true,
     ),
-    autoSnooze: (pr.reviewRequested || pr.waitsToMerge) && pr.state !== 'merged' && pr.state !== 'closed' ? autoPrSnooze(pr, now) : undefined,
+    autoSnooze: (asksYou(pr) || pr.waitsToMerge) && pr.state !== 'merged' && pr.state !== 'closed' ? autoPrSnooze(pr, now) : undefined,
     github: { label: 'Open on GitHub', run: () => void openUrl(pr.url).catch((e: unknown) => report.error(errorText(e))) },
   };
 }

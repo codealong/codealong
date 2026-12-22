@@ -10,7 +10,7 @@
 
 import { shortOf } from './devices';
 import { agoPhrase, middleTruncate } from './format';
-import { heldForAgent } from './prStatus';
+import { asksYou, heldForAgent } from './prStatus';
 import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snoozedApart, unattended, waitingOnHelpers, waitsFinished } from './lanes';
 import { inOrder, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
 import { itemSection, sectionOf, todoItem, type TodoItem, type TodoSectionId } from './todos';
@@ -122,11 +122,11 @@ export type QueueRow = SessionRow | ReviewRow;
 
 /** When a review began waiting on you, as the queue keeps it for the ones dealt with (queue.ts
  *  `Handled`): the latest request to you, else the PR's last update. */
-export const reviewSince = (pr: PrItem) => pr.requestedAt ?? pr.updatedAt;
+export const reviewSince = (pr: PrItem) => Math.max(pr.requestedAt ?? 0, ...(pr.teamAsks ?? []).map((a) => a.at)) || pr.updatedAt;
 
 /** A review asked of you whose repo puts reviews first: ahead of everything else that waits. A PR
  *  of yours that waits on you to merge it never is. */
-export const firstReview = (pr: PrItem) => !!pr.reviewFirst && !!pr.reviewRequested && !heldForAgent(pr);
+export const firstReview = (pr: PrItem) => !!pr.reviewFirst && asksYou(pr) && !heldForAgent(pr);
 
 /** The open PRs that wait on your review, and yours that wait on you to merge them
  *  (`PrItem.waitsToMerge`), your snoozed ones and the ones Codealong's agent is still reviewing
@@ -137,7 +137,7 @@ export function reviewRows(board: Board, project: string): ReviewRow[] {
   const reviewsOn = kinds.includes('reviews');
   const mergesOn = kinds.includes('merges');
   if (!reviewsOn && !mergesOn) return [];
-  const isReview = (p: PrItem) => p.reviewRequested && !heldForAgent(p);
+  const isReview = (p: PrItem) => asksYou(p) && !heldForAgent(p);
   const isMerge = (p: PrItem) => !isReview(p) && !!p.waitsToMerge;
   return (board.prs ?? [])
     .filter((p) => ((reviewsOn && isReview(p)) || (mergesOn && isMerge(p))) && p.state !== 'merged' && p.state !== 'closed' && !p.snoozedUntil && (project === ALL_PROJECTS || p.project === project))

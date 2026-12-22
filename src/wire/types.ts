@@ -601,6 +601,16 @@ noReview?: boolean, };
 
 export type AskView = { key: string, short: string, name: string, code: string, };
 
+export type Asked = { project: string, recipient: string, computers: number, 
+/**
+ * One of their computers is connected now. It waits on this one until then.
+ */
+online: boolean, 
+/**
+ * It took the place of what this agent asked about the PR before.
+ */
+again: boolean, };
+
 export type AtLogin = "off" | "on" | "approve";
 
 export type Attachment = { kind: AttachmentKind, 
@@ -4754,6 +4764,12 @@ requestedAt?: number | null,
  */
 reviewersAsked?: Array<string>, 
 /**
+ * What teammates' agents asked you about it and you haven't answered, the longest wait first
+ * (board/teamasks.rs). It waits on you while there's one, whether or not GitHub asks for your
+ * review, and starts no automatic review of its own (`review_requested`).
+ */
+teamAsks?: Array<TeamAsk>, 
+/**
  * You snoozed your review from Codealong until then (`board::apply_review_snoozes`): it's
  * out of Review requested, the floating bar's reviews and the mark until the time comes.
  */
@@ -5061,7 +5077,7 @@ icon?: string | null, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 
-export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, todos: boolean, agentLinks: boolean, };
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, todos: boolean, agentLinks: boolean, agentAsks: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -7751,6 +7767,28 @@ export type Target = { id: string, icon: string, label: string, detail: string |
 group: string, };
 
 export type TeamActivity = { member: string, presence: TeamPresence, feed: ProjectFeed, };
+
+export type TeamAsk = { 
+/**
+ * The team message that asked, by which Done puts it away.
+ */
+id: string, 
+/**
+ * The project whose team it was asked in.
+ */
+project: string, 
+/**
+ * The teammate whose agent asked, by name.
+ */
+from: string, 
+/**
+ * The bot of theirs that asked, by name; none for a session.
+ */
+bot?: string, text: string, 
+/**
+ * When it reached this machine.
+ */
+at: number, };
 
 export type TeamCfg = { 
 /**
