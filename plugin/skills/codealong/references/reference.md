@@ -3986,7 +3986,10 @@ Commands:
               permission prompts where your session doesn't), Codealong's server holds
               the message for up to a day and puts a Resume & send confirmation on the
               target session for its user to approve or decline (the answer says it's
-              held; don't send it again). Archived sessions are never resumed or held
+              held; don't send it again). A helper your session marked done (`session
+              done`) comes back from Done for its message, with its conversation and
+              worktree, while those are kept. One its user marked done or archived never
+              is, nor is it held
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -4333,7 +4336,9 @@ permission prompts take its messages without asking). When automatic resuming is
 the target skips permission prompts where your session doesn't), Codealong's server
 holds the message for up to a day and puts a Resume & send confirmation on the target
 session for its user to approve or decline (the answer says it's held; don't send it
-again). Archived sessions are never resumed or held
+again). A helper your session marked done (`session done`) comes back from Done for its
+message, with its conversation and worktree, while those are kept. One its user marked
+done or archived never is, nor is it held
 
 Usage: codealong session send [OPTIONS] <KEY> [MESSAGE]
 

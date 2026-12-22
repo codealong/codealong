@@ -2612,7 +2612,12 @@ waits?: boolean,
 /**
  * Why the sweep keeps that worktree, as it last found: "its pull request is open".
  */
-held?: string, };
+held?: string, 
+/**
+ * The session that started it marked it done (`codealong session done <key>`), not you: that
+ * one's next message brings it back (engine agentdone.rs `comes_back_for`).
+ */
+byStarter?: boolean, };
 
 export type DoneOutcome = { 
 /**

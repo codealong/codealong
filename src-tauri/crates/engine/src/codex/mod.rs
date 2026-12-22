@@ -1794,7 +1794,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let key = Session::key_for(Harness::Codex, "studio", id);
         let now = crate::util::now_ms();
-        let seen = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false }], ..Default::default() };
+        let seen = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false, by_starter: false }], ..Default::default() };
         let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
         let mut reader = Reader::default();
         reader.scan(accounts, &look);
@@ -1821,7 +1821,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let key = Session::key_for(Harness::Codex, "studio", id);
         let now = crate::util::now_ms();
-        let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false }], ..Default::default() };
+        let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false, by_starter: false }], ..Default::default() };
         // Every file here is older than the look reads by itself.
         let look = Look { seen: &shelved, since: now + crate::util::DAY_MS, now, ps: Default::default() };
         let mut reader = Reader::default();
@@ -1872,7 +1872,7 @@ mod tests {
 
         // Codex moved one; the other it kept, open elsewhere (`archived_in_codex`).
         std::fs::rename(live.join(name(moved)), archived.join(name(moved))).unwrap();
-        let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key(moved), at: now, only_here: false, done: false }, crate::state::ArchivedSession { key: key(kept), at: now, only_here: true, done: false }], ..Default::default() };
+        let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key(moved), at: now, only_here: false, done: false, by_starter: false }, crate::state::ArchivedSession { key: key(kept), at: now, only_here: true, done: false, by_starter: false }], ..Default::default() };
         let look = Look { seen: &shelved, ..look };
         reader.archives_changed(accounts, &look);
         assert_eq!(listed(&reader, &look), [(key(moved), true), (key(kept), true)]);

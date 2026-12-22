@@ -935,6 +935,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
         return to_value(sent);
     }
     unarchive_to_send(engine, c, key);
+    let came_back = back_for_its_starter(engine, c.from, key)?;
     let prompt_at_before = engine.read(|b| b.session(key).map(|(_, s)| s.last_prompt_at).unwrap_or(0));
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
@@ -943,7 +944,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
     let side_sender = sender.clone();
     let to_bot = ToBot::of(engine, c.from, key, &p.text);
     let mut outgrown = false;
-    let (mut sent, answered_question) = dispatch_side_or_send(
+    let went = dispatch_side_or_send(
         || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
         || match to_outgrown_bot(engine, c.from, key, &p.text, &support, cfg) {
             Some(went) => {
@@ -952,7 +953,11 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
             }
             None => crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
         },
-    )?;
+    );
+    if came_back && went.is_err() {
+        put_back_done(engine, key);
+    }
+    let (mut sent, answered_question) = went?;
     crate::paging::replied(c.from, key, Some(&sent));
     if answered_question {
         note_talking(engine, c, key);
@@ -1003,9 +1008,9 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
 /// Takes a session out of the archive as it's sent something, before it's sent: you took it up
 /// again, and a harness may not go on with one it archived (Codex resumes no archived thread).
 /// Not for an agent's message here, which never resumes a session you archived (send.rs
-/// `wakes`), and has one that takes it in active again, which ends an archive in Codealong by
-/// itself. A send goes on when this fails, saying nothing of it: the message is what was asked
-/// for, and the session still shows archived.
+/// `wakes`), only one it marked done itself (`back_for_its_starter`). A send goes on when this
+/// fails, saying nothing of it: the message is what was asked for, and the session still shows
+/// archived.
 pub(super) fn unarchive_to_send(engine: &Handle, c: &Call, key: &str) {
     let archived = engine.find_session(key).is_some_and(|(_, s)| s.archived);
     if !unarchives(c.from, archived) {
@@ -1020,6 +1025,40 @@ pub(super) fn unarchive_to_send(engine: &Handle, c: &Call, key: &str) {
 /// Whether a message from `from` takes a session out of the archive (`unarchive_to_send`).
 pub(super) fn unarchives(from: &From, archived: bool) -> bool {
     archived && !matches!(from, From::Command(_))
+}
+
+/// Takes a session out of Done for a message from the one that started it and marked it done
+/// (agentdone.rs `comes_back_for`), before it's sent, as news on a PR of its does (nudges.rs
+/// `bring_back`): a bot files a helper once it has read its reply, and your feedback on what it
+/// made comes after. True when it did. Any other archived session stays where it was put, and the
+/// agent is told so: the board a send reads doesn't list one, and would say it's gone. One that
+/// moved is left to the send, which names its copy.
+pub(super) fn back_for_its_starter(engine: &Handle, from: &From, key: &str) -> Result<bool, String> {
+    let From::Command(by) = from else { return Ok(false) };
+    let Some((_, s)) = engine.find_session(key).filter(|(_, s)| s.archived && s.moved_to.is_none()) else { return Ok(false) };
+    if !by.as_deref().is_some_and(|by| crate::agentdone::comes_back_for(&s, by, crate::util::now_ms())) {
+        return Err(format!(
+            "{} is done with: its user marked it done or archived it, or what was kept of it is gone. A message from another session doesn't bring it back, so nothing was sent. Its user can, by replying to it; or start a new session (`codealong start`), which can read what this one did with `codealong session transcript {key}`.",
+            send::quoted(&s.title)
+        ));
+    }
+    engine.archive(key, false).map_err(words)?;
+    Ok(true)
+}
+
+/// Puts a session `back_for_its_starter` took out of Done back there, as what was sent didn't go:
+/// left out, it would sit in its starter's list with nothing asked of it. Not one that started
+/// all the same.
+fn put_back_done(engine: &Handle, key: &str) {
+    if !engine.find_session(key).is_some_and(|(_, s)| !s.archived && !s.live) {
+        return;
+    }
+    match engine.archive(key, true) {
+        Ok(_) => {
+            engine.mark_done(vec![key.to_string()], true);
+        }
+        Err(e) => eprintln!("Couldn't put {key} back in Done after a message to it didn't go: {e:#}"),
+    }
 }
 
 /// Takes away the replies suggested for a session and any tag on it, when it has either, as its

@@ -474,7 +474,7 @@ mod tests {
             };
             write_rollout(sess_dir.join(format!("rollout-{file_stamp}-{active_id}.jsonl")), active_id, "Active codex task");
             write_rollout(arch_dir.join(format!("rollout-{file_stamp}-{arch_id}.jsonl")), arch_id, "Archived codex task");
-            seen.archived.push(crate::state::ArchivedSession { key: Session::key_for(Harness::Codex, name, arch_id), at: now, only_here: false, done: false });
+            seen.archived.push(crate::state::ArchivedSession { key: Session::key_for(Harness::Codex, name, arch_id), at: now, only_here: false, done: false, by_starter: false });
         }
 
         // Two OpenCode accounts.

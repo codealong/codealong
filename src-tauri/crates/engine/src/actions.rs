@@ -1258,6 +1258,50 @@ mod tests {
         }
     }
 
+    /// A message from the session that started a helper and marked it done takes it out of Done
+    /// first, as the board a send reads lists nothing archived: it once said the helper "isn't on
+    /// the board any more" (2026-12-22). What doesn't go puts it back. One its user put away stays
+    /// there, with why.
+    #[test]
+    fn a_helper_its_starter_marked_done_is_brought_back_for_its_message() {
+        use crate::model::{DoneKept, Helper, Session, Status};
+        let (boss, key) = ("claude:northwind:boss", "claude:northwind:helper");
+        let at = crate::util::now_ms();
+        let done = |by_starter: bool| Session {
+            archived: true,
+            live: false,
+            status: Status::Stopped,
+            helper: Some(Helper { parent: Some(boss.into()), report: true, ..Default::default() }),
+            done: Some(DoneKept { at, until: at + 3 * crate::util::DAY_MS, by_starter, ..Default::default() }),
+            ..crate::fixtures::session(key)
+        };
+        let on = |s: Session| Handle::for_tests_archiving(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![crate::fixtures::session(boss), s])], ..Default::default() });
+        let from = From::Command(Some(boss.into()));
+
+        let (engine, moved) = on(done(true));
+        assert_eq!(back_for_its_starter(&engine, &from, key), Ok(true));
+        assert!(engine.read(|b| b.session(key).is_some_and(|(_, s)| !s.archived)), "listed again, for the send to find");
+        assert_eq!(back_for_its_starter(&engine, &from, key), Ok(false), "back already");
+        assert_eq!(*moved.lock().unwrap(), [(key.to_string(), false)]);
+
+        // Its account isn't in these settings, so nothing goes: it's Done again.
+        let (engine, moved) = on(done(true));
+        let params = json!({ "text": "Make the logo bigger." });
+        assert!(send_prompt(&engine, &Call { key, params: &params, from: &from }).is_err());
+        assert_eq!(*moved.lock().unwrap(), [(key.to_string(), false), (key.to_string(), true)]);
+
+        for (s, from) in [(done(false), from.clone()), (Session { done: None, ..done(true) }, from.clone()), (done(true), From::Command(Some("claude:northwind:other".into()))), (done(true), From::Command(None))] {
+            let (engine, moved) = on(s);
+            let why = back_for_its_starter(&engine, &from, key).unwrap_err();
+            assert!(why.contains("nothing was sent") && why.contains(&format!("codealong session transcript {key}")), "{why}");
+            assert!(moved.lock().unwrap().is_empty());
+        }
+        // Yours is `unarchive_to_send`'s, and one that moved is the send's, which names its copy.
+        assert_eq!(back_for_its_starter(&on(done(false)).0, &From::Here, key), Ok(false));
+        let moved_on = Session { moved_to: Some("claude:atlas:copy".into()), ..done(true) };
+        assert_eq!(back_for_its_starter(&on(moved_on).0, &from, key), Ok(false));
+    }
+
     /// What you write to a bot's session goes in its conversation as yours, as a send and a resume
     /// on it both note it (`ToBot`): a resume once didn't, and the turn it began showed as one you
     /// didn't start, folded away, with nothing of what you wrote. From a window or your phone, as

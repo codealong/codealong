@@ -267,8 +267,9 @@ or Cursor.
   resumes are turned off (or the target skips permission prompts where your session doesn't),
   Codealong holds your message for up to a day and shows a Resume & send card on the target
   session for your user to approve or decline — the answer says it's held, so don't send it
-  again. Archived sessions are never resumed or held. A new session is `codealong start`, with
-  your user's say-so.
+  again. A helper you marked done comes back from Done for your message (*Helpers*); one your
+  user marked done or archived never is, nor is it held. A new session is `codealong start`,
+  with your user's say-so.
 - A session moved to another account or agent (Move to, in Codealong, or `codealong session
   handoff me --to <account>` for your own) goes on there as a new session with a key of its own. A message to the old key is turned away with the new one named (from one of
   its own helpers it goes on to the copy, with a note naming it), and `codealong session show`
@@ -810,8 +811,12 @@ user's sessions with nothing tying them to yours.
   the command line or another device, unfinished helpers are made their own rather than ended).
   A PR your helper opened comes to you once it's done: you're its primary session (`codealong pr
   show <pr>`), so where its nudge is on you're told of reviews and failing checks on it, and it
-  waits on your user to merge it once it's ready. To work on it again, send to the helper or
-  start another.
+  waits on your user to merge it once it's ready.
+- More for a helper you marked done (your user's feedback on what it made, a fix to its PR) goes
+  to that helper: `codealong session send <key>` brings it back from Done, with its conversation
+  and worktree, and it reports to you as before. That holds for the days Done keeps it
+  (`[sessions] keep_done_worktrees`), and not once your user marked it done or archived it: then
+  start another, and point it at what the first did (`codealong session transcript <key>`).
 - Your harness's own subagents (Claude Code's Agent tool) are lighter for work inside your
   session; a helper is for work on another account or harness, or that should be a session of
   its own. It still spends your user's usage: start one when their task or instructions call

@@ -587,6 +587,9 @@ impl Engine {
         let wait_ms = crate::worktree_sweep::wait_ms(&self.cfg);
         for s in sessions.iter_mut().filter(|s| s.archived) {
             board::apply_done(s, seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
+            if let Some(done) = s.done.as_mut() {
+                done.by_starter = seen.done_by_starter(&s.key);
+            }
         }
         sessions
     }
@@ -626,8 +629,8 @@ impl Engine {
 
     /// Sessions just archived by Mark as done (`Msg::MarkDone`): noted so with their archive, and
     /// shown at once; the reply is the time of the board that does.
-    pub(super) fn on_mark_done(&mut self, keys: &[String], reply: std::sync::mpsc::Sender<i64>) {
-        if self.seen.mark_done(keys) {
+    pub(super) fn on_mark_done(&mut self, keys: &[String], by_starter: bool, reply: std::sync::mpsc::Sender<i64>) {
+        if self.seen.mark_done(keys, by_starter) {
             self.save_state();
         }
         self.publish_for("done");

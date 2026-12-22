@@ -15,7 +15,7 @@ use super::*;
 /// `worktree` is the sweep's word on the worktree made for it, Some while that hasn't gone, with
 /// why it's kept past its days where it is.
 pub fn done_kept(at: i64, wait_ms: i64, worktree: Option<Option<&str>>) -> DoneKept {
-    DoneKept { at, until: at.saturating_add(wait_ms), waits: worktree.is_some(), held: worktree.flatten().map(str::to_string) }
+    DoneKept { at, until: at.saturating_add(wait_ms), waits: worktree.is_some(), held: worktree.flatten().map(str::to_string), by_starter: false }
 }
 
 /// Lays what's kept of it over a session (`Session::done`): `done_at` is when it was marked done
@@ -28,7 +28,8 @@ pub fn apply_done(s: &mut Session, done_at: Option<i64>, wait_ms: i64, worktree:
 /// Whether `s` is Done at `now`: marked done, with something still kept of it, within its days or
 /// while its worktree hasn't gone. A session you archived, or one whose kept things are gone, is
 /// Archived. News on a PR of a Done session's brings it back (prs.rs `done_primaries`, nudges.rs),
-/// as it can come back whole. src/lanes.ts `isDone` mirrors it.
+/// and so does more work from the session that started it and marked it done (agentdone.rs
+/// `comes_back_for`), as it can come back whole. src/lanes.ts `isDone` mirrors it.
 pub fn is_done(s: &Session, now: i64) -> bool {
     s.archived && s.done.as_ref().is_some_and(|d| d.waits || now < d.until)
 }
@@ -49,7 +50,7 @@ mod tests {
     #[test]
     fn marked_done_is_done_for_its_days_then_archived() {
         let s = archived(Some(10 * DAY), None);
-        assert_eq!(s.done, Some(DoneKept { at: 10 * DAY, until: 13 * DAY, waits: false, held: None }));
+        assert_eq!(s.done, Some(DoneKept { at: 10 * DAY, until: 13 * DAY, ..Default::default() }));
         assert!(is_done(&s, 10 * DAY));
         assert!(is_done(&s, 13 * DAY - 1));
         assert!(!is_done(&s, 13 * DAY), "its days are up and nothing of it waits: Archived");

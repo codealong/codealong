@@ -309,6 +309,9 @@ pub struct ArchivedSession {
     /// helper's), keeps nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+    /// Marked done by the session that started it, not by you (`DoneKept::by_starter`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_starter: bool,
 }
 
 /// Saved ownership marks for a session before `SeenState::attach_bot`, so a failed wake/handoff
@@ -786,7 +789,7 @@ impl SeenState {
     pub fn set_archived(&mut self, key: &str, archived: bool, at: i64, only_here: bool) {
         self.archived.retain(|a| a.key != key);
         if archived {
-            self.archived.push(ArchivedSession { key: key.to_string(), at, only_here, done: false });
+            self.archived.push(ArchivedSession { key: key.to_string(), at, only_here, done: false, by_starter: false });
             self.pinned.retain(|k| k != key);
             // A move it waited to make goes with it: taken out of the archive, it stays put.
             self.moving.remove(key);
@@ -797,11 +800,12 @@ impl SeenState {
 
     /// Marks sessions archived as done (`ArchivedSession::done`): Mark as done archives first, then
     /// this, once what's kept of it is noted. One not archived from Codealong is left as it is.
-    /// True when anything changed.
-    pub fn mark_done(&mut self, keys: &[String]) -> bool {
+    /// `by_starter` when the session that started them did it, not you. True when anything changed.
+    pub fn mark_done(&mut self, keys: &[String], by_starter: bool) -> bool {
         let mut changed = false;
         for a in self.archived.iter_mut().filter(|a| !a.done && keys.contains(&a.key)) {
             a.done = true;
+            a.by_starter = by_starter;
             changed = true;
         }
         changed
@@ -810,6 +814,11 @@ impl SeenState {
     /// The archive of `key` from Codealong, if it was marked done: when.
     pub fn done_at(&self, key: &str) -> Option<i64> {
         self.archived.iter().find(|a| a.key == key && a.done).map(|a| a.at)
+    }
+
+    /// Whether the session that started `key` marked it done, not you.
+    pub fn done_by_starter(&self, key: &str) -> bool {
+        self.archived.iter().find(|a| a.key == key && a.done).is_some_and(|a| a.by_starter)
     }
 
     fn alloc_archive_op(&mut self) -> u64 {
@@ -958,11 +967,9 @@ impl SeenState {
 
     /// Borrowed O(1) index over `Vec`-backed per-session marks for one compose pass.
     pub fn index(&self) -> SeenIndex<'_> {
-        let mut done_at = HashMap::new();
-        for a in &self.archived {
-            if a.done {
-                done_at.entry(a.key.as_str()).or_insert(a.at);
-            }
+        let mut done = HashMap::new();
+        for a in self.archived.iter().filter(|a| a.done) {
+            done.entry(a.key.as_str()).or_insert(a);
         }
         let mut snoozed = HashMap::with_capacity(self.snoozed.len());
         for z in &self.snoozed {
@@ -991,7 +998,7 @@ impl SeenState {
         for e in &self.labels {
             labels.entry(e.key.as_str()).or_insert(e.labels.as_slice());
         }
-        SeenIndex { done_at, snoozed, unread, agent_seen, aside, raised, quiet, own, talking, labels }
+        SeenIndex { done, snoozed, unread, agent_seen, aside, raised, quiet, own, talking, labels }
     }
 
     /// Transfers per-session state from `from` to `copy` when `from` moves to another account,
@@ -1095,7 +1102,7 @@ impl ArchivedLookup<'_> {
 /// Borrowed O(1) index over `SeenState`'s `Vec`-backed per-session marks for one compose pass
 /// (`SeenState::index`), matching the linear-scan methods on `SeenState`.
 pub struct SeenIndex<'a> {
-    done_at: HashMap<&'a str, i64>,
+    done: HashMap<&'a str, &'a ArchivedSession>,
     snoozed: HashMap<&'a str, &'a Snooze>,
     unread: HashMap<&'a str, &'a UnreadMark>,
     agent_seen: HashMap<&'a str, &'a AgentSeen>,
@@ -1109,7 +1116,11 @@ pub struct SeenIndex<'a> {
 
 impl<'a> SeenIndex<'a> {
     pub fn done_at(&self, key: &str) -> Option<i64> {
-        self.done_at.get(key).copied()
+        self.done.get(key).map(|a| a.at)
+    }
+
+    pub fn done_by_starter(&self, key: &str) -> bool {
+        self.done.get(key).is_some_and(|a| a.by_starter)
     }
 
     pub fn snooze_of(&self, key: &str) -> Option<&'a Snooze> {
@@ -1443,15 +1454,22 @@ mod tests {
         let mut s = SeenState::default();
         s.set_archived("claude:claude:a", true, 50, false);
         s.set_archived("claude:claude:b", true, 60, false);
-        assert!(s.mark_done(&["claude:claude:a".into(), "claude:claude:none".into()]), "only one archived from Codealong is marked");
+        assert!(s.mark_done(&["claude:claude:a".into(), "claude:claude:none".into()], false), "only one archived from Codealong is marked");
         assert_eq!((s.done_at("claude:claude:a"), s.done_at("claude:claude:b"), s.done_at("claude:claude:none")), (Some(50), None, None));
-        assert!(!s.mark_done(&["claude:claude:a".into()]), "marked already");
+        assert!(!s.mark_done(&["claude:claude:a".into()], true), "marked already");
+        assert!(!s.done_by_starter("claude:claude:a"), "still by you");
+        assert!(s.mark_done(&["claude:claude:b".into()], true));
+        assert!(s.done_by_starter("claude:claude:b"));
         // Archived again (Archive, a move), or taken out and back, it's archived only.
         s.set_archived("claude:claude:a", true, 70, false);
         assert_eq!(s.done_at("claude:claude:a"), None);
+        // Archived by you after the session that started it marked it done, it's yours to bring back.
+        s.set_archived("claude:claude:b", true, 80, false);
+        assert!(!s.done_by_starter("claude:claude:b"));
+        assert!(s.mark_done(&["claude:claude:b".into()], false) && !s.done_by_starter("claude:claude:b"));
         // A file from before the mark reads with none.
         let old: ArchivedSession = serde_json::from_str(r#"{"key":"claude:claude:c","at":5}"#).unwrap();
-        assert!(!old.done);
+        assert!(!old.done && !old.by_starter);
     }
 
     #[test]
@@ -1555,11 +1573,11 @@ mod tests {
     fn seen_index_and_archived_lookup_match_linear_methods() {
         let mut s = SeenState::default();
         s.archived = vec![
-            ArchivedSession { key: "claude:k:a".into(), at: 100, only_here: false, done: true },
-            ArchivedSession { key: "claude:k:a".into(), at: 200, only_here: true, done: false },
-            ArchivedSession { key: "codex:c:b".into(), at: 300, only_here: true, done: true },
-            ArchivedSession { key: "codex:c:b".into(), at: 400, only_here: false, done: false },
-            ArchivedSession { key: "claude:other:z".into(), at: 500, only_here: true, done: true },
+            ArchivedSession { key: "claude:k:a".into(), at: 100, only_here: false, done: true, by_starter: true },
+            ArchivedSession { key: "claude:k:a".into(), at: 200, only_here: true, done: false, by_starter: false },
+            ArchivedSession { key: "codex:c:b".into(), at: 300, only_here: true, done: true, by_starter: false },
+            ArchivedSession { key: "codex:c:b".into(), at: 400, only_here: false, done: false, by_starter: false },
+            ArchivedSession { key: "claude:other:z".into(), at: 500, only_here: true, done: true, by_starter: false },
         ];
         s.snooze("claude:k:a", 10, 50);
         s.mark_unread("claude:k:a", 20);
@@ -1574,6 +1592,7 @@ mod tests {
         let idx = s.index();
         for key in ["claude:k:a", "codex:c:b", "claude:other:z", "claude:k:missing"] {
             assert_eq!(idx.done_at(key), s.done_at(key), "{key}");
+            assert_eq!(idx.done_by_starter(key), s.done_by_starter(key), "{key}");
             assert_eq!(idx.snooze_of(key), s.snooze_of(key), "{key}");
             assert_eq!(idx.unread_of(key), s.unread_of(key), "{key}");
             assert_eq!(idx.agent_seen_of(key), s.agent_seen_of(key), "{key}");

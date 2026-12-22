@@ -938,11 +938,12 @@ impl Handle {
     }
 
     /// Marks sessions just archived as done (`Msg::MarkDone`): what was made for them is kept a
-    /// while, and they're Done until it's gone (board/done.rs). The time of the board that shows
-    /// it; None when the engine is too busy to say.
-    pub fn mark_done(&self, keys: Vec<String>) -> Option<i64> {
+    /// while, and they're Done until it's gone (board/done.rs). `by_starter` when the session that
+    /// started them did it, not you (`DoneKept::by_starter`). The time of the board that shows it;
+    /// None when the engine is too busy to say.
+    pub fn mark_done(&self, keys: Vec<String>, by_starter: bool) -> Option<i64> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::MarkDone(keys, tx)).ok()?;
+        self.tx.send(Msg::MarkDone(keys, by_starter, tx)).ok()?;
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
