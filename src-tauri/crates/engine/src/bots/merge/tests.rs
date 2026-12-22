@@ -57,7 +57,7 @@ fn as_the_bot_asks_github_says_what_it_merges_and_the_bot_hears_what_it_cant() {
     assert!(refused(MergeBox { can_merge: false, ..ready() }, asked_for()).contains("can't write to northwind/web"));
     // The method is one the repo allows, which the bot is told of when it isn't.
     assert_eq!(refused(ready(), AskMerge { method: Some(PeerMethod::Rebase), ..asked_for() }), "northwind/web doesn't allow rebase merges: it allows merge commit, squash.");
-    assert_eq!(refused(ready(), AskMerge { method: None, ..asked_for() }), "Say how northwind/web#12 merges: `method` merge, squash or rebase (northwind/web allows merge commit, squash).");
+    assert_eq!(refused(ready(), AskMerge { method: None, ..asked_for() }), "northwind/web#12 has no merge queue. Ask with plain choices and omit `merge` so your user can answer on any device. Only for an explicit merge card, include `method` (northwind/web allows merge commit, squash).");
     // Through a queue, the queue picks the method, whatever the bot said.
     let queued = offer(&asked_for(), &MergeBox { queue: true, ..ready() }).unwrap();
     assert_eq!((queued.method, queued.queue), (None, true));

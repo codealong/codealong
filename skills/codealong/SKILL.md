@@ -505,7 +505,9 @@ a multi-question ask with option descriptions, `recommended` choices, multi-sele
 links): it doesn't stop you, several asks can stay open concurrently without clobbering one another,
 normal chat messages leave open asks open, `codealong bot asks` lists open asks, `bot ask --dismiss
 <id>` withdraws one, and their answer comes to you as a message from them. Before asking
-about merging a PR, check GitHub's `isMergeQueueEnabled` on that PR.
+to merge a PR and again before merging it, check its queue and head with
+`gh api graphql -f query='{repository(owner:"<owner>",name:"<name>"){pullRequest(number:<n>){isMergeQueueEnabled headRefOid}}}'`.
+If you can't verify both, stop and say why.
 
 - Without a queue, ask with plain choices so your user can answer on any device. For example,
   `codealong bot ask "Squash and merge northwind/web#12 at 1a2b3c4?" --choice "Merge now" --choice "Wait"`.

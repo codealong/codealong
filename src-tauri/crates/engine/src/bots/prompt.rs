@@ -138,6 +138,8 @@ mod tests {
         assert!(parts[1].contains(&format!("They're in your own folder, {}, the place for whatever else you keep between sessions: runbooks, state files, scripts, reports, scratch.", notes.parent().unwrap().display())), "{}", parts[1]);
         assert!(parts[1].contains("not in a folder beside it") && parts[1].contains("`$CODEALONG_BOT_DIR`") && parts[1].contains("moved to another machine (`codealong bot move`)"), "{}", parts[1]);
         assert!(parts[1].contains("leave its conversation.jsonl, status.json, queued.json, crossing.json and merging.json to Codealong."), "{}", parts[1]);
+        // gh pr view --json doesn't expose the queue setting.
+        assert!(parts[1].contains("gh api graphql") && parts[1].contains("isMergeQueueEnabled headRefOid") && parts[1].contains("If you can't verify both, stop"));
         // A plain answer works on a phone. Keep the original commit even across a session change.
         assert!(parts[1].contains("Without a queue, ask with plain choices") && parts[1].contains("omitting `merge`"), "{}", parts[1]);
         assert!(parts[1].contains("keep the full head SHA in your notes") && parts[1].contains("Only if your user picks merging it, recheck the head, queue, reviews and required checks"));
