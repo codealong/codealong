@@ -2,8 +2,9 @@
 import { engine, press, settle } from '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeBotDialog, openBotDialog } from '../botDialog';
+import { setBotArchived } from '../bots';
 import { board, deviceView, devicesView, lane, startAccount } from '../testing/fixtures';
 import type { Bot, BotItem, Schedule } from '../types';
 import { BotPageHost } from './MainDialogs';
@@ -221,6 +222,17 @@ describe('a bot on another machine', () => {
     await settle();
     expect(engine.sent('bot_op').at(-1)).toMatchObject({ op: { op: 'remove', id: ID, with_schedules: true, shown: ['s-wake'] } });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('is archived there with no Undo, which only its machine could do', async () => {
+    engine.answer('bot_op', { removed: ID });
+    const report = { info: vi.fn(), error: vi.fn(), undo: vi.fn() };
+    await setBotArchived(card, true, report);
+    expect(engine.sent('bot_op').at(-1)).toMatchObject({ op: { op: 'archive', id: ID, archived: true } });
+    expect(report.info).toHaveBeenCalledWith('Archived Patrol.');
+    expect(report.undo).not.toHaveBeenCalled();
+    await setBotArchived({ ...card, id: 'b-1' }, true, report);
+    expect(report.undo).toHaveBeenCalledTimes(1);
   });
 
   it('finds a schedule on Return, and doesn’t save the bot', async () => {

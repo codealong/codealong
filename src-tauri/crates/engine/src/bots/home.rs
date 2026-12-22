@@ -138,6 +138,12 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
 fn put_away(dir: &Path, board: &Board, cfg: &Config, bot: &str, remove: Option<Vec<String>>, now: i64) -> Result<super::OpResult> {
     let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(|| anyhow!("The bot is no longer here."))?;
     transfer::visible(dir, item, cfg)?;
+    if remove.is_some() {
+        // The list it was asked about has only the wakes this version reads (`transfer::wakes`).
+        if let Some(u) = schedules::load_in(dir)?.unread.iter().find(|u| u.bot.as_deref() == Some(bot)) {
+            bail!("{}, which wakes it, can't be read by this version of Codealong, so you couldn't be asked about it from here: delete the bot on its own machine.", u.called());
+        }
+    }
     let op = match remove {
         Some(shown) => Op::Remove { id: bot.into(), with_schedules: true, shown: Some(shown) },
         None => Op::Archive { id: bot.into(), archived: true },
@@ -145,17 +151,27 @@ fn put_away(dir: &Path, board: &Board, cfg: &Config, bot: &str, remove: Option<V
     super::apply_op_in(dir, op, None, Some(board), cfg, now)
 }
 
-/// Archives or deletes a linked bot at its home, for an op that names one there; none for any
-/// other op.
-pub(crate) fn remote_put_away(peers: &Peers, op: &Op) -> Option<Result<super::OpResult>> {
+/// What an op that archives or deletes a linked bot asks, and of which machine; none for any other
+/// op, or a bot here.
+fn put_away_of(op: &Op) -> Option<Result<(&str, Action)>> {
     let (Op::Archive { id, .. } | Op::Remove { id, .. }) = op else { return None };
     let (device, own) = split_remote(id)?;
-    let action = match op {
-        Op::Remove { shown, .. } => Action::Remove { bot: own.into(), shown: shown.clone().unwrap_or_default() },
-        Op::Archive { archived: false, .. } => return Some(Err(anyhow!("Restore it in Codealong on its own machine."))),
-        _ => Action::Archive { bot: own.into() },
-    };
-    Some(ask::<serde_json::Value>(peers, device, action).map(|_| super::OpResult::Removed { removed: id.clone() }))
+    Some(match op {
+        Op::Remove { shown, .. } => Ok((device, Action::Remove { bot: own.into(), shown: shown.clone().unwrap_or_default() })),
+        Op::Archive { archived: false, .. } => Err(anyhow!("Restore it in Codealong on its own machine.")),
+        _ => Ok((device, Action::Archive { bot: own.into() })),
+    })
+}
+
+/// Archives or deletes a linked bot at its home, for an op that names one there (none for any
+/// other), once `may` says the caller may: nothing is sent before.
+pub(crate) fn remote_put_away(peers: &Peers, op: &Op, may: impl FnOnce() -> std::result::Result<(), String>) -> Option<Result<super::OpResult>> {
+    let asked = put_away_of(op)?;
+    let (Op::Archive { id, .. } | Op::Remove { id, .. }) = op else { return None };
+    Some(may().map_err(anyhow::Error::msg).and(asked).and_then(|(device, action)| {
+        ask::<serde_json::Value>(peers, device, action)?;
+        Ok(super::OpResult::Removed { removed: id.clone() })
+    }))
 }
 
 /// A bot's settings for a linked window (`Action::Settings`), after its edit when there's one:
@@ -1308,6 +1324,14 @@ mod tests {
         assert_eq!(bots::load_in(&b).unwrap().bots.len(), 1, "nothing goes with one it wasn't shown");
         put_away(&b, &board, &cfg, "b-1", Some(shown), 70).unwrap();
         assert!(bots::load_in(&b).unwrap().bots.is_empty());
+
+        // One this version can't read isn't in the list you're asked about, so nothing goes from here.
+        let d = scratch("put-away-unread");
+        let (board, _) = example(&d, &cfg);
+        std::fs::write(d.join("schedules.json"), r#"{ "schedules": [{ "id": "s-new", "name": "From later", "when": { "kind": "someday" }, "run": { "to": "bot", "bot": "b-1" } }] }"#).unwrap();
+        let unread = put_away(&d, &board, &cfg, "b-1", Some(Vec::new()), 60).unwrap_err();
+        assert!(unread.to_string().contains("From later"), "{unread}");
+        assert_eq!(bots::load_in(&d).unwrap().bots.len(), 1);
 
         let c = scratch("put-away-moving");
         let (board, bundle) = example(&c, &cfg);

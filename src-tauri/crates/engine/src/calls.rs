@@ -138,6 +138,13 @@ fn may_adopt(c: &Ctx, session: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Archives or deletes a linked bot at its home, for an op that names one there: only your user
+/// asks it, checked before anything is sent.
+fn put_away_there(c: &Ctx, op: &crate::bots::Op) -> Option<Result<crate::bots::OpResult, String>> {
+    let mine = || user_only(c, "Only your user can archive or delete a bot on another machine.");
+    crate::bots::home::remote_put_away(&c.peers, op, mine).map(|r| r.map_err(words))
+}
+
 /// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
 fn attach_bot_session_in(
     c: &Ctx,
@@ -1746,9 +1753,8 @@ calls! {
         if let Some(result) = actions::linked::remote_op(c, &mut op) {
             return result;
         }
-        if let Some(result) = crate::bots::home::remote_put_away(&c.peers, &op) {
-            user_only(c, "Archive or delete a linked bot in Codealong’s window.")?;
-            return result.map_err(words);
+        if let Some(result) = put_away_there(c, &op) {
+            return result;
         }
         if let (crate::bots::Op::Save { bot } | crate::bots::Op::Adopt { bot, .. }, Some(face)) = (&mut op, face) {
             // Only a bot that will save wears it.
@@ -2000,6 +2006,25 @@ mod tests {
             assert_eq!(std::path::Path::new(&opened.folder), dir.as_path());
             let _ = terminals::close(&opened.id);
         }
+    }
+
+    /// An agent's archive or delete of a linked bot is refused before it's sent, not told so after:
+    /// your own gets as far as the machine, which isn't connected here.
+    #[test]
+    fn a_linked_bot_is_archived_or_deleted_only_for_its_user() {
+        let ctx = |caller: Caller| Ctx { engine: engine::Handle::for_tests(), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let ops = [
+            crate::bots::Op::Archive { id: "@k3str3l0:b-1".into(), archived: true },
+            crate::bots::Op::Remove { id: "@k3str3l0:b-1".into(), with_schedules: true, shown: Some(Vec::new()) },
+        ];
+        for op in ops {
+            let refused = put_away_there(&ctx(Caller::Agent("claude:claude:x".into())), &op).unwrap().unwrap_err();
+            assert!(refused.contains("Only your user"), "{refused}");
+            assert!(put_away_there(&ctx(Caller::Unverified), &op).unwrap().is_err());
+            let asked = put_away_there(&ctx(Caller::User), &op).unwrap().unwrap_err();
+            assert!(!asked.contains("Only your user"), "{asked}");
+        }
+        assert!(put_away_there(&ctx(Caller::User), &crate::bots::Op::Archive { id: "b-1".into(), archived: true }).is_none(), "one here is this machine's own");
     }
 
     #[test]
