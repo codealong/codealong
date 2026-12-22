@@ -17,6 +17,8 @@ use crate::procs::Socket;
 /// The port macOS shares a screen on (RFB's).
 const PORT: u16 = 5900;
 const APP: &str = "com.apple.ScreenSharing";
+/// What Screen Sharing runs, wherever this macOS keeps it.
+const RUNS: &str = "Screen Sharing.app/Contents/MacOS/Screen Sharing";
 /// How long that Mac gets to answer. It's up on your tailnet, so one that shares its screen does
 /// in a fraction of this; one that doesn't refuses at once.
 const ANSWER_WAIT: Duration = Duration::from_secs(4);
@@ -27,7 +29,7 @@ pub fn show(app: &tauri::AppHandle, name: &str, screen: &DeviceScreen) -> Result
     if os::current() != Os::MacOs {
         return Err(os::only_on_macos("Screen Sharing"));
     }
-    if let Some(pid) = connected(&crate::procs::sockets_on(PORT), &screen.addresses) {
+    if let Some(pid) = connected(&crate::procs::sockets_on(PORT), &screen.addresses, screen_sharing) {
         // Without Accessibility, or with none of its windows told apart, Screen Sharing comes
         // forward with the window it had in front, which is that one unless several are open.
         let _ = accessibility::raise_window(pid, |titles| window_on(titles, name, &screen.host));
@@ -38,27 +40,37 @@ pub fn show(app: &tauri::AppHandle, name: &str, screen: &DeviceScreen) -> Result
     let Some(host) = at else {
         bail!("{name} isn't sharing its screen. Turn on Screen Sharing there, in System Settings › General › Sharing.");
     };
-    open::url(&link(&host), OPEN_WAIT)
+    // Named, since another VNC app may be the one that opens these links.
+    open::in_app(open::App::Id(APP), Some(&link(&host)), OPEN_WAIT)
 }
 
-/// The process connected from here to the screen at one of `addresses`. Screen Sharing's socket is
+/// Whether a process is Screen Sharing.
+fn screen_sharing(pid: u32) -> bool {
+    os::procs::exe_of(pid).is_some_and(|exe| exe.ends_with(RUNS))
+}
+
+/// The process connected from here to the screen at one of `addresses`, of those that are `ours`
+/// (`screen_sharing`): another VNC app's window isn't one to bring up. Screen Sharing's socket is
 /// an IPv6 one, whose other end can read as an IPv4 address in IPv6's clothes.
-fn connected(sockets: &[Socket], addresses: &[IpAddr]) -> Option<u32> {
-    sockets.iter().find(|s| s.open && s.remote.port() == PORT && addresses.contains(&s.remote.ip().to_canonical())).map(|s| s.pid)
+fn connected(sockets: &[Socket], addresses: &[IpAddr], ours: impl Fn(u32) -> bool) -> Option<u32> {
+    sockets.iter().find(|s| s.open && s.remote.port() == PORT && addresses.contains(&s.remote.ip().to_canonical()) && ours(s.pid)).map(|s| s.pid)
 }
 
 /// Which of Screen Sharing's windows, by their titles, is on the Mac called `name` at `host`: the
-/// one that says either, else the only one there is.
+/// one titled either, else the only one that says either, else the only one there is. None where
+/// that leaves a doubt: "Mac mini" is in "Mac mini 2" too, and the wrong Mac's window would take
+/// what you type.
 fn window_on(titles: &[String], name: &str, host: &str) -> Option<usize> {
     let plain = |s: &str| s.to_lowercase().replace('’', "'");
     let label = host.split('.').next().unwrap_or(host);
     // An address's first number names nothing.
     let label = if label.parse::<u8>().is_ok() { host } else { label };
-    let said = [plain(name), plain(label)];
-    titles
-        .iter()
-        .position(|t| said.iter().any(|s| !s.is_empty() && plain(t).contains(s)))
-        .or_else(|| (titles.len() == 1).then_some(0))
+    let said: Vec<String> = [name, host, label].iter().map(|s| plain(s)).filter(|s| !s.is_empty()).collect();
+    let only = |is: &dyn Fn(&str) -> bool| {
+        let mut found = titles.iter().enumerate().filter(|(_, t)| is(&plain(t))).map(|(i, _)| i);
+        found.next().filter(|_| found.next().is_none())
+    };
+    only(&|t| said.iter().any(|s| t == s)).or_else(|| only(&|t| said.iter().any(|s| t.contains(s)))).or_else(|| only(&|_| true))
 }
 
 /// What to open the screen by: its name where that finds it, since Screen Sharing keeps its
@@ -96,6 +108,7 @@ mod tests {
     #[test]
     fn a_screen_is_open_while_this_mac_is_connected_to_it() {
         let mini: Vec<IpAddr> = vec!["100.101.1.2".parse().unwrap(), "fd7a:115c:a1e0::2".parse().unwrap()];
+        let connected = |sockets: &[Socket], addresses: &[IpAddr]| super::connected(sockets, addresses, |pid| pid != 666);
         assert_eq!(connected(&[], &mini), None);
         assert_eq!(connected(&[socket(7, "100.101.1.3:5900", true)], &mini), None, "another machine's");
         assert_eq!(connected(&[socket(7, "100.101.1.2:5900", false)], &mini), None, "one that's closing");
@@ -103,6 +116,9 @@ mod tests {
         assert_eq!(connected(&[socket(7, "100.101.1.3:5900", true), socket(8, "100.101.1.2:5900", true)], &mini), Some(8));
         assert_eq!(connected(&[socket(9, "[fd7a:115c:a1e0::2]:5900", true)], &mini), Some(9));
         assert_eq!(connected(&[socket(9, "[::ffff:100.101.1.2]:5900", true)], &mini), Some(9), "as Screen Sharing's own is");
+        // Another VNC app's connection to the same Mac isn't one of Screen Sharing's.
+        assert_eq!(connected(&[socket(666, "100.101.1.2:5900", true)], &mini), None);
+        assert_eq!(connected(&[socket(666, "100.101.1.2:5900", true), socket(8, "100.101.1.2:5900", true)], &mini), Some(8));
         // Somebody looking at this Mac's own screen has the port at this end.
         let at_mine = Socket { local: "100.101.1.1:5900".parse().unwrap(), ..socket(10, "100.101.1.2:61000", true) };
         assert_eq!(connected(&[at_mine], &mini), None);
@@ -117,8 +133,15 @@ mod tests {
         assert_eq!(on(&["sam (Kestrel)"]), Some(0), "the only one, whatever you called it");
         assert_eq!(on(&["Studio", "Kestrel"]), None);
         assert_eq!(on(&[]), None);
+        // One whose name starts with this one's isn't it, in front or not.
+        assert_eq!(on(&["Sam's Mac mini 2", "Sam's Mac mini"]), Some(1));
+        assert_eq!(on(&["sams-mac-mini-1.tail1234.ts.net", "sams-mac-mini.tail1234.ts.net"]), Some(1));
+        assert_eq!(on(&["sams-mac-mini-1", "sams-mac-mini"]), Some(1));
+        assert_eq!(on(&["Sam's Mac mini 2", "Sam's Mac mini 3"]), None, "either might be");
+        assert_eq!(on(&["Studio", "sam (Sam's Mac mini)"]), Some(1), "the only one that says it");
         // An address isn't told by its first number.
         assert_eq!(window_on(&titles(&["100.101.1.9", "100.101.1.2"]), "Mini", "100.101.1.2"), Some(1));
+        assert_eq!(window_on(&titles(&["100.101.1.20", "100.101.1.2"]), "Mini", "100.101.1.2"), Some(1));
     }
 
     /// Against Screen Sharing itself, connected (or asking you to sign in) to another of your Macs:
@@ -131,7 +154,7 @@ mod tests {
         let addresses: Vec<IpAddr> = (host.as_str(), PORT).to_socket_addrs().unwrap().map(|a| a.ip()).collect();
         let screen = DeviceScreen { host: host.clone(), addresses };
         assert_eq!(answering(&screen), Some(host.clone()), "it answers by its name");
-        let pid = connected(&crate::procs::sockets_on(PORT), &screen.addresses).expect("a connection to it");
+        let pid = connected(&crate::procs::sockets_on(PORT), &screen.addresses, screen_sharing).expect("a connection to it");
         let raised = accessibility::raise_window(pid, |titles| {
             println!("Screen Sharing ({pid}) has {titles:?}");
             window_on(titles, "", &host)
