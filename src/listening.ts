@@ -93,7 +93,11 @@ export const MEETING_ROLES = ROLES.filter((r) => r.id !== 'talk');
 
 /** What a session's Listen… asks for until you say otherwise: to talk with it, through the
  *  microphone (asked 2026-12-21). */
-export const ASK: ListenAsk = { mic: true, system: false, apps: [], role: 'talk', prompt: '', start: false };
+export const ASK: ListenAsk = { mic: true, system: false, apps: [], role: 'talk', prompt: '', start: false, leaveOut: true };
+
+/** Whether a listening asked for so leaves what this Mac plays out of your words: a talk through
+ *  the microphone alone, asked to (listen.rs `filters`). */
+export const leavesOut = (ask: Partial<Pick<ListenAsk, 'role' | 'mic' | 'system' | 'leaveOut'>>): boolean => ask.role === 'talk' && !!ask.mic && !ask.system && !!ask.leaveOut;
 
 /** `ask` with `role` picked, and what it hears picked to go with it when that changes between
  *  talking with a session, which is you alone, through the microphone, and a meeting, which is
@@ -140,7 +144,7 @@ export const listenKept: Codec<ListenKept> = {
 /** What Listen now asks for, from how you last asked and what you typed this time: the meeting's
  *  name and anything you want of it, or for Your own, what to do with what's heard. */
 export function nowAsk(kept: ListenKept, typed: string): ListenAsk {
-  return { ...ASK, ...kept, start: kept.start && kept.role === 'requests', prompt: typed.trim() };
+  return { ...ASK, leaveOut: false, ...kept, start: kept.start && kept.role === 'requests', prompt: typed.trim() };
 }
 
 /** The meeting in your calendar that Listen now would be of: the one it was opened for
@@ -178,10 +182,11 @@ export function nowRow(c: { kept: ListenKept; meeting: Pick<MeetingAhead, 'title
 /** What the dialog says, before a listening starts, of what macOS has to allow for what's picked
  *  (ear.rs `Status`): that it isn't letting Codealong, with where that's turned on, or that it
  *  will ask. Nothing when all of it is allowed, or isn't known. */
-export function macSays(status: HearingStatus['status'] | undefined, ask: Pick<ListenAsk, 'mic' | 'system' | 'apps'>): string {
+export function macSays(status: HearingStatus['status'] | undefined, ask: Pick<ListenAsk, 'mic' | 'system' | 'apps'> & Partial<Pick<ListenAsk, 'role' | 'leaveOut'>>): string {
   if (!status) return '';
   const mic = ask.mic ? status.microphone : 'allowed';
-  const plays = ask.system || ask.apps.length > 0 ? (status.systemAudio ?? '') : 'allowed';
+  // A talk may hear the Mac only to leave it out of what you say (`leavesOut`).
+  const plays = ask.system || ask.apps.length > 0 || leavesOut(ask) ? (status.systemAudio ?? '') : 'allowed';
   if (mic === 'denied' || mic === 'restricted') return 'macOS isn’t letting Codealong use the microphone: turn Codealong on in System Settings › Privacy & Security › Microphone.';
   if (plays === 'denied') return 'macOS isn’t letting Codealong hear what this Mac plays: turn Codealong on in System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only.';
   const asks = [...(mic === 'unasked' ? ['use the microphone'] : []), ...(plays === 'unasked' ? ['hear what this Mac plays'] : [])];

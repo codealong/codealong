@@ -216,6 +216,11 @@ pub struct Said {
 /// to settle too: they come within a second or so of the end of their stretch.
 const HOLD_MS: i64 = 3000;
 
+/// How long one is held in a talk (`Repeats::quick`), when the Mac has made a sound but no words
+/// of its have come: they show as they're being said about a second behind (`SAYING_LAG_MS`), by
+/// when a line of yours has settled, so with none by now it was music, and nothing to repeat.
+const WORDLESS_MS: i64 = 1000;
+
 /// How far apart in time words of the two can be and still be the same sound: each source's
 /// times are its own, buffered and turned into times of day apart.
 const NEAR_MS: i64 = 2000;
@@ -323,9 +328,43 @@ pub struct Repeats {
     output: Option<String>,
     devices: u32,
     changed_at: i64,
+    /// You're talking with a session, which answers as you pause: a line of yours is held only
+    /// while there may be words of the Mac's to compare it with.
+    quick: bool,
+    /// When the Mac last made a sound (`sounded`).
+    sounded_at: Option<i64>,
 }
 
 impl Repeats {
+    /// One for a talk: `quick`.
+    pub fn for_a_talk() -> Repeats {
+        Repeats { quick: true, ..Repeats::default() }
+    }
+
+    /// The Mac plays something, at `now`.
+    pub fn sounded(&mut self, now: i64) {
+        self.sounded_at = Some(now);
+    }
+
+    /// Whether a line of yours is held back.
+    pub fn holds_yours(&self) -> bool {
+        self.queue.iter().any(|(said, _, _)| said.mine)
+    }
+
+    /// Whether the first line held can go by `now`: its time is up, or in a talk, there's nothing
+    /// of the Mac's it could repeat.
+    fn may_go(&self, now: i64) -> bool {
+        let Some((said, due, _)) = self.queue.front() else { return false };
+        if *due <= now {
+            return true;
+        }
+        if !self.quick || !self.theirs_near(said).is_empty() {
+            return false;
+        }
+        let silent = self.sounded_at.is_none_or(|at| at < said.at - NEAR_MS);
+        silent || now >= due - HOLD_MS + WORDLESS_MS
+    }
+
     /// Whether you're on speakers, as the loudness of the two says (`Echo::speakers`), and what
     /// the Mac plays through (`Echo::output`): a close repeat proves nothing of another device.
     /// They stay as last said: an ending lets go of what tells them before the helper's last
@@ -384,7 +423,7 @@ impl Repeats {
     /// The lines that may be written by now.
     pub fn due(&mut self, now: i64) -> Vec<Said> {
         let mut out = Vec::new();
-        while self.queue.front().is_some_and(|&(_, due, _)| due <= now) {
+        while self.may_go(now) {
             let Some((said, _, device)) = self.queue.pop_front() else { break };
             out.extend(self.judged(said, device, now));
         }
@@ -928,6 +967,33 @@ mod tests {
         }
         out.extend(repeats.rest(now));
         out.into_iter().map(|s| format!("{}: {}", if s.mine { "You" } else { "Them" }, s.text)).collect()
+    }
+
+    #[test]
+    fn a_talk_waits_only_while_the_mac_may_have_said_it() {
+        let yours = |at: i64| Said { mine: true, text: "Make the wave shorter.".into(), at, until: at + 1500 };
+        // The Mac silent, or silent since well before: at once.
+        let mut talk = Repeats::for_a_talk();
+        assert_eq!(talk.said(yours(10_000), 12_000).len(), 1);
+        talk.sounded(20_000);
+        assert_eq!(talk.said(yours(30_000), 32_000).len(), 1);
+        // Playing, with no words by a second on: music.
+        talk.sounded(41_000);
+        assert!(talk.said(yours(40_000), 42_000).is_empty() && talk.holds_yours());
+        assert!(talk.due(42_900).is_empty());
+        assert_eq!(talk.due(43_000).len(), 1);
+        assert!(!talk.holds_yours());
+        // Someone talking there: held the whole time, and what repeats them is left out.
+        talk.sounded(51_000);
+        talk.saying(false, "so the export runs every night at two and writes", 51_500);
+        let heard = Said { mine: true, text: "So the export runs every night at two and writes.".into(), at: 50_000, until: 52_000 };
+        assert!(talk.said(heard, 52_500).is_empty());
+        assert!(talk.due(54_000).is_empty() && talk.holds_yours());
+        assert!(talk.due(55_500).is_empty() && !talk.holds_yours());
+        // A meeting's are held their whole time whatever the Mac does, for its order.
+        let mut meeting = Repeats::default();
+        assert!(meeting.said(yours(10_000), 12_000).is_empty() && meeting.due(14_000).is_empty());
+        assert_eq!(meeting.due(15_000).len(), 1);
     }
 
     const EXPORT: &str = "So the export runs every night at two and writes to the shared bucket.";

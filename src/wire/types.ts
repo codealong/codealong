@@ -3661,6 +3661,11 @@ prompt: string,
  */
 start: boolean, 
 /**
+ * For `Role::Talk` through the microphone alone: what this Mac plays is heard too, only to be
+ * left out of your words (`Listening::filters`). A podcast on speakers reads as you otherwise.
+ */
+leaveOut?: boolean, 
+/**
  * A recording in place of all of the above: its words are Them's.
  */
 file?: string | null, 
@@ -3722,7 +3727,11 @@ folder?: string,
  * The Mac whose ear it hears with, by its short id, when that's another (farear.rs): the
  * one it was asked for at, where you are.
  */
-earOn?: string, };
+earOn?: string, 
+/**
+ * A talk that hears what this Mac plays only to leave it out of your words (`Ask::leave_out`): nothing the Mac plays is shown, written down or told to its session.
+ */
+filters?: boolean, };
 
 export type ListeningGlance = { id: string, startedAt: number, role: ListeningRole, 
 /**
