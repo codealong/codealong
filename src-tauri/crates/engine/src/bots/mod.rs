@@ -1323,7 +1323,7 @@ pub fn refused(request: &str, name: &str, slug: &str, may: May) -> Option<String
     use codealong_peer::api;
     let let_it = |what: &str, flag: &str| format!("The bot {name} may not {what}: its user can let it in the bot's settings, or with `codealong bot edit {slug} {flag}`.");
     match request {
-        api::PR_MERGE => Some("A bot doesn't merge through Codealong: offer the merge on a choice of your ask (`merge`), which your user's click merges, or, once they've picked merging it, merge it yourself at the head you judged (`gh pr merge <n> --match-head-commit <sha> --squash`, or the repo's `--merge`, `--rebase`); where its base merges through a queue, only the merge choice keeps to that head.".into()),
+        api::PR_MERGE => Some(format!("A bot can't request a merge through Codealong. {}", merge::GUIDANCE)),
         api::PR_REVIEW => Some("A bot never reviews or approves a PR: that's its user's to do.".into()),
         api::WORKTREE_REMOVE => Some("A bot never removes a worktree: a schedule of its user's can (`codealong schedule add`).".into()),
         api::SESSION_ARCHIVE | crate::actions::AGENT_ARCHIVE => Some("A bot never archives sessions: archiving is for its user. Mark a helper done with `codealong session done` instead.".into()),

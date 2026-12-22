@@ -1,10 +1,7 @@
-//! A bot's ask that merges a PR when you pick it: the first way a bot has a PR merged. One choice
-//! of its ask can carry the merge (`AskMerge`: the PR, the head commit the bot judged it at, and
-//! how it merges), and your click on it has Codealong merge the PR under your own GitHub sign-in,
-//! as the merge box does (prmerge.rs `act`), with no agent in between. Codealong has no merge for a
-//! bot to ask itself (`super::refused`); otherwise a bot merges a PR with its own `gh`, only once
-//! you've picked merging it and at the head it judged, which its standing prompt tells it and
-//! Codealong can't see (prompt.rs).
+//! A bot normally asks about a PR with plain choices and merges it itself on your say-so.
+//! For a merge queue it offers a choice that has Codealong enqueue just the commit you saw.
+//! An explicit merge choice (`AskMerge`) also works for a direct merge. Both use your GitHub
+//! sign-in and the merge box's mutations (prmerge.rs `act`).
 //!
 //! - As the bot asks (`resolved`), GitHub is asked where the PR stands: it's open, not a draft,
 //!   at the head the bot judged (a prefix of it will do; it's kept whole), you can write to its
@@ -41,6 +38,20 @@ use super::{voice, Op};
 use crate::model::Board;
 use crate::prmerge::{self, Acted, Commit, MergeBox, Method};
 use crate::schedules::{self, Fired};
+
+/// Keep the bot's prompt, its ask tool and the refusal of a direct merge request in step.
+/// The question goes back to the bot with the answer, even if a new session has taken over.
+pub(crate) const GUIDANCE: &str = concat!(
+    "Check GitHub's `isMergeQueueEnabled` before asking to merge a PR. ",
+    "Without a queue, ask with plain choices like “Merge now” and “Wait”, omitting `merge` so your user can answer on any device. ",
+    "Name the repo, PR, method and commit in the question and keep the full head SHA in your notes. ",
+    "Only if your user picks merging it, recheck the head, queue, reviews and required checks. ",
+    "If the head changed, a queue is now required or the PR isn't ready, stop and say why. ",
+    "Otherwise merge that commit yourself (`gh pr merge <n> --repo <owner/name> --match-head-commit <sha> --squash`, ",
+    "or the repo's `--merge` or `--rebase`, never `--auto` or `--admin`) and report the result. ",
+    "With a merge queue, always put `merge` (PR and head, no method) on one choice instead. ",
+    "Your user's click queues just that commit through Codealong. Never run `gh pr merge` there as it can enable auto-merge for later pushes.",
+);
 
 /// Where a merge picked and not yet settled is noted, in the bot's folder.
 pub const FILE: &str = "merging.json";

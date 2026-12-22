@@ -189,15 +189,20 @@ fn pr_item(primary: &str) -> PrItem {
     }
 }
 
-/// A folder with the bot, and its ask "Merge #12 now?" open, its first choice merging #12 as
-/// GitHub had it (`ready`, or `with`).
-fn asking(name: &str, with: MergeBox) -> (crate::fixtures::Scratch, String) {
+fn bot_dir(name: &str) -> crate::fixtures::Scratch {
     let dir = crate::fixtures::scratch(&format!("bot-merge-{name}"));
     change_in(&dir, |f| {
         f.bots.push(Bot { id: "b-1".into(), slug: "release".into(), name: "Release".into(), prompt: "Ship.".into(), ..Bot::default() });
         Ok(())
     })
     .unwrap();
+    dir
+}
+
+/// A folder with the bot, and its ask "Merge #12 now?" open, its first choice merging #12 as
+/// GitHub had it (`ready`, or `with`).
+fn asking(name: &str, with: MergeBox) -> (crate::fixtures::Scratch, String) {
+    let dir = bot_dir(name);
     let op = Op::Ask { title: "Merge #12?".into(), text: String::new(), question: String::new(), choices: vec![], questions: vec![question(&["Merge now", "Wait"], false)], about: vec![], merge: Some(asked_for()) };
     let op = resolved_with(op, &|repo, n| {
         assert_eq!((repo, n), ("northwind/web", 12));
@@ -386,6 +391,21 @@ fn the_bots_own_session_isnt_told_twice() {
     let stand = Stand::new(vec![ready()], Ok(Acted { merged: true, ..Acted::default() }));
     stand.pick(&dir, &id, HEAD, BOT_SESSION).unwrap();
     assert!(stand.told.borrow().is_empty(), "the bot's session is the PR's primary, and the bot is told");
+}
+
+#[test]
+fn a_plain_merge_choice_sends_the_question_and_commit_back_to_the_bot() {
+    let dir = bot_dir("plain");
+    let ask = "Squash and merge northwind/web#12 at 1a2b3c4?";
+    let op = Op::Ask { title: String::new(), text: String::new(), question: ask.into(), choices: vec!["Merge now".into(), "Wait".into()], questions: vec![], about: vec![], merge: None };
+    let op = resolved_with(op, &|_, _| panic!("a plain question doesn't read the merge box")).unwrap();
+    let cfg = crate::config::Config::default();
+    let OpResult::Said(e) = apply_locked(&dir, op, Some(BOT_SESSION), Some(&board(PRIMARY)), &cfg, 10).unwrap() else { panic!() };
+    assert!(open(&dir)[0].merge.is_none());
+    let answer = Op::Answer { id: "b-1".into(), ask_id: Some(e.id.clone()), at: 0, answers: BTreeMap::from([(ask.into(), vec!["Merge now".into()])]), text: String::new() };
+    let OpResult::Sent(sent) = apply_locked(&dir, answer, None, Some(&board(PRIMARY)), &cfg, 40).unwrap() else { panic!() };
+    assert_eq!(sent.text, format!("Your user answered your question “{ask}” ({}):\n\nMerge now", e.id));
+    assert!(sent.by_hand && open(&dir).is_empty() && pending(&dir).is_empty());
 }
 
 #[test]

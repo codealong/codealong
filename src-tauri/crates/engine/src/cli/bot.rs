@@ -65,7 +65,7 @@ pub(super) enum BotCmd {
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
-    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them. To have a PR merged once they say so, put a `merge` on one choice (`--file`): their click on it has Codealong merge it, and you're told what came of it.
+    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them. For a PR, name the repo, number, method and commit in the question. Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on their say-so, recheck reviews and required checks and merge that exact commit yourself (`--match-head-commit`). For a merge queue use `merge` in `--file` instead.
     Ask(BotAskArgs),
     /// Open asks awaiting your user's answer for a bot (defaults to your bot session when run inside one).
     Asks {
@@ -123,7 +123,7 @@ pub(super) struct BotAskArgs {
     /// A session, todo, PR or schedule this ask concerns, shown as link chips. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
-    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). One option of a one-question ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR under your user's GitHub sign-in, only while it's still at that head, approved (or needing no review) with its required checks passed; a base that merges through a queue gets it queued instead, with no method. Nothing but their click on it merges it through Codealong.
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`.
     #[arg(long, conflicts_with_all = ["question", "dismiss"])]
     pub(super) file: Option<String>,
     /// Withdraw an open ask by its id (`ask-…`).

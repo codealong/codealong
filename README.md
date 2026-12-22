@@ -209,7 +209,7 @@ allowance goes unused. More in
   prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
   and other sessions write to it by name; it keeps one session going at a time, compacted as it
   fills and replaced from its notes once its context passes 300k tokens (or on a schedule when you
-  opt in), can ask you questions with choices (including a one-click merge choice for a PR), and
+  opt in), can ask you questions and merge a PR on your say-so, and
   can move with its schedules and notes to another of your machines.
 - **Project teams.** Share a project's sessions, PRs, channels, direct messages, threads and
   assignable team todos with teammates, directly over iroh with no Codealong server in between.
