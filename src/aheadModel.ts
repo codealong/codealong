@@ -239,7 +239,7 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     if (c.kind === 'seen' && settledBySeen(out)) out = { ...out, status: 'idle', asks: false, raised: undefined };
     else if (c.kind === 'unread' && unreadable(out)) out = { ...out, status: 'unread', statusSince: a.at };
     else if (c.kind === 'archive' && out.archived !== c.archived) out = { ...out, archived: c.archived };
-    else if (c.kind === 'rename' && out.title !== c.title) out = { ...out, title: c.title };
+    else if (c.kind === 'rename' && out.title !== c.title) out = { ...out, title: c.title, bot: out.bot?.current ? { ...out.bot, name: c.title } : out.bot };
     else if (c.kind === 'answer' && stillAsked(out, out.statusSince, c)) out = { ...out, status: 'working', statusSince: a.at, stalledSince: null };
     // Quieted, a finished turn is idle (board.rs, `apply_quiet`). Made heard again, one you
     // haven't seen is Your turn again, which only the engine knows: the board brings it.

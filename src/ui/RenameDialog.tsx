@@ -19,26 +19,29 @@ interface RenameDialogProps {
 }
 
 export function RenameDialog({ lane, session: s, onClose, onFailed }: RenameDialogProps) {
+  const bot = s.bot?.current ? s.bot : undefined;
+  const called = bot?.name ?? s.title;
   // The title it opened on: one the board changes meanwhile isn't a change of yours.
-  const [opened] = useState(s.title);
-  const [name, setName] = useState(s.title);
+  const [opened] = useState(called);
+  const [name, setName] = useState(called);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.select(), []);
 
+  // A bot is named with its session (ahead.ts `renameAhead`): by its own name, not its session's.
   const next = sessionName(name);
   const save = () => {
     // Left as it was, a title the board cut short isn't taken for a new name.
-    if (next && name !== opened) renameAhead(s.key, next).catch((e: unknown) => onFailed(errorText(e)));
+    if (next && name !== opened) renameAhead(s, next).catch((e: unknown) => onFailed(errorText(e)));
     onClose();
   };
 
   return (
     <Dialog
       className="ca-renamedlg"
-      title="Rename session"
+      title={bot ? 'Rename bot' : 'Rename session'}
       lede={
         <>
-          {s.account} in {lane.callsign}
+          {bot ? `Its session is named with it, and it stays bot:${bot.slug} in a command. ` : ''}{s.account} in {lane.callsign}
           {lane.device ? ` on ${lane.device.name}` : ''}. {NAME_KEPT[s.harness]}
         </>
       }

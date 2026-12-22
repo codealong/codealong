@@ -646,7 +646,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // The session carries on, waiting for you.
     stop: stoppable(s) ? { label: 'Stop turn', run: () => void said(`Stopping ${s.title}…`, sessionCancel(s.key)) } : undefined,
     listen: listenItem(lane, s, report),
-    rename: can.rename && renames(s) ? { label: 'Rename…', run: can.rename } : undefined,
+    rename: can.rename && (renames(s) || (s.bot?.current && !s.archived)) ? { label: 'Rename…', run: can.rename } : undefined,
     seen: seenable(s) ? { label: 'Mark as seen', run: () => settle('marked seen')(seenAhead([s.key])) } : can.answering ? aside : undefined,
     aside,
     askAside,

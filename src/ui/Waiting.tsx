@@ -462,7 +462,7 @@ export function Waiting() {
           onRename={(name) => {
             const s = replying.session;
             setRenameKey(null);
-            if (name) renameAhead(s.key, name).catch((e: unknown) => report.error(errorText(e)));
+            if (name) renameAhead(s, name).catch((e: unknown) => report.error(errorText(e)));
           }}
           onDone={(done) => went(way.answered(replying.session.key, done))}
           onSent={(sent) => {

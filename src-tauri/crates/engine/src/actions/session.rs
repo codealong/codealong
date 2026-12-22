@@ -287,11 +287,28 @@ pub(super) fn agent_archive(engine: &Handle, c: &Call) -> Result<Value, String> 
     to_value(crate::agentdone::archive_batch(engine, c.from, &p.keys, p.archived)?)
 }
 
-/// Names it where its harness keeps its name, so the harness shows it too.
+/// Names it where its harness keeps its name, so the harness shows it too. A bot's session is named
+/// by its user with its bot, which every list shows by its own name: the bot first, so one that can't
+/// have the name leaves both as they were.
 pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Rename = c.read()?;
+    if let Some(bot) = bot_named(&engine.board(), c.session()?, c.from) {
+        let cfg = crate::config::current().map_err(words)?;
+        let name = crate::harness::session_name(&p.name).map_err(words)?;
+        crate::bots::rename_in(&crate::config::support_dir(), &bot, &name, &cfg, now_ms()).map_err(words)?;
+        // The bot has its name, whether its session's harness can keep one now or not.
+        return Ok(shown_at(c, engine.rename(c.session()?, &name).unwrap_or(None)));
+    }
     let at = engine.rename(c.session()?, &p.name).map_err(words)?;
     Ok(shown_at(c, at))
+}
+
+/// The bot a rename of session `key` names too: the one it's the session of now, where you ask, at a
+/// window, on your phone or in your own terminal. An agent names only the session, and so does
+/// another machine, where one may have asked: its window changes the bot in its settings (ahead.ts).
+fn bot_named(board: &crate::model::Board, key: &str, from: &From) -> Option<String> {
+    let yours = matches!(from, From::Here | From::Phone | From::Command(None));
+    board.session(key).filter(|_| yours).and_then(|(_, s)| s.bot.as_ref()).filter(|b| b.current).map(|b| b.id.clone())
 }
 
 /// Gives a session an emblem by hand (`params::Emblem`), as `codealong session emblem` asks, here
@@ -670,6 +687,22 @@ pub(super) fn make_own(engine: &Handle, c: &Call) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_is_named_with_its_session_by_you_and_never_by_an_agent() {
+        let of = |current| crate::model::SessionBot { id: "b-1".into(), slug: "patrol".into(), name: "Patrol".into(), n: 1, current, ..Default::default() };
+        let now = crate::model::Session { bot: Some(of(true)), ..crate::fixtures::session("claude:a:now") };
+        let was = crate::model::Session { bot: Some(of(false)), ..crate::fixtures::session("claude:a:was") };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/a", vec![now, was, crate::fixtures::session("claude:a:mine")])], ..crate::model::Board::default() };
+        for from in [From::Here, From::Phone, From::Command(None)] {
+            assert_eq!(bot_named(&board, "claude:a:now", &from).as_deref(), Some("b-1"), "{from:?}");
+        }
+        for from in [From::Device, From::Command(Some("claude:a:now".into()))] {
+            assert_eq!(bot_named(&board, "claude:a:now", &from), None, "{from:?}");
+        }
+        assert_eq!(bot_named(&board, "claude:a:was", &From::Here), None, "one another took over from is itself");
+        assert_eq!(bot_named(&board, "claude:a:mine", &From::Here), None);
+    }
 
     #[test]
     fn a_route_offers_your_other_machines_sessions_only_to_the_panel_here() {

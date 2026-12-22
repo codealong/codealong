@@ -425,6 +425,8 @@ describe('sessionMenu', () => {
     expect(has(session(), 'Make it a bot…')).toBe(false);
     expect(has(session({ helper: { parent: 'claude:c:boss' } }), 'Make it a bot…', { makeBot: noop })).toBe(false);
     expect(has(session({ archived: true }), 'Make it a bot…', { makeBot: noop })).toBe(false);
+    // A bot can be named whatever its session's harness keeps.
+    expect(has(session({ key: 'cursor:a:1', harness: 'cursor', bot: { id: 'b-sec', slug: 'sec', name: 'Security', n: 1, current: true, paused: false } }), 'Rename…', { rename: noop })).toBe(true);
     // Renaming, where the window asks for a name and the harness keeps one.
     expect(has(session(), 'Rename…')).toBe(false);
     expect(has(session(), 'Rename…', { rename: noop })).toBe(true);

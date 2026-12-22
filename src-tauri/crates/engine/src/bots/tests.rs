@@ -982,6 +982,23 @@ fn a_session_of_yours_made_a_bot_goes_on_as_its_first() {
     assert!(apply_op_in(&dir, of("claude:claude:epic", "Again"), None, Some(&board), &cfg, 101).unwrap_err().to_string().contains("keeps"), "it's one bot's");
 }
 
+/// Named from its session, a bot keeps what it's named by in a command, and takes no other's name.
+#[test]
+fn a_bot_is_named_as_its_session_is() {
+    let dir = support("rename");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.extend([bot("b-1", "security"), bot("b-2", "release")]);
+        Ok(())
+    })
+    .unwrap();
+    let named = rename_in(&dir, "b-1", "Lookout", &cfg, 50).unwrap();
+    assert_eq!((named.name.as_str(), named.slug.as_str(), named.updated_at), ("Lookout", "security", 50));
+    let other = load_in(&dir).unwrap().bots[1].name.clone();
+    assert!(rename_in(&dir, "b-1", &other, &cfg, 60).is_err());
+    assert_eq!(load_in(&dir).unwrap().bots[0], named);
+}
+
 #[test]
 fn archive_blocks_wakes_and_restore_keeps_the_thread_and_skips_missed_runs() {
     let dir = support("archive");

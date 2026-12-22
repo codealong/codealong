@@ -470,7 +470,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
     const here = renameAsked === session.key;
     setRenameAsked(null);
     setRenamed(session.key);
-    if (name) renameAhead(session.key, name).catch((e: unknown) => report.error(errorText(e)));
+    if (name) renameAhead(session, name).catch((e: unknown) => report.error(errorText(e)));
     if (!here) onClose();
   };
 

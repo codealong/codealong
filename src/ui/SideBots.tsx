@@ -10,6 +10,7 @@
 
 import { botBadge, botName, botPin, type BotBadge } from '../bots';
 import { isBotPage, isBotThere, NEW_BOT_DROP, openBotDialog, useBotDialog, useBotDropOver } from '../botDialog';
+import { deviceLabel } from '../devices';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
 import type { Session } from '../types';
@@ -96,7 +97,10 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
-  const name = row.lane.device ? `${botName(s)} · ${row.lane.device.name}` : botName(s);
+  const name = botName(s);
+  // One that lives on another of your machines: a mark on its face, named to a reader and on its card.
+  const device = row.lane.device;
+  const machine = device && deviceLabel(device.name);
   // An idle one, or one with no session, has no mark: only what's going on is said.
   const quiet = badge === 'idle' || badge === 'stopped';
   const waits = badge === 'needs' || badge === 'unread';
@@ -109,7 +113,7 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
         data-drag-of={drag.dragOf}
         data-pin-index={drag.pinIndex}
         className={cx('ca-sidebot', rail ? 'ca-rail-btn' : 'ca-nav', active && (rail ? 'is-on' : 'is-active'), waits && 'is-waiting', drop && 'is-drop', drag.extraClass)}
-        aria-label={`${name}, ${BADGE_WORD[badge]}`}
+        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${BADGE_WORD[badge]}`}
         aria-pressed={active}
         onClick={() => {
           card.close();
@@ -133,7 +137,14 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
             <Icon name="grip-vertical" size={10} />
           </span>
         )}
-        <span className="ca-sidebot-face">{s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={rail ? 20 : 16} /> : <Icon name="robot" size={rail ? 18 : 14} />}</span>
+        <span className="ca-sidebot-face">
+          {s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={rail ? 20 : 16} /> : <Icon name="robot" size={rail ? 18 : 14} />}
+          {device && (
+            <span className={cx('ca-sidebot-device', !device.online && 'is-away')} aria-hidden="true">
+              <Icon name="device-desktop" size={rail ? 9 : 8} />
+            </span>
+          )}
+        </span>
         {!rail && <span className="ca-nav-label">{name}</span>}
         {!quiet && (
           <span className="ca-sidebot-badge" aria-hidden="true">
@@ -141,7 +152,7 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
           </span>
         )}
       </button>
-      {card.open && card.anchor.current && <BotCard card={card} name={name} session={s} helpers={helpers} badge={badge} now={now} />}
+      {card.open && card.anchor.current && <BotCard card={card} name={name} machine={machine} session={s} helpers={helpers} badge={badge} now={now} />}
     </>
   );
 }
@@ -156,7 +167,7 @@ export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot
   return [head, since, session].filter(Boolean).join(' · ');
 }
 
-function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverCardState; name: string; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
+function BotCard({ card, name, machine, session: s, helpers, badge, now }: { card: HoverCardState; name: string; machine?: string; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
   const shown = helpers.slice(0, CARD_HELPERS);
   return (
     <HoverCard card={card} label={botName(s)} className="ca-botcard" beside>
@@ -164,7 +175,7 @@ function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverC
         {s.emblem && <SessionEmblem emblem={s.emblem} of={s.key} size={18} />}
         <span className="ca-botcard-name">{name}</span>
       </div>
-      <p className="ca-hovercard-meta">{botStands(s, badge, now)}</p>
+      <p className="ca-hovercard-meta">{machine ? `On ${machine} · ` : ''}{botStands(s, badge, now)}</p>
       {s.detail && (
         <p className="ca-botcard-says">
           <Rich text={s.detail} now={now} />

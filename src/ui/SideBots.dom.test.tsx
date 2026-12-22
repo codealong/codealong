@@ -76,6 +76,15 @@ describe('the bots in the sidebar', () => {
     expect(side([bot('one')]).host.querySelector('.ca-grip')).toBeNull();
   });
 
+  it('marks one that lives on another machine on its face, its name left whole', () => {
+    const away = bot('away');
+    away.lane = lane({ id: '@mini:/r', device: { short: 'mini', name: 'Sam’s Mac mini', color: 'blue', online: true, lastSeen: null } });
+    const { host } = side([away, bot('here')]);
+    expect(rows(host).map((r) => r.textContent)).toEqual(['Bot away', 'Bot here']);
+    expect(rows(host).map((r) => r.getAttribute('aria-label'))).toEqual(['Bot away, on Mac mini, idle', 'Bot here, idle']);
+    expect(rows(host).map((r) => r.querySelectorAll('.ca-sidebot-face > .ca-sidebot-device').length)).toEqual([1, 0]);
+  });
+
   it('shows their faces alone on the rail, each named to a reader', () => {
     const { host } = side([bot('notes', { listening: true })], { rail: true });
     const [face] = rows(host);

@@ -8,6 +8,13 @@
 .ca-sidebot.ca-nav.is-waiting { color: var(--ink); font: var(--type-body-strong); }
 .ca-sidebot-badge { display: grid; flex: none; place-items: center; }
 .ca-rail-btn .ca-sidebot-badge { position: absolute; right: 2px; bottom: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--ground); }
+.ca-sidebot-face { position: relative; }
+/* The machine it lives on, where that's another of yours: a mark at its face's lower left, across
+   from where it stands, on a disc of the sidebar's so it reads over any picture. */
+.ca-sidebot-device { position: absolute; left: -5px; bottom: -4px; display: grid; place-items: center; width: 12px; height: 12px; border-radius: 50%; background: var(--ground); color: var(--ink-2); }
+.ca-sidebot-device > .ca-icon { color: inherit; stroke-width: 2.4; }
+.ca-sidebot:is(.is-active, .is-on) .ca-sidebot-device { background: var(--nav-selected); }
+.ca-sidebot-device.is-away { color: var(--ink-3); opacity: 0.7; }
 .ca-side-newbot { color: var(--ink-3); }
 
 /* Dragged among the others: a line where it lands. */
