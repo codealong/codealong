@@ -3,7 +3,7 @@
 // when each change has landed in a newer board or transcript and can be dropped.
 
 import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
-import { heldForAgent } from './prStatus';
+import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
 import type { BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, QueuedMessage, Session, SnoozeWake, Status, TodoQueue, TranscriptItem, Verdict } from './types';
 
@@ -324,7 +324,7 @@ export function logoOf(lanes: Lane[], prs: PrItem[], kinds: readonly Waits[] = W
   }
   const reviewsOn = kinds.includes('reviews');
   const mergesOn = kinds.includes('merges');
-  const isReview = (p: PrItem) => p.reviewRequested && !heldForAgent(p);
+  const isReview = (p: PrItem) => asksYou(p) && !heldForAgent(p);
   const waits = (p: PrItem) => (reviewsOn && isReview(p)) || (mergesOn && !isReview(p) && !!p.waitsToMerge);
   if (prs.some((p) => waits(p) && !p.snoozedUntil && p.state !== 'merged' && p.state !== 'closed')) see('needs');
   return LOGO_RANK[best];
@@ -367,13 +367,15 @@ export function prsAhead(prs: PrItem[], changes: Ahead[]): PrItem[] {
   const out = prs.map((p) => {
     let next = p;
     const at = merged.get(p.key);
-    if (at !== undefined && p.state !== 'merged' && p.state !== 'closed') next = { ...next, state: 'merged', mergedAt: at, closedAt: at, reviewRequested: false, snoozedUntil: null };
+    if (at !== undefined && p.state !== 'merged' && p.state !== 'closed') next = { ...next, state: 'merged', mergedAt: at, closedAt: at, reviewRequested: false, teamAsks: undefined, snoozedUntil: null };
     const review = done.get(p.key);
     if (review && next.reviewRequested) next = { ...next, reviewRequested: false };
+    // It answers what teammates' agents had asked by then (board/teamasks.rs).
+    if (review && next.teamAsks?.some((a) => a.at < review.at)) next = { ...next, teamAsks: next.teamAsks.filter((a) => a.at >= review.at) };
     // Yours shows until the board has it, or one given after it (the engine's, ghpoll.rs
     // `on_approved`, is a moment later).
     if (review && !p.mine && !((next.lastReview?.at ?? -Infinity) >= review.at)) next = { ...next, lastReview: { state: review.state, commit: review.commit ?? next.headOid ?? null, at: review.at } };
-    if (until.has(p.key) && (next.reviewRequested || next.waitsToMerge) && next.state !== 'merged' && next.state !== 'closed') {
+    if (until.has(p.key) && (asksYou(next) || next.waitsToMerge) && next.state !== 'merged' && next.state !== 'closed') {
       const s = until.get(p.key);
       const snooze = s?.until ?? null;
       const wake = snooze != null ? s?.wake : undefined;

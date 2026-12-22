@@ -156,6 +156,10 @@ pub(super) struct Room {
     pub direct: Vec<TeamMessage>,
     pub outbox: Vec<TeamMessage>,
     pub seen: BTreeSet<String>,
+    /// The questions of teammates' agents you've answered or put away (network/requests.rs), by
+    /// message: apart from `seen`, as reading one isn't answering it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub answered: BTreeSet<String>,
     pub waiting: Option<(String, String)>,
     pub revoked: bool,
 }
@@ -289,7 +293,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
+            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }

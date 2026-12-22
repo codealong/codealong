@@ -31,6 +31,34 @@ pub(super) fn share(c: &mut Client, args: ShareArgs, json: bool) -> Result<()> {
 }
 
 #[derive(Args, Debug)]
+pub(super) struct AskArgs {
+    /// A unique teammate name or first name, with or without @.
+    to: String,
+    /// The question: what you need from them and why, in a sentence or two (up to 1,000 characters).
+    question: String,
+    /// The PR: its URL, owner/name#number, or a number (#123) in the repo of the current folder's worktree.
+    #[arg(long)]
+    pr: String,
+}
+
+#[derive(serde::Serialize)]
+struct AskOut {
+    pr: String,
+    #[serde(flatten)]
+    asked: crate::sharing::network::requests::Asked,
+}
+
+/// `team ask`: what came of it, with where the answer will come.
+pub(super) fn ask(c: &mut Client, args: AskArgs, json: bool) -> Result<()> {
+    let pr = super::pr::resolve_pr(c, &args.pr)?;
+    let asked: crate::sharing::network::requests::Asked = c.call_server_typed("team_ask", serde_json::json!({"pr": pr, "to": args.to, "text": args.question}))?;
+    if json { return print_json(&AskOut { pr, asked }); }
+    println!("{} {} about {pr} in {}. {} Their answer comes on the PR.", if asked.again { "Asked again:" } else { "Asked" }, cell(&asked.recipient), cell(&asked.project),
+        if asked.online { "It’s on its way." } else { "It goes once one of their computers connects while this one is on." });
+    Ok(())
+}
+
+#[derive(Args, Debug)]
 pub(super) struct TeamArgs {
     /// Words or issue references to match, for example "checkout retry" or "#42".
     query: Vec<String>,
@@ -130,6 +158,15 @@ mod tests {
         assert!(command(&["--send", "preview"]).is_ok());
         assert!(command(&["--send"]).is_err());
         assert!(command(&["--message", "arbitrary text"]).is_err());
+    }
+
+    #[test]
+    fn a_question_names_its_teammate_and_its_pr() {
+        let ask = |args: &[&str]| Cli::try_parse_from([&["codealong", "team", "ask"], args].concat());
+        let Cmd::Team { cmd: TeamCmd::Ask(a) } = ask(&["Sam", "Is the retry limit right?", "--pr", "#12"]).unwrap().cmd else { panic!() };
+        assert_eq!((&*a.to, &*a.question, &*a.pr), ("Sam", "Is the retry limit right?", "#12"));
+        assert!(ask(&["Sam", "Is the retry limit right?"]).is_err(), "every question is about a PR");
+        assert!(ask(&["Sam", "--pr", "#12"]).is_err());
     }
 
     fn args(words: &[&str]) -> TeamArgs {

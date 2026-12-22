@@ -290,10 +290,13 @@ pub fn owned_elsewhere(machines: &crate::shared::Machines, lanes: &[Lane]) -> Ve
 /// The PRs to read by their numbers where their repos' PRs aren't read (ghpoll.rs `made_to_read`,
 /// which reads only so many, the first it's given): the ones another machine owns first
 /// (`owned_elsewhere`), a few at most, and kept from this machine's reviews for that one by
-/// however many PRs its sessions worked on; then those (`worked_prs`, with `done`).
+/// however many PRs its sessions worked on; those teammates' agents asked you about, which wait on
+/// you only once they're read; then the ones worked on (`worked_prs`, with `done`).
 pub fn read_by_number(links: &PrLinks, lanes: &[Lane], done: &HashSet<&str>, machines: &crate::shared::Machines) -> Vec<String> {
     let mut keys = owned_elsewhere(machines, lanes);
-    for key in worked_prs(links, lanes, done) {
+    let mut asked: Vec<String> = links.team_asks.keys().cloned().collect();
+    asked.sort();
+    for key in asked.into_iter().chain(worked_prs(links, lanes, done)) {
         if !keys.contains(&key) {
             keys.push(key);
         }
@@ -399,8 +402,10 @@ pub fn apply_review_snoozes(prs: &mut [PrItem], snoozes: &[Snooze], now: i64) {
     if snoozes.is_empty() {
         return;
     }
-    for p in prs.iter_mut().filter(|p| (p.review_requested || p.waits_to_merge) && p.state.is_open()) {
-        if let Some(z) = snoozes.iter().find(|z| z.key == p.key && z.until > now) {
+    for p in prs.iter_mut().filter(|p| (p.asks_you() || p.waits_to_merge) && p.state.is_open()) {
+        // A teammate's agent asking since brings it back: you snoozed it before it was asked.
+        let asked = p.team_asks.iter().map(|a| a.at).max();
+        if let Some(z) = snoozes.iter().find(|z| z.key == p.key && z.until > now && asked.is_none_or(|at| at <= z.at)) {
             p.snoozed_until = Some(z.until);
             p.snoozed_wake = z.wake_on();
         } else {
@@ -621,6 +626,7 @@ fn pr_item_with(idx: &PrIndex<'_>, owners: &Owners<'_>, slug: &str, (project, re
         requested_by,
         requested_at,
         reviewers_asked: p.reviewers_asked.clone(),
+        team_asks: super::teamasks::unanswered(p, &key, login, links),
         snoozed_until: None, snoozed_wake: None,
         nudge,
         nudge_by_default: nudge && !by_hand,
@@ -880,6 +886,21 @@ mod tests {
 
     fn kind(p: &PrRaw, mine: bool) -> Option<(TurnKind, String, Option<i64>)> {
         turn_of(p, mine, Some(if mine { "gwen" } else { "me" }), &HashSet::from(["agents-post".to_string()])).map(|t| (t.kind, t.who, t.since))
+    }
+
+    #[test]
+    fn a_question_asked_since_brings_a_snoozed_pr_back() {
+        let ask = |at: i64| TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at };
+        let links = |at: i64| PrLinks { team_asks: [("o/r#1037".to_string(), vec![ask(at)])].into(), ..PrLinks::default() };
+        let snoozed = |at: i64| {
+            let mut item = pr_card(&[], &[], "o/r", &HashMap::new(), &pr(PrState::Open, 0), Some("me"), &links(at), &BTreeSet::new());
+            assert!(!item.review_requested && item.waits_on_review(), "a question alone waits on you");
+            let snooze = Snooze { key: item.key.clone(), at: 100, until: 900, room: false, wake: None };
+            apply_review_snoozes(std::slice::from_mut(&mut item), &[snooze], 500);
+            item.snoozed_until.is_some()
+        };
+        assert!(snoozed(50), "you snoozed it having been asked");
+        assert!(!snoozed(200));
     }
 
     #[test]

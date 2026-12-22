@@ -15,7 +15,7 @@
 //! - `client.rs`: `Client`, where answers come from (the server, or the files).
 //! - `lookup.rs`: the session or worktree a command's words name.
 //! - `whoami.rs`: which session runs the command (`find_me`), and `whoami`.
-//! - `team.rs`: read-only `sessions team` search.
+//! - `team.rs`: read-only `sessions team` search, `session share`, and `team ask`.
 //! - `session.rs`: `sessions`, `session`. `pr.rs`: `pr`. `worktree.rs`: `worktrees`, `worktree`,
 //!   `preview`, `reuse`. `todo.rs`: `todo`. `board_cmd.rs`: `board`, `canvas`.
 //! - `start_cmd.rs`: `start`. `schedule.rs`: `schedule`, `orchestrator`. `bot.rs`: `bot`.
@@ -219,6 +219,11 @@ enum Cmd {
     Pr {
         #[command(subcommand)]
         cmd: PrCmd,
+    },
+    /// The people you share a project with (Team). `sessions team` lists what they share, and `session share` points one to a session.
+    Team {
+        #[command(subcommand)]
+        cmd: TeamCmd,
     },
     /// A worktree's app, to open in the browser: the URL set for it, the Chrome profile it opens in, and whether a server in its folder serves it now. Set the URL when you know where the worktree's app opens (you started its dev server, or the repo's instructions say where it's served): the worktree's row in the app links to it and shows whether it's running.
     Preview {
@@ -740,6 +745,12 @@ enum AnalyticsCmd {
 }
 
 #[derive(Subcommand, Debug)]
+enum TeamCmd {
+    /// Ask a teammate one question about a PR: something only they can say (a decision, a check of something they own), when a review request on GitHub wouldn't tell them what you need. The PR waits on them in Codealong with your question over its box, said to be an agent's, until they answer on the PR or put it away. Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it. Asking again about the same PR replaces your question. It goes at once, to each of their computers, or waits here until one connects. Needs a person's permission in Team settings > Sharing on this computer, and a PR in a repo the project shares. Never put secrets in it.
+    Ask(team::AskArgs),
+}
+
+#[derive(Subcommand, Debug)]
 enum PrCmd {
     /// One PR: its state, branches, the worktrees on its branch, the sessions that worked on it (each with how often its records show it pushed to the PR's branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote it, its text, its comments on lines and its verdict), one kept in Codealong too; not to a session outside the boundary group of the one that wrote it, or for a review another of your machines wrote, outside that of a session of the PR's.
     Show {
@@ -1129,6 +1140,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Session { cmd: SessionCmd::Show { key } } => session_show(c, &key, json),
         Cmd::Session { cmd: SessionCmd::Open { key } } => session_open(c, &key, json),
         Cmd::Session { cmd: SessionCmd::Share(args) } => team::share(c, args, json),
+        Cmd::Team { cmd: TeamCmd::Ask(args) } => team::ask(c, args, json),
         Cmd::Session { cmd: SessionCmd::Send(args) } => session_send(c, args, json),
         Cmd::Session { cmd: SessionCmd::Pending { key } } => session_pending(c, &key, json),
         Cmd::Session { cmd: SessionCmd::Answer(a) } => {

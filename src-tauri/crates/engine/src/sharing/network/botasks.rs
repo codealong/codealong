@@ -254,7 +254,7 @@ impl Service {
         let mut fired = vec![];
         {
             let mut state = self.lock();
-            let State { local, live, asks } = &mut *state;
+            let State { local, live, asks, .. } = &mut *state;
             let rooms: Vec<(String, Vec<SharedBot>)> = local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none())
                 .map(|(p, r)| (p.clone(), offered(&r.publication, p, &board))).collect();
             for (project, bots) in &rooms {

@@ -13,7 +13,7 @@ function view(messages: TeamMessage[], unread: string[] = []): TeamView {
   return {
     me: 'me', host: 'me', room: 'r1', waiting: false, online: true, pending: [], channels: ['general'], active: [], queued: [], localKeys: {}, error: null,
     members: [{ id: 'me', name: 'Alex', comment: true }, { id: 'laptop', name: 'Sam', comment: true }],
-    options: { activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false },
+    options: { activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false, agentAsks: false },
     messages, unread,
   } as TeamView;
 }

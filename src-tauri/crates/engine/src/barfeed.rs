@@ -374,7 +374,7 @@ pub fn feed(shown: Shown) -> BarFeed {
     let order = board.queue.kinds();
     let (reviews_on, merges_on) = (order.iter().any(|k| k == "reviews"), order.iter().any(|k| k == "merges"));
     let mut prs: Vec<_> = board.prs.iter().filter(|p| (reviews_on && p.waits_on_review()) || (merges_on && p.waits_on_merge() && !p.waits_on_review())).collect();
-    let since = |p: &PrItem| p.requested_at.unwrap_or(p.updated_at);
+    let since = |p: &PrItem| p.waits_since();
     let first = |p: &PrItem| p.review_first && p.waits_on_review();
     let kind_rank = |p: &PrItem| {
         let kind = if p.waits_on_review() { "reviews" } else { "merges" };
@@ -391,8 +391,9 @@ pub fn feed(shown: Shown) -> BarFeed {
             repo_slug: p.repo_slug.clone(),
             url: p.url.clone(),
             project: p.project.clone(),
-            requested_by: p.requested_by.clone(),
-            since: p.requested_at.unwrap_or(p.updated_at),
+            // Whoever's question it waits on, over who asked GitHub for your review.
+            requested_by: p.team_asks.first().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
+            since: since(p),
             updated_at: p.updated_at,
             approves: p.auto_review.as_ref().and_then(|a| a.approves.as_deref()).is_some_and(|a| p.head_oid.as_deref() == Some(a)),
             first: first(p),
@@ -970,6 +971,15 @@ mod tests {
         let b = board(vec![], vec![pr(2, None), pr(1, Some(20))]);
         let got: Vec<(u64, i64, i64, String, String)> = feed(Shown::here(&b)).reviews.into_iter().map(|r| (r.number, r.since, r.updated_at, r.repo_slug, r.url)).collect();
         assert_eq!(got, vec![(1, 20, 50, "o/r".into(), "https://github.com/o/r/pull/1".into()), (2, 50, 50, "o/r".into(), "https://github.com/o/r/pull/2".into())]);
+        // A teammate's agent's question has the PR wait since it was asked, by whom, though GitHub
+        // asks nobody and an agent of yours is still reviewing it.
+        let ask = crate::model::TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at: 70 };
+        let held = Some(crate::model::AutoReview { holds: true, ..serde_json::from_value(serde_json::json!({ "head": "h", "stage": "reviewing", "at": 0, "rounds": 1 })).expect("a review") });
+        let asked = PrItem { review_requested: false, auto_review: held.clone(), team_asks: vec![ask], ..pr(4, None) };
+        let unasked = PrItem { team_asks: vec![], ..asked.clone() };
+        let b = board(vec![], vec![asked, unasked, PrItem { auto_review: held, ..pr(5, Some(10)) }]);
+        let got: Vec<(u64, i64, Option<String>)> = feed(Shown::here(&b)).reviews.into_iter().map(|r| (r.number, r.since, r.requested_by)).collect();
+        assert_eq!(got, vec![(4, 70, Some("Sam’s agent".into()))]);
         // One whose repo puts reviews first leads, however short its wait.
         let first = PrItem { review_first: true, ..pr(3, Some(40)) };
         let b = board(vec![], vec![pr(2, None), pr(1, Some(20)), first]);

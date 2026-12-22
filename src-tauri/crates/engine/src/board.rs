@@ -14,6 +14,7 @@
 //! - `board/standing.rs`: where a session's work stands, and whether it's finished.
 //! - `board/done.rs`: whether a session you've finished with is Done or Archived.
 //! - `board/prs.rs`: PRs with their worktrees and sessions, and whose move a PR is.
+//! - `board/teamasks.rs`: what teammates' agents asked you about a PR, and whether you answered.
 //! - `board/worktrees.rs`: whether a worktree is reusable, and whether it can go.
 //! - `board/headlines.rs`: a lane's bay and its headline, a session's headline, and where a
 //!   lane opens.
@@ -40,6 +41,7 @@ mod overlays;
 mod prs;
 mod sessions;
 mod standing;
+mod teamasks;
 mod worktrees;
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -202,6 +204,14 @@ pub struct PrLinks {
     /// knows them: another takes them for your words, since telling them by their hidden mark would
     /// mean reading every comment's text on every PR the board reads.
     pub agent_posts: HashSet<String>,
+    /// When Codealong submitted its agent's reviews for you, here or on another machine of yours
+    /// (autoreview.rs `submissions`): they read as yours on GitHub, and answer nobody's question.
+    pub agent_submitted: HashMap<String, Vec<i64>>,
+    /// When another machine of yours last finished an agent's review of each PR, which it may have
+    /// posted as you: only that machine knows which comments are its agent's.
+    pub reviewed_elsewhere: HashMap<String, i64>,
+    /// What teammates' agents asked you about PRs (sharing/network/requests.rs `open`).
+    pub team_asks: HashMap<String, Vec<TeamAsk>>,
 }
 
 fn plain(s: &str) -> String {

@@ -36,6 +36,7 @@ import { showContextMenu, type MenuAction, type MenuSpec } from '../contextMenu'
 import { middleTruncate } from '../format';
 import { useLatest } from '../latest';
 import * as menus from '../menus';
+import { asksYou } from '../prStatus';
 import { wentWords } from '../queue';
 import { errorText, type Report } from '../report';
 import type { Board, Lane, ReviewsCfg, Session, TeamFile, Usage, Verdict } from '../types';
@@ -111,7 +112,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
   // A review settles a review asked of you; a comment on a PR of yours that waits on you to merge
   // it leaves the merge waiting, and the card with it, its box taking more (one with `onSent` takes
   // one send, as the card goes once it's sent).
-  const settles = pr.reviewRequested || !pr.waitsToMerge;
+  const settles = asksYou(pr) || !pr.waitsToMerge;
   const after = !settles ? undefined : from ? 'back' : leave ? 'on' : undefined;
   const back: PanelBackTo | undefined = from && { label: middleTruncate(from.title, 40), onBack: () => from.onBack() };
   const onSent = settles && leave ? (verdict: Verdict) => leave(LEFT[verdict]) : undefined;
@@ -176,7 +177,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
         <div className="ca-prreview-body ca-prinsp">
           <PrDetails item={item} now={now} onMenu={menu} keys goesOn={goesOn} tabs={tabs} report={report} apps={apps} teamFiles={teamFiles} onShowSession={onShowSession} onOpenSession={onOpenSession} onShowLane={onShowLane} onLaneMenu={onLaneMenu} onSessionMenu={onSessionMenu} onUnanswered={setUnanswered} />
         </div>
-        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
+        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} onAsksDone={pr.reviewRequested || pr.waitsToMerge ? undefined : () => leave?.('done')} />
       </DialogHostContext.Provider>
     </div>
   );

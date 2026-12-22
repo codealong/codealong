@@ -1122,6 +1122,19 @@ calls! {
         crate::sharing::network::links::request(&c.engine, caller.as_deref(), &key, &to, send.as_deref()).map_err(words)
     }
 
+    // An agent's question to a teammate about a PR, in its own words, where its user lets agents
+    // ask (sharing/network/requests.rs).
+    fn team_ask(c, pr: String, to: String, text: String) -> Result<crate::sharing::network::requests::Asked, String> {
+        let caller = caller_session(c)?;
+        crate::sharing::network::requests::ask(&c.engine, caller.as_deref(), &pr, &to, &text).map_err(words)
+    }
+
+    // Puts away what teammates' agents asked you: yours to do, never an agent's.
+    fn team_asks_done(c, ids: Vec<String>) -> Result<(), String> {
+        team_caller(c)?;
+        crate::sharing::network::requests::done(&c.engine, ids).map_err(words)
+    }
+
     // A bot's session answering what a teammate asked it (sharing/network/botasks.rs): only the
     // bot that was asked, from its session now, and only into the thread that asked it.
     // `session` is the session a bot's own tool server was started for (cli/mcp.rs `reply`): one

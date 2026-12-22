@@ -54,6 +54,17 @@ impl Room {
         Ok(recipient.clone())
     }
 
+    /// The teammate `name` names, and each of their computers with its admission, once the team's
+    /// membership covers them all.
+    pub(super) fn reaches(&self, me: &str, name: &str) -> Result<(ProjectMember, BTreeMap<String, String>)> {
+        let recipient = self.named_teammate(me, name)?;
+        let devices = self.destinations(&recipient.id);
+        ensure!(devices.contains_key(&recipient.id) &&
+            devices.len() == self.members.iter().filter(|m| self.person_id(&m.id) == recipient.id).count(),
+            "Waiting for the team’s membership to sync. Try again when it reconnects.");
+        Ok((recipient, devices))
+    }
+
     fn session_link(&mut self, me: &str, cfg: &Config, board: &Board, caller: Option<&str>, key: &str,
                     to: &str, send: Option<&str>, now: i64) -> Result<SessionLink> {
         self.member(me)?;
@@ -66,11 +77,7 @@ impl Room {
         let id = view.keys.iter().find_map(|(id, k)| (k == key).then_some(id))
             .ok_or_else(|| anyhow!("This session isn't shared. Check Preview sharing in Team settings → Sharing."))?;
         let session = view.feed.session(id).ok_or_else(|| anyhow!("Session no longer available."))?;
-        let recipient = self.named_teammate(me, to)?;
-        let devices = self.destinations(&recipient.id);
-        ensure!(devices.contains_key(&recipient.id) &&
-            devices.len() == self.members.iter().filter(|m| self.person_id(&m.id) == recipient.id).count(),
-            "Waiting for the team’s membership to sync. Try again when it reconnects.");
+        let (recipient, devices) = self.reaches(me, to)?;
         let link = TeamTopic::Session { owner: me.into(), id: id.clone() };
         // Pin the exact person, admissions, published session and access in the
         // preview. A renamed or replaced teammate must never inherit the send.

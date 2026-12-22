@@ -196,12 +196,19 @@ Its `id` (`teammate:<hash>`) only tells rows apart between two looks of `codealo
 `sharing/overlaps.rs` says which are plainly the same work as a session here, for `changes` and an
 orchestrator's watch. Keep it to what both name: anything looser is the bot's to weigh.
 Keep the full index, transcripts, rooms and general team changes behind `team_caller`.
-The narrow exception for sending is `team_session_link` (`sharing/network/links.rs`).
+The narrow exceptions for sending are three. `team_session_link` (`sharing/network/links.rs`).
 It requires the team's local `agentLinks` permission. The agent and target must both
 be in this computer's current publication. Only queue the fixed DM and its native
 session link after rechecking the preview against the session, permissions, person
 and their exact admitted computers. Never accept caller-supplied message text here.
-The other is `team_bot_reply` (`sharing/network/botasks.rs`): a bot its user lets the team
+`team_ask` (`sharing/network/requests.rs`) does take an agent's words, under a permission of its
+own (`agentAsks`, which `agentLinks` never implies): one short question to one person about one PR
+in a published repo, from a session that has worked only in that project and is outside every
+boundary group. It's a direct message whose anchor is `codealong.ask/1/<asker>/<bot name>` and
+whose body says an agent asks, for builds that don't know the anchor. The receiver treats it as
+words to show: it wakes no bot, starts no review and is sent to no session. Its caps hold on the
+receiving side too, whatever the sender's build allows. `team_asks_done` is the person's alone.
+The third is `team_bot_reply` (`sharing/network/botasks.rs`): a bot its user lets the team
 ask (`Bot::team`) answers an ask with its own text, but only from
 its session now, only the bot that was asked, and only into the thread that asked it (an
 anchor `codealong.bot/1/<team id>/<name>` marks the post as the bot's). Its bots go in this

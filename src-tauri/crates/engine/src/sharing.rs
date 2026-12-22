@@ -39,6 +39,9 @@ pub struct PublishOptions {
     // Local permission only. Never inherited by a newly linked computer.
     #[serde(default, rename = "agentLinks")]
     pub agent_links: bool,
+    // The same, for asking a teammate about a PR in an agent's own words (network/requests.rs).
+    #[serde(default, rename = "agentAsks")]
+    pub agent_asks: bool,
 }
 
 /// A project may keep growing through repo patterns. The publisher confirms concrete repos

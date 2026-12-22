@@ -23,7 +23,7 @@ import { absolute, ago, count } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { helpsAnAgent, listedStatus } from '../lanes';
-import { heldForAgent, prFlag, type PrPrimary } from '../prStatus';
+import { asksYou, heldForAgent, prFlag, type PrPrimary } from '../prStatus';
 import type { GitInfo, Lane, PrItem, Session } from '../types';
 import { rowsOptions, type RowLines } from './ListBar';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
@@ -161,7 +161,7 @@ export function prAgentWork(r: Pick<PrRowItem, 'pr' | 'sessions'>): 'fixing' | '
  *  this; its row has no mark of it, its icon and its section saying enough (asked 2026-12-20). */
 export function prMove(r: Pick<PrRowItem, 'pr' | 'sessions'>): ReturnType<typeof prFlag> {
   const flag = prFlag(r.pr);
-  return flag && (r.pr.reviewRequested || !prAgentWork(r)) ? flag : null;
+  return flag && (asksYou(r.pr) || !prAgentWork(r)) ? flag : null;
 }
 
 /** Where a PR goes, grouped: the worktree that holds it, or none here; its repo, by its slug on
@@ -183,21 +183,21 @@ export function prIsOpen(pr: PrItem): boolean {
   return pr.state !== 'merged' && pr.state !== 'closed';
 }
 
-/** Your review is asked for, you haven't snoozed it, and Codealong's agent isn't still reviewing
- *  it: it waits on you now. */
+/** Your review is asked for, or a teammate's agent asked you something about it, you haven't
+ *  snoozed it, and Codealong's agent isn't still reviewing it: it waits on you now. */
 export function waitsOnReview(pr: PrItem): boolean {
-  return pr.reviewRequested && !pr.snoozedUntil && !heldForAgent(pr) && prIsOpen(pr);
+  return asksYou(pr) && !pr.snoozedUntil && !heldForAgent(pr) && prIsOpen(pr);
 }
 
 /** Your review is asked for, or it's yours and waits on you to merge it (the engine snoozes no
  *  other of yours: board.rs `apply_review_snoozes`), and you snoozed it until a time still to come. */
 export function reviewSnoozed(pr: PrItem): pr is PrItem & { snoozedUntil: number } {
-  return (pr.reviewRequested || pr.mine) && !!pr.snoozedUntil && prIsOpen(pr);
+  return (asksYou(pr) || pr.mine) && !!pr.snoozedUntil && prIsOpen(pr);
 }
 
 /** The section a snoozed PR is out of until its time: a review's, or a merge's. */
-export function snoozedFrom(pr: Pick<PrItem, 'reviewRequested'>): string {
-  return pr.reviewRequested ? 'Review requested' : 'Ready to merge';
+export function snoozedFrom(pr: Pick<PrItem, 'reviewRequested' | 'teamAsks'>): string {
+  return asksYou(pr) ? 'Review requested' : 'Ready to merge';
 }
 
 type Standing = 'requested' | 'ready' | 'work' | 'agent' | 'fixing' | 'working' | 'rest';
@@ -208,7 +208,7 @@ type Standing = 'requested' | 'ready' | 'work' | 'agent' | 'fixing' | 'working' 
 function standing(r: PrRowItem): Standing {
   const { pr } = r;
   const flag = prMove(r);
-  if (flag && pr.reviewRequested) return 'requested';
+  if (flag && asksYou(pr)) return 'requested';
   if (flag === 'ready') return 'ready';
   if (flag) return 'work';
   if (pr.reviewRequested && heldForAgent(pr)) return 'agent';

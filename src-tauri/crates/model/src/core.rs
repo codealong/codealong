@@ -284,6 +284,38 @@ pub struct TodoHint {
     pub why: String,
 }
 
+/// A question a teammate's agent asked you about a PR (sharing/network/requests.rs), which has the
+/// PR wait on you until you answer on it (board/teamasks.rs). Its words are the agent's: a
+/// teammate's request, never yours.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeamAsk {
+    /// The team message that asked, by which Done puts it away.
+    pub id: String,
+    /// The project whose team it was asked in.
+    pub project: String,
+    /// The teammate whose agent asked, by name.
+    pub from: String,
+    /// The bot of theirs that asked, by name; none for a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub bot: Option<String>,
+    pub text: String,
+    /// When it reached this machine.
+    pub at: i64,
+}
+
+impl TeamAsk {
+    /// Who asked, in words: `Sam’s agent`, or `Triage, Sam’s bot`.
+    pub fn asker(&self) -> String {
+        match &self.bot {
+            Some(bot) => format!("{bot}, {}’s bot", self.from),
+            None => format!("{}’s agent", self.from),
+        }
+    }
+}
+
 /// A PR in the PRs view, with the worktrees and sessions that worked on it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -315,6 +347,12 @@ pub struct PrItem {
     /// board reads (github.rs `asked_of_whom`); its card says them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviewers_asked: Vec<String>,
+    /// What teammates' agents asked you about it and you haven't answered, the longest wait first
+    /// (board/teamasks.rs). It waits on you while there's one, whether or not GitHub asks for your
+    /// review, and starts no automatic review of its own (`review_requested`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub team_asks: Vec<TeamAsk>,
     /// You snoozed your review from Codealong until then (`board::apply_review_snoozes`): it's
     /// out of Review requested, the floating bar's reviews and the mark until the time comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -610,11 +648,25 @@ pub struct ReviewPart {
 }
 
 impl PrItem {
+    /// Something is asked of you on it: your review, or an answer to a teammate's agent.
+    pub fn asks_you(&self) -> bool {
+        self.review_requested || !self.team_asks.is_empty()
+    }
+
     /// It's open, your review is asked for, you haven't snoozed it, and Codealong's agent isn't
     /// still reviewing it (`AutoReview::holds`): what the floating bar lists and the mark says
-    /// needs you.
+    /// needs you. So does one a teammate's agent asked you about, which no review of an agent's
+    /// answers, so none holds it.
     pub fn waits_on_review(&self) -> bool {
-        self.review_requested && self.state.is_open() && self.snoozed_until.is_none() && !self.auto_review.as_ref().is_some_and(|a| a.holds)
+        let held = self.team_asks.is_empty() && self.auto_review.as_ref().is_some_and(|a| a.holds);
+        self.asks_you() && self.state.is_open() && self.snoozed_until.is_none() && !held
+    }
+
+    /// Since when it waits on you: the latest thing asked of you on it, your review or a teammate's
+    /// agent's question, else its last update. A question asked after you dealt with the PR moves
+    /// it on, so the queue, which keeps out what you dealt with until then, has it back.
+    pub fn waits_since(&self) -> i64 {
+        self.requested_at.into_iter().chain(self.team_asks.iter().map(|a| a.at)).max().unwrap_or(self.updated_at)
     }
 
     /// It waits on you to merge it (`waits_to_merge`), and you haven't snoozed it: the floating
