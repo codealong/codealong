@@ -1883,7 +1883,8 @@ groups all of them, snoozed ones too. Merged & closed is folded at the end
 either way, each launch, until its heading's caret opens it. On one line, as it
 starts, a row is the PR's number and title, then what stands in its way and whose move it is: one of
 yours by what holds it up (1 check fails, Conflicts), who it waits on, or that no review is asked;
-someone else's by its author, in grey since it isn't yours to fix. Its icon says a failing check or
+someone else's by its author, in grey since it isn't yours to fix, and that it waits on your
+review where no heading says so. Its icon says a failing check or
 an approval; its panel has the checks, the labels and the diff. Any other heading's caret folds its PRs
 (Pinned's too), and they stay folded across launches until it opens them, a search, or a PR of
 theirs shown from elsewhere.

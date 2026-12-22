@@ -194,7 +194,7 @@ describe('prPlace & todoPlace', () => {
 
   it('places todos by project even without a worktree, and by worktree or repo via their lane', () => {
     const todo = fx.todo({ id: 't1', project: 'Northwind' });
-    const row: TodoItem = { kind: 'todo', key: 't1', todo, labels: [], lane: null, primary: null, sessions: [], places: [], lastActivity: fx.NOW };
+    const row: TodoItem = { kind: 'todo', key: 't1', todo, labels: [], lane: null, attended: false, primary: null, sessions: [], places: [], lastActivity: fx.NOW };
     expect(todoPlace(row, 'project')).toEqual({ key: 'Northwind', lane: null, repo: null, project: 'Northwind' });
     expect(todoPlace(row, 'worktree')).toEqual({ key: '', lane: null, repo: null, project: null });
     const bare: TodoItem = { ...row, todo: fx.todo({ id: 't2', project: '' }) };

@@ -16,6 +16,25 @@ describe('a PR’s words', () => {
     const ready = pr({ mine: true, state: 'approved' });
     expect([prEndWord(ready, 'ready'), prEndWord(ready, 'fixing')?.text]).toEqual([null, 'Ready to merge']);
   });
+  it('say whose move changes asked for are, after what fails', () => {
+    const turn = (kind: string, over: Partial<PrItem> = {}) => prEndWord(pr({ mine: true, state: 'changes', turn: { kind, who: 'ken' } as PrItem['turn'], ...over }));
+    expect(['replyNeeded', 'reviewerReplied', 'rereviewAsked'].map((k) => turn(k))).toEqual([
+      { text: 'Reply needed', tone: 'attn' },
+      { text: 'Reviewer replied', tone: 'attn' },
+      { text: 'Re-review asked', tone: 'plain' },
+    ]);
+    expect(turn('replyNeeded', { checks: failing })?.text).toBe('1 check fails');
+    expect(turn('rereviewAsked', { merge: 'conflicts' })?.text).toBe('Conflicts');
+  });
+  it('say an approval is of an earlier commit', () => {
+    expect(prEndWord(pr({ mine: true, state: 'approved', staleApproval: { commit: '1234567890', by: ['ken'] } as PrItem['staleApproval'] }))?.text).toBe('Stale approval');
+  });
+  it('say it waits on your review where no heading does', () => {
+    const asked = pr({ reviewRequested: true });
+    const held = pr({ reviewRequested: true, autoReview: { holds: true } as PrItem['autoReview'] });
+    expect([prEndWord(asked, 'requested'), prEndWord(asked, 'all'), prEndWord(asked)].map((w) => w?.text)).toEqual(['ana', 'ana · your review', 'ana · your review']);
+    expect([prEndWord(held, 'agent'), prEndWord(held)].map((w) => w?.text)).toEqual(['ana', 'ana · agent reviewing']);
+  });
   it('lead with the author of someone else’s, with no color for what isn’t yours to fix', () => {
     expect(prEndWord(pr({ checks: failing }))).toEqual({ text: 'ana · 1 check fails' });
     expect(prEndWord(pr({ state: 'draft' }))).toEqual({ text: 'ana' });

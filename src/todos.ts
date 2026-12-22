@@ -425,6 +425,8 @@ export interface TodoItem {
   places: TodoPlace[];
   /** Its linked sessions on the board, newest first. */
   sessions: Placed[];
+  /** Whether a linked session is on the board and not archived, one a filter hides too. */
+  attended: boolean;
   /** Its primary session while that runs (`primaryHolds`), where the board lists it. */
   primary: Placed | null;
   labels: Label[];
@@ -432,7 +434,8 @@ export interface TodoItem {
   lastActivity: number;
 }
 
-export function todoItem(todo: Todo, laneById: Map<string, Lane>, homes: Map<string, Placed>, labelById: Map<string, Label>): TodoItem {
+/** `everyHome` has the sessions a device or age filter leaves out of `homes` too. */
+export function todoItem(todo: Todo, laneById: Map<string, Lane>, homes: Map<string, Placed>, labelById: Map<string, Label>, everyHome: ReadonlyMap<string, Placed> = homes): TodoItem {
   const sessions = todo.sessions.flatMap((k) => homes.get(k) ?? []).sort((a, b) => b.session.lastActivity - a.session.lastActivity);
   const places: TodoPlace[] = todo.worktrees.flatMap((id) => {
     const lane = laneById.get(id);
@@ -449,7 +452,8 @@ export function todoItem(todo: Todo, laneById: Map<string, Lane>, homes: Map<str
   const lane = places.find((p) => p.linked)?.lane ?? sessions[0]?.lane ?? null;
   const lastActivity = Math.max(todo.updatedAt, ...sessions.map((s) => s.session.lastActivity));
   const primary = sessions.find((s) => s.session.key === todo.primary?.session && running(s.session)) ?? null;
-  return { kind: 'todo', key: `todo:${todo.id}`, todo, lane, places, sessions, primary, labels: todo.labels.flatMap((id) => labelById.get(id) ?? []), lastActivity };
+  const attended = todo.sessions.some((k) => [homes.get(k), everyHome.get(k)].some((p) => p && !p.session.archived));
+  return { kind: 'todo', key: `todo:${todo.id}`, todo, lane, places, sessions, attended, primary, labels: todo.labels.flatMap((id) => labelById.get(id) ?? []), lastActivity };
 }
 
 /** How long a session made primary holds its todo before the board lists it (`NEW_PRIMARY_MS`

@@ -57,6 +57,13 @@ describe('applyOp', () => {
     expect([todoPr(three)?.number, prInReview(three)]).toEqual([1, false]);
   });
 
+  it('knows of an agent on it that a filter hides, and not of an archived one', () => {
+    const t = todo('t', { status: 'in-progress', sessions: ['claude:claude:s'] });
+    const at = (over: Partial<Session>) => sessionHomes([lane('/r/app', [session('claude:claude:s', over)])]);
+    const item = (every: ReturnType<typeof at>) => todoItem(t, new Map(), new Map(), new Map(), every);
+    expect([item(at({})), item(at({ archived: true })), item(new Map())].map((i) => [i.sessions.length, i.attended])).toEqual([[0, true], [0, false], [0, false]]);
+  });
+
   it('narrows to In review by its PR, its mark or a merge it waits on you over', () => {
     const marked = todoItem(todo('m', { status: 'in-progress', review: { note: '', since: 1 } }), new Map(), new Map(), new Map());
     const merged = fx.lane({ id: '/r/m', pr: fx.pr({ state: 'merged' }) });
