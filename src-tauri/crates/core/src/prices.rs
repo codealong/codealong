@@ -145,7 +145,9 @@ pub struct Used {
 /// The names a model is looked up by, in order: as written, without a context size in
 /// brackets (`fable[1m]`), a provider before a slash (`anthropic/…`, `gemini/…`), a version
 /// after an `@` (Vertex's), a date at the end (`-20251001`), or a reasoning effort level at the
-/// end (`gemini-4-neon-high`, as Antigravity names them).
+/// end (`gemini-4-neon-high`, as Antigravity names them), with the `-tiered` some of its records
+/// have before that (`gemini-4-hydrogen-tiered-high`, 2026-12-22), a name no price list has: the
+/// model it's named for is the nearest one with a price.
 fn names(model: &str) -> Vec<String> {
     let mut out = vec![model.to_string()];
     let mut m = model.split('[').next().unwrap_or(model).trim().to_string();
@@ -166,6 +168,9 @@ fn names(model: &str) -> Vec<String> {
         if let Some(base) = m.strip_suffix(effort) {
             if !base.is_empty() {
                 out.push(base.to_string());
+            }
+            if let Some(model) = base.strip_suffix("-tiered").filter(|m| !m.is_empty()) {
+                out.push(model.to_string());
             }
             break;
         }
@@ -313,8 +318,9 @@ mod tests {
 
     #[test]
     fn the_bundled_list_reads_and_has_the_models_sessions_use() {
-        // GPT-6.3 Astra ran unpriced for a day (2026-12-11) after Codex's override moved to it.
-        for m in ["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"] {
+        // GPT-6.3 Astra ran unpriced for a day (2026-12-11) after Codex's override moved to it, and
+        // Claude Opus 5.6 for most of one (2026-12-21) after Claude Code's `opus` did.
+        for m in ["claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"] {
             assert!(bundled().contains_key(m), "{m} isn't in prices.json");
         }
         // OpenAI's Ultrafast tier: listed on these four models, short and long, and not on GPT-6.3 Astra.
@@ -343,7 +349,9 @@ mod tests {
             ("gemini-4-carbon-medium", "gemini-4-carbon"),
             ("gemini-3.8-flash-low", "gemini-3.8-flash"),
             ("claude-opus-5-5-high", "claude-opus-5-5"),
+            ("gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"),
         ] {
+            assert!(price_of(base, &none).is_some(), "{base}");
             assert_eq!(price_of(with_effort, &none), price_of(base, &none), "{with_effort}");
         }
         // A config override for one effort level still wins over the base model's bundled price.
