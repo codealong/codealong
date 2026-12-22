@@ -8,6 +8,8 @@
 // so, and Changes shows all of it.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/your-review-check.js
 (function () {
+  // A PR's pills are a two-line row's: one line says where it stands by its icon and in words.
+  localStorage.setItem('codealong.prRows', 'two');
   ['codealong.prPanelMax', 'codealong.prDetailsOpen'].forEach(function (k) { localStorage.removeItem(k); });
   var HEAD = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe';
   var OLD = '1234567890abcdef1234567890abcdef12345678';

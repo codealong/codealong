@@ -39,6 +39,8 @@
 // with a reviewer box of its own.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/auto-review-check.js
 (function () {
+  // A PR's pills are a two-line row's: one line says where it stands by its icon and in words.
+  localStorage.setItem('codealong.prRows', 'two');
   localStorage.setItem('codealong.project', 'All projects');
   var press = function (el) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
