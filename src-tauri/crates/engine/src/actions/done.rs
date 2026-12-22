@@ -163,13 +163,15 @@ pub(super) fn done_after(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// marked seen and Done unless follow-up work is detected (`archive: true`, the default), or
 /// closed with its last reply left in Your turn when `--keep-unread` (`archive: false`) is given;
 /// a session it started is marked done now, as from a window but never ending work under way,
-/// and saying which session did it.
+/// and saying which session did it. One put away already stays as it was left: done again, what
+/// you marked done or archived would be its agent's, to bring back with a message.
 pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &str, archive: bool) -> Result<Value, String> {
     use crate::agentdone::{may, Whose};
-    let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
-    let (s, _) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
+    let (_, s) = board.session(key).or_else(|| archived_idx.get(key)).ok_or("That session isn't on the board any more.")?;
     match may(&board, by, s)? {
+        // Not `done`, which the main window would tell of with an Undo that takes it back out.
+        Whose::Started if s.archived => to_value(api::Done { done: false, message: format!("“{}” is done with already, so it's left as it is.", s.title), noted: false }),
         Whose::Own => {
             engine.set_done_after(
                 key,
