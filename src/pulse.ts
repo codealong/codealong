@@ -11,10 +11,10 @@
 // place has come in is put just past the right end as it's heard, those heard together one after
 // another (`place`), so none appears partway along the line.
 //
-// It moves without the page doing anything: its beats are drawn once, on a strip wider than the
-// trace, and the strip is slid along by an animation the window system runs (`RUN_FRAMES`), off
-// the page's busy main thread. The page draws again only when a reading brings a beat in, and
-// lays the strip out afresh once a run is over.
+// Each reading draws a strip wider than the trace. The window system slides it along
+// (`RUN_FRAMES`) and SVG swells each incoming beat out of the line's root at the glowing dot
+// (`waveform`). Neither needs the page to draw between readings. A new run lays out the strip
+// afresh.
 
 import type { Beat, Pulse } from './types';
 
@@ -24,7 +24,13 @@ export const BEHIND_MS = 4_000;
 /** The trace's size, in pixels: its CSS says the same (Pulse.css). */
 export const TRACE_W = 94;
 export const TRACE_H = 22;
-/** How wide a beat is drawn, whatever the time it's over, and where its line rests. */
+/** The line runs on past the trace's end to the middle of the dot it grows out of (`LINE_W`). A
+ *  beat still behind the dot's rim (`ROOT_X`) lies flat, and is at its full height `RISE` further
+ *  along. */
+export const LINE_W = 99;
+const ROOT_X = 97;
+const RISE = 8;
+/** How far apart to place late beats, and where the line rests. */
 const BEAT_W = 7;
 const BASE_Y = TRACE_H / 2;
 /** How fast the trace moves, in pixels a millisecond. */
@@ -101,49 +107,85 @@ export function place(reading: Pulse, before: Placing | null, now: number): Plac
 }
 
 /** A beat is centred on its call. Leave room for the next call even in a burst. */
-export function drawn(beats: readonly Placed[], end: number, width = TRACE_W) {
+export function drawn(beats: readonly Placed[], end: number, to = TRACE_W, from = 0) {
   const points = beats.map((p) => ({ ...p, x: beatX(p.at, end) }))
-    .filter(({ x }) => x >= -BEAT_W / 2 && x <= width + BEAT_W / 2)
+    .filter(({ x }) => x >= from - BEAT_W / 2 && x <= to + BEAT_W / 2)
     .sort((a, b) => a.x - b.x);
   return points.map(({ beat, key, x }, i) => {
     const before = points[i - 1], after = points[i + 1];
-    const radius = Math.min(.9, before ? (x - before.x) / 4 : 1, after ? (after.x - x) / 4 : 1);
-    const h = beatHeight(beat.output) * 4.75;
+    const radius = Math.min(1.12, before ? (x - before.x) / 4 : Infinity, after ? (after.x - x) / 4 : Infinity);
+    // Only the biggest calls get the full extra height. A tool call stays a blip.
+    const share = beatHeight(beat.output);
+    const h = 4.75 * share + .75 * share ** 4;
     return { key, beat, left: x - radius, right: x + radius, top: BASE_Y - h, bottom: BASE_Y + h };
   });
 }
 
-/** Connect adjacent peaks with one smooth stroke. The two stops on each call keep both halves
- *  in its account's color. Between calls the colors run together, or fade to grey over a rest. */
-export function waveform(beats: readonly Placed[], end: number) {
+// Give each beat a longer, flatter approach than the steep stroke through its centre.
+const SHOULDER = 3.3;
+type Point = [x: number, y: number];
+
+/** The line from `from` through `points`, rooted at `root`: a point there or still to come lies
+ *  on the resting line, and one past it has swollen by how far it's got. Points never move along
+ *  the strip, so every frame has the same commands for SVG to interpolate, and the line stays one
+ *  curve all the way into the dot. */
+function wavePath(points: readonly Point[], from: number, root: number): string {
+  let x = from, y = BASE_Y, resting = true;
+  let path = `M${round(x)} ${y}`;
+  for (const [to, peak] of points) {
+    const rests = peak === BASE_Y;
+    if (resting && rests) {
+      path += `H${round(to)}`;
+    } else {
+      const t = Math.max(0, Math.min(1, (root - to) / RISE));
+      const height = BASE_Y + (peak - BASE_Y) * t * t * (3 - 2 * t);
+      const leave = x + (to - x) * (resting ? .52 : .36);
+      const arrive = to - (to - x) * (rests ? .52 : .36);
+      path += `C${round(leave)} ${round(y)} ${round(arrive)} ${round(height)} ${round(to)} ${round(height)}`;
+      y = height;
+    }
+    x = to;
+    resting = rests;
+  }
+  return path + `H${STRIP_W}`;
+}
+
+/** The strip's line `elapsed` ms into its run: one smooth stroke through every peak, as it is now
+ *  (`path`), with the `frames` that swell the beats still coming in when it's to `animate`. The two
+ *  stops on each call keep both halves in its account's color. Between calls the colors run
+ *  together, or fade to grey over a rest. */
+export function waveform(beats: readonly Placed[], end: number, elapsed = 0, animate = false) {
   const stops: { x: number; account?: string; key?: string }[] = [];
-  let path = '';
-  let x = 0, y = BASE_Y;
-  const curve = (to: number, height: number) => {
-    const dx = (to - x) * .32;
-    path += `C${round(x + dx)} ${round(y)} ${round(to - dx)} ${round(height)} ${round(to)} ${round(height)}`;
-    x = to;
-    y = height;
-  };
-  const rest = (to: number) => {
-    if (path) curve(x + 2.2, BASE_Y);
-    else path = `M${round(Math.min(0, to))} ${BASE_Y}`;
-    path += `H${round(to)}`;
-    x = to;
+  const points: Point[] = [];
+  const rest = (x: number) => {
+    points.push([x, BASE_Y]);
     stops.push({ x });
   };
-  for (const b of drawn(beats, end, STRIP_W)) {
-    if (!path || b.left - x > 5) {
-      if (path) stops.push({ x: x + 2.2 });
-      rest(b.left - 2.2);
+  let right: number | undefined;
+  const slid = elapsed * PX_PER_MS;
+  const root = ROOT_X + slid;
+  // Every frame repeats the whole line, so leave out the beats that have slid off its left end,
+  // once they're too far gone to shape what's still shown. Two batches of late calls are the
+  // furthest ahead we place anything: a timestamp from a clock running fast can wait for a later
+  // reading instead of adding frames.
+  for (const b of drawn(beats, end, root + 2 * LATE_SPREAD_MS * PX_PER_MS, slid - 2 * BEAT_W)) {
+    if (right === undefined || b.left - right > 2 * SHOULDER) {
+      if (right !== undefined) rest(right + SHOULDER);
+      rest(b.left - SHOULDER);
     }
     stops.push({ x: b.left, account: b.beat.account, key: b.key }, { x: b.right, account: b.beat.account });
-    curve(b.left, b.top);
-    curve(b.right, b.bottom);
+    points.push([b.left, b.top], [b.right, b.bottom]);
+    right = b.right;
   }
-  stops.push({ x: x + 2.2 });
-  rest(Math.max(x + 2.2, STRIP_W));
-  return { path, stops };
+  if (right !== undefined) rest(right + SHOULDER);
+  stops.push({ x: STRIP_W });
+
+  const from = Math.min(0, points[0]?.[0] ?? 0);
+  // The browser interpolates between one-pixel steps. Stop as soon as the newest beat is fully
+  // drawn, leaving only the strip's ordinary slide.
+  const steps = animate && right !== undefined ? Math.max(0, Math.ceil(right + RISE - root)) : 0;
+  const frames = steps ? Array.from({ length: steps + 1 }, (_, step) => wavePath(points, from, root + step)) : [];
+  return { path: wavePath(points, from, root), stops, frames, duration: steps / PX_PER_MS };
 }
 
 /** Start a faint glow for each call as it enters the trace. A burst shares one glow, so its

@@ -6630,13 +6630,14 @@ routing group), it starts the one listed first.
 *Settings › Experimental, or `heartbeat = true` under `[experimental]` in config.toml*
 
 Turn on Heartbeat to combine machine load and model calls at the right end of the status bar.
-Each call makes a short beat above and below the line in its account's Analytics color. The more
-tokens the model writes, the taller the beat. The line shows twenty seconds of calls, scrolling
-right to left a few seconds behind now, and lies flat between calls. Its tip brightens a little
-with each call. The glow widens from green through amber to red with the highest warning from
-CPUs, memory or disk, even when the line is flat.
+The line runs out of a glowing dot, and each call swells from there into a short beat above and
+below it, taking its account's Analytics color as it leaves. The more tokens the model writes, the
+taller the beat. The line shows twenty seconds of calls, scrolling right to left a few seconds
+behind now, and lies flat between calls. The dot brightens a little with each call. Its glow widens
+from green through amber to red with the highest warning from CPUs, memory or disk, even when the
+line is flat.
 
-Hover over the line or its tip, or Tab to it, for one card with this machine's readings,
+Hover over the line or its dot, or Tab to it, for one card with this machine's readings,
 model calls per minute and tokens written per second over the last minute, and the last hour's
 totals. Click the heartbeat to open Analytics.
 

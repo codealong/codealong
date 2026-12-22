@@ -1,5 +1,6 @@
 /* Ember occupies 116px. The trace keeps 20 seconds between the leading inset and
-   the fixed tip. Only the halo brightens with each call. */
+   the fixed dot, whose middle is where its line ends. Only the halo brightens with
+   each call. */
 .ca-pulse {
   position: relative;
   display: inline-flex;
@@ -21,7 +22,13 @@
   display: block;
   flex: none;
   overflow: hidden;
-  mask-image: linear-gradient(to right, transparent, var(--ink) 2.3%, var(--ink) 97.2%, transparent);
+  mask-image: linear-gradient(to right, transparent, var(--ink) 2px);
+}
+/* The line again in the load's color, so the arm follows every beat out of the dot. */
+.ca-pulse-arm {
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(to left, var(--ink) 3px, transparent 10px);
 }
 .ca-pulse-strip {
   position: absolute;
@@ -48,22 +55,8 @@
   place-items: center;
   color: var(--pulse-color);
 }
-.ca-ember::before {
-  content: "";
-  position: absolute;
-  width: 8px;
-  right: 11px;
-  height: 1.2px;
-  background: linear-gradient(to right, transparent, currentColor 44%);
-}
-.ca-ember::after {
-  content: "";
-  position: absolute;
-  width: var(--pulse-size);
-  height: var(--pulse-size);
-  border-radius: 50%;
-  background: currentColor;
-}
+.ca-ember > * { grid-area: 1 / 1; }
+.ca-ember circle { r: calc(var(--pulse-size) / 2); fill: currentColor; }
 .ca-ember-glow {
   width: var(--pulse-glow);
   height: var(--pulse-glow);

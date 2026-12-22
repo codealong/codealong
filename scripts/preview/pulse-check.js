@@ -26,7 +26,11 @@
       check('the old refresh button is gone', !end.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 150));
       var r = pulse().getBoundingClientRect();
       var bar = q('.ca-statusbar').getBoundingClientRect();
-      check('the pulse stays 116px wide with one connected stroke', r.width === 116 && all('.ca-pulse-wave').length === 1 && q('.ca-pulse-wave').getAttribute('d').includes('C'), r.width);
+      var waves = all('.ca-pulse-wave').map(function (w) { return w.getAttribute('d'); });
+      check('the pulse stays 116px wide with one connected line, drawn again in the load’s color for its arm', r.width === 116 && waves.length === 2 && waves[0] === waves[1] && waves[0].includes('C'), JSON.stringify({ width: r.width, waves: waves.length }));
+      var line = q('.ca-pulse-trace').getBoundingClientRect();
+      var dot = q('.ca-ember circle').getBoundingClientRect();
+      check('and the line ends in the middle of the dot', dot.width > 4 && Math.abs(line.right - dot.left - dot.width / 2) < 0.05 && Math.abs(line.top + line.height / 2 - dot.top - dot.height / 2) < 0.05, JSON.stringify({ line: line, dot: dot }));
       check('in the bar’s far right corner, inside its height', r.right <= window.innerWidth && window.innerWidth - r.right <= 24 && r.top >= bar.top && r.bottom <= bar.bottom, JSON.stringify({ pulse: r, bar: bar, width: window.innerWidth }));
       var strokes = beats().map(function (p) { return p.style.stopColor; });
       check('each beat is in its account’s color', strokes.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }), strokes.join(' '));
@@ -35,6 +39,7 @@
       var strip = q('.ca-pulse-strip');
       var runs = strip.getAnimations();
       check('the browser moves its beats, by a run on their strip', runs.length === 1 && runs[0].playState === 'running', runs.map(function (r) { return r.playState; }).join(' ') || 'no run');
+      var apart = function () { return Math.abs(strip.getBoundingClientRect().left - q('.ca-pulse-arm .ca-pulse-strip').getBoundingClientRect().left); };
       var from = strip.getBoundingClientRect().left;
       var asked = calls('pulse').length;
       var redraws = 0;
@@ -46,6 +51,7 @@
         var moved = from - strip.getBoundingClientRect().left;
         var readings = calls('pulse').length - asked;
         check('and its beats move', moved >= 3, moved + ' px');
+        check('with the arm in step', apart() < 0.01, apart() + ' px');
         // Each reading can draw once, and a run that ends lays the strip out again.
         check('drawn again only for a reading, not for each step', redraws <= readings + 1, JSON.stringify({ redraws: redraws, readings: readings }));
       });
