@@ -2655,8 +2655,8 @@ inside their app: yours (`[apps] editor`) when it's one of them, else the first 
 
 ### Todo
 
-When a project has a team, use the switch at the top right of the todo list to choose
-**Personal** for your own todos or **Team** for the [team's shared list](#team-todos).
+When a project has a team, choose at the top right of the todo list
+**Mine** for your own todos or **Team** for the [team's shared list](#team-todos).
 The shortcuts and agent actions below apply to personal todos.
 
 Work you mean to hand an agent. Each todo has a title, a description that can hold screenshots and
@@ -7279,7 +7279,7 @@ additional access. Conversation text still loads on demand if shared, and files 
 
 ### Team todos
 
-Choose **Team** in the switch at the top right of **Todo**. Everyone on that team, including viewers,
+Choose **Team** at the top right of **Todo**. Everyone on that team, including viewers,
 can add, edit, assign, finish and reopen items in one project list. From **All projects**,
 filter the list by project or pick the destination beside **New team todo**. Select a row
 to edit its title or description, change its status or choose an assignee. **Assign to me**

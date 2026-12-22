@@ -33,10 +33,9 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: start;
 }
-.ca-listbar:has(> .ca-todo-scope) .ca-listtools {
+.ca-listbar:has(> .ca-todo-scope):has(.ca-listfilters, .ca-viewmenu-said) .ca-listtools {
   flex-wrap: wrap;
   row-gap: var(--space-1);
-  padding-block: 2px;
 }
 .ca-listbar:has(> .ca-todo-scope) .ca-listfind { grid-area: 2 / 1 / auto / -1; }
 
@@ -315,10 +314,10 @@
 /* Whose rows a list shows (ListBar.tsx `Whose`), at the strip's end across from View, alike over
    every list: each choice a word, the one picked shaded, no taller than the strip's other tools.
    With more than the strip holds (many teammates), it takes a line of its own and scrolls. After
-   New bot, which goes to the end too, it follows it rather than splitting the room. */
+   New bot or New todo, which go to the end too, it follows them rather than splitting the room. */
 .ca-whose { flex: 0 1 auto; display: flex; gap: var(--space-1); align-items: center; min-width: 0; margin-left: auto; overflow-x: auto; }
 .ca-whose > *, .ca-whose > .ca-tabs > * { flex: none; }
-.ca-listbar-newbot ~ .ca-whose { margin-left: var(--space-2); }
+.ca-listbar-newbot ~ .ca-whose, .ca-listbar-add ~ .ca-whose { margin-left: var(--space-2); }
 .ca-whose button { height: auto; margin: 0; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font: var(--type-meta); cursor: pointer; }
 .ca-whose button:hover { background: var(--surface-hover); }
 .ca-whose button[aria-pressed='true'],

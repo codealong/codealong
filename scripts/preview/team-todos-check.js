@@ -13,12 +13,12 @@
   }
   function write(n) {return waitFor(function () {return window.todoWrites.length >= n && !q('.ca-joint-details input:disabled') && !q('[aria-label="Assign team todo"]:disabled');});}
   function atRight(bar) {
-    var switcher = bar.querySelector('[aria-label="Todo list"]').getBoundingClientRect();
+    var switcher = bar.querySelector('[aria-label="Whose todos"]').getBoundingClientRect();
     return Math.abs(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) - switcher.right) < 1;
   }
   function lit() { return all('.ca-side .ca-nav.is-active').map(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim();}).join(); }
   function rightOf(bar, left) {
-    var switcher = bar.querySelector('[aria-label="Todo list"]').getBoundingClientRect();
+    var switcher = bar.querySelector('[aria-label="Whose todos"]').getBoundingClientRect();
     var tools = bar.querySelector(left).getBoundingClientRect();
     var edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
     return Math.abs(edge - switcher.right) < 1 && tools.right <= switcher.left &&
@@ -31,13 +31,15 @@
   function filtersFit(wrapped) {
     var assignee = bounds('[aria-label="Filter by assignee"]');
     var project = bounds('[aria-label="Filter team todos by project"]');
-    var toggle = bounds('[aria-label="Todo list"]');
+    var toggle = bounds('[aria-label="Whose todos"]');
     return atRight(bar) && bar.scrollWidth <= bar.clientWidth &&
       assignee.top === project.top && assignee.right <= project.left &&
       (wrapped ? assignee.top >= toggle.bottom : project.top < toggle.bottom && project.right <= toggle.left);
   }
   check('the team’s todos are Todo’s: Todo lit, and no Todos or Planning under Team', lit() === 'Todo' &&
     !all('.ca-side .ca-team-sub').some(function (b) {return /Todos|Planning/.test(b.textContent);}));
+  // One line of tools under one line drawn, as the strip over every list and panel is (ListBar.css).
+  check('the team’s bar is as tall as every list’s', bar.getBoundingClientRect().height === 31, String(bar.getBoundingClientRect().height));
   check('wide Team toolbar keeps both filters beside the switch, on the right', filtersFit(false));
   for (var width of [500, 450]) {
     list.style.flex = '0 0 ' + width + 'px';
@@ -135,11 +137,15 @@
   choose('Filter by assignee', 'b');
   await waitFor(function () {return q('[aria-label="Assign new todo"]')?.value === 'north-sam';});
   check('the next title follows the new filter after saving', !q('[aria-label="New team todo"]').value);
-  q('[aria-label="Todo list"] button:first-child').click();
+  q('[aria-label="Whose todos"] button:first-child').click();
   await waitFor('.ca-listbar-add');
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
   var personal = q('.ca-listbar');
-  check('Personal has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
+  check('Mine has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
+  check('its bar is as tall as every list’s', personal.getBoundingClientRect().height === 31, String(personal.getBoundingClientRect().height));
+  var gap = personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().left - personal.querySelector('.ca-listbar-add').getBoundingClientRect().right;
+  check('New todo is right before the switch', gap >= 0 && gap <= 16, gap + 'px between');
+  check('Mine is the one picked', q('[aria-label="Whose todos"] [aria-pressed="true"]').textContent === 'Mine');
   // Make the tools too wide to fit beside Find in one line, even on a wide screen.
   personal.style.width = '430px';
   // Three of the View menu's filters on (prelude.js `viewFilters`), then the menu put away.
@@ -151,23 +157,23 @@
   press(document.body, '/', {code: 'Slash'});
   await waitFor('.ca-listfind input');
   check('filters and Find wrap without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
-    personal.querySelector('.ca-listfind').getBoundingClientRect().top >= personal.querySelector('[aria-label="Todo list"]').getBoundingClientRect().bottom &&
+    personal.querySelector('.ca-listfind').getBoundingClientRect().top >= personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().bottom &&
     personal.scrollWidth <= personal.clientWidth);
-  // Team's own row is the way back to its own pages: from the team's todos, and after Personal.
+  // Team's own row is the way back to its own pages: from the team's todos, and after Mine.
   function teamRow() {return all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Team';});}
-  q('[aria-label="Todo list"] button:last-child').click();
+  q('[aria-label="Whose todos"] button:last-child').click();
   await waitFor('.ca-joint');
   teamRow().click();
   await waitFor(function () {return !q('.ca-joint') && lit() === 'Team';});
   check('Team from the team’s todos opens its Inbox tab, Team lit', !!q('.ca-team-inbox') && lit() === 'Team' &&
     q('.ca-team-tabs [aria-selected="true"]').textContent === 'Inbox');
   all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Todo';}).click();
-  (await waitFor('[aria-label="Todo list"] button:last-child')).click();
+  (await waitFor('[aria-label="Whose todos"] button:last-child')).click();
   await waitFor('.ca-joint');
-  q('[aria-label="Todo list"] button:first-child').click();
+  q('[aria-label="Whose todos"] button:first-child').click();
   await waitFor('.ca-listbar-add');
   teamRow().click();
   await waitFor(function () {return !!q('.ca-team-inbox');});
-  check('Team after going back to Personal opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Team');
+  check('Team after going back to Mine opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Team');
   done();
 })().catch(stopped);

@@ -57,7 +57,7 @@ export function TeamContent(props: Content) {
 }
 
 /** Team's own pages, as tabs across the top of its page: the sidebar holds its channels and
- *  people. The team's todos are Todo's, by its Personal | Team switch. */
+ *  people. The team's todos are Todo's, by its Mine | Team choice. */
 const TEAM_TABS = [
   { id: 'inbox' as const, label: 'Inbox', title: 'The latest message in each conversation' },
   { id: 'threads' as const, label: 'Threads', title: 'Conversations with replies' },

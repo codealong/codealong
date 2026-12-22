@@ -14,7 +14,8 @@ import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
 import { canPost, groupOpen, mine, online, person, personId, pending, sessionKeyOf, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
-import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
+import { Whose } from './ListBar';
+import { Button, Dialog, Icon, NavItem, Row } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
@@ -80,6 +81,7 @@ export function useSessionRoom(key: string, project: string): { room: RoomProps;
   return room && id ? { room, topic: { kind: 'session', owner: room.view.me, id } } : undefined;
 }
 
+// Whose todos show, as every list's bar has at its end (ListBar.tsx `Whose`).
 // Team todos use Team's own page, so personal Todo shortcuts and agent
 // actions cannot operate on a hidden selection while editing shared work.
 export function TodoScope({shared = false}: {shared?: boolean}) {
@@ -89,8 +91,10 @@ export function TodoScope({shared = false}: {shared?: boolean}) {
     if (scope === 'personal') team.personal();
     else { team.browse('todos'); team.show(); }
   };
-  return <Seg className="ca-todo-scope" label="Todo list" options={[{id: 'personal', label: 'Personal'}, {id: 'team', label: 'Team'}]}
-    value={shared ? 'team' : 'personal'} onPick={switchTodos} />;
+  return <Whose className="ca-todo-scope" label="Whose todos">
+    <button type="button" aria-pressed={!shared} title="Your own todos" onClick={() => switchTodos('personal')}>Mine</button>
+    <button type="button" aria-pressed={shared} title="The todos your team shares" onClick={() => switchTodos('team')}>Team</button>
+  </Whose>;
 }
 
 /** Team after PRs' own choices (All, Yours, Others; ListBar.tsx `Whose`): it opens the team's
@@ -196,7 +200,7 @@ function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: st
 }
 
 /** Which of Team's pages shows: Inbox, Threads, or the team's todos, which are Todo's (its
- *  Personal | Team switch). Leaving the team's todos, by any way out of Team, it's Inbox again. */
+ *  Mine | Team choice). Leaving the team's todos, by any way out of Team, it's Inbox again. */
 function useTeamPage(shown: boolean) {
   const [list, setList] = useState<TeamList>('inbox');
   useEffect(() => {
@@ -369,7 +373,7 @@ export function useTeamBadge() {
   return useContext(Team)?.badge ?? 0;
 }
 
-/** Whether Team shows the team's todos, which are Todo's (its Personal | Team switch): the sidebar
+/** Whether Team shows the team's todos, which are Todo's (its Mine | Team choice): the sidebar
  *  lights Todo for them, not Team. */
 export function useTeamTodosShown() {
   const ctx = useContext(Team);

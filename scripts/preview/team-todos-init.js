@@ -55,5 +55,5 @@
       return task.id;
     }
   });
-  waitFor('[aria-label="Todo list"] button:last-child').then(function (b) {b.click();});
+  waitFor('[aria-label="Whose todos"] button:last-child').then(function (b) {b.click();});
 })();
