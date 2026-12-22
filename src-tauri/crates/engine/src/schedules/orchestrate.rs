@@ -426,12 +426,13 @@ pub fn found(board: &Board, file: &File, s: &Schedule, team: &[TeamSessionSummar
             out.push(found);
         }
     }
-    // One each: told again only when another of yours turns out to be the same work as theirs.
+    // One each: told again only when another of yours turns out to be the same work as theirs. What
+    // they wrote stays in its text, which goes to the bot as data: its title is put in the prompt.
     out.extend(team.iter().filter(|t| keeps(&t.project)).filter_map(|t| {
         let o = crate::sharing::overlaps::overlap(board, t, now)?;
         let title = t.title.as_deref().map_or_else(|| "shared session".to_string(), |x| format!("“{x}”"));
         let place = t.branch.as_deref().map_or_else(|| t.repo.clone(), |b| format!("{} on {b}", t.repo));
-        Some(Found { id: format!("team:{}:{}", t.id, o.key), title: format!("{}’s {title} may be the same work as “{}”: {}", t.person, o.title, o.same.words()), text: format!("Theirs: {place}"), ..Found::default() })
+        Some(Found { id: format!("team:{}:{}", t.id, o.key), title: format!("“{}” and a teammate’s session may be the same work", o.title), text: format!("{}’s {title}, {place}: {}", t.person, o.same.words()), ..Found::default() })
     }));
     for p in board.prs.iter().filter(|p| keeps(&p.project) && (p.mine || !p.sessions.is_empty())) {
         use crate::model::PrState;
@@ -631,8 +632,8 @@ mod tests {
         let told = found(&board, &file, &file.schedules[0], &team, NOW, &[]);
         assert_eq!(told.iter().map(|f| (f.id.as_str(), f.title.as_str(), f.text.as_str())).collect::<Vec<_>>(), [(
             "team:teammate:1:claude:claude:ours",
-            "Sam’s “Retry checkouts (#4)” may be the same work as “Checkout retries for #4”: both name #4",
-            "Theirs: acme/web on retries",
+            "“Checkout retries for #4” and a teammate’s session may be the same work",
+            "Sam’s “Retry checkouts (#4)”, acme/web on retries: both name #4",
         )]);
         // It waits out the gap between looks, as a session that waits on you does.
         assert!(resting(&[RunRecord { at: NOW - 60_000, outcome: Outcome::Sent, ..RunRecord::default() }], &told, NOW));

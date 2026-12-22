@@ -16,7 +16,8 @@ use crate::util::DAY_MS;
 
 /// How lately both must have done something for their work to be under way at once.
 const ACTIVE_MS: i64 = DAY_MS;
-/// Branches everyone is on, which say nothing of what anyone works on.
+/// Branches everyone is on, which say nothing of what anyone works on, beside the one a worktree's
+/// own work goes into (`GitInfo::base`).
 const COMMON_BRANCHES: [&str; 4] = ["main", "master", "develop", "trunk"];
 
 /// One of your sessions that a teammate's looks to be the same work as.
@@ -51,10 +52,9 @@ pub fn overlap(board: &Board, theirs: &TeamSessionSummary, now: i64) -> Option<O
     if !recent(theirs.last_activity) {
         return None;
     }
-    let named = names(&[theirs.title.as_deref(), theirs.branch.as_deref()]);
     let lanes = board.lanes.iter().filter(|l| l.device.is_none() && l.project.eq_ignore_ascii_case(&theirs.project));
     let mine = lanes.flat_map(|l| l.sessions.iter().map(move |s| (l, s))).filter(|(_, s)| works(s) && recent(s.last_activity));
-    mine.filter_map(|(l, s)| Some((s, same(board, l, s, theirs, &named)?)))
+    mine.filter_map(|(l, s)| Some((s, same(board, l, s, theirs)?)))
         .min_by(|(a, _), (b, _)| (a.helper.is_some(), &a.key).cmp(&(b.helper.is_some(), &b.key)))
         .map(|(s, same)| Overlap { key: s.key.clone(), title: s.title.clone(), same })
 }
@@ -66,17 +66,23 @@ fn works(s: &Session) -> bool {
         && s.helper.as_ref().is_none_or(|h| h.pr.is_none())
 }
 
-fn same(board: &Board, lane: &Lane, s: &Session, theirs: &TeamSessionSummary, named: &BTreeMap<String, bool>) -> Option<Same> {
+fn same(board: &Board, lane: &Lane, s: &Session, theirs: &TeamSessionSummary) -> Option<Same> {
     let same_repo = lane.repo_slug.as_deref().unwrap_or(&lane.repo).eq_ignore_ascii_case(&theirs.repo);
     let branch = s.branch.as_deref().or(lane.branch.as_deref());
-    if let Some(b) = branch.filter(|b| same_repo && theirs.branch.as_deref() == Some(*b)) {
+    let shared = branch.filter(|b| same_repo && theirs.branch.as_deref() == Some(*b));
+    if let Some(b) = shared {
         // With a pull request open on it, one of the two is most likely reviewing it.
-        let pr = theirs.pr.is_some() || lane.pr.is_some() || board.prs.iter().any(|p| p.head == b && p.repo_slug.eq_ignore_ascii_case(&theirs.repo));
-        if !pr && !COMMON_BRANCHES.contains(&b) {
+        let pr = theirs.pr.is_some() || lane.pr.as_ref().is_some_and(|p| p.state.is_open())
+            || board.prs.iter().any(|p| p.head == b && p.state.is_open() && p.repo_slug.eq_ignore_ascii_case(&theirs.repo));
+        let base = lane.git.as_ref().and_then(|g| g.base.as_deref()).map(|base| base.split_once('/').map_or(base, |(_, name)| name));
+        if !pr && !COMMON_BRANCHES.contains(&b) && base != Some(b) {
             return Some(Same::Branch(b.to_string()));
         }
     }
-    let mine = names(&[Some(&s.title), s.name.as_deref(), branch]);
+    // What a branch both are on names says no more than that they're both on it.
+    let its = |b| if shared.is_some() { None } else { b };
+    let named = names(&[theirs.title.as_deref(), its(theirs.branch.as_deref())]);
+    let mine = names(&[Some(&s.title), s.name.as_deref(), its(branch)]);
     named.iter().find_map(|(name, capitals)| {
         let also = mine.get(name)?;
         let told = match name.strip_prefix('#') {
@@ -138,7 +144,7 @@ fn tracked(word: &str, out: &mut BTreeMap<String, bool>) {
 mod tests {
     use super::*;
     use crate::fixtures::{lane, session};
-    use crate::model::{Helper, Status};
+    use crate::model::{GitInfo, Helper, Merge, Pr, PrState, Status};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -175,6 +181,30 @@ mod tests {
         assert_eq!(told(&b, &TeamSessionSummary { repo: "northwind/docs".into(), ..theirs("Payments", "checkout-retry") }), None);
         // One of them is reviewing the other's.
         assert_eq!(told(&b, &TeamSessionSummary { pr: Some(7), ..theirs("Payments", "checkout-retry") }), None);
+    }
+
+    #[test]
+    fn an_issue_in_the_name_of_a_branch_under_review_isnt_told_by_the_branch() {
+        let mut l = mine("a", "Checkout retries", "eng-1234-retry");
+        l.pr = Some(Pr {
+            number: 7, title: "Retry".into(), url: String::new(), state: PrState::Open, checks: Default::default(), merge: Merge::Unknown,
+            updated_at: NOW, merged_at: None, closed_at: None, stale_approval: None,
+        });
+        assert_eq!(told(&board(vec![l.clone()]), &theirs("Look it over", "eng-1234-retry")), None);
+        // Each naming it apart from the branch still is.
+        l.sessions[0].title = "ENG-1234 checkout retries".into();
+        assert_eq!(told(&board(vec![l.clone()]), &theirs("Retry ENG-1234", "eng-1234-retry")).as_deref(), Some("both name ENG-1234"));
+        // One that merged is nobody's to review: new work on its branch is work.
+        l.pr.as_mut().unwrap().state = PrState::Merged;
+        assert_eq!(told(&board(vec![l]), &theirs("Look it over", "eng-1234-retry")).as_deref(), Some("both are on branch eng-1234-retry"));
+    }
+
+    #[test]
+    fn the_branch_a_repos_work_goes_into_is_everyones_whatever_its_called() {
+        let mut l = mine("a", "Checkout retries", "next");
+        assert!(told(&board(vec![l.clone()]), &theirs("Search page", "next")).is_some());
+        l.git = Some(GitInfo { base: Some("origin/next".into()), ..GitInfo::default() });
+        assert_eq!(told(&board(vec![l]), &theirs("Search page", "next")), None);
     }
 
     #[test]
