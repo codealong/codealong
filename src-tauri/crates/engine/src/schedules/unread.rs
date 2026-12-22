@@ -375,12 +375,14 @@ mod tests {
         // A copy made by hand and broken, its id left as it was.
         let (_, mut file) = from_the_future();
         file.schedules[1].id = "s-2".into();
-        file.unread[0].shared = true;
+        // Shared by its own text, which is all that's written of it.
+        file.unread[0].raw = file.unread[0].raw.replacen('{', r#"{"runsOn": {"kind": "every"},"#, 1);
         std::fs::write(dir.join("schedules.json"), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
         super::super::change_runs_in(&dir, |r| {
             r.of.insert("s-2".into(), Default::default());
         })
         .unwrap();
+        assert!(super::super::load_in(&dir).unwrap().unread[0].shared);
         assert_eq!(remove_in(&dir, "s-2", 9).unwrap(), "s-2");
         let left = super::super::load_in(&dir).unwrap();
         assert_eq!(left.schedules.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Morning", "Evening"]);
