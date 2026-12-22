@@ -11,7 +11,6 @@ import { isToldTeammate, sameWorkMessage } from '../teammates';
 import type { ToldTeammate } from '../types';
 import { linkHost } from './PrLink';
 import { Button, Chip, Icon } from './primitives';
-import './BotTeammates.css';
 
 /** The title of the first session of yours a post is about, for the message to name it. */
 function yoursIn(about: readonly string[]): string | null {

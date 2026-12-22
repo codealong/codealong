@@ -36,7 +36,8 @@ pub struct PublishOptions {
     #[serde(default)]
     pub helpers: bool,
     /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
-    /// you put under one, and sessions on a boundary group's accounts. With `titles`; its conversations never open.
+    /// you put under one, and sessions on a boundary group's accounts. With `titles`; its
+    /// conversations never open.
     #[serde(default, rename = "titlesOnly")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub titles_only: bool,
