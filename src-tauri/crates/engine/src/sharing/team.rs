@@ -59,10 +59,12 @@ pub struct TeamSessions {
 
 /// Only this projection may go to an agent. Leave out membership keys,
 /// machine ids, resource handles, discussion, presence and conversation access.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Its `id` tells one row from another between two looks (changes.rs) and opens nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TeamSessionSummary {
+    pub id: String,
     pub project: String,
     pub person: String,
     pub repo: String,
@@ -80,8 +82,10 @@ pub fn summaries(feeds: Vec<TeamSessions>) -> Vec<TeamSessionSummary> {
         let mut seen = BTreeSet::new();
         for lane in publisher.worktrees {
             for session in lane.sessions {
+                let id = super::teamlanes::Key { room: publisher.room.clone(), owner: publisher.owner.clone(), id: session.id.clone() }.told();
                 if !seen.insert(session.id) { continue; }
                 rows.push(TeamSessionSummary {
+                    id,
                     project: publisher.project.clone(), person: publisher.name.clone(),
                     repo: lane.repo.clone(), branch: lane.branch.clone(), pr: lane.pr.as_ref().map(|p| p.number),
                     title: session.title, status: session.status, last_activity: session.at, offline: publisher.offline,

@@ -7258,7 +7258,16 @@ you open it. An offline team keeps the last shared activity, and the conversatio
 once its computer reconnects. A session's discussion in **Team** (a row in Inbox, a link in a
 message) opens the session in **Sessions**, its person picked too.
 
-### Check for overlapping work from the command line
+### Check for overlapping work
+
+**A bot that keeps watch over a project checks it against your teammates' work.** (*An
+orchestrator*) Each run it reads the sessions teammates share that are new, or whose title or
+branch changed, and compares them with yours. A run comes sooner when one of theirs and one of
+yours, both active in the last day, name the same branch or the same issue (`#42`, `ENG-1234`,
+`CVE-2026-12345`). A branch with a pull request open and a pull request's own number don't count,
+since one of you is most likely reviewing the other's, nor does a file you both change. It tells
+you, never your teammate. It sees what `sessions team` lists and no more, so work a teammate
+doesn't share can still be the same as yours.
 
 `codealong sessions team` lists the same shared teammate sessions across projects,
 newest activity first. People and local agents can read these summaries. The command
@@ -7767,7 +7776,8 @@ and what it may do. Its watch wakes it only when
 something it keeps watch over needs a look: a session that starts to wait on you (a call to allow,
 a question, an error), a PR its sessions worked on, or of yours, approved, sent back or failing its
 checks while no session of its own is told of it (its nudge), and two agents working in one linked
-worktree at once. A finished turn, or a PR opened or merged, isn't a run of its own: Codealong
+worktree at once, and a teammate's shared session that names the same branch or issue as one of
+yours (*Check for overlapping work*). A finished turn, or a PR opened or merged, isn't a run of its own: Codealong
 shows those already, and its next run reads them. It runs at most once every 15 minutes, what
 comes meanwhile waiting for that run, which takes it all at once; two agents in one worktree don't
 wait. Nothing runs while nothing changes, so an orchestrator spends no usage in a quiet hour, and
@@ -7776,8 +7786,9 @@ work waits for its turn to end, several in one message.
 
 Each run it reads what changed (`codealong changes`, kept to what it keeps watch over), tags what
 waits on you and suggests replies (*Suggested replies*), moves what can't wait to the top, and
-points out agents getting in each other's way: two sessions in one worktree, two on one task, PRs
-touching the same code, a production change planned while a deploy runs. A project's sessions are
+points out agents getting in each other's way: two sessions in one worktree, two on one task, a
+teammate's session on the work of one of yours, PRs touching the same code, a production change
+planned while a deploy runs. A project's sessions are
 its own orchestrator's while that one is on, else All projects', so two never read the same session.
 What it does is the codealong skill's `references/orchestrate.md`.
 
@@ -7826,7 +7837,8 @@ what began its latest turn and its reply (your latest prompt, or a message anoth
 Codealong sent after it, marked as theirs), a turn that ran wholly between two runs with no prompt
 of yours among them, told by its status beginning again with something done since; PRs opened, out of draft, approved, sent back, merged or closed; todos
 added, started, done or set waiting; worktrees a second agent started working in (not an app's
-chats, listed together only for having no folder of yours); pairs of sessions messaging each other
+chats, listed together only for having no folder of yours); teammates' shared sessions that are new
+or turned to other work, saying which session of yours names the same branch or issue; pairs of sessions messaging each other
 back and forth (each pair once, and again when they've sent more); and how many headless runs
 (*Headless runs*) changed in each folder, rather than a line each. With them comes every session that waits on
 you now, whether each has suggestions or a tag, and why Codealong took away ones it had. It tells

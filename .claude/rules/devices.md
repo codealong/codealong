@@ -172,6 +172,9 @@ opening a discussion always uses the original project, room, publisher and sessi
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary
 of published session rows. Never add a session action key to a teammate summary.
+Its `id` (`teammate:<hash>`) only tells rows apart between two looks of `codealong changes`.
+`sharing/overlaps.rs` says which are plainly the same work as a session here, for `changes` and an
+orchestrator's watch. Keep it to what both name: anything looser is the bot's to weigh.
 Keep the full index, transcripts, rooms and general team changes behind `team_caller`.
 The narrow exception for sending is `team_session_link` (`sharing/network/links.rs`).
 It requires the team's local `agentLinks` permission. The agent and target must both

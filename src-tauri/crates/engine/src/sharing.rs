@@ -22,6 +22,7 @@ pub mod team;
 pub mod tasks;
 pub mod network;
 pub mod teamlanes;
+pub mod overlaps;
 use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
 
 /// Activity publishes worktrees, branch names, PR status and session status. Titles, conversation

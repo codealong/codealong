@@ -386,12 +386,13 @@ pub fn resting(runs: &[RunRecord], found: &[Found], now: i64) -> bool {
 /// What an orchestrator finds on the board to look at now, each by an id of its own that a run
 /// notes as seen, so each is told once: a session of its own that waits on you (a call to allow, a
 /// question, an error), a PR its sessions worked on, or of yours, that waits on you (approved, sent
-/// back, or with failing checks) where no session of its own is told of it (nudges.rs `tells`), and a linked
-/// worktree two agents work in at once. A finished turn, and a PR opened, merged or closed, aren't
+/// back, or with failing checks) where no session of its own is told of it (nudges.rs `tells`), a linked
+/// worktree two agents work in at once, and a teammate's shared session (`team`) that's plainly the
+/// same work as one of its own (sharing/overlaps.rs). A finished turn, and a PR opened, merged or closed, aren't
 /// found: Codealong shows them already, its next run reads them (`codealong changes`), and a run
 /// for each was most of what an orchestrator ran for, to find nothing to tell you. `seen` is what
 /// it was told of already, which a PR's moves count by.
-pub fn found(board: &Board, file: &File, s: &Schedule, now: i64, seen: &[String]) -> Vec<Found> {
+pub fn found(board: &Board, file: &File, s: &Schedule, team: &[TeamSessionSummary], now: i64, seen: &[String]) -> Vec<Found> {
     let mut out = Vec::new();
     let keeps = |project: &str| keeps(file, s, project);
     // What a boundary group's session says isn't for an orchestrator that may run outside it
@@ -425,6 +426,13 @@ pub fn found(board: &Board, file: &File, s: &Schedule, now: i64, seen: &[String]
             out.push(found);
         }
     }
+    // One each: told again only when another of yours turns out to be the same work as theirs.
+    out.extend(team.iter().filter(|t| keeps(&t.project)).filter_map(|t| {
+        let o = crate::sharing::overlaps::overlap(board, t, now)?;
+        let title = t.title.as_deref().map_or_else(|| "shared session".to_string(), |x| format!("“{x}”"));
+        let place = t.branch.as_deref().map_or_else(|| t.repo.clone(), |b| format!("{} on {b}", t.repo));
+        Some(Found { id: format!("team:{}:{}", t.id, o.key), title: format!("{}’s {title} may be the same work as “{}”: {}", t.person, o.title, o.same.words()), text: format!("Theirs: {place}"), ..Found::default() })
+    }));
     for p in board.prs.iter().filter(|p| keeps(&p.project) && (p.mine || !p.sessions.is_empty())) {
         use crate::model::PrState;
         use crate::nudges::{tells, Why};
@@ -606,7 +614,34 @@ mod tests {
         let working = session("working", Status::Working, NOW - 1000);
         // A main checkout, where two agents at once aren't news.
         let board = Board { lanes: vec![Lane { origin: crate::model::Origin::Main, ..lane("Web", "/w", vec![asks, failed, ended, working]) }], ..Board::default() };
-        assert_eq!(ids(found(&board, &file, s, NOW, &[])), vec![format!("waits:claude:claude:asks:{}", NOW - 1000), format!("waits:claude:claude:failed:{}", NOW - 2000)]);
+        assert_eq!(ids(found(&board, &file, s, &[], NOW, &[])), vec![format!("waits:claude:claude:asks:{}", NOW - 1000), format!("waits:claude:claude:failed:{}", NOW - 2000)]);
+    }
+
+    #[test]
+    fn a_teammates_session_on_the_same_work_is_told_once_to_the_orchestrator_of_its_project() {
+        let file = File { schedules: vec![orch("web", Some("Web")), orch("all", None)], ..File::default() };
+        let mut l = lane("Web", "/w", vec![session("ours", Status::Working, NOW - 1000)]);
+        (l.repo_slug, l.sessions[0].title) = (Some("acme/web".into()), "Checkout retries for #4".into());
+        let mut board = Board { lanes: vec![l], ..Board::default() };
+        let theirs = |project: &str, title: &str| TeamSessionSummary {
+            id: "teammate:1".into(), project: project.into(), person: "Sam".into(), repo: "acme/web".into(), branch: Some("retries".into()),
+            pr: None, title: Some(title.into()), status: Status::Idle, last_activity: NOW - 1000, offline: false,
+        };
+        let team = [theirs("Web", "Retry checkouts (#4)"), TeamSessionSummary { id: "teammate:2".into(), ..theirs("Web", "Search page") }];
+        let told = found(&board, &file, &file.schedules[0], &team, NOW, &[]);
+        assert_eq!(told.iter().map(|f| (f.id.as_str(), f.title.as_str(), f.text.as_str())).collect::<Vec<_>>(), [(
+            "team:teammate:1:claude:claude:ours",
+            "Sam’s “Retry checkouts (#4)” may be the same work as “Checkout retries for #4”: both name #4",
+            "Theirs: acme/web on retries",
+        )]);
+        // It waits out the gap between looks, as a session that waits on you does.
+        assert!(resting(&[RunRecord { at: NOW - 60_000, outcome: Outcome::Sent, ..RunRecord::default() }], &told, NOW));
+        // Another project's orchestrator isn't told, nor of a team in a project that isn't its own.
+        assert!(found(&board, &file, &file.schedules[1], &team, NOW, &[]).is_empty());
+        assert!(found(&board, &file, &file.schedules[0], &[theirs("Docs", "Retry checkouts (#4)")], NOW, &[]).is_empty());
+        // Four is a pull request: one of them is on the other's.
+        board.prs = vec![PrItem { mine: false, ..pr("Web", PrState::Open) }];
+        assert!(found(&board, &file, &file.schedules[0], &team, NOW, &[]).is_empty());
     }
 
     #[test]
@@ -640,9 +675,9 @@ mod tests {
         finished.finished = Some(Default::default());
         let elsewhere = session("other", Status::Needs, NOW);
         let board = Board { lanes: vec![lane("Web", "/w", vec![own, snoozed, headless, finished]), lane("Docs", "/d", vec![elsewhere])], ..Board::default() };
-        assert!(found(&board, &file, &file.schedules[0], NOW, &[]).is_empty());
+        assert!(found(&board, &file, &file.schedules[0], &[], NOW, &[]).is_empty());
         // Docs has no orchestrator of its own: All projects' keeps it.
-        assert_eq!(found(&board, &file, &file.schedules[1], NOW, &[]).len(), 1);
+        assert_eq!(found(&board, &file, &file.schedules[1], &[], NOW, &[]).len(), 1);
     }
 
     /// What a run is for, and what's only noted, by their ids.
@@ -656,7 +691,7 @@ mod tests {
         let file = File { schedules: vec![orch("web", Some("Web"))], ..File::default() };
         let s = &file.schedules[0];
         let at = |state: PrState| Board { prs: vec![pr("Web", state)], ..Board::default() };
-        let told = |state: PrState, seen: &[String], now: i64| runs_and_notes(found(&at(state), &file, s, now, seen));
+        let told = |state: PrState, seen: &[String], now: i64| runs_and_notes(found(&at(state), &file, s, &[], now, seen));
         let none: Vec<String> = Vec::new();
         // Opened, a draft, merged or closed: only noted, as Codealong shows it and the next run
         // reads it.
@@ -668,7 +703,7 @@ mod tests {
         assert_eq!(told(PrState::Approved, &seen, 20), (none.clone(), none.clone()));
         let mut pushed = at(PrState::Approved);
         pushed.prs[0].head_oid = Some("def".into());
-        assert!(found(&pushed, &file, s, 20, &seen).is_empty());
+        assert!(found(&pushed, &file, s, &[], 20, &seen).is_empty());
         // A push takes the approval away (noted), and an approval comes again: a run.
         assert_eq!(told(PrState::Open, &seen, 20), (none.clone(), vec!["pr:acme/web#4:20:open".to_string()]));
         seen.push("pr:acme/web#4:20:open".into());
@@ -681,7 +716,7 @@ mod tests {
         assert_eq!(told(PrState::Closed, &trimmed, 40).1, vec!["pr:acme/web#4:40:closed"]);
         let mut failing = at(PrState::Open);
         failing.prs[0].checks.failed = 1;
-        assert_eq!(runs_and_notes(found(&failing, &file, s, NOW, &["pr:acme/web#4:1:open".to_string()])), (vec!["checks:acme/web#4@abc".to_string()], none.clone()));
+        assert_eq!(runs_and_notes(found(&failing, &file, s, &[], NOW, &["pr:acme/web#4:1:open".to_string()])), (vec!["checks:acme/web#4@abc".to_string()], none.clone()));
         // One whose running primary session its nudge tells of it is that session's to see to,
         // and only noted; what its nudge leaves out (an approval, failing checks, by
         // `nudge_about`) is still a run.
@@ -689,7 +724,7 @@ mod tests {
         let nudged = |state: PrState, about: crate::config::NudgeAbout| {
             let mut b = Board { lanes: vec![lane("Web", "/w", vec![primary.clone()])], nudge_about: about, ..failing.clone() };
             (b.prs[0].state, b.prs[0].nudge, b.prs[0].primary) = (state, true, Some(primary.key.clone()));
-            runs_and_notes(found(&b, &file, s, NOW, &[]))
+            runs_and_notes(found(&b, &file, s, &[], NOW, &[]))
         };
         assert_eq!(nudged(PrState::Approved, crate::config::NudgeAbout::Everything), (none.clone(), vec![format!("pr:acme/web#4:{NOW}:approved"), "checks:acme/web#4@abc".to_string()]));
         assert_eq!(nudged(PrState::Approved, crate::config::NudgeAbout::Feedback), (vec![format!("pr:acme/web#4:{NOW}:approved"), "checks:acme/web#4@abc".to_string()], none.clone()));
@@ -697,12 +732,12 @@ mod tests {
         // One whose primary has stopped, and isn't resumed for its news, is yours too.
         let mut stopped = Board { nudge_about: crate::config::NudgeAbout::Everything, ..failing.clone() };
         (stopped.prs[0].nudge, stopped.prs[0].primary) = (true, Some("claude:claude:gone".into()));
-        assert_eq!(runs_and_notes(found(&stopped, &file, s, NOW, &["pr:acme/web#4:1:open".to_string()])).0, vec!["checks:acme/web#4@abc"]);
+        assert_eq!(runs_and_notes(found(&stopped, &file, s, &[], NOW, &["pr:acme/web#4:1:open".to_string()])).0, vec!["checks:acme/web#4@abc"]);
         // Another project's PR, or one neither yours nor worked on here, isn't its.
-        assert!(found(&Board { prs: vec![pr("Docs", PrState::Approved)], ..Board::default() }, &file, s, NOW, &[]).is_empty());
+        assert!(found(&Board { prs: vec![pr("Docs", PrState::Approved)], ..Board::default() }, &file, s, &[], NOW, &[]).is_empty());
         let mut theirs = at(PrState::Approved);
         theirs.prs[0].mine = false;
-        assert!(found(&theirs, &file, s, NOW, &[]).is_empty());
+        assert!(found(&theirs, &file, s, &[], NOW, &[]).is_empty());
     }
 
     #[test]
@@ -711,9 +746,9 @@ mod tests {
         let s = &file.schedules[0];
         let two = vec![session("a", Status::Working, NOW), session("b", Status::Working, NOW)];
         let linked = Board { lanes: vec![Lane { origin: crate::model::Origin::Script, ..lane("Web", "/w", two.clone()) }], ..Board::default() };
-        assert_eq!(ids(found(&linked, &file, s, NOW, &[])), vec!["shared:/w:claude:claude:a,claude:claude:b"]);
+        assert_eq!(ids(found(&linked, &file, s, &[], NOW, &[])), vec!["shared:/w:claude:claude:a,claude:claude:b"]);
         let main = Board { lanes: vec![Lane { origin: crate::model::Origin::Main, ..lane("Web", "/w", two) }], ..Board::default() };
-        assert!(found(&main, &file, s, NOW, &[]).is_empty());
+        assert!(found(&main, &file, s, &[], NOW, &[]).is_empty());
     }
 
     #[test]
