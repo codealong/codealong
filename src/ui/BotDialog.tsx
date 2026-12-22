@@ -112,6 +112,11 @@ export interface BotPagePlace {
   onConversation?: () => void;
 }
 
+/** The page's strip: its way back, and Open conversation for a bot there is. */
+export function botPageOf({ back, onConversation }: BotPagePlace) {
+  return { back, end: onConversation && <Button variant="ghost" size="sm" onClick={onConversation}>Open conversation</Button> };
+}
+
 type BotTab = 'settings' | 'work' | 'team';
 
 export interface BotDialogProps {
@@ -199,7 +204,7 @@ export function BotDialog({ page, bot, board, devices, now, folder = '', onMoved
   return (
     <>
     <Dialog
-      page={{ back: page.back, end: bot && page.onConversation && <Button variant="ghost" size="sm" onClick={page.onConversation}>Open conversation</Button> }}
+      page={botPageOf(page)}
       className="ca-scheddlg ca-botdlg"
       title={bot ? 'Bot settings' : 'New bot'}
       // What a bot is, said once and short, as one is made, with the way round all these settings:

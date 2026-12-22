@@ -80,7 +80,7 @@ interface BotPageHostProps {
 }
 
 /** A bot's settings, or a new one's, where something asked for them (botDialog.ts `openBotDialog`):
- *  a page over the list and the panel, which stay as they were under it (BotFace.css). */
+ *  a page over the list and the panel, which stay as they were under it (App.css). */
 export function BotPageHost({ board, devices, now, back, setToast, onShowSchedule, onShowBot }: BotPageHostProps) {
   const on = useBotDialog();
   if (!isBotPage(on) || !board) return null;

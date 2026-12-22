@@ -145,6 +145,39 @@ describe('a bot on another machine', () => {
     expect(engine.sent('bot_settings').filter((a) => a.save)).toHaveLength(0);
   });
 
+  it('shows a schedule as it was saved, and edits it again from there', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    // Its machine stamps each save, and refuses one of what it has changed since.
+    let there = wake;
+    engine.answer('bot_schedules', ({ save }: Record<string, unknown>) => {
+      const next = save as Schedule | null;
+      if (next) {
+        if (next.updatedAt !== there.updatedAt) throw 'It changed since you opened it.';
+        there = { ...next, updatedAt: there.updatedAt + 1 };
+      }
+      return [there];
+    });
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-work-tab')!.click());
+    await settle();
+    for (const name of ['Morning sweep', 'Evening sweep']) {
+      act(() => host.querySelector<HTMLButtonElement>('.ca-botface-trigger')!.click());
+      await settle();
+      const over = host.querySelector<HTMLElement>('.ca-scrim')!;
+      type(over.querySelector<HTMLInputElement>('input')!, name);
+      act(() => button(over, 'Save')!.click());
+      await settle();
+      await settle();
+      expect(host.querySelector('.ca-scrim')).toBeNull();
+      expect(host.querySelector('.ca-botface-trigger')!.textContent).toContain(name);
+    }
+    expect(there).toMatchObject({ name: 'Evening sweep', updatedAt: 122 });
+  });
+
   it('never asks this machine to pick its emoji, as it opens or as its picker does, and takes one typed here', async () => {
     engine.answer('bot_settings', ({ save }: Record<string, unknown>) => (save ? { ...(save as Bot), updatedAt: 50 } : { ...home, emoji: '' }));
     engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });

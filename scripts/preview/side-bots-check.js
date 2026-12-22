@@ -83,9 +83,27 @@
       await until(function () { return !q('.ca-botdlg') && /Release captain/.test(title()); }, 5000, 'on to the bot picked');
       check('and nothing was saved', sent('bot_op').filter(function (a) { return a.op && a.op.op === 'save'; }).length === 0);
 
+      // From a panel that takes the whole window, the page and what it asks take its place.
+      side()[1].click();
+      await until(function () { return /Security obligations/.test(title()); }, 5000, 'the bot, to expand');
+      var expand = function () { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', code: 'KeyF', shiftKey: true, metaKey: true, bubbles: true, cancelable: true })); };
+      expand();
+      await until(function () { return q('.ca-win-body.is-panel-max'); }, 3000, 'the panel expanded');
+      all('.ca-sessinsp-links button').find(function (b) { return /bot:security/.test(b.textContent); }).click();
+      var wide = await until(function () { return q('.ca-botdlg.is-page'); }, 5000, 'its settings, from the expanded panel');
+      check('from an expanded panel its settings take the window', wide.getBoundingClientRect().width > q('.ca-win-body').getBoundingClientRect().width - 40, wide.getBoundingClientRect().width);
+      button(wide, 'Delete bot…').click();
+      var sure = await until(function () { return q('.ca-scrim .ca-dialog'); }, 3000, 'asked about deleting it');
+      check('and what they ask shows over them', sure.getBoundingClientRect().width > 200, sure.getBoundingClientRect().width);
+      button(sure, 'Cancel').click();
+      button(wide, 'Cancel').click();
+      await until(function () { return !q('.ca-botdlg'); }, 3000, 'the settings gone');
+      expand();
+      await until(function () { return !q('.ca-win-body.is-panel-max'); }, 3000, 'the panel back beside the list');
+
       all('button').find(function (b) { return /sidebar/i.test((b.getAttribute('aria-label') || '') + b.title); }).click();
       await until(function () { return q('.ca-rail .ca-sidebot'); }, 3000, 'the rail');
-      check('the folded sidebar has their faces, the one shown lit', labels() === 'Release captain, no session | Security obligations, working' && side()[0].classList.contains('is-on') && !q('.ca-nav-label', side()[0]), labels());
+      check('the folded sidebar has their faces, the one shown lit', labels() === 'Release captain, no session | Security obligations, working' && side()[1].classList.contains('is-on') && !q('.ca-nav-label', side()[1]), labels());
       q('.ca-rail button[aria-label="New bot"]').click();
       var made = await until(function () { return q('.ca-botdlg'); }, 3000, 'the new bot’s page');
       check('and its + makes one', /New bot/.test(made.textContent));

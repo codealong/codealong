@@ -34,6 +34,19 @@
       q('.ca-composer-send', panel).click();
       await until(function () { return sent; }, 3000, 'no send');
       check('send targets the stable bot on its home machine', sent.id === botId && sent.op === 'send' && sent.text === 'Check the build', JSON.stringify(sent));
+      // From another view, and from its settings, a click shows its conversation, not its settings.
+      var shows = function () { return q('.ca-botinsp') && !q('.ca-botdlg') && /Builder/.test(q('.ca-sessinsp-title').textContent); };
+      var nav = function (label) { return all('.ca-side .ca-nav').find(function (b) { return (q('.ca-nav-label', b) || {}).textContent === label; }); };
+      nav('Todo').click();
+      await until(function () { return nav('Todo').classList.contains('is-active'); }, 3000, 'Todo');
+      q('.ca-sidebot[aria-label*="Builder"]').click();
+      await until(shows, 5000, 'its conversation, from Todo');
+      check('a click from another view shows its conversation', shows());
+      all('.ca-sessinsp-links button').find(function (b) { return /bot:builder/.test(b.textContent); }).click();
+      var page = await until(function () { return q('.ca-botdlg.is-page'); }, 5000, 'its settings');
+      q('.ca-dialog-head .ca-btn', page).click();
+      await until(shows, 5000, 'its conversation, from its settings');
+      check('and so does Open conversation in its settings', shows());
       q('.ca-side-newbot').click();
       var select = await until(function () { return q('select[aria-label="Where helpers run"]'); }, 5000, 'no helper placement');
       check('local by default', select.value === '');

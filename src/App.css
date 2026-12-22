@@ -294,11 +294,12 @@
 
 /* Expanded to the whole window (⇧⌘F; a session's panel in Sessions, a PR's in PRs): the sidebar
    and the list step aside, and the panel's parts keep to a column in the middle (SessionPanel.css,
-   PrInspector.css), their backgrounds and lines still reaching the card's edges. */
+   PrInspector.css), their backgrounds and lines still reaching the card's edges. A page over
+   it (below), and what it asks, stay. */
 .ca-win--app .ca-win-body.is-panel-max {
   grid-template-columns: minmax(0, 1fr);
 }
-.ca-win--app .ca-win-body.is-panel-max > :not(.ca-insp) {
+.ca-win--app .ca-win-body.is-panel-max > :not(.ca-insp, .ca-dialog.is-page, .ca-scrim) {
   display: none;
 }
 
@@ -356,6 +357,26 @@
 }
 .ca-win--app .ca-win-body.is-panel-max::before {
   grid-column: 1 / -1;
+}
+/* A page in place of the list and the panel (a bot's settings, BotDialog.tsx; `Dialog`'s `page`,
+   dialog.css): the card they make, over both, which keep their size and where they were scrolled to
+   under it, out of sight and out of the keyboard's way. */
+.ca-win--app .ca-win-body > .ca-dialog.is-page {
+  position: absolute;
+  inset: 0;
+  grid-row: 1;
+  grid-column: 3 / -1;
+  width: auto;
+  max-height: none;
+  background: var(--surface);
+  border-radius: var(--card-r);
+  box-shadow: none;
+}
+.ca-win--app .ca-win-body.is-panel-max > .ca-dialog.is-page {
+  grid-column: 1 / -1;
+}
+.ca-win--app .ca-win-body:has(> .ca-dialog.is-page) > :is(.ca-board, .ca-board ~ .ca-resizer, .ca-insp) {
+  visibility: hidden;
 }
 /* With forced colors (Windows' contrast themes) a shadow isn't drawn, and the card, with no line of
    its own round it, would have no edge: its shadow's box draws one in the text's color instead,
