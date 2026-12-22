@@ -1042,7 +1042,6 @@ export function App() {
             projectTodos={lists.projectTodos}
             todoStore={todoStore}
             todoLinks={lists.todoLinks}
-            todosFor={lists.todosFor}
             prRowOf={lists.prRowOf}
             pickedRows={todoView.pickedRows}
             picks={picks}

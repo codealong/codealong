@@ -1,5 +1,5 @@
-// The sessions behind a PR, a todo or a schedule, as their panels list them (`PanelSessions`): a
-// line each under the header, as a session's header lists what came of it, and by the same rules
+// The sessions behind a PR, a todo or a schedule, and a worktree's, as their panels list them
+// (`PanelSessions`): a line each under the header (a worktree's, under a heading of their own), as a session's header lists what came of it, and by the same rules
 // (lineage.ts `workTree`): the primary session first, then what waits on you, with what's finished
 // folded under Show N finished. They're side by side, since none came of the PR or the todo; one
 // hangs from another only where that one started it. The header's line says the worktree the work is
@@ -171,6 +171,8 @@ interface PanelSessionsProps extends PlaceActs {
   primary?: { key: string; means: string } | null;
   /** Kept in sight though it's finished (a schedule's latest run). */
   keeps?: (key: string) => boolean;
+  /** Listed after the rest under words of their own: a reusable worktree's earlier work. */
+  apart?: { of: (s: Session) => boolean; says: string; title: string };
   /** What goes after Show N finished: a todo's Link. */
   children?: ReactNode;
 }
@@ -218,10 +220,10 @@ function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { r
   );
 }
 
-/** The sessions behind a PR, a todo or a schedule, a line each. */
-export function PanelSessions({ places, label, project, now, home, primary = null, keeps, children, ...acts }: PanelSessionsProps) {
+/** The sessions behind a PR, a todo or a schedule, or in a worktree, a line each. */
+export function PanelSessions({ places, label, project, now, home, primary = null, keeps, apart, children, ...acts }: PanelSessionsProps) {
   const [finished, setFinished] = useState(false);
-  const { shown, all, folded } = workTree(places.flatMap(({ lane, sessions }) => sessions.map((session) => ({ lane, session }))), { primary: primary?.key, keeps });
+  const { shown, all, folded } = workTree(places.flatMap(({ lane, sessions }) => sessions.map((session) => ({ lane, session }))), { primary: primary?.key, keeps, apart: apart?.of });
   const rows = finished ? all : shown;
   // A worktree with no session of its own, which no line would say.
   const bare = places.filter((p) => p.sessions.length === 0 && p.lane.id !== home);
@@ -233,7 +235,15 @@ export function PanelSessions({ places, label, project, now, home, primary = nul
       <div className="ca-sessinsp-tree ca-pslines">
         {rows.length + bare.length > 0 && (
           <KinList label={label} rows={[...rows.flatMap((r) => [r.session.key, ...r.kids.map((k) => k.session.key)]), ...bare.map((p) => p.lane.id)]}>
-            {rows.flatMap((row) => [line(row, false, false), ...row.kids.map((kid, i) => line(kid, true, i < row.kids.length - 1))])}
+            {rows.flatMap((row, at) => [
+              apart?.of(row.session) && !(at > 0 && apart.of(rows[at - 1].session)) && (
+                <div key="apart" className="ca-pslines-apart" title={apart.title}>
+                  {apart.says}
+                </div>
+              ),
+              line(row, false, false),
+              ...row.kids.map((kid, i) => line(kid, true, i < row.kids.length - 1)),
+            ])}
             {bare.map((p) => (
               <div key={p.lane.id} role="listitem" className="ca-psline is-bare">
                 <LaneName lane={p.lane} withDevice note={p.note} onShow={() => acts.onShowLane(p.lane)} onMenu={() => acts.onLaneMenu(p.lane)} />

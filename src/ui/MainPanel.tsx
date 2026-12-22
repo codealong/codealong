@@ -184,7 +184,6 @@ export interface MainPanelProps {
   projectTodos: Todo[];
   todoStore: Pick<ReturnType<typeof useTodoStore>, 'todos' | 'labels' | 'run'>;
   todoLinks: { bySession: Map<string, Todo[]>; byLane: Map<string, Todo[]> };
-  todosFor: (key: string) => Todo[] | undefined;
   prRowOf: (pr: PrItem) => PrRowItem;
   pickedRows: TodoItem[];
   todo: Pick<TodoView, 'startForTodo' | 'startForTodos' | 'todoMenu' | 'todoLinkMenu' | 'todoMoreMenu' | 'labelMenu' | 'projectsForTodos' | 'duePick' | 'duePicked' | 'selectTodoRow' | 'pickMenu' | 'todoEdit' | 'pickDueHere'>;
@@ -252,7 +251,7 @@ export interface MainPanelProps {
 }
 
 export function MainPanel(props: MainPanelProps) {
-  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, todosFor, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, boardSchedulePanel, onShowBoardSchedule, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
+  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, boardSchedulePanel, onShowBoardSchedule, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
   const { startForTodo, startForTodos, todoMenu, todoLinkMenu, todoMoreMenu, labelMenu, projectsForTodos, duePick, duePicked, selectTodoRow, pickMenu, todoEdit, pickDueHere } = props.todo;
   // What the strip's Next goes by in this view, or why it goes nowhere.
   const viewQueue = views.strip(view);
@@ -281,15 +280,17 @@ export function MainPanel(props: MainPanelProps) {
   // goes once the pointer leaves it.
   const showFromPanel: ShowSession = (lane, session) => {
     peekHide().catch(() => {});
-    showSessionFromPanel(lane, session);
+    // Listed in a worktree it only worked in, it shows where it lives, which is its row's.
+    const at = (session.visitor && homes.get(session.key)) || { lane, session };
+    showSessionFromPanel(at.lane, at.session);
   };
   const openFromPanel = (lane: Lane, session: Session) => {
     peekHide().catch(() => {});
     open(lane, session.openTarget);
   };
-  // What a schedule's panel's worktrees and sessions do, as the ones in a PR's or a todo's do, with
-  // the peek on a hover.
-  const schedulePlaces: PlaceActs = { onShowSession: showFromPanel, onOpenSession: openFromPanel, onShowLane: showLaneFromPanel, onLaneMenu: laneMenu, onSessionMenu: (lane, s) => sessionMenu(lane, s, 'worktree') };
+  // What a schedule's panel's worktrees and sessions do, and a worktree's sessions, as the ones in
+  // a PR's or a todo's do, with the peek on a hover.
+  const panelPlaces: PlaceActs = { onShowSession: showFromPanel, onOpenSession: openFromPanel, onShowLane: showLaneFromPanel, onLaneMenu: laneMenu, onSessionMenu: (lane, s) => sessionMenu(lane, s, 'worktree') };
   const peeking = (panel: ReactNode) => <PeekOnHover.Provider value={peekFromPanel}>{panel}</PeekOnHover.Provider>;
 
   /** What the strip over a todo's panel runs: Start (⌘N), Done (⇧⌘E), Snooze (⌃⌘1–7) and Due….
@@ -395,7 +396,7 @@ export function MainPanel(props: MainPanelProps) {
       />
     </PeekOnHover.Provider>
   );
-  const inspector = (lane: Lane | null, focusKey: string | null, back?: PanelBackTo) => (
+  const inspector = (lane: Lane | null, back?: PanelBackTo) => peeking(
     <Inspector
       back={back}
       queue={viewQueue}
@@ -404,14 +405,13 @@ export function MainPanel(props: MainPanelProps) {
       // for its own row.
       keys={view === 'sessions' && !back && !!lane && lane.id === selectedLane?.id}
       lane={lane}
-      focusKey={focusKey}
       apps={board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' }}
       now={now}
       onOpen={(id) => open(lane, id)}
       onNewSession={() => lane && newSession({ laneId: lane.id })}
       todos={lane ? todoLinks.byLane.get(lane.id) : undefined}
-      todosFor={todosFor}
       onShowTodo={showTodoFromPanel}
+      places={panelPlaces}
       onMenu={lane ? () => laneMenu(lane) : undefined}
       onPrMenu={() => lane && lanePrMenu(lane)}
       onShowPr={() => lane?.pr && showPr(lane.pr)}
@@ -540,7 +540,7 @@ export function MainPanel(props: MainPanelProps) {
       // Schedules' headings name this Mac's worktrees whichever machine the sidebar shows: one it
       // leaves out is the board's, with its archived sessions left out as everywhere else.
       const lane = laneById.get(drill.key) ?? unarchived((board?.lanes ?? []).filter((l) => l.id === drill.key))[0];
-      return lane ? inspector(lane, null, back) : null;
+      return lane ? inspector(lane, back) : null;
     }
     const pr = board?.prs.find((p) => p.key === drill.key);
     // In Sessions it takes the session's panel's place in the whole window too, and gives the
@@ -553,7 +553,7 @@ export function MainPanel(props: MainPanelProps) {
   const canvasPanel = (() => {
     switch (canvasPicked?.kind) {
       case 'lane':
-        return inspector(canvasPicked.lane, null);
+        return inspector(canvasPicked.lane);
       case 'session':
         return sessionPanel(canvasPicked.lane, canvasPicked.session);
       case 'todo':
@@ -561,7 +561,7 @@ export function MainPanel(props: MainPanelProps) {
       case 'pr':
         return prPanel(prRowOf(canvasPicked.pr));
       case 'schedule':
-        return peeking(boardSchedulePanel(canvasPicked.schedule, schedulePlaces));
+        return peeking(boardSchedulePanel(canvasPicked.schedule, panelPlaces));
       case 'sessions':
         return (
           <SessionPickPanel
@@ -609,7 +609,7 @@ export function MainPanel(props: MainPanelProps) {
   })();
 
   return view === 'schedules' ? (
-    ((scheduleFrom ? drilledPanel(scheduleFrom.key, middleTruncate(scheduleFrom.label, 40)) : null) ?? (scheduleSession ? sessionPanel(scheduleSession.lane, scheduleSession.session, scheduleSession.back) : peeking(schedulePanel(schedulePlaces))))
+    ((scheduleFrom ? drilledPanel(scheduleFrom.key, middleTruncate(scheduleFrom.label, 40)) : null) ?? (scheduleSession ? sessionPanel(scheduleSession.lane, scheduleSession.session, scheduleSession.back) : peeking(schedulePanel(panelPlaces))))
   ) : view === 'canvas' ? (
     canvasPanel ?? (
       <aside className="ca-insp ca-insp--empty">
@@ -678,7 +678,7 @@ export function MainPanel(props: MainPanelProps) {
   ) : view === 'sessions' && selected?.kind === 'agent' ? (
     (drilledPanel(selected.key, middleTruncate(selected.session.title, 40)) ?? sessionPanel(selected.lane, selected.session, undefined, selected.key))
   ) : (
-    (drilledPanel(selected?.key, selectedLane?.callsign ?? 'the worktree') ?? inspector(selectedLane, selected?.kind === 'agent' ? selected.session.key : null))
+    (drilledPanel(selected?.key, selectedLane?.callsign ?? 'the worktree') ?? inspector(selectedLane))
   );
 }
 

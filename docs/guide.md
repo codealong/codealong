@@ -2732,7 +2732,8 @@ with Add for a label, a due date or something to wait on; and the sessions on it
 
 #### The sessions behind it
 
-A PR's panel, a todo's and a schedule's list the sessions behind them the same way, a line each: how
+A PR's panel, a todo's and a schedule's list the sessions behind them, and a worktree's the ones in
+it, the same way, a line each: how
 it stands, its title, what it waits on you for, and how long since it moved. The primary session is
 first and marked, then what waits on you, then the latest. The header's line above says the
 worktree the work is in, and a session's line names its own only when that's another one, or on
@@ -4722,7 +4723,7 @@ way in a worktree only when Jev is sure the work belongs there (see *Suggestions
 panel*). A new worktree is suggested only in a repo where you often start in one from the quick
 panel (three or more, and half your latest starts there), and a repo named in what you type keeps
 other repos out of the suggestions. When a reusable worktree takes new work,
-the sessions from before move to Earlier work in its panel, out of its status.
+the sessions from before go last in its panel, under Earlier work, out of its status.
 Settings › Projects lists them, and suggests worktrees whose branch has carried several merged PRs.
 
 ## Answering agents from anywhere

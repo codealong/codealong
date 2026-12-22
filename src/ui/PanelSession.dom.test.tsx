@@ -89,6 +89,17 @@ describe('the sessions behind a PR, a todo or a schedule', () => {
     }
   });
 
+  it('put what’s apart after the rest, once, under its words', () => {
+    const before = fx.session({ key: 'before', title: 'Last month’s form', status: 'idle', earlier: true });
+    const older = fx.session({ key: 'older', title: 'The form before that', status: 'idle', earlier: true });
+    const el = render(<PanelSessions {...acts()} places={[{ lane: checkout, sessions: [before, boss, older] }]} label="Its sessions" now={fx.NOW} home={checkout.id} apart={{ of: (s) => !!s.earlier, says: 'Earlier work', title: '' }} />);
+    // Finished, they're folded, and their words with them.
+    expect(el.querySelector('.ca-pslines-apart')).toBeNull();
+    act(() => el.querySelector<HTMLButtonElement>('.ca-sessinsp-kids-more')!.click());
+    const list = [...el.querySelector('[role="list"]')!.children].map((c) => c.querySelector('.ca-sessinsp-kin-title')?.textContent ?? c.textContent);
+    expect(list).toEqual(['Add a guest checkout', 'Earlier work', 'Last month’s form', 'The form before that']);
+  });
+
   it('say a worktree with no session in it, but for the one the header says', () => {
     const el = render(<PanelSessions {...acts()} places={[{ lane: checkout, sessions: [] }, { lane: mini, sessions: [] }]} label="Its sessions" now={fx.NOW} home={checkout.id} />);
     expect(lines(el).map((l) => l.textContent)).toEqual(['Mac mininorthwind-app']);

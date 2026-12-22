@@ -1,13 +1,16 @@
-// The sessions behind a PR or a todo, in its panel (PanelSession.tsx `PanelSessions`). In PRs: the
+// The sessions behind a PR or a todo, or in a worktree, in its panel (PanelSession.tsx `PanelSessions`). In PRs: the
 // header is short, so the tabs start near the panel's top; the worktree that holds the PR is on the
 // line of where it comes from, and under the header are its sessions, a line each, the primary one
 // first and marked, each naming its worktree only where that's another, with what's finished folded
 // under Show N finished; the chevron beside the title opens the details, which stay open for the
 // next PR until it's pressed again; the button beside it, and ⇧⌘F, expand the panel to the whole
 // window and back. In Todo: the same lines, with Link after them, under one line of its labels, due
-// date and waits. A session's chip on the PR's or todo's row (on two lines) says its title, with
+// date and waits. In Sessions: a worktree's panel has the same lines under its Sessions heading,
+// none naming it; a click on one shows it in place of the worktree, and one that only worked there
+// shows where it lives. A session's chip on the PR's or todo's row (on two lines) says its title, with
 // its account on hover, as its line in the panel does.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/panel-places-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/panel-places-check.js
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-places-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
@@ -199,9 +202,60 @@
       });
   };
 
+  // A worktree with a session that lives in another, in its panel from one of its own.
+  var worktree = function () {
+    var insp = function () { return q('.ca-laneinsp'); };
+    var title = function () { var h = q('.ca-sessinsp .ca-sessinsp-title'); return h ? h.textContent : null; };
+    var visitorIn = function (l) { return l.sessions.filter(function (s) { return s.visitor && !s.archived; })[0]; };
+    var lane, own, visitor;
+    // Its panel, in place of its own session's.
+    var open = function () {
+      window.__emit('reveal', { kind: 'session', laneId: lane.id, key: own.key });
+      return until(function () { return title() === own.title && q('.ca-sessinsp .ca-sessinsp-lane'); }, 5000, 'its own session’s panel')
+        .then(function (at) { at.click(); return until(insp, 5000, 'the worktree’s panel'); });
+    };
+    return window.__TAURI_INTERNALS__.invoke('get_board')
+      .then(function (board) {
+        lane = board.lanes.filter(function (l) { return visitorIn(l) && l.sessions.some(function (s) { return !s.visitor && !s.archived; }); })[0];
+        if (!lane) return stopped('no worktree here has a session that lives in another');
+        visitor = visitorIn(lane);
+        own = lane.sessions.filter(function (s) { return !s.visitor && !s.archived; })[0];
+        return open();
+      })
+      .then(function () {
+        var ls = linesOf(insp());
+        check('a worktree’s sessions are the same lines', linesNamed(ls), sayLines(ls));
+        check('none naming the worktree the panel is of', all('.ca-psline .ca-sessinsp-lane', insp()).length === 0, sayLines(ls));
+        var fold = q('.ca-sessinsp-kids-more', insp());
+        var n = fold ? Number((/\d+/.exec(fold.textContent) || ['0'])[0]) : 0;
+        var head = all('.ca-insp-sec > .ca-label', insp()).filter(function (h) { return h.textContent.indexOf('Sessions') === 0; })[0];
+        check('its heading counts them, the finished ones too', !!head && head.textContent === 'Sessions · ' + (ls.length + n), (head ? head.textContent : 'none') + ', ' + ls.length + ' and ' + n);
+        press(ls.filter(function (l) { return titled(l) === own.title; })[0].querySelector('.ca-sessinsp-kin'));
+        return until(function () { return !insp() && title() === own.title; }, 5000, 'the session in place of its worktree');
+      })
+      .then(function () {
+        check('a click on one shows it in place of the worktree, the one it was opened from too', true);
+        return open();
+      })
+      .then(function () {
+        var fold = q('.ca-sessinsp-kids-more[aria-expanded="false"]', insp());
+        if (fold) press(fold);
+        return until(function () { return linesOf(insp()).filter(function (l) { return titled(l) === visitor.title; })[0]; }, 3000, 'the visitor’s line');
+      })
+      .then(function (l) {
+        check('one that lives elsewhere says less', l.classList.contains('is-visitor'), l.className);
+        press(q('.ca-sessinsp-kin', l));
+        return until(function () { return !insp() && title() === visitor.title; }, 5000, 'the visitor’s panel');
+      })
+      .then(function () {
+        var row = q('[role="option"][aria-selected="true"]');
+        check('and shows where it lives, its own row selected', !!row && row.textContent.indexOf(visitor.title) >= 0, row ? row.textContent : 'no row selected');
+      });
+  };
+
   say('panel places check: waiting for the list');
-  until(function () { return prRows().length > 0 || q('.ca-todorow') || null; }, 20000, 'a PR with sessions, or a todo')
-    .then(function () { return prRows().length > 0 ? prs() : todos(); })
+  until(function () { return prRows().length > 0 || q('.ca-todorow') || q('.ca-agentrow-line1') || null; }, 20000, 'a PR with sessions, a todo or a session')
+    .then(function () { return prRows().length > 0 ? prs() : q('.ca-todorow') ? todos() : worktree(); })
     .then(done)
     .catch(stopped);
 })();

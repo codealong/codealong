@@ -1,5 +1,5 @@
-/* The worktree inspector (Inspector.tsx): the Open in split button and its menu, session rows
-   (.ca-srow), the pull request card, the reusable tag. A PR's merge box (MergeBox.tsx) draws its
+/* The worktree inspector (Inspector.tsx): the Open in split button and its menu, the pull
+   request card, the reusable tag. Its sessions are PanelSession.css's. A PR's merge box (MergeBox.tsx) draws its
    Squash and merge and Update branch with the same split. */
 
 .ca-openin { position: relative; display: inline-flex; flex-direction: column; }
@@ -10,13 +10,7 @@
 .ca-split-main.ca-btn--secondary { border-right-width: 0; }
 .ca-split-caret.ca-btn--secondary { border-left-color: var(--line-strong); }
 
-.ca-srow { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 0 10px; align-items: start; padding: var(--space-3) 0; border-top: 1px solid var(--line); }
-.ca-srow > .ca-glyph { margin-top: 3px; }
-.ca-srow-title { display: flex; align-items: center; gap: var(--space-2); font: var(--type-heading); color: var(--ink); }
-.ca-srow-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: 5px; font: var(--type-meta); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.ca-srow-excerpt { margin-top: 6px; font: var(--type-body); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ca-srow.is-needs .ca-srow-excerpt { color: var(--attn); }
-.ca-srow-excerpt .ca-ic, .ca-prcard-title .ca-ic { white-space: normal; overflow-wrap: anywhere; }
+.ca-prcard-title .ca-ic { white-space: normal; overflow-wrap: anywhere; }
 
 .ca-prcard { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .ca-prcard-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -52,49 +46,6 @@
   font-size: 12px;
   color: var(--alert);
 }
-.ca-srow-meta .ca-code {
-  color: var(--ink-3);
-}
-
-.ca-srow--button {
-  margin: 0 calc(-1 * var(--space-2));
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  outline: none;
-}
-.ca-srow--button:hover {
-  background: var(--surface-hover);
-}
-.ca-srow--button:hover .ca-srow-action {
-  background: var(--surface-selected);
-  color: var(--ink);
-}
-.ca-srow--button:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-.ca-srow-action {
-  pointer-events: none;
-}
-
-.ca-srow.is-focus {
-  background: var(--surface-selected);
-}
-
-/* The heading over a reusable worktree's sessions from before its latest work (Inspector.tsx). */
-.ca-srows-divider {
-  padding: var(--space-3) 0 var(--space-1);
-  border-top: 1px solid var(--line);
-  font: var(--type-label);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.ca-srows-divider + .ca-srow {
-  border-top: none;
-}
-
 /* A reusable worktree's tag, with its mark: green, as on its row, while new work can start there. */
 .ca-tag.ca-insp-reuse.is-ready {
   background: var(--pr-open-tint);

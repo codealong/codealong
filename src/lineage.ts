@@ -273,12 +273,13 @@ function workRoot(row: WorkRow, rows: ReadonlyMap<string, WorkRow>, primary: str
  * The sessions behind a PR, a todo or a schedule as its panel lists them (PanelSession.tsx
  * `PanelSessions`): side by side, since none of them came of the PR or the todo, but for one that
  * came of another listed, which goes under that one as in a session's header. The primary session
- * is first, then what waits on you, then the latest active, archived ones last. `shown` keeps the
+ * is first, then what waits on you, then the latest active, archived ones last; the ones `apart`
+ * says (a worktree's earlier work) come after all of those, in the same order. `shown` keeps the
  * primary, what's active (`active`), and what `keeps` says (a schedule's latest run), each with
  * the one it's under; with none of those, the first, so there's always one to go to. The rest are
  * finished, and fold (`folded`) until every one is asked for (`all`).
  */
-export function workTree(placed: readonly Placed[], { primary = null, keeps }: { primary?: string | null; keeps?: (key: string) => boolean } = {}): { shown: WorkRow[]; all: WorkRow[]; folded: Session[] } {
+export function workTree(placed: readonly Placed[], { primary = null, keeps, apart }: { primary?: string | null; keeps?: (key: string) => boolean; apart?: (s: Session) => boolean } = {}): { shown: WorkRow[]; all: WorkRow[]; folded: Session[] } {
   const rows = new Map(placed.map((p) => [p.session.key, { lane: p.lane, session: p.session, from: null, kids: [] } as WorkRow]));
   const all: WorkRow[] = [];
   for (const row of rows.values()) {
@@ -290,7 +291,8 @@ export function workTree(placed: readonly Placed[], { primary = null, keeps }: {
     } else all.push(row);
   }
   const place = ({ session: s }: WorkRow) => (s.key === primary ? 0 : kinWaits(s) ? 1 : s.archived ? 3 : 2);
-  const order = (a: WorkRow, b: WorkRow) => place(a) - place(b) || cameSessionAt(b.session) - cameSessionAt(a.session);
+  const away = ({ session: s }: WorkRow) => Number(!!apart?.(s));
+  const order = (a: WorkRow, b: WorkRow) => away(a) - away(b) || place(a) - place(b) || cameSessionAt(b.session) - cameSessionAt(a.session);
   const kept = ({ session: s }: WorkRow) => s.key === primary || active(s) || !!keeps?.(s.key);
   for (const row of all) row.kids.sort(order);
   all.sort(order);
