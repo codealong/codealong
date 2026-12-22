@@ -554,7 +554,7 @@ describe('Another device on a row', () => {
     try {
       // One line leaves it to the panel and where it is' tooltip.
       expect(view.el.querySelector('#slim .ca-devbadge')).toBeNull();
-      expect(view.el.querySelector<HTMLElement>('#slim .ca-rowend-place')?.title).toMatch(/^On Studio Mac: /);
+      expect(view.el.querySelector<HTMLElement>('#slim .ca-rowend-place')?.title).toMatch(/^Atlas\nOn Studio Mac: /);
       for (const id of ['two', 'head']) {
         const badges = [...view.el.querySelectorAll(`#${id} .ca-devbadge`)];
         expect(badges, id).toHaveLength(1);
