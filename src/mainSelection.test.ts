@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { prRowOf, sessionIndexOf, sessionItemOf, type ListRow } from './boardLists';
+import { standIn } from './bots';
 import { sessionHomes, type LaneItem } from './lanes';
-import { panelKindOf, panelMaxed, selectedRow, shownSessionOf, type PanelOn, type SelectionHas, type ShownSessionOn } from './mainSelection';
+import { panelKindOf, panelMaxed, selectedBotId, selectedRow, shownSessionOf, type PanelOn, type SelectionHas, type ShownSessionOn } from './mainSelection';
 import { VIEWS, type View } from './mainViews';
 import * as fx from './testing/fixtures';
 import { todoItem } from './todos';
@@ -91,6 +92,73 @@ describe('the row selected', () => {
   it('doesn’t take a todo or a PR by its key in another view', () => {
     expect(selected('sessions', done.key, [row.kestrel], { todoItems: [done], prRows: [pr] })).toBe(row.kestrel.key);
     expect(selected('sessions', pr.key, [row.kestrel], { todoItems: [done], prRows: [pr] })).toBe(row.kestrel.key);
+  });
+
+  it('follows a bot when a new session takes over or drops briefly to a stand-in', () => {
+    const devopsBot = fx.bot({ id: 'b-devops', slug: 'devops', name: 'DevOps', n: 24, worktree: app.id });
+    const s23 = fx.session({ key: 'claude:work:s23', bot: { id: 'b-devops', slug: 'devops', name: 'DevOps', n: 23, current: true } });
+    const s23Archived = fx.session({ key: 'claude:work:s23', archived: true, bot: { id: 'b-devops', slug: 'devops', name: 'DevOps', n: 23, current: false } });
+    const s24 = fx.session({ key: 'claude:work2:s24', bot: { id: 'b-devops', slug: 'devops', name: 'DevOps', n: 24, current: true } });
+    const sec = fx.session({ key: 'claude:work2:sec18', bot: { id: 'b-sec', slug: 'sec', name: 'Security', n: 18, current: true } });
+    const row23 = sessionItemOf({ lane: app, session: s23 });
+    const row23Archived = sessionItemOf({ lane: app, session: s23Archived });
+    const row24 = sessionItemOf({ lane: app, session: s24 });
+    const rowSec = sessionItemOf({ lane: app, session: sec });
+    const standInRow = sessionItemOf({ lane: app, session: standIn(devopsBot, app, 1000) });
+
+    // Identifies a bot's live current row and stand-in, never an archived earlier session.
+    expect(selectedBotId(row23)).toBe('b-devops');
+    expect(selectedBotId(standInRow)).toBe('b-devops');
+    expect(selectedBotId(row23Archived)).toBeNull();
+    expect(selectedBotId(row.kestrel)).toBeNull();
+
+    // During the retirement gap (s23 archived, s24 not yet on the board), stays on the bot's
+    // stand-in (even if hidden from `visible` in active-bots mode) instead of jumping to another
+    // bot in the same worktree or to hydrated archived s23.
+    expect(
+      selected('sessions', row23.key, [row.atlas, rowSec], {
+        activeSessions: [row.atlas, standInRow, rowSec],
+        archivedSelected: row23Archived,
+        followedBotId: 'b-devops',
+      }),
+    ).toBe(standInRow.key);
+
+    // Once s24 arrives (whether from stand-in or directly from s23), follows to s24 even when
+    // another bot in the same worktree sits ahead of it or Done & Archived lists s23.
+    expect(
+      selected('sessions', standInRow.key, [row.atlas, rowSec, row24], {
+        activeSessions: [row.atlas, rowSec, row24],
+        followedBotId: 'b-devops',
+      }),
+    ).toBe(row24.key);
+    expect(
+      selected('sessions', row23.key, [row.atlas, rowSec, row24, row23Archived], {
+        activeSessions: [row.atlas, rowSec, row24],
+        archivedSelected: row23Archived,
+        followedBotId: 'b-devops',
+      }),
+    ).toBe(row24.key);
+
+    // A stand-in key (e.g. persisted across reload) follows to the bot's live session on its own.
+    expect(selected('sessions', standInRow.key, [rowSec, row24])).toBe(row24.key);
+
+    // An in-flight manual Move still holds the source session until its copy takes over.
+    expect(
+      selected('sessions', row23.key, [rowSec, row24], {
+        held: row23,
+        followedBotId: 'b-devops',
+      }),
+    ).toBe(row23.key);
+
+    // Opening an earlier archived session directly (no `followedBotId`) stays on it and never
+    // redirects back to the bot's current session.
+    expect(
+      selected('sessions', row23Archived.key, [rowSec, row24], {
+        activeSessions: [rowSec, row24],
+        archivedSelected: row23Archived,
+      }),
+    ).toBe(row23Archived.key);
+    expect(selected('sessions', row23Archived.key, [rowSec, row24, row23Archived])).toBe(row23Archived.key);
   });
 });
 

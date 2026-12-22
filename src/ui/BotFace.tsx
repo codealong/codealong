@@ -4,7 +4,7 @@
 // its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
 // a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { closeBotDialog } from '../botDialog';
@@ -246,12 +246,18 @@ export function BotChip({
  *  A pasted or dropped screenshot or file waits in the strip over the words, as in a session's
  *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
  *  it hands a session's. */
-function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report }) {
+function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report; autoFocus?: boolean }) {
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const field = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!autoFocus || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [autoFocus]);
   // Files are kept before they go in, while you may go on writing: they join what's there then.
   const attachedNow = useLatest(attached);
   const attach = (added: Attachment[]) => {
@@ -393,6 +399,8 @@ export interface BotPanelProps {
   report: Report;
   queue?: Queue;
   hotkeys?: Hotkeys;
+  /** Puts the cursor in the box. */
+  autoFocus?: boolean;
   /** Open PRs from its helpers while the bot has no live session. */
   prs?: Pr[];
   onShowPr?: (pr: Pr) => void;
@@ -407,7 +415,7 @@ const BOT_PR_CHIPS = 3;
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+export function BotPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
   if (bot.archivedAt != null) return <ArchivedBotPanel bot={bot} archivedAt={bot.archivedAt} schedules={schedules} now={now} report={report} queue={queue} hotkeys={hotkeys} onMenu={onMenu} />;
   const acts = botActions(bot, report, onEdit);
@@ -472,7 +480,7 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
       ) : (
         <>
           <BotAskOver bot={bot} now={now} />
-          <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
+          <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} autoFocus={autoFocus} />
         </>
       )}
     </aside>
