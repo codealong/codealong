@@ -345,6 +345,13 @@ describe('workTree, the sessions a PR’s, a todo’s or a schedule’s panel li
     expect(workTree([])).toEqual({ shown: [], all: [], folded: [] });
   });
 
+  it('puts what’s apart after the rest, a worktree’s earlier work', () => {
+    const before = fx.session({ key: 'before', status: 'needs', lastActivity: at(1), earlier: true });
+    const t = workTree(placed(before, old, busy), { apart: (s) => !!s.earlier });
+    expect(said(t.shown)).toEqual(['busy', 'before']);
+    expect(said(t.all)).toEqual(['busy', 'old', 'before']);
+  });
+
   it('keeps what it’s told to, a schedule’s latest run', () => {
     const t = workTree(placed(old, idle, busy), { keeps: (key) => key === 'old' });
     expect(said(t.shown)).toEqual(['busy', 'old']);

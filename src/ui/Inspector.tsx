@@ -1,20 +1,19 @@
-// The selected lane: where it is, how to open it, its sessions, its PR and its git state.
+// The selected lane: where it is, how to open it, its sessions, a line each as a PR's or a todo's
+// panel has them (PanelSession.tsx), its PR and its git state.
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useEditorIcons, withOtherEditors } from '../editors';
 import { absolute, ago, count, middleTruncate, tildePath } from '../format';
-import { HARNESS_APP } from '../harness';
 import { branchLabel } from '../lanes';
 import { REUSE_WORDS } from '../reusable';
 import type { Board, Lane, Origin, Session, Target, Todo } from '../types';
-import { InsightChips } from './InsightBits';
-import { PeerChatterChip } from './PeerTalkBits';
-import { BranchLabel, Button, cx, driftWords, HarnessChip, headerMenu, Icon, Kbd, LaneGlyph, PrChip, Rich, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
+import { BranchLabel, Button, cx, driftWords, headerMenu, Icon, Kbd, LaneGlyph, PrChip, type PanelBackTo } from './primitives';
 import { QueueStrip, type Queue, type StripAction } from './SessionPanel';
 import { PLACE_CHORDS } from '../mainKeys';
+import { PanelSessions, type PlaceActs } from './PanelSession';
 import { useDismiss } from './useDismiss';
 import { PreviewChip, PreviewSection } from './PreviewBits';
-import { TodoChips, TodoGlyph } from './TodoBits';
+import { TodoGlyph } from './TodoBits';
 import { STATUS_WORD } from '../todos';
 
 const ORIGIN_WORD: Record<Origin, string> = {
@@ -28,7 +27,8 @@ const ORIGIN_WORD: Record<Origin, string> = {
   other: 'Worktree',
 };
 
-const SESSIONS_SHOWN = 8;
+/** A reusable worktree's sessions from before its latest work come last, under words of their own. */
+const EARLIER = { of: (s: Session) => !!s.earlier, says: 'Earlier work', title: 'Sessions from before this worktree last took new work: another branch checked out, or its branch reset' };
 
 /** A target's app icon, where it has one (an editor's), else its own. */
 function TargetIcon({ target }: { target: Target }) {
@@ -110,61 +110,8 @@ export function OpenInMenu({
   );
 }
 
-function SessionRow({ session: s, terminal, now, focused, onOpen, todos, onShowTodo }: { session: Session; terminal: string; now: number; focused: boolean; onOpen: (id: string) => void; todos?: Todo[]; onShowTodo?: (todo: Todo) => void }) {
-  const verb = s.stalledSince ? 'Open' : s.status === 'needs' ? 'Respond' : s.status === 'stopped' ? 'Resume' : 'Open';
-  const where = s.surface === 'cli' ? terminal : s.harness === 'claude' ? 'the Claude app' : HARNESS_APP[s.harness];
-  const open = () => onOpen(s.openTarget);
-  return (
-    <div
-      className={cx('ca-srow', 'ca-srow--button', `is-${s.status}`, focused && 'is-focus')}
-      role="button"
-      tabIndex={0}
-      title={`${verb} in ${where}`}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          e.stopPropagation();
-          open();
-        }
-      }}
-    >
-      <SessionGlyph s={s} />
-      <div className="ca-srow-main">
-        <div className="ca-srow-title">
-          <SessionEmblem emblem={s.emblem} of={s.key} size={14} />
-          {s.title}
-        </div>
-        <div className="ca-srow-meta">
-          <HarnessChip session={s} withStatus={false} />
-          <span className="ca-code" title={s.id}>
-            {s.shortId}
-          </span>
-          <span title={absolute(s.lastActivity)}>{ago(s.lastActivity, now)}</span>
-          {s.live && s.pid ? <span>pid {s.pid}</span> : null}
-          {s.visitor ? <span>{s.visitor}</span> : null}
-          <TodoChips todos={todos} onShow={onShowTodo} />
-          <InsightChips session={s} />
-          <PeerChatterChip session={s} />
-        </div>
-        {s.excerpt && (
-          <div className="ca-srow-excerpt">
-            <Rich text={s.excerpt} now={now} />
-          </div>
-        )}
-      </div>
-      <span className={`ca-btn ca-btn--sm ${s.status === 'needs' ? 'ca-btn--secondary' : 'ca-btn--ghost'} ca-srow-action`} aria-hidden="true">
-        <Icon name="arrow-up-right" size={14} />
-        <span>{verb}</span>
-      </span>
-    </div>
-  );
-}
-
 interface InspectorProps {
   lane: Lane | null;
-  /** The session the selected board row is about, highlighted in the list. */
-  focusKey?: string | null;
   apps: Board['apps'];
   now: number;
   onOpen: (targetId: string) => void;
@@ -172,9 +119,9 @@ interface InspectorProps {
   onNewSession: () => void;
   /** Todos the worktree or its sessions are linked to. */
   todos?: Todo[];
-  /** Todos a session is linked to. */
-  todosFor?: (sessionKey: string) => Todo[] | undefined;
   onShowTodo?: (todo: Todo) => void;
+  /** What its sessions do, as the ones a PR's or a todo's panel lists (PanelSession.tsx). */
+  places: PlaceActs;
   /** Right-click on its header: the worktree's menu, as its row has it. */
   onMenu?: () => void;
   /** Right-click on its PR: the PR's menu (open it, copy its link…). */
@@ -213,9 +160,7 @@ function laneButtons(lane: Lane, apps: Board['apps'], onOpen: (id: string) => vo
   ];
 }
 
-export function Inspector({ lane, focusKey, apps, now, onOpen, onNewSession, todos, todosFor, onShowTodo, onMenu, onPrMenu, onShowPr, onReviewPr, onSetPreview, back, queue, nowhere, keys = false }: InspectorProps) {
-  const [showAll, setShowAll] = useState(false);
-  useEffect(() => setShowAll(false), [lane?.id]);
+export function Inspector({ lane, apps, now, onOpen, onNewSession, todos, onShowTodo, places, onMenu, onPrMenu, onShowPr, onReviewPr, onSetPreview, back, queue, nowhere, keys = false }: InspectorProps) {
   const icons = useEditorIcons(apps);
   if (!lane) {
     return (
@@ -227,7 +172,6 @@ export function Inspector({ lane, focusKey, apps, now, onOpen, onNewSession, tod
   const g = lane.git;
   const pr = lane.pr;
   const branch = branchLabel(lane);
-  const sessions = showAll ? lane.sessions : lane.sessions.slice(0, SESSIONS_SHOWN);
   return (
     <aside className="ca-insp ca-laneinsp" aria-label={`${lane.callsign} details`}>
       <QueueStrip queue={queue} hotkeys={{ nowhere }} buttons={laneButtons(lane, apps, onOpen, onNewSession, keys)} of="this worktree" back={back} />
@@ -286,24 +230,7 @@ export function Inspector({ lane, focusKey, apps, now, onOpen, onNewSession, tod
         {lane.sessions.length === 0 ? (
           <p className="ca-empty">No agent has worked here in the last 14 days.</p>
         ) : (
-          <div className="ca-srows">
-            {sessions.map((s, i) => (
-              <Fragment key={s.key}>
-                {/* A reusable worktree's sessions from before its latest work come last, under a heading. */}
-                {s.earlier && !sessions[i - 1]?.earlier && (
-                  <div className="ca-srows-divider" title="Sessions from before this worktree last took new work: another branch checked out, or its branch reset">
-                    Earlier work
-                  </div>
-                )}
-                <SessionRow session={s} terminal={apps.terminal} now={now} focused={s.key === focusKey} onOpen={onOpen} todos={todosFor?.(s.key)} onShowTodo={onShowTodo} />
-              </Fragment>
-            ))}
-          </div>
-        )}
-        {!showAll && lane.sessions.length > SESSIONS_SHOWN && (
-          <button type="button" className="ca-more-btn" onClick={() => setShowAll(true)}>
-            Show all {lane.sessions.length}
-          </button>
+          <PanelSessions {...places} key={lane.id} places={[{ lane, sessions: lane.sessions }]} label="Its sessions" now={now} home={lane.id} apart={EARLIER} />
         )}
       </section>
       {pr && (

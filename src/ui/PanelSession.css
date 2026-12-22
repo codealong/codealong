@@ -1,4 +1,4 @@
-/* The sessions behind a PR, a todo or a schedule, a line each (PanelSession.tsx `PanelSessions`), in
+/* The sessions behind a PR, a todo or a schedule, or in a worktree, a line each (PanelSession.tsx `PanelSessions`), in
    the rows a session's header lists its own in (SessionHeader.css `.ca-sessinsp-kin`), and the two
    lines a link's card says one on (`PanelSession`). */
 
@@ -52,6 +52,15 @@
   flex: none;
   color: var(--ink-3);
   font: var(--type-caption);
+}
+/* The words over a reusable worktree's sessions from before its latest work (Inspector.tsx). */
+.ca-pslines-apart {
+  margin-top: var(--space-2);
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-pslines-apart:first-child {
+  margin-top: 0;
 }
 /* Show N finished, and a todo's Link, under the lines. */
 .ca-pslines-foot {
