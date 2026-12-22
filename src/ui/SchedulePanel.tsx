@@ -12,8 +12,9 @@ import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { nextWords, unreadName, whenIcon } from '../schedules';
+import { nextWords, unreadKey, unreadName, whenIcon } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session, UnreadSchedule } from '../types';
+import { DeleteUnreadDialog } from './DeleteUnreadDialog';
 import { DetailsButton, PanelPlaces, useDetailsOpen, type PlaceActs } from './PanelSession';
 import { prPlaces } from './PrsView';
 import { Button, Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
@@ -164,13 +165,16 @@ export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, o
 }
 
 /** One in schedules.json this version can't read (schedules/unread.rs), beside the list: why, that
- *  it's kept as it is and doesn't run, and deleting it, the one change made to it, which takes its
- *  id: one whose id doesn't read is deleted by editing the file. */
-export function UnreadSchedulePanel({ item: u, botName, onRemove }: { item: UnreadSchedule; botName?: (id: string) => string | null; onRemove: () => void }) {
+ *  it's kept as it is and doesn't run, and deleting it, once you've said so (DeleteUnreadDialog.tsx),
+ *  the one change made to it, which takes its id: one whose id doesn't read is deleted by editing
+ *  the file. `onDeleted` says what went. */
+export function UnreadSchedulePanel({ item: u, botName, onDeleted }: { item: UnreadSchedule; botName?: (id: string) => string | null; onDeleted: (said: string) => void }) {
+  // The one Delete asks about, by its key: another picked meanwhile isn't asked about.
+  const [asking, setAsking] = useState<string | null>(null);
   const bot = u.bot ? (botName?.(u.bot) ?? u.bot) : null;
   return (
     <aside className="ca-insp ca-schedinsp" aria-label="Schedule details">
-      <ScheduleStrip of="this schedule" next="Not run by this version" buttons={[{ label: 'Delete', title: u.id ? 'Delete it from schedules.json' : 'Its id doesn’t read: delete it by editing schedules.json', run: u.id ? onRemove : undefined }]} />
+      <ScheduleStrip of="this schedule" next="Not run by this version" buttons={[{ label: 'Delete', title: u.id ? 'Delete it from schedules.json' : 'Its id doesn’t read: delete it by editing schedules.json', run: u.id ? () => setAsking(unreadKey(u)) : undefined }]} />
       <div className="ca-insp-body">
         <header>
           <div className="ca-insp-title">
@@ -192,6 +196,17 @@ export function UnreadSchedulePanel({ item: u, botName, onRemove }: { item: Unre
         {bot && <p className="ca-schedinsp-line">It wakes {bot}.</p>}
         {!u.id && <p className="ca-schedinsp-note">Its id doesn’t read either, so it’s deleted by editing schedules.json, where it’s entry {u.entry}.</p>}
       </div>
+      {u.id && asking === unreadKey(u) && (
+        <DeleteUnreadDialog
+          id={u.id}
+          item={u}
+          onClose={() => setAsking(null)}
+          onDone={(said) => {
+            setAsking(null);
+            onDeleted(said);
+          }}
+        />
+      )}
     </aside>
   );
 }
