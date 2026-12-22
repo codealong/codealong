@@ -146,6 +146,13 @@
   var gap = personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().left - personal.querySelector('.ca-listbar-add').getBoundingClientRect().right;
   check('New todo is right before the switch', gap >= 0 && gap <= 16, gap + 'px between');
   check('Mine is the one picked', q('[aria-label="Whose todos"] [aria-pressed="true"]').textContent === 'Mine');
+  // Nothing narrowing the list, at the narrowest the board gets: the switch wraps under Find.
+  personal.style.width = '452px';
+  press(document.body, '/', {code: 'Slash'});
+  var find = await waitFor('.ca-listfind input');
+  check('wrapped under Find, the switch keeps the right end', atRight(personal) && personal.scrollWidth <= personal.clientWidth);
+  press(find, 'Escape', {code: 'Escape'});
+  await waitFor(function () {return !q('.ca-listfind');});
   // Make the tools too wide to fit beside Find in one line, even on a wide screen.
   personal.style.width = '430px';
   // Three of the View menu's filters on (prelude.js `viewFilters`), then the menu put away.
