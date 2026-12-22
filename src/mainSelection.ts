@@ -1,15 +1,28 @@
 // What the main window has selected, and what its panel shows for it (App.tsx): the row selected
 // among the rows a view lists, the session whose conversation the panel shows, and which panel
-// is on the right. Pure functions of what the window has, with tests (mainSelection.test.ts).
+// is on the right. Pure functions of what the window has, with tests (mainSelection.test.ts), and
+// the hook (`useSelectedRow`) that keeps a bot selected when another of its sessions takes over.
 
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ListRow } from './boardLists';
-import { BOT_PREFIX } from './bots';
+import { BOT_PREFIX, isStandIn } from './bots';
 import type { RefKind } from './canvas/model';
 import type { LaneItem } from './lanes';
 import type { View } from './mainViews';
 import type { TodoItem } from './todos';
+import { dialogUp } from './ui/focusTrap';
+import type { Drill } from './ui/MainPanel';
 import type { PrRowItem } from './ui/PrsView';
 import type { SessionItem } from './ui/SessionsView';
+
+/** The bot id a row stands for as the bot itself: its live current session or its stand-in,
+ *  never an earlier archived session (`bot.current === false`) opened on purpose. */
+export function selectedBotId(row: ListRow | null | undefined): string | null {
+  if (row?.kind !== 'agent') return null;
+  const bot = row.session.bot;
+  if (!bot) return null;
+  return bot.current || isStandIn(row.session) ? bot.id : null;
+}
 
 /** What a selection falls back on when the view's list no longer has its row. */
 export interface SelectionHas {
@@ -21,6 +34,11 @@ export interface SelectionHas {
   /** Every listed active session in Sessions, including those in folded sections: folding the
    *  section holding the selected session keeps it in the panel until another row is picked. */
   activeSessions?: readonly SessionItem[];
+  /** When the selected row in Sessions was a bot's own row (its live current session or stand-in),
+   *  that bot's id, so selection stays on the bot when a new session takes over or drops briefly
+   *  to a stand-in while the replacement starts, rather than jumping to another session in its
+   *  worktree or its archived earlier session. Omitted when an earlier archived session was picked. */
+  followedBotId?: string | null;
   /** The selected archived session hydrated on demand when Archived is open, even if it sits past
    *  the currently loaded pages of `visible` (useArchivedSessions.ts). */
   archivedSelected?: SessionItem;
@@ -31,12 +49,25 @@ export interface SelectionHas {
   preferNonAgent?: boolean;
 }
 
+/** Keeps a row matching `selectedKey` only while it still stands for `botId` when following a bot,
+ *  so a rotated session that moved into Done & Archived yields to the bot's new session instead. */
+function keepsBot(row: ListRow | undefined, botId: string | null): ListRow | undefined {
+  return row && (!botId || selectedBotId(row) === botId) ? row : undefined;
+}
+
+/** The bot's current row (its live session or stand-in) among `visible` or `activeSessions`. */
+function botRowFor(botId: string | null, visible: readonly ListRow[], activeSessions?: readonly SessionItem[]): ListRow | undefined {
+  if (!botId) return undefined;
+  return visible.find((r) => selectedBotId(r) === botId) ?? activeSessions?.find((r) => selectedBotId(r) === botId);
+}
+
 /**
  * The row selected, among `visible`, the rows the view lists: the one whose key is `selectedKey`,
  * and when the list doesn't have it, what the selection holds on. A todo that leaves the list
  * (marked done while Done is folded, or no longer matching the search or a filter) stays in the
  * panel, and so does a PR that leaves it (one you merge moves under Merged & closed, folded). A
- * session listed under another worktree now (its commands moved there) stays selected; when the
+ * session listed under another worktree now (its commands moved there) stays selected; a bot's own
+ * row follows the bot when a new session takes over or briefly drops to a stand-in; when another
  * selected agent's line goes (you marked it seen, it stopped), the selection stays on its worktree
  * rather than jumping to the top; and a session you're moving stays in Sessions' panel as it was
  * until its copy takes its place. With nothing to hold on, the top session, else the top row.
@@ -47,16 +78,22 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
   // which would otherwise act on a session that isn't shown.
   if (view === 'team' || view === 'dashboards' || view === 'canvas') return null;
   const [selectedLaneId, selectedSessionKey] = selectedKey?.split('::') ?? [];
+  const botId =
+    view === 'sessions'
+      ? (has.followedBotId ?? (selectedSessionKey?.startsWith(BOT_PREFIX) ? selectedSessionKey.slice(BOT_PREFIX.length) : null))
+      : null;
+  const direct = keepsBot(visible.find((r) => r.key === selectedKey), botId);
   return (
-    visible.find((r) => r.key === selectedKey) ??
+    direct ??
     (view === 'todo' || (view === 'kanban' && selectedKey?.startsWith('todo:'))
       ? has.todoItems.find((r) => r.key === selectedKey)
       : view === 'prs'
         ? has.prRows.find((r) => r.key === selectedKey)
-        : (visible.find((r) => r.kind === 'agent' && r.session.key === selectedSessionKey) ??
-          has.activeSessions?.find((r) => r.key === selectedKey || r.session.key === selectedSessionKey) ??
-          has.archivedSelected ??
+        : (keepsBot(visible.find((r) => r.kind === 'agent' && r.session.key === selectedSessionKey), botId) ??
+          keepsBot(has.activeSessions?.find((r) => r.key === selectedKey || r.session.key === selectedSessionKey), botId) ??
           has.held ??
+          botRowFor(botId, visible, has.activeSessions) ??
+          has.archivedSelected ??
           has.chosenLane ??
           visible.find((r) => r.kind !== 'pr' && r.kind !== 'todo' && r.lane.id === selectedLaneId))) ??
     (has.preferNonAgent ? visible.find((r) => r.kind !== 'agent') : undefined) ??
@@ -64,6 +101,97 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
     visible[0] ??
     null
   );
+}
+
+/** Tracks whether the main window's reply composer textarea holds keyboard focus, surviving DOM
+ *  removal when a bot's panel remounts across a session takeover so focus returns to the new box
+ *  without stealing focus from elsewhere (search bar, list, dialog). */
+function usePanelComposerFocus(): { readonly current: boolean } {
+  const focused = useRef(false);
+  useEffect(() => {
+    const isComposer = (el: EventTarget | null): boolean =>
+      el instanceof HTMLTextAreaElement && !!el.closest('.ca-sessinsp .ca-composer');
+    const onFocusIn = (e: FocusEvent) => {
+      focused.current = isComposer(e.target);
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (!isComposer(e.target)) return;
+      if (e.relatedTarget !== null || (e.target instanceof Node && e.target.isConnected)) {
+        focused.current = isComposer(e.relatedTarget);
+      }
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('focusout', onFocusOut, true);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('focusout', onFocusOut, true);
+    };
+  }, []);
+  return focused;
+}
+
+export interface UseSelectedRowInput {
+  view: View;
+  loading: boolean;
+  selectedKey: string | null;
+  setSelectedKey: Dispatch<SetStateAction<string | null>>;
+  visible: readonly ListRow[];
+  has: Omit<SelectionHas, 'followedBotId'>;
+  setDrill: Dispatch<SetStateAction<Drill | null>>;
+  setBoxFocus: Dispatch<SetStateAction<string | null>>;
+}
+
+/** Resolves the selected row for the main window, pins the initial top row once the board loads,
+ *  and keeps selection (plus any drilled panel and composer focus) on a bot when another of its
+ *  sessions takes over or briefly drops to its stand-in. */
+export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean } {
+  const { view, loading, selectedKey, setSelectedKey, visible, has, setDrill, setBoxFocus } = input;
+  const [followedBot, setFollowedBot] = useState<{ key: string; botId: string } | null>(null);
+  const composerFocused = usePanelComposerFocus();
+  const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
+  const followedBotId = view === 'sessions' && selectedKey !== null && followedBot?.key === selectedKey ? followedBot.botId : null;
+  const selected = selectedRow(view, selectedKey, visible, { ...has, followedBotId });
+  const botIdNow = view === 'sessions' ? selectedBotId(selected) : null;
+  const selectedRowKey = selected?.key ?? null;
+  const botFollowed =
+    view === 'sessions' &&
+    !loading &&
+    selectedKey !== null &&
+    selectedRowKey !== null &&
+    selectedRowKey !== selectedKey &&
+    botIdNow !== null &&
+    (botIdNow === followedBotId || selectedSessionKey === `${BOT_PREFIX}${botIdNow}`);
+
+  // With nothing picked yet (the window just opened, or you changed projects) the panel shows
+  // the top session (grouped, not its worktree's heading), and it holds there: a session that
+  // comes to the top later doesn't take it.
+  // A click in the moment before this runs has picked a row already: it isn't taken back.
+  useEffect(() => {
+    if (selectedKey === null && selectedRowKey !== null) setSelectedKey((k) => k ?? selectedRowKey);
+  }, [selectedKey, selectedRowKey, setSelectedKey]);
+
+  const sameSession = selected?.kind === 'agent' && selected.session.key === selectedSessionKey;
+  useEffect(() => {
+    if (loading || view !== 'sessions') return;
+    if (botFollowed && selectedKey !== null && selectedRowKey !== null && botIdNow !== null) {
+      const fromKey = selectedKey;
+      const toKey = selectedRowKey;
+      setSelectedKey((k) => (k === fromKey ? toKey : k));
+      setFollowedBot({ key: toKey, botId: botIdNow });
+      setDrill((d) => (d && d.from === fromKey ? { ...d, from: toKey } : d));
+      if (composerFocused.current && !dialogUp()) setBoxFocus(toKey);
+      return;
+    }
+    const nextKey = selectedKey ?? selectedRowKey;
+    if (botIdNow !== null && selectedRowKey !== null && (selectedRowKey === nextKey || sameSession)) {
+      const trackKey = nextKey ?? selectedRowKey;
+      setFollowedBot((prev) => (prev?.key === trackKey && prev.botId === botIdNow ? prev : { key: trackKey, botId: botIdNow }));
+    } else {
+      setFollowedBot((prev) => (prev === null ? prev : null));
+    }
+  }, [loading, view, botFollowed, selectedKey, selectedRowKey, botIdNow, sameSession, setSelectedKey, setDrill, setBoxFocus, composerFocused]);
+
+  return { selected, botFollowed };
 }
 
 /** What says which session the panel shows. */

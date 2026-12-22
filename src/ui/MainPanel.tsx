@@ -691,7 +691,7 @@ function NamedSessionPanel({ onRenameFailed, report, usage, lanes, schedules, ..
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session) || (session.archived && session.bot?.current && bot?.archivedAt != null)) return bot ? <BotPanel schedules={schedules} device={panel.device} bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
+  if (isStandIn(session) || (session.archived && session.bot?.current && bot?.archivedAt != null)) return bot ? <BotPanel schedules={schedules} device={panel.device} bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} autoFocus={panel.autoFocus} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
   return (
     <SessionPanel
       {...panel}

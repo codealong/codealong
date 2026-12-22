@@ -65,7 +65,7 @@ import { useLatest } from './latest';
 import { useMainKeys } from './mainKeys';
 import { HISTORY_KEY, keptSelection, useKeepSelection, useMainPrefs, WINDOW_PROJECT } from './mainPrefs';
 import type { MovingSession } from './mainCan';
-import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
+import { panelKindOf, panelMaxed, shownSessionOf, useSelectedRow } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
 import { AGES, saidView, type View } from './mainViews';
 import { useListFind } from './useListFind';
@@ -134,6 +134,8 @@ export function App() {
   }, []);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState(() => keptSelection(view));
+  // The row gone on to (or followed across a bot session takeover), whose box takes the cursor.
+  const [boxFocus, setBoxFocus] = useState<string | null>(null);
   // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
   // the row selected; clicking that row again clears the drill.
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -359,23 +361,24 @@ export function App() {
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
-  const selected = selectedRow(view, selectedKey, visible, {
-    todoItems: lists.todoItems,
-    prRows: lists.prRows,
-    held,
-    activeSessions,
-    archivedSelected,
-    chosenLane,
-    preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
+  const { selected, botFollowed } = useSelectedRow({
+    view,
+    loading,
+    selectedKey,
+    setSelectedKey,
+    visible,
+    has: {
+      todoItems: lists.todoItems,
+      prRows: lists.prRows,
+      held,
+      activeSessions,
+      archivedSelected,
+      chosenLane,
+      preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
+    },
+    setDrill,
+    setBoxFocus,
   });
-  // With nothing picked yet (the window just opened, or you changed projects) the panel shows
-  // the top session (grouped, not its worktree's heading), and it holds there: a session that
-  // comes to the top later doesn't take it.
-  // A click in the moment before this runs has picked a row already: it isn't taken back.
-  useEffect(() => {
-    const top = selected?.key;
-    if (selectedKey === null && top !== undefined) setSelectedKey((k) => k ?? top);
-  }, [selectedKey, selected?.key]);
   useKeepSelection(view, selected?.key);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
   useEffect(() => setDisplayedPrKey(activePrKey), [activePrKey]);
@@ -496,8 +499,8 @@ export function App() {
         ? (selected?.key ?? null)
         : null;
   useEffect(() => {
-    if (drill && drill.from !== panelFrom) setDrill(null);
-  }, [drill, panelFrom]);
+    if (drill && drill.from !== panelFrom && !(botFollowed && drill.from === selectedKey)) setDrill(null);
+  }, [drill, panelFrom, botFollowed, selectedKey]);
 
   // Where a new session starts: the selected worktree, session or PR's worktree; for a PR with
   // no worktree on this Mac, its repo's main checkout.
@@ -528,8 +531,6 @@ export function App() {
   // goes on, and ⌘] (or ⌥⇧↓) skips to it, ⌘[ (or ⌥⇧↑) back; a skipped one comes round again after the
   // rest. The ones dealt with stay out until they wait on you anew, since an allowed call isn't
   // shown ahead of the board.
-  // The row gone on to, whose box takes the cursor.
-  const [boxFocus, setBoxFocus] = useState<string | null>(null);
   // What differs here: ⌘E is this window's to run (it marks seen in every view), a session that
   // leaves what waits on you without having waited stays selected (archiving down a list of old
   // sessions doesn't jump to one that needs you), and ⌥↑ ⌥↓ and ⌃- ⌃⇧- are the window's own,
