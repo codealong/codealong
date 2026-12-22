@@ -4,7 +4,7 @@
 // and whether an agent is on it; for a schedule, when it runs, what it wakes and what went wrong.
 
 import { daysUntil, dueWords, type DueTone } from './due';
-import { agentApproves, heldForAgent, prReady, prStand, staleWords, turnPill, type PrStand } from './prStatus';
+import { agentApproves, heldForAgent, prReady, prStand, questionPill, staleWords, turnPill, type PrStand } from './prStatus';
 import { runsOnce } from './schedules';
 import type { PrItem, ScheduleItem, Todo } from './types';
 
@@ -18,6 +18,9 @@ export interface EndWord {
  *  says it: a draft, or one of yours ready to merge under that heading. Pinned, grouped by place or
  *  with no groups, no heading says it waits on your review, so its words do. */
 export function prEndWord(pr: PrItem, section?: string): EndWord | null {
+  // Someone waits for your words, which nothing else on the row says.
+  const question = questionPill(pr);
+  if (question) return { text: [pr.mine ? null : pr.author, pr.mine ? question.text : question.text.toLowerCase()].filter(Boolean).join(' · '), tone: 'attn' };
   const stand = prStand(pr);
   if (!pr.mine) {
     const says = pr.reviewRequested ? reviewWord(pr, section) : (stand.says?.toLowerCase() ?? (prReady(pr) ? 'ready' : null));
