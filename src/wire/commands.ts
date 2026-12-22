@@ -47,6 +47,7 @@ export interface ServerCommands {
   dismiss_suggestions: { args: { key: string }; result: number | null };
   dismiss_todo_hint: { args: { id: string }; result: void };
   draw_bot_face: { args: { bot: Bot; ask?: string | null }; result: DrawnFace };
+  draw_project_icon: { args: { words: string }; result: string };
   drop_draft_comment: { args: { id: string }; result: void };
   edit_draft: { args: { repo: string; number: number; text: string }; result: void };
   edit_draft_comment: { args: { id: string; body: string }; result: void };
@@ -289,6 +290,7 @@ export interface AppCommands {
   review_in_codex: { args: { url: string }; result: void };
   run_command: { args: { key: string; folder: string; text: string; block: boolean; fresh?: boolean | null }; result: string };
   save_attachment: { args: Uint8Array | ArrayBuffer; result: Attachment };
+  save_project_picture: { args: Uint8Array | ArrayBuffer; result: string };
   schedule_times: { args: { rule: string }; result: ScheduleTimes };
   sent_files: { args: { paths: Array<string> }; result: Array<SentState> };
   server_wait: { args: Record<string, never>; result: ServerWait | null };

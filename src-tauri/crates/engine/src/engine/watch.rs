@@ -1508,6 +1508,7 @@ mod tests {
                 default: None,
                 decisions: None,
                 routing_prompt: None,
+                icon: None,
                 env: Default::default(),
             }],
             ..Config::default()

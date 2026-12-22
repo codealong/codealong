@@ -434,6 +434,7 @@ mod tests {
             default: None,
             decisions: None,
             routing_prompt: None,
+            icon: None,
             env: Default::default(),
         });
         engine.seeds.push(LaneSeed {
@@ -457,18 +458,29 @@ mod tests {
         assert!(engine.dirty);
         let board = engine.compose();
         let proj = board.projects.iter().find(|p| p.name == "Northwind").unwrap();
-        assert_eq!(proj.icon.as_deref(), Some(url.as_str()));
+        assert_eq!(proj.icon, Some(crate::model::ProjectIcon::Avatar(url)));
 
         // A manual refresh schedules a re-fetch and updates the board when the avatar changes.
         engine.dirty = false;
         engine.org_avatars.on_refresh();
         let owners = crate::orgavatars::project_owners(&engine.cfg.projects, &engine.seeds, |_| None);
         assert_eq!(engine.org_avatars.to_fetch(&owners, Instant::now(), now_ms()), Some(vec!["northwind".to_string()]));
+        // Picking a picture while the fetch is in flight wins. Reset reveals the new avatar.
+        let icon = crate::config::ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true };
+        engine.cfg.projects[0].icon = Some(icon.clone());
         let updated = "data:image/png;base64,R0lGOD==".to_string();
         engine.on_org_avatars(Some(vec![("northwind".into(), crate::orgavatars::Outcome::Avatar(updated.clone()))]));
         assert!(engine.dirty);
         let board = engine.compose();
         let proj = board.projects.iter().find(|p| p.name == "Northwind").unwrap();
-        assert_eq!(proj.icon.as_deref(), Some(updated.as_str()));
+        assert_eq!(proj.icon, Some(crate::model::ProjectIcon::Picture(icon.clone())));
+        engine.cfg.projects[0].icon = None;
+        let board = engine.compose();
+        assert_eq!(board.projects.iter().find(|p| p.name == "Northwind").unwrap().icon, Some(crate::model::ProjectIcon::Avatar(updated)));
+        engine.cfg.projects[0].icon = Some(icon.clone());
+        engine.seeds[0].repo_slug = None;
+        engine.cfg.projects[0].repos.clear();
+        let board = engine.compose();
+        assert_eq!(board.projects.iter().find(|p| p.name == "Northwind").unwrap().icon, Some(crate::model::ProjectIcon::Picture(icon)));
     }
 }

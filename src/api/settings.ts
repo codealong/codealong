@@ -5,6 +5,12 @@ import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeP
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
+/** Keep a small copy of a project image chosen in Settings. */
+export async function saveProjectPicture(file: File): Promise<string> {
+  if (file.size > 20 * 1024 * 1024) throw new Error('Choose a project image of 20 MB or less.');
+  return appCall('save_project_picture', new Uint8Array(await file.arrayBuffer()));
+}
+
 export async function openConfig(): Promise<void> {
   if (!inTauri) return;
   await appCall('open_config');

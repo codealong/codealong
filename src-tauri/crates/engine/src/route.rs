@@ -1054,7 +1054,7 @@ mod tests {
         assert!(req.body["questions"]["session"]["instructions"].as_str().unwrap().contains("`bot`"));
         // What the bot is for goes only to a model that may read both its session and the bot's
         // own settings (decisions.rs `for_bot`); a model that may not has the bot by name.
-        let project = |name: &str, decisions: Option<&str>| crate::config::ProjectCfg { name: name.into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: decisions.map(String::from), routing_prompt: None, env: Default::default() };
+        let project = |name: &str, decisions: Option<&str>| crate::config::ProjectCfg { name: name.into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: decisions.map(String::from), routing_prompt: None, icon: None, env: Default::default() };
         let mut cfg = crate::config::Config::default();
         cfg.decisions.models = vec![crate::config::DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
         cfg.projects = vec![project("Blog", Some("luna"))];
@@ -1090,7 +1090,7 @@ mod tests {
         b.lanes[1].sessions[0].excerpt = Some("Wrote the pricing copy".into());
         let mut cfg = crate::config::Config::default();
         cfg.decisions.models = vec![DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
-        cfg.projects = vec![ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: Some("luna".into()), routing_prompt: None, env: Default::default() }];
+        cfg.projects = vec![ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: Some("luna".into()), routing_prompt: None, icon: None, env: Default::default() }];
         let related = [crate::search::Related { key: "c:2".into(), shared: vec!["copy".into()], lines: vec![(true, "rewrite the pricing copy".into())] }];
         let card = |req: &Request, key: &str| req.body["state"]["sessions"][format!("s{}", req.sessions.iter().position(|k| k == key).unwrap() + 1)].clone();
         let lines = "lines of its conversation that share words with the message";
@@ -1413,9 +1413,9 @@ mod tests {
             RoutingGroupCfg { name: "personal".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }], boundary: false, decisions: None },
         ];
         cfg.projects = vec![
-            ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for production.".into()), env: Default::default() },
-            ProjectCfg { name: "Atlas ".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for atlas prod.".into()), env: Default::default() },
-            ProjectCfg { name: "Unused".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use personal.".into()), env: Default::default() },
+            ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for production.".into()), icon: None, env: Default::default() },
+            ProjectCfg { name: "Atlas ".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for atlas prod.".into()), icon: None, env: Default::default() },
+            ProjectCfg { name: "Unused".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use personal.".into()), icon: None, env: Default::default() },
         ];
         let jev = crate::decisions::for_project(&cfg, None).unwrap();
 

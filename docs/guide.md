@@ -31,7 +31,22 @@ had before. On Linux the window manager places it.
 (shared work and discussions for a project team, everywhere but Elsewhere: see *Project teams*), its
 boards, each shown as Map, Kanban or Canvas, and its dashboards (two experiments, off until
 Settings › Experimental turns them on: see *Boards* and *Dashboards*). The project switcher (⌘P) shows each project's key: ⌥⌘1 to ⌥⌘9 switch
-projects, ⌥⌘0 shows them all. A project whose repos belong to one GitHub organization shows that
+projects, ⌥⌘0 shows them all.
+
+**Project icons.** In Settings › Projects, edit a project and pick **Choose image…**. Save keeps
+a 64-pixel copy on this computer. For a logo with a transparent background, **Use text color**
+makes the mark follow the surrounding text, including in dark mode. Leave it off for a color image.
+**Use default** restores the automatic icon. Neither choice changes anything on GitHub.
+
+A session can make or regenerate an icon. `codealong project icon Northwind` shows the current
+choice and its local path. Give it `--picture ~/Pictures/northwind.png` to install a new image,
+adding `--monochrome` for a transparent mark. PNG works everywhere, and macOS also reads JPEG,
+GIF and WebP. Or give it `--draw "a green sailboat"` to have the account that draws emblems
+draw a new icon from those words. Each drawing uses an image turn. Use `--reset` to restore the
+default. The choice is saved as `icon` in the project's `[[projects]]` table and takes effect
+as soon as the file is saved.
+
+By default, a project whose repos belong to one GitHub organization shows that
 organization's avatar in the switcher button and dropdown, the quick panel's project button and
 menu, and the All projects badges (fetched through `gh api users/<owner>`, cached locally for a
 day under `org-avatars/` in Codealong's cache folder and fetched again with ⌘R; personal accounts,

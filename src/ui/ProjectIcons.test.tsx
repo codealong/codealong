@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import type { ProjectSummary } from '../types';
 import { ALL_PROJECTS, ProjectSwitcher } from './ProjectSwitcher';
-import { ProjectIcons, projectIconMap, ProjectPrefix, ProjectShown, ProjectTag } from './ProjectSaid';
+import { ProjectIcon, ProjectIcons, projectIconMap, ProjectPrefix, ProjectShown, ProjectTag } from './ProjectSaid';
 
 const ICON = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -28,6 +28,27 @@ function render(node: ReactNode) {
 }
 
 describe('ProjectSwitcher org icons', () => {
+  it('shows local color and monochrome pictures without the avatar frame and falls back for a missing picture', () => {
+    const mark = { picture: '0123456789abcdef.png', monochrome: true };
+    const view = render(
+      <>
+        <ProjectIcon src={mark} size={16} fallback />
+        <ProjectIcon src={{ ...mark, monochrome: false }} size={12} />
+      </>,
+    );
+    try {
+      const mono = view.el.querySelector<HTMLImageElement>('.ca-projicon.is-custom.is-monochrome img')!;
+      expect(mono.src).toContain(mark.picture);
+      expect(mono.width).toBe(16);
+      expect(view.el.querySelector<HTMLImageElement>('img.ca-projicon.is-custom')?.width).toBe(12);
+      act(() => mono.dispatchEvent(new Event('error')));
+      expect(view.el.querySelector('.ca-projicon.is-monochrome')).toBeNull();
+      expect(view.el.querySelector('svg.ca-icon')).not.toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('shows the selected org avatar in the button (falling back to Mark) and org avatars in the dropdown', () => {
     const view = render(
       <ProjectSwitcher

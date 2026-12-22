@@ -915,10 +915,11 @@ impl Engine {
         self.remember_accounts();
         self.save_state();
         self.load_todos();
-        // Only with every todo and emblem read: a list that didn't read would make every
-        // attachment look unused. Pictures drawn for emblems are kept images too.
-        if let (false, Some(pictures)) = (self.todos_unreadable, self.emblems.pictures()) {
-            let texts: Vec<String> = self.todos.todos.iter().map(|t| t.description.clone()).chain(pictures).collect();
+        // Only after reading every source of kept images. An unreadable file would make its
+        // pictures look unused.
+        if let (false, None, Some(pictures)) = (self.todos_unreadable, self.trouble(Trouble::Config), self.emblems.pictures()) {
+            let icons = self.cfg.projects.iter().filter_map(|p| p.icon.as_ref()).map(|i| format!("{}{}", attachments::IMAGES, i.picture));
+            let texts: Vec<String> = self.todos.todos.iter().map(|t| t.description.clone()).chain(pictures).chain(icons).collect();
             let _ = std::thread::Builder::new().name("codealong-attachments".into()).spawn(move || {
                 attachments::collect_garbage(&texts.iter().map(String::as_str).collect::<Vec<_>>());
             });

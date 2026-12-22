@@ -698,6 +698,12 @@ fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str, ask: Option<&str>
     p
 }
 
+/// A project icon drawn from the requested description alone.
+pub fn project_prompt(words: &str) -> std::result::Result<String, String> {
+    let words = worded(Some(words)).ok_or("Say what to draw for the project icon.")?;
+    Ok(format!("Use your image generation tool directly to draw one project icon. Use no files, skills or code. Make a bold silhouette readable at 12 to 16 pixels, filling most of a square with a transparent background. Draw this: {}", crate::util::clip(words, 600)))
+}
+
 /// The emoji for a bot's face, likeliest first, as Jev ranks them for its name and standing
 /// prompt (`emoji_request`), those the other bots wear (`taken`) after the rest: what Bot settings
 /// offers as you name one, and again for another. Read only by a decision model its account and
@@ -792,6 +798,26 @@ pub fn given_picture(bytes: &[u8], n: usize) -> Result<Vec<u8>> {
         square_around(&px, w, h)
     };
     encode(&scale_down(&px, w, h, at, n), n)
+}
+
+/// A project logo is supplied as finished artwork. Fit it inside the square without
+/// cropping its edges or clearing white (the mark itself can be white on transparent).
+fn project_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.len() > crate::attachments::MAX_IMAGE_BYTES {
+        bail!("Choose a project image of 20 MB or less.");
+    }
+    if crate::attachments::image_kind(bytes).is_none() {
+        bail!("Choose {} for the project image.", picture_kinds());
+    }
+    let (w, h, px) = decode(bytes)?;
+    let side = w.max(h) as i64;
+    let at = ((w as i64 - side) / 2, (h as i64 - side) / 2, side);
+    encode(&scale_down(&px, w, h, at, PICTURE_PX), PICTURE_PX)
+}
+
+/// Keeps a small local copy, shared by Settings and `project icon --picture`.
+pub fn keep_project_picture(bytes: &[u8]) -> Result<String> {
+    keep(&project_png(bytes)?)
 }
 
 /// What a picture for an emblem may be, in words.
@@ -1877,6 +1903,22 @@ mod tests {
         writer.write_image_data(&px).unwrap();
         writer.finish().unwrap();
         out
+    }
+
+    #[test]
+    fn project_icons_fit_the_whole_image_and_keep_white_artwork_and_transparency() {
+        let mark = encode(&[255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 20, 90, 200, 128], 2).unwrap();
+        let (w, h, px) = decode(&project_png(&mark).unwrap()).unwrap();
+        assert_eq!((w, h), (64, 64));
+        assert_eq!(&px[..4], &[255; 4]);
+        assert_eq!(px[w * 4 - 1], 0);
+        assert_eq!(&px[px.len() - 4..], &[20, 90, 200, 128]);
+        let (_, _, px) = decode(&project_png(&picture(128, 64, (0, 0, 8, 64))).unwrap()).unwrap();
+        assert_eq!(px[3], 0, "room above a wide picture");
+        assert_eq!(&px[w * 32 * 4..][..4], &[200, 20, 20, 255], "keeps the left edge");
+        assert!(project_png(b"not a picture").is_err());
+        assert!(project_prompt("   ").is_err());
+        assert!(project_prompt("a green fir").unwrap().contains("a green fir"));
     }
 
     /// The white around the thing goes clear, the picture is cut to the thing and made small.

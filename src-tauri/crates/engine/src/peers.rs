@@ -3415,9 +3415,9 @@ mod tests {
     #[test]
     fn other_devices_worktrees_go_into_this_devices_projects_by_repo() {
         let projects = vec![
-            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() },
-            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() },
-            ProjectCfg { name: "Notes".into(), repos: vec![], folders: vec!["~/notes".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() },
+            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() },
+            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() },
+            ProjectCfg { name: "Notes".into(), repos: vec![], folders: vec!["~/notes".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() },
         ];
         let with = |slug: Option<&str>, project: &str, hidden: bool| {
             let mut l = lane("/x", vec![]);

@@ -1224,6 +1224,16 @@ async fn save_attachment(request: tauri::ipc::Request<'_>) -> Result<attachments
     blocking(move || attachments::keep(&bytes, &name).map_err(words)).await?
 }
 
+/// A file chosen in Projects, sent as raw bytes as for a pasted picture.
+#[tauri::command]
+async fn save_project_picture(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("That wasn't a picture.".into());
+    };
+    let bytes = bytes.clone();
+    blocking(move || crate::emblems::keep_project_picture(&bytes).map_err(words)).await?
+}
+
 /// Keeps a copy of a file dropped from the Finder.
 #[tauri::command]
 async fn import_attachment(path: String) -> Result<attachments::Attachment, String> {
@@ -1342,7 +1352,7 @@ async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::M
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
     };
 }
 
@@ -1606,6 +1616,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(board_answer(id: u64, result: serde_json::Value, error: Option<String>) -> ()),
         app_cmd!(schedule_times(rule: String) -> schedules::Times),
         app_cmd_raw!(save_attachment -> attachments::Attachment),
+        app_cmd_raw!(save_project_picture -> String),
         app_cmd!(import_attachment(path: String) -> attachments::Attachment),
         app_cmd!(expand_attachments(text: String) -> String),
         app_cmd!(open_attachment(path: String) -> ()),

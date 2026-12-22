@@ -911,6 +911,40 @@ fn env_line(env: &BTreeMap<String, String>) -> String {
     if env.is_empty() { String::new() } else { format!("env = {}\n", env_value(env)) }
 }
 
+fn icon_value(icon: &super::ProjectPicture) -> toml_edit::Value {
+    let mut t = toml_edit::InlineTable::new();
+    t.insert("picture", toml_edit::Value::from(icon.picture.as_str()));
+    if icon.monochrome {
+        t.insert("monochrome", toml_edit::Value::from(true));
+    }
+    toml_edit::Value::InlineTable(t)
+}
+
+/// Change just one project's picture. A drawing takes a while, so keep any choice made meanwhile.
+pub fn save_project_icon(project: &ProjectCfg, icon: Option<&super::ProjectPicture>) -> Result<()> {
+    update(|text| Ok((with_project_icon(text, project, icon)?, ())))
+}
+
+fn with_project_icon(text: &str, project: &ProjectCfg, icon: Option<&super::ProjectPicture>) -> Result<String> {
+    let cfg = from_text(text)?;
+    let current = cfg.projects.iter().find(|p| p.name == project.name).ok_or_else(|| anyhow!("There's no project named {}.", project.name))?;
+    if current.icon != project.icon {
+        return Err(anyhow!("{}’s icon changed in the meantime. Kept that one.", project.name));
+    }
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    let t = doc.get_mut("projects").and_then(toml_edit::Item::as_array_of_tables_mut)
+        .and_then(|tables| tables.iter_mut().find(|t| t.get("name").and_then(toml_edit::Item::as_str) == Some(project.name.as_str())))
+        .ok_or_else(|| anyhow!("Couldn't find {} in a [[projects]] table.", project.name))?;
+    if let Some(icon) = icon {
+        set_value(&mut t["icon"], icon_value(icon));
+    } else {
+        t.remove("icon");
+    }
+    let saved = doc.to_string();
+    check_projects(&from_text(&saved)?.projects).map_err(anyhow::Error::msg)?;
+    Ok(saved)
+}
+
 /// Sets the `[[projects]]` tables to `projects`.
 fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
     use toml_edit::{Array, Item, Table, Value};
@@ -922,6 +956,9 @@ fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
             t["name"] = Item::Value(Value::from(p.name.trim()));
             t["repos"] = Item::Value(strings(&p.repos));
             t["folders"] = Item::Value(strings(&p.folders));
+            if let Some(icon) = &p.icon {
+                t["icon"] = Item::Value(icon_value(icon));
+            }
             if let Some(c) = p.chrome_profile.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
                 t["chrome_profile"] = Item::Value(Value::from(c));
             }
@@ -963,7 +1000,7 @@ pub fn with_folder(text: &str, folder: &str, project: Option<&str>) -> Result<(S
     match cfg.projects.iter_mut().find(|p| p.name.trim() == name) {
         Some(p) => p.folders.push(folder.to_string()),
         None if project.is_some() => return Err(anyhow!("There's no project named {name} any more.")),
-        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() }),
+        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() }),
     }
     check_projects(&cfg.projects).map_err(anyhow::Error::msg)?;
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before adding a folder")?;
@@ -1636,25 +1673,9 @@ pub fn render(cfg: &Config) -> String {
         s.push_str(&harnesses.to_string());
     }
     s.push_str("\n# Projects group repos (by pattern) and plain folders.\n");
-    for p in &cfg.projects {
-        s.push_str("\n[[projects]]\n");
-        s.push_str(&format!("name = {}\n", q(&p.name)));
-        s.push_str(&format!("repos = {}\n", list(&p.repos)));
-        s.push_str(&format!("folders = {}\n", list(&p.folders)));
-        if let Some(c) = &p.chrome_profile {
-            s.push_str(&format!("chrome_profile = {}\n", q(c)));
-        }
-        if let Some(d) = &p.default {
-            s.push_str(&format!("default = {}\n", q(d)));
-        }
-        if let Some(d) = &p.decisions {
-            s.push_str(&format!("decisions = {}\n", q(d)));
-        }
-        if let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|rp| !rp.is_empty()) {
-            s.push_str(&format!("routing_prompt = {}\n", q(rp)));
-        }
-        s.push_str(&env_line(&p.env));
-    }
+    let mut projects = toml_edit::DocumentMut::new();
+    set_projects(&mut projects, &cfg.projects);
+    s.push_str(&projects.to_string());
     if !cfg.repos.is_empty() {
         let mut repos = toml_edit::DocumentMut::new();
         set_repos(&mut repos, &cfg.repos);
@@ -1689,3 +1710,26 @@ pub fn render(cfg: &Config) -> String {
     s
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ProjectPicture;
+
+    #[test]
+    fn project_icon_edits_keep_other_settings_and_refuse_a_stale_drawing() {
+        let text = "[[projects]]\nname = 'Atlas' # keep\nfolders = ['~/atlas']\n\n[[projects]]\nname = 'Northwind'\n";
+        let project = &from_text(text).unwrap().projects[0];
+        let icon = ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true };
+        let chosen = with_project_icon(text, project, Some(&icon)).unwrap();
+        let cfg = from_text(&chosen).unwrap();
+        assert_eq!(cfg.projects[0].icon.as_ref(), Some(&icon));
+        assert_eq!(cfg.projects[1].icon, None);
+        assert_eq!(from_text(&render(&cfg)).unwrap().projects, cfg.projects);
+        assert_eq!(from_text(&with_config(text, &cfg).unwrap()).unwrap().projects, cfg.projects);
+        assert!(with_project_icon(&chosen, project, None).is_err());
+        assert_eq!(with_project_icon(&chosen, &cfg.projects[0], None).unwrap(), text);
+        let invalid = ProjectPicture { picture: "../other.png".into(), monochrome: false };
+        assert!(with_project_icon(text, project, Some(&invalid)).is_err());
+        assert!(with_project_icon("", project, Some(&icon)).is_err());
+    }
+}

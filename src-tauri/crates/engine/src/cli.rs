@@ -24,7 +24,7 @@
 //!   `terminal attach`. `listen.rs`: `listen`.
 //! - `account.rs`: `accounts`, `account check`, `mcp`. `analytics.rs`: `tokens`, `analytics`.
 //!   `devices.rs`: `devices`. `changes.rs`: `changes`. `hygiene.rs`: `hygiene`. `setup.rs`:
-//!   `status`, `server`, `config`, `install`.
+//!   `status`, `server`, `config`, `install`. `project.rs`: `project icon`.
 //!
 //! A family's file gets everything here with `use super::*`, and what another file needs of it
 //! is `pub(super)` there and named here (`use self::<family>::*`), so one family calls another's
@@ -48,6 +48,7 @@ mod listen;
 mod lookup;
 mod mcp;
 mod pr;
+mod project;
 mod schedule;
 mod session;
 mod setup;
@@ -88,6 +89,7 @@ use self::hygiene::*;
 use self::listen::*;
 use self::lookup::*;
 use self::pr::*;
+use self::project::*;
 use self::schedule::*;
 use self::session::*;
 use self::setup::*;
@@ -241,6 +243,11 @@ enum Cmd {
     Browser {
         #[command(subcommand)]
         cmd: BrowserCmd,
+    },
+    /// Projects on this computer. Choose a project icon or draw a new one.
+    Project {
+        #[command(subcommand)]
+        cmd: ProjectCmd,
     },
     /// Codealong's own settings (config.toml): show them as the app reads them, and check a file before or after editing it. Change settings by editing the file; the app watches it.
     Config {
@@ -1191,6 +1198,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Reuse { cmd: ReuseCmd::On(a) } => reuse_set(c, &a.worktree, true, json),
         Cmd::Reuse { cmd: ReuseCmd::Off(a) } => reuse_set(c, &a.worktree, false, json),
         Cmd::Start(args) => start_cmd(c, &args, json),
+        Cmd::Project { cmd: ProjectCmd::Icon(a) } => project_icon(c, a, json),
         Cmd::Config { cmd } => config_cmd(cmd, json),
         Cmd::Install(args) => install(c, &args, json),
         Cmd::Devices { cmd } => devices_cmd(c, cmd, json),

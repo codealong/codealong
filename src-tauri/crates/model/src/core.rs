@@ -43,9 +43,17 @@ pub struct ProjectSummary {
     pub name: String,
     pub lanes: usize,
     pub repos: Vec<RepoSummary>,
-    /// Cached GitHub organization avatar as a `data:image/…` URL, when the project belongs to one org.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
+    pub icon: Option<ProjectIcon>,
+}
+
+/// A kept picture, or the cached GitHub organization avatar as a data URL.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum ProjectIcon {
+    Picture(crate::config_types::ProjectPicture),
+    Avatar(String),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

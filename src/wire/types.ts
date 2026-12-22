@@ -766,9 +766,9 @@ terminal: string,
  */
 projects: Array<string>, 
 /**
- * Cached GitHub org avatars by project name, for All projects badges in the notch.
+ * Project icons by name, for All projects badges in the notch.
  */
-projectIcons?: { [key in string]: string }, 
+projectIcons?: { [key in string]: ProjectIcon }, 
 /**
  * In bar order: by group, then each the longest first. The notch, the quick panel and the
  * waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
@@ -5064,6 +5064,10 @@ decisions?: string | null,
  */
 routing_prompt?: string | null, 
 /**
+ * The picture chosen for this project in place of its GitHub avatar.
+ */
+icon?: ProjectPicture | null, 
+/**
  * Environment variables for the sessions Codealong starts or resumes in this project, over
  * `[sessions.env]` name by name (session_env.rs), such as caps on the build tools' threads
  * for a Mac that runs many agents at once.
@@ -5072,13 +5076,21 @@ env?: { [key in string]: string }, };
 
 export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, };
 
+export type ProjectIcon = ProjectPicture | string;
+
 export type ProjectMember = { id: string, name: string, comment: boolean, };
 
-export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, 
+export type ProjectPicture = { 
 /**
- * Cached GitHub organization avatar as a `data:image/…` URL, when the project belongs to one org.
+ * The name of a kept image in Codealong's images folder.
  */
-icon?: string | null, };
+picture: string, 
+/**
+ * Use the text color wherever the image is opaque.
+ */
+monochrome: boolean, };
+
+export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, icon?: ProjectIcon | null, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 

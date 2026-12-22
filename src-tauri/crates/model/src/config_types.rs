@@ -1136,6 +1136,15 @@ impl NewTerminal {
 
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct ProjectPicture {
+    /// The name of a kept image in Codealong's images folder.
+    pub picture: String,
+    /// Use the text color wherever the image is opaque.
+    #[serde(default)]
+    pub monochrome: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ProjectCfg {
     pub name: String,
     /// Repo patterns such as `github.com/acme/*`, or exact `github.com/owner/name`.
@@ -1163,6 +1172,9 @@ pub struct ProjectCfg {
     /// work in this project (route.rs): combined with `[routing] prompt`, or used on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_prompt: Option<String>,
+    /// The picture chosen for this project in place of its GitHub avatar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<ProjectPicture>,
     /// Environment variables for the sessions Codealong starts or resumes in this project, over
     /// `[sessions.env]` name by name (session_env.rs), such as caps on the build tools' threads
     /// for a Mac that runs many agents at once.

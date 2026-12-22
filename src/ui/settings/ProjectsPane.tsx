@@ -1,14 +1,16 @@
 // Projects pane: project definitions, repo/folder globs, Chrome profiles, and reusable worktrees.
 
-import { useState } from 'react';
-import { setReusable } from '../../api';
+import { useContext, useRef, useState } from 'react';
+import { saveProjectPicture, setReusable } from '../../api';
 import { choices, decisionsOf, forProject } from '../../decisions';
 import { worktreeName } from '../../lanes';
+import { platform } from '../../platform';
 import { REUSE_STATE, REUSE_WORDS } from '../../reusable';
 import { errorText } from '../../report';
 import type { ChromeProfile, Lane, Profile, ProjectCfg, RoutingGroupCfg } from '../../types';
 import { browserProfileLabel, ChromeProfileSelect } from '../PreviewBits';
-import { Button } from '../primitives';
+import { Button, CheckBox } from '../primitives';
+import { ProjectIcon, ProjectIcons } from '../ProjectSaid';
 import { TeamSettingsButton } from '../ProjectTeam';
 import { ProfileSelect } from '../ProfileSelect';
 import { ListField, type PaneProps } from './shared';
@@ -22,6 +24,7 @@ export interface ProjectDraft {
   /** The project being edited, or null when adding one. */
   original: string | null;
   name: string;
+  icon?: ProjectCfg['icon'];
   repos: string[];
   folders: string[];
   /** '' opens its previews in the default browser. */
@@ -41,6 +44,7 @@ const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [
 export function projectOf(draft: ProjectDraft, was: ProjectCfg | undefined): ProjectCfg {
   return {
     name: draft.name.trim(),
+    ...(draft.icon ? { icon: draft.icon } : {}),
     repos: draft.repos,
     folders: draft.folders,
     ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
@@ -56,11 +60,53 @@ function projectGroupProfiles(groups: RoutingGroupCfg[], auto: string): Profile[
   return [{ id: '', name: auto ? `As Routing says (group: ${auto})` : 'As Routing says' }, ...groups.map((g) => ({ id: g.name, name: `Group: ${g.name}` }))];
 }
 
+/** Keep the picture in the draft until Save, like the other project fields. */
+function IconField({ name, icon, busy, onPick }: { name: string; icon: ProjectCfg['icon']; busy: boolean; onPick: (file: File | null) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const automatic = useContext(ProjectIcons).get(name);
+  return (
+    <div className="ca-field">
+      <span>Project icon</span>
+      <div className="ca-acct-actions">
+        <ProjectIcon src={icon ?? (typeof automatic === 'string' ? automatic : null)} size={24} fallback />
+        <input
+          ref={input}
+          type="file"
+          hidden
+          accept={platform() === 'mac' ? 'image/png,image/jpeg,image/webp,image/gif' : 'image/png'}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onPick(file);
+          }}
+        />
+        <Button size="sm" disabled={busy} onClick={() => input.current?.click()}>{icon ? 'Change image…' : 'Choose image…'}</Button>
+        {icon && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onPick(null)}>Use default</Button>}
+      </div>
+      {!icon && <small>Defaults to the GitHub organization’s avatar when available.</small>}
+    </div>
+  );
+}
+
 export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, adding }: PaneProps & { chromeProfiles: ChromeProfile[]; lanes: Lane[]; adding: boolean }) {
   const groups = cfg.routing?.groups ?? [];
   const [draft, setDraft] = useState<ProjectDraft | null>(adding ? NO_DRAFT : null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const pick = async (file: File | null) => {
+    setPictureError(null);
+    setBusy(true);
+    try {
+      const icon = file ? { picture: await saveProjectPicture(file), monochrome: false } : null;
+      setDraft((current) => current && { ...current, icon });
+    } catch (e) {
+      setPictureError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const commit = async (projects: ProjectCfg[]) => {
     setBusy(true);
@@ -70,7 +116,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
   };
 
   const submit = async () => {
-    if (!draft) return;
+    if (!draft || busy) return;
     const entry = projectOf(draft, cfg.projects.find((p) => p.name === draft.original));
     const next = draft.original ? cfg.projects.map((p) => (p.name === draft.original ? entry : p)) : [...cfg.projects, entry];
     if (await commit(next)) setDraft(null);
@@ -96,6 +142,15 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <input value={draft.name} autoFocus spellCheck={false} autoCorrect="off" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
         <small>What the project switcher shows.</small>
       </label>
+      <IconField name={draft.original ?? ''} icon={draft.icon} busy={busy} onPick={pick} />
+      {pictureError && <p className="ca-form-error" role="alert">{pictureError}</p>}
+      {draft.icon && (
+        <label className="ca-field ca-settings-check">
+          <CheckBox checked={draft.icon.monochrome} onChange={(monochrome) => setDraft({ ...draft, icon: { ...draft.icon!, monochrome } })} />
+          <span>Use text color</span>
+          <small>For logos with a transparent background. The mark follows the text in light and dark mode.</small>
+        </label>
+      )}
       <div className="ca-field">
         <span>Repos</span>
         <ListField items={draft.repos} placeholder="github.com/owner/*" addLabel="Add repo" onChange={(repos) => setDraft({ ...draft, repos })} />
@@ -141,7 +196,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <Button variant="primary" size="sm" type="submit" disabled={busy || !draft.name.trim()}>
           {draft.original ? 'Save' : 'Add project'}
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setDraft(null); setPictureError(null); }}>
           Cancel
         </Button>
       </div>
@@ -154,12 +209,13 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <h3>Projects</h3>
         <p>A project groups repos by pattern, plus any plain folders. Repos no project claims show under Elsewhere.</p>
       </div>
-      <fieldset className="ca-settings-cards" disabled={disabled}>
+      <fieldset className="ca-settings-cards" disabled={disabled || busy}>
         {cfg.projects.map((p) => {
           if (draft?.original === p.name) return <div key={p.name}>{form}</div>;
           return (
             <div key={p.name} className="ca-ucard ca-acct">
               <div className="ca-ucard-head">
+                {p.icon && <ProjectIcon src={p.icon} size={16} fallback />}
                 <span className="ca-ucard-name">{p.name}</span>
                 <TeamSettingsButton project={p.name} />
               </div>
@@ -212,7 +268,8 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
                     size="sm"
                     onClick={() => {
                       setRemoving(null);
-                      setDraft({ original: p.name, name: p.name, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', routingPrompt: p.routing_prompt ?? '', decisions: p.decisions?.trim() ?? '' });
+                      setPictureError(null);
+                      setDraft({ original: p.name, name: p.name, icon: p.icon, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', routingPrompt: p.routing_prompt ?? '', decisions: p.decisions?.trim() ?? '' });
                     }}
                   >
                     Edit

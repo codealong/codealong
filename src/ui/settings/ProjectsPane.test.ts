@@ -5,6 +5,13 @@ import { projectOf, type ProjectDraft } from './ProjectsPane';
 const draft: ProjectDraft = { original: 'Northwind', name: ' Northwind ', repos: ['github.com/northwind/*'], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '' };
 
 describe('projectOf', () => {
+  it('saves the chosen icon and restores automatic icons when cleared', () => {
+    const icon = { picture: '0123456789abcdef.png', monochrome: true };
+    const saved = projectOf({ ...draft, icon }, undefined);
+    expect(saved.icon).toEqual(icon);
+    expect(projectOf({ ...draft, icon: null }, saved)).not.toHaveProperty('icon');
+  });
+
   it("keeps the environment a project's sessions take, which the form doesn't show", () => {
     const was: ProjectCfg = { name: 'Northwind', repos: ['github.com/northwind/*'], folders: [], env: { GOMAXPROCS: '2', NX_PARALLEL: '2' } };
     expect(projectOf({ ...draft, folders: ['~/notes'] }, was)).toEqual({ name: 'Northwind', repos: ['github.com/northwind/*'], folders: ['~/notes'], env: { GOMAXPROCS: '2', NX_PARALLEL: '2' } });

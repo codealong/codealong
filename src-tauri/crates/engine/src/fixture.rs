@@ -765,7 +765,7 @@ pub fn board(now: i64) -> Board {
     board.devices = cfg.devices.clone();
     board.project_rules = cfg.projects.clone();
     for p in &mut board.projects {
-        p.icon = project_icon(&p.name);
+        p.icon = project_icon(&p.name).map(crate::model::ProjectIcon::Avatar);
     }
     board.todos = crate::todos::awake_at(todos(&c), now);
     board.today = crate::util::day_key(c.today);

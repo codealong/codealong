@@ -71,6 +71,10 @@ fn read_as(accounts: &[AccountCfg]) -> BTreeSet<(&str, &str, &str)> {
 /// Whether nothing changed but what's read as the board is composed or as it's used.
 fn shown_only(before: &Config, after: &Config) -> bool {
     let mut rest = after.clone();
+    // A picture is picked as we compose the board, independent of the project's repos.
+    for (p, was) in rest.projects.iter_mut().zip(&before.projects) {
+        p.icon.clone_from(&was.icon);
+    }
     rest.appearance = before.appearance.clone();
     rest.shortcuts = before.shortcuts.clone();
     rest.debug = before.debug.clone();
@@ -113,6 +117,18 @@ mod tests {
         Reload::of(&before, &after, Path::new("/Users/me/nowhere"))
     }
 
+    #[test]
+    fn changing_a_project_icon_only_republishes_the_board() {
+        let before = config::from_text("[[projects]]\nname = 'Atlas'").unwrap();
+        let mut after = before.clone();
+        after.projects[0].icon = Some(config::ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true });
+        let home = Path::new("/Users/me/nowhere");
+        assert_eq!(Reload::of(&before, &after, home), Reload::Board);
+        assert_eq!(Reload::of(&after, &before, home), Reload::Board);
+        after.projects[0].folders.push("~/notes".into());
+        assert_eq!(Reload::of(&before, &after, home), Reload::Repos);
+    }
+
     /// Only a change to which accounts are read, and as what, scans the sessions again: the
     /// settings Settings writes as you use it leave them as they were read.
     #[test]
@@ -124,7 +140,7 @@ mod tests {
 
         // Settings the repos, git or GitHub go by read those again, off the engine's thread.
         assert_eq!(reload(|c| c.scan.push("~/code".into())), Reload::Repos);
-        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() })), Reload::Repos);
+        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() })), Reload::Repos);
         assert_eq!(reload(|c| c.search.days = 3), Reload::Repos);
 
         // An account's own settings: its usage is read again, its sessions aren't.
