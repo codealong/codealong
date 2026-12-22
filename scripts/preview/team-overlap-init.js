@@ -53,7 +53,7 @@
       return { people: here ? [{ person: 'sam', name: 'Sam Reyes' }] : [], lanes: here && lane ? [lane] : [] };
     },
     team_named: function (args) { return args.id === window.teamOverlap.told ? { key: window.teamOverlap.key, project: 'Northwind', name: 'Sam Reyes', title: 'Back off between failed charges' } : null; },
-    team_view: function (args) { return args.project === 'Northwind' ? JSON.parse(JSON.stringify(room)) : null; },
+    team_view: function (args) { return wait(400).then(function () { return args.project === 'Northwind' ? JSON.parse(JSON.stringify(room)) : null; }); },
     team_change: function (args) {
       (window.teamChanges = window.teamChanges || []).push(args.change);
       if (args.change.kind === 'publish') room.options = args.change.options;

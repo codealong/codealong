@@ -44,8 +44,9 @@ interface Props {
   report: (message: string) => void;
 }
 
-/** A message to whose session `key` (teammates.ts) names, with the words to start it with. */
-export interface TeamAsk { key: string; text: string }
+/** A message to whose session `key` (teammates.ts) names, in the project their team is in, with
+ *  the words to start it with. */
+export interface TeamAsk { key: string; project: string; text: string }
 
 export type Change = (action: TeamChange) => Promise<string | null | false>;
 type Tab = 'members' | 'sharing' | 'computers';
@@ -177,25 +178,26 @@ function sessionsElsewhere(view: TeamView, show: (key: string) => void, open: Op
   return (to, message, thread) => (typeof to !== 'string' && to.kind === 'session' ? show(sessionKeyOf(view, to)) : open(to, message, thread));
 }
 
-/** Starts the message asked for from outside Team once its room is read: the direct conversation
+/** Starts the message asked for from outside Team once its team is read: the direct conversation
  *  with whose session it's about, its words in the box with the session linked, for you to change
- *  and send. */
-function useTeamAsk({ ask, asked, rooms, loading, drafts, report }: Pick<Props, 'ask' | 'asked' | 'report'> & { rooms: RoomProps[]; loading: boolean; drafts: TeamDrafts }) {
+ *  and send. The project may only just have been picked, so a team that isn't read yet isn't one
+ *  that's gone, but one this window doesn't read (`reads`) isn't waited for. */
+function useTeamAsk({ ask, asked, rooms, feeds, reads, drafts, report }: Pick<Props, 'ask' | 'asked' | 'report'> & { rooms: RoomProps[]; feeds: ReturnType<typeof useTeamFeeds>; reads: string[]; drafts: TeamDrafts }) {
   const at = ask && teamKeyOf(ask.key);
   const room = at ? rooms.find((r) => r.view.room === at.room && r.view.members.some((m) => m.id === at.owner)) : undefined;
-  const latest = useLatest({ room, asked, report });
-  const found = !!room;
+  const never = !!ask && !feeds.loading && !reads.includes(ask.project);
+  const read = (ask && feeds.feeds.get(ask.project)) ?? (never ? { error: feeds.index.error } : undefined);
+  const latest = useLatest({ at, room, read, asked, report });
+  const settled = !!room || !!read;
   useEffect(() => {
-    if (!ask || !at || (!found && loading)) return;
-    const { room: r, asked: done, report: say } = latest.current;
+    const { at: to, room: r, read: got, asked: done, report: say } = latest.current;
+    if (!ask || !to || !settled) return;
     done();
-    if (!r) return say('This person is no longer on a team here.');
-    const to: TeamTopic = { kind: 'direct', to: personId(r.view, at.owner) };
-    drafts.start(r.view, to, ask.text, { kind: 'session', owner: at.owner, id: at.id });
-    r.open(to);
-    // `at` is read off `ask`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ask, found, loading, drafts, latest]);
+    if (!r) return say(got?.error ? `Couldn’t read ${ask.project}’s team: ${got.error}` : 'This person is no longer on a team here.');
+    const topic: TeamTopic = { kind: 'direct', to: personId(r.view, to.owner) };
+    drafts.start(r.view, topic, ask.text, { kind: 'session', owner: to.owner, id: to.id });
+    r.open(topic);
+  }, [ask, settled, drafts, latest]);
 }
 
 interface Overlay { picker: Picker; rooms: string[] }
@@ -343,7 +345,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   });
   const current = chosen ? rooms.find((r) => r.view.room === chosen.room && r.project === chosen.project)
     : chosen === undefined && !all ? rooms[0] : undefined;
-  useTeamAsk({ ask, asked, rooms, loading: feeds.loading, drafts, report });
+  useTeamAsk({ ask, asked, rooms, feeds, reads: selected, drafts, report });
   const available = feeds.index.counts ? names.filter((p) => !selected.includes(p)) : [];
   const badge = selected.reduce((n, p) => {
     const v = feeds.feeds.get(p)?.view;

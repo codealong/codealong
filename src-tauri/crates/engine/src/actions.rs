@@ -46,7 +46,7 @@ pub use device::{image_from, picture_from};
 pub use done::{clean_up_archived, end_after_turn};
 pub(crate) use done::done_after_close;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
-pub(crate) use session::move_place;
+pub(crate) use session::{move_place, routed};
 pub(crate) use prompts::{sender_of, sent_after};
 #[cfg(test)]
 pub(crate) use prompts::sent_after_with;

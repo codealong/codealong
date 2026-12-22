@@ -55,17 +55,19 @@ export function sameWorkMessage(theirs: string | null, yours: string | null): st
 /** The main window's reveal with a teammate's session shown in Sessions, or a message to its
  *  person started in Team (`message`), in a project that lists it: the one shown, or else its
  *  own. */
-export function withTeammates(rest: (r: Reveal) => void, { project, pickProject, show, write }: {
+export function withTeammates(rest: (r: Reveal) => void, { project, projects, pickProject, show, write }: {
   project: string;
+  /** The projects there are to pick: one with no worktree here is listed under All projects alone. */
+  projects: readonly string[];
   pickProject: (name: string) => void;
   show: (key: string) => void;
-  write: (ask: { key: string; text: string }) => void;
+  write: (ask: { key: string; project: string; text: string }) => void;
 }): (r: Reveal) => void {
   return (r) => {
     if (r.kind !== 'teammate') return rest(r);
-    if (project !== ALL_PROJECTS && project !== r.project) pickProject(r.project);
+    if (project !== ALL_PROJECTS && project !== r.project) pickProject(projects.includes(r.project) ? r.project : ALL_PROJECTS);
     if (r.message === undefined) show(r.key);
-    else write({ key: r.key, text: r.message });
+    else write({ key: r.key, project: r.project, text: r.message });
   };
 }
 

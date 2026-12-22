@@ -97,6 +97,14 @@ fn team_caller(c: &Ctx) -> Result<(), String> {
     ensure_user_caller(c).map_err(|_| "Only a person in Codealong can use project sharing.".into())
 }
 
+/// Teammates' shared worktrees for a call that weighs them beside the rest it does: for one of
+/// Codealong's own windows alone (`by_app`), as the answer names them by the windows' keys. Anyone
+/// else gets the rest. What an agent may read of them is `team_session_index`.
+fn teammates_for(c: &Ctx, running: impl FnOnce() -> Vec<crate::sharing::team::TeamSessions>) -> Vec<crate::model::Lane> {
+    if !by_app(c) { return Vec::new(); }
+    crate::sharing::teamlanes::lanes(&running()).lanes
+}
+
 fn open_hosted_session_with(c: &Ctx, cfg: &config::Config, key: &str) -> Result<(), String> {
     user_only(c, "Only your user can open a session in another app.")?;
     let (board, archived) = c.engine.snapshot();
@@ -577,9 +585,10 @@ calls! {
         Ok(())
     }
 
-    /// Where what's typed in the quick panel should go, from Jev (route.rs).
+    /// Where what's typed in the quick panel should go, from Jev (route.rs), and whether a
+    /// teammate may be on it already.
     fn route_quick(c, project: String, text: String) -> Result<route::Route, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::ROUTE, None, actions::params::Route { project, text })?)
+        actions::routed(&c.engine, &actions::From::Here, &teammates_for(c, crate::sharing::network::running_sessions), &project, &text)
     }
 
     /// Keeps what you did with what you typed in the quick panel, beside what Jev suggested for it
@@ -1864,6 +1873,23 @@ mod tests {
         // Arguments it doesn't take, such as the window it came from, are left alone.
         assert_eq!(call(&c, "decision_keys", serde_json::json!({ "windowLabel": "main" })).map(|r| r.is_ok()), Some(true));
         assert!(call(&c, "no_such_call", serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn only_a_window_is_told_of_teammates_as_it_routes_what_you_type() {
+        use codealong_peer::sharing::{SharedSession, SharedWorktree};
+        let (mut c, _dir) = ctx();
+        let running = || vec![crate::sharing::team::TeamSessions {
+            project: "P".into(), room: "r".into(), owner: "o".into(), person: "p".into(), name: "Sam".into(), offline: false,
+            worktrees: vec![SharedWorktree { id: "w".into(), repo: "northwind/shop".into(), branch: None, pr: None,
+                sessions: vec![SharedSession { id: "s".into(), title: Some("Checkout retry".into()), status: model::Status::Working, at: 1, parent: None, conversation: false }] }],
+        }];
+        assert_eq!(teammates_for(&c, running)[0].sessions[0].key, "team:r:o:s");
+        // An agent, a process that can't be told, and one that's no window of Codealong's: nobody.
+        for actor in [Caller::Agent("some session".into()), Caller::Unverified, Caller::Pid(std::process::id())] {
+            c.caller = actor;
+            assert!(teammates_for(&c, running).is_empty(), "{:?}", c.caller);
+        }
     }
 
     #[test]

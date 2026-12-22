@@ -44,6 +44,10 @@
   await waitFor(function () { return calls('show_main').length > 0; });
   var asked = calls('show_main').pop()[1].reveal;
   check('Message asks the main window for one that names both', asked.message === 'Is your session “Back off between failed charges” the same work as my “Retry failed charges with backoff”?', JSON.stringify(asked));
+  // From another project's sessions: its team is read only once it's picked, and not at once.
+  reveal({ kind: 'worktree', laneId: '/Users/me/projects/kestrel-site' });
+  await waitFor(function () { return localStorage.getItem('codealong.project') === 'Kestrel'; }, 5000, 'Kestrel picked');
+  await wait(300);
   reveal(asked);
   var write = await waitFor(function () { var t = q('.ca-team-main textarea'); return t && t.value ? t : null; });
   check('it’s a direct message to Sam, in the box to change', q('.ca-team-main h2').textContent === 'Sam Reyes' && write.value === asked.message, write.value);

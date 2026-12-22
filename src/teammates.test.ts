@@ -59,7 +59,7 @@ describe('whose sessions Sessions lists', () => {
 
 describe('a teammate’s session shown or written about from elsewhere', () => {
   const at = (project: string) => {
-    const to = { project, pickProject: vi.fn(), show: vi.fn(), write: vi.fn() };
+    const to = { project, projects: ['Kestrel', 'Northwind'], pickProject: vi.fn(), show: vi.fn(), write: vi.fn() };
     const rest = vi.fn();
     return { ...to, rest, reveal: withTeammates(rest, to) };
   };
@@ -72,6 +72,9 @@ describe('a teammate’s session shown or written about from elsewhere', () => {
     expect(a.write).not.toHaveBeenCalled();
     a.reveal({ kind: 'todo', id: 't' });
     expect(a.rest).toHaveBeenCalledWith({ kind: 'todo', id: 't' });
+    // A team in a project with no worktree here is listed under All projects alone.
+    a.reveal({ kind: 'teammate', key: 'team:r:o:s', project: 'Atlas' });
+    expect(a.pickProject).toHaveBeenLastCalledWith('All projects');
     // All projects lists every one, and so does its own.
     for (const project of ['All projects', 'Northwind']) {
       const b = at(project);
@@ -83,7 +86,7 @@ describe('a teammate’s session shown or written about from elsewhere', () => {
   it('starts a message instead, with words for you to change', () => {
     const a = at('All projects');
     a.reveal({ kind: 'teammate', key: 'team:r:o:s', project: 'Northwind', message: sameWorkMessage('Checkout retry', 'Retry failed checkouts') });
-    expect(a.write).toHaveBeenCalledWith({ key: 'team:r:o:s', text: 'Is your session “Checkout retry” the same work as my “Retry failed checkouts”?' });
+    expect(a.write).toHaveBeenCalledWith({ key: 'team:r:o:s', project: 'Northwind', text: 'Is your session “Checkout retry” the same work as my “Retry failed checkouts”?' });
     expect(a.show).not.toHaveBeenCalled();
     expect(sameWorkMessage(null, null)).toBe('Is your session still under way? I may be on the same work.');
   });
