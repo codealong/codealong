@@ -1,5 +1,5 @@
-// A session's PRs on its one-line row (RowEnd.tsx): one icon, for the PR that needs something most
-// (prStatus.ts `prStand`), and how many are open when there's more than one. Resting the pointer
+// A session's PRs on its one-line row (RowEnd.tsx): one icon, green once one is
+// approved, and how many are open when there's more than one. What holds one up is its agent's. Resting the pointer
 // on it brings up a card (HoverCard.tsx): of the PR itself when it's the only one (PrLink.tsx
 // `usePrCard`), else of every one, the ones that need something first, with the merged and closed
 // ones folded at its foot. A click on one there shows it in the panel, its arrow
@@ -36,8 +36,11 @@ export function useRowPrs(prs: readonly Pr[]): RowPr[] {
   return useMemo(() => worstFirst(prs.map((p): RowPr => board.get(p.url.toLowerCase()) ?? p)), [prs, board]);
 }
 
-function PrGlyph({ pr, size = 14 }: { pr: RowPr; size?: number }) {
-  const st = prStand(pr);
+/** A PR's icon. On a row (`quiet`) it says only that it's approved: a check that fails or a conflict is
+ *  the agent's to fix, and it's told of it (nudges.rs), so the row doesn't call you over for one. */
+function PrGlyph({ pr, size = 14, quiet = false }: { pr: RowPr; size?: number; quiet?: boolean }) {
+  const real = prStand(pr);
+  const st = quiet && (real.tone === 'alert' || real.tone === 'attn') ? { icon: pr.state === 'draft' ? 'pr-draft' : 'pr', tone: 'plain' } : real;
   return (
     <span className={`ca-prglyph is-${st.tone}`}>
       <Icon name={st.icon} size={size} stroke={1.75} />
@@ -64,7 +67,7 @@ const said = (pr: RowPr) => `#${pr.number} ${standWords(pr)}: ${pr.title}`;
 
 function OnePr({ pr, acts }: { pr: RowPr; acts: PrActs }) {
   const ref = prRefOf(pr.url);
-  return ref ? <HoveredPr pr={pr} prRef={ref} acts={acts} /> : <span className="ca-rowend-pr" title={said(pr)}><PrGlyph pr={pr} /></span>;
+  return ref ? <HoveredPr pr={pr} prRef={ref} acts={acts} /> : <span className="ca-rowend-pr" title={said(pr)}><PrGlyph pr={pr} quiet /></span>;
 }
 
 function HoveredPr({ pr, prRef, acts }: { pr: RowPr; prRef: NonNullable<ReturnType<typeof prRefOf>>; acts: PrActs }) {
@@ -79,7 +82,7 @@ function HoveredPr({ pr, prRef, acts }: { pr: RowPr; prRef: NonNullable<ReturnTy
       onMouseLeave={c.hosted ? c.hide : undefined}
       onContextMenu={menuOf(pr, acts, c.close)}
     >
-      <PrGlyph pr={pr} />
+      <PrGlyph pr={pr} quiet />
       {c.card}
     </span>
   );
@@ -100,7 +103,7 @@ function ManyPrs({ open, sessionKeys, now, acts }: { open: readonly RowPr[]; ses
   const card = useHoverCard();
   return (
     <span ref={(el) => void (card.anchor.current = el)} className="ca-rowend-pr" aria-label={`${count(open.length, 'open PR')}. ${said(open[0])}`} onMouseEnter={card.show} onMouseLeave={card.hide}>
-      <PrGlyph pr={open[0]} />
+      <PrGlyph pr={open.find((p) => prStand(p).tone === 'pass') ?? open[0]} quiet />
       <span className="ca-rowend-count">{open.length}</span>
       {card.open && <SessionPrsCard card={card} open={open} sessionKeys={sessionKeys} now={now} acts={acts} />}
     </span>

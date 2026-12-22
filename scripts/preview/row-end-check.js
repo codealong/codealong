@@ -48,7 +48,7 @@
   var box = function (sel) { return q(sel, crowded()).getBoundingClientRect(); };
   check('narrow, the title keeps room', box('.ca-agentline-title').width >= 60, Math.round(box('.ca-agentline-title').width) + 'px');
   check('the columns stay clear of the age and of the words', box('.ca-rowend-pr').right <= box('.ca-seg-age').left + 1 && box('.ca-rowend-words').right <= box('.ca-rowend-place').left + 1);
-  check('and what holds up its PR is the last word to go', /Changes requested/.test(q('.ca-rowend-word', crowded()).textContent) && q('.ca-rowend-word', crowded()).getBoundingClientRect().top < box('.ca-rowend-words').bottom - 5);
+  check('and what waits on you is the last word to go', /Destructive|Needs approval/.test(q('.ca-rowend-words > .ca-insight', crowded()).textContent) && q('.ca-rowend-words > .ca-insight', crowded()).getBoundingClientRect().top < box('.ca-rowend-words').bottom - 5);
   board.style.flex = '';
   board.style.width = '';
   var over = function (el) { el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); };

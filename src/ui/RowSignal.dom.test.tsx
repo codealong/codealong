@@ -491,13 +491,12 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
       });
       expect(actions).toEqual([`collapse:worktree/${lane.id}`]);
       // ProjectHead names the project with no avatar, as every heading reads alike, and wraps
-      // children in ProjectSaidHere, so a row says its repo rather than the project again.
+      // children in ProjectSaidHere, so a row has no column for the project again.
       const projHead = openView.el.querySelector('#proj-open .ca-grouphead.is-project-head');
       expect(projHead?.querySelector('.ca-grouphead-name')?.textContent).toBe('Northwind');
       expect(projHead?.querySelector('img.ca-projicon')).toBeNull();
-      const childPlace = openView.el.querySelector('#proj-open .ca-group-body .ca-rowend-place');
-      expect(childPlace?.textContent).toBe('web');
-      expect(childPlace?.querySelector('img.ca-projicon')).toBeNull();
+      expect(openView.el.querySelector('#proj-open .ca-group-body .ca-rowend')).not.toBeNull();
+      expect(openView.el.querySelector('#proj-open .ca-group-body .ca-rowend-place')).toBeNull();
       // Clicking a ProjectHead toggles collapse.
       act(() => {
         (projHead as HTMLElement)?.click();
@@ -516,8 +515,8 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         </>,
       );
       try {
-        expect(repoView.el.querySelector('#repo-main .ca-rowend-place')?.childElementCount).toBe(0);
-        expect(repoView.el.querySelector('#repo-slot .ca-rowend-place')?.textContent).toBe('ci-landing');
+        expect(repoView.el.querySelector('#repo-main .ca-rowend-place')).toBeNull();
+        expect(repoView.el.querySelector('#repo-slot .ca-rowend-place')).toBeNull();
       } finally {
         repoView.unmount();
       }
@@ -550,9 +549,9 @@ describe('Another device on a row', () => {
       </>,
     );
     try {
-      // One line leaves it to the panel and where it is' tooltip.
+      // One line leaves it to the panel and the card of where it is.
       expect(view.el.querySelector('#slim .ca-devbadge')).toBeNull();
-      expect(view.el.querySelector<HTMLElement>('#slim .ca-rowend-place')?.title).toMatch(/^Atlas\nOn Studio Mac: /);
+      expect(view.el.querySelector('#slim .ca-rowend-place')?.getAttribute('aria-label')).toBe('Atlas');
       for (const id of ['two', 'head']) {
         const badges = [...view.el.querySelectorAll(`#${id} .ca-devbadge`)];
         expect(badges, id).toHaveLength(1);

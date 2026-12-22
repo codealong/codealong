@@ -150,10 +150,10 @@ rest. A pill says what waits on you some other way than by asking (Needs approva
 or went wrong (Cut off, Blocked, a destructive command); grey words, that the next step is yours,
 that its work isn't committed or pushed, or that it's finished. Then come the helpers it has at
 work, its labels as dots (a double-click shows only the sessions with one), and two columns that
-line up down the list: its project's picture, or a folder when it has none, with the project's name
-and the path in its tooltip (its repo in words when one project shows), and its PRs. The PRs are
-one icon, for the open PR that needs something most, with what holds it up in words beside it (1 check fails, Conflicts, Changes requested, Out of date) and how many are open when
-there are several. Resting the pointer on it brings up the PR's card, or with several a card of all
+line up down the list: its project's picture, whose name and repo show when the pointer rests on it
+(no column with one project showing, which every row would repeat), and its open PRs, as one icon,
+green once one is approved, with how many there are. A failing check or a conflict is left to the
+agent, which is told of it, and to PRs. Resting the pointer on that brings up the PR's card, or with several a card of all
 of them, the ones that need something first and the merged and closed folded at its foot: a click
 on one shows it, its arrow opens it on GitHub, and a right-click has its menu. Its status says its
 account when you point at it. On two lines, a reusable worktree's chip
@@ -2678,7 +2678,7 @@ any other files (paste, drop or attach them; files copied in the Finder paste to
 Markdown, as it will as the prompt that starts its session (its headings, lists, code and bold drawn
 as such, its lines kept as typed; click it to edit the text, or select its words to copy), colored labels,
 and a status: Todo, In progress (an agent is on it) or Done. On one line, as it starts, its row says what
-it waits on after its title, then what's wrong with its PRs, the agents on it (No agent for one in
+it waits on after its title, then the agents on it (No agent for one in
 progress with none), its labels as dots, and in columns when it's due, its project and its open PRs
 as a session's row has them. The list has In progress, In review,
 Ready, Waiting and Done, each in your order, or, sorted by when they were added (Sort, in View over

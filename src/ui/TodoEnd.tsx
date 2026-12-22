@@ -1,10 +1,9 @@
-// The end of a todo's one-line row (TodoView.tsx): what's wrong with its PRs, who's on it, its labels
+// The end of a todo's one-line row (TodoView.tsx): who's on it, its labels
 // as dots, when it's due in a column of its own, and then its project and its PRs in the columns
 // every list has (RowEnd.tsx, SessionPrs.tsx). Its PRs are its sessions' open ones.
 
 import { useContext, useMemo } from 'react';
 import { helperAtWork, isOpenPr, workedOn } from '../lanes';
-import { prStand } from '../prStatus';
 import { todoDue } from '../rowEnds';
 import { todoPr, type TodoItem } from '../todos';
 import type { Label, Lane, Pr, Session, TodoHint } from '../types';
@@ -41,7 +40,6 @@ export function TodoEnd({ item, now, hint, onOpenSession, onShowPr, onOpenPr, on
   const joined = item.sessions.map(({ session }) => session.key).join('\n');
   const keys = useMemo(() => (joined ? joined.split('\n') : []), [joined]);
   const prs = useTodoPrs(item, keys);
-  const lead = prs[0] && prStand(prs[0]);
   const due = todoDue(todo, now);
   const alone = todo.status === 'in-progress' && on.length === 0;
   // The ones at work or waiting on you first.
@@ -67,7 +65,6 @@ export function TodoEnd({ item, now, hint, onOpenSession, onShowPr, onOpenPr, on
           </span>
         )}
         {open && alone && <EndWords word={{ text: todo.pending.length > 0 ? 'Waiting for the session' : 'No agent' }} />}
-        {open && lead?.says && <EndWords word={{ text: lead.says, tone: lead.tone }} title={`#${prs[0].number} ${prs[0].title}`} />}
         {open && hint && <EndWords word={{ text: 'Looks done' }} title={`Looks done: ${hint.why}. Mark it done, or say not yet, in the panel.`} />}
       </span>
       <LabelDots labels={item.labels} onFilter={onFilterLabel} />
