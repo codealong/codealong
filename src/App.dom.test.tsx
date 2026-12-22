@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { readDraft, sideDraft, writeDraft } from './drafts';
 import { showSides } from './side';
-import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
+import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, pr as makePr, prItem as makePrItem, session as makeSession } from './testing/fixtures';
 import type { ShortcutKeys } from './types';
 import type { AppCommands, CommandName, ServerCommands } from './wire/commands';
 
@@ -484,6 +484,42 @@ describe('a bot whose session rotates while selected', () => {
       await pushBoard(rotated);
       expect(c.querySelector<HTMLElement>('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(s24.key);
       expect(document.activeElement).toBe(outside);
+    });
+  });
+
+  it('keeps a drilled PR panel mounted without remounting across a bot rotation', async () => {
+    const pr = makePr({ number: 58, title: 'Fix sync', url: 'https://github.com/northwind/infra/pull/58' });
+    const prRow = makePrItem({ repoSlug: 'northwind/infra', project: 'Northwind', number: 58, title: 'Fix sync' });
+    const withPr = (b: ReturnType<typeof makeBoard>) => ({
+      ...b,
+      lanes: b.lanes.map((l) => (l.id === '/r/infra' ? { ...l, repoSlug: 'northwind/infra', pr } : l)),
+      prs: [prRow],
+    });
+    const initial = withPr(makeState(nextRev(), [s23, sec], devopsBot({ n: 23, session: s23.key })));
+    const gap = withPr(makeState(nextRev(), [sec], devopsBot({ n: 24, session: undefined, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 }));
+    const rotated = withPr(makeState(nextRev(), [s24, sec], devopsBot({ n: 24, session: s24.key, kept: s24.key, past: [{ key: s23.key, n: 23, from: now - 60_000, to: now, ended: 'stale', full: true }] }), { Northwind: 1 }));
+
+    window.localStorage.setItem('codealong.project', 'All projects');
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/r/infra::${s23.key}` }));
+    stubEngine(initial);
+    engine.answer('pr_detail', { bodyHtml: '', mergeable: 'MERGEABLE', commits: 1, reviews: [], requested: [], comments: [], files: [], moreFiles: false });
+    engine.answer('bot_conversation', { start: 0, entries: [] });
+    engine.answer('archived_sessions', { items: [], total: 0, nextCursor: null });
+
+    await withApp(async (c) => {
+      const prChip = c.querySelector<HTMLElement>('.ca-sessinsp .ca-pr')!;
+      expect(prChip).not.toBeNull();
+      await act(async () => prChip.click());
+      await settle();
+      const prPanel = c.querySelector<HTMLElement>('.ca-prpanel')!;
+      expect(prPanel).not.toBeNull();
+
+      // Rotation across stand-in gap and onto session 24 keeps the exact same PrInspector DOM node mounted.
+      await pushBoard(gap);
+      expect(c.querySelector<HTMLElement>('.ca-prpanel')).toBe(prPanel);
+      await pushBoard(rotated);
+      expect(c.querySelector<HTMLElement>('.ca-prpanel')).toBe(prPanel);
     });
   });
 

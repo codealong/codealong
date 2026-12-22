@@ -246,13 +246,6 @@ function useBotDraft(draftKey: string, box: RefObject<HTMLTextAreaElement | null
   const [draftInit] = useState(() => splitAttachments(readDraft(draftKey)));
   const [text, setTextNow] = useState(draftInit.text);
   const [attached, setAttachedNow] = useState<Attachment[]>(draftInit.attachments);
-  const [drafting, setDrafting] = useState(draftKey);
-  if (drafting !== draftKey) {
-    const next = splitAttachments(readDraft(draftKey));
-    setDrafting(draftKey);
-    setTextNow(next.text);
-    setAttachedNow(next.attachments);
-  }
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const sentAttached = useRef<Attachment[]>([]);

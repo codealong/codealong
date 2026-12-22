@@ -142,6 +142,7 @@ export interface UseSelectedRowInput {
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
   visible: readonly ListRow[];
   has: Omit<SelectionHas, 'followedBotId'>;
+  drill: Drill | null;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
   setBoxFocus: Dispatch<SetStateAction<string | null>>;
   /** Notifies callers that pin UI to `selectedKey` (such as an open New session panel) when a
@@ -152,8 +153,8 @@ export interface UseSelectedRowInput {
 /** Resolves the selected row for the main window, pins the initial top row once the board loads,
  *  and keeps selection (plus any drilled panel, unsent draft, and composer focus) on a bot when
  *  another of its sessions takes over or briefly drops to its stand-in. */
-export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean } {
-  const { view, loading, selectedKey, setSelectedKey, visible, has, setDrill, setBoxFocus, onFollowKey } = input;
+export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean; shownDrill: Drill | null } {
+  const { view, loading, selectedKey, setSelectedKey, visible, has, drill, setDrill, setBoxFocus, onFollowKey } = input;
   const [followedBot, setFollowedBot] = useState<{ key: string; botId: string } | null>(null);
   const composerFocused = usePanelComposerFocus();
   const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
@@ -169,6 +170,9 @@ export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow 
     selectedRowKey !== selectedKey &&
     botIdNow !== null &&
     (botIdNow === followedBotId || selectedSessionKey === `${BOT_PREFIX}${botIdNow}`);
+  // Re-key a drilled panel in the same render as the bot handoff so it never unmounts for one
+  // commit while the effect updates `drill` state.
+  const shownDrill = botFollowed && drill && drill.from === selectedKey && selectedRowKey !== null ? { ...drill, from: selectedRowKey } : drill;
 
   // With nothing picked yet (the window just opened, or you changed projects) the panel shows
   // the top session (grouped, not its worktree's heading), and it holds there: a session that
@@ -207,7 +211,7 @@ export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow 
     }
   }, [loading, view, botFollowed, selectedKey, selectedRowKey, botIdNow, sameSession, followedBot?.key, setSelectedKey, setDrill, setBoxFocus, composerFocused, onFollowKey]);
 
-  return { selected, botFollowed };
+  return { selected, botFollowed, shownDrill };
 }
 
 /** What says which session the panel shows. */

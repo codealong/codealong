@@ -362,24 +362,9 @@ export function App() {
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
   const followNew = useRef<(from: string, to: string) => void>(() => {});
-  const { selected, botFollowed } = useSelectedRow({
-    view,
-    loading,
-    selectedKey,
-    setSelectedKey,
-    visible,
-    has: {
-      todoItems: lists.todoItems,
-      prRows: lists.prRows,
-      held,
-      activeSessions,
-      archivedSelected,
-      chosenLane,
-      preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
-    },
-    setDrill,
-    setBoxFocus,
-    onFollowKey: followNew,
+  const { selected, botFollowed, shownDrill } = useSelectedRow({
+    view, loading, selectedKey, setSelectedKey, visible, drill, setDrill, setBoxFocus, onFollowKey: followNew,
+    has: { todoItems: lists.todoItems, prRows: lists.prRows, held, activeSessions, archivedSelected, chosenLane, preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id },
   });
   useKeepSelection(view, selected?.key);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
@@ -459,8 +444,6 @@ export function App() {
   // picked together show their own panel over it (MainPanel.tsx). A session a PR's or todo's panel
   // lists shows in the peek instead (MainPanel.tsx `peekFromPanel`), and the canvas shows each
   // thing on its own card, so nothing there shows in another's place.
-  // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
-  // the row selected; clicking that row again clears the drill.
   /** A press on a list's row, before it selects the row. On the row whose panel shows a PR or
    *  worktree in its place, it brings the row's own panel back, which selecting a row that's
    *  selected already wouldn't. */
@@ -1023,7 +1006,7 @@ export function App() {
           todoGroupActs={todoGroupActs}
           scheduleGroupActs={scheduleGroupActs}
           focusBox={focusBox}
-          drill={drill}
+          drill={shownDrill}
           setDrill={setDrill}
           showDonePrs={showDonePrs}
           setShowDonePrs={setShowDonePrs}
@@ -1070,7 +1053,7 @@ export function App() {
               todoEdit: todoView.todoEdit,
               pickDueHere: todoView.pickDueHere,
             }}
-            drill={drill}
+            drill={shownDrill}
             setDrill={setDrill}
             queue={queue}
             views={viewQueues}
