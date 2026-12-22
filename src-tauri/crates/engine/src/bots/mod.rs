@@ -836,6 +836,16 @@ fn tidied(mut bot: Bot) -> Bot {
     bot
 }
 
+/// Names bot `id` as its session was just named by its user (actions/session.rs `rename`): the bot is
+/// what the name is of, its sessions coming and going under it. What it's named by in a command
+/// stays (`Bot::slug`).
+pub(crate) fn rename_in(support: &std::path::Path, id: &str, name: &str, cfg: &Config, now: i64) -> Result<Bot> {
+    let _guard = home::lock(support)?;
+    home::stationary(support, id)?;
+    let Some(bot) = load_in(support)?.bots.into_iter().find(|b| b.id == id) else { bail!("The bot is no longer here.") };
+    save_in(support, Bot { name: name.to_string(), ..bot }, None, cfg, now)
+}
+
 /// Why another bot keeps `bot` from being saved: one named alike, or by its slug.
 fn named_alike(file: &File, bot: &Bot) -> Option<String> {
     if file.bots.iter().any(|b| b.id != bot.id && b.name.eq_ignore_ascii_case(&bot.name)) {

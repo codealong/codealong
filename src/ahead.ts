@@ -35,7 +35,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
@@ -477,12 +477,17 @@ function doneShown(key: string): { answered: (r: Done | undefined) => void; back
   };
 }
 
-/** Names a session where its harness keeps its name, in every window at once. Rejects with why
- *  when it can't: OpenCode's service isn't running, say. */
-export function renameAhead(key: string, name: string): Promise<void> {
+/** Names a session where its harness keeps its name, in every window at once, and a bot with its
+ *  session, whose name is the bot's (the engine's actions/session.rs `rename`; on another of your
+ *  machines, through the bot's settings there). Rejects with why when it can't: OpenCode's service
+ *  isn't running, or another bot has the name, say. */
+export function renameAhead(s: Pick<Session, 'key' | 'bot'>, name: string): Promise<void> {
+  const { key, bot } = s;
   const a = made({ kind: 'rename', key, title: nameShown(name) });
   put(a, true);
-  return renameSession(key, name).then(
+  const there = bot?.current && bot.id.startsWith('@') ? botSettings(bot.id).then((b) => botSettings(bot.id, { ...b, name: nameShown(name) })) : Promise.resolve(null);
+  // Named there, the bot has its name, whether its session's harness can keep one now or not.
+  return there.then((named) => (named ? renameSession(key, name).catch(() => null) : renameSession(key, name))).then(
     (shownAt) => answered(a.id, shownAt),
     (e: unknown) => {
       drop(a.id, true);

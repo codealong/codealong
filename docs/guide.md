@@ -452,7 +452,9 @@ harness keeps names, so the harness shows it too: a Claude Code session's transc
 reads its transcript's end; a Codex thread, which the Codex app shows the next time it reads its
 threads (not an archived one); an OpenCode session, through its service, so OpenCode must be
 running; an Antigravity conversation, in its annotation and summary files, which `agy` and the
-Antigravity app read. Cursor's can't be renamed here.
+Antigravity app read. Cursor's can't be renamed here. Renaming a bot's session renames the bot,
+wherever it's listed; it stays `bot:<slug>` in a command. An agent that renames its own session
+leaves its bot's name alone.
 
 #### Labels
 
@@ -7498,7 +7500,8 @@ them takes Accessibility (System Settings › Privacy & Security); without it, S
 forward with the last one you used.
 
 **Bots and helpers across machines.** A bot has one home. Settings, notes, schedules and the
-session that speaks for it stay there. In the sidebar, its row names that machine. Open it on
+session that speaks for it stay there. In the sidebar, a mark at its face's lower left says it
+lives elsewhere, and its card names that machine. Open it on
 either machine to read the same conversation and status, send a message or answer a question.
 Writing needs remote control on the home machine. When the home machine goes away, its last
 card stays visible. The bot resumes there when it comes back.

@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   markSeen: vi.fn(),
   archiveSession: vi.fn(),
   renameSession: vi.fn(),
+  botSettings: vi.fn(),
   mergePr: vi.fn(),
   sessionAnswer: vi.fn(),
   sessionSteer: vi.fn(),
@@ -897,10 +898,28 @@ describe('renameAhead', () => {
 
   it('hands the engine the name as typed, and says why when the harness didn’t take it', async () => {
     api.renameSession.mockResolvedValueOnce(NOW);
-    await renameAhead('s', 'Use `vitest` for `ahead`');
+    await renameAhead({ key: 's' }, 'Use `vitest` for `ahead`');
     expect(api.renameSession).toHaveBeenCalledWith('s', 'Use `vitest` for `ahead`');
     api.renameSession.mockRejectedValueOnce(new Error("OpenCode's service isn't running."));
-    await expect(renameAhead('t', 'Other')).rejects.toThrow("OpenCode's service isn't running.");
+    await expect(renameAhead({ key: 't' }, 'Other')).rejects.toThrow("OpenCode's service isn't running.");
+  });
+
+  it('names a bot on another machine in its settings there first, and one here with its session', async () => {
+    const bot = { id: '@mini:b-1', slug: 'patrol', name: 'Patrol', n: 1, current: true, paused: false };
+    api.renameSession.mockResolvedValue(NOW);
+    api.botSettings.mockResolvedValue({ id: bot.id, name: 'Patrol', prompt: 'Watch.' });
+    await renameAhead({ key: '@mini:s', bot }, 'Lookout');
+    expect(api.botSettings.mock.calls).toEqual([[bot.id], [bot.id, { id: bot.id, name: 'Lookout', prompt: 'Watch.' }]]);
+    // Its session can't be named (a stopped Codex one, say): the bot is all the same.
+    api.renameSession.mockRejectedValueOnce(new Error('It isn’t running.'));
+    await renameAhead({ key: '@mini:s', bot }, 'Lookout');
+    api.renameSession.mockClear();
+    api.botSettings.mockClear();
+    await renameAhead({ key: 's', bot: { ...bot, id: 'b-1' } }, 'Lookout');
+    // An earlier session of a bot's is named by itself.
+    await renameAhead({ key: '@mini:old', bot: { ...bot, current: false } }, 'Lookout');
+    expect(api.botSettings).not.toHaveBeenCalled();
+    expect(api.renameSession).toHaveBeenCalledTimes(2);
   });
 });
 

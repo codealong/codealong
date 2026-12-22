@@ -478,7 +478,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   const renamed = (name: string | null) => {
     const here = renameAsked === session.key && !open.rename;
     setRenameAsked(null);
-    if (name) dismiss(renameAhead(session.key, name));
+    if (name) dismiss(renameAhead(session, name));
     // Asked from the peek's own menu, leaving the name goes back to the conversation.
     else if (!here) away();
   };

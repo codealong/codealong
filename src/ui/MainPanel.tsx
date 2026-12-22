@@ -700,7 +700,7 @@ function NamedSessionPanel({ onRenameFailed, report, usage, lanes, schedules, ..
       renaming={naming}
       onRename={(name) => {
         setNaming(false);
-        if (name) renameAhead(session.key, name).catch((e: unknown) => onRenameFailed(errorText(e)));
+        if (name) renameAhead(session, name).catch((e: unknown) => onRenameFailed(errorText(e)));
       }}
     />
   );
