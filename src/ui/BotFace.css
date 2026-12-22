@@ -64,57 +64,6 @@
   font: var(--type-code-caption);
 }
 
-/* A bot's settings as a page (BotDialog.tsx, `Dialog`'s `page`): the card the list and the panel
-   make, over both, which keep their size and where they were scrolled to under it, out of sight and
-   out of the keyboard's way. Its foot stays at the card's, its fields in a column. */
-.ca-win--app .ca-win-body > .ca-dialog.is-page {
-  position: absolute;
-  inset: 0;
-  grid-row: 1;
-  grid-column: 3 / -1;
-  width: auto;
-  max-height: none;
-  background: var(--surface);
-  border-radius: var(--card-r);
-  box-shadow: none;
-}
-.ca-win--app .ca-win-body.is-panel-max > .ca-dialog.is-page {
-  grid-column: 1 / -1;
-}
-.ca-win--app .ca-win-body:has(> .ca-dialog.is-page) > :is(.ca-board, .ca-board ~ .ca-resizer, .ca-insp) {
-  visibility: hidden;
-}
-.ca-dialog.is-page > .ca-dialog-head {
-  gap: var(--space-2);
-  justify-content: flex-start;
-  height: 31px;
-  box-sizing: border-box;
-  flex: none;
-  padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--line);
-  background: var(--ground);
-}
-.ca-dialog.is-page > .ca-dialog-head h2 {
-  flex: 1;
-  font: var(--type-meta);
-  color: var(--ink-3);
-}
-.ca-dialog.is-page > :is(.ca-dialog-lede, .ca-dialog-body, .ca-dialog-foot) {
-  padding-inline: max(var(--space-5), (100% - 720px) / 2);
-}
-.ca-dialog.is-page > .ca-dialog-lede {
-  margin-inline: 0;
-  margin-top: var(--space-5);
-}
-.ca-dialog.is-page > .ca-dialog-body {
-  flex: 1;
-  gap: var(--space-4);
-  align-content: start;
-  padding-top: var(--space-1);
-}
-.ca-dialog.is-page > .ca-dialog-head + .ca-dialog-body {
-  padding-top: var(--space-5);
-}
 .ca-botdlg-team {
   display: grid;
   gap: var(--space-2);

@@ -213,5 +213,18 @@
   (await waitFor(function () { return said.querySelector('.ca-team-reactions button'); })).click();
   var reacted = await waitFor(function () { var m = window.teamFixture.messages.at(-1); return m.post.reply === review.id && m; });
   check('a reaction from its menu answers the message', reacted.post.body === '👍' && !said.querySelector('.ca-team-reactions'));
+  // A bot's settings take Team's place without putting it away: what comes in meanwhile isn't read.
+  button('general').click();
+  await waitFor(function () { return q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-main .ca-team-messages article'); });
+  q('.ca-side-newbot').click();
+  await waitFor('.ca-botdlg.is-page');
+  var sample = window.teamFixture.messages.find(function (m) { return m.post.topic.kind === 'channel' && !m.post.reply; });
+  window.teamFixture.messages.push(Object.assign({}, sample, { id: 'under', author: 'two', at: Date.now(), post: Object.assign({}, sample.post, { body: 'Under the settings' }) }));
+  window.teamFixture.unread.push('under');
+  await waitFor(function () { return q('.ca-team-main .ca-team-messages').textContent.includes('Under the settings'); }, 20000, 'the message, under the settings');
+  await wait(500);
+  check('a message under a bot’s settings stays unread', !(window.teamRead || []).includes('under') && window.teamFixture.unread.includes('under'));
+  q('.ca-botdlg .ca-panelback').click();
+  await waitFor(function () { return (window.teamRead || []).includes('under'); }, 20000, 'read once they’re gone');
   done();
 })().catch(stopped);

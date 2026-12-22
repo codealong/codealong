@@ -52,3 +52,37 @@
   padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
   border-top: 1px solid var(--line);
 }
+
+/* A dialog that's a page in place of what the window shows (`Dialog`'s `page`; where it goes is
+   App.css's): a strip with its way back at its top, its fields in a column, its foot at the card's. */
+.ca-dialog.is-page > .ca-dialog-head {
+  gap: var(--space-2);
+  justify-content: flex-start;
+  height: 31px;
+  box-sizing: border-box;
+  flex: none;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--ground);
+}
+.ca-dialog.is-page > .ca-dialog-head h2 {
+  flex: 1;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+.ca-dialog.is-page > :is(.ca-dialog-lede, .ca-dialog-body, .ca-dialog-foot) {
+  padding-inline: max(var(--space-5), (100% - 720px) / 2);
+}
+.ca-dialog.is-page > .ca-dialog-lede {
+  margin-inline: 0;
+  margin-top: var(--space-5);
+}
+.ca-dialog.is-page > .ca-dialog-body {
+  flex: 1;
+  gap: var(--space-4);
+  align-content: start;
+  padding-top: var(--space-1);
+}
+.ca-dialog.is-page > .ca-dialog-head + .ca-dialog-body {
+  padding-top: var(--space-5);
+}

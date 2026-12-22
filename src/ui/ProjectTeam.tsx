@@ -227,7 +227,9 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const fold = useMemo(() => (room: string, open: boolean) => setFolds((m) => new Map(m).set(room, open)), []);
   const [drafts] = useState(() => new TeamDrafts());
   const scroll = useRef(0);
-  const covered = !!settings || !!overlay || adding || pulls;
+  // A bot's settings in its place cover it too: nothing under them is read.
+  const botPage = isBotPage(useBotDialog());
+  const covered = !!settings || !!overlay || adding || pulls || botPage;
   const readTeams = shown || pulls;
   const feeds = useTeamFeeds(scope, names, readTeams, chosen, settings?.project, covered);
   const selected = all ? feeds.joined : names.filter((p) => p === scope);

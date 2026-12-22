@@ -15,7 +15,7 @@ import { deviceLabel, deviceOf, shortOf } from '../devices';
 import { whenIcon } from '../schedules';
 import { useDeviceStartAccounts, useDeviceStartGroups } from '../startAccounts';
 import type { Board, Bot, BotItem, DevicesView, Lane, RoutingGroup, Schedule, StartAccount, Usage } from '../types';
-import { BotDialog, type BotPagePlace } from './BotDialog';
+import { BotDialog, botPageOf, type BotPagePlace } from './BotDialog';
 import type { BotPause } from './BotFace';
 import { Button, Dialog, Icon } from './primitives';
 import { ScheduleDialog } from './ScheduleDialog';
@@ -74,6 +74,8 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
   const [wake, setWake] = useState<Schedule | null>(null);
+  // Counts the schedules saved here, so the list under the editor is read again.
+  const [wakesSaved, setWakesSaved] = useState(0);
   useEffect(() => {
     let live = true;
     setError('');
@@ -88,7 +90,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
   const accounts = useDeviceStartAccounts(short, !!loaded);
   const groups = useDeviceStartGroups(short, !!loaded);
   const lanes = useMemo(() => (devices?.lanes ?? []).filter((l) => l.device?.short === short && !l.hidden && !l.startsChats && l.path), [devices?.lanes, short]);
-  const work = (pause?: BotPause) => <LinkedWakes bot={bot} machine={machine} online={home?.online} pause={pause} onOpen={setWake} />;
+  const work = (pause?: BotPause) => <LinkedWakes bot={bot} machine={machine} online={home?.online} pause={pause} saved={wakesSaved} onOpen={setWake} />;
   const over = wake && (
     <ScheduleDialog
       schedule={wake}
@@ -96,7 +98,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
       devices={devices}
       now={now}
       onClose={() => setWake(null)}
-      onSaved={() => {}}
+      onSaved={() => setWakesSaved((n) => n + 1)}
       linked={{ name: `${bot.name} on ${machine}`, save: (s) => botSchedules(bot.id, s).then(() => {}) }}
     />
   );
@@ -116,7 +118,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
   }
   return (
     <>
-    <Dialog page={{ back: page.back }} title="Bot settings" className="ca-scheddlg ca-botdlg" lede={`${bot.name} lives on ${machine}.`} onClose={leaveBotPage} foot={<Button size="sm" variant="ghost" onClick={closeBotDialog}>Close</Button>}>
+    <Dialog page={botPageOf(page)} title="Bot settings" className="ca-scheddlg ca-botdlg" lede={`${bot.name} lives on ${machine}.`} onClose={leaveBotPage} foot={<Button size="sm" variant="ghost" onClick={closeBotDialog}>Close</Button>}>
       <div className="ca-dialog-body ca-scheddlg-body">
         {error ? (
           <>
@@ -139,7 +141,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
 /** The schedules that wake a linked bot, as its machine has them, each opened to change it there,
  *  drawn as Its work's Woken by is for a bot here (BotFace.tsx `BotWork`), with Pause its
  *  schedules where its settings can be saved. */
-function LinkedWakes({ bot, machine, online, pause, onOpen }: { bot: BotItem; machine: string; online: boolean | undefined; pause?: BotPause; onOpen: (s: Schedule) => void }) {
+function LinkedWakes({ bot, machine, online, pause, saved, onOpen }: { bot: BotItem; machine: string; online: boolean | undefined; pause?: BotPause; saved: number; onOpen: (s: Schedule) => void }) {
   const [list, setList] = useState<Schedule[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
@@ -154,7 +156,7 @@ function LinkedWakes({ bot, machine, online, pause, onOpen }: { bot: BotItem; ma
     return () => {
       live = false;
     };
-  }, [bot.id, revision, online]);
+  }, [bot.id, revision, online, saved]);
   // The ones that go on running first, then the finished, as a bot here lists them (BotFace.tsx).
   const matches = list?.filter((s) => s.name.toLowerCase().includes(filter.trim().toLowerCase())).sort((a, b) => Number(a.finishedAt != null) - Number(b.finishedAt != null));
   return (

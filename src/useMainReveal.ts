@@ -435,8 +435,8 @@ export function revealLaneId(r: Reveal, everyLane: Lane[]): string | null {
   return homeOf(everyLane, r.key)?.lane.id ?? '';
 }
 
-/** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel, else its
- *  settings dialog when its worktree isn't on the board. */
+/** Reveals a bot in Sessions, one on another of your machines too: its live session when it has one,
+ *  else its stand-in panel, else its settings when its worktree isn't listed. */
 function revealBot(
   id: string,
   deps: MainRevealDeps,
@@ -444,10 +444,10 @@ function revealBot(
   setPendingUnfold: Dispatch<SetStateAction<string | null>>,
   setScrollTo: Dispatch<SetStateAction<string | null>>,
 ): void {
-  const { board, prefs, lists, setSelectedKey, unpick, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
+  const { board, deviceLanes, prefs, lists, setSelectedKey, unpick, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
   const bot = board?.bots?.find((b) => b.id === id);
   if (bot?.archivedAt != null) deps.setShowArchivedBots(true);
-  const target = bot && botRowTarget(bot, unarchived(board?.lanes ?? []));
+  const target = bot && botRowTarget(bot, unarchived([...(board?.lanes ?? []), ...deviceLanes]));
   if (!target) {
     if (bot) openBotDialog(bot);
     return;
