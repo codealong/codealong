@@ -1112,7 +1112,7 @@ export function App() {
               schedView.selectedHarness ? (
                 <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={(_lane, s) => schedView.showSessionHere(s.key)} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
               ) : schedView.selectedUnread ? (
-                <UnreadSchedulePanel item={schedView.selectedUnread} botName={(id) => board?.bots?.find((b) => b.id === id)?.name ?? null} onRemove={() => schedView.removeUnread(schedView.selectedUnread!)} />
+                <UnreadSchedulePanel item={schedView.selectedUnread} botName={(id) => board?.bots?.find((b) => b.id === id)?.name ?? null} onDeleted={setToast} />
               ) : (
                 renderSchedulePanel(schedView.selectedSchedule, { ...places, onShowSession: (_lane, s) => schedView.showSessionHere(s.key) })
               )

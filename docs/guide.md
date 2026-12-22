@@ -3004,8 +3004,9 @@ others go on running. Codealong keeps it in `schedules.json` exactly as it is, i
 what's noted of its runs, and a version that reads it runs it again. It doesn't run it, nor offer
 it to your other machines, which run one they share between them themselves. `schedule list`
 lists it after the rest, with why it doesn't read, and `schedule show` shows it as the file has it.
-The Schedules view lists it first, under Not run by this version, with why; its panel deletes it,
-and a notice says which aren't running for as long as any are.
+The Schedules view lists it first, under Not run by this version, with why; its panel deletes it
+once you've said so, as this version can't make it again, and a notice says which aren't running
+for as long as any are.
 Removing it is the one change made to it (`schedule remove`, Delete in its panel, or removing the
 bot it wakes, whose dialog names it); one of those a bot has keeps the bot on this machine. Only a `schedules.json` that isn't a list of
 schedules at all stops every schedule, with its problem shown in the Schedules view, until it's

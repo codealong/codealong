@@ -136,11 +136,6 @@ export function useSchedulesView(input: SchedulesViewInput) {
     if (scheduleId !== x.id && selectedSchedule?.id === x.id) setScheduleId(x.id);
     scheduleDone(scheduleOp({ op: 'pause', id: x.id, paused }));
   };
-  // Deleting is the one change made to one this version can't read; with no id it reads, it's only
-  // deleted by editing the file.
-  const removeUnread = (u: UnreadSchedule) => {
-    if (u.id) scheduleDone(scheduleOp({ op: 'remove', id: u.id }).then(() => setToast(`Deleted “${unreadName(u)}”.`)));
-  };
   const newSchedule = () => setScheduleEdit(blankSchedule(newScheduleFolder(board?.lanes ?? [], current, selectedLane, board?.pinnedWorktrees ?? [])));
   const scheduleMenu = (x: ScheduleItem, at?: { x: number; y: number }) =>
     void showContextMenu(
@@ -186,7 +181,6 @@ export function useSchedulesView(input: SchedulesViewInput) {
     selectedUnread,
     selectedKey,
     selectedName,
-    removeUnread,
     selectedSchedule,
     scheduleSessionShown,
     scheduleRow,
