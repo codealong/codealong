@@ -82,6 +82,17 @@ fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
     }
 }
 
+/// Only send a session's description to an account that may read it. A person
+/// asking from their own terminal has no session boundary.
+fn check_project_drawing(cfg: &config::Config, key: Option<&str>, drawer: &str, qualifies: bool) -> Result<(), String> {
+    let Some(key) = key else { return Ok(()) };
+    let on = crate::boundary::account_of_key(key).ok_or("Couldn't identify the account asking for a drawing.")?;
+    if !crate::boundary::reads_for(cfg, on, drawer, qualifies) {
+        return Err(format!("The session’s boundary group keeps its description from {drawer}."));
+    }
+    Ok(())
+}
+
 fn team_caller(c: &Ctx) -> Result<(), String> {
     ensure_user_caller(c).map_err(|_| "Only a person in Codealong can use project sharing.".into())
 }
@@ -1663,13 +1674,9 @@ calls! {
     fn draw_project_icon(c, words: String) -> Result<String, String> {
         let cfg = config::current().map_err(util::words)?;
         let account = harness::drawing_account(&cfg).ok_or("No account can draw. Add one in Settings › Accounts.")?;
-        if let Some(key) = caller_session(c)? {
-            let on = crate::boundary::account_of_key(&key).ok_or("Couldn't identify the account asking for a drawing.")?;
-            let qualifies = crate::signin::current(account, util::now_ms(), crate::signin::Ask::Never).qualifies();
-            if !crate::boundary::reads_for(&cfg, on, &account.name, qualifies) {
-                return Err(format!("The session’s boundary group keeps its description from {}.", account.name));
-            }
-        }
+        let key = caller_session(c)?;
+        let qualifies = key.is_some() && crate::signin::current(account, util::now_ms(), crate::signin::Ask::Never).qualifies();
+        check_project_drawing(&cfg, key.as_deref(), &account.name, qualifies)?;
         let prompt = crate::emblems::project_prompt(&words)?;
         crate::emblems::draw_by_hand(account, &prompt, crate::emblems::PICTURE_PX).map(|(picture, _)| picture).map_err(util::words)
     }
@@ -1811,6 +1818,18 @@ mod tests {
         let dir = crate::fixtures::scratch("calls");
         let hooks = peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
         (Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: Caller::User }, dir)
+    }
+
+    #[test]
+    fn a_project_icon_description_stays_inside_the_callers_boundary() {
+        let cfg = config::from_text("[[routing.groups]]\nname = 'team'\nboundary = true\nmembers = [{ account = 'atlas' }]").unwrap();
+        let inside = Some("agent:atlas:one");
+        assert!(check_project_drawing(&cfg, inside, "other", true).is_err());
+        assert!(check_project_drawing(&cfg, inside, "atlas", false).is_err());
+        assert!(check_project_drawing(&cfg, inside, "atlas", true).is_ok());
+        assert!(check_project_drawing(&cfg, Some("agent:free:two"), "other", false).is_ok());
+        assert!(check_project_drawing(&cfg, None, "other", false).is_ok());
+        assert!(check_project_drawing(&cfg, Some("unknown"), "other", true).is_err());
     }
 
     #[test]

@@ -47,6 +47,12 @@ pub(super) fn project_icon(c: &mut Client, a: IconArgs, json: bool) -> Result<()
     let picture = if let Some(file) = a.picture {
         Some(keep_picture(&file)?)
     } else if let Some(words) = a.draw {
+        if c.app.is_none() {
+            bail!("Drawing a project icon needs Codealong's server. Run `codealong server start` to see why it couldn't start.");
+        }
+        if !json {
+            eprintln!("Drawing it. This takes a minute or so.");
+        }
         let wait = crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20));
         Some(c.call_server_typed_within("draw_project_icon", serde_json::json!({ "words": words }), wait)?)
     } else {

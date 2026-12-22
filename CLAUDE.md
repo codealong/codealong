@@ -203,8 +203,8 @@ command's goes. JSON when piped, tables in a terminal. It asks the server over `
 (`server.rs`), starting one when none answers; where it can't (an agent's sandbox), it reads a
 light board itself (`CODEALONG_NO_SERVER=1` makes it). What it does to a session is the app's
 own request in actions.rs, asked as the command (`actions::From::Command`). Settings are
-changed by editing config.toml, not through the command; `codealong config check` checks the
-result. After changing a command's arguments or help, run `scripts/skill-reference.sh`, which
+changed by editing config.toml, except that `codealong project icon` can set a project's
+picture there. `codealong config check` checks the result. After changing a command's arguments or help, run `scripts/skill-reference.sh`, which
 rewrites `reference.md` from `--help` and copies the skill into `plugin/` (an edit to
 `skills/codealong/` needs `scripts/sync-plugin-skills.sh` too): a cargo test fails while either is
 stale.
