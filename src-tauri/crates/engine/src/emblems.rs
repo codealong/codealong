@@ -701,7 +701,7 @@ fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str, ask: Option<&str>
 /// A project icon drawn from the requested description alone.
 pub fn project_prompt(words: &str) -> std::result::Result<String, String> {
     let words = worded(Some(words)).ok_or("Say what to draw for the project icon.")?;
-    Ok(format!("Use your image generation tool directly to draw one project icon. Use no files, skills or code. Make a bold silhouette readable at 12 to 16 pixels, filling most of a square with a transparent background. Draw this: {}", crate::util::clip(words, 600)))
+    Ok(format!("Use your image generation tool directly to draw one project icon. Use no files, skills or code. Make it readable at 12 to 16 pixels, filling most of a square. Draw this: {}\n\n{DRAWN_STYLE} Codealong removes the white background.", crate::util::clip(words, 600)))
 }
 
 /// The emoji for a bot's face, likeliest first, as Jev ranks them for its name and standing
@@ -1918,7 +1918,8 @@ mod tests {
         assert_eq!(&px[w * 32 * 4..][..4], &[200, 20, 20, 255], "keeps the left edge");
         assert!(project_png(b"not a picture").is_err());
         assert!(project_prompt("   ").is_err());
-        assert!(project_prompt("a green fir").unwrap().contains("a green fir"));
+        let prompt = project_prompt("a green fir").unwrap();
+        assert!(prompt.contains("a green fir") && prompt.contains("plain white background"));
     }
 
     /// The white around the thing goes clear, the picture is cut to the thing and made small.
