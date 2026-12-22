@@ -124,7 +124,7 @@ describe('the panel of a schedule this version can’t read', () => {
     click(button(el, /^Delete/));
     act(() => (inDialog('Delete') as HTMLButtonElement).click());
     await settle();
-    expect(engine.sent('schedule_op')).toEqual([{ op: { op: 'remove', id: 's-2' } }]);
+    expect(engine.sent('schedule_op')).toEqual([{ op: { op: 'remove-unread', id: 's-2' } }]);
     expect(onDeleted).toHaveBeenCalledWith('Deleted “Later”.');
     expect(inDialog('Delete')).toBeUndefined();
     unmount();

@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { harnessSchedules, openHarnessLink, peekHide, scheduleOp } from './api';
-import { harnessSchedulesIn, scheduleAtWork, scheduleSessions, schedulesIn, sessionItemOf } from './boardLists';
+import { harnessSchedulesIn, scheduleAtWork, scheduleSessions, schedulesIn, sessionItemOf, unreadIn } from './boardLists';
 import { showContextMenu } from './contextMenu';
 import type { Placed } from './lanes';
 import type { ScheduleGroupBy } from './groups';
@@ -15,7 +15,7 @@ import { SCHEDULE_KEY, SCHEDULE_SESSION_KEY } from './mainPrefs';
 import * as menus from './menus';
 import { ALL_PROJECTS } from './quick';
 import { errorText, type Report } from './report';
-import { blankSchedule, firstSchedule, newScheduleFolder, scheduleListing, scheduleOf, unreadIn, unreadKey, unreadName, type ScheduleSort } from './schedules';
+import { blankSchedule, firstSchedule, newScheduleFolder, scheduleListing, scheduleOf, unreadKey, unreadName, type ScheduleSort } from './schedules';
 import { textOrNone, useStored } from './stored';
 import type { Board, HarnessSchedule, Lane, Schedule, ScheduleItem, UnreadSchedule } from './types';
 

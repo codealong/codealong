@@ -14,7 +14,7 @@ import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine 
 import { isOpen, type TodoItem } from './todos';
 import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
-import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
+import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo, UnreadSchedule } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
 import { doneApart, helpersUnder, type SessionItem, type StartedPlace } from './ui/SessionsView';
@@ -350,6 +350,13 @@ export function harnessSchedulesIn(items: HarnessSchedule[], homes: ReadonlyMap<
     return [woken, ...started].filter((p): p is string => !!p);
   };
   return items.filter((h) => (project === ALL_PROJECTS || projectsOf(h).includes(project)) && (!words || [h.name, h.whenWords, h.prompt, h.kind].some((t) => t.toLowerCase().includes(words))));
+}
+
+/** Those this version can't read that a search finds, by name, id or why: every project's, as
+ *  nothing says which each is in. */
+export function unreadIn(items: readonly UnreadSchedule[], query: string): UnreadSchedule[] {
+  const q = query.trim().toLowerCase();
+  return q ? items.filter((u) => [u.name, u.id, u.why].some((t) => t?.toLowerCase().includes(q))) : [...items];
 }
 
 /** A session at work, or waiting on you: listed in its schedule's panel whichever run it's from. */

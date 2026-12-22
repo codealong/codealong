@@ -202,6 +202,21 @@ fn a_wake_this_version_cant_read_goes_with_its_bot_and_keeps_it_here() {
     let file = schedules::load_in(&dir).unwrap();
     assert_eq!((file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), file.unread.len()), (vec!["s-9"], 0));
     assert!(schedules::load_runs_in(&dir).unwrap().of.is_empty());
+    // One this version reads with the same id (it was copied by hand) that wakes nothing stays.
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    std::fs::write(dir.join("schedules.json"), format!(r#"{{"schedules": [{other}, {{"id": "s-9", "name": "Later", "run": {{"to": "bot", "bot": "b-1"}}, "when": {{"kind": "someday"}}}}]}}"#)).unwrap();
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert("s-9".into(), Track::default());
+    })
+    .unwrap();
+    apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: Some(vec!["s-9".into()]) }, None, None, &cfg, 3).unwrap();
+    let file = schedules::load_in(&dir).unwrap();
+    assert_eq!((file.schedules.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), file.unread.len()), (vec!["Nightly"], 0));
+    assert!(schedules::load_runs_in(&dir).unwrap().of.contains_key("s-9"));
 }
 
 #[test]

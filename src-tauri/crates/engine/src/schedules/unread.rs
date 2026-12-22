@@ -125,6 +125,23 @@ fn why(e: &serde_json::Error) -> String {
     }
 }
 
+/// Removes the one a name or id names that this version can't read, with what's noted of its runs
+/// unless another in the file has its id. Its id.
+pub(super) fn remove_in(support: &std::path::Path, name: &str, now: i64) -> anyhow::Result<String> {
+    let (removed, held) = super::change_in(support, |file| {
+        let removed = file.remove_unread(name, now).ok_or_else(|| file.missing(name))?;
+        let held = file.holds(&removed);
+        Ok((removed, held))
+    })?;
+    if !held {
+        super::change_runs_in(support, |r| {
+            r.of.remove(&removed);
+            r.fired.retain(|f| f.schedule != removed);
+        })?;
+    }
+    Ok(removed)
+}
+
 impl File {
     /// Whether a schedule of this id is in the file, read or not: what's noted of it stays.
     pub fn holds(&self, id: &str) -> bool {
@@ -142,12 +159,13 @@ impl File {
     }
 
     /// Removes the one a name or id names that this version can't read, the one change made to it,
-    /// as one it can read is removed: your other machines are told it went, if they share it. Its
-    /// id, for what's noted of it to go too; none when there's none of that name.
+    /// as one it can read is removed: your other machines are told it went, if they share it, unless
+    /// one this version reads has its id too (a copy made by hand), which stays. Its id, for what's
+    /// noted of it to go too; none when there's none of that name.
     pub fn remove_unread(&mut self, name: &str, now: i64) -> Option<String> {
         let u = self.take_unread(name)?;
         let id = u.id.unwrap_or_default();
-        if u.shared && !id.is_empty() {
+        if u.shared && !id.is_empty() && !self.holds(&id) {
             self.gone.push(codealong_peer::schedules::Gone { id: id.clone(), at: now });
         }
         Some(id)
@@ -348,6 +366,29 @@ mod tests {
         let mut mine = file;
         assert_eq!((mine.remove_unread("Later", 9), mine.gone.len()), (Some("s-2".into()), 0));
         assert_eq!(mine.remove_unread("Later", 9), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_one_leaves_the_one_that_reads_with_its_id() {
+        let dir = crate::store::test_dir("schedules-unread-twin");
+        // A copy made by hand and broken, its id left as it was.
+        let (_, mut file) = from_the_future();
+        file.schedules[1].id = "s-2".into();
+        file.unread[0].shared = true;
+        std::fs::write(dir.join("schedules.json"), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        super::super::change_runs_in(&dir, |r| {
+            r.of.insert("s-2".into(), Default::default());
+        })
+        .unwrap();
+        assert_eq!(remove_in(&dir, "s-2", 9).unwrap(), "s-2");
+        let left = super::super::load_in(&dir).unwrap();
+        assert_eq!(left.schedules.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Morning", "Evening"]);
+        assert!(left.unread.is_empty() && left.gone.is_empty(), "your other machines keep the one that reads");
+        assert!(super::super::load_runs_in(&dir).unwrap().of.contains_key("s-2"), "what's noted is the other's too");
+        // None of it left to remove, the one that reads still stays.
+        assert!(remove_in(&dir, "s-2", 10).is_err());
+        assert_eq!(super::super::load_in(&dir).unwrap().schedules.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

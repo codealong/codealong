@@ -17,7 +17,7 @@ export function DeleteUnreadDialog({ id, item, onClose, onDone }: { id: string; 
   const remove = () => {
     setBusy(true);
     setError(null);
-    scheduleOp({ op: 'remove', id }).then(
+    scheduleOp({ op: 'remove-unread', id }).then(
       () => onDone(`Deleted “${unreadName(item)}”.`),
       (e: unknown) => {
         setBusy(false);

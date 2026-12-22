@@ -497,10 +497,3 @@ export const unreadKey = (u: Pick<UnreadSchedule, 'id' | 'entry'>) => `unread:${
 
 /** What one this version can't read is called: its name, else its id, else where it is. */
 export const unreadName = (u: Pick<UnreadSchedule, 'id' | 'name' | 'entry'>) => u.name ?? u.id ?? `Entry ${u.entry} of schedules.json`;
-
-/** Those this version can't read that a search finds, by name, id or why: every project's, as
- *  nothing says which each is in. */
-export function unreadIn(items: readonly UnreadSchedule[], query: string): UnreadSchedule[] {
-  const q = query.trim().toLowerCase();
-  return q ? items.filter((u) => [u.name, u.id, u.why].some((t) => t?.toLowerCase().includes(q))) : [...items];
-}

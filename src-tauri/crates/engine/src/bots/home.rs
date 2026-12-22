@@ -382,7 +382,7 @@ pub(crate) fn schedule_edit(dir: &Path, op: &schedules::Op) -> Result<store::Loc
             }
             &schedule.id
         }
-        Remove { id } | Pause { id, .. } | Run { id } | Fresh { id } | Fire { id, .. } | SendWaiting { id } | DropWaiting { id } => id,
+        Remove { id } | RemoveUnread { id } | Pause { id, .. } | Run { id } | Fresh { id } | Fire { id, .. } | SendWaiting { id } | DropWaiting { id } => id,
         Orchestrate { bot, project, .. } => {
             use schedules::orchestrate::{find, Orchestrates};
             if let Some(name) = bot {
