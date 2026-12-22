@@ -4,7 +4,10 @@
 
 use crate::util::expand;
 
-use super::{AccountCfg, Config, HarnessCfg, ProjectCfg, QueueCfg, ALWAYS_WAITS, DUE_WITHIN_MAX, QUEUE_KINDS};
+use super::{
+    AccountCfg, ArchiveAuth, ArchiveProvider, Config, HarnessCfg, ProjectCfg, QueueCfg,
+    ALWAYS_WAITS, DUE_WITHIN_MAX, QUEUE_KINDS,
+};
 
 pub const HARNESSES: [&str; 6] = ["claude", "codex", "opencode", "antigravity", "cursor", "aside"];
 
@@ -197,4 +200,87 @@ impl super::SessionTargetCfg {
         }
         Ok(())
     }
+}
+
+/// Validates `[transcript_archive]` targets and every project's `[projects.archive]` reference.
+pub fn check_transcript_archive(cfg: &Config) -> std::result::Result<(), String> {
+    let ta = &cfg.transcript_archive;
+    let mut target_names = std::collections::HashSet::new();
+    for t in &ta.targets {
+        let name = t.name.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+            return Err(format!("Transcript archive target {:?} needs a name with letters, numbers, dots, dashes or underscores.", t.name));
+        }
+        if !target_names.insert(name) {
+            return Err(format!("Two transcript archive targets are named {name}."));
+        }
+        if t.bucket.trim().is_empty() {
+            return Err(format!("Transcript archive target {name} needs a bucket (or directory path for provider = \"local\")."));
+        }
+        if t.prefix.trim().starts_with('/') || t.prefix.contains("..") {
+            return Err(format!("Transcript archive target {name}'s prefix {:?} can't start with '/' or contain '..'.", t.prefix));
+        }
+        check_target_auth(name, t.provider, t.effective_auth(), t.credentials_file.as_deref())?;
+        if let Some(ep) = t.endpoint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if !ep.starts_with("https://") && !ep.starts_with("http://") {
+                return Err(format!("Transcript archive target {name}'s endpoint {ep:?} must start with https:// or http://."));
+            }
+        }
+    }
+    for p in &cfg.projects {
+        let Some(arch) = &p.archive else { continue };
+        let pname = p.name.trim();
+        let tname = arch.target.trim();
+        if tname.is_empty() || !target_names.contains(tname) {
+            return Err(format!("Project {pname}'s archive target is {tname:?}, which isn't one of [[transcript_archive.targets]]."));
+        }
+        if let Some(pfx) = arch.prefix.as_deref() {
+            if pfx.trim().starts_with('/') || pfx.contains("..") {
+                return Err(format!("Project {pname}'s archive prefix {pfx:?} can't start with '/' or contain '..'."));
+            }
+        }
+        for acc in arch.include_accounts.iter().chain(&arch.exclude_accounts) {
+            let acc = acc.trim();
+            if acc.is_empty() || !cfg.accounts.iter().any(|a| a.name == acc) {
+                return Err(format!("Project {pname}'s archive names account {acc:?}, which isn't one of [[accounts]]."));
+            }
+        }
+        for pat in &arch.custom_redact_patterns {
+            if let Err(e) = regex::Regex::new(pat) {
+                return Err(format!("Project {pname}'s archive custom_redact_patterns contains invalid regex {pat:?}: {e}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_target_auth(name: &str, provider: ArchiveProvider, auth: ArchiveAuth, creds_file: Option<&str>) -> std::result::Result<(), String> {
+    let valid = match provider {
+        ArchiveProvider::Gcs => matches!(auth, ArchiveAuth::Adc | ArchiveAuth::Gcloud | ArchiveAuth::ServiceAccount | ArchiveAuth::Env),
+        ArchiveProvider::S3 => matches!(auth, ArchiveAuth::Keychain | ArchiveAuth::AwsCli | ArchiveAuth::Env),
+        ArchiveProvider::Local => matches!(auth, ArchiveAuth::None),
+    };
+    if !valid {
+        return Err(format!("Transcript archive target {name} has provider {:?} with unsupported auth {:?}.", provider.as_str(), auth.as_str()));
+    }
+    if auth == ArchiveAuth::ServiceAccount && creds_file.map(str::trim).unwrap_or("").is_empty() {
+        return Err(format!("Transcript archive target {name} uses auth = \"service_account\", so it needs credentials_file."));
+    }
+    Ok(())
+}
+
+/// Non-fatal warnings surfaced by `codealong config check` for transcript archiving.
+pub fn transcript_archive_warnings(cfg: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    let has_boundary = cfg.routing.groups.iter().any(|g| g.boundary);
+    for p in &cfg.projects {
+        let Some(arch) = &p.archive else { continue };
+        if arch.include_boundary && has_boundary {
+            out.push(format!("Project {} sets archive.include_boundary = true: sessions on boundary-group accounts will be archived to target {}.", p.name.trim(), arch.target.trim()));
+        }
+        if arch.redact == Some(super::RedactMode::Off) || (arch.redact.is_none() && cfg.transcript_archive.redact == super::RedactMode::Off) {
+            out.push(format!("Project {} archives to {} with secret redaction turned off.", p.name.trim(), arch.target.trim()));
+        }
+    }
+    out
 }

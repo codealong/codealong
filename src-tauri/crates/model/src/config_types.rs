@@ -11,6 +11,10 @@ use anyhow::{anyhow, Result};
 use codealong_sys::util::expand;
 use serde::{Deserialize, Serialize};
 
+pub use crate::transcript_archive::{
+    ArchiveAction, ArchiveAuth, ArchiveOverview, ArchiveProjectStatus, ArchiveProvider, ArchiveRunSummary, ArchiveSessionResult, ArchiveTargetCfg, ArchiveTargetStatus, ProjectArchiveCfg, RedactMode, TranscriptArchiveCfg,
+};
+
 /// Where this machine stands for the automations your machines share (PR reviews, `RunsOn::One`
 /// schedules): a first choice runs them whenever it can (unless strained while another isn't), a
 /// backup runs them when no first choice can or a first choice is strained, and `never` never runs
@@ -1189,6 +1193,10 @@ pub struct ProjectCfg {
     /// for a Mac that runs many agents at once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// Optional per-project transcript archive destination and filters (`transcript_archive/`).
+    /// None keeps every session in this project local-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ProjectArchiveCfg>,
 }
 
 

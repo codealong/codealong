@@ -35,6 +35,7 @@
 
 mod account;
 mod analytics;
+mod archive;
 mod attach;
 mod board_cmd;
 mod dashboard_cmd;
@@ -79,6 +80,7 @@ use crate::util::{expand, now_ms};
 
 use self::account::*;
 use self::analytics::*;
+use self::archive::*;
 use self::board_cmd::*;
 use self::dashboard_cmd::*;
 use self::bot::*;
@@ -178,6 +180,11 @@ enum Cmd {
     Exp {
         #[command(subcommand)]
         cmd: ExpCmd,
+    },
+    /// Archive scrubbed coding-agent transcripts and lightweight git workspace deltas per project to GCS, S3/R2, or a local folder (`[transcript_archive]` and `[[projects]] archive` in config.toml).
+    Archive {
+        #[command(subcommand)]
+        cmd: ArchiveCmd,
     },
     /// Which session runs this command, its worktree, the other agents running in that worktree now (`others`: none means no other agent shares the checkout, however many sessions worked there before), and its open todos: the ones linked to the session, then the worktree's when no other agent is running there (in a checkout several agents share, those are the others' work), and the rest of the worktree's project (`projectFolders`: the main checkout of each of its other repos, and its folders), the most recently active first. Run it first.
     Whoami {
@@ -1150,6 +1157,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
             None => analytics(c, args.days, args.account.as_deref(), json),
         },
         Cmd::Exp { cmd } => exp(cmd, c, json),
+        Cmd::Archive { cmd } => archive_cmd(cmd, c, json),
         Cmd::Whoami { context } => whoami(c, context, json),
         Cmd::Todo { cmd } => todo(cmd, c, json),
         Cmd::Schedule { cmd } => schedule(cmd, c, json),

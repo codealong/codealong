@@ -248,3 +248,6 @@ name one of your own, never the app's ledger.
   prompts that wait on a read in such a ledger (10 unless given) and prints each with what the
   decision model that may read its session made of it, or `--decider`'s (see *The quick panel and
   decision models*). **Real:** it asks the provider, and keeps each read in that ledger.
+- `--snapshot --archive-plan [--project <name>]`: dry-run preview of per-project transcript
+  archiving (`transcript_archive/`) on the current board, without writing to any target or local
+  ledger.

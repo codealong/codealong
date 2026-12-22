@@ -14,6 +14,7 @@ mod located;
 mod app;
 mod asks;
 mod cli_chats;
+mod export;
 pub mod session;
 mod usage;
 

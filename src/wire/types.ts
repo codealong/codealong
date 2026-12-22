@@ -429,6 +429,68 @@ tmux: TmuxUse,
  */
 run_in: RunIn, };
 
+export type ArchiveAction = "uploaded" | "would_upload" | "manifest_only" | "would_update_manifest" | "unchanged" | "skipped_boundary" | "skipped_filter" | "skipped_not_idle" | "skipped_no_records" | "quarantined" | "failed";
+
+export type ArchiveAuth = "adc" | "gcloud" | "service_account" | "keychain" | "aws_cli" | "env" | "none";
+
+export type ArchiveOverview = { targets: Array<ArchiveTargetStatus>, projects: Array<ArchiveProjectStatus>, };
+
+export type ArchiveProjectStatus = { project: string, target: string, provider: ArchiveProvider, includeBoundary: boolean, archived: number, pending: number, skippedBoundary: number, quarantined: number, failed: number, lastUploadedAt?: number | null, lastError?: string | null, };
+
+export type ArchiveProvider = "gcs" | "s3" | "local";
+
+export type ArchiveRunSummary = { dryRun: boolean, scanned: number, uploaded: number, manifestOnly: number, unchanged: number, skippedBoundary: number, skippedFilter: number, skippedNotIdle: number, quarantined: number, failed: number, sessions: Array<ArchiveSessionResult>, };
+
+export type ArchiveSessionResult = { sessionKey: string, project: string, target: string, action: ArchiveAction, revision: number, rawBytes: number, compressedBytes: number, redactions: number, error?: string | null, };
+
+export type ArchiveTargetCfg = { name: string, provider: ArchiveProvider, 
+/**
+ * Bucket name for GCS/S3, or destination directory path for `local`.
+ */
+bucket: string, 
+/**
+ * Key prefix inside the bucket or folder (default `"codealong/v1"`).
+ */
+prefix: string, 
+/**
+ * Custom S3 endpoint URL (Cloudflare R2, MinIO, Backblaze B2, LocalStack).
+ */
+endpoint?: string | null, 
+/**
+ * AWS/S3 signing region (default `"us-east-1"`, or `"auto"` for Cloudflare R2).
+ */
+region?: string | null, 
+/**
+ * Use path-style S3 URLs (`<endpoint>/<bucket>/<key>`) instead of virtual-hosted style.
+ */
+path_style?: boolean, 
+/**
+ * Auth mechanism; defaults to `adc` (GCS), `keychain` (S3), or `none` (Local).
+ */
+auth?: ArchiveAuth | null, 
+/**
+ * Optional GCS service account email to impersonate (zero static SA keys).
+ */
+impersonate_service_account?: string | null, 
+/**
+ * Optional `--account` passed to `gcloud auth print-access-token`.
+ */
+gcloud_account?: string | null, 
+/**
+ * Optional `--profile` passed to `aws configure export-credentials`.
+ */
+aws_profile?: string | null, 
+/**
+ * Optional path to a GCS service account JSON file (`auth = "service_account"`).
+ */
+credentials_file?: string | null, 
+/**
+ * Optional GCP billing/quota project (`X-Goog-User-Project`).
+ */
+project_id?: string | null, };
+
+export type ArchiveTargetStatus = { name: string, provider: ArchiveProvider, bucket: string, prefix: string, auth: ArchiveAuth, hasCredentials: boolean, error?: string | null, };
+
 export type ArchivedEntry = { lane: Lane, session: Session, };
 
 export type ArchivedPage = { items: Array<ArchivedEntry>, 
@@ -2058,7 +2120,11 @@ prices?: { [key in string]: Price },
 /**
  * Named experiment presets, `[experiments."<name>"]` (experiments/mod.rs `PresetCfg`).
  */
-experiments?: { [key in string]: ExperimentPresetCfg }, };
+experiments?: { [key in string]: ExperimentPresetCfg }, 
+/**
+ * Per-project transcript archiving defaults and destination targets (`transcript_archive/`).
+ */
+transcript_archive?: TranscriptArchiveCfg, };
 
 export type ConfigView = { config: Config, text: string, path: string, error: string | null, terminals: Array<Profile>, editors: Array<Profile>, 
 /**
@@ -3533,6 +3599,8 @@ terminal: string,
  */
 bundle: string, title: string, };
 
+export type InspectReport = { sessionKey: string, project: string, target: string, manifestKey: string, rawBytes: number, compressedBytes: number, wouldQuarantine: boolean, manifest: Manifest, };
+
 export type JevDay = { day: string, 
 /**
  * By the feature that asked (`jev::Feature::name`); one that asked nothing that day isn't here.
@@ -3919,6 +3987,23 @@ who: string,
  * measures it (`ear::Event::Level`).
  */
 level: number, };
+
+export type Manifest = { schemaVersion: number, codealongVersion: string, sessionUid: string, revision: number, uploadedAt: number, deviceHash: string, harness: string, surface: string, account: string, boundaryGroup: string | null, project: string, repoSlug: string | null, branch: string | null, normalizedCwd: string, originHow: string | null, originSessionUid: string | null, helperParentUid: string | null, bot: string | null, git: ManifestGit | null, outcome: ManifestOutcome, redaction: ManifestRedaction, blobs: Array<ManifestBlob>, };
+
+export type ManifestBlob = { logicalPath: string, kind: string, contentType: string, sha256: string, objectKey: string, rawBytes: number, compressedBytes: number, };
+
+export type ManifestGit = { remoteAnchorSha: string | null, 
+/**
+ * Populated when a rebase or upstream advance moved `end_patch` to a different anchor than
+ * `start_patch` (`remote_anchor_sha`), so both patches remain unambiguously reconstructable.
+ */
+endRemoteAnchorSha?: string | null, startHeadSha: string | null, endHeadSha: string | null, branch: string | null, dirtyFiles: number, startDiffStat: string | null, endDiffStat: string | null, startPatchCapped: boolean, endPatchCapped: boolean, };
+
+export type ManifestOutcome = { status: string, archived: boolean, startedAt: number | null, lastActivityAt: number, pr: ManifestPr | null, };
+
+export type ManifestPr = { number: number, state: string, checksPassed: number, checksFailed: number, checksPending: number, url: string | null, };
+
+export type ManifestRedaction = { mode: RedactMode, rulesetVersion: string, totalRedactions: number, imagesStripped: number, countsByRule?: { [key in string]: number }, };
 
 export type Mcp = { account: string, 
 /**
@@ -5106,6 +5191,59 @@ export type PrimaryBy = "picked" | "pushed" | "opened" | "started" | "helper" | 
 
 export type Profile = { id: string, name: string, };
 
+export type ProjectArchiveCfg = { 
+/**
+ * Name of the target in `[[transcript_archive.targets]]`.
+ */
+target: string, 
+/**
+ * Optional sub-prefix appended after `target.prefix`.
+ */
+prefix?: string | null, 
+/**
+ * Allow archiving sessions on boundary-group accounts. Default `false` so production /
+ * customer-data accounts stay off the archive unless explicitly opted in.
+ */
+include_boundary?: boolean, 
+/**
+ * Optional repo allowlist (`owner/name` or `github.com/owner/name`, supports `*` globs).
+ */
+only_repos?: Array<string>, 
+/**
+ * Optional repo denylist (`owner/name` or `github.com/owner/name`, supports `*` globs).
+ */
+exclude_repos?: Array<string>, 
+/**
+ * Optional account allowlist.
+ */
+include_accounts?: Array<string>, 
+/**
+ * Optional account denylist.
+ */
+exclude_accounts?: Array<string>, 
+/**
+ * Override `[transcript_archive] include_git_diff` for this project.
+ */
+include_git_diff?: boolean | null, 
+/**
+ * Override `[transcript_archive] include_images` for this project.
+ */
+include_images?: boolean | null, 
+/**
+ * Override `[transcript_archive] redact` for this project.
+ */
+redact?: RedactMode | null, 
+/**
+ * Local env file globs relative to the worktree/repo root whose secret values are scrubbed
+ * literally before upload. `None` uses `[".env", ".env.local", ".env.*.local"]`; `Some([])`
+ * disables exact-value env scrubbing.
+ */
+env_redact_files?: Array<string> | null, 
+/**
+ * Additional regex patterns scrubbed as `[REDACTED:CUSTOM]` for this project.
+ */
+custom_redact_patterns?: Array<string>, };
+
 export type ProjectCfg = { name: string, 
 /**
  * Repo patterns such as `github.com/acme/*`, or exact `github.com/owner/name`.
@@ -5147,7 +5285,12 @@ icon?: ProjectPicture | null,
  * `[sessions.env]` name by name (session_env.rs), such as caps on the build tools' threads
  * for a Mac that runs many agents at once.
  */
-env?: { [key in string]: string }, };
+env?: { [key in string]: string }, 
+/**
+ * Optional per-project transcript archive destination and filters (`transcript_archive/`).
+ * None keeps every session in this project local-only.
+ */
+archive?: ProjectArchiveCfg | null, };
 
 export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, };
 
@@ -5450,6 +5593,8 @@ note?: string,
 failed?: boolean, };
 
 export type Rank = "first" | "backup" | "never";
+
+export type RedactMode = "redact" | "quarantine" | "off";
 
 export type Removal = { 
 /**
@@ -8423,6 +8568,40 @@ asOf: number | null,
 stale?: string | null, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
+
+export type TranscriptArchiveCfg = { 
+/**
+ * Minutes after `last_activity` before snapshotting an idle session (0 = immediate on idle).
+ */
+idle_minutes: number, 
+/**
+ * Default pre-upload secret redaction behavior.
+ */
+redact: RedactMode, 
+/**
+ * Keep inline base64 image payloads in raw transcripts (false strips them to save space and
+ * avoid uploading screenshots).
+ */
+include_images: boolean, 
+/**
+ * Rewrite the local home directory path (`/Users/<name>`) to `~` before uploading.
+ */
+normalize_paths: boolean, 
+/**
+ * Capture lightweight git workspace deltas (`remote_anchor_sha`, `start_patch.diff.gz`,
+ * `end_patch.diff.gz`) alongside transcripts so starting and ending repo states can be
+ * reconstructed after branches are rebased or deleted.
+ */
+include_git_diff: boolean, 
+/**
+ * Maximum uncompressed size in bytes for each captured git diff; larger diffs store only
+ * `git diff --stat`.
+ */
+max_patch_bytes: number, 
+/**
+ * Named storage destinations referenced by `[[projects]] archive`.
+ */
+targets?: Array<ArchiveTargetCfg>, };
 
 export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, at: number, 
 /**

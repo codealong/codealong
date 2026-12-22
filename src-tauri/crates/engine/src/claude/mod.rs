@@ -20,6 +20,7 @@ mod builtin;
 mod conversation;
 pub mod daemon;
 mod delete;
+mod export;
 mod dialog;
 mod exiting;
 pub mod held;

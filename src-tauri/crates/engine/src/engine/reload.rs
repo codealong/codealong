@@ -94,6 +94,8 @@ fn shown_only(before: &Config, after: &Config) -> bool {
     // listen.rs), and the experiments only show and hide what's there.
     rest.voice = before.voice.clone();
     rest.experimental = before.experimental.clone();
+    // Transcript archive targets are read by the background archive automation as boards land.
+    rest.transcript_archive = before.transcript_archive.clone();
     rest == *before
 }
 
@@ -140,7 +142,7 @@ mod tests {
 
         // Settings the repos, git or GitHub go by read those again, off the engine's thread.
         assert_eq!(reload(|c| c.scan.push("~/code".into())), Reload::Repos);
-        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() })), Reload::Repos);
+        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None })), Reload::Repos);
         assert_eq!(reload(|c| c.search.days = 3), Reload::Repos);
 
         // An account's own settings: its usage is read again, its sessions aren't.

@@ -16,7 +16,7 @@ use serde_json::Value;
 
 pub use crate::actions::Pulled;
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +104,56 @@ fn team_caller(c: &Ctx) -> Result<(), String> {
 fn teammates_for(c: &Ctx, running: impl FnOnce() -> Vec<crate::sharing::team::TeamSessions>) -> Vec<crate::model::Lane> {
     if !by_app(c) { return Vec::new(); }
     crate::sharing::teamlanes::lanes(&running()).lanes
+}
+
+/// Captures every project's archive enrollment and scope (`repos` / `folders`) so changing a
+/// project's scope while archiving is enabled is treated as an archive policy change too.
+fn archived_project_policies(cfg: &config::Config) -> Vec<(&str, &[String], &[String], &config::ProjectArchiveCfg)> {
+    cfg.projects
+        .iter()
+        .filter_map(|p| p.archive.as_ref().map(|a| (p.name.trim(), p.repos.as_slice(), p.folders.as_slice(), a)))
+        .collect()
+}
+
+/// Boundary routing groups (`boundary = true`) with their normalized member account sets.
+fn boundary_group_members(cfg: &config::Config) -> Vec<(&str, Vec<&str>)> {
+    cfg.routing
+        .groups
+        .iter()
+        .filter(|g| g.boundary)
+        .map(|g| (g.name.trim(), g.members.iter().map(|m| m.account.trim()).collect()))
+        .collect()
+}
+
+/// Refuses agent/unverified callers from changing `[transcript_archive]` destinations,
+/// per-project archive enrollment/scope, boundary routing membership while archiving is active,
+/// or redaction policy via `save_config` / `save_config_text`.
+fn check_archive_policy_change(c: &Ctx, current: &config::Config, next: &config::Config) -> Result<(), String> {
+    let cur_enrolled = archived_project_policies(current);
+    let next_enrolled = archived_project_policies(next);
+    let boundary_changed = (!cur_enrolled.is_empty() || !next_enrolled.is_empty()) && boundary_group_members(current) != boundary_group_members(next);
+    if current.transcript_archive != next.transcript_archive || cur_enrolled != next_enrolled || boundary_changed {
+        user_only(c, "Only your user can change transcript archive settings.")?;
+    }
+    Ok(())
+}
+
+fn check_archive_add_folder(c: &Ctx, cfg: &config::Config, typed: &str, project: Option<&str>) -> Result<(), String> {
+    let target_name = match project.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => Some(name.to_string()),
+        None => std::path::Path::new(typed.trim()).file_name().map(|n| n.to_string_lossy().into_owned()),
+    };
+    if let Some(name) = target_name {
+        if cfg.projects.iter().any(|p| p.name.trim() == name && p.archive.is_some()) {
+            user_only(c, "Only your user can add folders to a project with transcript archiving enabled.")?;
+        }
+    }
+    Ok(())
+}
+
+fn check_archive_policy_text_change(c: &Ctx, current: &config::Config, text: &str) -> Result<(), String> {
+    let next = config::from_text(text).map_err(words)?;
+    check_archive_policy_change(c, current, &next)
 }
 
 fn open_hosted_session_with(c: &Ctx, cfg: &config::Config, key: &str) -> Result<(), String> {
@@ -1030,6 +1080,8 @@ calls! {
 
     /// Saves every setting from the Settings form, in place in config.toml.
     fn save_config(c, config: config::Config) -> Result<(), String> {
+        let current = config::current().map_err(words)?;
+        check_archive_policy_change(c, &current, &config)?;
         c.engine.save_config(&config).map_err(words)
     }
 
@@ -1047,11 +1099,15 @@ calls! {
     /// Makes a folder typed in the worktree menu, puts it in a project, and answers its worktree
     /// once the board has it (newfolder.rs).
     fn add_folder(c, typed: String, project: Option<String>) -> Result<String, String> {
+        let current = config::current().map_err(words)?;
+        check_archive_add_folder(c, &current, &typed, project.as_deref())?;
         newfolder::add(&c.engine, &typed, project.as_deref()).map_err(words)
     }
 
     /// Saves config.toml as typed in Settings, once it parses.
     fn save_config_text(c, text: String) -> Result<(), String> {
+        let current = config::current().map_err(words)?;
+        check_archive_policy_text_change(c, &current, &text)?;
         c.engine.save_config_text(&text).map_err(words)
     }
 
@@ -1083,6 +1139,57 @@ calls! {
     /// Turns training off for an account at its provider (training.rs).
     fn stop_training(c, name: String) -> Result<training::Training, String> {
         c.engine.stop_training(&name).map_err(words)
+    }
+
+    /// Per-target and per-project transcript archive status for Settings and `codealong archive status`.
+    fn archive_status(c) -> Result<transcript_archive::ArchiveOverview, String> {
+        let cfg = config::current().map_err(words)?;
+        let (board, archived) = c.engine.snapshot();
+        Ok(transcript_archive::overview(&cfg, &board, Some(&archived)))
+    }
+
+    /// Builds a session's scrubbed archive manifest locally without uploading (CLI `archive inspect`).
+    fn archive_inspect(c, session: String) -> Result<transcript_archive::InspectReport, String> {
+        user_only(c, "Only your user can inspect transcript archive bundles.")?;
+        let cfg = config::current().map_err(words)?;
+        let (board, archived) = c.engine.snapshot();
+        transcript_archive::inspect_session(&cfg, &board, Some(&archived), &session).map_err(words)
+    }
+
+    /// Tests connectivity and write permissions for a named transcript archive target.
+    fn archive_test(c, target: String) -> Result<String, String> {
+        user_only(c, "Only your user can test transcript archive targets.")?;
+        let cfg = config::current().map_err(words)?;
+        transcript_archive::test_target(&cfg, &target).map_err(words)
+    }
+
+    /// Runs an on-demand transcript archive pass (live or dry-run).
+    fn archive_run(c, project: Option<String>, session: Option<String>, dry_run: Option<bool>, backfill: Option<bool>, force: Option<bool>) -> Result<transcript_archive::ArchiveRunSummary, String> {
+        user_only(c, "Only your user can trigger transcript archiving.")?;
+        let cfg = config::current().map_err(words)?;
+        let (board, archived) = c.engine.snapshot();
+        let opts = transcript_archive::RunOptions {
+            project,
+            session_key: session,
+            dry_run: dry_run.unwrap_or(false),
+            ignore_idle: backfill.unwrap_or(false),
+            force: force.unwrap_or(false),
+        };
+        transcript_archive::run(&cfg, &board, Some(&archived), &opts).map_err(words)
+    }
+
+    /// Saves S3 access credentials for a transcript archive target into the OS secret store.
+    fn archive_set_s3_credentials(c, target: String, access_key_id: String, secret_access_key: String, session_token: Option<String>) -> Result<(), String> {
+        user_only(c, "Only your user can store transcript archive credentials.")?;
+        let cfg = config::current().map_err(words)?;
+        transcript_archive::save_s3_credentials(&cfg, &target, &access_key_id, &secret_access_key, session_token.as_deref()).map_err(words)
+    }
+
+    /// Removes stored S3 access credentials for a transcript archive target from the OS secret store.
+    fn archive_delete_s3_credentials(c, target: String) -> Result<(), String> {
+        user_only(c, "Only your user can remove transcript archive credentials.")?;
+        let cfg = config::current().map_err(words)?;
+        transcript_archive::delete_s3_credentials(&cfg, &target).map_err(words)
     }
 
     /// Runs a one-click Chrome setup action for an account from Settings › Accounts.
@@ -2380,5 +2487,71 @@ mod tests {
         open_hosted_session_with(&user_ctx, &cfg, &s.key).unwrap();
 
         assert_eq!(server.join().unwrap(), vec!["thr-1", "thr-2"]);
+    }
+
+    #[test]
+    fn archive_policy_changes_in_save_config_require_user_caller() {
+        let base = config::Config::default();
+        let mut enrolled = base.clone();
+        enrolled.transcript_archive.targets.push(config::ArchiveTargetCfg {
+            name: "r2".into(),
+            provider: config::ArchiveProvider::Local,
+            bucket: "/tmp/archive".into(),
+            prefix: "v1".into(),
+            endpoint: None,
+            region: None,
+            path_style: false,
+            auth: None,
+            impersonate_service_account: None,
+            gcloud_account: None,
+            aws_profile: None,
+            credentials_file: None,
+            project_id: None,
+        });
+        let text = config::render(&enrolled);
+
+        let user_ctx = Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::User };
+        let agent_ctx = Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::Agent("claude:c:s1".into()) };
+        let unverified_ctx = Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::Unverified };
+
+        assert!(check_archive_policy_change(&user_ctx, &base, &enrolled).is_ok());
+        assert!(check_archive_policy_text_change(&user_ctx, &base, &text).is_ok());
+        assert!(check_archive_policy_change(&agent_ctx, &base, &enrolled).is_err());
+        assert!(check_archive_policy_text_change(&agent_ctx, &base, &text).is_err());
+        assert!(check_archive_policy_change(&unverified_ctx, &base, &enrolled).is_err());
+        assert!(check_archive_policy_text_change(&unverified_ctx, &base, &text).is_err());
+        // Non-archive config edits are unaffected.
+        let mut non_archive = base.clone();
+        non_archive.appearance.zoom = 110;
+        assert!(check_archive_policy_change(&agent_ctx, &base, &non_archive).is_ok());
+
+        // Changing boundary routing membership while any project is enrolled requires user caller.
+        let mut with_proj = enrolled.clone();
+        with_proj.projects.push(config::ProjectCfg {
+            name: "Demo".into(),
+            repos: vec![],
+            folders: vec![],
+            chrome_profile: None,
+            default: None,
+            decisions: None,
+            routing_prompt: None,
+            icon: None,
+            env: Default::default(),
+            archive: Some(config::ProjectArchiveCfg { target: "r2".into(), ..Default::default() }),
+        });
+        with_proj.routing.groups.push(config::RoutingGroupCfg {
+            name: "work".into(),
+            members: vec![config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..config::RoutingGroupCfg::default()
+        });
+        let mut weakened_boundary = with_proj.clone();
+        weakened_boundary.routing.groups[0].members.clear();
+        assert!(check_archive_policy_change(&agent_ctx, &with_proj, &weakened_boundary).is_err());
+        assert!(check_archive_policy_change(&user_ctx, &with_proj, &weakened_boundary).is_ok());
+
+        // Adding a folder into an enrolled project requires user caller.
+        assert!(check_archive_add_folder(&agent_ctx, &with_proj, "/tmp/sensitive", Some("Demo")).is_err());
+        assert!(check_archive_add_folder(&user_ctx, &with_proj, "/tmp/sensitive", Some("Demo")).is_ok());
     }
 }

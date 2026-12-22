@@ -8425,6 +8425,42 @@ the runs, newest first, read again every 30 seconds: each run opens on its trial
 gate, cost, time, and notes such as Recommended or Adopted), the recommendation and each pair's
 winner, and a trial's arm opens its session. Adopting and discarding stay with `codealong exp`.
 
+## Transcript archiving
+
+Codealong can archive scrubbed coding-agent transcripts, subagent logs, and lightweight git
+workspace deltas (`remote_anchor_sha`, `start_patch.diff.gz`, `end_patch.diff.gz`) per project to
+Google Cloud Storage (`gcs`), AWS S3 or S3-compatible stores (`s3`: Cloudflare R2, MinIO, Backblaze
+B2), or a local folder (`local`).
+
+Archiving is off by default for every project. Define one or more named destinations under
+`[[transcript_archive.targets]]` in `config.toml` and opt each project in via
+`archive = { target = "<name>" }` on `[[projects]]` (or in **Settings › Projects**).
+
+- **Safety & isolation:** Sessions on boundary-group accounts are excluded unless
+  `include_boundary = true` is set on the project. Strict project containment refuses sessions whose
+  `cwd` or `work` folders cross outside the project or into `exclude_repos`. Shared harness SQLite
+  databases (`opencode.db`, Cursor `state.vscdb`, Antigravity `conversation_summaries.db`) are never
+  uploaded whole—only the target session's own rows/transcripts are extracted.
+- **Client-side redaction:** Before compression or upload, Codealong scrubs built-in high-precision
+  secret patterns (cloud keys, GitHub/Anthropic/OpenAI/Slack/Stripe tokens, PEM private keys, JWTs,
+  URL credentials), exact literal secret values from gitignored `.env*` files in the worktree, and
+  optional per-project regexes, replaces inline base64 images with placeholders (unless
+  `include_images = true`), and normalizes the local home path to `~`. Setting `redact = "quarantine"`
+  refuses upload when a high-severity secret matches.
+- **Immutable write-only layout:** Content-addressed blobs go to
+  `<prefix>/project=<slug>/blobs/<sha256>.<ext>.gz` and each revision writes a new manifest at
+  `<prefix>/project=<slug>/snapshots/dt=YYYY-MM-DD/<session_uid>/rev-<nnnn>-<ts>.manifest.json`
+  with precondition headers (`ifGenerationMatch=0` on GCS, `If-None-Match: *` on S3), so strictly
+  write-only credentials (`roles/storage.objectCreator`) work cleanly and late PR merges write only
+  a new manifest referencing existing blobs.
+- **Zero-static-key auth:** GCS defaults to Application Default Credentials (`adc`, with optional
+  `impersonate_service_account`) or `gcloud` (`gcloud auth print-access-token`); S3 supports the OS
+  keychain (`codealong archive auth <target> --access-key <id>`, reading the secret from stdin),
+  `aws_cli` (`aws configure export-credentials` for AWS SSO/STS), or environment variables.
+- **CLI:** `codealong archive status`, `codealong archive inspect <session>`,
+  `codealong archive run [--project <p>] [--backfill] [--dry-run]`, `codealong archive test <target>`,
+  and `codealong --snapshot --archive-plan`.
+
 ## Codealong's server
 
 Codealong runs in two parts. Its server keeps watch: it reads what every agent records, watches git
@@ -8517,7 +8553,8 @@ PR's description and diff it reads in `pr-verify/`, taken away once it's done; t
 takes with it in `files/handoffs/`, for 30 days; what every
 model call used, and Claude's extra usage as it was read, in `ledger.sqlite` (the Analytics window's,
 which with `[experimental] analytics` on also keeps who began each turn and how the sessions you
-marked done stood).
+marked done stood); what transcript archiving has uploaded, each session's revision and cached
+starting git delta, in `archive.sqlite`.
 Todos and labels are in `todos.json`, which is watched, so an agent or an editor can add to it.
 The listenings (*Voice*) are in `listenings.json`, and each one's transcript and notes in a folder
 of its own in `listenings/`; a meeting taken from your calendar has its folder in `meetings/`

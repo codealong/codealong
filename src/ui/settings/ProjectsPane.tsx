@@ -7,7 +7,7 @@ import { worktreeName } from '../../lanes';
 import { platform } from '../../platform';
 import { REUSE_STATE, REUSE_WORDS } from '../../reusable';
 import { errorText } from '../../report';
-import type { ChromeProfile, Lane, Profile, ProjectCfg, RoutingGroupCfg } from '../../types';
+import type { ArchiveTargetCfg, ChromeProfile, Lane, Profile, ProjectArchiveCfg, ProjectCfg, RoutingGroupCfg } from '../../types';
 import { browserProfileLabel, ChromeProfileSelect } from '../PreviewBits';
 import { Button, CheckBox } from '../primitives';
 import { ProjectIcon, ProjectIcons } from '../ProjectSaid';
@@ -35,13 +35,18 @@ export interface ProjectDraft {
   routingPrompt: string;
   /** The decision model that may read it; '' for the default. */
   decisions: string;
+  /** The transcript archive target name; '' to keep sessions local-only. */
+  archiveTarget: string;
 }
 
-const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '' };
+const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '', archiveTarget: '' };
 
 /** The project the form saves: what it edits, and what it doesn't show kept from the project it
- * edits (`was`), such as the environment its sessions take (`env`, set in config.toml). */
+ * edits (`was`), such as the environment its sessions take (`env`, set in config.toml) and any
+ * per-project archive filters. */
 export function projectOf(draft: ProjectDraft, was: ProjectCfg | undefined): ProjectCfg {
+  const archiveTarget = draft.archiveTarget.trim();
+  const archive: ProjectArchiveCfg | undefined = archiveTarget ? { ...(was?.archive ?? {}), target: archiveTarget } : undefined;
   return {
     name: draft.name.trim(),
     ...(draft.icon ? { icon: draft.icon } : {}),
@@ -52,7 +57,127 @@ export function projectOf(draft: ProjectDraft, was: ProjectCfg | undefined): Pro
     ...(draft.routingPrompt.trim() ? { routing_prompt: draft.routingPrompt.trim() } : {}),
     ...(draft.decisions ? { decisions: draft.decisions } : {}),
     ...(was?.env && Object.keys(was.env).length > 0 ? { env: was.env } : {}),
+    ...(archive ? { archive } : {}),
   };
+}
+
+function archiveTargetProfiles(targets: ArchiveTargetCfg[], selected: string): Profile[] {
+  const list: Profile[] = [
+    { id: '', name: 'Off (local only)' },
+    ...targets.map((t) => ({ id: t.name, name: `${t.name} (${t.provider}: ${t.bucket})` })),
+  ];
+  if (selected && !targets.some((t) => t.name === selected)) {
+    list.push({ id: selected, name: `${selected} (not configured)` });
+  }
+  return list;
+}
+
+function draftOf(p: ProjectCfg): ProjectDraft {
+  return {
+    original: p.name,
+    name: p.name,
+    icon: p.icon,
+    repos: p.repos,
+    folders: p.folders,
+    chromeProfile: p.chrome_profile ?? '',
+    group: p.default?.trim() ?? '',
+    routingPrompt: p.routing_prompt ?? '',
+    decisions: p.decisions?.trim() ?? '',
+    archiveTarget: p.archive?.target?.trim() ?? '',
+  };
+}
+
+function ProjectCard({
+  project: p,
+  cfg,
+  chromeProfiles,
+  removing,
+  busy,
+  onEdit,
+  onAskRemove,
+  onCancelRemove,
+  onRemove,
+}: {
+  project: ProjectCfg;
+  cfg: PaneProps['cfg'];
+  chromeProfiles: ChromeProfile[];
+  removing: boolean;
+  busy: boolean;
+  onEdit: () => void;
+  onAskRemove: () => void;
+  onCancelRemove: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="ca-ucard ca-acct">
+      <div className="ca-ucard-head">
+        {p.icon && <ProjectIcon src={p.icon} size={16} fallback />}
+        <span className="ca-ucard-name">{p.name}</span>
+        <TeamSettingsButton project={p.name} />
+      </div>
+      <dl className="ca-kv">
+        <dt>Repos</dt>
+        <dd className="ca-code">{p.repos.length ? p.repos.join(', ') : 'None'}</dd>
+        <dt>Folders</dt>
+        <dd className="ca-code">{p.folders.length ? p.folders.join(', ') : 'None'}</dd>
+        {p.chrome_profile && (
+          <>
+            <dt>Previews</dt>
+            <dd>{browserProfileLabel(p.chrome_profile, chromeProfiles)}</dd>
+          </>
+        )}
+        {p.default && (
+          <>
+            <dt>Auto</dt>
+            <dd>Group: {p.default}</dd>
+          </>
+        )}
+        {p.routing_prompt && (
+          <>
+            <dt>Routing</dt>
+            <dd>{p.routing_prompt}</dd>
+          </>
+        )}
+        {p.decisions && (
+          <>
+            <dt>Decisions</dt>
+            <dd>{forProject(decisionsOf(cfg), p) ?? 'None'}</dd>
+          </>
+        )}
+        {p.archive?.target && (
+          <>
+            <dt>Archive</dt>
+            <dd>
+              {p.archive.target}
+              {p.archive.include_boundary ? ' (includes boundary accounts)' : ''}
+            </dd>
+          </>
+        )}
+      </dl>
+      {removing ? (
+        <div className="ca-acct-confirm" role="alert">
+          <span>
+            Remove <strong>{p.name}</strong>? Its repos move to Elsewhere. Nothing is deleted from disk.
+          </span>
+          <Button size="sm" disabled={busy} onClick={onRemove}>
+            Remove
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onCancelRemove}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <div className="ca-acct-actions">
+          <Button variant="ghost" size="sm" onClick={onEdit}>
+            Edit
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onAskRemove}>
+            Remove
+          </Button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** The groups a project's Auto can start from, after Routing's own (''), which says what that is. */
@@ -90,6 +215,7 @@ function IconField({ name, icon, busy, onPick }: { name: string; icon: ProjectCf
 
 export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, adding }: PaneProps & { chromeProfiles: ChromeProfile[]; lanes: Lane[]; adding: boolean }) {
   const groups = cfg.routing?.groups ?? [];
+  const archiveTargets = cfg.transcript_archive?.targets ?? [];
   const [draft, setDraft] = useState<ProjectDraft | null>(adding ? NO_DRAFT : null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -192,6 +318,13 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <ProfileSelect value={draft.decisions} profiles={choices(decisionsOf(cfg), true)} onChange={(decisions) => setDraft({ ...draft, decisions })} />
         <small>The one model what’s said here may go to, for the quick panel, session status, todos and pull requests (Settings › Decisions): its sessions’ words go nowhere else, and to none with None. A session in a boundary group goes by its group’s, and to none when the two differ.</small>
       </label>
+      {(archiveTargets.length > 0 || draft.archiveTarget) && (
+        <label className="ca-field">
+          <span>Transcript archive</span>
+          <ProfileSelect value={draft.archiveTarget} profiles={archiveTargetProfiles(archiveTargets, draft.archiveTarget)} onChange={(archiveTarget) => setDraft({ ...draft, archiveTarget })} />
+          <small>Archive scrubbed session transcripts and git diffs to a bucket or folder configured under <code className="ca-ic">[transcript_archive]</code> in config.toml. Boundary-group accounts stay local unless <code className="ca-ic">include_boundary = true</code> is set.</small>
+        </label>
+      )}
       <div className="ca-acct-actions">
         <Button variant="primary" size="sm" type="submit" disabled={busy || !draft.name.trim()}>
           {draft.original ? 'Save' : 'Add project'}
@@ -210,78 +343,28 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <p>A project groups repos by pattern, plus any plain folders. Repos no project claims show under Elsewhere.</p>
       </div>
       <fieldset className="ca-settings-cards" disabled={disabled || busy}>
-        {cfg.projects.map((p) => {
-          if (draft?.original === p.name) return <div key={p.name}>{form}</div>;
-          return (
-            <div key={p.name} className="ca-ucard ca-acct">
-              <div className="ca-ucard-head">
-                {p.icon && <ProjectIcon src={p.icon} size={16} fallback />}
-                <span className="ca-ucard-name">{p.name}</span>
-                <TeamSettingsButton project={p.name} />
-              </div>
-              <dl className="ca-kv">
-                <dt>Repos</dt>
-                <dd className="ca-code">{p.repos.length ? p.repos.join(', ') : 'None'}</dd>
-                <dt>Folders</dt>
-                <dd className="ca-code">{p.folders.length ? p.folders.join(', ') : 'None'}</dd>
-                {p.chrome_profile && (
-                  <>
-                    <dt>Previews</dt>
-                    <dd>{browserProfileLabel(p.chrome_profile, chromeProfiles)}</dd>
-                  </>
-                )}
-                {p.default && (
-                  <>
-                    <dt>Auto</dt>
-                    <dd>Group: {p.default}</dd>
-                  </>
-                )}
-                {p.routing_prompt && (
-                  <>
-                    <dt>Routing</dt>
-                    <dd>{p.routing_prompt}</dd>
-                  </>
-                )}
-                {p.decisions && (
-                  <>
-                    <dt>Decisions</dt>
-                    <dd>{forProject(decisionsOf(cfg), p) ?? 'None'}</dd>
-                  </>
-                )}
-              </dl>
-              {removing === p.name ? (
-                <div className="ca-acct-confirm" role="alert">
-                  <span>
-                    Remove <strong>{p.name}</strong>? Its repos move to Elsewhere. Nothing is deleted from disk.
-                  </span>
-                  <Button size="sm" disabled={busy} onClick={() => void remove(p.name)}>
-                    Remove
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setRemoving(null)}>
-                    Cancel
-                  </Button>
-                </div>
-              ) : (
-                <div className="ca-acct-actions">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setRemoving(null);
-                      setPictureError(null);
-                      setDraft({ original: p.name, name: p.name, icon: p.icon, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', routingPrompt: p.routing_prompt ?? '', decisions: p.decisions?.trim() ?? '' });
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setRemoving(p.name)}>
-                    Remove
-                  </Button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {cfg.projects.map((p) =>
+          draft?.original === p.name ? (
+            <div key={p.name}>{form}</div>
+          ) : (
+            <ProjectCard
+              key={p.name}
+              project={p}
+              cfg={cfg}
+              chromeProfiles={chromeProfiles}
+              removing={removing === p.name}
+              busy={busy}
+              onEdit={() => {
+                setRemoving(null);
+                setPictureError(null);
+                setDraft(draftOf(p));
+              }}
+              onAskRemove={() => setRemoving(p.name)}
+              onCancelRemove={() => setRemoving(null)}
+              onRemove={() => void remove(p.name)}
+            />
+          ),
+        )}
         {cfg.projects.length === 0 && !draft && <p className="ca-empty">No projects yet. Everything shows under Elsewhere until you add one.</p>}
         {draft && !draft.original && form}
         {!draft && (

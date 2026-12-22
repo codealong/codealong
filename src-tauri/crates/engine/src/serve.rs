@@ -1286,6 +1286,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(HeldQueueAutomation(Arc::new(Mutex::new(acp::Waited::new()))));
     supervisor.add(UnreadAutomation);
     supervisor.add(PlaceMoveAutomation);
+    supervisor.add(crate::transcript_archive::TranscriptArchiveAutomation::default());
     supervisor
 }
 

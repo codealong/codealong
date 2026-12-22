@@ -332,6 +332,7 @@ impl crate::harness::Permissions for Aside {}
 impl crate::harness::Forks for Aside {}
 impl crate::harness::Sides for Aside {}
 impl crate::harness::Renaming for Aside {}
+impl crate::harness::Export for Aside {}
 impl crate::harness::Schedules for Aside {}
 impl crate::harness::Starting for Aside {}
 impl crate::harness::Models for Aside {}

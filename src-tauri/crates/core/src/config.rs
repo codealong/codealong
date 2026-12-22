@@ -102,6 +102,13 @@ pub struct Config {
     /// Named experiment presets, `[experiments."<name>"]` (experiments/mod.rs `PresetCfg`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub experiments: BTreeMap<String, codealong_model::experiments::PresetCfg>,
+    /// Per-project transcript archiving defaults and destination targets (`transcript_archive/`).
+    #[serde(default, skip_serializing_if = "is_default_transcript_archive")]
+    pub transcript_archive: TranscriptArchiveCfg,
+}
+
+fn is_default_transcript_archive(cfg: &TranscriptArchiveCfg) -> bool {
+    *cfg == TranscriptArchiveCfg::default()
 }
 
 /// A single provider for this machine. Existing paging configurations use Pushover.
@@ -169,6 +176,7 @@ impl Default for Config {
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
+            transcript_archive: TranscriptArchiveCfg::default(),
         }
     }
 }
@@ -1182,7 +1190,7 @@ pub fn suggest_projects(owners: &BTreeMap<String, usize>, display_name: impl Fn(
             decisions: None,
             routing_prompt: None,
             icon: None,
-            env: BTreeMap::new(),
+            env: BTreeMap::new(), archive: None,
         })
         .collect()
 }
@@ -1202,8 +1210,8 @@ pub fn full() -> Config {
         ],
         harnesses: BTreeMap::new(),
         projects: vec![
-            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec!["~/projects/sparkhq/vault".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() },
-            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() },
+            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec!["~/projects/sparkhq/vault".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None },
+            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None },
         ],
         decisions: DecisionsCfg::default(),
         jev: None,
@@ -1228,6 +1236,7 @@ pub fn full() -> Config {
         debug: DebugCfg { perf_log: true },
         prices: BTreeMap::new(),
         experiments: BTreeMap::new(),
+        transcript_archive: TranscriptArchiveCfg::default(),
     }
 }
 
@@ -1270,6 +1279,7 @@ mod tests {
                 routing_prompt: Some("Use authorized for production.".into()),
                 icon: None,
                 env: BTreeMap::from([("NX_PARALLEL".into(), "2".into()), ("VITEST_MAX_WORKERS".into(), "2".into())]),
+                archive: None,
             }],
             decisions: DecisionsCfg {
                 default: "jev".into(),
@@ -1321,6 +1331,7 @@ mod tests {
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
+            transcript_archive: TranscriptArchiveCfg::default(),
         };
         let parsed: Config = toml::from_str(&render(&cfg)).unwrap();
 
@@ -1351,7 +1362,7 @@ mod tests {
     fn saving_accounts_keeps_the_rest_of_the_file() {
         let text = render(&Config {
             accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
-            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() }],
+            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }],
             ..Config::default()
         });
         let text = text.replace("[apps]\n", "[apps]\n# my editor of choice\n");
@@ -1470,7 +1481,7 @@ mod tests {
         // A file written before there was a theme: no [appearance] table.
         let text = render(&Config {
             accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
-            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() }],
+            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }],
             ..Config::default()
         });
         let start = text.find(APPEARANCE_COMMENT).unwrap();
@@ -1863,7 +1874,7 @@ mod tests {
         next.accounts.pop();
         next.projects[1].folders.push("~/extra".into());
         next.projects[0].chrome_profile = Some("Work".into());
-        next.projects.push(ProjectCfg { name: "Codealong".into(), repos: vec!["github.com/codealong/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() });
+        next.projects.push(ProjectCfg { name: "Codealong".into(), repos: vec!["github.com/codealong/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None });
         let out = with_config(&text, &next).unwrap();
         assert_eq!(toml::from_str::<Config>(&out).unwrap(), next);
         for kept in ["# my editor of choice", "# roots", "# Harness accounts.", "# Projects group repos", APPS_COMMENT, &debug_comment()] {
@@ -1970,5 +1981,79 @@ glass = false
         assert_eq!(cfg.decisions.models[0].model, "jev-custom");
         assert!(!cfg.appearance.glass);
         assert!(!cfg.experimental.glass);
+    }
+
+    #[test]
+    fn transcript_archive_round_trips_and_validates() {
+        let text = r#"
+scan = ["~/projects"]
+
+[[accounts]]
+name = "claude"
+harness = "claude"
+home = "~/.claude"
+
+[transcript_archive]
+idle_minutes = 5
+redact = "redact"
+include_images = false
+include_git_diff = true
+max_patch_bytes = 1048576
+
+[[transcript_archive.targets]]
+name = "personal-r2"
+provider = "s3"
+bucket = "my-transcripts"
+prefix = "codealong/v1"
+endpoint = "https://acct.r2.cloudflarestorage.com"
+region = "auto"
+auth = "keychain"
+
+[[projects]]
+name = "Codealong"
+repos = ["github.com/codealong/*"]
+folders = []
+archive = { target = "personal-r2", exclude_repos = ["github.com/codealong/private"] }
+"#;
+        let cfg = from_text(text).unwrap();
+        assert_eq!(check_transcript_archive(&cfg), Ok(()));
+        assert!(transcript_archive_warnings(&cfg).is_empty());
+        let saved = with_config(text, &cfg).unwrap();
+        assert_eq!(from_text(&saved).unwrap(), cfg);
+        let rendered = render(&cfg);
+        assert_eq!(from_text(&rendered).unwrap(), cfg);
+
+        // Missing target name fails validation.
+        let mut bad = cfg.clone();
+        bad.projects[0].archive.as_mut().unwrap().target = "missing".into();
+        assert!(check_transcript_archive(&bad).unwrap_err().contains("isn't one of"));
+
+        // Mismatched provider/auth fails validation.
+        let mut bad_auth = cfg.clone();
+        bad_auth.transcript_archive.targets[0].auth = Some(ArchiveAuth::Gcloud);
+        assert!(check_transcript_archive(&bad_auth).unwrap_err().contains("unsupported auth"));
+
+        // Invalid custom redaction regex fails validation.
+        let mut bad_re = cfg.clone();
+        bad_re.projects[0].archive.as_mut().unwrap().custom_redact_patterns = vec!["[unclosed".into()];
+        assert!(check_transcript_archive(&bad_re).unwrap_err().contains("invalid regex"));
+
+        // Whitespace-significant custom redaction regex round-trips verbatim (not trimmed).
+        let mut ws_re = cfg.clone();
+        ws_re.projects[0].archive.as_mut().unwrap().custom_redact_patterns = vec![" SECRET-[0-9]+ ".into()];
+        assert_eq!(check_transcript_archive(&ws_re), Ok(()));
+        let ws_saved = with_config(text, &ws_re).unwrap();
+        assert_eq!(from_text(&ws_saved).unwrap().projects[0].archive.as_ref().unwrap().custom_redact_patterns, vec![" SECRET-[0-9]+ "]);
+
+        // include_boundary = true emits a warning when a boundary group exists.
+        let mut boundary_cfg = cfg.clone();
+        boundary_cfg.routing.groups.push(RoutingGroupCfg {
+            name: "work".into(),
+            members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..RoutingGroupCfg::default()
+        });
+        boundary_cfg.projects[0].archive.as_mut().unwrap().include_boundary = true;
+        assert!(transcript_archive_warnings(&boundary_cfg).iter().any(|w| w.contains("include_boundary")));
     }
 }

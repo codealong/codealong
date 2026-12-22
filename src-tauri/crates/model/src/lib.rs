@@ -33,6 +33,7 @@ pub mod teamfile;
 pub mod terminals;
 pub mod todos;
 pub mod training;
+pub mod transcript_archive;
 pub mod zoom_scale;
 
 pub use core::*;

@@ -44,6 +44,7 @@ console = { version = "0.16", default-features = false, features = ["std"] }
 data-encoding = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
+flate2 = { workspace = true }
 ignore = "0.4"
 iroh = { workspace = true }
 libc = { workspace = true }
@@ -51,6 +52,7 @@ memchr = { workspace = true }
 notify = "9"
 plist = { workspace = true }
 png = { workspace = true }
+regex = { workspace = true }
 # The search index kept between servers (search/saved.rs); iroh-relay builds it with these
 # features already.
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
