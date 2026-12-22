@@ -524,11 +524,12 @@ function op(o: BotOp, report: Report, done?: string): void {
   );
 }
 
-/** Archive and restore leave the bot's own pause setting alone. */
+/** Archive and restore leave the bot's own pause setting alone. One on another of your machines is
+ *  restored only there, so archiving it offers no Undo. */
 export async function setBotArchived(b: BotItem, archived: boolean, report: Report | null): Promise<void> {
   await botOp({ op: 'archive', id: b.id, archived });
   const message = archived ? `Archived ${b.name}.` : `Restored ${b.name}.${b.paused ? ' Its schedules stay paused.' : ''}`;
-  if (!report?.undo) return report?.info(message);
+  if (!report?.undo || b.id.startsWith('@')) return report?.info(message);
   report.undo({
     message,
     icon: archived ? 'archive' : 'arrow-back-up',
