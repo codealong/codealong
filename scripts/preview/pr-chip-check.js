@@ -290,12 +290,17 @@
       // worktree puts it: the second click selects what's selected already.
       if (grouped) {
         var laneId = hit.row.id.slice('row-'.length).split('::')[0];
-        var worktree = function () { return all('.ca-prinsp .ca-wtchip').filter(function (c) { return (c.title || '').indexOf(laneId) === 0; })[0]; };
+        // On the line of where the PR comes from (LaneName.tsx), whose tooltip's first line ends with
+        // the worktree's path as `tildePath` writes it.
+        var path = laneId.replace(/^\/Users\/[^/]+(?=\/|$)/, '~');
+        var names = function () { return all('.ca-prinsp-meta button.ca-sessinsp-lane'); };
+        var whose = function (c) { return c.title.split('\n')[0].replace(/^Show .+?: /, ''); };
+        var worktree = function () { return names().filter(function (c) { return whose(c) === path; })[0]; };
         var round = function (show, what) {
           show();
           return wait(400).then(function () {
             var wt = worktree();
-            check(what + ': the PR’s panel names the worktree', !!wt, all('.ca-prinsp .ca-wtchip').map(function (c) { return (c.title || '').split('\n')[0]; }).join(' | '));
+            check(what + ': the PR’s panel names the worktree', !!wt, names().map(whose).join(' | ') + ', not ' + path);
             if (!wt) return false;
             var at = selected();
             wt.click();
