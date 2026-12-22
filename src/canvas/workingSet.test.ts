@@ -423,6 +423,19 @@ describe('edgeLabelPos', () => {
     expect(edgeLabelScale(2)).toBe(1);
   });
 
+  it('keeps a label by its own connector when one already placed is far away', () => {
+    const from = { x: 0, y: 0, w: 296, h: 120 };
+    const far = { x: 0, y: 2400, w: 296, h: 120 };
+    const beside = { x: 316, y: 0, w: 296, h: 120 };
+    for (const zoom of [0.25, 0.45, 0.85, 1]) {
+      const scale = edgeLabelScale(zoom);
+      const first = edgeLabelPos(connector(from, far), 'same worktree', [from, far, beside], [], scale);
+      const second = edgeLabelPos(connector(from, beside), 'same worktree', [from, far, beside], [first.box], scale);
+      // The connector runs at y = 60: within a card and a label of it.
+      expect(Math.abs(second.y - 60), `at ${zoom}`).toBeLessThan(120 + 20 * scale);
+    }
+  });
+
   it('never puts a label on another, however many a card has and however far the map is zoomed out', () => {
     for (const cols of [2, 3])
       for (const gap of [14, 24, 34])

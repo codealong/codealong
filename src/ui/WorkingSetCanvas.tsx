@@ -49,10 +49,11 @@ import {
   type WorkingNode,
   type WorkingSetPrefs,
 } from '../canvas/workingSet';
-import { edgeLabelPos, edgeLabelScale } from '../canvas/workingSetLayout';
+import { edgeLabelScale } from '../canvas/workingSetLayout';
 import { CardFace } from './card/CardFace';
 import { cx, Icon } from './primitives';
 import { WorkingSetClusterPanel } from './WorkingSetClusterPanel';
+import { WorkingSetEdgeLabels, type LabelledEdge } from './WorkingSetEdgeLabels';
 import { EMPTY_MAP, mapToPrefs, nodeMenuSpec, PREFS_BY_PROJECT, prefsToMap, pullInMenuSpec } from './workingSetMenus';
 
 const MIN_ZOOM = 0.25;
@@ -192,6 +193,7 @@ export function WorkingSetCanvas({
   const rootRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const zoomLabelRef = useRef<HTMLButtonElement>(null);
+  const labelScaleRef = useRef<((scale: number) => void) | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
   const drag = useRef<DragState | null>(null);
   const fittedProject = useRef<string | null>(null);
@@ -220,8 +222,8 @@ export function WorkingSetCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
       worldRef.current.style.setProperty('--z', String(c.zoom));
-      worldRef.current.style.setProperty('--label-scale', edgeLabelScale(c.zoom).toFixed(3));
     }
+    labelScaleRef.current?.(edgeLabelScale(c.zoom));
     if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(c.zoom * 100)}%`;
   }, []);
 
@@ -816,13 +818,10 @@ export function WorkingSetCanvas({
   const urgentTotal = graph.nodes.filter((n) => n.action.tier === 'urgent').length;
   const actionTotal = graph.actionOrder.length;
 
-  const { inactiveEdges, activeEdges, activeLabels } = useMemo(() => {
+  const { inactiveEdges, activeEdges, labelledEdges, cardBoxes } = useMemo(() => {
     const inactive: { e: WorkingEdge; d: string; arrow: string | null }[] = [];
     const active: { e: WorkingEdge; d: string; arrow: string | null }[] = [];
-    const labelsOut: { id: string; text: string; x: number; y: number }[] = [];
-    const allCardBoxes = [...liveBoxes.values()];
-    const placedLabelBoxes: NodeBox[] = [];
-    const labelScale = edgeLabelScale(cam.current.zoom);
+    const labelled: LabelledEdge[] = [];
 
     const labelFocusId = hoveredId ?? (selection.size === 1 ? [...selection][0] : null);
     for (const e of graph.edges) {
@@ -838,16 +837,13 @@ export function WorkingSetCanvas({
       if (isAct) {
         active.push(item);
         if (e.label && labelFocusId && (e.from === labelFocusId || e.to === labelFocusId)) {
-          const text = e.label.slice(0, 24);
-          const pos = edgeLabelPos(curve, text, allCardBoxes, placedLabelBoxes, labelScale);
-          placedLabelBoxes.push(pos.box);
-          labelsOut.push({ id: e.id, text, x: pos.x, y: pos.y });
+          labelled.push({ id: e.id, text: e.label.slice(0, 24), curve });
         }
       } else {
         inactive.push(item);
       }
     }
-    return { inactiveEdges: inactive, activeEdges: active, activeLabels: labelsOut };
+    return { inactiveEdges: inactive, activeEdges: active, labelledEdges: labelled, cardBoxes: [...liveBoxes.values()] };
   }, [graph.edges, liveBoxes, focusIds, hoveredId, selection]);
 
   return (
@@ -1047,19 +1043,7 @@ export function WorkingSetCanvas({
             ))}
           </svg>
         )}
-        {activeLabels.length > 0 && (
-          <div className="ca-ws-labels" aria-hidden="true">
-            {activeLabels.map((l) => (
-              <div
-                key={l.id}
-                className="ca-ws-edge-label"
-                style={{ transform: `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, -50%) scale(var(--label-scale, 1))` }}
-              >
-                {l.text}
-              </div>
-            ))}
-          </div>
-        )}
+        <WorkingSetEdgeLabels edges={labelledEdges} boxes={cardBoxes} scaleRef={labelScaleRef} />
         {marquee && <div className="ca-cv-marquee" style={{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: marquee.w, height: marquee.h }} />}
       </div>
 

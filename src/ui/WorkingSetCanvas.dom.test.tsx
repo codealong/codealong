@@ -94,16 +94,6 @@ describe('WorkingSetCanvas', () => {
     expect(edgeLabels[0]?.textContent).toBe('refs');
     expect(labelLayer && lastCard && !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
-    // Zoomed out as far as the map goes, a label is still drawn at its own size on screen
-    const world = el.querySelector<HTMLElement>('.ca-ws-world');
-    const zoomOut = el.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]');
-    act(() => {
-      for (let i = 0; i < 20; i++) zoomOut?.click();
-    });
-    const zoom = Number(world?.style.getPropertyValue('--z'));
-    expect(zoom).toBeLessThan(0.3);
-    expect(Number(world?.style.getPropertyValue('--label-scale')) * zoom).toBeCloseTo(1, 2);
-
     // Action-only spotlight fades the non-actionable working card
     const spotlight = el.querySelector<HTMLButtonElement>('.ca-ws-pill');
     act(() => spotlight?.click());
@@ -120,6 +110,65 @@ describe('WorkingSetCanvas', () => {
     const undoFn = onUndo.mock.calls[0][1] as () => void;
     act(() => undoFn());
     expect(el.querySelectorAll('.ca-ws-card').length).toBe(2);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('places the labels again as the map zooms, at their own size and never one on another', () => {
+    window.localStorage.clear();
+    const el = document.body.appendChild(document.createElement('div'));
+    Object.defineProperty(el, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: 800, configurable: true });
+    const root = createRoot(el);
+    // One worktree's sessions are each joined to the others: the selected one has several labels.
+    const sessions = ['a', 'b', 'c', 'd', 'e'].map((id) => fx.session({ key: `claude:a:${id}`, id, title: `Kestrel ${id}`, status: 'working' }));
+    const entities = entitiesOf(null, [fx.lane({ id: 'l1', repo: 'atlas', branch: 'kestrel', sessions })], [], () => true);
+    act(() =>
+      root.render(
+        <WorkingSetCanvas
+          entities={entities}
+          schedules={[]}
+          prs={[]}
+          todos={[]}
+          labels={new Map()}
+          now={fx.NOW}
+          project="Demo"
+          query=""
+          onSelect={vi.fn()}
+          onOpen={vi.fn()}
+          menuFor={() => []}
+          onToast={vi.fn()}
+          onUndo={vi.fn()}
+          keys={{ current: (_e: KeyboardEvent) => false }}
+        />,
+      ),
+    );
+    const card = el.querySelector<HTMLElement>('.ca-ws-card');
+    act(() => {
+      card?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+      card?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    });
+    // Where each label is on screen, by the transform it's drawn with: jsdom lays nothing out, so
+    // the map doesn't fit itself either, and is at 100% until it's zoomed.
+    const drawn = () => {
+      const zoom = Number(el.querySelector<HTMLElement>('.ca-ws-world')?.style.getPropertyValue('--z')) || 1;
+      return [...el.querySelectorAll<HTMLElement>('.ca-ws-edge-label')].map((l) => {
+        const [, x, y, scale] = /^translate\((\S+)px, (\S+)px\).* scale\((\S+)\)$/.exec(l.style.transform)!.map(Number);
+        return { x: x * zoom, y: y * zoom, h: 20 * scale * zoom, w: 80 * scale * zoom, zoom };
+      });
+    };
+    const zoomOut = el.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]');
+    for (let i = 0; i < 12; i++) {
+      const at = drawn();
+      expect(at.length).toBeGreaterThan(2);
+      at.forEach((a, n) => {
+        expect(a.h).toBeCloseTo(20 * Math.max(1, a.zoom), 0);
+        for (const b of at.slice(n + 1)) expect(Math.abs(a.x - b.x) < a.w && Math.abs(a.y - b.y) < a.h, `labels apart at ${a.zoom}`).toBe(false);
+      });
+      act(() => zoomOut?.click());
+    }
+    expect(drawn()[0].zoom).toBeCloseTo(0.25);
 
     act(() => root.unmount());
     el.remove();
