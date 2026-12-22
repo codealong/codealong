@@ -110,3 +110,8 @@
   color: var(--pr-open);
   background: var(--pr-open-tint);
 }
+
+/* On one line, what a waiting todo waits on is what's to be judged there: its title gives way to it. */
+.ca-todorow.is-slim .ca-lane-line1:has(> .ca-lane-detail) > .ca-todorow-title {
+  max-width: 48%;
+}

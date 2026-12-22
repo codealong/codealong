@@ -97,15 +97,15 @@ describe('SchedulesView sections', () => {
 // On one line a row reads as a todo's does: its name, then when it runs and what it does as one
 // quiet run of words that gives way first, and its chips and next run at the line's end.
 describe('a schedule on one line', () => {
-  it('says when and what it does in one run of words after its name, then when it runs next', () => {
+  it('says when it runs after its name, then how far off its next run is, and leaves what it does to its panel', () => {
     const host = mount([item({ id: 's-run' })]);
     const line = host.querySelector('.ca-schedrow .ca-lane-line1')!;
     const parts = [...line.children].map((el) => el.className.split(' ').find((c) => c.startsWith('ca-')));
-    expect(parts).toEqual(['ca-lane-headline', 'ca-lane-detail', 'ca-chips', 'ca-schedrow-next']);
+    expect(parts).toEqual(['ca-lane-headline', 'ca-lane-detail', 'ca-rowend']);
     const detail = line.querySelector('.ca-lane-detail')!;
-    expect(detail.textContent).toMatch(/^Weekdays at 9:00 · New session in /);
-    expect(detail.querySelector('.ca-schedrow-does')).not.toBeNull();
-    expect(line.querySelector('.ca-schedrow-next')?.textContent).toBe('Next in 1h');
+    expect(detail.textContent).toBe('Weekdays at 9:00');
+    expect(detail.getAttribute('title')).toMatch(/New session in /);
+    expect(line.querySelector('.ca-schedrow-next')?.textContent).toBe('in 1h');
   });
 
   it('keeps what it does for the second line on two', () => {

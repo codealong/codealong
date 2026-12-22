@@ -9,8 +9,8 @@
 // harnesses keep themselves (a Claude Code session's loop, a Codex app automation), read only, each
 // with the session it wakes; and last, folded, the finished ones (`scheduleSections`). The View
 // menu over the list sorts the ones Codealong keeps (`SCHEDULE_SORTS`), puts each on two lines or
-// one (`SCHEDULE_ROWS`: on one, its name, then when and what it does as one quiet run of words that
-// gives way first, as a todo's or a session's line does, and its chips and next run at the end),
+// one (`SCHEDULE_ROWS`: on one, its name, then when it runs and who it wakes as one quiet run of words
+// that gives way first, and at the end what went wrong, how far off its next run is and its project),
 // and groups them under the projects, repos or worktrees they run in, or the bots they wake
 // (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), each section's among themselves. Above
 // them all, under Not run by this version, the ones in schedules.json this version can't read
@@ -21,9 +21,11 @@ import { ago, absolute } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
 import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { neverRan, runsIn, scheduleWakes, scheduleWhen } from '../rowEnds';
 import type { HarnessSchedule, ScheduleItem, UnreadSchedule } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { rowsOptions, type ListOption } from './ListBar';
+import { ProjectTile } from './RowEnd';
 import { Chip, cx, Icon, Row, SectionHeader, SessionEmblem } from './primitives';
 
 /** Sort's choices over Schedules (schedules.ts `ScheduleSort`): the finished keep the latest to
@@ -70,6 +72,8 @@ export interface SchedulesViewProps {
   sessionTitle: (key: string) => string | null;
   /** A bot's name by its id, for a schedule that wakes one (`To::Bot`). */
   botName?: (id: string) => string | null;
+  /** The project a schedule is in (schedules.ts `scheduleProject`). */
+  projectOf?: (item: ScheduleItem) => string | null;
   /** The finished schedules are listed, not folded away. */
   showFinished: boolean;
   onToggleFinished: () => void;
@@ -115,25 +119,82 @@ function FoldingSection({ label, count, hint, folded = false, onFold, rows }: { 
   );
 }
 
-/** A row's quiet words after its name: when it runs, and on one line what it does after that, one
- *  run of words that gives way before anything else on the line (rows.css .ca-lane-detail). */
-function ScheduleDetail({ when, does }: { when: string; does: ReactNode }) {
+/** A row's quiet words after its name: when it runs, and on one line who or what it wakes, one run
+ *  of words that gives way before anything else on the line (rows.css .ca-lane-detail). */
+function ScheduleDetail({ when, wakes, title }: { when: string; wakes?: string | null; title?: string }) {
   return (
-    <span className="ca-lane-detail">
+    <span className="ca-lane-detail" title={title}>
       {when}
-      {does && ' · '}
-      {does}
+      {wakes && ` · ${wakes}`}
     </span>
   );
 }
 
-/** The end of a row on one line: its chips, then when it runs next. */
-function LineEnd({ chips, next }: { chips: ReactNode; next: string }) {
+/** The end of a row on one line (RowEnd.css): what went wrong, how far off its next run is, in a
+ *  column so times read down it, and its project. */
+function LineEnd({ chips, next, title, project, children }: { chips: ReactNode; next: string; title: string; project: string | null; children?: ReactNode }) {
   return (
+    <span className="ca-rowend">
+      <span className="ca-rowend-words">
+        {children && <span className="ca-rowend-word">{children}</span>}
+        <span className="ca-rowend-who">{chips}</span>
+      </span>
+      <span className="ca-schedrow-next is-column" title={title}>
+        {next}
+      </span>
+      <ProjectTile project={project} />
+    </span>
+  );
+}
+
+/** One a harness keeps itself, read only: a click selects it, and a double-click opens it where it
+ *  lives. */
+function HarnessRow({ h, now, slim, selected, onSelect, onOpenHarness }: { h: HarnessSchedule; now: number; slim: boolean; selected: boolean; onSelect: (id: string) => void; onOpenHarness: (h: HarnessSchedule) => void }) {
+  const next = h.paused ? 'Paused' : nextWords({ paused: false, nextAt: h.nextAt, when: { kind: 'time', rule: '' } }, now);
+  const does = (
+    <span className="ca-schedrow-does" title={`${h.lasts}\n\n${h.prompt}`}>
+      {HARNESS_WORD[h.harness]} {h.kind.toLowerCase()}
+    </span>
+  );
+  const chips = (
     <>
-      <span className="ca-chips ca-lane-tags">{chips}</span>
-      {next && <span className="ca-schedrow-next">{next}</span>}
+      {h.problem && (
+        <Chip className="ca-schedrow-problem" title={h.problem}>
+          Can’t run
+        </Chip>
+      )}
+      {/* Its account last, as a session's is. */}
+      <Chip title={`On ${h.account}`}>{h.account}</Chip>
     </>
+  );
+  return (
+    <Row
+      id={scheduleRowId(h.key)}
+      label={h.name}
+      selected={selected}
+      className={cx('ca-lane', 'is-item', 'ca-schedrow', 'is-harness', slim && 'is-slim', h.paused && 'is-paused', !!h.problem && 'is-problem')}
+      onSelect={() => onSelect(h.key)}
+      onOpen={() => onOpenHarness(h)}
+    >
+      <div className="ca-seg ca-seg-glyph">
+        <Icon name={h.problem ? 'alert' : h.paused ? 'player-pause' : 'clock'} size={14} className="ca-schedrow-glyph" />
+      </div>
+      <div className="ca-seg ca-seg-main">
+        <div className="ca-lane-line1">
+          <span className="ca-lane-headline ca-schedrow-name">{h.name}</span>
+          <ScheduleDetail when={h.whenWords} wakes={slim ? `${HARNESS_WORD[h.harness]} ${h.kind.toLowerCase()}` : null} title={`${h.lasts}\n\n${h.prompt}`} />
+          {slim && <LineEnd chips={chips} next={runsIn(h, now)} title={next} project={null} />}
+        </div>
+        {!slim && (
+          <div className="ca-lane-line2">
+            {does}
+            <span className="ca-chips ca-lane-lead">{chips}</span>
+            {next && <span className="ca-lane-right ca-schedrow-next">{next}</span>}
+          </div>
+        )}
+      </div>
+      <div className="ca-seg ca-seg-age" />
+    </Row>
   );
 }
 
@@ -149,8 +210,8 @@ function UnreadRow({ item: u, slim, selected, botName, onSelect }: { item: Unrea
       <div className="ca-seg ca-seg-main">
         <div className="ca-lane-line1">
           <span className="ca-lane-headline ca-schedrow-name">{unreadName(u)}</span>
-          <ScheduleDetail when={u.why} does={slim ? kept : null} />
-          {slim && <LineEnd chips={null} next="Not run" />}
+          <ScheduleDetail when={u.why} />
+          {slim && <LineEnd chips={null} next="" title="" project={null}>Not run</LineEnd>}
         </div>
         {!slim && (
           <div className="ca-lane-line2">
@@ -165,7 +226,7 @@ function UnreadRow({ item: u, slim, selected, botName, onSelect }: { item: Unrea
 }
 
 export function SchedulesView(props: SchedulesViewProps) {
-  const { listing, groupActs, sort, slim, harnessItems, unreadItems = [], problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
+  const { listing, groupActs, sort, slim, harnessItems, unreadItems = [], problem, now, selectedId, sessionShown, sessionTitle, botName, projectOf, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
   const list = useRef<HTMLDivElement>(null);
   const { grouped } = listing;
   const allGroups = grouped ? groupsOf(grouped) : [];
@@ -260,8 +321,12 @@ export function SchedulesView(props: SchedulesViewProps) {
           <div className="ca-lane-line1">
             <SessionEmblem emblem={s.emblem} of={s.id} />
             <span className="ca-lane-headline ca-schedrow-name">{s.name}</span>
-            <ScheduleDetail when={s.whenWords} does={slim ? does : null} />
-            {slim && <LineEnd chips={chips} next={next} />}
+            {slim ? <ScheduleDetail when={scheduleWhen(s, now)} wakes={scheduleWakes(s, sessionTitle, botName)} title={`${s.whenWords} · ${doesWords(s, sessionTitle, botName)}\n\n${s.run.prompt}`} /> : <ScheduleDetail when={s.whenWords} />}
+            {slim && (
+              <LineEnd chips={chips} next={done ? '' : runsIn(s, now)} title={next} project={projectOf?.(s) ?? null}>
+                {neverRan(s) && 'Not run yet'}
+              </LineEnd>
+            )}
           </div>
           {!slim && (
             <div className="ca-lane-line2">
@@ -274,55 +339,6 @@ export function SchedulesView(props: SchedulesViewProps) {
         <div className="ca-seg ca-seg-age" title={added ? `Added ${absolute(s.createdAt)}${last ? `; ${OUTCOME_WORD[last.outcome].toLowerCase()} ${absolute(last.at)}` : ''}` : last ? `${OUTCOME_WORD[last.outcome]} ${absolute(last.at)}: ${last.why}` : 'Hasn’t run yet'}>
           {added ? ago(s.createdAt, now) : last ? ago(last.at, now) : ''}
         </div>
-      </Row>
-    );
-  };
-  const harnessRow = (h: HarnessSchedule) => {
-    const next = h.paused ? 'Paused' : nextWords({ paused: false, nextAt: h.nextAt, when: { kind: 'time', rule: '' } }, now);
-    const does = (
-      <span className="ca-schedrow-does" title={`${h.lasts}\n\n${h.prompt}`}>
-        {HARNESS_WORD[h.harness]} {h.kind.toLowerCase()}
-      </span>
-    );
-    const chips = (
-      <>
-        {h.problem && (
-          <Chip className="ca-schedrow-problem" title={h.problem}>
-            Can’t run
-          </Chip>
-        )}
-        {/* Its account last, as a session's is. */}
-        <Chip title={`On ${h.account}`}>{h.account}</Chip>
-      </>
-    );
-    return (
-      <Row
-        key={h.key}
-        id={scheduleRowId(h.key)}
-        label={h.name}
-        selected={h.key === selectedId && !sessionShown}
-        className={cx('ca-lane', 'is-item', 'ca-schedrow', 'is-harness', slim && 'is-slim', h.paused && 'is-paused', !!h.problem && 'is-problem')}
-        onSelect={() => onSelect(h.key)}
-        onOpen={() => onOpenHarness(h)}
-      >
-        <div className="ca-seg ca-seg-glyph">
-          <Icon name={h.problem ? 'alert' : h.paused ? 'player-pause' : 'clock'} size={14} className="ca-schedrow-glyph" />
-        </div>
-        <div className="ca-seg ca-seg-main">
-          <div className="ca-lane-line1">
-            <span className="ca-lane-headline ca-schedrow-name">{h.name}</span>
-            <ScheduleDetail when={h.whenWords} does={slim ? does : null} />
-            {slim && <LineEnd chips={chips} next={next} />}
-          </div>
-          {!slim && (
-            <div className="ca-lane-line2">
-              {does}
-              <span className="ca-chips ca-lane-lead">{chips}</span>
-              {next && <span className="ca-lane-right ca-schedrow-next">{next}</span>}
-            </div>
-          )}
-        </div>
-        <div className="ca-seg ca-seg-age" />
       </Row>
     );
   };
@@ -360,10 +376,10 @@ export function SchedulesView(props: SchedulesViewProps) {
         >
           <FoldingSection label="Not run by this version" count={unreadItems.length} hint="It can’t read them, and keeps them as they are" rows={() => unreadItems.map((u) => <UnreadRow key={unreadKey(u)} item={u} slim={slim} selected={unreadKey(u) === selectedId && !sessionShown} botName={botName} onSelect={onSelect} />)} />
           <FoldingSection count={section(ALL_ROWS).length} rows={() => rowsOf(ALL_ROWS)} />
-          <FoldingSection label="Repeating" count={section('active').length} hint="Each keeps running until you pause it" folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
-          <FoldingSection label="One-off" count={section('oneOff').length} hint="Each stops after its first run" folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
-          <FoldingSection label="Paused" count={section('paused').length} hint="Off until you turn them back on" folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />
-          <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map(harnessRow)} />
+          <FoldingSection label="Repeating" count={section('active').length} folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
+          <FoldingSection label="One-off" count={section('oneOff').length} folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
+          <FoldingSection label="Paused" count={section('paused').length} folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />
+          <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map((h) => <HarnessRow key={h.key} h={h} now={now} slim={slim} selected={h.key === selectedId && !sessionShown} onSelect={onSelect} onOpenHarness={onOpenHarness} />)} />
           <FoldingSection label="Finished" count={finished.length} folded={shut('finished')} onFold={foldFor('finished')} rows={() => rowsOf('finished')} />
           {groupDrag.ghost}
         </div>

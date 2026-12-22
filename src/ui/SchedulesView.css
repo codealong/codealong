@@ -65,3 +65,8 @@
   flex: none;
   margin-top: 1px;
 }
+
+/* On one line names start at one place, whether or not a schedule has a picture. */
+.ca-schedlist:has(.ca-emblem) .ca-schedrow.is-slim .ca-lane-line1:not(:has(> .ca-emblem)) {
+  padding-left: 24px;
+}

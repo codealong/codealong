@@ -85,3 +85,24 @@
 .ca-prglyph.is-attn { color: var(--attn); }
 .ca-prglyph.is-pass { color: var(--pr-open); }
 .ca-prglyph.is-merged { color: var(--pr-merged); }
+
+/* When a todo is due, and how far off a schedule's next run is: a column each, read down. */
+.ca-todoend-due,
+.ca-schedrow-next.is-column {
+  min-width: 60px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ca-schedrow-next.is-column {
+  min-width: 44px;
+}
+.ca-todoend-due.is-overdue { color: var(--alert); }
+.ca-todoend-due.is-today { color: var(--attn); }
+.ca-todoend-on { display: inline-flex; }
+.ca-rowend .ca-chip.ca-schedrow-queued,
+.ca-schedrow.is-harness .ca-rowend .ca-chip:not(.ca-schedrow-problem) {
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}

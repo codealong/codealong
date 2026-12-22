@@ -5,15 +5,19 @@
 // ones folded at its foot. A click on one there shows it in the panel, its arrow
 // opens it on GitHub, and a right-click has its menu. A click on the icon is the row's.
 
-import { useContext, useMemo, useState, type MouseEvent } from 'react';
+import { createContext, useContext, useMemo, useState, type MouseEvent } from 'react';
 import { ago } from '../format';
-import { isOpenPr } from '../lanes';
+import { isOpenPr, workedOn } from '../lanes';
+import type { PrSessionsElsewhere } from '../boardLists';
 import { prRefOf } from '../prLinks';
 import { prStand, staleWords, worstFirst } from '../prStatus';
 import type { Pr, PrItem } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { BoardPrs, cx, Icon, PR_WORD } from './primitives';
 import { usePrCard } from './PrLink';
+
+/** The PRs other Macs of yours say their sessions worked on (boardLists.ts `prSessionsOf`). */
+export const PrsElsewhere = createContext<PrSessionsElsewhere | undefined>(undefined);
 
 export interface PrActs {
   onMenu?: (pr: Pr) => void;
@@ -43,10 +47,10 @@ function PrGlyph({ pr, size = 14 }: { pr: RowPr; size?: number }) {
 
 /** The icon, in a place of its own whether or not the row has a PR, so they line up. A merged or
  *  closed one is left to the session's panel. */
-export function SessionPrs({ prs, sessionKey, now, acts }: { prs: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+export function SessionPrs({ prs, sessionKeys, now, acts }: { prs: readonly RowPr[]; sessionKeys: readonly string[]; now: number; acts: PrActs }) {
   const open = prs.filter(isOpenPr);
   if (open.length === 0) return <span className="ca-rowend-pr" />;
-  return open.length === 1 ? <OnePr pr={open[0]} acts={acts} /> : <ManyPrs open={open} sessionKey={sessionKey} now={now} acts={acts} />;
+  return open.length === 1 ? <OnePr pr={open[0]} acts={acts} /> : <ManyPrs open={open} sessionKeys={sessionKeys} now={now} acts={acts} />;
 }
 
 /** Where a PR stands in words, its state's where nothing holds it up. */
@@ -92,13 +96,13 @@ function menuOf(pr: Pr, acts: PrActs, close: () => void) {
   };
 }
 
-function ManyPrs({ open, sessionKey, now, acts }: { open: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+function ManyPrs({ open, sessionKeys, now, acts }: { open: readonly RowPr[]; sessionKeys: readonly string[]; now: number; acts: PrActs }) {
   const card = useHoverCard();
   return (
     <span ref={(el) => void (card.anchor.current = el)} className="ca-rowend-pr" aria-label={`${count(open.length, 'open PR')}. ${said(open[0])}`} onMouseEnter={card.show} onMouseLeave={card.hide}>
       <PrGlyph pr={open[0]} />
       <span className="ca-rowend-count">{open.length}</span>
-      {card.open && <SessionPrsCard card={card} open={open} sessionKey={sessionKey} now={now} acts={acts} />}
+      {card.open && <SessionPrsCard card={card} open={open} sessionKeys={sessionKeys} now={now} acts={acts} />}
     </span>
   );
 }
@@ -117,13 +121,15 @@ export function prFactWords(pr: RowPr): string[] {
   ].filter(Boolean);
 }
 
-function SessionPrsCard({ card, open, sessionKey, now, acts }: { card: HoverCardState; open: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+function SessionPrsCard({ card, open, sessionKeys, now, acts }: { card: HoverCardState; open: readonly RowPr[]; sessionKeys: readonly string[]; now: number; acts: PrActs }) {
   const board = useContext(BoardPrs);
   const [unfolded, setUnfolded] = useState(false);
-  // Its helpers' too, as the open ones are: a bot opens few itself.
+  const elsewhere = useContext(PrsElsewhere);
+  // A helper's PR is its session's only while open, unless the session took it over (lanes.ts
+  // `sessionPrs`), as the board links them.
   const done = useMemo(
-    () => [...board.values()].filter((p) => !isOpenPr(p) && p.sessions.some((x) => x.key === sessionKey)).sort((a, b) => (b.mergedAt ?? b.closedAt ?? b.updatedAt) - (a.mergedAt ?? a.closedAt ?? a.updatedAt)),
-    [board, sessionKey],
+    () => [...board.values()].filter((p) => !isOpenPr(p) && sessionKeys.some((k) => { const w = workedOn(p, k, elsewhere); return !!w && !w.viaHelper; })).sort((a, b) => (b.mergedAt ?? b.closedAt ?? b.updatedAt) - (a.mergedAt ?? a.closedAt ?? a.updatedAt)),
+    [board, sessionKeys, elsewhere],
   );
   const merged = done.filter((p) => p.state === 'merged').length;
   const closed = done.length - merged;

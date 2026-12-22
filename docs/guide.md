@@ -1880,7 +1880,11 @@ that needs you is never folded away in one (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)); Merged & closed stays at the end, grouped among
 its own. Sorted by when they were opened, each heading's PRs are the newest first, and with no
 groups all of them, snoozed ones too. Merged & closed is folded at the end
-either way, each launch, until its heading's caret opens it. Any other heading's caret folds its PRs
+either way, each launch, until its heading's caret opens it. On one line, as it
+starts, a row is the PR's number and title, then what stands in its way and whose move it is: one of
+yours by what holds it up (1 check fails, Conflicts), who it waits on, or that no review is asked;
+someone else's by its author, in grey since it isn't yours to fix. Its icon says a failing check or
+an approval; its panel has the checks, the labels and the diff. Any other heading's caret folds its PRs
 (Pinned's too), and they stay folded across launches until it opens them, a search, or a PR of
 theirs shown from elsewhere.
 
@@ -2690,7 +2694,10 @@ Work you mean to hand an agent. Each todo has a title, a description that can ho
 any other files (paste, drop or attach them; files copied in the Finder paste too) and reads as
 Markdown, as it will as the prompt that starts its session (its headings, lists, code and bold drawn
 as such, its lines kept as typed; click it to edit the text, or select its words to copy), colored labels,
-and a status: Todo, In progress (an agent is on it) or Done. The list has In progress, In review,
+and a status: Todo, In progress (an agent is on it) or Done. On one line, as it starts, its row says what
+it waits on after its title, then what's wrong with its PRs, the agents on it (No agent for one in
+progress with none), its labels as dots, and in columns when it's due, its project and its open PRs
+as a session's row has them. The list has In progress, In review,
 Ready, Waiting and Done, each in your order, or, sorted by when they were added (Sort, in View over
 the list), the newest first, with Done still last; your order is kept for when they're sorted by
 status again, and they're reordered only then, under their headings. Each heading's caret folds its todos, and they stay folded
@@ -2805,9 +2812,10 @@ Codealong keeps, the one-offs and the paused among themselves: Next run, as it s
 soonest next run first, then the ones that watch or wait for an event, as they were made; Last run the
 one that ran latest first; Added the newest first, each row's age then saying when it was added
 rather than when it last ran; Name from A to Z. The finished keep the latest to finish first, and
-the harnesses' own their order. On one line, as it starts, a row reads as a todo's does: the
-schedule's name, then when it runs and what it does in grey, which give way first on a narrow
-list, and its marks and when it runs next at the line's end; on two, what it does and when next are
+the harnesses' own their order. On one line, as it starts, a row is the
+schedule's name, when it runs and the bot it wakes, then what went wrong (Can't run, Last run failed)
+or that it hasn't run yet, how far off its next run is (none for a watch, whose looks aren't runs)
+and its project; its panel has the command it watches and what it does. On two, what it does and when next are
 on a line of their own. Every schedule is under a heading that folds it: the ones that go on
 running under Repeating, then One-off, Paused, the harnesses' own and Finished; with no groups
 (None, in Group), every one that isn't finished is in one list under no heading, in Sort's order,

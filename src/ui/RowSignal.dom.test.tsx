@@ -434,9 +434,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
     );
     try {
       expect(todoView.el.querySelector('.ca-todorow-attached')).toBeNull();
-      const does = schedView.el.querySelector('.ca-schedrow-does');
-      expect(does).not.toBeNull();
-      expect(does?.classList.contains('ca-chip')).toBe(false);
+      expect(schedView.el.querySelector('.ca-schedrow .ca-lane-detail')?.textContent).toBe('Weekdays at 9:00');
     } finally {
       todoView.unmount();
       schedView.unmount();

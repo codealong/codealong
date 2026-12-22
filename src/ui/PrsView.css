@@ -76,11 +76,7 @@
 .ca-prrow-agents > .ca-sesschip .ca-sesschip-title {
   max-width: 156px;
 }
-/* On one line, its repo and standing at the line's end, after its labels (rows.css
-   .ca-lane-tags, PrLabels.css), which give way first, then its title. */
-.ca-prrow-end {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--chip-gap);
+/* On one line its number is a column, so the titles after it start at one place. */
+.ca-prrow.is-slim .ca-prrow-num {
+  min-width: 5ch;
 }

@@ -91,7 +91,7 @@ describe('the end of a one-line row', () => {
     vi.useFakeTimers();
     const onShow = vi.fn();
     const open = [pr(1), pr(2, { merge: 'conflicts' })];
-    const host = mount({ prs: open, all: [...open, pr(9, { state: 'merged', mergedAt: NOW - 5, sessions: [{ key: 's1', viaHelper: true }] as PrItem['sessions'] })], acts: { onShow } });
+    const host = mount({ prs: open, all: [...open, pr(9, { state: 'merged', mergedAt: NOW - 5 }), pr(8, { state: 'merged', sessions: [{ key: 's1', viaHelper: true }] as PrItem['sessions'] })], acts: { onShow } });
     const icon = host.querySelector<HTMLElement>('.ca-rowend-pr')!;
     icon.getClientRects = () => [new DOMRect(40, 40, 28, 20)] as unknown as DOMRectList;
     act(() => {
