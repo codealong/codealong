@@ -290,7 +290,7 @@ function HearingNow({ listenings, onShow }: { listenings: readonly BarListening[
  *  offers only a meeting's `roles`. `playing` are the apps to offer in place of everything the
  *  Mac plays; `children` go between the two, where the dialog asks for anything to add. Picking
  *  what it does picks what it hears to go with it (listening.ts `withRole`). */
-export function ListenChoices({ ask, set, playing, roles = ROLES, children }: { ask: Pick<ListenAsk, 'role' | 'start' | 'mic' | 'system' | 'apps'>; set: (next: Partial<ListenAsk>) => void; playing: HearingStatus['apps']; roles?: typeof ROLES; children?: ReactNode }) {
+export function ListenChoices({ ask, set, playing, roles = ROLES, leaveOut = false, children }: { ask: Pick<ListenAsk, 'role' | 'start' | 'mic' | 'system' | 'apps' | 'leaveOut'>; set: (next: Partial<ListenAsk>) => void; playing: HearingStatus['apps']; roles?: typeof ROLES; leaveOut?: boolean; children?: ReactNode }) {
   const role = roles.find((r) => r.id === ask.role) ?? roles[0];
   return (
     <>
@@ -317,6 +317,13 @@ export function ListenChoices({ ask, set, playing, roles = ROLES, children }: { 
           <CheckBox checked={ask.system} onChange={(on) => set({ system: on, apps: on ? ask.apps : [] })} />
           <span>Everyone else, from what this Mac plays</span>
         </label>
+        {ask.role === 'talk' && ask.mic && !ask.system && leaveOut && (
+          <label className="ca-listendlg-check">
+            <CheckBox checked={!!ask.leaveOut} onChange={(on) => set({ leaveOut: on })} />
+            <span>Leave out what this Mac plays</span>
+            <small>A podcast or video on speakers would read as you. It’s heard only to tell the two apart, and never sent. While someone in it is speaking, answers take up to three seconds longer.</small>
+          </label>
+        )}
         {ask.system && playing.length > 0 && (
           <div className="ca-listendlg-apps">
             <Seg
@@ -405,7 +412,7 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
       }
     >
       <div className="ca-dialog-body">
-        <ListenChoices ask={ask} set={set} playing={playing}>
+        <ListenChoices ask={ask} set={set} playing={playing} leaveOut={!asked.key.startsWith('@')}>
           <label className="ca-listendlg-field">
             <span>{ask.role === 'custom' ? 'What to do with it' : 'Anything to add'}</span>
             <textarea className="ca-listendlg-prompt" rows={ask.role === 'custom' ? 4 : 2} value={ask.prompt} placeholder={PROMPT_HINT[ask.role]} onChange={(e) => set({ prompt: e.target.value })} />

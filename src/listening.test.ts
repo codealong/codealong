@@ -113,8 +113,8 @@ describe('Listen now', () => {
 
   it('asks for what was asked last time, with what’s typed this time', () => {
     // A meeting's notes, of you and everyone else, until you've asked otherwise.
-    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, role: 'notes', system: true, prompt: 'On-site with Kestrel\nTrack what they ask for' });
-    expect(nowAsk({ role: 'coach', mic: true, system: false, start: true }, '')).toEqual({ ...ASK, role: 'coach', system: false, start: false, prompt: '' });
+    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, leaveOut: false, role: 'notes', system: true, prompt: 'On-site with Kestrel\nTrack what they ask for' });
+    expect(nowAsk({ role: 'coach', mic: true, system: false, start: true }, '')).toEqual({ ...ASK, leaveOut: false, role: 'coach', system: false, start: false, prompt: '' });
     // Starting a session on each request is the requests' alone.
     expect(nowAsk({ role: 'requests', mic: true, system: true, start: true }, '').start).toBe(true);
     // Your own needs words, and hearing needs something to hear: said as the dialog says them.
@@ -172,7 +172,7 @@ describe('Listen now', () => {
 describe('what macOS has to allow, before a listening starts', () => {
   const status = (over: { microphone?: string; systemAudio?: string } = {}) => ({ available: true, installed: true, microphone: 'allowed', systemAudio: 'allowed', ...over });
   // A meeting's, hearing you and the Mac.
-  const MEETING = { ...ASK, system: true };
+  const MEETING = { ...ASK, role: 'notes' as const, system: true };
   const settings = 'System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only.';
 
   it('says nothing when it’s all allowed, or not known', () => {
@@ -188,6 +188,11 @@ describe('what macOS has to allow, before a listening starts', () => {
     expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), MEETING)).toBe('macOS will ask whether Codealong may use the microphone, and whether it may hear what this Mac plays.');
     expect(macSays(status({ microphone: 'unasked', systemAudio: 'unasked' }), { ...MEETING, system: false })).toBe('macOS will ask whether Codealong may use the microphone.');
     expect(macSays(status({ systemAudio: 'unasked' }), { ...MEETING, system: false, apps: ['com.example.meet'] })).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
+  });
+
+  it('counts the Mac’s audio for a talk that leaves it out of your words', () => {
+    expect(macSays(status({ systemAudio: 'unasked' }), ASK)).toBe('macOS will ask whether Codealong may hear what this Mac plays.');
+    expect(macSays(status({ systemAudio: 'unasked' }), { ...ASK, leaveOut: false })).toBe('');
   });
 
   it('says what it isn’t letting Codealong do, with where that’s turned on', () => {

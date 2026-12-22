@@ -5586,7 +5586,13 @@ words still being said count, not only the lines they settle into), however soon
 and its message is headed `[Codealong · your user, out loud; reply here]`, not as the rest of
 Codealong's are, and says that what you said is yours to it, as a machine heard it: the session takes
 it as you'd typed it, and asks you rather than guess at a line that could mean something hard to
-undo. Talk that goes on without a pause is told once it has gone on for twice `tell_every`. The lines
+undo. Talk that goes on without a pause is told once it has gone on for twice `tell_every`.
+A podcast or video playing on this Mac's speakers would reach the microphone and read as you, so a talk
+hears what the Mac plays too, only to leave it out of your words, as a meeting's is (*Leave out what this Mac plays* in its *Listen…*, ticked to begin with, for that
+talk alone). None of it is shown, written down or sent. With the Mac quiet your words go as soon as you pause; while
+someone is speaking in what it plays they wait up to three seconds to be compared, and a line can still slip
+through. It can't leave out other people in the room, what another device plays, or, for a session
+that listens with another Mac's ear, what that Mac plays. The lines
 themselves are in the message while there are few, so the session answers in one step; after a
 long turn, when a lot was said meanwhile, it's pointed at them in the transcript. A session in
 the middle of a turn is told everything at once when the turn is over.

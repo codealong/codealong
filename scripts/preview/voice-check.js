@@ -101,12 +101,14 @@
     .then(function () {
       var lede = q('.ca-dialog-lede', dialog()).textContent;
       check('its dialog names the session, and asks first to talk with it, through the microphone alone', lede.indexOf('Voice A hears you as you talk') === 0 && box('You, through').checked && !box('Everyone else').checked, lede + ' / ' + box('You, through').checked + ', ' + box('Everyone else').checked);
+      check('and to leave out what this Mac plays, for this talk', box('Leave out what this Mac plays').checked);
       button(dialog(), 'Coach').click();
       return until(function () { return box('Everyone else').checked; }, 2000, 'a meeting’s role to hear everyone else');
     })
     .then(function () {
       var lede = q('.ca-dialog-lede', dialog()).textContent;
       check('for a meeting it hears everyone else too, and says it hears a meeting', lede.indexOf('Voice A hears a meeting') === 0 && box('You, through').checked && box('Everyone else').checked, lede);
+      check('which a meeting isn’t asked', dialog().textContent.indexOf('Leave out what') < 0);
       check('and offers to listen to one app that plays', !!button(dialog(), 'Only Meet'));
       box('You, through').click();
       box('Everyone else').click();
