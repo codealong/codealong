@@ -386,7 +386,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
     const todo = fx.todo({ id: 't1', project: 'Atlas', title: 'Ship it', description: 'See [image](img.png) for details' });
     const todoView = mount(
       <TodoView
-        sections={[{ id: 'ready', label: 'Ready', rows: [{ kind: 'todo', key: 't1', todo, labels: [], lane: null, primary: null, sessions: [], places: [], lastActivity: fx.NOW }] }]}
+        sections={[{ id: 'ready', label: 'Ready', rows: [{ kind: 'todo', key: 't1', todo, labels: [], lane: null, attended: false, primary: null, sessions: [], places: [], lastActivity: fx.NOW }] }]}
         todos={[todo]}
         sort="status"
         lines="one"

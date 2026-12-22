@@ -41,7 +41,7 @@ export function TodoEnd({ item, now, hint, onOpenSession, onShowPr, onOpenPr, on
   const keys = useMemo(() => (joined ? joined.split('\n') : []), [joined]);
   const prs = useTodoPrs(item, keys);
   const due = todoDue(todo, now);
-  const alone = todo.status === 'in-progress' && on.length === 0;
+  const alone = todo.status === 'in-progress' && !item.attended;
   // The ones at work or waiting on you first.
   const shown = [...on].sort((a, b) => Number(helperAtWork(b.session)) - Number(helperAtWork(a.session))).slice(0, 3);
   return (

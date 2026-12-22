@@ -364,7 +364,8 @@ export function useBoardLists(input: ListsInput) {
   }, [rawLanes, archived?.hydrated, archived?.items]);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const projectTodos = useMemo(() => todos.filter((t) => current === ALL_PROJECTS || t.project === current), [todos, current]);
-  const todoItems = useMemo(() => projectTodos.map((t) => todoItem(t, laneById, homes, labelById)), [projectTodos, laneById, homes, labelById]);
+  const everyHome = useMemo(() => sessionHomes(everyLane), [everyLane]);
+  const todoItems = useMemo(() => projectTodos.map((t) => todoItem(t, laneById, homes, labelById, everyHome)), [projectTodos, laneById, homes, labelById, everyHome]);
   const listedTodos = useMemo(() => todoItems.filter((r) => todoInQuery(r, query, said) && todoInFilter(r, filter)), [todoItems, query, said, filter]);
   const todoRows = useMemo(() => listedTodos.filter((r) => todoInFacets(r, facets)), [listedTodos, facets]);
   const todoLabels = useMemo(() => todoLabelOptions(listedTodos, labels, facets), [listedTodos, labels, facets]);

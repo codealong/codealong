@@ -4,7 +4,7 @@
 // and whether an agent is on it; for a schedule, when it runs, what it wakes and what went wrong.
 
 import { daysUntil, dueWords, type DueTone } from './due';
-import { agentApproves, prReady, prStand, type PrStand } from './prStatus';
+import { agentApproves, heldForAgent, prReady, prStand, staleWords, turnPill, type PrStand } from './prStatus';
 import { runsOnce } from './schedules';
 import type { PrItem, ScheduleItem, Todo } from './types';
 
@@ -15,21 +15,33 @@ export interface EndWord {
 
 /** Whose move a PR is and why, in a few words: yours by what holds it up, someone else's by its
  *  author first, in grey since it isn't yours to fix. Null where its icon or its heading (`section`)
- *  says it: a draft, or one of yours ready to merge under that heading. */
+ *  says it: a draft, or one of yours ready to merge under that heading. Pinned, grouped by place or
+ *  with no groups, no heading says it waits on your review, so its words do. */
 export function prEndWord(pr: PrItem, section?: string): EndWord | null {
   const stand = prStand(pr);
   if (!pr.mine) {
-    const says = pr.reviewRequested ? (agentApproves(pr) ? 'agent approves' : null) : (stand.says?.toLowerCase() ?? (prReady(pr) ? 'ready' : null));
+    const says = pr.reviewRequested ? reviewWord(pr, section) : (stand.says?.toLowerCase() ?? (prReady(pr) ? 'ready' : null));
     const text = [pr.author, says].filter(Boolean).join(' · ');
     return text ? { text } : null;
   }
+  // Changes asked for say whose move it is now, once a check that fails or a conflict is out of the way.
+  const turn = pr.checks.failed > 0 || pr.merge === 'conflicts' ? null : turnPill(pr);
+  if (turn) return { text: turn.text, tone: turn.tone === 'attn' ? 'attn' : 'plain' };
   if (stand.says) return { text: stand.says, tone: stand.tone };
   if (pr.state === 'draft') return null;
   const asked = pr.reviewersAsked ?? [];
   if (asked.length > 0) return { text: `Waits on ${asked.join(', ')}` };
+  if (staleWords(pr)) return { text: 'Stale approval', tone: 'attn' };
   if (prReady(pr)) return pr.state !== 'approved' ? { text: 'No review asked' } : section === 'ready' ? null : { text: 'Ready to merge' };
   if (pr.checks.pending > 0) return { text: `${pr.checks.pending} ${pr.checks.pending === 1 ? 'check' : 'checks'} running` };
   return null;
+}
+
+/** What a PR that asks for your review waits on: the agent's word, then yours. */
+function reviewWord(pr: PrItem, section?: string): string | null {
+  if (agentApproves(pr)) return 'agent approves';
+  if (section === 'requested' || section === 'agent') return null;
+  return heldForAgent(pr) ? 'agent reviewing' : 'your review';
 }
 
 /** What a todo waits on, or what its review is to look at: its row's words after its title. */
