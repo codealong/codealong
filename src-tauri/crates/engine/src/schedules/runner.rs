@@ -244,7 +244,7 @@ pub fn spawn(engine: Handle, peers: crate::peers::Peers) {
         .spawn(move || loop {
             let _ = rx.recv_timeout(TICK);
             while rx.try_recv().is_ok() {}
-            let (board, team) = (engine.board(), crate::sharing::network::summaries(&engine));
+            let (board, team) = (engine.board(), crate::sharing::team::summaries(crate::sharing::network::running_sessions()));
             // Until the first scan is over, the board would make things there already look new.
             if board.loading {
                 continue;

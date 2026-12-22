@@ -136,17 +136,22 @@ pub fn counts(engine: &Handle) -> Result<BTreeMap<String, usize>> {
 
 // No message history, local board projection or presence updates for the Sessions list.
 pub fn sessions(engine: &Handle, project: Option<&str>) -> Result<Vec<TeamSessions>> {
-    let Some(s) = service(engine, false)? else { return Ok(vec![]) };
+    Ok(service(engine, false)?.map(|s| listed(&s, project)).unwrap_or_default())
+}
+
+/// `sessions` of the service already running, and none without one: for what looks by itself
+/// again and again, which starting it would have wait on the login keychain each time, or run
+/// beside the server (a snapshot), where two would answer to one key.
+pub fn running_sessions() -> Vec<TeamSessions> {
+    SERVER.get().map(|s| listed(s, None)).unwrap_or_default()
+}
+
+fn listed(s: &Service, project: Option<&str>) -> Vec<TeamSessions> {
     let st = s.lock();
     let now = now_ms();
     let empty = Live::default();
-    Ok(st.local.rooms.iter().filter(|(name, _)| project.is_none_or(|p| p == *name))
-        .flat_map(|(name, r)| r.sessions(name, &st.local.me, st.live.get(&r.id).unwrap_or(&empty), now)).collect())
-}
-
-/// Teammates' shared sessions as an agent may read them, none while they can't be read.
-pub fn summaries(engine: &Handle) -> Vec<super::team::TeamSessionSummary> {
-    sessions(engine, None).map(super::team::summaries).unwrap_or_default()
+    st.local.rooms.iter().filter(|(name, _)| project.is_none_or(|p| p == *name))
+        .flat_map(|(name, r)| r.sessions(name, &st.local.me, st.live.get(&r.id).unwrap_or(&empty), now)).collect()
 }
 
 pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Option<TeamPresence>) -> Result<Option<TeamView>> {
