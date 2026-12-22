@@ -15,6 +15,8 @@
 // dialog keeps which machines run it, and changes it.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-check.js
 (function () {
+  // What a schedule does: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.scheduleRows', 'two');
   var rows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-schedrow')); };
   var named = function (name) { return rows().filter(function (r) { return r.querySelector('.ca-schedrow-name').textContent === name; })[0]; };
   var press = function (el) {

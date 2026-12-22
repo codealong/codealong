@@ -10,6 +10,8 @@
 // @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
+  // The review pills: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.prRows', 'two');
   var at = Date.now() - 20 * 60e3;
   var picked = [];
   var turns = [

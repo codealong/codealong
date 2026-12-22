@@ -1,7 +1,7 @@
 // Checks how PRs, Todo and Sessions are sorted and narrowed (PrsView.tsx, TodoView.tsx,
 // ViewFilters.tsx, boardLists.ts `Facets`): Sort, behind View over PRs and Todo, lists them the
 // newest opened or added first under the same headings, no day's, each row's age saying so,
-// remembers it, and leaves Todo's order alone; every PR row has its repo's chip, on one line and leading the second on two, whose
+// remembers it, and leaves Todo's order alone; on two lines every PR row has its repo's chip, leading the second, whose
 // double-click shows only that repo's PRs and picks it in the View menu, and again shows them all;
 // the View menu's Repos, Labels, Authors (you first) and Agents narrow PRs, Todo and Sessions
 // (archived ones too), each pick with its count, Clear undoes them, the strip names them with the
@@ -9,6 +9,9 @@
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/list-facets-check.js
 (function () {
   localStorage.removeItem('codealong.prSort');
+  localStorage.removeItem('codealong.prRows');
+  // A todo’s labels in words: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.todoRows', 'two');
   localStorage.removeItem('codealong.todoSort');
   var fire = function (el, type) { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: type === 'dblclick' ? 2 : 1 })); };
   var nav = function (label) {
@@ -59,12 +62,10 @@
       await until(function () { return localStorage.getItem('codealong.prSort') === 'status'; }, 3000, 'PRs by status again');
 
       // The repo chip.
-      check('every PR row has its repo’s chip', all('.ca-prrow').every(function (r) { return !!q('.ca-repochip', r); }));
+      check('one line leaves the repo’s chip to the panel', all('.ca-prrow').every(function (r) { return r.classList.contains('is-slim') && !q('.ca-repochip', r); }));
       tool('Two lines').click();
       await until(function () { return all('.ca-prrow').every(function (r) { return !r.classList.contains('is-slim'); }); }, 3000, 'two lines');
       check('on two lines it leads the second line', all('.ca-prrow').every(function (r) { var c = q('.ca-repochip', r); return !!c && !!c.closest('.ca-lane-line2') && c.parentElement.firstElementChild === c; }));
-      tool('One line').click();
-      await until(function () { return all('.ca-prrow').every(function (r) { return r.classList.contains('is-slim'); }); }, 3000, 'one line');
 
       await filters();
       var repos = chips('Repos');

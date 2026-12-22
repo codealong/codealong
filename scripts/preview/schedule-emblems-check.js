@@ -4,6 +4,8 @@
 // `PanelSessions`); and one that only sends to a session shows none.
 // @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedule-emblems-check.js
 (function () {
+  // What a schedule does: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.scheduleRows', 'two');
   var EMBLEM = { emoji: '🦉', name: 'owl' };
   var invoke = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
