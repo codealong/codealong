@@ -105,8 +105,8 @@
     return;
   }
 
-  var face = function (name) { return all('.ca-botsband-face').find(function (f) { return f.getAttribute('aria-label').indexOf(name) === 0; }); };
-  say('desktop bot check: waiting for the bots’ band');
+  var face = function (name) { return all('.ca-sidebot').find(function (f) { return f.getAttribute('aria-label').indexOf(name) === 0; }); };
+  say('desktop bot check: waiting for the sidebar’s bots');
   until(function () { return face('Security obligations') && face('Release captain'); }, 20000, 'the bots’ faces')
     .then(function () { return menuOf(face('Security obligations')); })
     .then(function (labels) {

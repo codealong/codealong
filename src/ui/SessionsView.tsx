@@ -24,7 +24,7 @@
 // their session, the sessions its agent started. Each of those has what works for it under it in turn, a step
 // further in, as deep as it goes, joined by a thread (`family`, treeLines.ts).
 
-import { Fragment, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { newestFirst } from '../days';
 import { ALL_ROWS, groupOptions, groupRows, groupsOf, groupWords, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
 import { byRaise, bySession, byStatusTime, foldsOf, isDone, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, statusAt, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
@@ -39,17 +39,17 @@ import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
-import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
-import { openBotAttach, openBotDialog } from '../botDialog';
+import { BAY_WORD, BayHeader, SectionHeader } from './primitives';
+import { openBotAttach, setBotDropOver } from '../botDialog';
 import { BOT_PREFIX, botPin, canAttachToBot, type BotsShown } from '../bots';
-import { ArchivedBotRow, BotsBand } from './BotsBand';
+import { ArchivedBotRow, BotsHeading } from './BotRows';
 import { useRowDrag, type DragProps, type DropTarget } from './useRowDrag';
 
 interface BotDropTarget extends DropTarget {
   botId: string;
 }
 
-/** Finds a bot face or row under `(x, y)` that can take the dragged session `r` as its helper. */
+/** Finds a bot under `(x, y)`, its row here or in the sidebar, that can take the dragged session `r` as its helper. */
 function botDropAt(r: SessionItem | undefined, bots: readonly SessionItem[], x: number, y: number): BotDropTarget | null {
   if (!r || !canAttachToBot(r.lane, r.session) || bots.length === 0) return null;
   const botId = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-bot-drop]')?.dataset.botDrop;
@@ -420,16 +420,6 @@ function saysNoPlace(r: SessionItem, rows: readonly SessionItem[]): boolean {
   return rows.length === 1 && !r.session.bot;
 }
 
-/** Make a bot (BotDialog.tsx), at the strip's end, after the orchestrator's compass where that's
- *  offered (ListBar.css). */
-export function NewBotButton() {
-  return (
-    <Button variant="ghost" size="sm" className="ca-listbar-newbot" icon="robot" title="New bot: an agent Codealong keeps going for you under a name of its own, one session at a time" onClick={() => openBotDialog('new')}>
-      New bot
-    </Button>
-  );
-}
-
 /** The drag of the bots' own rows under Bots (`botKeys`, in your order), among themselves and
  *  nowhere else (bots.ts `useBotOrder`). What's under a bot is dragged as it is in the list
  *  (`listed`), and lands there: the bots' list, marked theirs, is passed over. */
@@ -454,10 +444,10 @@ interface SessionsViewProps {
    *  insertion point `index` among them: they're dragged among themselves (bots.ts `useBotOrder`). */
   botKeys?: readonly string[];
   onPlaceBot?: (key: string, index: number) => void;
-  /** Every bot's row, listed or not, whose faces their band shows (BotsBand.tsx); with none, no
-   *  band, and the orchestrators' sessions go under a heading of their own. */
+  /** Every bot's row, listed or not; with none, the orchestrators' sessions go under a heading of
+   *  their own. */
   bots?: readonly SessionItem[];
-  /** Which bots `orchestrators` lists in rows under the band, and changing it. */
+  /** Which bots `orchestrators` lists, and changing it. */
   botsShown?: BotsShown;
   onBotsShown?: (next: BotsShown) => void;
   /** The sessions hearing a meeting now, which lead the list while they hear, pinned or not. */
@@ -680,6 +670,9 @@ export function SessionsView(props: SessionsViewProps) {
     onDrop: (key, target) => handleBotDrop(byKey(key), target),
   });
   const dropBotId = drag.dropTarget?.botId ?? null;
+  // The sidebar's rows take one too, and show it (SideBots.tsx).
+  useEffect(() => setBotDropOver(dropBotId), [dropBotId]);
+  useEffect(() => () => setBotDropOver(null), []);
   // The groups' headings are dragged apart from the sessions: among the pinned groups, or out of
   // the window.
   const groupDrag = useGroupDrag(allGroups, groupActs);
@@ -815,25 +808,20 @@ export function SessionsView(props: SessionsViewProps) {
         // Above the list its rows are dragged in: an orchestrator's session isn't pinned or grouped
         // (a bot's moves among the bots, `useBotDrag`), and says no worktree, since it keeps watch
         // from a chat of its own. Where several are listed (All projects), their rows' chips also
-        // say what each keeps watch over (LaneRow.tsx `PlaceChip`). The bots lead with them, on a
-        // band of their faces (BotsBand.tsx), and those listed in rows under it (bots.ts
-        // `botsListedRows`) say where each works, its helpers under it; what's under one is dragged
+        // say what each keeps watch over (LaneRow.tsx `PlaceChip`). The bots lead with them
+        // (BotRows.tsx; which of them, bots.ts `botsListedRows`), saying where each works, its helpers under it; what's under one is dragged
         // as it would be in the list.
         <section className="ca-bayblock ca-orchestrators">
           {bots.length > 0 ? (
-            <BotsBand
+            <BotsHeading
               bots={bots}
+              count={orchestrators.length}
               under={(k) => (botFamilies ?? topHelpers)?.get(k)}
               shown={botsShown}
               onShown={(next) => onBotsShown?.(next)}
               folded={isFolded('orchestrators')}
               onToggle={toggleSection('orchestrators')}
-              empty={orchestrators.length === 0}
               selectedKey={selectedKey}
-              now={now}
-              dropBotId={dropBotId}
-              onSelect={(r) => onSelect(r, 'one')}
-              onContextMenu={onContextMenu}
             />
           ) : (
             <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />

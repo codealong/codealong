@@ -174,7 +174,7 @@ describe('the bots a view lists', () => {
   });
 });
 
-describe('the bots listed under their band', () => {
+describe('the bots listed under Bots', () => {
   const l = lane({ id: '/r', path: '/r', sessions: [] });
   const row = (key: string, over: Partial<Session>): SessionItem => ({ kind: 'agent', key: `/r::${key}`, lane: l, session: session({ key, status: 'idle', ...over }) });
   const botRow = (key: string, over: Partial<Session> = {}) => row(key, { bot: { id: key, slug: key, name: key, n: 1, current: true }, ...over });
@@ -228,7 +228,9 @@ describe('the bots listed under their band', () => {
     expect(botActive(quiet.session)).toBe(false);
     // While a search is on every bot is listed, so a helper it finds under an idle one shows.
     expect(botsListedRows(rows, under, 'active', true).map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
-    // The link on the band shows or hides the rest: the idle bots alone, never an orchestrator.
+    // An idle one the panel shows, picked in the sidebar, is listed while it does.
+    expect(botsListedRows(rows, under, 'active', false, 'quiet').map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
+    // The link on the heading shows or hides the rest: the idle bots alone, never an orchestrator.
     expect(idleBots(rows, under).map((r) => r.session.key)).toEqual(['quiet']);
   });
 
@@ -476,7 +478,7 @@ describe('putting an existing session under a bot', () => {
 describe('archived bots in Sessions', () => {
   const lanes = [lane({ id: '/r', startsChats: true, sessions: [] })];
   const b = bot('b-1', { name: 'Atlas', slug: 'maps', archivedAt: NOW, worktree: '/r' });
-  it('leaves the band and idle count, and is listed separately when requested or found', () => {
+  it('leaves the sidebar and idle count, and is listed separately when requested or found', () => {
     expect(botRows([b], [], lanes, NOW)).toEqual([]);
     expect(archivedBotRows([b], lanes, NOW, false, '')).toEqual([]);
     const [row] = archivedBotRows([b], lanes, NOW, true, '');

@@ -1,7 +1,7 @@
 // A bot pinned to the desktop (desktop.rs `Kind::Bot`), from its menu or by dragging its face off
-// the bots' band or its row out of Sessions: its face alone, floating over every window, with
+// the sidebar or its row out of Sessions: its face alone, floating over every window, with
 // where it stands at its lower right corner, the most urgent of it and its helpers, as its face on
-// the band says it (bots.ts `botBadge`). While it asks you something, its open asks pop up in a
+// the sidebar says it (bots.ts `botBadge`). While it asks you something, its open asks pop up in a
 // bubble over it (under it, where there's no room above), the same tray the bot's box has
 // (BotAsk.tsx `BotAskOver`), answered with a click: the card never takes the keyboard, so Write…
 // takes your own words to the peek. The card follows the bot across its sessions. A click on the
@@ -23,7 +23,7 @@ import { useLatest } from '../latest';
 import { errorText, type Report } from '../report';
 import type { BotItem, DesktopFeed, Lane, PeekShown, Session } from '../types';
 import { BotAskOver } from './BotAsk';
-import { botStands } from './BotsBand';
+import { botStands } from './SideBots';
 import { cx, Icon, SessionEmblem, STATUS_WORD, StatusGlyph } from './primitives';
 
 /** Room around the card for its shadow, as every desktop card has (DesktopPin.tsx). */

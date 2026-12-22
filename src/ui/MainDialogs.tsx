@@ -21,7 +21,7 @@ import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { LinkedBotDialog } from './LinkedBot';
 import { BotDialog } from './BotDialog';
-import { closeBotDialog, useBotDialog } from '../botDialog';
+import { closeBotDialog, isBotPage, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
 import { BotArchiveDialog } from './BotArchive';
 import { BotDeleteDialog } from './BotDelete';
@@ -52,8 +52,6 @@ export interface MainDialogsProps {
   setToast: (message: string) => void;
 }
 
-/** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`), or the question
- *  whether to delete a bot (`openBotDelete`). */
 /** Delete… on a session (sessionDelete.ts): asked first, and what came of it said in a toast. */
 function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }) {
   const asked = useSessionDelete();
@@ -70,13 +68,36 @@ function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }
   );
 }
 
-export function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void; onShowSchedule: (id: string) => void }) {
+interface BotPageHostProps {
+  board: Board | null;
+  devices: DevicesView | null;
+  now: number;
+  /** What the page is in place of, by name, which its way back goes to. */
+  back: string;
+  setToast: (message: string) => void;
+  onShowSchedule: (id: string) => void;
+  onShowBot: (id: string) => void;
+}
+
+/** A bot's settings, or a new one's, where something asked for them (botDialog.ts `openBotDialog`):
+ *  a page over the list and the panel, which stay as they were under it (BotFace.css). */
+export function BotPageHost({ board, devices, now, back, setToast, onShowSchedule, onShowBot }: BotPageHostProps) {
   const on = useBotDialog();
-  if (!on || !board) return null;
-  if (on !== 'new' && 'archiving' in on) {
+  if (!isBotPage(on) || !board) return null;
+  if (on === 'new') return <BotDialog key="new" page={{ back }} bot={null} board={board} devices={devices} now={now} />;
+  const page = { back, onConversation: () => onShowBot(on.id) };
+  if (on.id.startsWith('@')) return <LinkedBotDialog key={on.id} page={page} bot={on} board={board} devices={devices} now={now} />;
+  return <BotDialog key={on.id} page={page} onMoved={setToast} onShowSchedule={onShowSchedule} bot={on} board={board} devices={devices} now={now} />;
+}
+
+/** What's asked before a bot is archived or deleted, or a session goes under one (botDialog.ts). */
+export function BotDialogHost({ board, setToast }: { board: Board | null; setToast: (message: string) => void }) {
+  const on = useBotDialog();
+  if (!on || !board || isBotPage(on)) return null;
+  if ('archiving' in on) {
     return <BotArchiveDialog bot={on.archiving} board={board} onClose={closeBotDialog} />;
   }
-  if (on !== 'new' && 'deleting' in on) {
+  if ('deleting' in on) {
     return (
       <BotDeleteDialog
         bot={on.deleting}
@@ -89,24 +110,20 @@ export function BotDialogHost({ board, devices, now, setToast, onShowSchedule }:
       />
     );
   }
-  if (on !== 'new' && 'attaching' in on) {
-    const bot = board.bots?.find((b) => b.id === on.attaching.botId);
-    if (!bot) return null;
-    return (
-      <BotAttachDialog
-        bot={bot}
-        session={on.attaching.session}
-        lane={on.attaching.lane}
-        onClose={closeBotDialog}
-        onDone={(said) => {
-          closeBotDialog();
-          setToast(said);
-        }}
-      />
-    );
-  }
-  if (on !== 'new' && on.id.startsWith('@')) return <LinkedBotDialog key={on.id} bot={on} board={board} devices={devices} now={now} />;
-  return <BotDialog onMoved={setToast} onShowSchedule={onShowSchedule} key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} devices={devices} now={now} />;
+  const bot = board.bots?.find((b) => b.id === on.attaching.botId);
+  if (!bot) return null;
+  return (
+    <BotAttachDialog
+      bot={bot}
+      session={on.attaching.session}
+      lane={on.attaching.lane}
+      onClose={closeBotDialog}
+      onDone={(said) => {
+        closeBotDialog();
+        setToast(said);
+      }}
+    />
+  );
 }
 
 export function MainDialogs(p: MainDialogsProps) {
@@ -170,7 +187,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
       {helpersDialog}
-      <BotDialogHost board={board} devices={devices} now={now} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} />
+      <BotDialogHost board={board} setToast={setToast} />
       <SessionDeleteHost setToast={setToast} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}

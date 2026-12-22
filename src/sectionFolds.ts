@@ -48,8 +48,8 @@ export interface SessionSectionParts {
   /** The bots' and orchestrators' rows as listed: only the active bots' unless you asked for
    *  every one (bots.ts `botsListedRows`). */
   orchestrators: readonly SessionItem[];
-  /** All of them, listed or not, whose avatars the bots' band shows: one picked there stays in the
-   *  panel (`activeSessionRows`), and their band shows with none of them listed. Defaults to
+  /** All of them, listed or not, which the sidebar has every bot of: one picked there stays in the
+   *  panel (`activeSessionRows`), and Bots shows with none of them listed. Defaults to
    *  `orchestrators`. */
   leads?: readonly SessionItem[];
   listening: readonly SessionItem[];

@@ -50,7 +50,7 @@ import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
-import { NewBotButton, SessionsBar, SessionsView } from './SessionsView';
+import { SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
 import { Reading } from './Tip';
 import type { useToasts } from './Toasts';
@@ -125,7 +125,7 @@ export interface MainBoardListProps {
   setShowArchivedTodos: (v: boolean) => void;
 }
 
-/** What adds to a list, at the end of the strip over it, as New bot is over Sessions, never a line
+/** What adds to a list, at the end of the strip over it, never a line
  *  of the list's own: New todo, which opens the box at the top of Todo, and
  *  New schedule. None over the other lists. */
 function ListAdd({ view, onTodo, onSchedule }: { view: string; onTodo: () => void; onSchedule: () => void }) {
@@ -464,8 +464,6 @@ export function MainBoardList(p: MainBoardListProps) {
           )}
           <ListAdd view={view} onTodo={todoView.openComposer} onSchedule={newSchedule} />
           {view === 'todo' && <TodoScope />}
-          {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
-          {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>

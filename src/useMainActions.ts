@@ -486,7 +486,7 @@ export function useMainActions(deps: MainActionsDeps) {
   const moveGroupLane = useCallback((id: string, index: number) => groupPrefs.placeGroup('worktree', orderedLanes, id, index), [groupPrefs, orderedLanes]);
   /** Moves a bot's row under Bots, by its session's key, to insertion point `index` among the bots'. */
   const moveBot = useCallback((key: string, index: number) => botOrder.move(board?.bots ?? [], lists.botsListed, key, index), [botOrder, board?.bots, lists.botsListed]);
-  // Which bots Sessions lists in rows under their band: the active ones, or every one.
+  // Which bots Sessions lists in rows under Bots: the active ones, or every one.
   const showBots = botOrder.setShown;
 
   /** Shows a worktree: on the canvas its card; in Sessions grouped by worktree its heading,

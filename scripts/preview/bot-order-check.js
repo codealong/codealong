@@ -2,14 +2,14 @@
 // `botDrag`): they start by name, a bot's row dragged above another's moves there and stays in
 // that order, kept as yours, with what's under it going along; it's no pin, and a helper under a
 // bot dragged up is pinned, as any session dragged up the list is, moving no bot. ⌃⌘↓ on a bot's
-// row moves it down.
+// row moves it down, and dragging it in the sidebar moves it too.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-order-check.js
 (function () {
   // With a helper that asks you, which is listed under its bot (its helpers at work ride on its
   // chip: boardLists.ts `botFamilyListed`).
   window.__BOTS__ = { asks: true };
   localStorage.setItem('codealong.project', 'All projects');
-  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  // Every bot listed in rows, not only the active ones a window starts with (BotRows.tsx).
   localStorage.setItem('codealong.botsShown', 'all');
   localStorage.removeItem('codealong.botOrder');
   var pointer = function (target, type, x, y) {
@@ -76,6 +76,14 @@
     })
     .then(function () {
       check('⌃⌘↓ moves a bot down among the bots', names().join(',') === 'rel,sec' && saved().join(',') === 'b-rel,b-sec', names().join(',') + ' ' + JSON.stringify(saved()));
+      // And in the sidebar (SideBots.tsx), which lists the same bots in the same order.
+      var side = all('.ca-sidebot');
+      return drag(side[1], box(side[0]).top + 2).then(function () {
+        return until(function () { return names()[0] === 'sec'; }, 3000, 'Security obligations first again');
+      });
+    })
+    .then(function () {
+      check('dragged in the sidebar, a bot moves in both', /Security obligations/.test(all('.ca-sidebot')[0].textContent) && saved().join(',') === 'b-sec,b-rel', JSON.stringify(saved()));
       done();
     }, stopped);
 })();

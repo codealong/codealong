@@ -15,7 +15,7 @@
     })[0];
   };
   say('bot attach check: waiting for a local session row');
-  until(function () { return q('.ca-orchestrators .ca-botsband-face') && plainRow(); }, 20000, 'bot face and local session row')
+  until(function () { return q('.ca-sidebot') && plainRow(); }, 20000, 'a bot in the sidebar and a local session’s row')
     .then(function () {
       rightClick(plainRow());
       return wait(100);

@@ -1,0 +1,177 @@
+// The bots in the sidebar, whichever view shows: every bot of the project (every one's, under All
+// projects) in your order (bots.ts `useBotOrder`), idle ones too, each with its face, its name and
+// where it stands (bots.ts `botBadge`), and New bot after them (BotDialog.tsx). On the sidebar
+// folded to its rail, their faces with that at the corner, and a +. A click shows a bot in
+// Sessions, its conversation in the panel; a right-click has its row's menu; resting on one shows a
+// card of where it stands, what it last said and its helpers (HoverCard.tsx); dragged among the
+// others it moves there, and out of the window it's pinned to the desktop (DesktopBot.tsx). A session
+// dragged onto one goes under it (SessionsView.tsx `botDropAt`).
+
+import { botBadge, botName, botPin, type BotBadge } from '../bots';
+import { isBotPage, openBotDialog, useBotDialog, useBotDropOver } from '../botDialog';
+import { agoPhrase, duration } from '../format';
+import { helperStands } from '../lanes';
+import type { Session } from '../types';
+import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
+import { cx, Icon, Rich, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
+import type { SessionItem } from './SessionsView';
+import { useRowDrag, type DragProps } from './useRowDrag';
+
+/** How many of a bot's helpers its card names. */
+const CARD_HELPERS = 6;
+
+export interface SideBotsProps {
+  /** Every bot's row (bots.ts `botFaces`), listed in Sessions or not. */
+  rows: readonly SessionItem[];
+  /** Everything under each bot's session, by its key: its badge and its card go by it too. */
+  under: ReadonlyMap<string, readonly SessionItem[]>;
+  /** The row Sessions shows in its panel, while it's the view. */
+  selectedKey: string | null;
+  now: number;
+  onSelect: (row: SessionItem) => void;
+  onMenu: (row: SessionItem) => void;
+  /** Moves one, by its session's key, to insertion point `index` among them. */
+  onPlace: (key: string, index: number) => void;
+}
+
+/** The bots, on the open sidebar or as faces on its rail. */
+export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPlace, rail = false }: SideBotsProps & { rail?: boolean }) {
+  const row = (key: string) => rows.find((r) => r.session.key === key);
+  const drag = useRowDrag({ onPlace, desktop: (key) => botPin(row(key)?.session.bot), label: (key) => botName(row(key)?.session) });
+  const over = useBotDropOver();
+  // Its settings' page stands for the bot in place of the row Sessions has selected.
+  const on = useBotDialog();
+  const page = isBotPage(on) ? (on === 'new' ? 'new' : on.id) : null;
+  return (
+    <>
+      {rail ? <span className="ca-rail-sep" aria-hidden="true" /> : <div className="ca-label ca-side-label ca-sidebots-label">Bots</div>}
+      <div className={cx('ca-sidebots', rail && 'is-rail')} {...drag.listProps}>
+        {rows.map((r, i) => (
+          <SideBot
+            key={r.key}
+            row={r}
+            rail={rail}
+            helpers={under.get(r.session.key) ?? []}
+            active={page ? r.session.bot?.id === page : r.key === selectedKey}
+            drop={!!over && r.session.bot?.id === over}
+            now={now}
+            drag={drag.rowProps(r.session.key, i, rows.length)}
+            onSelect={onSelect}
+            onMenu={onMenu}
+          />
+        ))}
+      </div>
+      <button type="button" className={cx(rail ? 'ca-rail-btn' : 'ca-nav ca-side-newbot', page === 'new' && (rail ? 'is-on' : 'is-active'))} aria-label="New bot" title={NEW_BOT} onClick={() => openBotDialog('new')}>
+        <Icon name="plus" size={rail ? 16 : 14} />
+        {!rail && <span className="ca-nav-label">New bot</span>}
+      </button>
+      {drag.ghost}
+    </>
+  );
+}
+
+const NEW_BOT = 'New bot: an agent Codealong keeps going for you under a name of its own, one session at a time';
+
+/** What's said of where a bot stands, to a reader and on its card. */
+const BADGE_WORD: Record<BotBadge, string> = { needs: 'needs you', error: 'stopped with an error', unread: 'your turn', working: 'working', listening: 'listening', idle: 'idle', stopped: 'no session' };
+
+interface SideBotProps {
+  row: SessionItem;
+  rail: boolean;
+  helpers: readonly SessionItem[];
+  active: boolean;
+  /** A session is held over it, to go under it. */
+  drop: boolean;
+  now: number;
+  drag: DragProps;
+  onSelect: (row: SessionItem) => void;
+  onMenu: (row: SessionItem) => void;
+}
+
+function SideBot({ row, rail, helpers, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
+  const card = useHoverCard();
+  const s = row.session;
+  const badge = botBadge(s, helpers.map((h) => h.session));
+  const name = row.lane.device ? `${botName(s)} · ${row.lane.device.name}` : botName(s);
+  // An idle one, or one with no session, has no mark: only what's going on is said.
+  const quiet = badge === 'idle' || badge === 'stopped';
+  const waits = badge === 'needs' || badge === 'unread';
+  return (
+    <>
+      <button
+        ref={(el) => void (card.anchor.current = el)}
+        type="button"
+        data-bot-drop={row.lane.device ? undefined : s.bot?.id}
+        data-drag-of={drag.dragOf}
+        data-pin-index={drag.pinIndex}
+        className={cx('ca-sidebot', rail ? 'ca-rail-btn' : 'ca-nav', active && (rail ? 'is-on' : 'is-active'), waits && 'is-waiting', drop && 'is-drop', drag.extraClass)}
+        aria-label={`${name}, ${BADGE_WORD[badge]}`}
+        aria-pressed={active}
+        onClick={() => {
+          card.close();
+          onSelect(row);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          card.close();
+          onMenu(row);
+        }}
+        onPointerDown={(e) => {
+          card.close();
+          drag.onPointerDown(e);
+        }}
+        onMouseEnter={card.show}
+        onMouseLeave={card.hide}
+      >
+        <span className="ca-sidebot-face">{s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={rail ? 20 : 16} /> : <Icon name="robot" size={rail ? 18 : 14} />}</span>
+        {!rail && <span className="ca-nav-label">{name}</span>}
+        {!quiet && (
+          <span className="ca-sidebot-badge" aria-hidden="true">
+            <StatusGlyph status={badge} size={rail ? 9 : 10} title="" />
+          </span>
+        )}
+      </button>
+      {card.open && card.anchor.current && <BotCard card={card} name={name} session={s} helpers={helpers} badge={badge} now={now} />}
+    </>
+  );
+}
+
+/** Where a bot stands, as its card's first line says it: what its face says, since when, and which
+ *  of its sessions it's on. */
+export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'>, badge: BotBadge, now: number): string {
+  const word = BADGE_WORD[badge].charAt(0).toUpperCase() + BADGE_WORD[badge].slice(1);
+  const head = badge === 'working' ? `${word} for ${duration(s.statusSince ?? s.lastActivity, now)}` : word;
+  const since = badge === 'working' || badge === 'listening' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
+  const session = s.bot?.current && s.bot.n > 0 ? `session ${s.bot.n}` : '';
+  return [head, since, session].filter(Boolean).join(' · ');
+}
+
+function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverCardState; name: string; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
+  const shown = helpers.slice(0, CARD_HELPERS);
+  return (
+    <HoverCard card={card} label={botName(s)} className="ca-botcard" beside>
+      <div className="ca-hovercard-head">
+        {s.emblem && <SessionEmblem emblem={s.emblem} of={s.key} size={18} />}
+        <span className="ca-botcard-name">{name}</span>
+      </div>
+      <p className="ca-hovercard-meta">{botStands(s, badge, now)}</p>
+      {s.detail && (
+        <p className="ca-botcard-says">
+          <Rich text={s.detail} now={now} />
+        </p>
+      )}
+      {shown.length > 0 && (
+        <div className="ca-botcard-helpers" role="list" aria-label="Its helpers">
+          {shown.map((h) => (
+            <div key={h.key} role="listitem" className="ca-botcard-helper">
+              <SessionGlyph s={h.session} size={10} />
+              <span className="ca-botcard-helpername">{h.session.title}</span>
+              <span className="ca-botcard-helperstands">{helperStands({ status: h.session.status, since: h.session.statusSince ?? h.session.lastActivity }, now)}</span>
+            </div>
+          ))}
+          {helpers.length > shown.length && <p className="ca-hovercard-meta">And {helpers.length - shown.length} more.</p>}
+        </div>
+      )}
+    </HoverCard>
+  );
+}

@@ -221,7 +221,7 @@ export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOp
 
   const start = (e: ReactPointerEvent<HTMLElement>, key: string, index: number | null) => {
     // ⌘- and ⇧-clicks pick rows; they never start a drag. Nor does a press on a row's own controls,
-    // though what's dragged can be a button itself (a bot's face on the bots' band).
+    // though what's dragged can be a button itself (a bot in the sidebar).
     const control = (e.target as HTMLElement).closest('button, a, input, textarea, select');
     if (e.button !== 0 || chordMod(e) || e.shiftKey || (control && control !== e.currentTarget)) return;
     const o = opts.current;

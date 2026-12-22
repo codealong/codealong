@@ -1,21 +1,21 @@
-// A bot on another of your machines, in Bot settings (BotDialog.tsx `linked`), the dialog a bot
+// A bot on another of your machines, in Bot settings (BotDialog.tsx `linked`), the page a bot
 // here gets. A linked bot's card leaves out its standing prompt and schedules (peerfeed.rs
 // `bot_cards`), so its settings are read from its machine as the dialog opens, and Save sends them
 // back there (bots/home.rs `edit_bot` says what may change from here). It starts in that machine's
 // worktrees, as its feed has them, and on its accounts, as it says it has them. Drawing its
 // picture, moving it and deleting it stay on that machine. Its work is the schedules that wake it,
-// each opened in the dialog's place and saved there (ScheduleDialog's `linked`). A machine from
+// each opened over the page and saved there (ScheduleDialog's `linked`). A machine from
 // before linked settings says to update it there (`proto::BOT_SETTINGS`), and still offers the
 // schedules.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { botSchedules, botSettings } from '../api';
-import { closeBotDialog } from '../botDialog';
+import { closeBotDialog, leaveBotPage } from '../botDialog';
 import { deviceLabel, deviceOf, shortOf } from '../devices';
 import { whenIcon } from '../schedules';
 import { useDeviceStartAccounts, useDeviceStartGroups } from '../startAccounts';
 import type { Board, Bot, BotItem, DevicesView, Lane, RoutingGroup, Schedule, StartAccount, Usage } from '../types';
-import { BotDialog } from './BotDialog';
+import { BotDialog, type BotPagePlace } from './BotDialog';
 import type { BotPause } from './BotFace';
 import { Button, Dialog, Icon } from './primitives';
 import { ScheduleDialog } from './ScheduleDialog';
@@ -36,7 +36,7 @@ export interface LinkedSettings {
   save: (bot: Bot) => Promise<unknown>;
   /** Its work: the schedules that wake it, under Pause its schedules. */
   work: (pause: BotPause) => ReactNode;
-  /** One of those schedules, open in the dialog's place; none when none is. */
+  /** One of those schedules, open over the page; none when none is. */
   over: ReactNode;
 }
 
@@ -66,7 +66,7 @@ function helpersFrom(machine: string, devices: DevicesView | null, current: stri
 }
 
 /** Bot settings for a bot whose id says it's on another machine (`@<short>:<id>`). */
-export function LinkedBotDialog({ bot, board, devices, now }: { bot: BotItem; board: Board; devices: DevicesView | null; now: number }) {
+export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotPagePlace; bot: BotItem; board: Board; devices: DevicesView | null; now: number }) {
   const home = deviceOf(devices, bot.id);
   const short = home?.short ?? shortOf(bot.id);
   const machine = home ? deviceLabel(home.name) : 'its home machine';
@@ -112,11 +112,11 @@ export function LinkedBotDialog({ bot, board, devices, now }: { bot: BotItem; bo
       work,
       over,
     };
-    return <BotDialog bot={{ ...bot, ...loaded, id: bot.id }} board={board} devices={devices} now={now} linked={linked} />;
+    return <BotDialog page={page} bot={{ ...bot, ...loaded, id: bot.id }} board={board} devices={devices} now={now} linked={linked} />;
   }
-  if (over) return over;
   return (
-    <Dialog title="Bot settings" className="ca-scheddlg ca-botdlg" lede={`${bot.name} lives on ${machine}.`} onClose={closeBotDialog} foot={<Button size="sm" variant="ghost" onClick={closeBotDialog}>Close</Button>}>
+    <>
+    <Dialog page={{ back: page.back }} title="Bot settings" className="ca-scheddlg ca-botdlg" lede={`${bot.name} lives on ${machine}.`} onClose={leaveBotPage} foot={<Button size="sm" variant="ghost" onClick={closeBotDialog}>Close</Button>}>
       <div className="ca-dialog-body ca-scheddlg-body">
         {error ? (
           <>
@@ -131,6 +131,8 @@ export function LinkedBotDialog({ bot, board, devices, now }: { bot: BotItem; bo
         )}
       </div>
     </Dialog>
+    {over}
+    </>
   );
 }
 

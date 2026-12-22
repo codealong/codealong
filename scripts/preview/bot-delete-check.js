@@ -10,7 +10,7 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
-  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  // Every bot listed in rows, not only the active ones a window starts with (BotRows.tsx).
   localStorage.setItem('codealong.botsShown', 'all');
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var confirmDialog = function () { return all('.ca-dialog').filter(function (d) { return /^Delete Release captain\?/.test((q('.ca-dialog-title, h2', d) || {}).textContent || ''); })[0]; };
@@ -56,7 +56,7 @@
       return until(confirmDialog, 5000, 'the same question, from its settings');
     })
     .then(function (dlg) {
-      check('asked in their place', !q('.ca-botdlg'));
+      check('asked over them', !!q('.ca-botdlg'));
       buttonOf(dlg, 'Cancel').click();
       return until(function () { return q('.ca-botdlg'); }, 3000, 'its settings back');
     })

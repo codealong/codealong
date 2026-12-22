@@ -1,14 +1,18 @@
 // The sidebar: the places the window shows. The views, with the boards and dashboards pinned
-// under Board and Dashboards (all of them while that view shows), and Team's channels and people,
+// under Board and Dashboards (all of them while that view shows), the bots, and Team's channels and people,
 // above Settings, Analytics, the link to Codealong on GitHub and the theme switch at its foot.
 // What narrows a view (its devices, how recent, statuses, agents, repos, labels, people) and the
 // views you saved are in its View menu (ListBar.tsx `ViewMenu`, ViewFilters.tsx), with the
-// filters on as chips beside it (`FilterChips`). Collapsed, it's a rail of the views' icons. The
+// filters on as chips beside it (`FilterChips`). Collapsed, it's a rail of the views' icons and
+// the bots' and people's faces. Going anywhere from it leaves a bot's settings, the page in the
+// view's place (botDialog.ts). The
 // project stays in the switcher at top left.
 
 import { Fragment, type ReactNode } from 'react';
 import type { SideDashboards } from '../dashboards/useDashboardsView';
 import { cx, Icon, NavItem } from './primitives';
+import { isBotPage, leaveBotPage, useBotDialog } from '../botDialog';
+import { SideBots, type SideBotsProps } from './SideBots';
 import { TeamNav, useTeamBadge, useTeamFaces, useTeamOverview, useTeamRowLit, useTeamTodosShown } from './ProjectTeam';
 import { viewLit } from '../sideLists';
 import { SidebarUpdate } from './Updates';
@@ -129,6 +133,8 @@ interface SidebarProps {
   onNewBoard: () => void;
   /** The project's dashboards, under the Dashboards view while dashboards are on. */
   dashboards?: SideDashboards | null;
+  /** Every bot, and what's done to one (SideBots.tsx). */
+  bots: SideBotsProps;
   /** How many sessions need you, for the Sessions icon on the rail. */
   needs: number;
   onSettings: () => void;
@@ -152,7 +158,15 @@ export function analyticsTitle(): string {
 export function Sidebar(props: SidebarProps) {
   const badge = useTeamBadge();
   const views = props.views.map((v) => v.id === 'team' ? { ...v, badge } : v);
-  return props.collapsed ? <Rail {...props} views={views} /> : <Open {...props} views={views} />;
+  const d = props.dashboards;
+  const leaving = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
+    go(...a);
+    leaveBotPage();
+  };
+  // No view's row is lit while a bot's settings show in its place: the bot's is.
+  const view = isBotPage(useBotDialog()) ? '' : props.view;
+  const p = { ...props, views, view, onView: leaving(props.onView), onBoard: leaving(props.onBoard), dashboards: d && { ...d, onPick: leaving(d.onPick) } };
+  return props.collapsed ? <Rail {...p} /> : <Open {...p} />;
 }
 
 /** Goes to a view from its row or icon. Team's, pressed while Team shows (a channel, a person, or
@@ -179,6 +193,7 @@ function Open(p: SidebarProps) {
             <SideBoardsList key={v.id} v={v} p={p} />
           ),
         )}
+        <SideBots {...p.bots} />
         <TeamNav />
       </div>
       <SidebarUpdate />
@@ -198,6 +213,7 @@ function Rail(p: SidebarProps) {
       {p.views.map((v) => (
         <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={viewLit(v.id, p.view, team)} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => go(v.id)} />
       ))}
+      <SideBots {...p.bots} rail />
       {faces.length > 0 && <span className="ca-rail-sep" aria-hidden="true" />}
       {faces.map((f) => (
         <RailButton key={f.key} lead={f.face} label={f.label} active={f.lit} badge={f.unread} onClick={f.open} />

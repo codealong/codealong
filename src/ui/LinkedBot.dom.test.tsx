@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeBotDialog, openBotDialog } from '../botDialog';
 import { board, deviceView, devicesView, lane, startAccount } from '../testing/fixtures';
 import type { Bot, BotItem, Schedule } from '../types';
-import { BotDialogHost } from './MainDialogs';
+import { BotPageHost } from './MainDialogs';
 
 const ID = '@k3str3l001:b-1';
 
@@ -61,7 +61,7 @@ afterEach(() => {
 function mount() {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  act(() => root.render(<BotDialogHost board={board()} devices={devices} now={Date.now()} setToast={() => {}} onShowSchedule={(id) => shown.push(id)} />));
+  act(() => root.render(<BotPageHost board={board()} devices={devices} now={Date.now()} back="Sessions" setToast={() => {}} onShowSchedule={(id) => shown.push(id)} onShowBot={() => {}} />));
   cleanup = () => act(() => root.unmount());
   return host;
 }
@@ -112,7 +112,7 @@ describe('a bot on another machine', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('opens a schedule that wakes it in the settings’ place, and comes back to them as they were', async () => {
+  it('opens a schedule that wakes it over the settings, which stay as they were', async () => {
     engine.answer('bot_settings', home);
     engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
     engine.answer('bot_schedules', ({ save }: Record<string, unknown>) => [save ?? wake]);
@@ -129,8 +129,10 @@ describe('a bot on another machine', () => {
     expect(listed.textContent).toBe('Weekday sweepweekdays at 9am');
     act(() => listed.click());
     await settle();
-    expect(host.querySelector('[aria-label="What it asks of the bot"]')).not.toBeNull();
-    act(() => button(host, 'Save')!.click());
+    // Over the page, which stays under it.
+    const over = host.querySelector<HTMLElement>('.ca-scrim')!;
+    expect(over.querySelector('[aria-label="What it asks of the bot"]')).not.toBeNull();
+    act(() => button(over, 'Save')!.click());
     await settle();
     await settle();
 
