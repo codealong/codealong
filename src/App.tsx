@@ -732,7 +732,7 @@ export function App() {
   };
   const [teamAsk, setTeamAsk] = useState<TeamAsk | null>(null);
   const teamAsked = useCallback(() => setTeamAsk(null), []);
-  const revealed = withTeammates(withDashboards((r) => mainReveal.current(r), dashView.show), { project: current, pickProject, show: showShared, write: (ask) => { prefs.setView('team'); setTeamAsk(ask); } });
+  const revealed = withTeammates(withDashboards((r) => mainReveal.current(r), dashView.show), { project: current, projects: projects.map((p) => p.name), pickProject, show: showShared, write: (ask) => { prefs.setView('team'); setTeamAsk(ask); } });
   // Shown in place of a bot's settings, which hold it off while they ask about what you changed.
   reveal.current = (r) => {
     leaveBotPage();

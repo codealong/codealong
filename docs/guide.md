@@ -4025,7 +4025,7 @@ times it wasn't. Only prompts that went to Jev are kept, from this machine's pan
 
 The API key stays in
 the login keychain. What you type, repo names, session titles and latest lines, what teammates
-share of their sessions (title, repo and branch), and the lines of
+share of their sessions (title, repo, branch and when each was last active, never whose it is), and the lines of
 sessions' conversations that share your words go to the project's decision model; a session whose
 project or boundary group chose another model goes by its title and where it works alone.
 Images you paste go too, each where it is in the text, so a screenshot can say which app or

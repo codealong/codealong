@@ -172,14 +172,13 @@ fn teammates_at_work(team: &[Lane], project: &str, now: i64) -> Vec<TeammatePick
 }
 
 /// Whether a teammate is on it already: one option for each of their sessions (`t1`, `t2`, …), by
-/// what they share of it. Asked apart from `duplicate`, so one of yours and one of theirs on the
+/// what they share of it, but not whose it is, which the answer doesn't turn on. Asked apart from `duplicate`, so one of yours and one of theirs on the
 /// same work don't share the odds between them.
 fn teammate_question(teammates: &[TeammatePick], now: i64) -> Value {
     let mut criteria = Map::new();
     for (i, t) in teammates.iter().enumerate() {
         let mut card = Map::new();
         card.insert("title".into(), json!(clip(&t.title)));
-        card.insert("whose".into(), json!(t.person));
         card.insert("repo".into(), json!(t.repo));
         if let Some(b) = &t.branch {
             card.insert("branch".into(), json!(b));
@@ -1199,9 +1198,10 @@ mod tests {
         let req = ask(&team, "Acme");
         let options = req.body["questions"]["teammate"]["criteria"].as_object().unwrap();
         assert_eq!(options.keys().collect::<Vec<_>>(), ["none", "t1"]);
-        assert_eq!(options["t1"], json!({ "title": "Login button colors", "whose": "Sam", "repo": "acme/web", "branch": "feature", "last active": "just now" }));
+        assert_eq!(options["t1"], json!({ "title": "Login button colors", "repo": "acme/web", "branch": "feature", "last active": "just now" }));
         // Theirs are nothing to send to, nor to weigh as one of yours.
         assert!(req.sessions.iter().all(|k| !k.starts_with("team:")) && !req.body["state"].to_string().contains("Login button colors"));
+        assert!(!req.body.to_string().contains("Sam"), "nor whose they are");
         assert!(ask(&[], "Acme").body["questions"]["teammate"].is_null(), "nobody to ask about");
         assert_eq!(ask(&team, ALL_PROJECTS).teammates.len(), 2);
 
