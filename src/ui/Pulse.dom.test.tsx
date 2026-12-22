@@ -54,7 +54,7 @@ const CARD: PulseCard = {
   day: { calls: 31_200, sessions: 74, output: 9_820_000, prompt: 5e9, cacheRead: 4.9e9, api: 612.5, unpriced: 0 },
   peakPerSecond: 521.4,
   busiest: { key: 'claude:claude:a', output: 18_400, title: 'Fix the parser' },
-  models: [{ key: 'claude-opus-5-5', output: 812_000 }],
+  models: [{ key: 'claude-opus-5-5', output: 812_000 }, { key: 'gpt-6.3', output: 203_000 }, { key: 'claude-haiku-5-5-20260901', output: 8_000 }],
 };
 
 const calm: Load = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false };
@@ -128,13 +128,6 @@ describe('the heartbeat', () => {
     const card = await rest(button);
     expect(card?.textContent).toContain('41 calls/min');
     expect(card?.textContent).toContain('4 of 10 busy');
-    const plans = card!.querySelector('.ca-pulse-plans')!;
-    expect(plans.textContent).toContain('Last 5 minLast hourwork');
-    expect(plans.querySelectorAll('.ca-pulse-history i')).toHaveLength(12);
-    expect(plans.querySelectorAll('.is-missing')).toHaveLength(1);
-    expect(plans.querySelectorAll('.is-zero')).toHaveLength(1);
-    expect(plans.textContent).toContain('2%—');
-    expect(plans.textContent).not.toContain('Weekly');
     render({ ...calm, level: 'busy', perCpu: 1.4 });
     expect(button.classList.contains('is-busy')).toBe(true);
     expect(button.textContent).toBe('');
@@ -171,6 +164,41 @@ describe('the heartbeat', () => {
     expect(button.classList.contains('is-strained')).toBe(true);
     expect(button.textContent).toBe('');
     expect(button.getAttribute('aria-label')).toContain('disk free, almost full');
+  });
+
+  /** The tokens-by-model rows a card for `card` shows: each model's name, tokens and share. */
+  async function modelRows(card: PulseCard) {
+    engine.answer('pulse', beating());
+    engine.answer('pulse_card', card);
+    const { button } = await mount();
+    const shown = (await rest(button))!;
+    const texts = (of: string) => Array.from(shown.querySelectorAll(of), (el) => el.textContent);
+    const [tokens, shares] = [texts('.ca-pulse-tokens'), texts('.ca-pulse-share')];
+    return { shown, rows: texts('.ca-pulse-modelname').map((name, i) => [name, tokens[i], shares[i]]) };
+  }
+
+  it('lists the hour’s tokens by model in place of plan usage, the rest as Other, coming to the hour’s total', async () => {
+    const { shown, rows } = await modelRows(CARD);
+    expect(rows).toEqual([['Opus 5.5', '812K', '72%'], ['gpt-6.3', '203K', '18%'], ['Haiku 5.5', '8K', '<1%'], ['Other', '107K', '9%']]);
+    const models = shown.querySelector('.ca-pulse-models')!;
+    expect(models.textContent).toContain('Tokens by modelWritten in the last hour');
+    expect(models.closest('details')).toBeNull();
+    expect(models.querySelector('.ca-pulse-modelname')?.getAttribute('title')).toBe('claude-opus-5-5');
+    expect(models.querySelector('.ca-pulse-tokens')?.getAttribute('title')).toBe('812,000 tokens');
+    // Said once, and the plans the engine still sends aren't shown.
+    expect(shown.querySelector('details')?.textContent).not.toMatch(/Models|opus/i);
+    expect(shown.textContent).not.toMatch(/plan usage|allowance/i);
+  });
+
+  it('has no Other when the models named wrote everything, and says so of a call with no model', async () => {
+    const { rows } = await modelRows({ ...CARD, hour: { ...CARD.hour, output: 1_000 }, models: [{ key: 'gpt-6.3', output: 750 }, { key: '', output: 250 }] });
+    expect(rows).toEqual([['gpt-6.3', '750', '75%'], ['Unknown model', '250', '25%']]);
+  });
+
+  it('leaves the models out of an hour in which nothing was written', async () => {
+    const { shown } = await modelRows({ ...CARD, hour: { ...CARD.hour, calls: 0, sessions: 0, output: 0 }, models: [] });
+    expect(shown.textContent).toContain('0 tokens written');
+    expect(shown.querySelector('.ca-pulse-models')).toBeNull();
   });
 
   it('leaves out a busiest session the board doesn’t list', async () => {
@@ -330,7 +358,7 @@ describe('the heartbeat', () => {
     const { button, opened } = await mount();
     const card = await rest(button);
     const text = card?.textContent ?? '';
-    for (const said of ['41 calls/min', 'Fix the parser', '314 tokens/s', '521 a second', '2,441 calls · 31 sessions', '99% of what the hour’s prompts sent', '$38.42 the last hour, $612.50 the last day', 'claude-opus-5-5 72%', 'As fast as 202 people typing flat out', 'A novel every 6 minutes', 'War and Peace 13 times over']) {
+    for (const said of ['41 calls/min', 'Fix the parser', '314 tokens/s', '521 a second', '2,441 calls · 31 sessions', '99% of what the hour’s prompts sent', '$38.42 the last hour, $612.50 the last day', 'As fast as 202 people typing flat out', 'A novel every 6 minutes', 'War and Peace 13 times over']) {
       expect(text).toContain(said);
     }
     expect(card?.querySelector('details')?.open).toBe(false);

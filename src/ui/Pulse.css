@@ -74,7 +74,7 @@
   opacity: .17;
 }
 
-/* The machine, model activity and plan history share a single hover target. */
+/* The machine, model activity and the hour's models share a single hover target. */
 .ca-hovercard.ca-pulsecard {
   width: 376px;
   padding: var(--space-3) var(--space-4);
@@ -105,28 +105,21 @@
 .ca-pulse-rates strong { font: var(--type-title); color: var(--ink); }
 .ca-pulse-rates span + span { border-left: 1px solid var(--line); padding-left: var(--space-4); }
 .ca-pulse-hour { justify-content: space-between; gap: var(--space-1); }
-.ca-pulsecard .ca-pulse-plans {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 61px 54px;
-  gap: 7px var(--space-3);
+/* A short name leaves its room to the bars. A long one is cut, never the count beside it. */
+.ca-pulsecard .ca-pulse-models {
+  grid-template-columns: fit-content(180px) minmax(0, 1fr) max-content max-content;
+  gap: 6px var(--space-3);
   align-items: center;
-  text-align: right;
-  font: var(--type-body-strong);
 }
-.ca-pulse-plans .ca-hovercard-meta { font: var(--type-meta); }
-.ca-pulse-plans .ca-pulse-heading { grid-column: span 2; }
-.ca-pulse-plans p { grid-column: 1 / -1; text-align: left; }
-.ca-pulse-plan {
+.ca-pulse-models .ca-pulse-heading { grid-column: 1 / -1; }
+.ca-pulse-modelname {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
 }
-.ca-pulse-plan i { display: inline-block; height: 8px; width: 8px; margin-right: 6px; border-radius: 50%; }
-.ca-pulse-history { display: flex; align-items: flex-end; height: 16px; gap: 2px; }
-.ca-pulse-history i { background: currentColor; min-height: 2px; flex: 1; opacity: .68; border-radius: 1px; }
-.ca-pulse-history i:last-child { opacity: 1; }
-.ca-pulse-history i.is-zero { background: var(--line); }
-.ca-pulse-history i.is-missing { background: none; border-bottom: 1px dotted var(--line-strong); }
+.ca-pulse-tokens, .ca-pulse-share { text-align: right; }
+.ca-pulse-tokens { font: var(--type-heading-sm); }
+.ca-pulse-share { font: var(--type-meta); color: var(--ink-3); }
 .ca-pulse-more { margin-top: var(--space-2); border-top: 1px solid var(--line); padding-top: var(--space-2); }
 .ca-pulse-more summary { cursor: pointer; font: var(--type-body-strong); color: var(--ink-2); }
 .ca-pulse-more[open] summary { margin-bottom: var(--space-2); }
@@ -161,14 +154,6 @@
 }
 .ca-pulsecard-aside {
   color: var(--ink-3);
-}
-.ca-pulsecard-models {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px var(--space-2);
-}
-.ca-pulsecard-models code {
-  font: var(--type-code-sm);
 }
 .ca-pulsecard-foot {
   margin-top: var(--space-2);
