@@ -5065,6 +5065,10 @@ export type ProjectPicture = {
  */
 picture: string, 
 /**
+ * Optional artwork for dark mode, for a logo whose colors change with the theme.
+ */
+dark_picture?: string | null, 
+/**
  * Use the text color wherever the image is opaque.
  */
 monochrome: boolean, };

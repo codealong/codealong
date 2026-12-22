@@ -265,7 +265,7 @@ impl Engine {
         for p in &mut board.projects {
             use crate::model::ProjectIcon;
             let chosen = self.cfg.projects.iter().find(|cfg| cfg.name == p.name).and_then(|cfg| cfg.icon.as_ref());
-            p.icon = chosen.filter(|icon| crate::attachments::valid_image(&icon.picture)).cloned().map(ProjectIcon::Picture).or_else(|| {
+            p.icon = chosen.filter(|icon| icon.files().all(crate::attachments::valid_image)).cloned().map(ProjectIcon::Picture).or_else(|| {
                 let owner = project_owners.get(&p.name)?;
                 Some(ProjectIcon::Avatar(self.org_avatars.icon_for(owner)?.to_owned()))
             });

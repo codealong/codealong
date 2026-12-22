@@ -37,6 +37,16 @@
   outline: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
   outline-offset: -1px;
 }
+/* The app can override the system theme, so a picture element's media query alone
+   would choose the wrong artwork. Match the theme selectors in tokens.css. */
+.ca-projicon.is-paired img { display: block; }
+.ca-projicon.is-paired img:last-child { display: none; }
+:root[data-theme="dark"] .ca-projicon.is-paired img:first-child { display: none; }
+:root[data-theme="dark"] .ca-projicon.is-paired img:last-child { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ca-projicon.is-paired img:first-child { display: none; }
+  :root:not([data-theme]) .ca-projicon.is-paired img:last-child { display: block; }
+}
 /* Show only the image's shadow in the surrounding text color. An img can load the
    kept image scheme in every webview, while a CSS mask needs a same-origin URL. */
 .ca-projicon.is-monochrome {

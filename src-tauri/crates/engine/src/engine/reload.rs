@@ -121,7 +121,7 @@ mod tests {
     fn changing_a_project_icon_only_republishes_the_board() {
         let before = config::from_text("[[projects]]\nname = 'Atlas'").unwrap();
         let mut after = before.clone();
-        after.projects[0].icon = Some(config::ProjectPicture { picture: "0123456789abcdef.png".into(), monochrome: true });
+        after.projects[0].icon = Some(config::ProjectPicture { picture: "0123456789abcdef.png".into(), dark_picture: None, monochrome: true });
         let home = Path::new("/Users/me/nowhere");
         assert_eq!(Reload::of(&before, &after, home), Reload::Board);
         assert_eq!(Reload::of(&after, &before, home), Reload::Board);

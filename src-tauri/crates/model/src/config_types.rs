@@ -1139,9 +1139,18 @@ impl NewTerminal {
 pub struct ProjectPicture {
     /// The name of a kept image in Codealong's images folder.
     pub picture: String,
+    /// Optional artwork for dark mode, for a logo whose colors change with the theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_picture: Option<String>,
     /// Use the text color wherever the image is opaque.
     #[serde(default)]
     pub monochrome: bool,
+}
+
+impl ProjectPicture {
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.picture.as_str()).chain(self.dark_picture.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]

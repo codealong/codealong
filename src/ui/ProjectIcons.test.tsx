@@ -49,6 +49,24 @@ describe('ProjectSwitcher org icons', () => {
     }
   });
 
+  it('keeps the day and night artwork in order and uses the surviving image if one is missing', () => {
+    const mark = { picture: '0123456789abcdef.png', dark_picture: 'fedcba9876543210.png', monochrome: false };
+    const view = render(<ProjectIcon src={mark} size={16} fallback />);
+    try {
+      const pair = view.el.querySelectorAll<HTMLImageElement>('.ca-projicon.is-paired img');
+      expect(pair[0].src).toContain(mark.picture);
+      expect(pair[1].src).toContain(mark.dark_picture);
+      act(() => pair[0].dispatchEvent(new Event('error')));
+      expect(view.el.querySelector('.is-paired')).toBeNull();
+      const remaining = view.el.querySelector<HTMLImageElement>('img.ca-projicon')!;
+      expect(remaining.src).toContain(mark.dark_picture);
+      act(() => remaining.dispatchEvent(new Event('error')));
+      expect(view.el.querySelector('svg.ca-icon')).not.toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('shows the selected org avatar in the button (falling back to Mark) and org avatars in the dropdown', () => {
     const view = render(
       <ProjectSwitcher

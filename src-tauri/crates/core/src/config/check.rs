@@ -148,7 +148,7 @@ pub fn check_projects(projects: &[ProjectCfg]) -> std::result::Result<(), String
         if p.repos.iter().chain(&p.folders).any(|s| s.trim().is_empty()) {
             return Err(format!("{name} has an empty repo or folder entry."));
         }
-        if p.icon.as_ref().is_some_and(|icon| !crate::attachments::valid_image(&icon.picture)) {
+        if p.icon.as_ref().is_some_and(|icon| !icon.files().all(crate::attachments::valid_image)) {
             return Err(format!("{name}’s icon needs a kept picture. Pick one in Settings › Projects."));
         }
         if p.chrome_profile.as_deref().is_some_and(|c| c.trim().is_empty()) {

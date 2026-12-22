@@ -33,22 +33,29 @@ export function projectIconMap(projects: readonly { name: string; icon?: IconSou
 
 /** A chosen picture or GitHub avatar, with the same fallback if either fails to load. */
 export function ProjectIcon({ src, size, fallback = false }: { src?: IconSource | null; size: number; fallback?: boolean | ReactNode }) {
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
   const custom = src && typeof src !== 'string' ? src : null;
-  const url = typeof src === 'string' ? src : custom && imageUrl(custom.picture);
-  if (url && failed !== url) {
-    const image = (
+  const light = typeof src === 'string' ? src : custom && imageUrl(custom.picture);
+  const dark = custom?.dark_picture && imageUrl(custom.dark_picture);
+  const urls = [light, dark].filter((url): url is string => !!url && !failed.includes(url));
+  if (urls.length) {
+    // A missing variant leaves the other one in both themes.
+    const paired = urls.length === 2;
+    const wrapped = paired || custom?.monochrome;
+    const images = urls.map((url, i) => (
       <img
-        className={custom?.monochrome ? undefined : cx('ca-projicon', custom && 'is-custom')}
+        key={i}
+        className={wrapped ? undefined : cx('ca-projicon', custom && 'is-custom')}
         src={url}
         width={size}
         height={size}
         alt=""
         draggable={false}
-        onError={() => setFailed(url)}
+        onError={() => setFailed((old) => [...old, url])}
       />
-    );
-    return custom?.monochrome ? <span className="ca-projicon is-custom is-monochrome">{image}</span> : image;
+    ));
+    if (!wrapped) return images[0];
+    return <span className={cx('ca-projicon is-custom', paired && 'is-paired', custom?.monochrome && 'is-monochrome')}>{images}</span>;
   }
   if (fallback === true) return <Icon name="folder" size={size} />;
   return fallback || null;
