@@ -60,12 +60,6 @@
   min-width: 14px;
   height: 20px;
 }
-.ca-rowend-repo {
-  max-width: 14ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font: var(--type-meta);
-}
 .ca-rowend-pr {
   display: inline-flex;
   align-items: center;
@@ -105,4 +99,12 @@
   background: none;
   font: inherit;
   color: inherit;
+}
+
+/* Which project and repo a row's picture stands for: as wide as what it says. */
+.ca-hovercard.ca-placecard {
+  width: max-content;
+  max-width: 320px;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
 }

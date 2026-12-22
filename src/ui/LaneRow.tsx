@@ -290,7 +290,9 @@ export function GroupFoldRow({ folded, opened, onToggle }: { folded: number; ope
  * one, says what it did here first: made it, or worked in it.
  */
 function SessionText({ s, now, flag = true, stripFor = false }: { s: Session; now: number; flag?: boolean; stripFor?: boolean }) {
-  const detail = stripFor ? stripWorkingFor(s.detail) : s.detail;
+  const said = stripFor ? stripWorkingFor(s.detail) : s.detail;
+  // One with nothing said yet has its title for it.
+  const detail = said?.trim() === s.title.trim() ? null : said;
   return (
     <span className="ca-agentline-text">
       <SessionEmblem emblem={s.emblem} of={s.key} />
@@ -816,8 +818,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               now={now}
               prs={rowPrs}
               prActs={{ onMenu: onPrMenu, onShow: onPrShow, onOpen: onPrOpen }}
-              place={where}
-              named={inRepo}
+              place={inWorktree || inRepo ? 'none' : where ? 'said' : 'room'}
               onFilterLabel={onFilterLabel}
             >
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />

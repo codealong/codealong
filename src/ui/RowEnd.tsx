@@ -1,29 +1,23 @@
 // The end of a one-line row: a session's (LaneRow.tsx `AgentRow`), and the pieces a PR's, a todo's
-// and a schedule's are made of (`EndWords`, `ProjectTile`, `LabelDots`; rowEnds.ts has their words). Only what would change which row
-// you open next, since the panel beside the list has the rest. In order, what its heading and glyph
-// don't say (insights.ts `rowWords`), who works for it (`children`), its labels as dots, and then
-// two columns that line up down the list: where it is and its PRs (SessionPrs.tsx). Something wrong
-// is a pill, and everything else is grey words or an icon. Short of room the words drop off whole
-// from the left, and the title and the two columns stay.
+// and a schedule's are made of (`EndWords`, `ProjectTile`, `LabelDots`; rowEnds.ts has their words).
+// Only what would change which row you open next, since the panel beside the list has the rest. In
+// order, what its heading and glyph don't say (insights.ts `rowWords`), who works for it
+// (`children`), its labels as dots, and then two columns that line up down the list: its project's
+// picture, which goes where every row would show the same one, and its PRs (SessionPrs.tsx).
+// Something wrong is a pill, and everything else is grey words or an icon. Short of room the words
+// drop off whole from the left, and the title and the two columns stay.
 
 import { useContext, useMemo, type ReactNode } from 'react';
 import { rowWords, type RowWord } from '../insights';
-import { prStand } from '../prStatus';
 import { ALL_PROJECTS } from '../quick';
 import type { EndWord } from '../rowEnds';
-import { worktreeChipParts } from '../rowSignal';
+import { branchLabel } from '../lanes';
 import type { Label, Lane, Session } from '../types';
-import { ProjectIcon, ProjectShown, useProjectAvatar, useProjectSaid } from './ProjectSaid';
+import { ProjectIcon, ProjectShown, useProjectAvatar } from './ProjectSaid';
 import { ProviderFlagChip } from './InsightBits';
 import { cx, Icon } from './primitives';
+import { HoverCard, useHoverCard } from './HoverCard';
 import { SessionPrs, type PrActs, type useRowPrs } from './SessionPrs';
-
-/** A repo's name less its project's, which every row under one project would repeat: `northwind-app`
- *  is `app` in Northwind. The whole name when nothing is left. */
-export function shortRepo(name: string, project: string | null | undefined): string {
-  const p = project?.toLowerCase().replace(/\s+/g, '-');
-  return p && name.toLowerCase().startsWith(`${p}-`) && name.length > p.length + 1 ? name.slice(p.length + 1) : name;
-}
 
 function Word({ w }: { w: RowWord }) {
   return (
@@ -33,42 +27,45 @@ function Word({ w }: { w: RowWord }) {
   );
 }
 
-/** Where a session is: its project's picture, or a folder; under one project, whose picture would
- *  be on every row, the repo in words. `named` says the worktree where the heading has the rest.
- *  Nothing else on the row names the project a picture or a folder stands for, so its tooltip does,
- *  on a line before the path. */
-function Place({ lane, session, named }: { lane: Lane; session: Session; named: boolean }) {
+/** Whether rows say which project they're in: not under one project, or under its heading, where
+ *  every row would say the same. The column goes then, and the rest of the row is as it is under all. */
+export function useSaysProject(): boolean {
   const shown = useContext(ProjectShown);
-  const avatar = useProjectAvatar(lane.project);
-  const said = useProjectSaid(lane.project);
-  const o = session.orchestrator;
-  const title = `${lane.device ? `On ${lane.device.name}: ` : ''}${o ? `The orchestrator for ${o.project ?? 'every project'}` : lane.path}`;
-  const one = shown !== null && shown !== ALL_PROJECTS && lane.project === shown;
-  if ((one || named) && !o)
-    return (
-      <span className="ca-rowend-place" title={title}>
-        <span className="ca-rowend-repo">{shortRepo(worktreeChipParts(lane, shown, { short: true, alwaysName: named }).name, lane.project)}</span>
-      </span>
-    );
-  const icon = <Icon name={o ? 'compass' : 'folder'} size={14} />;
+  return shown === null || shown === ALL_PROJECTS;
+}
+
+/** Where a row is, in the column every list has for it: its project's picture, or a folder. Resting
+ *  the pointer on it says which: the project and `repo`, then what else is known of the place. */
+export function ProjectTile({ project, repo, more = [], icon = 'folder' }: { project: string | null | undefined; repo?: string; more?: readonly (string | null | undefined)[]; icon?: string }) {
+  const says = useSaysProject();
+  const avatar = useProjectAvatar(project);
+  const card = useHoverCard();
+  if (!says) return null;
+  if (!project && !repo) return <span className="ca-rowend-place" />;
+  // A repo named as its project is said once.
+  const name = [project, repo?.toLowerCase() === project?.toLowerCase() ? null : repo].filter(Boolean).join(' / ');
+  const drawn = <Icon name={icon} size={14} />;
   return (
-    <span className="ca-rowend-place" title={said && !o ? `${said}\n${title}` : title}>
-      {avatar ? <ProjectIcon src={avatar} size={14} fallback={icon} /> : icon}
+    <span ref={(el) => void (card.anchor.current = el)} className="ca-rowend-place" role="img" aria-label={name} onMouseEnter={card.show} onMouseLeave={card.hide}>
+      {avatar && icon === 'folder' ? <ProjectIcon src={avatar} size={14} fallback={drawn} /> : drawn}
+      {card.open && (
+        <HoverCard card={card} label="Where it is" className="ca-placecard">
+          <strong>{name}</strong>
+          {more.filter(Boolean).map((m) => (
+            <span key={m} className="ca-hovercard-meta">
+              {m}
+            </span>
+          ))}
+        </HoverCard>
+      )}
     </span>
   );
 }
 
-/** A project's picture on a row under every project, or a folder; nothing under one, where it would be
- *  on every row, but the `repo` where the row has one to say. */
-export function ProjectTile({ project, repo, title }: { project: string | null | undefined; repo?: string; title?: string }) {
-  const shown = useContext(ProjectShown);
-  const avatar = useProjectAvatar(project);
-  const one = shown !== null && shown !== ALL_PROJECTS;
-  return (
-    <span className="ca-rowend-place" title={title ?? project ?? undefined}>
-      {one ? repo && <span className="ca-rowend-repo">{shortRepo(repo, project)}</span> : project && (avatar ? <ProjectIcon src={avatar} size={14} fallback={<Icon name="folder" size={14} />} /> : <Icon name="folder" size={14} />)}
-    </span>
-  );
+function Place({ lane, session: { orchestrator: o } }: { lane: Lane; session: Session }) {
+  if (o) return <ProjectTile project={o.project ?? ALL_PROJECTS} icon="compass" more={['It keeps watch over their sessions']} />;
+  const branch = branchLabel(lane);
+  return <ProjectTile project={lane.project} repo={lane.repo} more={[lane.origin !== 'main' && lane.callsign !== lane.repo ? lane.callsign : null, branch && `on ${branch}`, lane.device && `On ${lane.device.name}`]} />;
 }
 
 /** Words of a row's end, or none. */
@@ -106,39 +103,27 @@ interface RowEndProps {
   now: number;
   prs: ReturnType<typeof useRowPrs>;
   prActs: PrActs;
-  /** Whether to say where it is, which its heading or its session's row may already. */
-  place: boolean;
-  named: boolean;
+  /** Where it is: said, only its column's room kept where its session's row says it, or no column
+   *  where the heading over it all does. */
+  place: 'said' | 'room' | 'none';
   onFilterLabel?: (label: Label) => void;
   children: ReactNode;
 }
 
-export function RowEnd({ s, lane, now, prs, prActs, place, named, onFilterLabel, children }: RowEndProps) {
+export function RowEnd({ s, lane, now, prs, prActs, place, onFilterLabel, children }: RowEndProps) {
+  const says = useSaysProject();
   const keys = useMemo(() => [s.key], [s.key]);
   return (
     <span className="ca-rowend">
       {/* From the right, so that short of room who works for it goes first, then the words. */}
       <span className="ca-rowend-words">
-        <PrWords prs={prs} />
         {rowWords(s).reverse().map((w) => <Word key={w.label} w={w} />)}
         <ProviderFlagChip session={s} />
         <span className="ca-rowend-who">{children}</span>
       </span>
       <LabelDots labels={s.labels ?? []} onFilter={onFilterLabel} />
-      {place ? <Place lane={lane} session={s} named={named} /> : <span className="ca-rowend-place" />}
+      {place === 'said' ? <Place lane={lane} session={s} /> : place === 'room' && says && <span className="ca-rowend-place" />}
       <SessionPrs prs={prs} sessionKeys={keys} now={now} acts={prActs} />
-    </span>
-  );
-}
-
-/** What holds up the PR that needs something most, in its color. */
-function PrWords({ prs }: { prs: RowEndProps['prs'] }) {
-  const lead = prs.find((p) => p.state !== 'merged' && p.state !== 'closed');
-  const st = lead && prStand(lead);
-  if (!lead || !st?.says) return null;
-  return (
-    <span className={`ca-rowend-word is-${st.tone}`} title={`#${lead.number} ${lead.title}`}>
-      {st.says}
     </span>
   );
 }

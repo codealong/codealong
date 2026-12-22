@@ -8,7 +8,7 @@ import * as fx from '../testing/fixtures';
 import type { Lane, PrItem, Session } from '../types';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { BoardPrs } from './primitives';
-import { RowEnd, shortRepo } from './RowEnd';
+import { RowEnd } from './RowEnd';
 import { prFactWords, useRowPrs, type PrActs } from './SessionPrs';
 
 globalThis.ResizeObserver ??= class {
@@ -31,7 +31,7 @@ function mount({ session = {}, lane = {}, prs = [], all = prs, acts = {}, shown 
   const s = fx.session({ key: 's1', ...session });
   const l = fx.lane({ project: 'Northwind', repo: 'northwind-app', origin: 'main', ...lane });
   function End() {
-    return <RowEnd s={s} lane={l} now={NOW} prs={useRowPrs(prs)} prActs={acts} place named={false}>{null}</RowEnd>;
+    return <RowEnd s={s} lane={l} now={NOW} prs={useRowPrs(prs)} prActs={acts} place="said">{null}</RowEnd>;
   }
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -50,31 +50,45 @@ describe('the end of a one-line row', () => {
     expect(end.textContent).toBe('');
   });
 
-  it('says the repo in words under one project, less the project’s name', () => {
-    expect(mount({ shown: 'Northwind' }).textContent).toBe('app');
-    expect([shortRepo('northwind-api', 'Northwind'), shortRepo('northwind', 'Northwind'), shortRepo('tools', 'Northwind')]).toEqual(['api', 'northwind', 'tools']);
-  });
-
-  it('names the project its folder or picture stands for in the tooltip, before the path', () => {
-    const place = (over: Parameters<typeof mount>[0]) => {
-      const el = mount(over).querySelector<HTMLElement>('.ca-rowend-place')!;
-      const said = { title: el.title, picture: !!el.querySelector('img'), words: el.textContent };
+  it('is the same under one project, less the column every row would repeat', () => {
+    const ends = [ALL_PROJECTS, 'Northwind'].map((shown) => {
+      const html = [...mount({ shown, session: { insight: { landing: 'committed' } as Session['insight'], status: 'unread' }, prs: [pr(1)] }).querySelector('.ca-rowend')!.children];
+      const parts = html.map((c) => c.className);
       cleanup();
-      return said;
-    };
-    const lane = { path: '/r/app' };
-    expect(place({ lane })).toEqual({ title: 'Northwind\n/r/app', picture: false, words: '' });
-    expect(place({ lane, icon: 'data:image/png;base64,AA==' })).toEqual({ title: 'Northwind\n/r/app', picture: true, words: '' });
-    expect(place({ lane: { project: 'Elsewhere', path: '/r/notes' } }).title).toBe('Elsewhere\n/r/notes');
-    // One that leads a project says which already, and under one project every row is its.
-    expect(place({ lane, session: { orchestrator: { project: 'Northwind' } } as Partial<Session> }).title).toBe('The orchestrator for Northwind');
-    expect(place({ lane, shown: 'Northwind' }).title).toBe('/r/app');
+      cleanup = () => {};
+      return parts;
+    });
+    expect(ends).toEqual([['ca-rowend-words', 'ca-rowend-place', 'ca-rowend-pr'], ['ca-rowend-words', 'ca-rowend-pr']]);
   });
 
-  it('shows the PR that needs something most, what holds it up, and how many are open', () => {
-    const host = mount({ prs: [pr(1), pr(2, { checks: { passed: 1, failed: 1, pending: 0 } as PrItem['checks'] }), pr(3, { state: 'approved' })] });
-    expect(host.querySelector('.ca-rowend-word')?.textContent).toBe('1 check fails');
-    expect(host.querySelector('.ca-rowend-pr .ca-prglyph')?.className).toContain('is-alert');
+  it('draws the project’s picture, or a folder when it has none', () => {
+    expect(mount().querySelector('.ca-rowend-place img')).toBeNull();
+    expect(document.querySelector('.ca-rowend-place svg')).not.toBeNull();
+    cleanup();
+    expect(mount({ icon: 'data:image/png;base64,AA==' }).querySelector('.ca-rowend-place img')).not.toBeNull();
+  });
+
+  it('names the project and repo when the pointer rests on its picture', () => {
+    vi.useFakeTimers();
+    const place = mount({ lane: { branch: 'main', device: { name: 'Studio Mac', short: 'Studio', color: 'teal', online: true, lastSeen: null } } }).querySelector<HTMLElement>('.ca-rowend-place')!;
+    expect(place.getAttribute('aria-label')).toBe('Northwind / northwind-app');
+    place.getClientRects = () => [new DOMRect(40, 40, 14, 20)] as unknown as DOMRectList;
+    act(() => {
+      place.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      vi.advanceTimersByTime(500);
+    });
+    expect(document.querySelector('.ca-placecard strong')?.textContent).toBe('Northwind / northwind-app');
+    expect(document.querySelector('.ca-placecard')?.textContent).toContain('On Studio Mac');
+  });
+
+  it('leaves what holds a PR up to its agent and its card, and says one is approved', () => {
+    const failing = pr(2, { checks: { passed: 1, failed: 1, pending: 0 } as PrItem['checks'] });
+    const alone = mount({ prs: [failing] });
+    expect(alone.querySelector('.ca-rowend-pr .ca-prglyph')?.className).toContain('is-plain');
+    expect(alone.querySelector('.ca-rowend')?.textContent).toBe('');
+    cleanup();
+    const host = mount({ prs: [pr(1), failing, pr(3, { state: 'approved' })] });
+    expect(host.querySelector('.ca-rowend-pr .ca-prglyph')?.className).toContain('is-pass');
     expect(host.querySelector('.ca-rowend-count')?.textContent).toBe('3');
   });
 

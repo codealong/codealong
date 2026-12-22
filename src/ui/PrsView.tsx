@@ -358,7 +358,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
                 <EndWords word={prEndWord(pr, section)} title={prPills(pr).map((p) => p.title || p.text).join('\n')} />
                 {snooze}
               </span>
-              <ProjectTile project={pr.project} repo={under === 'repo' ? undefined : pr.repo} title={pr.repoSlug} />
+              {under !== 'repo' && <ProjectTile project={pr.project} repo={pr.repo} more={[pr.head && `${pr.head}${pr.base ? ` → ${pr.base}` : ''}`]} />}
             </span>
           ) : (
             <PrLabels labels={pr.labels} />
