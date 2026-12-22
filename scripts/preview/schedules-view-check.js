@@ -2,7 +2,7 @@
 // `SCHEDULE_SORTS`, `SCHEDULE_GROUPS`, `SCHEDULE_ROWS`; schedules.ts `scheduleListing`), and that
 // New schedule is in the strip, not a line of the list: every row under a section's heading, the
 // ones that go on running under Repeating; each row on one line until two are picked, when it runs
-// and what it does in one run of words after its name; the ones that go on running by their next
+// in words after its name, and how far off its next run is in a column, none for a watch; the ones that go on running by their next
 // run, the ones with a
 // time first, until Name sorts them by name; grouped by worktree, every schedule Codealong keeps
 // under a heading, the ones in no worktree last in their section, the harnesses' own not grouped,
@@ -40,10 +40,10 @@
       var loose = rows().filter(function (r) { return !sectionOf(r); });
       check('every row is under a section’s heading, the ones that go on running under Repeating', loose.length === 0 && going().length > 0, loose.length ? loose.map(name).join(', ') + ' under none' : going().length + ' under Repeating');
       check('each row is on one line until two are picked', on('One line', 'Rows') && rows().every(function (r) { return r.classList.contains('is-slim') && !q('.ca-lane-line2', r); }), rows().filter(function (r) { return !r.classList.contains('is-slim'); }).map(name).join(', '));
-      var said = going().map(function (r) { var d = q('.ca-lane-line1 > .ca-lane-detail', r); return d && q('.ca-schedrow-does', d) ? d.textContent : ''; });
-      check('on one line, when it runs and what it does are one run of words after its name', said.every(function (t) { return / · /.test(t); }), said.join(' | '));
+      var said = going().map(function (r) { var d = q('.ca-lane-line1 > .ca-lane-detail', r); return d ? d.textContent : ''; });
+      check('on one line, when it runs is after its name, and what it does is left to the panel', said.every(Boolean) && !going().some(function (r) { return q('.ca-schedrow-does', r); }), said.join(' | '));
       var nexts = going().map(function (r) { var n = q('.ca-schedrow-next', r); return n ? n.textContent : ''; });
-      var timed = nexts.map(function (n) { return /^(Next |Due now)/.test(n); });
+      var timed = nexts.map(function (n) { return /^(in \d+[mhd]|now)$/.test(n); });
       check('the ones that go on running come by their next run, the ones with a time first', on('Next run', 'Sort') && (timed.indexOf(false) < 0 || timed.lastIndexOf(true) < timed.indexOf(false)), going().map(name).map(function (n, i) { return n + ' (' + nexts[i] + ')'; }).join(', '));
       choice('Two lines', 'Rows').click();
       return until(function () { return rows().every(function (r) { return !r.classList.contains('is-slim') && q('.ca-lane-line2', r); }); }, 3000, 'two lines a row');

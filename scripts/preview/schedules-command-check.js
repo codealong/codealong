@@ -5,6 +5,8 @@
 // @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-command-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
+  // What a schedule does: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.scheduleRows', 'two');
   var rows = function () { return all('.ca-schedrow'); };
   var named = function (name) { return rows().filter(function (r) { return r.querySelector('.ca-schedrow-name').textContent === name; })[0]; };
   var press = function (el) {

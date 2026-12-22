@@ -40,7 +40,8 @@
       if (lane.closest('.ca-lane') && right > line.right + 0.5) cut.push(lane.className + ' past its line +' + Math.round(right - line.right));
       pieces(lane).forEach(function (c) {
         var r = c.getBoundingClientRect();
-        if (r.width === 0) return;
+        // A column kept for a row with nothing in it has no height, and nothing to cut.
+        if (r.width === 0 || r.height === 0) return;
         seen++;
         var onLine = r.top < top + 10;
         if (onLine && r.right > right + 0.5) cut.push((c.textContent || c.className).slice(0, 24) + ' +' + Math.round(r.right - right));

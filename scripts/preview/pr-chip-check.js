@@ -23,6 +23,7 @@
 (function () {
   // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
   localStorage.setItem('codealong.sessionRows', 'two');
+  localStorage.setItem('codealong.todoRows', 'two');
   var texts = function (items) { return items.map(function (i) { return i.item === 'Separator' ? '-' : i.text; }); };
   var find = function (items, text) { return items.filter(function (i) { return i.text === text; })[0]; };
   var press = function (el) {

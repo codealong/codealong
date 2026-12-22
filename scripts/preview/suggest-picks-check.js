@@ -10,6 +10,8 @@
 // screenshot.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
+  // The Suggested chip: a two-line row's, which one line leaves to the panel.
+  localStorage.setItem('codealong.sessionRows', 'two');
   var picked = null;
   var failOnce = true;
   var suggestedAt = Date.now() - 30e3;
