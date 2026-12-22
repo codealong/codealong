@@ -53,7 +53,9 @@ describe('shownText', () => {
     // Drawn as written but for a code span's marks: no emphasis is read in them.
     expect(shownText(item('result', '', { answers: { 'Which files?': ['*.ts and __init__.py'] } }))).toBe('*.ts and __init__.py');
     const sent = { files: ['/tmp/shots/before.png', '/tmp/shots/after.png'], caption: 'Before and after' };
-    expect(shownText(item('tool', 'SendUserFile · `before.png` and 1 more', { sent }))).toBe('SendUserFile · before.png and 1 more\nBefore and after\nbefore.png\nafter.png');
+    expect(shownText(item('tool', 'SendUserFile · `before.png` and 1 more', { sent }))).toBe('Before and after\nbefore.png\nafter.png');
+    // One that went wrong shows its line instead.
+    expect(shownText(item('tool', 'SendUserFile · `before.png` and 1 more', { sent, failed: true }))).toBe('SendUserFile · before.png and 1 more');
     // A call names the file it worked on, after a line that says what it was for.
     expect(shownText(item('tool', 'Read · `notes.md`', { file: '/Users/me/notes.md' }))).toBe('Read · notes.md');
     expect(shownText(item('tool', 'View file · Reading the config', { file: '/Users/me/config.toml' }))).toBe('View file · Reading the config · config.toml');

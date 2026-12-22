@@ -1,0 +1,12 @@
+{
+  "height_m": 1.55,
+  "lens_mm": 24,
+  "views": [
+    "entry",
+    "open-desks",
+    "meeting-room",
+    "corridor",
+    "reading-corner",
+    "model-shop"
+  ]
+}

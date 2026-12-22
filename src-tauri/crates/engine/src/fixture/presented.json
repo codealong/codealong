@@ -1,0 +1,214 @@
+{
+ "why": "What a session presented on the made-up Mac, for fake-tauri.js to answer the file commands from (PREVIEW_FILES): its bundles, `at` in minutes from now, what's in their folders by path, and the reply that names them. fixture.rs holds it to what the engine would say. The files' stand-ins are in scripts/preview/files.",
+ "root": "/Users/me/projects/kestrel-site/",
+ "bundles": [
+  {
+   "at": -6,
+   "cursor": 600,
+   "n": 0,
+   "caption": "The three finished views, with six more at eye level and the mark as a solid",
+   "files": [
+    {
+     "path": "/Users/me/projects/kestrel-site/renders/06-living-room-and-kitchen.jpg",
+     "shown": "~/projects/kestrel-site/renders/06-living-room-and-kitchen.jpg",
+     "name": "06-living-room-and-kitchen.jpg",
+     "kind": "file",
+     "size": 1800000,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/renders/07-drawing-studio.jpg",
+     "shown": "~/projects/kestrel-site/renders/07-drawing-studio.jpg",
+     "name": "07-drawing-studio.jpg",
+     "kind": "file",
+     "size": 2100000,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/renders/08-plan-room-and-sample-library.jpg",
+     "shown": "~/projects/kestrel-site/renders/08-plan-room-and-sample-library.jpg",
+     "name": "08-plan-room-and-sample-library.jpg",
+     "kind": "file",
+     "size": 2600000,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/renders/eye-level",
+     "shown": "~/projects/kestrel-site/renders/eye-level",
+     "name": "eye-level",
+     "kind": "folder",
+     "size": 0,
+     "changed": 1790000000000,
+     "holds": {
+      "images": 6,
+      "others": 1,
+      "bytes": 9301200,
+      "peek": [
+       "01-entry.jpg",
+       "02-open-desks.jpg",
+       "03-meeting-room.jpg"
+      ],
+      "names": [
+       "01-entry.jpg",
+       "02-open-desks.jpg",
+       "03-meeting-room.jpg"
+      ]
+     }
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/kestrel-mark",
+     "shown": "~/projects/kestrel-site/kestrel-mark",
+     "name": "kestrel-mark",
+     "kind": "folder",
+     "size": 0,
+     "changed": 1790000000000,
+     "holds": {
+      "images": 0,
+      "others": 2,
+      "bytes": 14200900,
+      "names": [
+       "sculpture.glb",
+       "manifest.json"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": -4,
+   "cursor": 700,
+   "n": 0,
+   "caption": "A walkthrough, and what it’s built from",
+   "files": [
+    {
+     "path": "/Users/me/projects/kestrel-site/walkthrough.mp4",
+     "shown": "~/projects/kestrel-site/walkthrough.mp4",
+     "name": "walkthrough.mp4",
+     "kind": "file",
+     "size": 8600000,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/tmp/kestrel-preview/tour.html",
+     "shown": "/tmp/kestrel-preview/tour.html",
+     "name": "tour.html",
+     "kind": "file",
+     "size": 214000,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/README.md",
+     "shown": "~/projects/kestrel-site/README.md",
+     "name": "README.md",
+     "kind": "file",
+     "size": 2100,
+     "changed": 1790000000000
+    },
+    {
+     "path": "/Users/me/projects/kestrel-site/drafts/rooms.json",
+     "shown": "~/projects/kestrel-site/drafts/rooms.json",
+     "name": "rooms.json",
+     "kind": "file",
+     "size": 1800,
+     "changed": 1790000000000
+    }
+   ]
+  },
+  {
+   "at": -3,
+   "cursor": 760,
+   "n": 0,
+   "caption": "The lobby before the work, for comparison",
+   "files": [
+    {
+     "path": "/Users/me/Documents/site-photos/lobby-before.heic",
+     "shown": "~/Documents/site-photos/lobby-before.heic",
+     "name": "lobby-before.heic",
+     "kind": "file",
+     "size": 3100000,
+     "changed": 1790000000000,
+     "protected": true
+    }
+   ]
+  }
+ ],
+ "folders": {
+  "/Users/me/projects/kestrel-site/renders/eye-level": [
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/cameras.json",
+    "shown": "~/projects/kestrel-site/renders/eye-level/cameras.json",
+    "name": "cameras.json",
+    "kind": "file",
+    "size": 1200,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/01-entry.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/01-entry.jpg",
+    "name": "01-entry.jpg",
+    "kind": "file",
+    "size": 1400000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/02-open-desks.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/02-open-desks.jpg",
+    "name": "02-open-desks.jpg",
+    "kind": "file",
+    "size": 1900000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/03-meeting-room.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/03-meeting-room.jpg",
+    "name": "03-meeting-room.jpg",
+    "kind": "file",
+    "size": 1600000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/04-corridor.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/04-corridor.jpg",
+    "name": "04-corridor.jpg",
+    "kind": "file",
+    "size": 1200000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/05-reading-corner.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/05-reading-corner.jpg",
+    "name": "05-reading-corner.jpg",
+    "kind": "file",
+    "size": 1700000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/renders/eye-level/06-model-shop.jpg",
+    "shown": "~/projects/kestrel-site/renders/eye-level/06-model-shop.jpg",
+    "name": "06-model-shop.jpg",
+    "kind": "file",
+    "size": 1500000,
+    "changed": 1790000000000
+   }
+  ],
+  "/Users/me/projects/kestrel-site/kestrel-mark": [
+   {
+    "path": "/Users/me/projects/kestrel-site/kestrel-mark/manifest.json",
+    "shown": "~/projects/kestrel-site/kestrel-mark/manifest.json",
+    "name": "manifest.json",
+    "kind": "file",
+    "size": 900,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/kestrel-mark/sculpture.glb",
+    "shown": "~/projects/kestrel-site/kestrel-mark/sculpture.glb",
+    "name": "sculpture.glb",
+    "kind": "file",
+    "size": 14200000,
+    "changed": 1790000000000
+   }
+  ]
+ },
+ "said": "All nine views are done, at the same eye height and in the same afternoon light. Room sizes come from `drafts/rooms.json`, and `README.md` says how to render them again.\n\n| Space | File | What changed |\n| --- | --- | --- |\n| Living room and kitchen | `renders/06-living-room-and-kitchen.jpg` | The island is 20 cm shorter, so the stools clear the rug |\n| Drawing studio | `renders/07-drawing-studio.jpg` | Nine tables instead of twelve |\n| Plan room | `renders/08-plan-room-and-sample-library.jpg` | Samples fill the whole back wall |\n| Everything else | `renders/eye-level/` | Six new views |\n\nTo walk between the rooms, open `/tmp/kestrel-preview/tour.html`. The mark as a solid is `kestrel-mark/sculpture.glb`; the first try, `drafts/gone.json`, went."
+}

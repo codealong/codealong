@@ -253,7 +253,7 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, s, before, limit)?;
     let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, s)).is_none();
-    files_from(&mut page, &s.cwd);
+    files_from(&mut page, &s.cwd, &s.key);
     Ok(shown(page, key, from_start))
 }
 
@@ -276,20 +276,55 @@ pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: 
     page_back(|k| found(board, archived, cfg, key, &may_read, k), copied, key, before, limit)
 }
 
-/// The files the item at `(cursor, n)` in the conversation of the session `key` handed you
-/// (`Item::sent`, or local file links in an agent reply's Markdown), each a full path, as the
-/// session's own record says, then the pictures an agent reply shows (`sentfile::shown_pictures`)
-/// that aren't among them; none where nothing there handed you any. They're what another device
-/// may read of this one's files (actions.rs `sent_file`), so nothing the device says of them
-/// counts. The pictures come last, so a file's place among the others is what it always was.
-pub fn sent_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<String>> {
+/// All the session `key` presented to you, oldest first (presented.rs `of_session`), in the
+/// sessions it was copied from too, that `may_read` lets its asker read. What's been read of a
+/// record is kept, apart for an asker it's `restricted` for, and each earlier session is asked
+/// about again: the boundaries can have changed since.
+pub fn presented_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, restricted: bool, may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<codealong_peer::api::FileBundle>> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
-    let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
-    let items = adapter(s.harness).conversation_at(&Ctx::of(&account), &s, cursor % EARLIER)?;
-    Ok(items.into_iter().find(|i| i.n == n).map(|it| handed(&it)).unwrap_or_default())
+    let find = |k: &str| found(board, archived, cfg, key, &may_read, k);
+    let back = |before, limit| recorded_back(find, copied, key, before, limit, |page, _, _| page);
+    let newer = |after| {
+        let (s, account) = find(key)?;
+        let mut page = adapter(s.harness).conversation_after(&Ctx::of(&account), &s, after)?;
+        files_from(&mut page, &s.cwd, &s.key);
+        Ok(page)
+    };
+    let mut bundles = crate::presented::of_session(key, restricted, back, newer)?;
+    let mut lets: BTreeMap<u64, bool> = BTreeMap::new();
+    bundles.retain(|b| b.n == codealong_peer::api::NOTED || b.cursor < EARLIER || *lets.entry(b.cursor / EARLIER).or_insert_with(|| copies_back(&find, &copied, key, b.cursor / EARLIER).is_ok()));
+    Ok(bundles)
 }
 
-/// `sent_at` of one item.
+/// The paths the item at `(cursor, n)` names, as its session's own record says, which are what
+/// another device may read of this one's files (actions/files.rs): first those it handed you
+/// (`Item::sent`, or a reply's links to local files) and the pictures a reply shows, in the places
+/// older devices ask for them by, then every other (`sentfile::cited`). With them, the folders a
+/// path it writes without its start is taken from. The files of a note no call accounts for
+/// (`api::NOTED`) are named by its time.
+pub(crate) fn cited_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<(Vec<crate::sentfile::Cited>, Vec<PathBuf>)> {
+    let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
+    let noted = n == codealong_peer::api::NOTED;
+    let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, if noted { 0 } else { cursor / EARLIER })?;
+    let lane = board.session(&s.key).or_else(|| archived.get(&s.key)).map(|(l, _)| l.path.clone());
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in std::iter::once(s.cwd.clone()).chain(lane).map(PathBuf::from) {
+        if root.is_absolute() && !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    if noted {
+        let files = crate::presented::noted_at(key, cursor);
+        return Ok((files.into_iter().map(|path| crate::sentfile::Cited { written: path.clone(), path }).collect(), roots));
+    }
+    let items = adapter(s.harness).conversation_at(&Ctx::of(&account), &s, cursor % EARLIER)?;
+    let mut page = Page { items: items.into_iter().filter(|i| i.n == n).collect(), before: None, after: 0 };
+    files_from(&mut page, &s.cwd, &s.key);
+    Ok((page.items.first().map(|it| crate::sentfile::cited(it, handed(it), &roots)).unwrap_or_default(), roots))
+}
+
+/// What of an item's files comes first in `cited_at`, in full: those handed over or linked, then
+/// the pictures it shows.
 fn handed(it: &Item) -> Vec<String> {
     let agent = it.kind == "agent";
     let mut files = match &it.sent {
@@ -364,12 +399,18 @@ type Found<'a> = Result<(Cow<'a, Session>, Cow<'a, AccountCfg>)>;
 /// A page of the conversation of the session `key` before `before`, `before / EARLIER` copies
 /// back, `find` looking a session up and `copied` naming the session one was copied from.
 fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
+    recorded_back(find, copied, key, before, limit, |page, key, from_start| shown(page, key, from_start))
+}
+
+/// `page_back`, `show` making of the items what a window shows (`shown`), given whose record
+/// they're from and whether they start it: nothing, for whoever reads only what calls did.
+fn recorded_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize, show: impl Fn(Page, &str, bool) -> Page) -> Result<Page> {
     let back = before.map_or(0, |b| b / EARLIER);
     let (s, account) = copies_back(&find, &copied, key, back)?;
     let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
-    files_from(&mut page, &s.cwd);
+    files_from(&mut page, &s.cwd, &s.key);
     page.before = match page.before {
         Some(at) => Some(back * EARLIER + at),
         // At the start of its record: on back, in the one it was copied from.
@@ -377,7 +418,7 @@ fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> 
         None => None,
     };
     let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, &s)).is_none();
-    let mut page = shown(page, if back == 0 { key } else { &s.key }, from_start);
+    let mut page = show(page, if back == 0 { key } else { &s.key }, from_start);
     if back > 0 {
         for it in page.items.iter_mut() {
             it.cursor += back * EARLIER;
@@ -472,7 +513,7 @@ pub fn newer_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg:
     let a = adapter(s.harness);
     let mut page = a.conversation_after(&ctx, s, after)?;
     let from_start = at_opening_for_newer(a, &ctx, s, after, &page);
-    files_from(&mut page, &s.cwd);
+    files_from(&mut page, &s.cwd, &s.key);
     Ok(shown(page, key, from_start))
 }
 
@@ -830,10 +871,13 @@ pub fn call_file(path: &str, cwd: &str) -> Option<String> {
 /// session's own folder without saying which (OpenCode's tools, Cursor's), is taken from there. A
 /// reader that knows a call's own folder has made its file full, and one whose calls work from a
 /// folder it can't tell (Codex's turns) leaves out a file that isn't.
-fn files_from(page: &mut Page, folder: &str) {
+///
+/// And what each call that ran `codealong present` presented (presented.rs), `key` being theirs.
+fn files_from(page: &mut Page, folder: &str, key: &str) {
     for it in page.items.iter_mut() {
         it.file = it.file.take().and_then(|f| call_file(&f, folder));
     }
+    crate::presented::show_in(&mut page.items, key, folder);
 }
 
 /// The tool calls among `items` that have no result yet, oldest first, for records that keep a
@@ -1120,7 +1164,7 @@ mod tests {
         assert_eq!(call_file("  ", "/Users/me/app"), None);
         let tool = |file: &str| Item { file: Some(file.into()), ..item(1, "tool", "Edit") };
         let mut page = Page { items: vec![tool("src/a.ts"), tool("/Users/me/other/b.ts"), item(2, "agent", "Done.")], before: None, after: 0 };
-        files_from(&mut page, "/Users/me/projects/kestrel");
+        files_from(&mut page, "/Users/me/projects/kestrel", "codex:northwind:kestrel-1");
         assert_eq!(page.items.iter().map(|i| i.file.as_deref()).collect::<Vec<_>>(), [Some("/Users/me/projects/kestrel/src/a.ts"), Some("/Users/me/other/b.ts"), None]);
     }
 
@@ -1710,7 +1754,7 @@ mod tests {
         let found = at_items.into_iter().find(|i| i.n == it.n).unwrap();
         assert_eq!(crate::sentfile::linked_files(&found.text), expected);
 
-        // Full `page_with` -> `sent_at` round-trip through adapter dispatch (covering Aside JSONL).
+        // Full `page_with` -> `cited_at` round-trip through adapter dispatch (covering Aside JSONL).
         let aside_home = dir.join("aside-home");
         let sid = "aside-sent-1";
         let sdir = aside_home.join("sessions").join(format!("2026-12-12_{sid}"));
@@ -1751,7 +1795,8 @@ mod tests {
         // The picture the reply shows comes after the files it links, which keep their places.
         let mut readable = expected.clone();
         readable.push(before.to_string());
-        assert_eq!(sent_at(&board, &archived, &cfg, &key, (aside_it.cursor, aside_it.n), |_| Ok(())).unwrap(), readable);
+        let (cited, _) = cited_at(&board, &archived, &cfg, &key, (aside_it.cursor, aside_it.n), |_| Ok(())).unwrap();
+        assert_eq!(cited.into_iter().map(|c| c.path).collect::<Vec<_>>(), readable);
     }
 
     #[test]

@@ -22,6 +22,7 @@
 //!   `dashboard_cmd.rs`: `dashboard`. `exp.rs`: `exp`. `browser.rs`: `browser`. `mcp.rs`:
 //!   the bot MCP server (`mcp`). `terminal.rs`: `terminal`, with `attach.rs` for
 //!   `terminal attach`. `listen.rs`: `listen`.
+//! - `present.rs`: `present`.
 //! - `account.rs`: `accounts`, `account check`, `mcp`. `analytics.rs`: `tokens`, `analytics`.
 //!   `devices.rs`: `devices`. `changes.rs`: `changes`. `hygiene.rs`: `hygiene`. `setup.rs`:
 //!   `status`, `server`, `config`, `install`. `project.rs`: `project icon`.
@@ -48,6 +49,7 @@ mod listen;
 mod lookup;
 mod mcp;
 mod pr;
+mod present;
 mod project;
 mod schedule;
 mod session;
@@ -266,6 +268,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: TerminalCmd,
     },
+    /// Put files and folders in front of your user: images, films, recordings, documents, pages, code or whole folders you made for them to look at. They show in your session's conversation where you ran this, with what you say of them (--caption), images and players in place and a folder to look through, and stay on the session's list of files; from any of their machines, wherever this one's files are. Use it when you've made something to be looked at, once it's finished, rather than only writing its path (a path in your reply opens too, but isn't listed). It works in every harness; where yours has its own way to hand over a file (Claude Code's SendUserFile, an Antigravity artifact), that shows the same. A relative path is taken from the folder this runs in, and each has to be there. `warnings` says when one is in a folder macOS protects (Desktop, Documents, Downloads, a removable volume), which your user has to click to show.
+    Present(PresentArgs),
     /// What changed since an earlier look, for an agent that keeps watch over every session on a loop (an orchestrator: the skill's references/orchestrate.md). Sessions that started (`new`), began a turn (`working`), wait on their user (`waiting`: a call to allow, a question, an error), ended a turn (`finished`) or stopped (`stopped`), a turn that another session's message, Codealong's, a background command's report or a scheduled wakeup began among them, each with its worktree, PRs, todos and `lastPromptAt` (when its user last prompted it, for `session suggest` and `session tag`; a message from another session or from Codealong doesn't move it), and for the first --texts of them, waiting ones first, what began its latest turn and its reply: `prompt` is its user's latest prompt, or a message sent after it, whose sender `promptFrom` names (`agent` for another session, `codealong` for Codealong's own); PRs in your repos opened, out of draft, approved, sent back, merged or closed, or asking your review (`prs`, null when they can't be read); todos added, started, done, reopened, set waiting, archived or unarchived; worktrees a second agent started working in (`shared`; not an app's chats, which are listed together for having no folder of yours); teammates' shared sessions that are new or turned to other work (`teammates`, as `sessions team` lists them, null when they can't be read), with `overlaps` where one names the same branch or issue as a session of yours. Headless runs (`claude -p`, `codex exec`, which a script or an agent started and reads itself) aren't sessions there, nor a second agent: they're counted by the worktree they ran in (`headless`). With them, every session that waits on you now (`waiting`, as `sessions --waiting` lists them), each saying whether it has suggested replies or a tag, why Codealong took away ones it had (`untagged`, `unsuggested`: it was sent a prompt, or a turn of its started, since), and `helper` when it works for another agent or a PR (`start --helper`, an automatic review), whose reply is that agent's or PR's to read, not a question for you. It prints a `cursor`: give it to --since next time, and what changed is told by difference from what this look saw, so a busy app or a GitHub error never makes a session or a PR look new. What it couldn't read is said in `notes`, and told once it can be. Without --since, or with a duration, it goes by times alone, which can't tell a review's change. The session running it is left out.
     Changes(ChangesArgs),
     /// Processes left over from old sessions, and this machine's load, memory and swap, for keeping a machine with many agents usable. It lists: the processes of sessions quiet for --after (an agent's own process and what it runs; not one working or waiting on you, unless it's archived), older copies of a background job's attach client (`claude attach <job>` in a second tab), a harness's background processes left with no parent, and dev servers and watchers in a linked worktree no session has been active in for --after (never a repo's main checkout). A quiet session's process is kept while it waits on a wakeup it scheduled itself that its process alone would fire (Claude Code's `ScheduleWakeup` or `CronCreate`: a loop's next tick, a check in two days), and listed under `kept` with when (`wakesAt`). With --kill it ends those, each with its child processes: it checks again that each process runs the same command first, stops a background job through its harness as Close does and asks the rest to end (SIGTERM), kills what's left after a while (SIGKILL), sweeps once more for dev processes that came back in the worktrees it cleared, and logs each to --log. A session whose process ended keeps its conversation and resumes as usual. It judges nothing, and kills nothing, when Codealong's server doesn't answer or is still reading after a start: without its board, every session would look old.
@@ -674,6 +678,19 @@ pub(super) struct PictureArgs {
     /// Draw it now, as the account that draws emblems does (Settings › Appearance): of what the words say ("a red shield with eyes"), or with none of the words it was drawn as last, else of what it's for. The words go to that account with a session's title, or a bot's name and standing prompt, so it's drawn only where their boundary group lets that account read them. Takes a minute or so and an image turn of that account's usage; the command waits for it, and says why if it fails.
     #[arg(long, value_name = "WHAT", num_args = 0..=1, default_missing_value = "")]
     pub(super) draw: Option<String>,
+}
+
+#[derive(Args, Debug)]
+struct PresentArgs {
+    /// The files and folders, each a path.
+    #[arg(required = true, value_name = "PATH")]
+    paths: Vec<String>,
+    /// What they are, in a sentence: it's shown over them, and names them on the session's list.
+    #[arg(long, allow_hyphen_values = true)]
+    caption: Option<String>,
+    /// The session to show them in: `me` (the default), or another session on this machine, by its key.
+    #[arg(long, default_value = "me")]
+    session: String,
 }
 
 #[derive(Args, Debug)]
@@ -1203,6 +1220,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Install(args) => install(c, &args, json),
         Cmd::Devices { cmd } => devices_cmd(c, cmd, json),
         Cmd::Terminal { cmd } => terminal_cmd(c, cmd, json),
+        Cmd::Present(args) => present::present(c, args, json),
         Cmd::Changes(args) => changes(c, &args, json),
         Cmd::Hygiene(args) => hygiene(c, &args, json),
         Cmd::Board { cmd } => board(cmd, c, json),

@@ -142,13 +142,19 @@ fn respond(path: &str, you_asked: bool, range: Option<&str>) -> Result<Response<
     if asks_first(&real) && !you_asked {
         return Err(StatusCode::FORBIDDEN);
     }
-    let mut file = File::open(&real).map_err(|_| StatusCode::NOT_FOUND)?;
+    answer(&real, mime, range, Response::builder())
+}
+
+/// The file at `real`, or the part of it `range` asks for, on `built`, which has any headers of
+/// its asker's own.
+pub(crate) fn answer(real: &Path, mime: &str, range: Option<&str>, built: tauri::http::response::Builder) -> Result<Response<Vec<u8>>, StatusCode> {
+    let mut file = File::open(real).map_err(|_| StatusCode::NOT_FOUND)?;
     let meta = file.metadata().map_err(|_| StatusCode::NOT_FOUND)?;
     if !meta.is_file() {
         return Err(StatusCode::NOT_FOUND);
     }
     let len = meta.len();
-    let built = Response::builder()
+    let built = built
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         // An agent often sends a file again once it's changed it, under the same name.
@@ -173,56 +179,103 @@ fn respond(path: &str, you_asked: bool, range: Option<&str>) -> Result<Response<
     built.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// What reading a Markdown file to preview it inside Codealong gives back (`read_markdown`).
+/// What a file's text reads as, for the file preview (`read_text`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub enum MarkdownRead {
-    /// Its contents, UTF-8.
-    Text { text: String },
+pub enum FileText {
+    /// Its contents, UTF-8: the first `TEXT_MAX` bytes of a longer one, `clipped`.
+    Text { text: String, clipped: bool },
+    /// It isn't text.
+    Binary,
     /// macOS asks before Codealong reads this folder (`asks_first`); ask again once you've clicked
     /// to show it.
     AsksFirst,
 }
 
-/// The most of a Markdown file Codealong reads for an in-app preview.
-const MARKDOWN_MAX: u64 = 2 << 20;
+/// The most of a file the preview reads as text: past it a window is slow to lay it out.
+const TEXT_MAX: u64 = 2 << 20;
 
-fn is_markdown(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
-}
-
-/// Reads a local Markdown file for an in-app preview (src/ui/MarkdownPreview.tsx). Only a file
-/// whose name — and whose real path once symlinks are followed — ends in `.md` or `.markdown` is
-/// read, so nothing else on the machine can be read through it; one where macOS asks first waits
-/// until `you_asked` is true.
-pub fn read_markdown(path: &Path, you_asked: bool) -> Result<MarkdownRead, String> {
+/// Reads a file on this machine as text, for a window to preview (src/ui/filePreview/). Any file
+/// you open: only the app's own windows can ask (no page in a frame can, dashpage.rs), and only
+/// for one you clicked. One where macOS asks first waits until `you_asked`.
+pub fn read_text(path: &Path, you_asked: bool) -> Result<FileText, String> {
     if !path.is_absolute() {
         return Err("Only a full path on this machine can be previewed.".into());
     }
-    if !is_markdown(path) {
-        return Err("Only Markdown files can be previewed here.".into());
-    }
     let name = crate::util::file_name(path);
-    let real = dunce::canonicalize(path).map_err(|_| format!("{name} isn’t on this machine any more."))?;
-    if !is_markdown(&real) {
-        return Err("Only Markdown files can be previewed here.".into());
-    }
-    let meta = std::fs::metadata(&real).map_err(|_| format!("{name} isn’t on this machine any more."))?;
-    if !meta.is_file() {
+    let gone = |_| format!("{name} isn’t on this machine any more.");
+    let real = dunce::canonicalize(path).map_err(gone)?;
+    // Looked up before it's opened: opening a pipe waits for whoever writes to it.
+    if !std::fs::metadata(&real).map_err(gone)?.is_file() {
         return Err(format!("{name} isn’t a file."));
     }
     if asks_first(&real) && !you_asked {
-        return Ok(MarkdownRead::AsksFirst);
+        return Ok(FileText::AsksFirst);
     }
-    if meta.len() > MARKDOWN_MAX {
-        return Err(format!("{name} is too large to preview here."));
-    }
-    let text = std::fs::read_to_string(&real).map_err(|e| format!("Couldn’t read {name}: {e}"))?;
-    Ok(MarkdownRead::Text { text })
+    let cant = |e: std::io::Error| format!("Couldn’t read {name}: {e}");
+    let mut bytes = Vec::new();
+    File::open(&real).map_err(cant)?.take(TEXT_MAX + 1).read_to_end(&mut bytes).map_err(cant)?;
+    let clipped = bytes.len() as u64 > TEXT_MAX;
+    bytes.truncate(TEXT_MAX as usize);
+    Ok(text_of(bytes, clipped))
 }
 
-fn status_only(status: StatusCode) -> Response<Vec<u8>> {
+/// Bytes as text, where they're UTF-8: the last character of a `clipped` file may be cut.
+fn text_of(mut bytes: Vec<u8>, clipped: bool) -> FileText {
+    if bytes.contains(&0) {
+        return FileText::Binary;
+    }
+    if let Err(e) = std::str::from_utf8(&bytes) {
+        if !clipped || e.error_len().is_some() {
+            return FileText::Binary;
+        }
+        bytes.truncate(e.valid_up_to());
+    }
+    String::from_utf8(bytes).map_or(FileText::Binary, |text| FileText::Text { text, clipped })
+}
+
+/// Copies `files` into `folder`, each under its own name, or that with a number where the name is
+/// taken, as the Finder does; where each went.
+pub fn save_in(folder: &Path, files: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut saved = Vec::new();
+    for file in files.iter().map(Path::new) {
+        let name = crate::util::file_name(file);
+        let cant = |e: std::io::Error| format!("Couldn’t save {name}: {e}");
+        let mut from = File::open(file).map_err(cant)?;
+        let (to, mut into) = (1..1000)
+            .find_map(|n| {
+                let to = folder.join(numbered(&name, n));
+                match File::create_new(&to) {
+                    Ok(f) => Some(Ok((to, f))),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(e) => Some(Err(cant(e))),
+                }
+            })
+            .unwrap_or_else(|| Err(format!("There are too many copies of {name} there already.")))?;
+        if let Err(e) = std::io::copy(&mut from, &mut into) {
+            drop(into);
+            // Half a file under its own name would pass for the whole of it.
+            let _ = std::fs::remove_file(&to);
+            return Err(cant(e));
+        }
+        saved.push(to);
+    }
+    Ok(saved)
+}
+
+/// `plan.pdf` the first time, `plan 2.pdf` the second.
+fn numbered(name: &str, n: u32) -> String {
+    if n == 1 {
+        return name.to_string();
+    }
+    match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) {
+        Some((stem, ext)) => format!("{stem} {n}.{ext}"),
+        None => format!("{name} {n}"),
+    }
+}
+
+pub(crate) fn status_only(status: StatusCode) -> Response<Vec<u8>> {
     let mut r = Response::new(Vec::new());
     *r.status_mut() = status;
     r
@@ -309,24 +362,38 @@ mod tests {
     }
 
     #[test]
-    fn markdown_preview_reads_only_real_markdown_files() {
-        let dir = std::env::temp_dir().join(format!("codealong-mdread-{}", std::process::id()));
+    fn a_file_reads_as_text_or_says_it_isnt() {
+        let dir = std::env::temp_dir().join(format!("codealong-textread-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let doc = dir.join("mocks.md");
-        std::fs::write(&doc, "# Mocks\n\nHello").unwrap();
-        assert_eq!(read_markdown(&doc, false), Ok(MarkdownRead::Text { text: "# Mocks\n\nHello".into() }));
+        let read = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            read_text(&dir.join(name), false)
+        };
+        assert_eq!(read("rooms.json", b"{}"), Ok(FileText::Text { text: "{}".into(), clipped: false }));
+        assert_eq!(read("model.glb", b"glTF\0\x02"), Ok(FileText::Binary));
+        assert_eq!(read("latin.txt", b"caf\xe9 au lait"), Ok(FileText::Binary));
+        // Cut in the middle of a character, it's text up to there.
+        assert_eq!(text_of("né".as_bytes()[..2].to_vec(), true), FileText::Text { text: "n".into(), clipped: true });
+        let long = vec![b'a'; TEXT_MAX as usize + 10];
+        assert!(matches!(read("long.log", &long), Ok(FileText::Text { text, clipped: true }) if text.len() == TEXT_MAX as usize));
+        assert!(read_text(Path::new("relative.md"), false).is_err());
+        assert!(read_text(&dir.join("missing.md"), false).is_err());
+        assert!(read_text(&dir, false).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
-        let secret = dir.join("secret.txt");
-        std::fs::write(&secret, "nope").unwrap();
-        assert!(read_markdown(&secret, false).is_err());
-
-        // A `.md` symlink pointing to a non-markdown file is refused too.
-        let link = dir.join("tricky.md");
-        crate::os::files::symlink(&secret, &link).unwrap();
-        assert!(read_markdown(&link, false).is_err());
-
-        assert!(read_markdown(Path::new("relative.md"), false).is_err());
-        assert!(read_markdown(&dir.join("missing.md"), false).is_err());
+    #[test]
+    fn a_copy_never_replaces_whats_there() {
+        let dir = std::env::temp_dir().join(format!("codealong-savecopy-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("to")).unwrap();
+        std::fs::write(dir.join("plan.pdf"), "new").unwrap();
+        std::fs::write(dir.join("to/plan.pdf"), "yours").unwrap();
+        let from = dir.join("plan.pdf").to_string_lossy().into_owned();
+        assert_eq!(save_in(&dir.join("to"), &[from.clone(), from]).unwrap(), [dir.join("to/plan 2.pdf"), dir.join("to/plan 3.pdf")]);
+        assert_eq!(std::fs::read_to_string(dir.join("to/plan.pdf")).unwrap(), "yours");
+        assert_eq!(std::fs::read_to_string(dir.join("to/plan 2.pdf")).unwrap(), "new");
+        assert!(save_in(&dir.join("to"), &[dir.join("gone.txt").to_string_lossy().into_owned()]).is_err());
+        assert_eq!((numbered("LICENSE", 2), numbered(".env", 2), numbered("a.tar.gz", 2)), ("LICENSE 2".into(), ".env 2".into(), "a.tar 2.gz".into()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

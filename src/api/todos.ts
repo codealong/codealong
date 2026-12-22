@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -214,13 +214,6 @@ export function imageUrl(name: string, from: string | null = null, again = 0): s
 export async function sentFiles(paths: string[]): Promise<SentState[]> {
   if (!inTauri) return paths.map(() => 'here');
   return appCall('sent_files', { paths });
-}
-
-/** Reads a local Markdown file for an in-app preview (sentfiles.rs `read_markdown`), waiting for
- *  `asked` when macOS asks permission for its folder. */
-export async function readMarkdown(path: string, asked = false): Promise<MarkdownRead> {
-  if (!inTauri) return { kind: 'text', text: '' };
-  return appCall('read_markdown', { path, asked });
 }
 
 /** Where a window loads a picture, film or recording a session sent you, to show it in place

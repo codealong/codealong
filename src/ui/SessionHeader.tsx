@@ -77,6 +77,7 @@ import { keysIn } from '../platform';
 import { BotStatus } from './BotConversation';
 import { KinCard } from './KinCard';
 import { FinishedFold, KinIcon, KinList } from './KinList';
+import { FilesChip } from './filePreview/SessionFiles';
 import { LaneName } from './LaneName';
 import { MachineChip } from './MachineChip';
 import { useHoverCard } from './HoverCard';
@@ -711,6 +712,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           <ArtifactChip key={a.url} artifact={a} now={now} />
         ))}
         {!allArtifacts && artifacts.length > CHIPS_SHOWN && <MoreChips names={artifacts.slice(CHIPS_SHOWN).map((a) => a.title)} onShow={() => setAllArtifacts(true)} />}
+        <FilesChip />
         {(allTabs ? browserTabs : browserTabs.slice(0, CHIPS_SHOWN)).map((t, i) => (
           <BrowserTabChip key={`${t.browser}:${t.tabId ?? t.url}:${i}`} tab={t} now={now} remote={!!device} onOpen={() => onOpen(tabTarget(s.key, t))} />
         ))}

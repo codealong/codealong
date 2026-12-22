@@ -8,17 +8,17 @@ use std::rc::Rc;
 use ::gtk::prelude::*;
 use tauri::Window;
 
-/// Shows a multi-select folder picker attached to `window`, calling `done` once closed.
-pub(super) fn open(window: Window, start: Option<PathBuf>, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
+/// Shows a folder picker attached to `window`, calling `done` once closed.
+pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
     let win = window.clone();
     window
         .run_on_main_thread(move || {
             let parent = win.gtk_window().ok();
-            let dialog = ::gtk::FileChooserNative::new(Some("Add folder"), parent.as_ref(), ::gtk::FileChooserAction::SelectFolder, Some("Add"), Some("Cancel"));
+            let dialog = ::gtk::FileChooserNative::new(Some(picks.title), parent.as_ref(), ::gtk::FileChooserAction::SelectFolder, Some(picks.button), Some("Cancel"));
             // `show()` doesn't set modality on its own (`run()` does), so mark it modal explicitly
             // for both the GTK fallback dialog and the desktop portal.
             dialog.set_modal(true);
-            dialog.set_select_multiple(true);
+            dialog.set_select_multiple(picks.many);
             if let Some(dir) = start {
                 dialog.set_current_folder(&dir);
             }

@@ -113,9 +113,10 @@ export function shownText(it: TranscriptItem): string {
       return plainOf(plainDirectives(it.text));
     case 'codealong':
       return plainOf(it.text);
-    // Files a call sent you show under its line, by what it said of them and their names.
+    // A call that presented files shows them in its line's place, by what it said of them and
+    // their names (ui/ThreadRows.tsx `presentsFiles`).
     case 'tool':
-      return [lineOf(it), it.sent?.caption, ...(it.sent?.files ?? []).map((f) => f.slice(f.lastIndexOf('/') + 1) || f)].filter(Boolean).join('\n');
+      return it.sent && !it.failed ? [it.sent.caption, ...it.sent.files.map((f) => /[^/]*\/?$/.exec(f)![0].replace(/\/$/, '') || f)].filter(Boolean).join('\n') : lineOf(it);
     case 'note':
       return it.text;
     case 'result':

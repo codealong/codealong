@@ -138,6 +138,9 @@
 # reading on back into the session it was copied from, transcript.rs `EARLIER`); without it the
 # pages before the first are empty.
 # The pictures, films and recordings its calls sent you show from where they are on this Mac.
+# PREVIEW_FILES=<file> gives every session the conversation and the presented files in it
+# (src-tauri/crates/engine/src/fixture/presented.json, its files' stand-ins in scripts/preview/files), for the cards
+# and the file preview; scripts/preview/files-init.js opens them for a screenshot.
 # PREVIEW_TOKENS=<file> answers the Analytics window with the token report in it (`codealong --snapshot
 # --tokens [days] > file` prints this Mac's); without one it gets a report made up from the board.
 # PREVIEW_NOTICES=<file> shows the background failures in it (scripts/preview/notices-sample.json
@@ -344,6 +347,7 @@ fixture resets "${PREVIEW_RESETS:-}"
 fixture mcp "${PREVIEW_MCP:-}"
 fixture skills "${PREVIEW_SKILLS:-}"
 fixture tokens "${PREVIEW_TOKENS:-}"
+fixture files "${PREVIEW_FILES:-}"
 rm -f "$dir/transcript.json" "$dir/transcript-key.json" "$dir/pending.json" "$dir"/transcript-before-*.json
 if [ -n "${PREVIEW_TRANSCRIPT:-}" ]; then
   "$bin" "${snap[@]}" "${mode}transcript" "$PREVIEW_TRANSCRIPT" ${PREVIEW_BEFORE:+--before "$PREVIEW_BEFORE"} >"$dir/transcript.json" 2>/dev/null
@@ -370,6 +374,12 @@ if [ -s "$dir/transcript.json" ]; then
         ln -s "$f" "$dir/files$f"
       fi
     done
+fi
+# What PREVIEW_FILES' session presented: stand-ins for its files, by the full paths it names.
+if [ -n "${PREVIEW_FILES:-}" ]; then
+  mkdir -p "$dir/files/Users/me/projects" "$dir/files/tmp"
+  cp -R scripts/preview/files "$dir/files/Users/me/projects/kestrel-site"
+  cp -R scripts/preview/files "$dir/files/tmp/kestrel-preview"
 fi
 # After the conversation is read: reading it keeps the images its prompts came with. The made-up
 # Mac has kept none, so this Mac's stay out of its page.

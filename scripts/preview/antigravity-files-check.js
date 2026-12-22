@@ -74,9 +74,10 @@
       window.__calls.push([cmd, args, options]);
       return Promise.resolve((args.paths || []).map(function (p) { return p === DESKTOP_IMG ? 'asksFirst' : 'gone'; }));
     }
-    if (cmd === 'read_markdown') {
+    if (cmd === 'file_text') {
       window.__calls.push([cmd, args, options]);
-      if ((args || {}).path === MD) return Promise.resolve({ kind: 'text', text: DOC });
+      if (args.path === MD) return Promise.resolve({ kind: 'text', text: DOC, clipped: false });
+      if (args.path === CODE) return Promise.resolve({ kind: 'text', text: Array(400).join('const a = 1;\n'), clipped: false });
       return Promise.reject('Not found');
     }
     var p = real(cmd, args, options);
@@ -99,13 +100,13 @@
     .then(function () {
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       row().click();
-      return until(function () { return panel('.ca-thread-sent').length > 0 && panel('.ca-thread-agent a.ca-md-a').length === 2; }, 10000);
+      return until(function () { return panel('.ca-present').length > 0 && panel('.ca-thread-agent a.ca-md-a').length === 2; }, 10000);
     })
     .then(function () {
-      var sent = panel('.ca-thread-sent')[0];
-      check('artifact summary shows under its write_file call', sent.querySelector('.ca-thread-sentcaption').textContent === CAPTION);
-      var mdBtn = sent.querySelector('button.ca-md-file');
-      check('sent Markdown artifact advertises Preview', !!mdBtn && mdBtn.title === 'Preview ' + MD, mdBtn ? mdBtn.title : 'none');
+      var sent = panel('.ca-present')[0];
+      check('an artifact shows as a card with its summary', sent.querySelector('.ca-present-caption').textContent === CAPTION);
+      var mdBtn = sent.querySelector('.ca-fileline');
+      check('its Markdown document is a line in it', !!mdBtn && /^tool-rendering-mocks\.md/.test(mdBtn.textContent), mdBtn ? mdBtn.textContent : 'none');
 
       var replyLinks = panel('.ca-thread-agent a.ca-md-a');
       check('existing file:// links render clickable and missing ones stay plain text', replyLinks.map(function (a) { return a.textContent; }).join('|') === 'tool-rendering-mocks.md|Markdown.tsx', replyLinks.map(function (a) { return a.textContent; }).join('|'));
@@ -113,13 +114,16 @@
       var askBtn = panel('.ca-thread-agent .ca-md-img-ask button')[0];
       check('protected local Markdown image waits behind Show image', !!askBtn && /Show image/.test(askBtn.textContent), askBtn ? askBtn.textContent : 'none');
 
-      // Line-anchored file:// link opens in editor at line 344.
+      // A file:// link with a line shows the file there, and opens in your editor at it.
       replyLinks[1].click();
-      return until(function () { return window.__calls.some(function (c) { return c[0] === 'edit_file'; }); }, 3000);
+      return until(function () { return q('.ca-fileview-ln.is-at') && q('.ca-fileview-tools [aria-label="Open in Cursor"]'); }, 5000, 'the line');
     })
-    .then(function () {
+    .then(function (toEditor) {
+      check('a link with a line shows the file at it', q('.ca-fileview-ln.is-at').getAttribute('data-line') === '344');
+      toEditor.click();
       var edit = window.__calls.filter(function (c) { return c[0] === 'edit_file'; }).pop();
-      check('line-anchored file:// link opens in editor at line', edit && edit[1].path === CODE && edit[1].line === 344, JSON.stringify(edit));
+      check('and opens in your editor there', edit && edit[1].path === CODE && edit[1].line === 344, JSON.stringify(edit));
+      q('.ca-fileview-tools [aria-label="Close"]').click();
 
       // Right-clicking the file:// Markdown link offers Preview first.
       return menuOf(panel('.ca-thread-agent a.ca-md-a')[0]);
@@ -128,17 +132,17 @@
       check('file:// Markdown context menu offers Preview', labels.join('|') === 'Preview|Open|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open folder in Ghostty|Copy path', labels.join('|'));
 
       // Clicking the sent Markdown artifact opens the preview dialog with its carousel.
-      panel('.ca-thread-sent button.ca-md-file')[0].click();
-      return until(function () { return q('.ca-dialog.ca-mdpreview .ca-md-carousel'); }, 5000);
+      panel('.ca-present .ca-fileline')[0].click();
+      return until(function () { return q('.ca-fileview .ca-md-carousel'); }, 5000);
     })
     .then(function () {
-      var dlg = q('.ca-dialog.ca-mdpreview');
-      check('preview dialog shows filename and rendered carousel slide 1', dlg.querySelector('h2').textContent === 'tool-rendering-mocks.md' && /Slide 1 of 2/.test(dlg.querySelector('.ca-md-carousel-head').textContent) && /Option 1 · Compact/.test(dlg.textContent));
+      var dlg = q('.ca-fileview');
+      check('preview dialog shows filename and rendered carousel slide 1', dlg.querySelector('.ca-fileview-title').textContent === 'tool-rendering-mocks.md' && /Slide 1 of 2/.test(dlg.querySelector('.ca-md-carousel-head').textContent) && /Option 1 · Compact/.test(dlg.textContent));
       dlg.querySelector('button[aria-label="Next slide"]').click();
       return until(function () { return /Slide 2 of 2/.test(dlg.querySelector('.ca-md-carousel-head').textContent); }, 3000);
     })
     .then(function () {
-      var dlg = q('.ca-dialog.ca-mdpreview');
+      var dlg = q('.ca-fileview');
       check('carousel advances to slide 2', /Option 2 · Folded/.test(dlg.textContent));
     })
     .then(done)

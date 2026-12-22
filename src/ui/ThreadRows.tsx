@@ -6,6 +6,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutE
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
+import { useLooked } from '../fileLooks';
 import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
@@ -19,11 +20,13 @@ import { says } from '../windowFind';
 import { ItemAt } from './awayPictures';
 import { CodeBlock } from './CopyButton';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
-import { FileWhy, Link, linked, Markdown, MarkdownLine, useFileActions } from './Markdown';
+import { FileWhy, useNamedFileActions } from './fileActions';
+import { Link, linked, Markdown, MarkdownLine } from './Markdown';
 import { memoRow } from './memoRow';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
 import { answeredOf, QuestionList } from './QuestionList';
+import { NamesAt, useFilesFrom, type NamedFile } from './filePreview/filesHere';
 import { SentFiles, ThreadGrows } from './SentFiles';
 import { FindContext } from './WindowFind';
 
@@ -216,6 +219,17 @@ function ToolOutputBlock({ item, failed, auto, linkify = true }: { item: Transcr
  *  or the last call of a turn that ended without its result (`unrun`). */
 export type CallState = 'done' | 'running' | 'asks' | 'open' | 'unrun';
 
+/** The file a call worked on, for its name to open, asked of its machine by the call's place in the
+ *  conversation. Here, one the record names is there to open or says why it isn't. */
+function useToolFile({ file: path, cursor, n }: TranscriptItem) {
+  const away = useContext(ImagesFrom);
+  const at = useMemo(() => (path && away ? { cursor, n, path } : null), [path, away, cursor, n]);
+  const from = useFilesFrom();
+  const entry = useLooked(at ? (from?.from ?? null) : null, at);
+  const file: NamedFile | null = !path ? null : !away ? { at: { cursor: 0, n: 0, path }, kind: 'file', path, away: false } : at && entry?.kind === 'file' ? { at, kind: 'file', path: entry.path, entry, away: true } : null;
+  return { file, ...useNamedFileActions(file, null) };
+}
+
 function ToolLineView({ item, result, state, compact = false, onOpen }: { item: TranscriptItem; result?: TranscriptItem; state: CallState; compact?: boolean; onOpen?: () => void }) {
   const questions = item.questions?.length ? item.questions : null;
   // Questions it waits on you for show without a click, unless the reply area below shows them.
@@ -226,11 +240,10 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   const detail = questions || item.input || output;
   const link = item.link ?? result?.link;
   // The file it read or changed, by its name in the line, which opens it on a click and offers
-  // its menu on a right-click (Markdown.tsx `useFileActions`). A session on another device has
-  // its files there, so there it's only named.
-  const away = useContext(ImagesFrom);
-  const file = away ? undefined : item.file;
-  const files = useFileActions({ path: file ?? '', line: null }, 'file');
+  // its menu on a right-click (fileActions.tsx). One on another machine does once that machine has
+  // said it's there, and until then, or from before it could, it's only named.
+  const files = useToolFile(item);
+  const { file } = files;
   const named = item.file && !questions ? fileInLine(item.text, item.file) : null;
   const glyph = <Icon name={questions ? 'help' : item.sent ? 'paperclip' : toolIcon(item.text)} size={13} />;
   const status =
@@ -261,6 +274,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
         </span>
       </>
     );
+  if (item.sent && presentsFiles(item, result, state)) return <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} />;
   return (
     <div className={cx('ca-thread-tool', compact && 'is-compact', failed && 'is-failed', state === 'asks' && 'is-asks')}>
       {named && file ? (
@@ -274,7 +288,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
               <button
                 type="button"
                 className="ca-thread-toolfile"
-                title={`Open ${file}`}
+                title={`Open ${file.path}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   files.open();
@@ -302,7 +316,8 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       )}
       <FileWhy why={files.why} />
       {link && <MadeLine link={link} />}
-      {item.sent && <SentFiles sent={item.sent} at={item.cursor} />}
+      {files.dialog}
+      {link && item.sent && <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} />}
       {state === 'asks' && onOpen && (
         <div className="ca-thread-askrow">
           <span>{questions ? 'It’s asking you.' : 'It’s waiting for your approval.'}</span>
@@ -413,6 +428,23 @@ export function TurnFoldView({ row, renderRow }: { row: Extract<ThreadRow, { kin
   );
 }
 
+/** The files a call presented, in the place of its line: what it said of them says it all. One
+ *  still running, waiting for you or gone wrong, or that made a page too, keeps its line (`ToolLineView`). */
+export const presentsFiles = (item: TranscriptItem, result: TranscriptItem | undefined, state: CallState): boolean => !!item.sent && state === 'done' && !item.failed && !result?.failed && !item.link && !result?.link;
+
+/** Where a reply sits in its conversation, for the pictures and paths in it to be asked for by. */
+function Placed({ cursor, n, children }: { cursor: number; n: number; children: ReactNode }) {
+  const at = useMemo(() => ({ cursor, n }), [cursor, n]);
+  // One still being written has no place yet to name anything from, nor anything in the record.
+  const names = useMemo(() => (path: string) => (cursor > 0 || n > 0 ? { cursor, n, path } : null), [cursor, n]);
+  const away = useContext(ImagesFrom);
+  return (
+    <ItemAt.Provider value={at}>
+      <NamesAt.Provider value={away ? names : null}>{children}</NamesAt.Provider>
+    </ItemAt.Provider>
+  );
+}
+
 /** Something said: yours or the agent's, who said it ahead of it where it starts a run of them
  *  (`head`), and when under it where it ends one (`foot`, the time it was said, 0 when none was),
  *  with what's said of it (`label`: who sent it, Writing). A command you ran in the session's shell with `!` shows as the command, which can run
@@ -474,10 +506,11 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onP
           <Markdown text={item.text} className="ca-thread-agent" />
         </div>
       ) : (
-        // Its pictures, of a session on another machine, are asked for by where it is.
-        <ItemAt.Provider value={{ cursor: item.cursor, n: item.n }}>
+        // Its pictures and the files it names, of a session on another machine, are asked for by
+        // where it is.
+        <Placed cursor={item.cursor} n={item.n}>
           <Markdown text={item.text} className="ca-thread-agent" />
-        </ItemAt.Provider>
+        </Placed>
       )}
       {/* When, under it, and what's said of it: who sent it where that's said, Writing while it's
           being written, Taken back. */}

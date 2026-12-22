@@ -62,6 +62,7 @@ function stubEngine(board: ReturnType<typeof makeBoard>): CommandName[] {
   stub('take_opened_link', null);
   stub('side_get', null);
   stub('session_page', emptyPage);
+  stub('session_files', () => ({ bundles: [] }));
   stub('session_newer', emptyPage);
   stub('session_way', { kind: 'typed', app: 'Terminal' });
   stub('session_stream', null);

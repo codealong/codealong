@@ -24,8 +24,8 @@
 // your answers show where you gave them as a message of yours, each by its question's header,
 // heading the agent's reply again after them. A call that made a page on the web (an artifact
 // Claude Code published) says so under its line, as a link to it, and stays out of a fold; web links in a tool's output open
-// too. A call that sent you files (Claude Code's SendUserFile) shows them under its line with what
-// it said of them, pictures, films and recordings in place (SentFiles.tsx), and stays out of a fold too.
+// too. A call that presented files (`codealong present`, Claude Code's SendUserFile) shows them in
+// its line's place, a card with what it said of them (SentFiles.tsx), and stays out of a fold too.
 //
 // A prompt of yours shows as you typed it, its Markdown drawn as a reply's is (Markdown.tsx
 // `written`: its line breaks and indentation stay), and its images in place, whichever way they went: sent from Codealong,
@@ -133,7 +133,7 @@ const newerReads = (key: string): NewerReads => ({ key, ready: false, asked: 0, 
  *  you ran with what they printed, the page a call made, and the files a call sent you, by what
  *  it said of them and their names. Of your answers to questions, what you answered: a question's
  *  header beside it would run into it. */
-const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-thread-sentcaption, .ca-thread-sent .ca-md-file-name';
+const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-present-caption, .ca-present .ca-midcut, .ca-present .ca-fileline-name, .ca-foldercard-name';
 
 /** Who spoke last, and when the last step was (0 when its record didn't say). */
 export interface Speaker {

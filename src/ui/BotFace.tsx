@@ -5,7 +5,7 @@
 // a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
-import { editFile, readMarkdown, revealFile, showMain } from '../api';
+import { editFile, fileText, revealFile, showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { closeBotDialog } from '../botDialog';
 import { botActions, botHandle, botPicked, botPlaces, BOT_PREFIX, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
@@ -41,7 +41,7 @@ function useNotes(path: string, at: number | undefined): string | null {
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    readMarkdown(path).then(
+    fileText(path, false).then(
       (r) => live && setText(r.kind === 'text' ? r.text : null),
       // Notes not written yet, or a folder macOS hasn't let Codealong read: the path says where.
       () => live && setText(null),

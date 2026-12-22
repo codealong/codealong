@@ -9,8 +9,8 @@ use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel, NSWindow};
 use objc2_foundation::{NSString, NSURL};
 use tauri::Window;
 
-/// Shows a multi-select folder picker attached to `window`, calling `done` once closed.
-pub(super) fn open(window: Window, start: Option<PathBuf>, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
+/// Shows a folder picker attached to `window`, calling `done` once closed.
+pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
     let win = window.clone();
     window
         .run_on_main_thread(move || {
@@ -21,8 +21,10 @@ pub(super) fn open(window: Window, start: Option<PathBuf>, done: impl FnOnce(Vec
             let panel = NSOpenPanel::openPanel(mtm);
             panel.setCanChooseFiles(false);
             panel.setCanChooseDirectories(true);
-            panel.setAllowsMultipleSelection(true);
-            panel.setPrompt(Some(&NSString::from_str("Add")));
+            panel.setAllowsMultipleSelection(picks.many);
+            panel.setCanCreateDirectories(!picks.many);
+            panel.setTitle(Some(&NSString::from_str(picks.title)));
+            panel.setPrompt(Some(&NSString::from_str(picks.button)));
             if let Some(dir) = start {
                 let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
                 panel.setDirectoryURL(Some(&url));

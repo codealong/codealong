@@ -442,6 +442,10 @@ impl Client {
             if method == api::SENT_FILE && params.get("asset").is_some() && !conn.knows.iter().any(|k| k == proto::HTML_ASSETS) {
                 return Err(format!("Update Codealong on {name} to load local files in HTML previews."));
             }
+            let names_more = method == api::SENT_FILE && (params.get("entry").is_some() || params.get("asked").is_some());
+            if (names_more || matches!(method, api::SESSION_FILES | api::SESSION_FILE_STAT | api::SESSION_FOLDER_LIST)) && !conn.knows.iter().any(|k| k == proto::SESSION_FILES) {
+                return Err(format!("Update Codealong on {name} to look through its sessions' files from here."));
+            }
             if TERMINAL_REQUESTS.contains(&method) && !conn.knows.iter().any(|k| k == proto::TERMINALS) {
                 return Err(format!("Update Codealong on {name} to use its terminals from here."));
             }

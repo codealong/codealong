@@ -509,8 +509,37 @@ pub struct SentFile {
     pub path: String,
     /// A local asset of the HTML page at `file`, relative to that page, decoded once by the
     /// viewer. Only a device advertising `proto::HTML_ASSETS` checks the page for it.
+    /// With `proto::SESSION_FILES`, what the Markdown file there names too.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub asset: String,
+    /// Inside the folder at `path`, the way there from it (`FileAt::entry`). Only a Mac that
+    /// says `proto::SESSION_FILES` reads it, and `asked`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub entry: String,
+    /// Someone there clicked to show it, knowing macOS may ask on the machine it's on. Without
+    /// it a file in a folder macOS protects is refused, as it is for a device from before this.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
+}
+
+/// `session-file-stat`: the files, at most `FILE_STATS_MAX`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct FileStat {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub files: Vec<super::FileAt>,
+}
+
+/// `session-folder-list`: the folder, and whether someone clicked to show one macOS protects.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct FolderList {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub at: super::FileAt,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// `image-read`: how a prompt refers to it, `images/<hash>.<ext>`.

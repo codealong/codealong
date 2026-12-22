@@ -52,6 +52,7 @@ import { WaitingRuns } from './WaitingRuns';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
+import { SessionFilesHost } from './filePreview/SessionFiles';
 import { besideOf, homeTerminalOf, idleRunnerOf, refreshTheirs, setDrawer, theirsRuns, useSessionTerminals, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
@@ -646,6 +647,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
   const body = (
+    <SessionFilesHost sessionKey={key} device={device} folder={s.cwd} worktree={lane.path} moved={s.lastActivity} none={!!lane.teammate}>
     <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
@@ -732,6 +734,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             />
           )}
     </FileTerminalSession.Provider>
+    </SessionFilesHost>
   );
   // Card dialogs render directly under `.ca-reply` outside `.ca-reply-scroll` so `.ca-scrim`
   // (`position: absolute; inset: 0`) covers the visible card even when `.ca-reply-scroll` scrolls.

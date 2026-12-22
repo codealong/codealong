@@ -74,7 +74,8 @@ it('leaves the controls a description draws to themselves: its file preview, car
   const NOTES = '/Users/me/projects/northwind-app/notes.md';
   engine.answer('path_kinds', (args: Record<string, unknown>) => (args.paths as string[]).map((p) => (p === NOTES ? 'file' : null)));
   engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
-  engine.answer('read_markdown', () => ({ kind: 'text', text: '# Notes\n\nWhat we found.' }));
+  engine.answer('file_look', () => [{ path: NOTES, shown: NOTES, name: 'notes.md', kind: 'file', size: 24, changed: 1 }]);
+  engine.answer('file_text', () => ({ kind: 'text', text: '# Notes\n\nWhat we found.', clipped: false }));
   const root = createRoot(document.body.appendChild(document.createElement('div')));
   const text = [`See [notes.md](file://${NOTES}).`, '', '```carousel', 'One', '<!-- slide -->', 'Two', '```', '', '```sh', 'yarn nx run web:codegen', '```'].join('\n');
   const editing = () => document.querySelector('textarea') !== null;
@@ -88,12 +89,12 @@ it('leaves the controls a description draws to themselves: its file preview, car
     act(() => view.querySelector<HTMLElement>('a.ca-md-a')!.click());
     await settle();
     await settle();
-    const dialog = document.querySelector<HTMLElement>('.ca-dialog.ca-mdpreview')!;
-    expect(dialog.querySelector('.ca-mdpreview-body h1, .ca-mdpreview-body .ca-md-h')?.textContent).toBe('Notes');
-    act(() => dialog.querySelector<HTMLElement>('.ca-mdpreview-body p')!.click());
+    const dialog = document.querySelector<HTMLElement>('.ca-dialog.ca-fileview')!;
+    expect(dialog.querySelector('.ca-fileview-doc .ca-md-h')?.textContent).toBe('Notes');
+    act(() => dialog.querySelector<HTMLElement>('.ca-fileview-doc p')!.click());
     expect(editing()).toBe(false);
-    act(() => [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Close')!.click());
-    expect(document.querySelector('.ca-mdpreview')).toBeNull();
+    act(() => [...dialog.querySelectorAll('button')].find((b) => b.ariaLabel === 'Close')!.click());
+    expect(document.querySelector('.ca-fileview')).toBeNull();
     expect(editing()).toBe(false);
 
     // A carousel's arrows turn its slides.

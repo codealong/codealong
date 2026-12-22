@@ -35,7 +35,7 @@ static READING: AtomicUsize = AtomicUsize::new(0);
 const BASE: &str = "<style>:root{color-scheme:light dark}body{margin:0;font:13px/18px -apple-system,system-ui,sans-serif;color:var(--ink);background:transparent}</style>";
 
 /// Whether this OS's webview keeps the app's calls out of a page's frame.
-fn served_on(os: os::Os) -> bool {
+pub fn served_on(os: os::Os) -> bool {
     !matches!(os, os::Os::Windows)
 }
 

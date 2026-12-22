@@ -540,9 +540,9 @@ Select a session to read its whole conversation, straight from the agent's own r
 prompts, the replies as formatted text, and every tool call, which opens to show what went in and
 what came out (click a file a tool call read or changed to open it); each finished turn folds into
 one *Worked for …* line, and Settings › Appearance picks how much shows (Folded, Compact, Detailed
-or Zen). Images you sent, images a reply points to on your Mac (or another of your machines) and
-files an agent sent you (images, videos, audio) show in place (right-click an image for Copy
-image), a link to a Markdown file opens in a preview, links to pull requests
+or Zen). Images you sent, images a reply points to and files an agent presents to you (images,
+videos, folders, documents) show in place, and any file it names opens in a preview, wherever the
+session runs: on this machine or another of yours. Links to pull requests
 show their status, and ⌘F finds words anywhere in the window, the whole conversation among it.
 
 The box at the bottom replies the way that agent takes a prompt: typed into its terminal tab, sent

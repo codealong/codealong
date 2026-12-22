@@ -5,31 +5,32 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use codealong_peer::api::FilePart;
 use cssparser::{Parser, Token};
 use dom_query::Document;
 use url::Url;
 
 const REFUSED: &str = "That HTML page doesn't share that file.";
 
-pub(crate) fn asset(page: &Path, name: &str, from: u64) -> Result<FilePart, String> {
+/// Where the file the page at `page` loads as `name` is, when the page does name it and it's in
+/// the page's own folder. `asked`: someone said to read a page macOS asks about first.
+pub fn shared(page: &Path, name: &str, asked: bool) -> Result<PathBuf, String> {
     if !is_page(page) || !local(name) {
         return Err(REFUSED.into());
     }
-    let real = super::readable(page)?;
+    let real = super::readable(page, asked)?;
     let root = real.parent().ok_or(REFUSED)?;
     // A link to a page somewhere else must not offer its neighbours too.
     if !is_page(&real) || page.parent().and_then(|p| dunce::canonicalize(p).ok()).as_deref() != Some(root) {
         return Err(REFUSED.into());
     }
     let html = text(&real, 8 << 20).ok_or(REFUSED)?;
-    if !references(&Document::from(html), root, name) {
+    if !references(&Document::from(html), root, name, asked) {
         return Err(REFUSED.into());
     }
-    super::read_part(&inside(root, name).ok_or(REFUSED)?, from)
+    inside(root, name, asked).ok_or_else(|| REFUSED.into())
 }
 
-fn is_page(path: &Path) -> bool {
+pub(crate) fn is_page(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
 }
 
@@ -45,7 +46,7 @@ fn local(name: &str) -> bool {
 }
 
 /// Even a file symlinked inside the folder could have another extension, or be hidden.
-fn inside(root: &Path, name: &str) -> Option<PathBuf> {
+fn inside(root: &Path, name: &str, asked: bool) -> Option<PathBuf> {
     if !local(name) {
         return None;
     }
@@ -58,7 +59,7 @@ fn inside(root: &Path, name: &str) -> Option<PathBuf> {
             return None;
         }
     }
-    super::readable(&path).ok().filter(|real| real.starts_with(root))
+    super::readable(&path, asked).ok().filter(|real| real.starts_with(root))
 }
 
 /// Bound the work to check a reference even if the page has a film embedded in it.
@@ -85,7 +86,7 @@ fn relative(base: &Url, raw: &str) -> Option<String> {
     local(&decoded).then(|| decoded.into_owned())
 }
 
-fn references(doc: &Document, root: &Path, name: &str) -> bool {
+fn references(doc: &Document, root: &Path, name: &str, asked: bool) -> bool {
     let base = Url::parse("https://preview.invalid/page/").unwrap();
     let matches = |s: &str| relative(&base, s).as_deref() == Some(name);
     for (selector, attribute) in [
@@ -110,7 +111,7 @@ fn references(doc: &Document, root: &Path, name: &str) -> bool {
     if inline.any(|css| styles.names(&mut Parser::new(&css), &base, false)) {
         return true;
     }
-    styles.in_sheets(root)
+    styles.in_sheets(root, asked)
 }
 
 /// Follow a limited number of stylesheets, including imports. Resolve each reference
@@ -131,11 +132,11 @@ impl Styles<'_> {
         }
     }
 
-    fn in_sheets(&mut self, root: &Path) -> bool {
+    fn in_sheets(&mut self, root: &Path, asked: bool) -> bool {
         let mut next = 0;
         while let Some((path, base)) = self.sheets.get(next).cloned() {
             next += 1;
-            let Some(css) = inside(root, &path).and_then(|p| text(&p, 1 << 20)) else { continue };
+            let Some(css) = inside(root, &path, asked).and_then(|p| text(&p, 1 << 20)) else { continue };
             if self.names(&mut Parser::new(&css), &base, false) {
                 return true;
             }
@@ -181,6 +182,12 @@ impl Styles<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_peer::api::FilePart;
+
+    /// A part of a file the page at `page` loads, by the name it gives it.
+    fn asset(page: &Path, name: &str, from: u64) -> Result<FilePart, String> {
+        super::super::read_part(&shared(page, name, false)?, from)
+    }
 
     #[test]
     fn a_page_shares_the_media_and_styles_it_uses_in_its_own_folder() {

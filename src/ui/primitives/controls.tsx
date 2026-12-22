@@ -101,7 +101,7 @@ interface DialogProps {
   /** Makes it a form: Return in a field, or a `type="submit"` button in the foot, runs this. */
   onSubmit?: () => void;
   /** The buttons at the foot's end: the one that does it last. */
-  foot: ReactNode;
+  foot?: ReactNode;
   /** What the foot says or offers at its start: a count, a way to clear it. */
   aside?: ReactNode;
   /** The dialog's own class, for its width and what's in it. */
@@ -113,6 +113,11 @@ interface DialogProps {
    *  BotDialog.tsx): the way back in place of its ✕, and what else its strip offers. It keeps the
    *  keyboard as a dialog does; the pointer can go to what's beside it. */
   page?: { back: string; end?: ReactNode };
+  /** Drawn in the header's place, given the id its title has to have: a file's name with where it
+   *  is and what can be done to it (filePreview/FilePreview.tsx), its own ✕ among them. */
+  head?: (id: string) => ReactNode;
+  /** Keys pressed in it, before the window's. */
+  onKeyDown?: (e: ReactKeyboardEvent) => void;
   children?: ReactNode;
 }
 
@@ -143,7 +148,7 @@ export function useDialogPlace(): [(el: HTMLElement | null) => void, DialogHost]
  *  its header and ✕, and the keyboard, which it takes as it opens, keeps (Tab goes round it,
  *  not out to the window behind, `useFocusTrap`) and hands back to what had it; and, opened from
  *  a card the pointer brought up, the card kept up under it (`DialogHost`). */
-export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, aside, className, lifted = false, page, children }: DialogProps) {
+export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, aside, className, lifted = false, page, head, onKeyDown, children }: DialogProps) {
   const id = useId();
   const box = useRef<HTMLDivElement & HTMLFormElement>(null);
   const host = useContext(DialogHostContext);
@@ -168,6 +173,7 @@ export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, asi
       // it draws no ring for that.
       tabIndex={-1}
       style={{ outline: 'none' }}
+      onKeyDown={onKeyDown}
       onSubmit={
         onSubmit &&
         ((e: FormEvent) => {
@@ -176,11 +182,11 @@ export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, asi
         })
       }
     >
-      <header className="ca-dialog-head">
+      {head ? head(id) : <header className="ca-dialog-head">
         {page && <PanelBack back={{ label: page.back, onBack: close }} strip />}
         <h2 id={id}>{title}</h2>
         {page ? page.end : <Button variant="ghost" size="sm" icon="x" aria-label="Close" onClick={onClose} disabled={busy} />}
-      </header>
+      </header>}
       {lede && <p className="ca-dialog-lede">{lede}</p>}
       {children}
       {/* One that does what it shows as it's used (a team's settings) has nothing for a foot. */}

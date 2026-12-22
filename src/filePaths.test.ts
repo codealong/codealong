@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileInLine, fileUrlAt, isMarkdownFile, localFileAt, localImagePath, pathIn } from './filePaths';
+import { fileInLine, fileUrlAt, localFileAt, localImagePath, pathIn, relativeAt, relativeImagePath, relativeIn } from './filePaths';
 
 describe('fileInLine', () => {
   it('finds the file a call worked on where its line names it', () => {
@@ -119,11 +119,18 @@ describe('localImagePath', () => {
   });
 });
 
-describe('isMarkdownFile', () => {
-  it('matches .md and .markdown paths regardless of case', () => {
-    expect(isMarkdownFile('/Users/me/tool-rendering-mocks.md')).toBe(true);
-    expect(isMarkdownFile('/Users/me/README.MARKDOWN')).toBe(true);
-    expect(isMarkdownFile('/Users/me/shot.png')).toBe(false);
-    expect(isMarkdownFile('/Users/me/notes.md.bak')).toBe(false);
+describe('paths written from a folder', () => {
+  it('reads a link’s or picture’s target, with its line, as the engine does (sentfile/cited.rs)', () => {
+    expect(relativeAt('./docs/plan%20b.md#L4')).toEqual({ path: 'docs/plan b.md', line: 4 });
+    expect(relativeAt('../notes.md:12:3')).toEqual({ path: '../notes.md', line: 12 });
+    expect(relativeAt('shots/hero.png "Hero"')).toEqual({ path: 'shots/hero.png', line: null });
+    for (const none of ['/tmp/a.png', '~/a.png', '#top', '?q=1', 'https://example.com/a.png', '//example.com/a.png', 'mailto:me@example.com', 'C:\\a.png', '']) expect(relativeAt(none), none).toBeNull();
+    expect(relativeImagePath('img/plan.png')).toBe('img/plan.png');
+    expect(relativeImagePath('docs/plan.md')).toBeNull();
+  });
+
+  it('takes code for one only where it has a folder in it or an extension, and nothing of a command', () => {
+    for (const code of ['drafts/rooms.json', 'README.md', 'eye-level/', 'src/app/(auth)/page.tsx', '.github/workflows/ci.yml', 'src/main.rs:42']) expect(relativeIn(code), code).not.toBeNull();
+    for (const code of ['npm run build', 'origin', '-v', 'a = b/c', 'v1.5', 'crate::sentfile', '/release', '@scope/pkg', '$OUT/a.png', 'renders/*.png', '.env']) expect(relativeIn(code), code).toBeNull();
   });
 });

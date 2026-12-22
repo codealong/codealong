@@ -6,7 +6,7 @@ import { readDraft, writeDraft } from './drafts';
 import { forkConversation, getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import { awayFileMenu, CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { noteVoice } from './listening';
@@ -1460,6 +1460,16 @@ describe('repoMenu', () => {
     expect(menu.some((i) => i !== 'separator' && 'accelerator' in i && i.accelerator)).toBe(false);
     // A repo with no remote on GitHub has no page there.
     expect(labels(repoMenu({ name: 'scratch', slug: null }, { report }))).toEqual(['Copy repo name']);
+  });
+});
+
+describe('awayFileMenu', () => {
+  it('offers a copy of a file on another machine, but not of one that’s only to be shown first', () => {
+    const noop = () => {};
+    const report = { error: noop, info: noop };
+    const labels = (spec: MenuSpec) => spec.map((i) => (i === 'separator' ? '-' : i.label));
+    expect(labels(awayFileMenu('/Users/me/shot.png', { report, preview: noop, open: noop, save: noop, copyImage: noop }))).toEqual(['Preview', 'Open locally', 'Save copy…', '-', 'Copy image', 'Copy path']);
+    expect(labels(awayFileMenu('/Users/me/renders', { report, preview: noop }))).toEqual(['Preview', '-', 'Copy path']);
   });
 });
 

@@ -9,11 +9,13 @@ use tauri::{Manager, State};
 use crate::util::words;
 use crate::{
     api, attachments, bar, barfeed, board_ask, caret, chrome, config, desktop, dictation, editors,
-    engine, flash, front, geometry, glass, harness, improve, irohnet, kept, launch, lineage,
-    listen, model, os, panel, peek, peerfeed, peers, perf, place_cmd, pointer, prdiff, quick,
-    schedules, screens, sentfiles, serve, sounds, start, starting, updates, util, view, waiting,
-    zoom, Floating,
+    engine, filepage, flash, front, geometry, glass, harness, improve, irohnet, kept, launch,
+    lineage, listen, model, os, panel, peek, peerfeed, peers, perf, place_cmd, pointer, prdiff,
+    quick, schedules, screens, sentfiles, serve, sounds, start, starting, updates, util, view,
+    waiting, zoom, Floating,
 };
+
+use codealong_engine::sentfile;
 
 /// `Acme` → `project-acme-37036cd8`. Window labels allow letters, digits, `-`, `/`, `:` and `_`,
 /// so the name is cut down to those, and the start of a hash of the whole name keeps apart two
@@ -313,7 +315,7 @@ async fn popup_menu(app: tauri::AppHandle, webview: tauri::Webview, window: taur
 #[tauri::command]
 async fn pick_folders(window: tauri::Window) -> Result<Vec<String>, String> {
     let home = util::home();
-    let picked = os::dialog::pick_folders(window, Some(home.clone())).await?;
+    let picked = os::dialog::pick_folders(window, Some(home.clone()), os::dialog::TO_ADD).await?;
     Ok(os::dialog::tilde_paths(picked, &home))
 }
 
@@ -1338,21 +1340,66 @@ async fn sent_files(paths: Vec<String>) -> Result<Vec<sentfiles::State>, String>
     blocking(move || sentfiles::states(&paths)).await
 }
 
-/// Reads a local Markdown file for an in-app preview (sentfiles.rs `read_markdown`), gated by
-/// macOS folder privacy unless `asked` is true.
+/// What each file a conversation here names is, for the file preview and the names that open it
+/// (the engine's sentfile/folder.rs `find`): `roots` are the folders one written without a full
+/// path is taken from. Only looked up, so one in a folder macOS protects asks for nothing.
 #[tauri::command]
-async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::MarkdownRead, String> {
-    blocking(move || sentfiles::read_markdown(&util::expand(&path), asked.unwrap_or(false))).await?
+async fn file_look(roots: Vec<String>, files: Vec<api::FileAt>) -> Result<Vec<Option<api::FileEntry>>, String> {
+    blocking(move || {
+        let roots: Vec<std::path::PathBuf> = roots.iter().map(|r| util::expand(r)).collect();
+        files.iter().map(|at| sentfile::find(at, &roots).map(|(path, _)| sentfile::look_up(&path))).collect()
+    })
+    .await
 }
 
+/// What's in a folder a conversation here names, or in one under it. One macOS asks about first
+/// says so until `asked`: you clicked to show it.
+#[tauri::command]
+async fn file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> Result<api::FolderList, String> {
+    blocking(move || {
+        let roots: Vec<std::path::PathBuf> = roots.iter().map(|r| util::expand(r)).collect();
+        let (path, root) = sentfile::find(&at, &roots).ok_or("That folder isn’t on this machine any more.")?;
+        sentfile::list(&path, &root, asked)
+    })
+    .await?
+}
 
+/// A file's text, for the file preview (sentfiles.rs `read_text`).
+#[tauri::command]
+async fn file_text(path: String, asked: bool) -> Result<sentfiles::FileText, String> {
+    blocking(move || sentfiles::read_text(&util::expand(&path), asked)).await?
+}
+
+/// Opens an HTML page to the preview's frame: the token of its address (filepage.rs). `from` says
+/// where the page is, for one from another machine, whose pictures and styles are there too.
+#[tauri::command]
+fn file_page(path: String, asked: bool, from: Option<filepage::PageFrom>) -> Result<String, String> {
+    filepage::open(util::expand(&path), asked, from)
+}
+
+/// Asks for a folder and saves a copy of each file in it, then shows the first in the Finder. The
+/// folder, or none where you picked none.
+#[tauri::command]
+async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option<String>, String> {
+    let start = util::home().join("Downloads");
+    let picked = os::dialog::pick_folders(window, Some(start), os::dialog::TO_SAVE_IN).await?;
+    let Some(folder) = picked.into_iter().next() else { return Ok(None) };
+    blocking(move || {
+        let saved = sentfiles::save_in(&folder, &files)?;
+        if let Some(first) = saved.first() {
+            launch::reveal_file(first).map_err(words)?;
+        }
+        Ok(Some(util::tilde(&folder)))
+    })
+    .await?
+}
 
 /// The app's own commands, handed to `$then`: `tauri::generate_handler` for the handler, and
 /// `names_of` for their names. A window's command that isn't one of these goes to the server when
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_text, file_page, save_copies]
     };
 }
 
@@ -1629,7 +1676,11 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(your_terminal() -> config::Profile),
         app_cmd!(path_kinds(paths: Vec<String>) -> Vec<Option<launch::PathKind>>),
         app_cmd!(sent_files(paths: Vec<String>) -> Vec<sentfiles::State>),
-        app_cmd!(read_markdown(path: String, asked: Option<bool>) -> sentfiles::MarkdownRead),
+        app_cmd!(file_look(roots: Vec<String>, files: Vec<api::FileAt>) -> Vec<Option<api::FileEntry>>),
+        app_cmd!(file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderList),
+        app_cmd!(file_text(path: String, asked: bool) -> sentfiles::FileText),
+        app_cmd!(file_page(path: String, asked: bool, from: Option<filepage::PageFrom>) -> String),
+        app_cmd!(save_copies(files: Vec<String>) -> Option<String>),
     ]
 }
 

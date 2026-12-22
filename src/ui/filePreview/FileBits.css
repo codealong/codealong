@@ -1,0 +1,119 @@
+/* What a card of presented files and the file preview both draw (FileBits.tsx): a name cut in its
+   middle, a picture's thumbnail, and a file on a line of its own. The header's chip too. */
+
+/* Neutral, as other things you can open are. */
+.ca-chip.ca-fileschip {
+  font: var(--type-caption-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* How a name starts and how it ends tell files apart, so it's the middle that gives way. */
+.ca-midcut {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.ca-midcut > span {
+  flex: none;
+}
+.ca-midcut > .ca-midcut-head {
+  /* Whole letters of the room the end leaves (FileBits.tsx `TAIL`), or a gap shows after the …. */
+  max-width: calc(round(down, 100%, 1ch) - 8.8ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ca-filethumb {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--surface-sunken);
+  color: var(--ink-3);
+}
+.ca-filethumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* A document's own picture, at its own shape. */
+.ca-filethumb.is-whole {
+  min-width: 120px;
+  min-height: 68px;
+  background: transparent;
+}
+.ca-filethumb.is-whole > img {
+  width: auto;
+  height: auto;
+}
+/* On its way from another machine. */
+.ca-filethumb.is-coming {
+  background: linear-gradient(100deg, var(--surface-sunken) 40%, var(--surface-hover) 50%, var(--surface-sunken) 60%) 100% 0 / 300% 100%;
+  animation: ca-filethumb-coming 1.6s linear infinite;
+}
+@keyframes ca-filethumb-coming {
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ca-filethumb.is-coming {
+    animation: none;
+  }
+}
+
+.ca-filelines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ca-filelines > li {
+  min-width: 0;
+}
+.ca-filelines > li + li {
+  border-top: 1px solid var(--line);
+}
+.ca-fileline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-code);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-fileline:hover {
+  background: var(--surface-hover);
+}
+.ca-fileline.is-gone {
+  color: var(--ink-3);
+}
+.ca-fileline > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-fileline-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-fileline-dir {
+  color: var(--ink-3);
+}
+.ca-fileline-what {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}

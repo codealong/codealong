@@ -112,7 +112,6 @@
 @import '../ui/card/CardPopover.css';
 @import '../ui/KanbanView.css';
 @import '../ui/Markdown.css';
-@import '../ui/MarkdownPreview.css';
 @import '../ui/HoverCard.css';
 @import '../ui/Pulse.css';
 @import '../ui/SideBots.css';
@@ -126,6 +125,8 @@
 @import '../ui/WaitingRuns.css';
 @import '../ui/MessageCard.css';
 @import '../ui/SentFiles.css';
+@import '../ui/filePreview/FileBits.css';
+@import '../ui/filePreview/FilePreview.css';
 @import '../ui/Listening.css';
 @import '../ui/Meetings.css';
 @import '../ui/WindowFind.css';
