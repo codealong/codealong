@@ -52,6 +52,15 @@
   };
   var strip = function () { return q('.ca-waiting .ca-todocard > .ca-reply-queue'); };
   var title = function () { var t = q('.ca-waiting .ca-todocard .ca-todoinsp-title'); return t ? t.value : ''; };
+  // A card hears its keys a moment after it's drawn (TodoStrip.tsx's effect), and until then the
+  // card before it does: a key pressed as soon as the title changes can snooze the wrong todo. So
+  // this keeps the title there was when a card last began to listen.
+  var hears = '';
+  var listen = window.addEventListener;
+  window.addEventListener = function (type) {
+    if (type === 'keydown') hears = title();
+    return listen.apply(window, arguments);
+  };
   var shows = function (start) { return function () { return title().indexOf(start) === 0 && title(); }; };
   var words = function (s) { return all('.ca-hotkeys > .ca-hotkey:not(.is-more)', s).map(function (b) { var w = b.querySelector(':scope > span:not([class])'); return w ? w.textContent.trim() : ''; }).filter(Boolean).join('|'); };
   var said = function (s) { var n = q('.ca-reply-queue-note', s); return n ? n.textContent : ''; };
@@ -103,6 +112,9 @@
     })
     .then(function () {
       check('once the engine’s board has it done, the window goes on', !op('t-sample2'));
+      return until(function () { return hears.indexOf('Cut the board') === 0; }, 3000, 'the card gone on to hearing its keys');
+    })
+    .then(function () {
       press(ctrlCmd, { key: '1', code: 'Digit1' });
       return until(shows('Write up the config'), 3000, '⌃⌘1 snoozing it and going on');
     })

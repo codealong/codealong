@@ -1,9 +1,11 @@
 // Checks that All projects has Elsewhere's sessions (board.rs `hidden`, quick.ts `inProject`): a
 // folder outside your projects holding a session you haven't archived is on the board, and under
-// All projects that session is listed in Sessions with Elsewhere said before its worktree, as a
-// session of any project is.
+// All projects that session is listed in Sessions, its two-line row saying Elsewhere before its
+// worktree, as a session of any project's says its own.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/all-projects-elsewhere-check.js
 (function () {
+  // The worktree's chip is a two-line row's: one line has the project's picture (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
   // This runs before the app's script: a session in an Elsewhere folder gets a title with a word
