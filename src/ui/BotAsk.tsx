@@ -24,6 +24,7 @@ import { plainOf } from '../threadFind';
 import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../types';
 import { dialogUp } from './focusTrap';
 import { Markdown, MarkdownLine } from './Markdown';
+import { BotTeammates } from './BotTeammates';
 import { Button, Chip, cx, Icon } from './primitives';
 import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
@@ -54,10 +55,11 @@ function wireAnswers(answers: Answers): Record<string, string[]> {
 function AskAbout({ about, compact }: { about: readonly string[] | null | undefined; compact: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const links = useMemo(() => aboutLinks(about), [about]);
-  if (!links.length) return null;
+  const team = <BotTeammates about={about} />;
+  if (!links.length) return team;
   const clip = compact && !expanded && links.length > 2;
   const shown = clip ? links.slice(0, 2) : links;
-  return (
+  return (<>
     <div className={cx('ca-botask-about', compact && !expanded && 'is-compact')}>
       <Markdown text={shown.join(' ')} className="ca-botconv-about" />
       {clip && (
@@ -66,7 +68,8 @@ function AskAbout({ about, compact }: { about: readonly string[] | null | undefi
         </button>
       )}
     </div>
-  );
+    {team}
+  </>);
 }
 
 interface ActiveAskBodyProps {

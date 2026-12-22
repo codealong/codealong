@@ -74,6 +74,13 @@ export class TeamDrafts {
     for (const key of this.values.keys()) if (JSON.parse(key)[0] === room) this.put(key);
   }
   get(key: string) { return this.values.get(key); }
+  /** Starts a message with these words, under what's written there already. */
+  start(v: TeamView, topic: TeamTopic, text: string, link: TeamTopic) {
+    const key = draftKey(v, topic);
+    const was = this.get(key) ?? emptyDraft(v, topic);
+    if (was.body.includes(text)) return;
+    this.put(key, { ...was, body: was.body.trim() ? `${was.body.trimEnd()}\n\n${text}` : text, link: was.link ?? link });
+  }
   put(key: string, value?: MessageDraft) {
     if (value) this.values.set(key, value);
     else this.values.delete(key);
@@ -81,17 +88,21 @@ export class TeamDrafts {
   }
 }
 
+const draftKey = (v: TeamView, topic: TeamTopic, thread?: string) => JSON.stringify([v.room, topicKey(topic), thread]);
+
+// Default to an online computer on opening. Never redirect an unsent DM
+// just because the chosen computer went to sleep while we were away.
+function emptyDraft(v: TeamView, topic: TeamTopic): MessageDraft {
+  const choices = topic.kind === 'direct' ? computers(v, topic.to) : [];
+  const choice = choices.find((d) => v.active.some((a) => a.member === d.id))?.id ??
+    (topic.kind === 'direct' ? topic.to : '');
+  return {body: '', action: 'discuss', link: null, choice};
+}
+
 function useMessageDraft({drafts, view: v, topic, thread}: Props) {
-  const key = JSON.stringify([v.room, topicKey(topic), thread?.root.id]);
+  const key = draftKey(v, topic, thread?.root.id);
   const current = useSyncExternalStore(drafts.subscribe, () => drafts.get(key));
-  // Default to an online computer on opening. Never redirect an unsent DM
-  // just because the chosen computer went to sleep while we were away.
-  const [empty, setEmpty] = useState<MessageDraft>(() => {
-    const choices = topic.kind === 'direct' ? computers(v, topic.to) : [];
-    const choice = choices.find((d) => v.active.some((a) => a.member === d.id))?.id ??
-      (topic.kind === 'direct' ? topic.to : '');
-    return {body: '', action: 'discuss', link: null, choice};
-  });
+  const [empty, setEmpty] = useState(() => emptyDraft(v, topic));
   const update = (next: Partial<MessageDraft>) => drafts.put(key, {...drafts.get(key) ?? empty, ...next});
   const clear = () => {
     if (drafts.get(key) !== current) return;

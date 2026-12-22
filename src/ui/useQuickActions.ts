@@ -13,11 +13,11 @@ import { showsStart } from '../newSession';
 import { openWhere, where } from '../open';
 import type { TodoRow } from '../quick';
 import { errorText } from '../report';
-import { todoTitle } from '../route';
+import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
 import { keepPlaceFailed, newSessionPlaces, onModelWords, ownModels, startDoes, startingLabel, startsOnFirstSend, withChosen, worktreeMaker, type ChosenStart, type ModelOption } from '../start';
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
-import type { Attachment, Board, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, Todo } from '../types';
+import type { Attachment, Board, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
 import type { useStartPicks } from '../useStartChoice';
 import { useAppStart } from './startInApp';
@@ -73,6 +73,27 @@ export interface QuickActionsArgs {
   opener: string | null;
   choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, only?: string[] | null, at?: Lane | null) => ChosenStart | null;
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
+}
+
+/** What a suggestion's row can do with what's typed. */
+interface SuggestionActs {
+  revealSession: (lane: Lane, session: Session) => void;
+  openSession: (lane: Lane, session: Session) => void;
+  showSession: (lane: Lane, session: Session) => void;
+  lookAt: (t: TeammatePick) => void;
+  send: (session: Session) => void;
+  start: (over: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[] }) => void;
+  saveTodo: (lane: Lane) => void;
+}
+
+/** Does a suggestion: ⌥ on a send shows the session rather than sending to it, and on an open
+ *  opens it where it lives. */
+function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
+  if (sg.kind === 'send') alt ? acts.revealSession(sg.lane, sg.session) : acts.send(sg.session);
+  else if (sg.kind === 'open') (alt ? acts.openSession : acts.showSession)(sg.lane, sg.session);
+  else if (sg.kind === 'look') acts.lookAt(sg.teammate);
+  else if (sg.kind === 'start') acts.start({ lane: sg.lane, newWorktree: sg.newWorktree, agent: sg.agent, only: sg.needs?.accounts });
+  else acts.saveTodo(sg.lane);
 }
 
 export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>, picks: ReturnType<typeof useStartPicks>) {
@@ -169,6 +190,13 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
   const revealSession = (l: Lane, session: Session, find?: string) => {
     void hideQuick();
     void showMain({ kind: 'session', laneId: l.id, key: session.key, find });
+  };
+
+  /** A teammate's session that may already be what's typed, shown in the main window. What's typed
+   *  stays, to start once you've looked. */
+  const lookAt = (t: TeammatePick) => {
+    void hideQuick();
+    void showMain({ kind: 'teammate', key: t.key, project: t.project });
   };
 
   /** What picking a session does: Codealong shows it, with its conversation, rather than the
@@ -382,12 +410,15 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       );
   };
 
+  const suggest = (sg: Suggestion, alt: boolean) => doSuggestion(sg, alt, { revealSession, openSession, showSession, lookAt, send, start, saveTodo });
+
   return {
     barActions: { keepPlace, appStart, destinations },
     reopen,
     openSession,
     openHere,
     revealSession,
+    suggest,
     showSession,
     answerIn,
     inWaiting,

@@ -5098,7 +5098,13 @@ export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSum
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 
-export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, todos: boolean, agentLinks: boolean, agentAsks: boolean, };
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, 
+/**
+ * Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
+ * you put under one, and sessions on a boundary group's accounts. With `titles`; its
+ * conversations never open.
+ */
+titlesOnly?: boolean, todos: boolean, agentLinks: boolean, agentAsks: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -5601,6 +5607,10 @@ habit: Habit,
  * A live session that may already be doing this work, when Jev thinks one is.
  */
 duplicate: Pick | null, 
+/**
+ * The same of a teammate's, as far as they share it. Only this device's own panel is told.
+ */
+teammate?: TeammatePick | null, 
 /**
  * The accounts and models Jev suggests starting with, when `[routing] prompt` asks it, most
  * likely first.
@@ -7909,6 +7919,12 @@ export type TeamView = { me: string, host: string, room: string, waiting: boolea
 
 export type Teammate = { person: string, name: string, };
 
+export type TeammatePick = { key: string, 
+/**
+ * The project here their team is in.
+ */
+project: string, person: string, title: string, repo: string, branch: string | null, lastActivity: number, p: number, };
+
 export type TeammateTag = { 
 /**
  * Their name in the team, as its Members list says it.
@@ -8292,6 +8308,8 @@ hands?: Array<Spent>,
  * What subagents' calls came to, of the calls known to be a subagent's or not.
  */
 subagents?: Spent | null, };
+
+export type ToldTeammate = { key: string, project: string, name: string, title: string | null, };
 
 export type ToolDisplay = "folded" | "compact" | "detailed" | "zen";
 

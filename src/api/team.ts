@@ -26,6 +26,11 @@ export function teamLanes(project: string | null) {
   return serverCall('team_lanes', { project });
 }
 
+/** The teammate's session an agent names by its id in `sessions team`, for a window to show. */
+export function teamNamed(id: string) {
+  return serverCall('team_named', { id });
+}
+
 export function teamView(project: string, room: string | null, presence: TeamPresence | null) {
   return serverCall('team_view', { project, room, presence });
 }

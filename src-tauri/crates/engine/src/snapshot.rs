@@ -630,7 +630,7 @@ fn route_trial(board: &model::Board, elsewhere: &[model::Lane], trial: &crate::d
     if !crate::decisions::for_project(&cfg, in_project).is_some_and(|d| d.is(&trial.models[0])) {
         anyhow::bail!("{project} chose another decision model, so what's typed there doesn't go to this one.");
     }
-    route::route_on(board, elsewhere, &cfg, trial, project, text)
+    route::route_on(board, elsewhere, &[], &cfg, trial, project, text)
 }
 
 /// The board a route is asked on here: read now, with the accounts' MCP servers, which the app

@@ -234,7 +234,9 @@ Flag an overlap to your user (`codealong bot say`), and in the note of the sessi
 suggested reply can tell a session about the other), never by messaging them.
 
 With a teammate's, tell your user alone, once: who, both titles, what makes you think it's one piece
-of work, and what you'd do (leave it to them, carry on, or split it). Whether
+of work, and what you'd do (leave it to them, carry on, or split it), with `--about` both: your
+user's session by its key and theirs by its `id` (`teammate:…`), which shows it to them with a
+button that starts a message to that teammate. Whether
 to stop their own session or talk to the teammate is your user's to decide. Don't message the
 teammate or post to the team; their own orchestrator tells them what it finds. Note the pair, so
 you don't bring it up again unless either changes.

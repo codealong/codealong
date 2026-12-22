@@ -1798,6 +1798,23 @@ pub struct Pick {
     pub p: f64,
 }
 
+/// A teammate's shared session that may already be doing the work, by the key windows list it by
+/// (the engine's sharing/teamlanes.rs), with what a row says of it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeammatePick {
+    pub key: String,
+    /// The project here their team is in.
+    pub project: String,
+    pub person: String,
+    pub title: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub last_activity: i64,
+    pub p: f64,
+}
+
 /// An account and model Jev suggests starting with (`Route::agents`), with its probability.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1866,6 +1883,10 @@ pub struct Route {
     pub habit: Habit,
     /// A live session that may already be doing this work, when Jev thinks one is.
     pub duplicate: Option<Pick>,
+    /// The same of a teammate's, as far as they share it. Only this device's own panel is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub teammate: Option<TeammatePick>,
     /// The accounts and models Jev suggests starting with, when `[routing] prompt` asks it, most
     /// likely first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

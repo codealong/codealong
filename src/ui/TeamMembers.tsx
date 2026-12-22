@@ -73,6 +73,8 @@ function Publish({ project, view: v, change, busy }: Props) {
       {option('titles', 'Session titles')}
       {option('conversations', 'Prompt and agent text, including earlier turns')}
       {option('helpers', 'Include helpers started by shared sessions')}
+      {opts.titles && option('titlesOnly', 'List work your bots start and sessions on protected accounts, by title only')}
+      {opts.titles && opts.titlesOnly && <p>Teammates and their agents see its title, repository, branch, PR and status, so they can tell when they’re on the same work. They can’t open its conversation.</p>}
       {option('todos', 'Project todo titles and completion, including unlinked todos')}
       {option('agentLinks', 'Let agents on this Mac send links to shared sessions')}
       {opts.agentLinks && <p>Agents can send a direct message with a link to an existing session on this team. They can’t change access or include files.</p>}
@@ -101,7 +103,7 @@ function Publish({ project, view: v, change, busy }: Props) {
       <div className="ca-team-preview">
         {preview.feed.worktrees.map((w) => <div key={w.id}>
           <strong>{w.repo}</strong> · {w.branch || 'Detached'} {w.pr && '#' + w.pr.number}
-          {w.sessions.map((s) => <p key={s.id}>{s.title || 'Session ' + s.id.slice(0, 6)} · {s.status}{s.conversation && ' · Conversation available'}</p>)}
+          {w.sessions.map((s) => <p key={s.id}>{s.title || 'Session ' + s.id.slice(0, 6)} · {s.status}{s.conversation ? ' · Conversation available' : opts.conversations && ' · Title only'}</p>)}
         </div>)}
         {preview.feed.todos.map((t) => <p key={t.id}>{t.title}</p>)}
       </div>

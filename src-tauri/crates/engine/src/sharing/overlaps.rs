@@ -86,8 +86,10 @@ fn same(board: &Board, lane: &Lane, s: &Session, theirs: &TeamSessionSummary) ->
     named.iter().find_map(|(name, capitals)| {
         let also = mine.get(name)?;
         let told = match name.strip_prefix('#') {
-            // A bare number is one repo's, and may be a pull request's there.
-            Some(n) => same_repo && !board.prs.iter().any(|p| p.number.to_string() == n && p.repo_slug.eq_ignore_ascii_case(&theirs.repo)),
+            // A bare number is one repo's, and may be a pull request's there: one the board lists, or
+            // while it lists none (GitHub not read yet), one either of them is on.
+            Some(n) => same_repo && !theirs.pr.into_iter().chain(lane.pr.as_ref().map(|p| p.number)).any(|pr| pr.to_string() == n)
+                && !board.prs.iter().any(|p| p.number.to_string() == n && p.repo_slug.eq_ignore_ascii_case(&theirs.repo)),
             // Written small by both (`node-22`), a short one is as likely a version.
             None => *capitals || *also || name.bytes().filter(u8::is_ascii_digit).count() >= 3,
         };
@@ -226,6 +228,7 @@ mod tests {
         let b = board(vec![mine("a", "Checkout retries #598", "retries")]);
         assert_eq!(told(&b, &theirs("Checkout PR #598", "main")), None);
         assert_eq!(told(&b, &theirs("Look at #598", "main")).as_deref(), Some("both name #598"));
+        assert_eq!(told(&b, &TeamSessionSummary { pr: Some(598), ..theirs("Look at #598", "checkout") }), None, "theirs is on it, whatever the board lists");
     }
 
     #[test]

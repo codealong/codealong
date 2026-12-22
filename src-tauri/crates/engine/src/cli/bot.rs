@@ -104,7 +104,7 @@ pub(super) struct BotSayArgs {
     /// What to say, from a file.
     #[arg(long, conflicts_with = "message")]
     pub(super) message_file: Option<String>,
-    /// A session, todo, PR or schedule it's about, by key, id or link: shown with it. Give it more than once for more.
+    /// A session, todo, PR or schedule it's about, by key, id or link: shown with it. A teammate's session too, by its id in `sessions team` (`teammate:…`), with a button for your user to message them. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
 }
@@ -120,7 +120,7 @@ pub(super) struct BotAskArgs {
     /// A choice to offer, in a few words. Give it more than once for more.
     #[arg(long = "choice")]
     pub(super) choices: Vec<String>,
-    /// A session, todo, PR or schedule this ask concerns, shown as link chips. Give it more than once for more.
+    /// A session, todo, PR or schedule this ask concerns, or a teammate's session by its id in `sessions team`, shown as link chips. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
     /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`.

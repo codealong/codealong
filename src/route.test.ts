@@ -4,7 +4,7 @@ import { alreadyOnWords, duplicateOf, rankedBy, resolveSuggestedAgent, routeChoi
 import { agentOptions, autoPick, startHappens, startTitleWords, startWhereWords } from './start';
 import { joinsWork } from './reusable';
 import * as fx from './testing/fixtures';
-import type { Board, Lane, Route, Session } from './types';
+import type { Board, Lane, Route, Session, TeammatePick } from './types';
 
 const session = (key: string, status: Session['status'], extra: Partial<Session> = {}): Session => fx.session({ key, status, title: key, ...extra });
 // Reusable unless it says otherwise, so new work can start in any of them.
@@ -12,6 +12,9 @@ const lane = (id: string, sessions: Session[], repo = id, extra: Partial<Lane> =
 const board = (lanes: Lane[]): Board => fx.board({ lanes });
 
 const b = board([lane('/api', [session('s:fix', 'unread'), session('s:ask', 'needs')]), lane('/web', [session('s:copy', 'working')])]);
+
+/** Where a suggestion goes, for one that goes to a worktree. */
+const laneId = (s: Suggestion) => (s.kind === 'look' ? null : s.lane.id);
 
 const route = (r: Partial<Route>): Route => ({
   action: 'start',
@@ -274,7 +277,7 @@ describe('suggestions', () => {
       lanes: [{ id: '/api', p: 0.8 }],
     });
     const got = suggestions({ ...r, repos: [{ id: 'P//api', p: 0.8 }] }, b, [], [there]);
-    expect(got.map((s) => [s.key, s.lane.id])).toEqual([
+    expect(got.map((s) => [s.key, laneId(s)])).toEqual([
       ['send:@abc:s:deploy', '@abc:/api'],
       // One waiting on you there is shown, as one here is.
       ['open:@abc:s:asks', '@abc:/api'],
@@ -298,7 +301,7 @@ describe('a question that needs no repo', () => {
   const start = (noRepo: number, lanes = [{ id: '/api', p: 0.3 }]) => route({ action: 'start', actions: [['start', 1]], lanes, noRepo });
 
   it('starts a chat of its own when Jev reads it as needing none of the worktrees', () => {
-    expect(suggest(start(0.6), withChats).map((x) => [x.key, x.lane.id])).toEqual([
+    expect(suggest(start(0.6), withChats).map((x) => [x.key, laneId(x)])).toEqual([
       ['start:chat', '/chats'],
       ['start:/api', '/api'],
     ]);
@@ -401,7 +404,7 @@ describe('new work in a repo', () => {
     expect(suggest(start([{ id: '/app-billing', p: 0.9 }]), none)[0]).toMatchObject({ key: 'start:/app', newWorktree: false });
     const s = suggest(start([{ id: '/infra-tls', p: 0.9 }]), repo);
     expect(s[0]).toMatchObject({ key: 'start:new:P/infra', newWorktree: true });
-    expect(s[0].lane.id).toBe('/infra');
+    expect(laneId(s[0])).toBe('/infra');
   });
 
   it('links a todo to the worktree whose work it joins, else to the repo’s main checkout', () => {
@@ -457,6 +460,37 @@ describe('todoTitle', () => {
     expect(todoTitle('todo: rotate the API keys\nmore')).toBe('Rotate the API keys');
     expect(todoTitle('later, look at flaky tests')).toBe('Look at flaky tests');
     expect(todoTitle('Remember to email Sam')).toBe('Email Sam');
+  });
+});
+
+describe('a teammate already on it', () => {
+  const sam: TeammatePick = { key: 'team:r:o:s', project: 'P', person: 'Sam', title: 'Checkout retry', repo: 'northwind/shop', branch: 'checkout-retry', lastActivity: fx.NOW - 2 * 3_600_000, p: 0.8 };
+  const start = (over: Partial<Route> = {}) => route({ action: 'start', actions: [['start', 0.9], ['send', 0.1]], lanes: [{ id: '/api', p: 0.9 }], teammate: sam, ...over });
+  const ctx: SuggestionContext = { now: fx.NOW, text: 'retry failed checkouts', account: 'work', onModel: '', place: 'terminal', makesWorktree: false, terminal: 'Ghostty', behind: false, duplicate: null, teammate: sam };
+
+  it('is offered to look at after the start, which stays first', () => {
+    const got = suggest(start(), b);
+    expect(got.map((s) => s.key)).toEqual(['start:/api', 'look:team:r:o:s']);
+    expect(got[1]).toMatchObject({ kind: 'look', teammate: sam, p: 0.8 });
+    expect(suggest(start({ teammate: null }), b).map((s) => s.key)).toEqual(['start:/api']);
+    // One of your own is offered to send to as well, before it.
+    expect(suggest(start({ duplicate: { id: 's:copy', p: 0.7 } }), b).map((s) => s.key)).toEqual(['start:/api', 'send:s:copy', 'look:team:r:o:s']);
+    // Nothing to send to, so it's no answer to a message to a session.
+    expect(suggest(start({ action: 'send', actions: [['send', 0.9]], sessions: [{ id: 's:copy', p: 0.9 }] }), b).map((s) => s.kind)).not.toContain('look');
+  });
+
+  it('leads the start’s row, with yours where both may be on it, and says where it is', () => {
+    const [first, look] = suggest(start(), b);
+    expect(suggestionWords(first, ctx).why).toBe('Sam’s “Checkout retry” may already be on this. Starts work in /api in Ghostty. It joins the work under way there.');
+    expect(suggestionWords(first, { ...ctx, duplicate: { session: { title: 'Login work' } } }).why).toMatch(/^“Login work” and Sam’s “Checkout retry” may already be on this\. /);
+    expect(suggestionWords(look, ctx)).toEqual({ icon: 'users', title: 'Look at Sam’s “Checkout retry”', why: 'It may already be this work. Active 2h ago. Your prompt stays here.', where: 'shop · checkout-retry' });
+    expect(alreadyOnWords(null, sam)).toBe('Sam’s “Checkout retry” (shop) may already be doing this.');
+    expect(alreadyOnWords(null, null)).toBe('');
+  });
+
+  it('is kept in the routing log as neither a send nor a start', () => {
+    const [, look] = suggest(start(), b);
+    expect(routeChoice(look)).toEqual({ kind: 'other', target: null, p: 0.8 });
   });
 });
 
@@ -574,7 +608,7 @@ describe('suggestionWords', () => {
 
 describe('alreadyOnWords', () => {
   it('names the session that may already be doing it, or nothing', () => {
-    expect(alreadyOnWords({ lane: { callsign: 'api' }, session: { title: 'Login work', account: 'work' } })).toBe(' “Login work” (work · api) may already be doing this.');
+    expect(alreadyOnWords({ lane: { callsign: 'api' }, session: { title: 'Login work', account: 'work' } })).toBe('“Login work” (work · api) may already be doing this.');
     expect(alreadyOnWords(null)).toBe('');
   });
 });

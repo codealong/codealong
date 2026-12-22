@@ -137,7 +137,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
       const sg = r.s;
       if (sg.kind === 'send' || sg.kind === 'open') {
         show([...(sg.kind === 'send' ? [{ label: 'Send this prompt to it', run: noted(routeDone(sg, false), 'suggested', () => send(sg.session)) }, 'separator' as const] : []), ...sessionMenuSpec(sg.lane, sg.session)]);
-      } else {
+      } else if (sg.kind !== 'look') {
         const tree = sg.kind === 'start' && startsTree(sg);
         // A todo links where one Jev suggests would: a start in a repo's free worktree is the repo's.
         const todoLane = sg.kind === 'start' ? todoLaneFor(sg.lane, allLanes) : sg.lane;

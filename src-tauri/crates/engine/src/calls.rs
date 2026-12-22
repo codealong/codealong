@@ -1163,6 +1163,14 @@ calls! {
         Ok(crate::sharing::teamlanes::lanes(&feeds))
     }
 
+    /// The teammate's session an agent names by its id in `sessions team` (`teammate:…`), as a bot
+    /// does in what it says to you, for the window to show and to message its person about.
+    fn team_named(c, id: String) -> Result<Option<crate::sharing::teamlanes::ToldTeammate>, String> {
+        team_caller(c)?;
+        let feeds = crate::sharing::network::sessions(&c.engine, None).map_err(words)?;
+        Ok(crate::sharing::teamlanes::named(&feeds, &id))
+    }
+
     fn team_view(c, project: String, room: Option<String>, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
         team_caller(c)?;
         crate::sharing::network::view(&c.engine, &project, room.as_deref(), presence).map_err(words)
@@ -1867,6 +1875,7 @@ mod tests {
             assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
             assert!(team_lanes(&c, None).is_err());
+            assert!(team_named(&c, "teammate:0".into()).is_err());
             // A teammate's conversation is read only for a person, whatever call asks for it.
             assert!(session_page(&c, "team:r:o:s".into(), None).is_err());
             assert!(session_newer(&c, "team:r:o:s".into(), 0).is_err());

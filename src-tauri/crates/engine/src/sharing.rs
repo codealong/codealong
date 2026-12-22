@@ -35,6 +35,11 @@ pub struct PublishOptions {
     pub conversations: bool,
     #[serde(default)]
     pub helpers: bool,
+    /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start,
+    /// and sessions on a boundary group's accounts. With `titles`; its conversations never open.
+    #[serde(default, rename = "titlesOnly")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub titles_only: bool,
     pub todos: bool,
     // Local permission only. Never inherited by a newly linked computer.
     #[serde(default, rename = "agentLinks")]
@@ -135,18 +140,21 @@ impl Publication {
             }
         }
         let allowed = self.shared_sessions(cfg, board, &outside);
+        let named = self.named_sessions(cfg, board, &outside);
         for lane in board.lanes.iter().filter(|l| inside.contains(&l.id)) {
             let mut sessions = Vec::new();
             for s in &lane.sessions {
-                if !allowed.contains(s.key.as_str()) {
+                let whole = allowed.contains(s.key.as_str());
+                if !whole && !named.contains(s.key.as_str()) {
                     continue;
                 }
                 let id = self.id("session", &s.key);
                 out.keys.insert(id.clone(), s.key.clone());
                 sessions.push(SharedSession {
                     id, status: s.status, at: s.last_activity, title: self.options.titles.then(|| crate::util::clip(&s.title, 180)),
-                    parent: s.helper.as_ref().and_then(|h| h.parent.as_ref()).map(|k| self.id("session", k)),
-                    conversation: self.options.conversations,
+                    // One listed by its title alone says nothing of the session it works for.
+                    parent: s.helper.as_ref().filter(|_| whole).and_then(|h| h.parent.as_ref()).map(|k| self.id("session", k)),
+                    conversation: whole && self.options.conversations,
                 });
             }
             out.feed.worktrees.push(SharedWorktree {
@@ -160,7 +168,7 @@ impl Publication {
         }
         // A todo assigned directly to the project needs no links. Every link it does have must be shared.
         if self.options.todos {
-            let visible: BTreeSet<_> = out.keys.values().collect();
+            let visible: BTreeSet<_> = out.keys.values().filter(|k| allowed.contains(k.as_str())).collect();
             out.feed.todos = board.todos.iter().filter(|t| {
                 !t.private_copy && t.project == self.project && t.archived_at.is_none() && t.worktrees.iter().all(|id| inside.contains(id))
                     && t.sessions.iter().all(|k| visible.contains(k)) && t.primary.as_ref().is_none_or(|p| visible.contains(&p.session))
@@ -191,9 +199,43 @@ impl Publication {
         allowed
     }
 
+    /// The sessions listed by title alone (`PublishOptions::titles_only`): those on a boundary
+    /// group's accounts, whose titles any session may see (boundary.rs), and what a bot started,
+    /// itself or through a helper of its. One already shared with its turns isn't among them, nor
+    /// a review of a pull request, a run a script reads or a fork.
+    fn named_sessions<'a>(&self, cfg: &Config, board: &'a Board, outside: &BTreeSet<&String>) -> BTreeSet<&'a str> {
+        if !self.options.titles || !self.options.titles_only {
+            return BTreeSet::new();
+        }
+        // A bot's helper goes on under the session that took over from the one that started it.
+        let started_by = |s: &'a Session| s.helper.as_ref().and_then(|h| h.parent.as_deref())
+            .or_else(|| s.origin.as_ref().filter(|o| o.how == crate::model::OriginHow::Started).map(|o| o.key.as_str()));
+        let by_key: BTreeMap<&str, &Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none()).map(|s| (s.key.as_str(), s)).collect();
+        // Followed up what started it, each once, so a loop ends.
+        let of_a_bot = |s: &'a Session| {
+            let mut seen = BTreeSet::new();
+            let mut at = started_by(s);
+            while let Some(parent) = at.filter(|k| seen.insert(*k)).and_then(|k| by_key.get(k)) {
+                if parent.bot.is_some() { return true; }
+                at = started_by(parent);
+            }
+            false
+        };
+        let forked = |s: &Session| s.origin.as_ref().is_some_and(|o| o.how != crate::model::OriginHow::Started);
+        board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions)
+            .filter(|s| !outside.contains(&s.key) && !s.headless && !forked(s) && s.helper.as_ref().is_none_or(|h| h.pr.is_none()))
+            .filter(|s| (boundary::group_of(cfg, &s.account).is_some() || of_a_bot(s)) && self.works_here(cfg, board, s))
+            .map(|s| s.key.as_str()).collect()
+    }
+
     fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
+        boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
+    }
+
+    /// Whether a session is work of its own in this project alone.
+    fn works_here(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
         if s.archived || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
-            || !s.watched.is_empty() || boundary::group_of(cfg, &s.account).is_some() || crate::board::started_as_orchestrator(s) {
+            || !s.watched.is_empty() || crate::board::started_as_orchestrator(s) {
             return false;
         }
         // Check the actual working folders too. A session can start in one project and move,
@@ -393,6 +435,48 @@ mod tests {
         let account = &b.lanes[0].sessions[0].account;
         cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":account}]})).unwrap());
         assert!(p.project_view(&cfg, &b).keys.is_empty());
+    }
+
+    #[test]
+    fn work_left_out_for_whose_it_is_is_listed_by_title_alone_once_you_say_so() {
+        use crate::model::{Helper, SessionBot, SessionOrigin, OriginHow};
+        let (mut cfg, mut b, mut p) = example();
+        p.options = PublishOptions { activity: true, titles: true, conversations: true, helpers: true, todos: true, ..Default::default() };
+        let titled = |id: &str| Session { title: format!("Work {id}"), ..session(id) };
+        let from = |id: &str, parent: &str, how: OriginHow| Session { origin: Some(SessionOrigin { key: parent.into(), how }), helper: Some(Helper { parent: Some(parent.into()), ..Default::default() }), ..titled(id) };
+        let bot = Session { bot: Some(SessionBot { id: "b".into(), ..Default::default() }), ..titled("bot") };
+        let mut review = from("review", "bot", OriginHow::Started);
+        review.helper = Some(Helper { pr: Some("test/r#7".into()), ..Default::default() });
+        let started = Session { helper: None, ..from("started", "bot", OriginHow::Started) };
+        let away = Session { cwd: "/other".into(), ..from("away", "bot", OriginHow::Started) };
+        let mut handed = from("handed", "bot", OriginHow::Started);
+        handed.origin.as_mut().unwrap().key = "earlier".into();
+        let run = Session { headless: true, ..from("run", "bot", OriginHow::Started) };
+        let protected = Session { account: "kept".into(), excerpt: Some("customer details".into()), ..titled("protected") };
+        b.lanes[0].sessions.extend([bot, from("child", "bot", OriginHow::Started), from("grandchild", "child", OriginHow::Started), started,
+            from("fork", "bot", OriginHow::Fork), from("orphan", "gone", OriginHow::Started), from("loop", "loop", OriginHow::Started), review, away, run, handed, protected]);
+        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":"kept"}]})).unwrap());
+        b.todos.push(Todo { project: "P".into(), title: "Private".into(), sessions: vec!["protected".into()], ..Todo::default() });
+        assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
+
+        p.options.titles_only = true;
+        let v = p.project_view(&cfg, &b);
+        let mut listed: Vec<&str> = v.keys.values().map(String::as_str).collect();
+        listed.sort();
+        assert_eq!(listed, ["child", "grandchild", "handed", "private-key", "protected", "started"]);
+        for s in &v.feed.worktrees[0].sessions {
+            let yours = v.keys[&s.id] == "private-key";
+            assert_eq!((s.conversation, s.parent.is_none(), s.title.is_some()), (yours, true, true));
+            assert!(yours || p.conversation(&cfg, &b, &s.id, None).is_err());
+        }
+        let json = serde_json::to_string(&v.feed).unwrap();
+        assert!(!json.contains("customer details") && v.feed.todos.is_empty(), "nor what a protected session's todo says: {json}");
+        // It goes by titles, so with them off there's nothing to list.
+        p.options.titles = false;
+        assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
+        // Nobody who shared before has chosen it, nor does a new team start with it.
+        assert!(!serde_json::from_str::<PublishOptions>(r#"{"activity":true,"titles":true,"conversations":true,"todos":false}"#).unwrap().titles_only);
+        assert!(!Publication::new("P").sessions(&cfg, &b).unwrap().options.titles_only);
     }
 
     #[test]
