@@ -3,9 +3,10 @@
 // (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
 // Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
 // the page drawing them again only for a reading, not for each step. Resting on it opens a card over it, inside the
-// window and covered by nothing, that says its beats a minute, the last hour and day at API
-// prices, the busiest session and what the writing comes to for fun; a click on the session asks
-// the main window to show it. A click on the heartbeat opens the Analytics window.
+// window and covered by nothing, that says its beats a minute, the last hour's tokens by model, the
+// last hour and day at API prices, the busiest session and what the writing comes to for fun; a
+// click on the session asks the main window to show it. A click on the heartbeat opens the
+// Analytics window.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SIZE=980,700 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
@@ -14,6 +15,8 @@
   var card = function () { return q('.ca-pulsecard'); };
   var enter = function (el) { el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); };
   var beats = function () { return all('.ca-pulse-beat'); };
+  var texts = function (of) { return Array.from(card().querySelectorAll(of)).map(function (el) { return el.textContent; }); };
+  var LONG = 'openrouter/northwind-labs/kestrel-4.5-thinking-preview-20261201';
 
   say('pulse check: waiting for the heartbeat');
   // The beats take their colors from the accounts' order, which comes with the usage chips: until
@@ -74,7 +77,26 @@
       check('over the heartbeat, inside the window', r.bottom <= p.top + 1 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0, JSON.stringify({ card: r, pulse: p }));
       var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       check('nothing covers it', !!hit && c.contains(hit), hit ? hit.className : 'nothing there');
-      check('recent usage covers five minutes and an hour', /Plan usageLast 5 minLast hour/.test(text) && c.querySelector('.ca-pulse-history')?.children.length === 12, text);
+      check('the hour’s tokens by model, with the rest as Other', /Tokens by modelWritten in the last hour/.test(text) && texts('.ca-pulse-modelname').join() === 'Opus 5.5,gpt-6.3,Haiku 5.5,Other' && texts('.ca-pulse-tokens').join() === '812K,203K,68K,46.8K', text);
+      check('and nothing of plan usage', !/plan usage|allowance/i.test(text), text);
+      var fills = all('.ca-pulse-models .ca-meter-fill').map(function (f) { return Math.round(100 * f.offsetWidth / f.parentElement.offsetWidth); });
+      check('each with a bar for its share', fills.length === 4 && Math.abs(fills[0] - 72) <= 2 && fills[0] > fills[1] && fills[1] > fills[2] && fills[2] >= fills[3], fills.join(' '));
+      mockInvoke({
+        pulse_card: function (_, next) {
+          return next().then(function (was) { return Object.assign({}, was, { models: [{ key: LONG, output: 812000 }].concat(was.models.slice(1)) }); });
+        },
+      });
+      return until(function () { return texts('.ca-pulse-modelname')[0] === LONG; }, 8000).catch(function () {});
+    })
+    .then(function () {
+      var c = card();
+      if (!c) return;
+      var name = c.querySelector('.ca-pulse-modelname');
+      var tokens = c.querySelector('.ca-pulse-tokens').getBoundingClientRect();
+      var bar = c.querySelector('.ca-pulse-models .ca-meter-track').getBoundingClientRect();
+      check('a long name is cut short, and says all of itself on hover', name.scrollWidth > name.clientWidth && name.title === LONG, name.textContent + ' ' + name.clientWidth + ' of ' + name.scrollWidth);
+      check('leaving its bar and its count whole', c.scrollWidth <= c.clientWidth && bar.width >= 40 && bar.left >= name.getBoundingClientRect().right && tokens.left >= bar.right && tokens.right <= c.getBoundingClientRect().right, JSON.stringify({ bar: bar, tokens: tokens }));
+      var text = c.textContent;
       var details = c.querySelector('details');
       check('a compact card before opening the details', !!details && !details.open, text);
       if (details) details.querySelector('summary').click();

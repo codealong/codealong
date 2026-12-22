@@ -6650,17 +6650,15 @@ Hover over the line or its dot, or Tab to it, for one card with this machine's r
 model calls per minute and tokens written per second over the last minute, and the last hour's
 totals. Click the heartbeat to open Analytics.
 
-For accounts with a five-hour allowance, *Plan usage* shows how much of that allowance was used
-in the last five minutes and hour. The twelve bars run from oldest to newest, five minutes each.
-Codealong keeps just over an hour of the usual plan readings in the token ledger while Heartbeat
-is on. The figures are approximate and end at the latest reading. A dash or a gap means there
-aren't enough comparable readings yet, for example just after a reset. The chips along the
-bottom still show overall usage.
+*Tokens by model* lists the three models that wrote the most in the last hour, on all your
+accounts together: the tokens each wrote, and its share of the hour's total as a bar and a
+percentage. *Other* is what the rest wrote. Rest the pointer on a name for the model's full ID, or
+on a count for the exact number. How much of each plan you've used is on the chips along the
+bottom.
 
 Open *More details* for your other machines, the busiest minute, the share of prompts read from
 cache, API prices for the last hour and day, the busiest session in the last ten minutes
-(click to show it), the hour's models, and the equivalents in typists, novels and copies of
-War and Peace.
+(click to show it), and the equivalents in typists, novels and copies of War and Peace.
 
 The beats are the calls the Analytics window counts, from the token ledger ([What sessions used
 and cost](#what-sessions-used-and-cost)). While the main window shows the heartbeat, the ledger

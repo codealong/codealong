@@ -3,9 +3,9 @@
 // color in the Analytics window, and lies flat while nothing asks a model anything (pulse.ts draws
 // it; pulse.rs reads it from the token ledger). It ends in a small glow showing this machine's current
 // load. A click opens the Analytics window. Resting on it or tabbing to it shows one card with
-// the machine's readings, how fast it beats and writes, the last hour and day, the busiest
-// session and models (a click on the session shows it), and for fun what that writing comes to in
-// typists, novels and War and Peace.
+// the machine's readings, how fast it beats and writes, the last hour's tokens by model, the last
+// hour and day, the busiest session (a click on it shows it), and for fun what that writing comes
+// to in typists, novels and War and Peace.
 //
 // It's an experiment (`[experimental] heartbeat`, Settings › Experimental), off as a new
 // config.toml has it: the engine then answers that it's off (pulse.rs `answer`), the gauge stays, and
@@ -23,7 +23,8 @@ import { agoPhrase, count } from '../format';
 import { loadSentence, loadWorst } from '../machineLoad';
 import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { money, seriesColor, tokenCount } from '../spend';
-import type { DeviceView, Load, PulsePlan, Pulse as PulseNow } from '../types';
+import { modelName } from '../start';
+import type { DeviceView, Load, Pulse as PulseNow, PulseShare } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { LoadTag, OtherMachines, PulseLoad } from './LoadTag';
 import { cx, Icon } from './primitives';
@@ -122,7 +123,7 @@ export function Pulse({ order, onOpen, load, machines }: Props) {
         <Trace beats={read.placed} order={order} runs={shown} />
         {level && <Ember beats={read.placed} runs={shown} />}
       </button>
-      {card.open && <PulseCardView order={order} card={card} now={read} error={error} load={load} machines={machines} />}
+      {card.open && <PulseCardView card={card} now={read} error={error} load={load} machines={machines} />}
     </>
   );
 }
@@ -233,47 +234,38 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
   );
 }, (a, b) => a.beats === b.beats && a.runs === b.runs && a.order.join('\n') === b.order.join('\n'));
 
-/** Changes in the five-hour allowance, never the totals already shown on the account chips. */
-function RecentPlans({ plans, order }: { plans: PulsePlan[]; order: string[] }) {
-  const scale = Math.max(4, ...plans.flatMap((p) => p.bars.map((v) => v ?? 0)));
-  const share = (v?: number | null) => v == null ? '—' : percent(v, 100);
+/** What each of the hour's busiest models wrote, and the rest of the hour's tokens as one row, so
+ *  the rows come to the hour's total above them. */
+function ModelTokens({ models, total }: { models: PulseShare[]; total: number }) {
+  const rest = total - models.reduce((sum, m) => sum + m.output, 0);
+  const rows = models.map(({ key, output }) => ({ key, output, name: key ? modelName(key, []) : 'Unknown model' }));
+  if (rest > 0) rows.push({ key: 'The hour’s other models', output: rest, name: 'Other' });
   return (
-    <div className="ca-pulse-plans ca-hovercard-sec">
-      <span className="ca-pulse-heading">Plan usage</span>
-      <span className="ca-hovercard-meta">Last 5 min</span>
-      <span className="ca-hovercard-meta">Last hour</span>
-      {plans.map(({ account, bars, hour, asOf }) => {
-        const color = seriesColor(account, order);
-        const at = new Date(asOf).toLocaleTimeString();
-        return (
-          <Fragment key={account}>
-            <span className="ca-pulse-plan" title={account}><i style={{ backgroundColor: color }} />{account}</span>
-            <span className="ca-pulse-history" style={{ color }} aria-hidden="true">
-              {bars.map((v, i) => (
-                <i key={i} className={cx(v == null && 'is-missing', v === 0 && 'is-zero')}
-                  style={{ height: `${100 * (v ?? 0) / scale}%` }}
-                  title={`${account} · ${new Date(asOf - (bars.length - i - 1) * 300_000).toLocaleTimeString()} · ${share(v)}`} />
-              ))}
-            </span>
-            <span title={`Five minutes to ${at}`}>{share(bars.at(-1))}</span>
-            <span title={`Hour to ${at}`}>{share(hour)}</span>
-          </Fragment>
-        );
-      })}
-      <p className="ca-hovercard-meta">Share of the 5-hour allowance used. Each bar spans 5 min.{plans.some((p) => p.hour == null || p.bars.at(-1) == null) && ' A dash means there aren’t enough readings.'}</p>
+    <div className="ca-pulse-models ca-hovercard-sec">
+      <div className="ca-pulse-heading">
+        Tokens by model
+        <span className="ca-hovercard-meta">Written in the last hour</span>
+      </div>
+      {rows.map(({ key, name, output }) => (
+        <Fragment key={key}>
+          <span className="ca-pulse-modelname" title={key || undefined}>{name}</span>
+          <span className="ca-meter-track" aria-hidden="true"><span className="ca-meter-fill" style={{ width: `${(100 * output) / total}%` }} /></span>
+          <span className="ca-pulse-tokens" title={`${output.toLocaleString('en-US')} tokens`}>{tokenCount(output)}</span>
+          <span className="ca-pulse-share">{percent(output, total)}</span>
+        </Fragment>
+      ))}
     </div>
   );
 }
 
 interface CardProps extends MachineProps {
-  order: string[];
   card: HoverCardState;
   now: PulseNow;
   error: string | null;
 }
 
 /** The card over the heartbeat, reading the last hour and day while it's up. */
-function PulseCardView({ order, card, now: p, error, load, machines }: CardProps) {
+function PulseCardView({ card, now: p, error, load, machines }: CardProps) {
   const { value: c, error: cardError } = useAsked(pulseCard, CARD_MS, true);
   const at = Date.now();
   const flat = p.perMinute === 0;
@@ -302,7 +294,7 @@ function PulseCardView({ order, card, now: p, error, load, machines }: CardProps
           </div>
         ) : !cardError && <p className="ca-hovercard-meta">Reading…</p>}
       </div>
-      {!!c?.plans?.length && <RecentPlans plans={c.plans} order={order} />}
+      {!!c?.models.length && <ModelTokens models={c.models} total={c.hour.output} />}
       <details className="ca-pulse-more">
         <summary>More details</summary>
         {load && <OtherMachines load={load} others={machines} />}
@@ -338,18 +330,6 @@ function PulseCardView({ order, card, now: p, error, load, machines }: CardProps
                     {busiest.title}
                   </button>{' '}
                   <span className="ca-pulsecard-aside">{tokenCount(busiest.output)} in 10 minutes</span>
-                </dd>
-              </>
-            )}
-            {c.models.length > 0 && (
-              <>
-                <dt>Models</dt>
-                <dd className="ca-pulsecard-models">
-                  {c.models.map((m) => (
-                    <span key={m.key}>
-                      <code>{m.key}</code> {percent(m.output, c.hour.output)}
-                    </span>
-                  ))}
                 </dd>
               </>
             )}
