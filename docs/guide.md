@@ -7883,8 +7883,8 @@ The session then goes on as the bot's first, with its conversation, where it is:
 that it's a bot now and how one works, and has it write what it knows into its notes, which the next
 session goes on from, before any other takes over. The bot's own conversation begins there; what was
 said before is in the session. Dragged onto a bot instead, it goes under that bot as its helper. A
-helper, a headless run, an archived session, a session a schedule keeps going, or one on another
-machine can't become a bot, and no agent can make a bot of a session of yours.
+helper, a pull request's reviewer, a headless run, an archived session, a session a schedule keeps
+going, one that runs in another app, or one on another machine can't become a bot, and no agent can make a bot of a session of yours.
 
 A bot's folder (`bots/<id>/` in Codealong's data folder, which `bot notes` and `bot show` name) is
 its home for whatever it keeps between sessions: its notes (`notes.md`), and runbooks, a state file

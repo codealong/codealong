@@ -532,18 +532,18 @@ mod tests {
         let s = super::super::schedule(&bot);
         let mut runs = schedules::Runs::default();
         runs.of.insert("b-1".into(), Track { thread: Some("claude:atlas:k".into()), n: 1, adopted: true, ..Track::default() });
-        let sent = |runs: &schedules::Runs| words_for(&s, &runs.of["b-1"], &["Write your notes.".into()], &dir);
+        let sent = |runs: &schedules::Runs| words_for(&s, &runs.of["b-1"], &["Is staging up?".into()], &dir);
         let done = |outcome: Outcome| Done { record: Some(runner::record(&Cause::default(), outcome, "", Some("claude:atlas:k".into()))), ..Done::default() };
         let text = sent(&runs);
-        assert!(text.starts_with("Your user has made this session a bot.") && text.contains("Watch the deploys.") && text.contains("in its session 1.") && text.ends_with("Write your notes."), "{text}");
+        assert!(text.starts_with("Your user has made this session a bot.") && text.contains("Watch the deploys.") && text.contains("in its session 1.") && text.contains("write what you know of this work into your notes") && text.ends_with("Is staging up?"), "{text}");
         assert!(prompt::glance(&text).is_some(), "it shows as Codealong's own, on a card");
-        // Waiting for its turn, or failing, tells it nothing.
+        // Waiting for its turn, or failing, tells it nothing: whatever reaches it first has it all.
         for outcome in [Outcome::Queued, Outcome::Failed] {
             runner::apply_done(&mut runs, "b-1", done(outcome));
-            assert!(sent(&runs).starts_with("Your user has made"), "{outcome:?}");
+            assert!(sent(&runs) == text, "{outcome:?}");
         }
         runner::apply_done(&mut runs, "b-1", done(Outcome::Sent));
-        assert_eq!(sent(&runs), "Write your notes.");
+        assert_eq!(sent(&runs), "Is staging up?");
     }
 
     /// A session grown past the context cap hands over as one started afresh does: the next is told

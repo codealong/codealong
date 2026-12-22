@@ -896,9 +896,9 @@ pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg
     })
 }
 
-/// What a session made a bot is asked for first: what it knows is only in its conversation, and the
-/// session that takes over from it goes on from the notes.
-const ADOPTED_ASK: &str = "Write what you know of this work into your notes now: what it's for, what's done, what's going on and where, what's next, and what was decided and why. Then go on with whatever you were doing, if you were doing something.";
+/// What's sent to a session as it's made a bot, so it's told (prompt.rs `adopted`, which asks for its
+/// notes too, whichever message reaches it first).
+const ADOPTED: &str = "Nothing else was sent with this: once your notes are written, go on with whatever you were doing, if you were doing something.";
 
 /// Makes `bot`, a new one, of your session `key`: the session goes on as the bot's first, with the
 /// conversation it has, where it is, and is told so with the first of what's sent to it
@@ -910,7 +910,7 @@ fn adopt_in(support: &std::path::Path, bot: Bot, key: &str, by: Option<&str>, bo
     }
     let Some(board) = board else { bail!("Codealong's server isn't running: bots run in it.") };
     let sess = check_adopt(board, key).map_err(|e| anyhow::anyhow!(e))?;
-    if schedules::kept(&schedules::load_runs_in(support)?, key) {
+    if schedules::keeps_going(&schedules::load_runs_in(support)?, key) {
         bail!("A schedule or a bot keeps “{}” going already.", sess.title);
     }
     if load_in(support)?.bots.iter().any(|b| b.id == bot.id) {
@@ -925,7 +925,7 @@ fn adopt_in(support: &std::path::Path, bot: Bot, key: &str, by: Option<&str>, bo
             schedule: bot.id.clone(),
             at: now,
             title: format!("Made a bot: {}", sess.title),
-            text: ADOPTED_ASK.into(),
+            text: ADOPTED.into(),
             by_hand: true,
             codealong: true,
             ..Fired::default()
@@ -952,8 +952,18 @@ fn adopt_in(support: &std::path::Path, bot: Bot, key: &str, by: Option<&str>, bo
 /// conversation, and that works for nobody but you.
 pub fn check_adopt<'a>(board: &'a Board, key: &str) -> std::result::Result<&'a crate::model::Session, String> {
     let (_, sess) = yours_here(board, key, "become a bot")?;
+    if sess.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
+        return Err(format!("“{}” reviews a pull request, whose next round goes to it.", sess.title));
+    }
     if sess.helps_an_agent() {
         return Err(format!("“{}” works for another session. Make it your own first.", sess.title));
+    }
+    // Neither takes what's sent to it (send.rs `deliver_with`), so nothing would reach the bot.
+    if let Some(app) = &sess.host_app {
+        return Err(format!("“{}” runs in {}, where Codealong can't send to it.", sess.title, app.name));
+    }
+    if sess.moved_to.is_some() {
+        return Err(format!("“{}” has moved: make the bot of the session it went on as.", sess.title));
     }
     Ok(sess)
 }

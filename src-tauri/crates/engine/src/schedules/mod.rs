@@ -48,7 +48,7 @@ use crate::sharing::team::TeamSessionSummary;
 
 use rule::Zone;
 pub use codealong_model::schedules::{CatchUp, Check, Checkout, Event, Item, Outcome, Overlap, Pending, Queued, Run, RunRecord, RunsOn, Schedule, To, WatchMode, When};
-pub use succession::{confirmed_successor, kept, next_n, successor, took_over, watched, Ended, PastSession};
+pub use succession::{confirmed_successor, keeps_going, kept, next_n, successor, took_over, watched, Ended, PastSession};
 
 /// The schedules, as written.
 pub fn path() -> PathBuf {

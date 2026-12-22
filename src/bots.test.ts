@@ -441,6 +441,10 @@ describe('putting an existing session under a bot', () => {
     expect(canBecomeBot(work, session({ helper: { parent: 'claude:c:boss' } }))).toBe(false);
     expect(canBecomeBot(work, session({ helper: { parent: 'claude:c:boss', yours: true } }))).toBe(true);
     expect(canBecomeBot(work, session({ headless: true }))).toBe(false);
+    // A reviewer you've written to still gets its PR's next round, and neither of these takes what's sent.
+    expect(canBecomeBot(work, session({ helper: { pr: 'northwind/app#7', yours: true } }))).toBe(false);
+    expect(canBecomeBot(work, session({ hostApp: { name: 'Atlas Desktop' } as Session['hostApp'] }))).toBe(false);
+    expect(canBecomeBot(work, session({ movedTo: 'claude:work:copy' }))).toBe(false);
   });
 
   it('builds a single action for one bot and a project-first submenu for several, marking the current bot', () => {

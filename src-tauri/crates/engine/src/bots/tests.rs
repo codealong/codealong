@@ -939,23 +939,41 @@ fn a_session_of_yours_made_a_bot_goes_on_as_its_first() {
     helper.helper = Some(crate::model::Helper { parent: Some("claude:claude:epic".into()), pr: None, report: true, yours: false });
     let mut run = session("claude:claude:run");
     run.headless = true;
-    let board = Board { lanes: vec![lane("/r/app", vec![mine, helper, run, session("claude:claude:kept")])], ..Board::default() };
+    // Yours to talk to, but still its PR's reviewer; and two nothing can be sent to.
+    let mut reviewer = session("claude:claude:rev");
+    reviewer.helper = Some(crate::model::Helper { parent: None, pr: Some("northwind/app#7".into()), report: false, yours: true });
+    let mut hosted = session("claude:claude:hosted");
+    hosted.host_app = Some(crate::model::SessionHostApp { name: "Atlas Desktop".into(), ..Default::default() });
+    let mut moved = session("claude:claude:moved");
+    moved.moved_to = Some("claude:work:copy".into());
+    let board = Board { lanes: vec![lane("/r/app", vec![mine, helper, run, reviewer, hosted, moved, session("claude:claude:kept")])], ..Board::default() };
     let of = |key: &str, name: &str| Op::Adopt { bot: Bot { name: name.into(), prompt: "Run the move.".into(), ..Bot::default() }, session: key.into() };
 
     assert!(apply_op_in(&dir, of("claude:claude:epic", "Checkout"), Some("claude:claude:x"), Some(&board), &cfg, 100).unwrap_err().to_string().contains("Only your user"));
     assert!(apply_op_in(&dir, of("claude:claude:help", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("works for another session"));
     assert!(apply_op_in(&dir, of("claude:claude:run", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("headless"));
+    for (key, why) in [("claude:claude:rev", "reviews a pull request"), ("claude:claude:hosted", "Atlas Desktop"), ("claude:claude:moved", "has moved")] {
+        let refused = apply_op_in(&dir, of(key, "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert!(schedules::load_runs_in(&dir).unwrap().fired.is_empty());
     assert!(apply_op_in(&dir, of("claude:claude:gone", "Checkout"), None, Some(&board), &cfg, 100).is_err());
     schedules::change_runs_in(&dir, |r| r.of.entry("s-1".into()).or_default().thread = Some("claude:claude:kept".into())).unwrap();
     assert!(apply_op_in(&dir, of("claude:claude:kept", "Checkout"), None, Some(&board), &cfg, 100).unwrap_err().to_string().contains("keeps"));
     assert!(apply_op_in(&dir, of("claude:claude:epic", " "), None, Some(&board), &cfg, 100).is_err(), "it needs a name");
     assert!(load_in(&dir).unwrap().bots.is_empty(), "nothing refused leaves a bot");
 
+    // A reminder that only sent to it, done or not, doesn't keep it.
+    schedules::change_runs_in(&dir, |r| {
+        let t = r.of.entry("s-2".into()).or_default();
+        (t.thread, t.follows) = (Some("claude:claude:epic".into()), Some("claude:claude:epic".into()));
+    })
+    .unwrap();
     let OpResult::Bot(b) = apply_op_in(&dir, of("claude:claude:epic", "Checkout"), None, Some(&board), &cfg, 100).unwrap() else { panic!() };
     let runs = schedules::load_runs_in(&dir).unwrap();
     let t = &runs.of[&b.id];
     assert_eq!((t.thread.as_deref(), t.thread_since, t.n, t.adopted), (Some("claude:claude:epic"), Some(100), 1, true));
-    assert!(matches!(runs.fired.as_slice(), [f] if f.schedule == b.id && f.codealong && f.text.contains("into your notes now")), "{:?}", runs.fired);
+    assert!(matches!(runs.fired.as_slice(), [f] if f.schedule == b.id && f.codealong && f.text.contains("once your notes are written")), "{:?}", runs.fired);
     let now = sessions(&load_in(&dir).unwrap(), &runs);
     assert!(now["claude:claude:epic"].current && now["claude:claude:epic"].n == 1);
     let log = voice::read_in(&dir, &b.id);

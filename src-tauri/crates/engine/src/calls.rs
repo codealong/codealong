@@ -108,6 +108,17 @@ fn note_hosted_session_with(c: &Ctx, cfg: &config::Config, receipt: &session_tar
     Ok(())
 }
 
+/// Whether this call may make a bot of `session`: your user's alone, and not of one kept for a
+/// reviewer's next round, which would go into the bot's session (bots/mod.rs `check_adopt` has the
+/// rest, which the board says).
+fn may_adopt(c: &Ctx, session: &str) -> Result<(), String> {
+    ensure_user_caller(c)?;
+    if c.reviews.lock().unwrap_or_else(|e| e.into_inner()).keeps(session) {
+        return Err("That session is kept for a pull request's next review, so it can't become a bot.".into());
+    }
+    Ok(())
+}
+
 /// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
 fn attach_bot_session_in(
     c: &Ctx,
@@ -1673,8 +1684,8 @@ calls! {
     /// keeps the words it was drawn as: it's kept as its face before the bot is saved, a new bot
     /// given its id first, so the bots read back never ask for another to be drawn.
     fn bot_op(c, op: crate::bots::Op, face: Option<crate::emblems::DrawnFace>) -> Result<crate::bots::OpResult, String> {
-        if matches!(op, crate::bots::Op::Adopt { .. }) {
-            ensure_user_caller(c)?;
+        if let crate::bots::Op::Adopt { session, .. } = &op {
+            may_adopt(c, session)?;
         }
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
