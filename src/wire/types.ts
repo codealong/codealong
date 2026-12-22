@@ -5919,7 +5919,7 @@ finishedAt?: number | null,
  */
 orchestrates?: Orchestrates | null, };
 
-export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "send-waiting", id: string, } | { "op": "drop-waiting", id: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
+export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "remove-unread", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "send-waiting", id: string, } | { "op": "drop-waiting", id: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
 /**
  * Lets it message sessions, or stops it; as it was when not given.
  */

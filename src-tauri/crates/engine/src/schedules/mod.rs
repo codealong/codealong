@@ -917,6 +917,9 @@ pub enum Op {
     /// Adds a schedule, or replaces the one with its id.
     Save { schedule: Schedule },
     Remove { id: String },
+    /// Removes the one of this id this version can't read (unread.rs), and never one it can, though
+    /// a copy made by hand may have the same id.
+    RemoveUnread { id: String },
     Pause { id: String, paused: bool },
     /// Runs it now, as its time coming would, paused or not and past the day's limit.
     Run { id: String },
@@ -1010,7 +1013,7 @@ pub fn checkout_for(s: &Schedule, was: Option<&Schedule>, board: Option<&Board>)
 pub enum OpResult {
     /// `Op::Save` and `Op::Pause`.
     Schedule(Schedule),
-    /// `Op::Remove`.
+    /// `Op::Remove` and `Op::RemoveUnread`.
     Removed { removed: String },
     /// `Op::Run`, `Op::Fresh` and `Op::Fire`.
     Fired(Fired),
@@ -1037,11 +1040,10 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
     };
     let out = match op {
         Op::Save { schedule } => OpResult::Schedule(save_in(&support_dir(), schedule, by, board, cfg, now, zone)?),
+        Op::Remove { id } if load()?.find(&id).is_none() => OpResult::Removed { removed: unread::remove_in(&support_dir(), &id, now)? },
+        Op::RemoveUnread { id } => OpResult::Removed { removed: unread::remove_in(&support_dir(), &id, now)? },
         Op::Remove { id } => {
             let (removed, watch) = change(|file| {
-                if let Some(removed) = file.find(&id).is_none().then(|| file.remove_unread(&id, now)).flatten() {
-                    return Ok((removed, None));
-                }
                 let id = found(file, &id)?;
                 // Your other machines drop their copies of one they share.
                 if file.schedules.iter().any(|s| s.id == id && s.runs_on.shared()) {

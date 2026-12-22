@@ -738,10 +738,12 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
             // Its schedules first, so none is left waking a bot that's gone.
             let gone: Vec<String> = waking.into_iter().map(|(id, _)| id).collect();
             if !wakes.is_empty() {
-                schedules::change_in(support, |file| {
-                    file.schedules.retain(|s| !gone.contains(&s.id));
+                // By the bot they wake as well as their id: a copy made by hand of one this version
+                // can't read may have its id and wake something else.
+                let gone = schedules::change_in(support, |file| {
+                    file.schedules.retain(|s| !(gone.contains(&s.id) && s.run.to == To::Bot && s.run.bot == bot.id));
                     file.unread.retain(|u| u.bot.as_deref() != Some(bot.id.as_str()));
-                    Ok(())
+                    Ok(gone.into_iter().filter(|id| !file.holds(id)).collect::<Vec<_>>())
                 })?;
                 schedules::change_runs_in(support, |r| {
                     r.of.retain(|id, _| !gone.contains(id));

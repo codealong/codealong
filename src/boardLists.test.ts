@@ -72,6 +72,7 @@ import {
   scheduleSessions,
   schedulesIn,
   harnessSchedulesIn,
+  unreadIn,
 } from './boardLists';
 import { canvasLabelOptions, cardMatches, columnShown, kanbanColumns, kanbanOf, kanbanSessionCards } from './boardKanban';
 import { entitiesOf } from './canvas/model';
@@ -1940,5 +1941,16 @@ describe('a card on the canvas, under the find and the status filter', () => {
       ['l-bug', 'Bug', 2],
       ['l-gone', 'Deleted label', 0],
     ]);
+  });
+});
+
+describe('unreadIn', () => {
+  const later = { entry: 2, id: 's-2', name: 'Later', why: 'It’s a kind this version doesn’t know (someday).' };
+  const bare = { entry: 5, why: 'It doesn’t read: invalid type.' };
+  it('finds the schedules this version can’t read by name, id or why', () => {
+    expect(unreadIn([later, bare], '')).toEqual([later, bare]);
+    expect(unreadIn([later, bare], 'LATER')).toEqual([later]);
+    expect(unreadIn([later, bare], 'someday')).toEqual([later]);
+    expect(unreadIn([later, bare], 'invalid')).toEqual([bare]);
   });
 });
