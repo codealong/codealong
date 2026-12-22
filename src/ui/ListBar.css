@@ -190,6 +190,10 @@
 .ca-listbar-add {
   margin-left: auto;
 }
+/* Whose rows, after it, keeps the strip's end when Find leaves it a line of its own. */
+.ca-listbar:has(> .ca-listbar-add) {
+  justify-content: flex-end;
+}
 
 /* The find takes the rest of the strip, after the view's tools. Its field sits on the strip's
    sunken ground: raised, with a line. */
