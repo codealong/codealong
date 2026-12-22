@@ -1352,7 +1352,7 @@ mod tests {
         assert_eq!(primary(&lane(vec![s("done", NOW - 3 * DAY_MS)]), PrState::Open), (None, None, None));
         assert_eq!(primary(&lane(vec![Session { done: None, ..s("done", NOW - 3_600_000) }]), PrState::Open), (None, None, None));
         // Past its days while its worktree waits to go, it's still Done.
-        let waits = Session { done: Some(DoneKept { at: NOW - 4 * DAY_MS, until: NOW - DAY_MS, waits: true, held: Some("its pull request is open".into()) }), ..s("done", NOW - 3_600_000) };
+        let waits = Session { done: Some(DoneKept { at: NOW - 4 * DAY_MS, until: NOW - DAY_MS, waits: true, held: Some("its pull request is open".into()), ..Default::default() }), ..s("done", NOW - 3_600_000) };
         assert_eq!(primary(&lane(vec![waits]), PrState::Open).1.as_deref(), Some("done"));
         assert_eq!(primary(&done, PrState::Merged), (None, None, None));
         // A session still listed keeps it, as before.

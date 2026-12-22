@@ -1659,6 +1659,10 @@ pub struct DoneKept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub held: Option<String>,
+    /// The session that started it marked it done (`codealong session done <key>`), not you: that
+    /// one's next message brings it back (engine agentdone.rs `comes_back_for`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_starter: bool,
 }
 
 fn default_true() -> bool {

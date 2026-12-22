@@ -12,7 +12,10 @@
 //! seen and archived too, as Mark as done does, unless ending it didn't go as asked (actions.rs
 //! `end_after_turn`): a terminal left open or a worktree kept is yours to see (asked 2026-11-06).
 //! A session it started is marked done at once, as from the windows, and the main window says
-//! which session did it, with an Undo.
+//! which session did it, with an Undo. An agent files its helper as soon as it has read its reply,
+//! often before you've seen what came of it, so more work for it (your feedback, say) brings it
+//! back: that agent's next message takes it out of Done (`comes_back_for`). One you marked done or
+//! archived stays where you put it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -43,9 +46,7 @@ pub fn may(board: &Board, by: Option<&str>, s: &Session) -> Result<Whose, String
     if s.key == by {
         return Ok(Whose::Own);
     }
-    let started = s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started && o.key == by)
-        || s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(by);
-    if !started {
+    if !started_by(s, by) {
         let mine = board.session(by).map(|(_, me)| format!("“{}”", me.title)).unwrap_or_else(|| "this session".into());
         return Err(format!("“{}” isn't {mine} or a session it started, so it's its user's to mark done, in Codealong.", s.title));
     }
@@ -56,6 +57,19 @@ pub fn may(board: &Board, by: Option<&str>, s: &Session) -> Result<Whose, String
         return Err(format!("“{}” is waiting on its user, so it's theirs to mark done.", s.title));
     }
     Ok(Whose::Started)
+}
+
+/// Whether `by` started `s`, or is the session it works for now (a bot's next session, for a
+/// helper one before it started).
+fn started_by(s: &Session, by: &str) -> bool {
+    s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started && o.key == by) || s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(by)
+}
+
+/// Whether a message from the session `by` brings `s` back from Done at `now`, to go on with what
+/// it knows: `by` started it and marked it done itself, and what was made for it is still kept
+/// (`board::is_done`). Not one you marked done or archived, nor one that's Archived by now.
+pub fn comes_back_for(s: &Session, by: &str, now: i64) -> bool {
+    crate::board::is_done(s, now) && s.done.as_ref().is_some_and(|d| d.by_starter) && started_by(s, by)
 }
 
 /// Whether the `codealong` command (run by `by`, when inside a session) may archive `s` on
@@ -759,6 +773,30 @@ mod tests {
 
     fn origin(by: &str, how: OriginHow) -> Option<SessionOrigin> {
         Some(SessionOrigin { key: by.into(), how })
+    }
+
+    /// A bot files a helper once it has read its reply, and its user's feedback comes after: its
+    /// next message brings the helper back. Not one its user marked done or archived, another
+    /// session's, nor one whose days are up.
+    #[test]
+    fn a_helper_its_starter_marked_done_comes_back_for_that_one_alone() {
+        let done = crate::model::DoneKept { at: NOW - 60_000, until: NOW + 60_000, by_starter: true, ..Default::default() };
+        let mut helper = session("helper", Status::Stopped);
+        helper.archived = true;
+        helper.done = Some(done.clone());
+        // One the bot's session before this one started, which works for this one now.
+        helper.origin = origin("bot-1", OriginHow::Started);
+        helper.helper = Some(crate::model::Helper { parent: Some("bot-2".into()), report: true, ..Default::default() });
+        assert!(comes_back_for(&helper, "bot-2", NOW));
+        assert!(!comes_back_for(&helper, "someone-else", NOW));
+
+        let by_you = Session { done: Some(crate::model::DoneKept { by_starter: false, ..done.clone() }), ..helper.clone() };
+        assert!(!comes_back_for(&by_you, "bot-2", NOW), "its user marked it done");
+        assert!(!comes_back_for(&Session { done: None, ..helper.clone() }, "bot-2", NOW), "its user archived it");
+        assert!(!comes_back_for(&helper, "bot-2", NOW + 60_000), "its days are up: Archived");
+        let held = Session { done: Some(crate::model::DoneKept { waits: true, ..done }), ..helper.clone() };
+        assert!(comes_back_for(&held, "bot-2", NOW + 60_000), "its worktree is still there");
+        assert!(!comes_back_for(&Session { archived: false, done: None, ..helper }, "bot-2", NOW), "it's back already");
     }
 
     #[test]

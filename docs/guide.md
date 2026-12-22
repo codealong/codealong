@@ -262,8 +262,8 @@ a session you're finished with but may come back to: it closes the session's ter
 background job or closes its agent where Codealong runs it, as Close does, and marks it seen and
 archives it, so it leaves every list but Done & Archived. There it's Done, with a check for its box,
 while what was made for it is kept (below), and a search finds it without opening the section; then
-it's Archived. News on a PR of a Done session's brings it back (see *PRs*); an Archived one stays
-archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
+it's Archived. News on a PR of a Done session's brings it back (see *PRs*), as does a message from the
+session that marked it done, for a helper (see *Helpers*); an Archived one stays archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
 app has no way for another program to close it.
@@ -6333,7 +6333,8 @@ resumed for another session's message, then with the sending agent's, so it's re
 nor leave to do what you haven't allowed; the sender is told it wasn't running and was resumed.
 Where Claude Code resumes it as a copy (it copies a session a background job had into a new job),
 the copy takes its place as a move's does, and the session it copied is archived.
-Never one you archived or marked done, one that goes on in the Claude app, or one that skips
+Never one you archived or marked done (a helper the sending agent itself marked done does come
+back, see *Helpers*), one that goes on in the Claude app, or one that skips
 permission prompts when the message would be held for you if it were running (the sender doesn't
 skip prompts and isn't linked to it as a known helper or PR review; plan mode, and a mode its
 transcript doesn't say, count as skipping them); the sender is told why.
@@ -6457,7 +6458,14 @@ under that session's. The session's chip turns amber while one waits on you.
 The agent that started it reads its reply with `codealong session wait <key>`, which waits for
 its turn to end, or comes back as soon as it waits on you so the agent can say so (`--until-done`
 waits through that, for after it has), and ends it with `codealong session done <key>` once it
-has what it needs. Started with `--report` as well, its session is sent a message from Codealong
+has what it needs. That's often before you've seen what the helper made, so Done isn't the end of
+it: when you give the agent (a bot, say) feedback on it, or more to do, the agent's next message to
+the helper takes it out of Done and resumes it, with its conversation and its worktree, and it
+reports to the agent as before. That lasts as long as it's Done (`[sessions] keep_done_worktrees`
+days, 3 by default). One you marked done or archived yourself stays there whatever an agent sends,
+and a message that can't go leaves it in Done. You can also reply to a finished helper yourself,
+from its session's *Show N finished*, whoever marked it done: it comes back the same way, and
+still reports to its agent. Started with `--report` as well, its session is sent a message from Codealong
 when the helper's turn ends or it starts waiting on you, so the agent can end its turn meanwhile:
 the message names the helper and the command that prints its reply, not the reply itself, so
 nothing the helper wrote is typed in as if you'd written it. It's sent while the session runs on

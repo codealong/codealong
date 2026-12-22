@@ -325,8 +325,8 @@ pub enum Msg {
     SetArchived(Vec<String>, bool, HashSet<String>, Sender<i64>),
     /// Sessions just archived by Mark as done, which keeps what was made for them a while
     /// (`SeenState::mark_done`): Done until that's gone. The reply is the time of the board that
-    /// shows them, published at once.
-    MarkDone(Vec<String>, Sender<i64>),
+    /// shows them, published at once. True when the session that started them did it, not you.
+    MarkDone(Vec<String>, bool, Sender<i64>),
     /// Which sessions marked done have a worktree the sweep hasn't removed yet, and why it keeps
     /// it (`worktree_sweep::Waiting`): they're Done past their days until it has.
     DoneWaiting(crate::worktree_sweep::Waiting),
@@ -1247,7 +1247,7 @@ impl Engine {
                     self.publish_for("archived");
                     let _ = reply.send(self.published_at());
                 }
-                Ok(Msg::MarkDone(keys, reply)) => self.on_mark_done(&keys, reply),
+                Ok(Msg::MarkDone(keys, by_starter, reply)) => self.on_mark_done(&keys, by_starter, reply),
                 Ok(Msg::DoneWaiting(waiting)) => self.on_done_waiting(waiting),
                 Ok(Msg::Deleted(h)) => self.on_deleted(h),
                 Ok(Msg::SetPinned(keys)) => {

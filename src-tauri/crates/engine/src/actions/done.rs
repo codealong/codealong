@@ -37,10 +37,11 @@ impl Leave {
     }
 
     /// Notes sessions it has just archived as done, where it keeps what was made for them: the
-    /// time of the board that shows it.
-    fn archived(self, engine: &Handle, keys: Vec<String>) -> Option<i64> {
+    /// time of the board that shows it. `by_starter` when the session that started them asked
+    /// (`done_for_agent`), whose next message brings them back.
+    fn archived(self, engine: &Handle, keys: Vec<String>, by_starter: bool) -> Option<i64> {
         match self {
-            Leave::Done => engine.mark_done(keys),
+            Leave::Done => engine.mark_done(keys, by_starter),
             Leave::Archive | Leave::Delete => None,
         }
     }
@@ -248,7 +249,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     let title = s.title.clone();
     engine.mark_seen(vec![key.to_string()]);
     let archived = engine.archive(key, true).map_err(words)?;
-    let marked = leave.archived(engine, vec![key.to_string()]);
+    let marked = leave.archived(engine, vec![key.to_string()], by.is_some());
     // Left with work undone, it says how it stood, which a list it has left can't.
     let hint = leaving.as_ref().and_then(|l| {
         l.note();
@@ -436,7 +437,7 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, l
                         Ok(shown) => {
                             engine.mark_seen(vec![helper.clone()]);
                             done += 1;
-                            at = leave.archived(engine, vec![helper.clone()]).or(shown.at).or(at);
+                            at = leave.archived(engine, vec![helper.clone()], false).or(shown.at).or(at);
                             if let Some(kept) = shown.kept {
                                 still_listed.push(format!("“{}” is archived in Codealong only. {kept}", h.title));
                             }
@@ -565,7 +566,7 @@ pub(super) fn end(engine: &Handle, s: &crate::model::Session, account: &config::
                         if let (Some(leave), Ok(())) = (archive, &closed) {
                             engine.mark_seen(vec![key.clone()]);
                             if engine.archive(&key, true).is_ok() {
-                                leave.archived(&engine, vec![key.clone()]);
+                                leave.archived(&engine, vec![key.clone()], false);
                                 if let Some(leaving) = &leaving {
                                     leaving.note();
                                 }
@@ -649,7 +650,7 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
             return Ok(said.join(" "));
         }
         engine.mark_seen(vec![key.to_string()]);
-        Leave::Done.archived(engine, vec![key.to_string()]);
+        Leave::Done.archived(engine, vec![key.to_string()], false);
         if let Some(leaving) = &leaving {
             leaving.note();
         }
@@ -704,7 +705,7 @@ pub(crate) fn done_after_close(engine: &Handle, cfg: &config::Config, archived: 
     for s in archived {
         worktree_after(engine, cfg, s, ended.contains(&s.key), keeps);
     }
-    Leave::Done.archived(engine, archived.iter().map(|s| s.key.clone()).collect());
+    Leave::Done.archived(engine, archived.iter().map(|s| s.key.clone()).collect(), false);
 }
 
 /// How Mark as done ends a session when its harness's own exit would remove the worktree it made

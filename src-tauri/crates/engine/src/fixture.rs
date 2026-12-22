@@ -395,7 +395,7 @@ fn sessions(c: &Cast) -> Vec<Session> {
         },
         Session {
             archived: true,
-            done: Some(DoneKept { at: c.ago(7 * 24 * 60), until: c.ago(4 * 24 * 60), waits: true, held: Some("its pull request is open".into()) }),
+            done: Some(DoneKept { at: c.ago(7 * 24 * 60), until: c.ago(4 * 24 * 60), waits: true, held: Some("its pull request is open".into()), ..Default::default() }),
             ..stopped(said(c.session("claude", "invoice-notes", INVOICES, "Let customers add a note to an invoice", Status::Idle, 7 * 24 * 60 + 20, 7 * 24 * 60 + 2), "Notes save with the invoice; the PR waits on review."))
         },
         // A PR in each state it can be in, each with the session that made it.
