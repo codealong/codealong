@@ -79,7 +79,7 @@ fn answer(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String, String>) ->
 fn merge_schema() -> Value {
     json!({
         "type": "object",
-        "description": "This choice merges a PR when your user picks it: Codealong merges it under their GitHub sign-in at their click, only while it's still at `head`, approved (or needing no review) with its required checks passed, and tells you what came of it. Your first way to have a PR merged; otherwise merge one yourself only once they've picked merging it, at the head you judged (`gh pr merge --match-head-commit <sha>` with the repo's method, never `--auto`), and never where the base merges through a queue, where `gh` takes later pushes. One choice of a one-question ask, at most.",
+        "description": format!("A merge card on one option of a single question. {}", bots::merge::GUIDANCE),
         "properties": {
             "pr": { "type": "string", "description": "The PR: owner/name#number or its URL." },
             "head": { "type": "string", "description": "The head commit you judged it at (its sha, 7 characters or more): if it moves, nothing merges." },
@@ -391,6 +391,19 @@ mod tests {
         assert_eq!((failed["result"]["isError"].clone(), failed["result"]["content"][0]["text"].clone()), (json!(true), json!("no ask")));
         assert_eq!(ask(json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" })).unwrap()["result"], json!({}));
         assert_eq!(ask(json!({ "jsonrpc": "2.0", "id": 5, "method": "resources/list" })).unwrap()["error"]["code"], json!(-32601));
+    }
+
+    #[test]
+    fn a_merge_question_uses_plain_choices_unless_it_needs_the_queue() {
+        assert!(merge_schema()["description"].as_str().unwrap().contains(bots::merge::GUIDANCE));
+        let plain = op_of("ask", &json!({ "question": "Squash and merge northwind/web#12 at 1a2b3c4?", "choices": ["Merge now", "Wait"] })).unwrap();
+        assert!(matches!(plain, Op::Ask { merge: None, .. }));
+        let queue = op_of("ask", &json!({ "questions": [{
+            "question": "Queue northwind/web#12?",
+            "options": [{ "label": "Queue it", "merge": { "pr": "northwind/web#12", "head": "1a2b3c4" } }, { "label": "Wait" }]
+        }] })).unwrap();
+        let Op::Ask { merge: Some(m), .. } = queue else { panic!() };
+        assert_eq!((m.option.as_str(), m.key().as_str(), m.head.as_str(), m.method), ("Queue it", "northwind/web#12", "1a2b3c4", None));
     }
 
     #[test]

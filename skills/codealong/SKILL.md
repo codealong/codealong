@@ -504,18 +504,22 @@ is already asking with `codealong bot ask "<question>" --choice <a> --choice <b>
 a multi-question ask with option descriptions, `recommended` choices, multi-select and `--about`
 links): it doesn't stop you, several asks can stay open concurrently without clobbering one another,
 normal chat messages leave open asks open, `codealong bot asks` lists open asks, `bot ask --dismiss
-<id>` withdraws one, and their answer comes to you as a message from them. When they're to say
-whether a PR merges, put a `merge` on the choice that would, in `--file`'s
-JSON (one option of a one-question ask: `{"label": "Merge now", "merge": {"pr": "owner/name#12",
-"head": "<sha you judged it at>", "method": "squash"}}`, `method` one the repo allows, or none where
-its base merges through a queue). Codealong checks it with GitHub as you ask and tells you what it
-can't take; their click on it has Codealong merge it under their GitHub sign-in, only while it's
-still at that head and within the repo's rules, and you're told what came of it. That's the first
-way to offer a merge; otherwise merge a PR yourself only once they've picked merging it, at the head
-you judged, with the repo's method (`gh pr merge <n> --match-head-commit <sha> --squash`, or
-`--merge`, `--rebase`; never `--auto` or `--admin`). Where its base merges through a queue, use the
-merge choice: `gh` there queues it or turns on auto-merge, which takes whatever is pushed after.
-Codealong has no merge command for agents, and can't see an agent's `gh`. Never pass on a helper's
+<id>` withdraws one, and their answer comes to you as a message from them. Before asking
+about merging a PR, check GitHub's `isMergeQueueEnabled` on that PR.
+
+- Without a queue, ask with plain choices so your user can answer on any device. For example,
+  `codealong bot ask "Squash and merge northwind/web#12 at 1a2b3c4?" --choice "Merge now" --choice "Wait"`.
+  Omit `merge`. Keep the full head SHA in your notes. Only once your user picks merging it,
+  recheck the head, queue, reviews and required checks. If the head changed, a queue is now
+  required or the PR isn't ready, stop and say why. Otherwise merge that commit yourself with
+  `gh pr merge <n> --repo <owner/name> --match-head-commit <sha> --squash` (or the repo's `--merge`
+  or `--rebase`, never `--auto` or `--admin`) and report the result.
+- With a merge queue, put `merge` on one option of a single question in `--file` or the MCP `ask`
+  tool, as in `{"label": "Queue it", "merge": {"pr": "northwind/web#12", "head": "<sha>"}}`.
+  Your user's click on the bot's machine queues just that commit through Codealong. The queue
+  picks the method. Never run `gh pr merge` there as it can enable auto-merge for later pushes.
+
+Codealong has no merge command for agents and can't see an agent's `gh`. Never pass on a helper's
 question, which they see on the helper, nor say you're still at work; keep `codealong bot status
 "<line>"` up to date. Where your session has Codealong's `codealong-bot` MCP server, its `say`,
 `ask`, `asks`, `dismiss_ask` and `status` tools do the same. Where your user lets the project's

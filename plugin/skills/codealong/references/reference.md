@@ -104,12 +104,12 @@ Commands:
                 under it in the app; helpers an earlier one started report to the one it
                 has now. A session of a bot's may start helpers and message sessions
                 where its bot lets it, never reviews, archives or removes worktrees, and
-                merges a PR only on its user's pick: their click on its ask's merge
-                choice, or, once they've picked merging it, its own `gh pr merge
-                --match-head-commit <sha>` with the repo's method (never `--auto`),
-                except where the base merges through a queue, where only the merge
-                choice keeps to that head. `session send bot:<slug>` writes to one, as
-                `bot send` does
+                merges a PR only on its user's say-so. Ask with plain choices, then
+                recheck reviews and required checks and merge only the commit asked
+                about (`gh pr merge --match-head-commit <sha>` with the repo's method,
+                never `--auto` or `--admin`). For a merge queue use the ask's `merge`
+                option instead to queue just that commit. `session send bot:<slug>`
+                writes to one, as `bot send` does
   orchestrator  Orchestrators: a bot that keeps watch over your sessions for you
                 (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is
                 free; `orchestrator list` gives each one's), one for a project and one
@@ -2477,11 +2477,11 @@ message starts another, which goes on from its notes and is told of the one befo
 earlier sessions are archived, listed under it in the app; helpers an earlier one
 started report to the one it has now. A session of a bot's may start helpers and message
 sessions where its bot lets it, never reviews, archives or removes worktrees, and merges
-a PR only on its user's pick: their click on its ask's merge choice, or, once they've
-picked merging it, its own `gh pr merge --match-head-commit <sha>` with the repo's
-method (never `--auto`), except where the base merges through a queue, where only the
-merge choice keeps to that head. `session send bot:<slug>` writes to one, as `bot send`
-does
+a PR only on its user's say-so. Ask with plain choices, then recheck reviews and
+required checks and merge only the commit asked about (`gh pr merge --match-head-commit
+<sha>` with the repo's method, never `--auto` or `--admin`). For a merge queue use the
+ask's `merge` option instead to queue just that commit. `session send bot:<slug>` writes
+to one, as `bot send` does
 
 Usage: codealong bot [OPTIONS] <COMMAND>
 
@@ -2545,9 +2545,11 @@ Commands:
           structured multi-question JSON); they can write their own answer too. Several
           asks can stay open concurrently, and `--dismiss <id>` withdraws one. It
           doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you
-          until they answer, and their answer comes to you as a message from them. To
-          have a PR merged once they say so, put a `merge` on one choice (`--file`):
-          their click on it has Codealong merge it, and you're told what came of it
+          until they answer, and their answer comes to you as a message from them. For a
+          PR, name the repo, number, method and commit in the question. Offer plain
+          choices (`--choice "Merge now" --choice "Wait"`). Only on their say-so,
+          recheck reviews and required checks and merge that exact commit yourself
+          (`--match-head-commit`). For a merge queue use `merge` in `--file` instead
   asks    Open asks awaiting your user's answer for a bot (defaults to your bot session
           when run inside one)
   reply   From a bot's session: answer a teammate who asked you in your project's team
@@ -3256,9 +3258,10 @@ already asking, with choices to pick from (`--choice`, or `--file` for structure
 multi-question JSON); they can write their own answer too. Several asks can stay open
 concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what
 doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to
-you as a message from them. To have a PR merged once they say so, put a `merge` on one
-choice (`--file`): their click on it has Codealong merge it, and you're told what came
-of it
+you as a message from them. For a PR, name the repo, number, method and commit in the
+question. Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on their
+say-so, recheck reviews and required checks and merge that exact commit yourself
+(`--match-head-commit`). For a merge queue use `merge` in `--file` instead
 
 Usage: codealong bot ask [OPTIONS] [QUESTION]
 
@@ -3289,13 +3292,12 @@ Options:
 
       --file <FILE>
           Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask`
-          schema (`title`, `text`, `questions`, `about`). One option of a one-question
-          ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it
-          at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR
-          under your user's GitHub sign-in, only while it's still at that head, approved
-          (or needing no review) with its required checks passed; a base that merges
-          through a queue gets it queued instead, with no method. Nothing but their
-          click on it merges it through Codealong
+          schema (`title`, `text`, `questions`, `about`). For a merge queue, put
+          `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single
+          question. Your user's click on the bot's machine queues just that commit under
+          their GitHub sign-in. Otherwise omit `merge` for a plain answer from any
+          device. An explicit merge card for a direct merge also takes `"method":
+          "merge|squash|rebase"`
 
       --dismiss <ASK_ID>
           Withdraw an open ask by its id (`ask-…`)

@@ -2487,8 +2487,8 @@ window and its box says what was done. If GitHub refuses it, the PR is back as i
 dialog comes back, saying why, with the commit as you wrote it to send again; a box that has gone
 by then (another PR shown, a card put away) has its window say why instead.
 
-A bot's ask can offer a merge too, which your click on it does under your sign-in and within the
-repo's rules (see *Bots*).
+A bot can ask whether to merge a PR and act on your answer. For a merge queue it offers a
+card that queues the commit you saw (see *Bots*).
 
 A PR's primary session (see [PRs](#prs)) can merge it and be done with in one go, once GitHub says
 the PR is ready to merge, unless it took the PR over from a helper it started, whose own work isn't
@@ -8043,13 +8043,24 @@ regular chat message to the bot (such as a clarifying question) never closes ope
 to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
 with a quiet note to the bot.
 
-When a bot asks whether a PR should merge, the first way is for one choice of its ask to carry
-the merge (`merge` on an option in
-`bot ask --file` or the MCP `ask` tool: the PR, the head commit it judged it at, and the method), and
-your click on that choice has Codealong merge it under your own GitHub sign-in, as a PR's merge box
-does, with no agent in between. As the bot asks, Codealong asks GitHub where the PR stands: it must
-be open, not a draft, at that head, in a repo you can write to, and the method one the repo allows;
-otherwise the bot is told why and nothing is asked of you. A repo whose base merges through a queue
+A bot normally asks whether to merge a PR with plain choices like *Merge now* and *Wait*.
+You can answer on your phone or any linked computer with remote control on. The question
+names the repo, PR, method and commit, for example *Squash and merge northwind/web#12 at
+1a2b3c4?* Your pick goes back to the bot with that question. Only if you pick merging it
+does the bot recheck the commit, queue, reviews and required checks. If the commit changed,
+a queue is now required or the PR isn't ready, it stops and says why. Otherwise it merges
+that commit with `gh pr merge --match-head-commit <sha>` and the repo's method, then reports
+the result. These are instructions to the bot. Codealong can't see an agent's own `gh`.
+
+For a merge queue the bot offers a merge card instead. Your click on the bot's computer
+queues only the commit shown. A bot running `gh pr merge` there could turn on auto-merge
+for later pushes too. A card uses `merge` on one option in `bot ask --file` or the MCP `ask`
+tool, naming the PR and head commit. An explicit card for a direct merge also names the
+method. Both use your GitHub sign-in, as the PR's merge box does.
+
+Before showing a merge card, Codealong checks with GitHub that the PR is open, ready for
+review, at that commit, in a repo you can write to and using a method the repo allows.
+If any check fails, Codealong tells the bot why and leaves the card out. A repo whose base merges through a queue
 picks the method itself, and the choice adds the PR to the queue. Only one choice of a one-question
 ask can merge. In the ask's tray (the main window, the notch, the waiting window, the peek and a
 bot's face on the desktop) that choice is a card of its own, set apart from the others with the
@@ -8068,21 +8079,14 @@ that choice, and the card says what came of it (*Merged #12 as 9f8e7d6*) until t
 answered ask in the conversation shows it beside its title. What came of it, merged or refused and
 why, goes to the bot as a message, and to the PR's primary session when that isn't the bot's own.
 A PR put in its queue is followed: the bot is told once it merges, closes or is put out of the
-queue. Nothing else picks that choice: an answer that names it from the command, an agent, another
-machine or a phone that doesn't know a merge is refused, and those show the choice with what it does
-in Codealong's words as its description. A double click, a second window or another device merges
-once, and a server that stopped between GitHub's merge and keeping your answer finds the PR merged
-the next time it looks (as it starts, and every two minutes while a merge is under way) rather than
-merging again.
+queue. Only a click on the card on the bot's computer can pick that choice. Other devices show
+what it would do. Sending the label as an answer is refused. Even with two clicks or two windows
+open, Codealong merges once. If the server stops between GitHub merging the PR and Codealong
+recording your answer, it checks for the result when it starts again and every two minutes
+while the merge is pending.
 
-Otherwise a bot merges a PR itself only once you've picked merging it, at the head it judged and
-with the repo's method (`gh pr merge <n> --match-head-commit <sha> --squash`, or `--merge`,
-`--rebase`; never `--auto` or `--admin`), as its standing prompt and the skill tell it. Where the
-PR's base merges through a queue it offers the merge choice instead, since `gh` there queues the PR or
-turns on auto-merge, which goes on to whatever is pushed after.
-Codealong has no merge command for agents and can't see an agent's own `gh`, so that one is the
-bot's to keep to: what Codealong turns down from a bot's session is a merge asked of Codealong, a
-PR review or approval, removing a worktree and archiving sessions.
+Codealong turns down a bot session's own requests to merge through Codealong, review or
+approve a PR, remove a worktree or archive a session.
 
 A bot's session is handed Codealong's own MCP server as it starts or resumes, where its harness
 takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its
