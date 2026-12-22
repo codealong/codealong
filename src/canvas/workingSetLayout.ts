@@ -337,10 +337,6 @@ export function edgeLabelPos(
   if (Number.isFinite(botClear) && Math.abs(botClear - mid.y) <= 92) {
     candidates.push({ x: mid.x, y: botClear, bias: 60 });
   }
-  // And just above or below each label already placed: past the last of them there's always room.
-  const steps = placedLabels.flatMap((l) => [l.y - h / 2 - 5, l.y + l.h + h / 2 + 5]);
-  steps.sort((a, b) => Math.abs(a - mid.y) - Math.abs(b - mid.y));
-  steps.forEach((y, i) => candidates.push({ x: mid.x, y, bias: 62 + i }));
 
   let best = { x: mid.x, y: mid.y, box: boxAt(mid.x, mid.y) };
   let bestScore = Infinity;
@@ -357,5 +353,11 @@ export function edgeLabelPos(
       if (penalty === c.bias) break;
     }
   }
-  return best;
+  const free = (b: NodeBox) => placedLabels.every((l) => rectOverlapArea(b, l, 2) === 0);
+  if (free(best.box)) return best;
+  // Every place near the connector is on another label: the nearest one just above or below a
+  // label that isn't. Past the last of them there's always room.
+  const steps = placedLabels.flatMap((l) => [l.y - h / 2 - 5, l.y + l.h + h / 2 + 5]);
+  const y = steps.sort((a, b) => Math.abs(a - mid.y) - Math.abs(b - mid.y)).find((at) => free(boxAt(mid.x, at)));
+  return y === undefined ? best : { x: mid.x, y, box: boxAt(mid.x, y) };
 }
