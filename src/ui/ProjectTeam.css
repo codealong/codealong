@@ -108,7 +108,7 @@
 /* Its menus are the app's (`Select`, controls.css), and in a bar a filter's is quiet until it's
    hovered, as a list's View is. */
 .ca-team .ca-start-select { min-width: 0; max-width: 220px; }
-.ca-team-filter select { height: 28px; border-color: transparent; background: transparent; color: var(--ink-2); font: var(--type-meta-strong); }
+.ca-team-filter select { height: 24px; border-color: transparent; background: transparent; color: var(--ink-2); font: var(--type-meta-strong); }
 .ca-team-filter select:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .ca-team label, .ca-team-line, .ca-team-row {
   display: flex;

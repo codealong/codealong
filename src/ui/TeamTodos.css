@@ -33,8 +33,8 @@
 .ca-joint-add .ca-start-select, .ca-joint-bar .ca-start-select { max-width: 38%; }
 /* Both lists keep the same switch at the end of their toolbar. Only the
    filters move down when the detail pane leaves too little room. */
-.ca-todo-scope { flex: none; margin-left: auto; }
-.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; flex-wrap: nowrap; }
+.ca-todo-scope { flex: none; }
+.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; flex-wrap: nowrap; border-bottom: 1px solid var(--line); background: var(--surface-sunken); }
 @container todo-list (max-width: 507px) {
   .ca-joint-bar:has(> .ca-todo-scope) {
     display: grid;
