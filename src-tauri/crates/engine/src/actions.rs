@@ -1284,10 +1284,11 @@ mod tests {
         assert_eq!(back_for_its_starter(&engine, &from, key), Ok(false), "back already");
         assert_eq!(*moved.lock().unwrap(), [(key.to_string(), false)]);
 
-        // Its account isn't in these settings, so nothing goes: it's Done again.
-        let (engine, moved) = on(done(true));
+        // An account no settings have, on any machine, so nothing goes: it's Done again.
+        let (engine, moved) = on(Session { account: "no such account".into(), ..done(true) });
         let params = json!({ "text": "Make the logo bigger." });
-        assert!(send_prompt(&engine, &Call { key, params: &params, from: &from }).is_err());
+        let why = send_prompt(&engine, &Call { key, params: &params, from: &from }).unwrap_err();
+        assert!(why.contains("no account named no such account"), "{why}");
         assert_eq!(*moved.lock().unwrap(), [(key.to_string(), false), (key.to_string(), true)]);
 
         for (s, from) in [(done(false), from.clone()), (Session { done: None, ..done(true) }, from.clone()), (done(true), From::Command(Some("claude:northwind:other".into()))), (done(true), From::Command(None))] {
