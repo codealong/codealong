@@ -113,8 +113,8 @@ describe('Listen now', () => {
 
   it('asks for what was asked last time, with what’s typed this time', () => {
     // A meeting's notes, of you and everyone else, until you've asked otherwise.
-    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, leaveOut: false, role: 'notes', system: true, prompt: 'On-site with Kestrel\nTrack what they ask for' });
-    expect(nowAsk({ role: 'coach', mic: true, system: false, start: true }, '')).toEqual({ ...ASK, leaveOut: false, role: 'coach', system: false, start: false, prompt: '' });
+    expect(nowAsk(LISTEN_KEPT, '  On-site with Kestrel\nTrack what they ask for ')).toEqual({ ...ASK, leaveOut: undefined, role: 'notes', system: true, prompt: 'On-site with Kestrel\nTrack what they ask for' });
+    expect(nowAsk({ role: 'coach', mic: true, system: false, start: true }, '')).toEqual({ ...ASK, leaveOut: undefined, role: 'coach', system: false, start: false, prompt: '' });
     // Starting a session on each request is the requests' alone.
     expect(nowAsk({ role: 'requests', mic: true, system: true, start: true }, '').start).toBe(true);
     // Your own needs words, and hearing needs something to hear: said as the dialog says them.

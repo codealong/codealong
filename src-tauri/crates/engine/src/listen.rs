@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::support_dir;
 use crate::ear::{self, Ear, Event, Source};
-use crate::echo::{Repeats, Said};
+use crate::echo::{HOLD_MS, Repeats, Said};
 use crate::engine::Handle;
 use crate::model::{Board, Session, Status};
 use crate::{send, store, util};
@@ -428,8 +428,10 @@ pub fn step(l: &Listening, hearer: Option<Hearer>, now: i64, every_ms: i64, on: 
         Role::Talk => (TALK_EVERY_MS * (1 + i64::from(l.failures.min(8))), if talking.at > 0 { talking.at } else { l.heard_at }, l.told_at.max(talking.since)),
         _ => (wait, l.heard_at, l.told_at),
     };
-    // The rest of what you said is on its way: told together, not in two.
-    if l.role == Role::Talk && talking.held {
+    // The rest of what you said may be on its way: told together, not in two. Only for as long as
+    // your last words could be held: past that, what's held is what the Mac plays, which a podcast
+    // that goes on and on always has more of.
+    if l.role == Role::Talk && talking.held && now - spoke < PAUSE_MS + HOLD_MS {
         return Step::Wait;
     }
     let paused = now - spoke >= PAUSE_MS;
@@ -2231,6 +2233,11 @@ mod tests {
         let talking = Talking { at: NOW - 2000, since: NOW - 5000, held: true };
         assert_eq!(step(&l, IDLE, NOW, EVERY, true, talking), Step::Wait);
         assert_eq!(step(&l, IDLE, NOW, EVERY, true, Talking { held: false, ..talking }), Step::Tell { from: 2, to: 4, last: false });
+        // A podcast that goes on always has a line held: it's waited for only as long as your own
+        // last words could be, however lately the last telling was.
+        let past = Talking { at: NOW - PAUSE_MS - HOLD_MS, ..talking };
+        assert_eq!(step(&l, IDLE, NOW - 1, EVERY, true, past), Step::Wait);
+        assert_eq!(step(&l, IDLE, NOW, EVERY, true, past), Step::Tell { from: 2, to: 4, last: false });
     }
 
     #[test]

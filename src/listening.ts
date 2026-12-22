@@ -144,7 +144,9 @@ export const listenKept: Codec<ListenKept> = {
 /** What Listen now asks for, from how you last asked and what you typed this time: the meeting's
  *  name and anything you want of it, or for Your own, what to do with what's heard. */
 export function nowAsk(kept: ListenKept, typed: string): ListenAsk {
-  return { ...ASK, leaveOut: false, ...kept, start: kept.start && kept.role === 'requests', prompt: typed.trim() };
+  // Leaving out what the Mac plays is a talk's, which Listen now doesn't offer.
+  const { leaveOut: _, ...ask } = ASK;
+  return { ...ask, ...kept, start: kept.start && kept.role === 'requests', prompt: typed.trim() };
 }
 
 /** The meeting in your calendar that Listen now would be of: the one it was opened for

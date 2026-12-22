@@ -354,7 +354,9 @@ const PROMPT_HINT: Record<ListenAsk['role'], string> = {
 
 /** The dialog that sets a session's listening up. */
 function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => void }) {
-  const [ask, setAsk] = useState<ListenAsk>(ASK);
+  // One on another Mac hears with this one's ear, which can't leave out what this Mac plays.
+  const canLeaveOut = !asked.key.startsWith('@');
+  const [ask, setAsk] = useState<ListenAsk>({ ...ASK, leaveOut: canLeaveOut });
   const [hearing, setHearing] = useState<HearingStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -412,7 +414,7 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
       }
     >
       <div className="ca-dialog-body">
-        <ListenChoices ask={ask} set={set} playing={playing} leaveOut={!asked.key.startsWith('@')}>
+        <ListenChoices ask={ask} set={set} playing={playing} leaveOut={canLeaveOut}>
           <label className="ca-listendlg-field">
             <span>{ask.role === 'custom' ? 'What to do with it' : 'Anything to add'}</span>
             <textarea className="ca-listendlg-prompt" rows={ask.role === 'custom' ? 4 : 2} value={ask.prompt} placeholder={PROMPT_HINT[ask.role]} onChange={(e) => set({ prompt: e.target.value })} />
