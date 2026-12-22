@@ -110,6 +110,11 @@ pub struct DeviceView {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub runs: bool,
+    /// Where its screen opens from here, in macOS's Screen Sharing (the app's screens.rs): a Mac
+    /// of yours, up on your tailnet now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub screen: Option<DeviceScreen>,
     pub loading: bool,
     pub usage: Vec<Usage>,
     /// `mac`, `phone` or `tablet` (`peerproto::MAC`…).
@@ -142,6 +147,29 @@ pub struct DeviceView {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_rev: u64,
+}
+
+/// A device's name and addresses on your tailnet, for opening its screen.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct DeviceScreen {
+    /// Its MagicDNS name, by which Screen Sharing keeps its connections and passwords; its address
+    /// where the tailnet names none.
+    pub host: String,
+    pub addresses: Vec<IpAddr>,
+}
+
+/// Where the screen of the device last at `address` on your tailnet is, as Tailscale has it now:
+/// none while Tailscale isn't connected here or there, for one that's no Mac, and for an address
+/// that's somebody else's by now.
+pub(super) fn screen_of(address: Option<IpAddr>, tailnet: Option<&tailnet::Status>) -> Option<DeviceScreen> {
+    let (address, status) = (address?, tailnet.filter(|s| s.running)?);
+    let node = status.peers.iter().find(|n| n.ips.contains(&address))?;
+    if !node.online || !node.os.eq_ignore_ascii_case("macOS") || node.user.is_empty() || node.user != status.me.user {
+        return None;
+    }
+    let host = if node.dns.is_empty() { address.to_string() } else { node.dns.clone() };
+    Some(DeviceScreen { host, addresses: node.ips.clone() })
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -296,6 +324,7 @@ impl Inner {
                 delegation: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::DELEGATION)),
                 terminals: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_TERMINALS)),
                 runs: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_RUN)),
+                screen: screen_of(l.tailnet, st.tailnet.as_ref()),
                 linked_back: conn.is_none_or(|c| c.linked_there),
                 loading: cached.is_some_and(|c| c.replica.device.loading),
                 usage: cached.map(|c| c.display().usage.clone()).unwrap_or_default(),

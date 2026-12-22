@@ -1,8 +1,9 @@
 //! Another app's window, read and pressed through macOS's Accessibility: a button on a sheet the
-//! app shows, as Chrome shows "Allow remote debugging?" (the engine's devtools/allow.rs). macOS
-//! lets a process do it only once you've turned its app on in System Settings › Privacy &
-//! Security › Accessibility (`trusted`). Only macOS: elsewhere nothing asks for it, and
-//! `press_on_sheet` fails with `only_on_macos`.
+//! app shows, as Chrome shows "Allow remote debugging?" (the engine's devtools/allow.rs), and one
+//! of its windows brought over its others, as Screen Sharing's on one of your machines (the app's
+//! screens.rs). macOS lets a process do it only once you've turned its app on in System Settings ›
+//! Privacy & Security › Accessibility (`trusted`). Only macOS: elsewhere nothing asks for it, and
+//! both fail with `only_on_macos`.
 
 /// What `press_on_sheet` did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub enum Pressed {
     Left,
 }
 
-pub use imp::{press_on_sheet, trusted};
+pub use imp::{press_on_sheet, raise_window, trusted};
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -41,6 +42,7 @@ mod imp {
         fn AXUIElementCreateSystemWide() -> CFTypeRef;
         fn AXUIElementCopyAttributeValue(element: CFTypeRef, attribute: CFTypeRef, value: *mut CFTypeRef) -> i32;
         fn AXUIElementPerformAction(element: CFTypeRef, action: CFTypeRef) -> i32;
+        fn AXUIElementSetAttributeValue(element: CFTypeRef, attribute: CFTypeRef, value: CFTypeRef) -> i32;
         fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
         static kAXTrustedCheckOptionPrompt: CFTypeRef;
     }
@@ -162,10 +164,9 @@ mod imp {
         found.filter(|_| headed)
     }
 
-    /// Presses the button named `button` on a sheet with the heading `heading` that one of app
-    /// `pid`'s windows shows, once `may` says to, asked only when there's one. Fails where macOS
-    /// doesn't let Codealong use Accessibility, and where the press doesn't go through.
-    pub fn press_on_sheet(pid: u32, heading: &str, button: &str, may: impl FnOnce() -> bool) -> Result<Pressed> {
+    /// App `pid`'s windows, the frontmost first. Fails where macOS doesn't let Codealong use
+    /// Accessibility.
+    fn windows(pid: u32) -> Result<Vec<Owned>> {
         if !trusted(false) {
             bail!("Codealong isn't allowed to use Accessibility");
         }
@@ -177,8 +178,35 @@ mod imp {
             }
         });
         // SAFETY: creates an element for the app, ours (+1), whatever the pid.
-        let Some(app) = owned(unsafe { AXUIElementCreateApplication(pid as i32) }) else { return Ok(Pressed::NotShown) };
-        for window in elements(&app, "AXWindows") {
+        let app = owned(unsafe { AXUIElementCreateApplication(pid as i32) });
+        Ok(app.map(|app| elements(&app, "AXWindows")).unwrap_or_default())
+    }
+
+    /// Puts one of app `pid`'s windows over its others, out of the Dock if it was there: the one
+    /// `pick` says, from their titles. False when it picks none. The app stays where it is: it's
+    /// for the caller to bring forward.
+    pub fn raise_window(pid: u32, pick: impl FnOnce(&[String]) -> Option<usize>) -> Result<bool> {
+        let windows = windows(pid)?;
+        let titles: Vec<String> = windows.iter().map(|w| text(w, "AXTitle").unwrap_or_default()).collect();
+        let Some(window) = pick(&titles).and_then(|i| windows.get(i)) else { return Ok(false) };
+        let (minimized, raise) = (cf_string("AXMinimized"), cf_string("AXRaise"));
+        // SAFETY: an element we hold, with an attribute's or an action's name and a constant. A
+        // window that can't be minimized turns the first down, which leaves it as it was.
+        let err = unsafe {
+            AXUIElementSetAttributeValue(window.0, as_cf(&minimized), kCFBooleanFalse);
+            AXUIElementPerformAction(window.0, as_cf(&raise))
+        };
+        if err != 0 {
+            bail!("Accessibility didn't raise the window (error {err})");
+        }
+        Ok(true)
+    }
+
+    /// Presses the button named `button` on a sheet with the heading `heading` that one of app
+    /// `pid`'s windows shows, once `may` says to, asked only when there's one. Fails where macOS
+    /// doesn't let Codealong use Accessibility, and where the press doesn't go through.
+    pub fn press_on_sheet(pid: u32, heading: &str, button: &str, may: impl FnOnce() -> bool) -> Result<Pressed> {
+        for window in windows(pid)? {
             let sheets = elements(&window, "AXChildren").into_iter().filter(|c| text(c, "AXRole").as_deref() == Some("AXSheet"));
             for sheet in sheets {
                 let Some(found) = button_on(&sheet, heading, button) else { continue };
@@ -222,5 +250,9 @@ mod imp {
 
     pub fn press_on_sheet(_pid: u32, _heading: &str, _button: &str, _may: impl FnOnce() -> bool) -> Result<Pressed> {
         Err(crate::os::only_on_macos("Pressing a button in another app's window"))
+    }
+
+    pub fn raise_window(_pid: u32, _pick: impl FnOnce(&[String]) -> Option<usize>) -> Result<bool> {
+        Err(crate::os::only_on_macos("Raising another app's window"))
     }
 }

@@ -7471,6 +7471,16 @@ account and the place as `codealong start` run there would. A start there takes 
 `transcript`, `wait`, `pending`, `label`, `snooze`, `tag` and the rest take one of those keys or its
 id and ask that Mac, as the windows ask it.
 
+**Its screen.** On a Mac, a session on another of your Macs has that Mac's name among the tools in
+its header. Rest the pointer on it, or click it, for a card that says how it's connected, how busy
+it is, and **Open screen sharing**: that brings up the Screen Sharing window already open on it, or
+opens one. Its card in Settings › Devices has the same button. It works while both are on your
+tailnet and Screen Sharing is on there (System Settings › General › Sharing); where it's off,
+Codealong says so. The first time, Screen Sharing asks you to sign in to that Mac: have it remember
+the password, and the next time is one click. With several screens open, picking that Mac's among
+them takes Accessibility (System Settings › Privacy & Security); without it, Screen Sharing comes
+forward with the last one you used.
+
 **Bots and helpers across machines.** A bot has one home. Settings, notes, schedules and the
 session that speaks for it stay there. In the sidebar, its row names that machine. Open it on
 either machine to read the same conversation and status, send a message or answer a question.

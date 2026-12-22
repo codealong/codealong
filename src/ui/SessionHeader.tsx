@@ -61,7 +61,7 @@ import { closedWord, isOpen, newId, nextColor, panelTodos, STATUS_WORD as TODO_W
 import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
 import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
-import { DeviceBadge, TeammateBadge } from './DeviceBadge';
+import { TeammateBadge } from './DeviceBadge';
 import { DoneAfterChip, FlagChip, InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
@@ -77,6 +77,7 @@ import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
 import { BotStatus } from './BotConversation';
 import { KinCard } from './KinCard';
+import { MachineChip } from './MachineChip';
 import { useHoverCard } from './HoverCard';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
@@ -578,12 +579,13 @@ function CameTree({
   );
 }
 
-/** What the header has first among its tools, for where the session is: another machine's badge
- *  for one there, a teammate's name for theirs, which opens nowhere here, else its places to open it
- *  in, or the one it lives in, none where it shows already. */
+/** What the header has first among its tools, for where the session is: another machine's chip
+ *  for one there, with a card that opens its screen (MachineChip.tsx), a teammate's name for
+ *  theirs, which opens nowhere here, else its places to open it in, or the one it lives in, none
+ *  where it shows already. */
 function OpenSlot({ session: s, lane, device, targets, leads, shownHere, terminal, now, onOpen }: { session: Session; lane: Lane; device: SessionHeaderProps['device']; targets: Target[]; leads: string | null; shownHere: boolean; terminal: string; now: number; onOpen: (target: string) => void }) {
   if (lane.teammate) return <TeammateBadge teammate={lane.teammate} />;
-  if (device) return <DeviceBadge device={device} now={now} full />;
+  if (device) return <MachineChip device={device} now={now} />;
   if (targets.length > 0) return <OpenInMenu targets={targets} defaultId={leads} onOpen={onOpen} size="sm" variant="secondary" />;
   if (shownHere) return null;
   return (
