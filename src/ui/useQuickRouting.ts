@@ -159,7 +159,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
 
   // What Jev said beyond where it goes: a session that may already be on it.
   const duplicate = board ? duplicateOf(route, board, machines) : null;
-  const alreadyOn = alreadyOnWords(duplicate);
+  const alreadyOn = alreadyOnWords(duplicate, route?.teammate);
 
   // The Suggested group is there while what's typed goes to Jev, and only grows meanwhile: an
   // answer with fewer suggestions than the last leaves room where they were, so the rows under it
@@ -192,13 +192,14 @@ export function useQuickRouting(args: QuickRoutingArgs) {
 
   /** A suggestion's row: what ⏎ does, and where. */
   const describe = (sg: Suggestion) => {
+    const startsChats = sg.kind !== 'look' && sg.lane.startsChats;
     const sgChoice = sg.kind === 'start' ? choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane) : null;
     const sgAccount = sgChoice ? sgChoice.account : account;
     const sgPlace = sgChoice ? sgChoice.placeNow : placeNow;
-    const sgMakesWorktree = (sgChoice ? sgChoice.makesWorktree : harnessMakesWorktree) && !sg.lane.startsChats;
+    const sgMakesWorktree = (sgChoice ? sgChoice.makesWorktree : harnessMakesWorktree) && !startsChats;
     const sgOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
     const sgBehind = (sgChoice ? sgChoice.places : places).find((p) => p.place === 'background')?.behind ?? false;
-    return suggestionWords(sg, { now, text, account: sgAccount, onModel: sgOnModel, place: sgPlace, makesWorktree: sgMakesWorktree, terminal: terminalName, behind: sgBehind, duplicate });
+    return suggestionWords(sg, { now, text, account: sgAccount, onModel: sgOnModel, place: sgPlace, makesWorktree: sgMakesWorktree, terminal: terminalName, behind: sgBehind, duplicate, teammate: route?.teammate });
   };
 
   return {

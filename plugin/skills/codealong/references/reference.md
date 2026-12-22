@@ -3243,7 +3243,8 @@ Options:
 
       --about <ABOUT>
           A session, todo, PR or schedule it's about, by key, id or link: shown with it.
-          Give it more than once for more
+          A teammate's session too, by its id in `sessions team` (`teammate:…`), with a
+          button for your user to message them. Give it more than once for more
 
       --table
           Tables, even when piped
@@ -3289,8 +3290,9 @@ Options:
           Tables, even when piped
 
       --about <ABOUT>
-          A session, todo, PR or schedule this ask concerns, shown as link chips. Give
-          it more than once for more
+          A session, todo, PR or schedule this ask concerns, or a teammate's session by
+          its id in `sessions team`, shown as link chips. Give it more than once for
+          more
 
       --verbose
           Say on stderr whether Codealong's server or the files answered

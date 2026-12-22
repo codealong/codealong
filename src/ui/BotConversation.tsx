@@ -21,6 +21,7 @@ import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { BotAskInline } from './BotAsk';
 import { inline, Markdown } from './Markdown';
+import { BotTeammates } from './BotTeammates';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
@@ -181,6 +182,7 @@ function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onSh
       {e.failed && <p className="ca-botconv-error">{e.kind === 'turn' ? 'This turn ended in an error.' : 'Its turn ended in an error before it was done.'}</p>}
       {e.text && <Markdown text={e.text} className="ca-thread-agent" />}
       {about && <Markdown text={about} className="ca-botconv-about" />}
+      <BotTeammates about={e.about} />
       <div className="ca-botconv-foot">
         <span title={absolute(e.at)}>{agoPhrase(e.at, now)}</span>
         {took != null && <span>Worked {duration(e.at - took, e.at)}</span>}

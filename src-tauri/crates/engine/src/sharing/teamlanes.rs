@@ -69,6 +69,24 @@ pub struct TeamLanes {
     pub lanes: Vec<Lane>,
 }
 
+/// A teammate's session by the id an agent has for it (`Key::told`): the key a window shows it by,
+/// and whose it is.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct ToldTeammate {
+    pub key: String,
+    pub project: String,
+    pub name: String,
+    pub title: Option<String>,
+}
+
+pub fn named(feeds: &[TeamSessions], id: &str) -> Option<ToldTeammate> {
+    feeds.iter().find_map(|f| {
+        let s = f.worktrees.iter().flat_map(|w| &w.sessions).find(|s| Key { room: f.room.clone(), owner: f.owner.clone(), id: s.id.clone() }.told() == id)?;
+        Some(ToldTeammate { key: Key::of(&f.room, &f.owner, &s.id), project: f.project.clone(), name: f.name.clone(), title: s.title.clone() })
+    })
+}
+
 /// Each publisher's shared worktrees as lanes, newest work first in each.
 pub fn lanes(feeds: &[TeamSessions]) -> TeamLanes {
     let mut people: Vec<Teammate> = Vec::new();
@@ -91,7 +109,7 @@ fn lane(f: &TeamSessions, w: &SharedWorktree) -> Lane {
     let name = w.repo.rsplit('/').next().unwrap_or(&w.repo).to_string();
     Lane {
         repo_slug: w.repo.contains('/').then(|| w.repo.clone()),
-        // Named by its repo, as a main checkout is: its branch is said beside it.
+        // ToldTeammate by its repo, as a main checkout is: its branch is said beside it.
         callsign: name.clone(),
         branch: w.branch.clone(),
         glyph: if sessions.iter().any(|s| s.status == Status::Working) { Status::Working } else { Status::Idle },
@@ -189,6 +207,15 @@ mod tests {
         for other in ["claude:claude:abc", "@mini:claude:claude:abc", "team:r1:laptop", "team:r1::s1", "team:r1:a:b:c"] {
             assert_eq!(Key::parse(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn an_agents_id_for_a_session_finds_it_for_a_window_and_no_other() {
+        let feeds = [feed("laptop", "sam", "Sam", vec![shared("s1", Status::Working, 5), shared("s2", Status::Idle, 4)])];
+        let told: Vec<String> = super::super::team::summaries(feeds.to_vec()).into_iter().map(|t| t.id).collect();
+        assert_eq!(named(&feeds, &told[1]), Some(ToldTeammate { key: "team:r1:laptop:s2".into(), project: "Northwind".into(), name: "Sam".into(), title: Some("Work s2".into()) }));
+        assert_eq!(named(&feeds, "teammate:0000000000000000"), None);
+        assert_eq!(named(&feeds, "team:r1:laptop:s2"), None);
     }
 
     #[test]

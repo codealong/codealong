@@ -97,7 +97,7 @@ import {
   startTitleWords,
   startWhereWords,
 } from '../start';
-import { rankedBy, suggestedChoice, toSessionSuggestion, worthRouting, type Suggestion } from '../route';
+import { rankedBy, suggestedChoice, toSessionSuggestion, worthRouting } from '../route';
 import { sessionHomes } from '../lanes';
 import { blockedBy, mergeAttachments, splitAttachments, todoItem, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, StartOptions } from '../types';
@@ -710,6 +710,7 @@ export function Quick() {
     openSession,
     openHere,
     revealSession,
+    suggest,
     showSession,
     answerIn,
     inWaiting,
@@ -872,13 +873,6 @@ export function Quick() {
       el.setSelectionRange(el.value.length, el.value.length);
     });
   };
-  const suggest = (sg: Suggestion, alt: boolean) => {
-    if (sg.kind === 'send') alt ? revealSession(sg.lane, sg.session) : send(sg.session);
-    else if (sg.kind === 'open') (alt ? openSession : showSession)(sg.lane, sg.session);
-    else if (sg.kind === 'start') start({ lane: sg.lane, newWorktree: sg.newWorktree, agent: sg.agent, only: sg.needs?.accounts });
-    else saveTodo(sg.lane);
-  };
-
   const activate = (key: string, alt: boolean) => {
     if (hearingHere) return;
     const row = rows.find((r) => r.key === key);
@@ -1108,11 +1102,11 @@ export function Quick() {
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
           {!inSendTo && !listen && (
             <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} suggested={startRowSuggested} from={route?.model} onClick={(e) => clickRow(COMPOSE, e)}>
+              {alreadyOn && `${alreadyOn} `}
               {primaryRunningWords(held, forTodos.length)}
               {skillNow && (skillNow.lane ? `Runs /${skillNow.skill.name} from ${skillNow.lane.repo}. ` : `Runs /${skillNow.skill.name}. `)}
               {happens}
               {skillLeftOut && ` ${skillLeftOut}`}
-              {alreadyOn}
               {!barActions.appStart?.selected && attached.length + shots.length > 0 && attachmentsNote(attached.length + shots.length)}
               {newToCodex && ' Codex adds this folder as a project if it isn’t one yet.'}
               {deviceNow && forTodos.length > 0 && todosStayNote(forTodos.length)}

@@ -8,7 +8,7 @@ import { homeOf, sessionWhy, stuckMidTurn, waitsOnYou } from './lanes';
 import { repoWorktrees, startLaneIn } from './quick';
 import { JOIN_AT, joinsWork, newWorkIn } from './reusable';
 import { agentId, autoPick, pickFromGroup, startChoice, startDoes, startTitleWords, startWhereWords, type AgentOption, type AutoPick, type ChosenStart, type ModelOption, type StartPicks } from './start';
-import type { Board, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, Usage } from './types';
+import type { Board, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, TeammatePick, Usage } from './types';
 import { scopeWords } from './orchestrators';
 
 /** How likely a suggestion is, as the panel says it. */
@@ -18,7 +18,9 @@ export type Suggestion =
   | { kind: 'send'; key: string; lane: Lane; session: Session; p: number }
   | { kind: 'open'; key: string; lane: Lane; session: Session; p: number }
   | { kind: 'start'; key: string; lane: Lane; newWorktree: boolean; p: number; agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> }
-  | { kind: 'todo'; key: string; lane: Lane; p: number };
+  | { kind: 'todo'; key: string; lane: Lane; p: number }
+  /** A teammate's session that may already be doing it: to look at, never to send to. */
+  | { kind: 'look'; key: string; teammate: TeammatePick; p: number };
 
 /** Resolves a Jev `route.agents` id (a routing group name or `<account-or-harness>[:<model>]`) to an account and model.
  *  With `only` (the accounts that reach the service the work needs, `Route.needs`), it picks
@@ -134,11 +136,24 @@ export function toSessionSuggestion(lane: Lane, session: Session, p: number, fin
   return { kind: open ? 'open' : 'send', key: `${open ? 'open' : 'send'}:${session.key}`, lane, session, p };
 }
 
+/** A teammate's session that may already be doing what's typed, to look at before starting it. */
+function lookAt(t: TeammatePick | null | undefined): Suggestion | null {
+  return t ? { kind: 'look', key: `look:${t.key}`, teammate: t, p: t.p } : null;
+}
+
+/** Who may already be on what's typed, as a start's row leads with it: one of your sessions, a
+ *  teammate's, or both. */
+export function maybeOn(duplicate: { session: Pick<Session, 'title'> } | null, teammate: Pick<TeammatePick, 'person' | 'title'> | null | undefined): string {
+  const who = [duplicate && `“${duplicate.session.title}”`, teammate && `${teammate.person}’s “${teammate.title}”`].filter(Boolean);
+  return who.length > 0 ? `${who.join(' and ')} may already be on this. ` : '';
+}
+
 /** A suggestion as the routing log keeps it (routelog.rs `Choice`): what it does, to which
  *  session or worktree, and how likely. */
 export function routeChoice(sg: Suggestion): RouteChoice {
   if (sg.kind === 'send' || sg.kind === 'open') return { kind: sg.kind, target: sg.session.key, p: sg.p };
   if (sg.kind === 'start') return { kind: 'start', target: sg.lane.id, newWorktree: sg.newWorktree, p: sg.p };
+  if (sg.kind === 'look') return { kind: 'other', target: null, p: sg.p };
   return { kind: 'todo', target: sg.lane.id, p: sg.p };
 }
 
@@ -294,6 +309,7 @@ export function suggestions(
       // Its likelihood is that of sending at all, times that of this session doing the work, so
       // it reads on the same scale as the rows around it (the start row carries the warning).
       if (route.duplicate) add(toSession(route.duplicate, prob('send') * route.duplicate.p, false));
+      add(lookAt(route.teammate));
       // The repo Jev liked best after a chat, or a chat after it, when either is likely; after
       // the worktree it joins, the rest of its repo, when the work may be new work there instead.
       if (inChat && sessionP(r1) >= RUNNER_UP) add(startWork(p));
@@ -362,10 +378,16 @@ export function todoTitle(text: string): string {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
-/** What the start row adds when Jev thinks a session may already be doing what's typed. */
-export function alreadyOnWords(duplicate: { lane: Pick<Lane, 'callsign'>; session: Pick<Session, 'title' | 'account'> } | null): string {
-  return duplicate ? ` “${duplicate.session.title}” (${duplicate.session.account} · ${duplicate.lane.callsign}) may already be doing this.` : '';
+/** What the start row leads with when Jev thinks a session, yours or a teammate's, may already be doing
+ *  what's typed. */
+export function alreadyOnWords(duplicate: { lane: Pick<Lane, 'callsign'>; session: Pick<Session, 'title' | 'account'> } | null, teammate?: Pick<TeammatePick, 'person' | 'title' | 'repo'> | null): string {
+  const yours = duplicate ? `“${duplicate.session.title}” (${duplicate.session.account} · ${duplicate.lane.callsign}) may already be doing this.` : '';
+  const theirs = teammate ? `${teammate.person}’s “${teammate.title}” (${repoName(teammate.repo)}) may already be ${duplicate ? 'doing it too' : 'doing this'}.` : '';
+  return [yours, theirs].filter(Boolean).join(' ');
 }
+
+/** A repo by its own name, without its owner's. */
+const repoName = (repo: string) => repo.split('/').pop() || repo;
 
 /** What a suggestion's row says goes on around it: how a new session would start, and what's typed. */
 export interface SuggestionContext {
@@ -384,6 +406,8 @@ export interface SuggestionContext {
   behind: boolean;
   /** The session that may already be doing it (`duplicateOf`). */
   duplicate: { session: Pick<Session, 'title'> } | null;
+  /** The teammate's session that may (`Route.teammate`). */
+  teammate?: TeammatePick | null;
 }
 
 /** A suggestion's row: what ⏎ does, why, and where. */
@@ -412,6 +436,10 @@ export function suggestionWords(sg: Suggestion, c: SuggestionContext): { icon: s
           : 'It gets this as its next message.';
     return { icon: 'send', title: `Send to “${x.title}”`, why: `${age}${why}`, where };
   }
+  if (sg.kind === 'look') {
+    const t = sg.teammate;
+    return { icon: 'users', title: `Look at ${t.person}’s “${t.title}”`, why: `It may already be this work. Active ${agoPhrase(t.lastActivity, c.now)}. Your prompt stays here.`, where: [repoName(t.repo), t.branch].filter(Boolean).join(' · ') };
+  }
   if (sg.kind === 'todo') {
     return { icon: 'list-check', title: `Save as a todo: “${todoTitle(c.text)}”`, why: `In ${sg.lane.project}, linked to ${sg.lane.callsign}. Start it when you’re ready.`, where: sg.lane.callsign };
   }
@@ -424,13 +452,11 @@ export function suggestionWords(sg: Suggestion, c: SuggestionContext): { icon: s
   const title = startTitleWords(sg.lane, tree);
   const where = startWhereWords(sg.lane);
   if (sg.lane.startsChats) {
-    const warnedChat = c.duplicate ? `“${c.duplicate.session.title}” may already be on this. ${why}${reaches}` : `${why}${reaches}`;
-    return { icon: 'message-circle', title, why: warnedChat, where };
+    return { icon: 'message-circle', title, why: `${maybeOn(c.duplicate, c.teammate)}${why}${reaches}`, where };
   }
   // What the worktree it starts in holds (reusable.ts): new work joins work under way only in a
   // worktree Jev matched it to, reusable or not, never the main checkout.
   const held = tree ? '' : sg.lane.reuse === 'free' ? ' It holds no work now.' : sg.lane.reuse === 'landed' ? ' Its last work landed.' : joinsWork(sg.lane) ? ' It joins the work under way there.' : '';
   // The warning leads: the row's line is cut short when it's long.
-  const warned = c.duplicate ? `“${c.duplicate.session.title}” may already be on this. ${why}${reaches}${held}` : `${why}${reaches}${held}`;
-  return { icon: 'plus', title, why: warned, where };
+  return { icon: 'plus', title, why: `${maybeOn(c.duplicate, c.teammate)}${why}${reaches}${held}`, where };
 }

@@ -489,7 +489,7 @@ pub(super) fn found_back(v: Value, device: &str) -> Result<Value, String> {
 pub(super) fn route(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Route = c.read()?;
     let project = Some(p.project.as_str()).filter(|p| !p.is_empty()).unwrap_or(crate::route::ALL_PROJECTS);
-    to_value(crate::route::suggest(&engine.board(), &elsewhere_for(engine, c.from), project, &p.text).map_err(words)?)
+    to_value(crate::route::suggest(&engine.board(), &elsewhere_for(engine, c.from), &teammates_for(c.from), project, &p.text).map_err(words)?)
 }
 
 /// Your other machines' worktrees a route offers sessions of (route.rs `kept_elsewhere`), for
@@ -502,6 +502,16 @@ fn elsewhere_for(engine: &Handle, from: &From) -> std::sync::Arc<Vec<crate::mode
     }
 }
 
+
+/// Teammates' shared worktrees a route asks about, for the panel here alone: they go to no other
+/// device of yours (sharing/teamlanes.rs), nor to an agent this way. None while the team isn't
+/// running, as in a snapshot: the rest of the route doesn't need them.
+fn teammates_for(from: &From) -> Vec<crate::model::Lane> {
+    match from {
+        From::Here => crate::sharing::teamlanes::lanes(&crate::sharing::network::running_sessions()).lanes,
+        From::Device | From::Phone | From::Command(_) => Vec::new(),
+    }
+}
 
 /// Asks a throwaway copy of it `text`, on the side (side.rs): the session carries on, unaware.
 /// Returns the side conversation with the question in it; the answer goes to the windows. A

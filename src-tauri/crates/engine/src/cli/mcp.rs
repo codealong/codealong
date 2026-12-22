@@ -98,7 +98,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string", "description": "What to say, in Markdown." },
-                    "about": { "type": "array", "items": { "type": "string" }, "description": "What it's about, shown as links under it: sessions by key, todos and schedules by id, PRs by address." },
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "What it's about, shown as links under it: sessions by key, todos and schedules by id, PRs by address, a teammate's session by its id in `sessions team` (`teammate:…`), with a button to message them." },
                 },
                 "required": ["text"],
             },
@@ -139,7 +139,7 @@ fn tools() -> Value {
                             "required": ["question"],
                         },
                     },
-                    "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions, todos, PRs or schedules this ask concerns, shown as link chips." },
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions (a teammate's by its id in `sessions team`), todos, PRs or schedules this ask concerns, shown as link chips." },
                 },
             },
         },

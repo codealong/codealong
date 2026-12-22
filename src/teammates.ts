@@ -8,6 +8,8 @@
 // yours (`mine`), as it starts, any teammates beside or instead of yours, or everyone's (none
 // picked). These are its rules.
 
+import type { Reveal } from './api';
+import { ALL_PROJECTS } from './quick';
 import type { Lane } from './types';
 
 /** Yours, among whose sessions are picked. */
@@ -35,6 +37,36 @@ export function teamKeyOf(key: string): { room: string; owner: string; id: strin
 /** The key a teammate's session is listed by (teamlanes.rs `Key::of`). */
 export function teammateKey(room: string, owner: string, id: string): string {
   return `${TEAM_PREFIX}${room}:${owner}:${id}`;
+}
+
+/** What an agent names a teammate's session by (teamlanes.rs `Key::told`), as a bot does in what
+ *  its post is about. No window's key for one: the engine says which it is (`teamNamed`). */
+export function isToldTeammate(name: string): boolean {
+  return /^teammate:[0-9a-f]{16}$/.test(name);
+}
+
+/** The message to a teammate a bot's post offers to start, for you to change and send: whether
+ *  their session is the same work as yours, by both titles where they're known. */
+export function sameWorkMessage(theirs: string | null, yours: string | null): string {
+  const session = theirs ? `your session “${theirs}”` : 'your session';
+  return yours ? `Is ${session} the same work as my “${yours}”?` : `Is ${session} still under way? I may be on the same work.`;
+}
+
+/** The main window's reveal with a teammate's session shown in Sessions, or a message to its
+ *  person started in Team (`message`), in a project that lists it: the one shown, or else its
+ *  own. */
+export function withTeammates(rest: (r: Reveal) => void, { project, pickProject, show, write }: {
+  project: string;
+  pickProject: (name: string) => void;
+  show: (key: string) => void;
+  write: (ask: { key: string; text: string }) => void;
+}): (r: Reveal) => void {
+  return (r) => {
+    if (r.kind !== 'teammate') return rest(r);
+    if (project !== ALL_PROJECTS && project !== r.project) pickProject(r.project);
+    if (r.message === undefined) show(r.key);
+    else write({ key: r.key, text: r.message });
+  };
 }
 
 /** Of what's picked, what still names someone: you, or a teammate the team still lists. Until

@@ -31,8 +31,9 @@ import { useBusyNotice } from './ui/useServerWait';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
-import { ProjectTeam, TeamPage } from './ui/ProjectTeam';
+import { ProjectTeam, TeamPage, type TeamAsk } from './ui/ProjectTeam';
 import { useTeammateReveal } from './useTeammates';
+import { withTeammates } from './teammates';
 import { ProjectSwitcher } from './ui/ProjectSwitcher';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
@@ -720,12 +721,6 @@ export function App() {
     setToast,
     takeLink,
   });
-  const revealed = withDashboards((r) => mainReveal.current(r), dashView.show);
-  // Shown in place of a bot's settings, which hold it off while they ask about what you changed.
-  reveal.current = (r) => {
-    leaveBotPage();
-    revealed(r);
-  };
   // A teammate's session that Team shows: in Sessions, picked once it's read (useTeammates.ts).
   const showShared = (key: string) => {
     prefs.setView('sessions');
@@ -734,6 +729,14 @@ export function App() {
     setQuery('');
     setDrill(null);
     lists.teammates.reveal(key);
+  };
+  const [teamAsk, setTeamAsk] = useState<TeamAsk | null>(null);
+  const teamAsked = useCallback(() => setTeamAsk(null), []);
+  const revealed = withTeammates(withDashboards((r) => mainReveal.current(r), dashView.show), { project: current, pickProject, show: showShared, write: (ask) => { prefs.setView('team'); setTeamAsk(ask); } });
+  // Shown in place of a bot's settings, which hold it off while they ask about what you changed.
+  reveal.current = (r) => {
+    leaveBotPage();
+    revealed(r);
   };
   // Selected among every row Sessions has, folded ones too: its section or group opens for it.
   const selectRevealed = useCallback((key: string) => {
@@ -1186,7 +1189,7 @@ export function App() {
   );
   return (
     <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
-      onShow={mainActs.showSessionFromPanel} onShowShared={showShared} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
+      onShow={mainActs.showSessionFromPanel} onShowShared={showShared} ask={teamAsk} asked={teamAsked} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
       <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>
   );

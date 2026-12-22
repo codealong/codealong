@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { includePerson, isTeammateKey, listsMine, MINE, teamKeyOf, teammateKey, teammateLanes, toggleWhose, WHOSE_START, whosePicked } from './teammates';
+import { describe, expect, it, vi } from 'vitest';
+import { includePerson, isTeammateKey, isToldTeammate, listsMine, MINE, sameWorkMessage, teamKeyOf, teammateKey, teammateLanes, toggleWhose, WHOSE_START, whosePicked, withTeammates } from './teammates';
 import type { Lane } from './types';
 
 const people = new Map([['sam', 'Sam'], ['pat', 'Pat']]);
@@ -54,5 +54,42 @@ describe('whose sessions Sessions lists', () => {
     expect(isTeammateKey('@mini:claude:claude:abc')).toBe(false);
     expect(teamKeyOf(teammateKey('r1', 'laptop', 's1'))).toEqual({ room: 'r1', owner: 'laptop', id: 's1' });
     for (const other of ['claude:claude:abc', 'team:r1:laptop', 'team:r1::s1', 'team:r1:a:b:c']) expect(teamKeyOf(other)).toBeNull();
+  });
+});
+
+describe('a teammate’s session shown or written about from elsewhere', () => {
+  const at = (project: string) => {
+    const to = { project, pickProject: vi.fn(), show: vi.fn(), write: vi.fn() };
+    const rest = vi.fn();
+    return { ...to, rest, reveal: withTeammates(rest, to) };
+  };
+
+  it('is shown in the project that lists it, and what’s none of its goes on', () => {
+    const a = at('Kestrel');
+    a.reveal({ kind: 'teammate', key: 'team:r:o:s', project: 'Northwind' });
+    expect(a.pickProject).toHaveBeenCalledWith('Northwind');
+    expect(a.show).toHaveBeenCalledWith('team:r:o:s');
+    expect(a.write).not.toHaveBeenCalled();
+    a.reveal({ kind: 'todo', id: 't' });
+    expect(a.rest).toHaveBeenCalledWith({ kind: 'todo', id: 't' });
+    // All projects lists every one, and so does its own.
+    for (const project of ['All projects', 'Northwind']) {
+      const b = at(project);
+      b.reveal({ kind: 'teammate', key: 'team:r:o:s', project: 'Northwind' });
+      expect(b.pickProject).not.toHaveBeenCalled();
+    }
+  });
+
+  it('starts a message instead, with words for you to change', () => {
+    const a = at('All projects');
+    a.reveal({ kind: 'teammate', key: 'team:r:o:s', project: 'Northwind', message: sameWorkMessage('Checkout retry', 'Retry failed checkouts') });
+    expect(a.write).toHaveBeenCalledWith({ key: 'team:r:o:s', text: 'Is your session “Checkout retry” the same work as my “Retry failed checkouts”?' });
+    expect(a.show).not.toHaveBeenCalled();
+    expect(sameWorkMessage(null, null)).toBe('Is your session still under way? I may be on the same work.');
+  });
+
+  it('knows an agent’s id for one from a window’s key', () => {
+    expect(isToldTeammate('teammate:0123456789abcdef')).toBe(true);
+    for (const other of ['teammate:', 'teammate:xyz', 'team:r:o:s', 'claude:claude:abc']) expect(isToldTeammate(other), other).toBe(false);
   });
 });

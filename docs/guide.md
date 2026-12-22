@@ -3974,7 +3974,9 @@ does the first. A start that would start just
 what the new session's row at the foot does (the same worktree, account, model, effort and place)
 isn't listed again: that row says how likely Jev thinks it is, and ⏎ starts it when it's the
 likeliest. Jev never changes the bar's menus; they stay as you set them. The same call says whether
-a running session may already be doing it (start rows say so, and sending to it is offered), and
+a running session may already be doing it (start rows say so, and sending to it is offered) or a
+teammate's may, by its title, repo and branch, as far as they share it (start rows say so, and
+looking at it is offered; *Check for overlapping work*), and
 puts the sessions it thinks you mean first among the search results and in Send to, which lists
 every one it weighed (up to 20), not only the ones it suggests. A session that's running leads one that isn't when Jev finds them close (a
 stopped one counts half against running ones), since sending to it doesn't resume anything. A bot's
@@ -4022,7 +4024,8 @@ session, kept a todo) and whether that was the first suggestion, another or none
 times it wasn't. Only prompts that went to Jev are kept, from this machine's panel.
 
 The API key stays in
-the login keychain. What you type, repo names, session titles and latest lines, and the lines of
+the login keychain. What you type, repo names, session titles and latest lines, what teammates
+share of their sessions (title, repo and branch), and the lines of
 sessions' conversations that share your words go to the project's decision model; a session whose
 project or boundary group chose another model goes by its title and where it works alone.
 Images you paste go too, each where it is in the text, so a screenshot can say which app or
@@ -7231,11 +7234,17 @@ begins on admission. You can choose activity, titles and text separately in **Sh
 Agents on teammates’ computers can read shared session summaries, including branch names
 and any titles you share. Agents may send those details to their model providers. The
 team command doesn’t give them access to your conversation text.
+To let teammates tell when they're on the same work as your bots, choose **List work your bots
+start and sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
+It lists what your bots start, helpers included, and your sessions on a boundary group's accounts
+(*Boundary groups*), each with its title, repository, branch, PR, status and activity time. Their
+conversations never open, and a bot's own conversation, reviews of pull requests and headless runs
+stay off the list. For you to see a teammate's, they choose it on their computer.
 Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
 matched by a project pattern needs a fresh preview. Todo sharing includes unlinked project
 todos. Work linked outside the approved scope, sessions on linked devices, protected accounts
-and bot sessions are excluded.
+and bot sessions are excluded, but for the titles that option lists.
 
 Conversation sharing makes **earlier turns too** available to everyone in the team. Codealong
 shows plain prompt and response text. It omits structured tool output, terminal controls,
@@ -7283,8 +7292,15 @@ branch changed, and compares them with yours. A run comes sooner when one of the
 yours, both active in the last day, name the same branch or the same issue (`#42`, `ENG-1234`,
 `CVE-2026-12345`). A branch with a pull request open and a pull request's own number don't count,
 since one of you is most likely reviewing the other's, nor does a file you both change. It tells
-you, never your teammate. It sees what `sessions team` lists and no more, so work a teammate
-doesn't share can still be the same as yours.
+you, never your teammate: its post shows their session beside yours, a click from it in **Sessions**,
+with **Message** and their name, which starts a direct message to them that names both, linked to
+theirs, for you to change and send. It sees what `sessions team` lists and no more, so work a
+teammate doesn't share can still be the same as yours.
+
+**The quick panel checks as you type.** (*Suggestions in the quick panel*) When a teammate's
+session, active in the last three days, may already be what you're about to start, the start says
+so first and **Look at** their session is offered under it. Looking shows it in **Sessions** and
+keeps what you typed. ⏎ still starts.
 
 `codealong sessions team` lists the same shared teammate sessions across projects,
 newest activity first. People and local agents can read these summaries. The command

@@ -192,7 +192,14 @@ opening a discussion always uses the original project, room, publisher and sessi
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary
 of published session rows. Never add a session action key to a teammate summary.
-Its `id` (`teammate:<hash>`) only tells rows apart between two looks of `codealong changes`.
+Its `id` (`teammate:<hash>`) tells rows apart between two looks of `codealong changes`, and a bot
+names a session by it in what a post is about. Only a window can ask which session it is
+(`team_named`), to show it or to start a message its user sends.
+The quick panel's decision model is asked about teammates' sessions apart from your own
+(route.rs `teammate_question`), for this computer's panel alone, never a phone's or a command's.
+`PublishOptions::titles_only` lists sessions `share_session` turns down for whose they are (a
+bot's work, a boundary group's account). They have no conversation and no parent, and a todo
+linked to one isn't published.
 `sharing/overlaps.rs` says which are plainly the same work as a session here, for `changes` and an
 orchestrator's watch. Keep it to what both name: anything looser is the bot's to weigh.
 Keep the full index, transcripts, rooms and general team changes behind `team_caller`.

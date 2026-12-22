@@ -1,0 +1,19 @@
+/* The teammates' sessions a bot's post is about (BotTeammates.tsx): a chip and a button each. */
+.ca-botteam {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.ca-botteam-one {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+.ca-botteam-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
