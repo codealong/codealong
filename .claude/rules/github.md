@@ -240,6 +240,13 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
     it out. GitHub's documentation says none of this, and one account
     (github.com/orgs/community/discussions/194832, 2026-05) has a force-push accepted and the
     entry showing the new commit: not what happened here.
+  - A job no runner takes is given up after fifteen minutes ("The job was not acquired by Runner
+    of type hosted even after multiple attempts"): REST `actions/runs/<id>/jobs` has it
+    `cancelled` with `runner_id` 0 and no `steps`, in a run whose own conclusion is `failure`
+    (the gate's), and the queue puts the pull request out for `failed_checks` like any other. It
+    was 10 of the queue's runs on 2026-12-17 and 9 of the 10 that failed on 2026-12-21, all
+    macOS's. A run cancelled itself, by CI's sweep of the queue's old runs, can hold such a job
+    too, but is `cancelled`. `land.sh` (`no_runner`) queues the first kind again.
   - A pull request that conflicts with its base (`mergeable: CONFLICTING`) gets no
     `pull_request` run at all, so a wait for its checks never ends.
   - GitHub can also drop the `pull_request` event on a clean, `MERGEABLE` pull request (seen on

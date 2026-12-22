@@ -258,7 +258,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   prints re-review findings while waiting in the queue without holding it up. A change
   whose checks fail is put out of the queue and stays its pull request: `land.sh` names the
   run, `gh run view <id> --log-failed` says why, and landing the fix takes the same pull
-  request. Nothing is built or tested on the Mac, so landings don't wait on each other there.
+  request. One put out only because GitHub had no runner for a job (macOS's, at busy hours) it
+  queues again itself, up to four times. Nothing is built or tested on the Mac, so landings don't wait on each other there.
 - **CI is `.github/workflows/ci.yml`:** the UI's build, linter and unit tests, and `cargo
   test` with warnings as errors on macOS and on Linux, which catches what a Mac can't see
   (code only macOS uses, a test that needed a harness's command line installed, a default

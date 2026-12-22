@@ -204,7 +204,8 @@ step git push -q origin main
 # queue, its only word of being put out "merged", before it shows as merged, as GitHub shows one
 # the queue has just merged; "moved" has its branch pushed to. "behind" holds how many looks, once its
 # branch has moved, the pull request still shows the commit it showed before, as GitHub shows a
-# push a few seconds late; "pushed" has someone else push to its branch just after this landing
+# push a few seconds late; "runnerless" holds how many times the queue puts it out for want of a
+# runner before one is found ("starved": how many it has so far); "pushed" has someone else push to its branch just after this landing
 # has.
 cat >"$tmp/bin/gh" <<'GH'
 #!/bin/bash
@@ -255,15 +256,22 @@ case "$1 $2" in
           echo "completed success 77 https://github.com/acme/northwind/actions/runs/77"
         fi
         ;;
+      *merge_group*)
+        # The queue's runs that failed, a new one each time it found no runner.
+        times="$(cat "$f/starved" 2>/dev/null || echo 1)"
+        echo "$((200 + times)) $times"
+        ;;
       *) echo "99 https://github.com/acme/northwind/actions/runs/99" ;;
     esac
     ;;
+  "api repos/acme/northwind/actions/runs/"*"/jobs"*) [ -f "$f/starved" ] && echo true || echo false ;;
   "api graphql")
     case "$all" in
       *"mergeQueue(branch"*) [ -f "$f/no-queue" ] || echo Q_1 ;;
       *REMOVED_FROM_MERGE_QUEUE_EVENT*)
         [ ! -f "$f/mute" ] || exit 1
-        [ ! -f "$f/evicted" ] || echo FAILED_CHECKS
+        # One put out for want of a runner has that as its last word until it's put out again.
+        { [ ! -f "$f/evicted" ] && [ ! -f "$f/starved" ]; } || echo failed_checks
         # Merged by the queue, as GitHub notes it while the pull request still shows open.
         [ ! -f "$f/lagging" ] || echo merged
         ;;
@@ -332,6 +340,13 @@ case "$1 $2" in
         echo "$looks" >"$f/looks"
         if [ -f "$f/moved" ]; then
           echo "OPEN QUEUED - PR_$number - MERGEABLE 0000000000000000000000000000000000000000"
+        elif [ -f "$f/runnerless" ] && [ "$looks" -gt 1 ] && [ "$(cat "$f/runnerless")" -gt 0 ]; then
+          # And the next time it's queued, it takes a look to show there.
+          echo $(($(cat "$f/runnerless") - 1)) >"$f/runnerless"
+          echo $(($(cat "$f/starved" 2>/dev/null || echo 0) + 1)) >"$f/starved"
+          echo 1 >"$f/late"
+          rm -f "$f/queued"
+          echo "OPEN - - PR_$number - MERGEABLE $at"
         elif [ -f "$f/gone" ] || { [ -f "$f/fail" ] && [ "$looks" -gt 1 ]; }; then
           rm -f "$f/queued"
           touch "$f/evicted"
@@ -431,7 +446,7 @@ step rmdir "$(git rev-parse --git-path sequencer)"
 # Its checks fail in the queue: it's put out, and stays a pull request.
 touch "$tmp/fail"
 scripts/land.sh --reviewed-by "an account, a model" >"$tmp/out" 2>&1
-echo "put out of the queue: $? $(grep -c 'put pull request #8 out: FAILED_CHECKS' "$tmp/out") $(grep -c 'gh run view 99 --log-failed' "$tmp/out")"
+echo "put out of the queue: $? $(grep -c 'put pull request #8 out: failed_checks' "$tmp/out") $(grep -c 'gh run view 99 --log-failed' "$tmp/out")"
 echo "main, after: $(onmain)"
 # Fixed, main having moved meanwhile, and rebased onto it by hand, as one that didn't apply
 # would have to be.
@@ -514,7 +529,7 @@ echo five >>docs/a.md
 step git commit -q -am "docs: five"
 touch "$tmp/gone"
 scripts/land.sh >"$tmp/out" 2>&1
-echo "put out unseen: $? $(grep -c 'put pull request #11 out: FAILED_CHECKS' "$tmp/out")"
+echo "put out unseen: $? $(grep -c 'put pull request #11 out: failed_checks' "$tmp/out")"
 rm "$tmp/gone"
 # Its branch pushed to by someone else while it's in the queue: no longer this landing's. Said,
 # and left in the queue, which whoever pushed may have asked for. (Here they take it out.)
@@ -880,6 +895,36 @@ step git commit -q -m "elbowed: one"
 touch "$tmp/pushed"
 scripts/land.sh >"$tmp/out" 2>&1
 echo "someone else's push just after this one: $? $(grep -c 'someone else pushed to it' "$tmp/out") $(grep -c "hasn't caught up" "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued), theirs on origin: $(git -C "$tmp/origin.git" log --format=%s -1 elbowed)"
+# GitHub had no runner for a job, twice: nothing in the change failed, so it's queued again as the
+# same commit, and lands.
+step git worktree add -q "$tmp/waiting" -b waiting origin/main
+step cd "$tmp/waiting"
+here
+echo wt >docs/wt.md
+step git add -A
+step git commit -q -m "waiting: one"
+echo 2 >"$tmp/runnerless"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "put out twice for want of a runner: $? $(grep -c 'queued again' "$tmp/out") $(landed <"$tmp/out")"
+rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
+# Not waited for, it's queued again by whoever asks after it next.
+echo wt2 >>docs/wt.md
+step git commit -q -am "waiting: two"
+echo 1 >"$tmp/runnerless"
+scripts/land.sh --no-wait >/dev/null 2>&1
+gh api graphql mergeQueueEntry "number=$(cat "$tmp/pr")" >/dev/null
+gh api graphql mergeQueueEntry "number=$(cat "$tmp/pr")" >/dev/null
+scripts/land.sh --no-wait >"$tmp/out" 2>&1
+echo "asked after once it was put out: $? $(grep -c 'queued again (1 of 4)' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
+echo "and again: $(scripts/land.sh 2>&1 | landed)"
+rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
+# With no runner however often it's asked: it stops, saying that it isn't the change.
+echo wt3 >>docs/wt.md
+step git commit -q -am "waiting: three"
+echo 99 >"$tmp/runnerless"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "never a runner: $? $(grep -c 'queued again' "$tmp/out") $(grep -c 'out 5 times' "$tmp/out") $(grep -c 'gh run view' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
+rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
 step cd "$tmp/main"
 scripts/land.sh >"$tmp/out" 2>&1
 echo "from main: $(grep -c 'is on main' "$tmp/out")"
@@ -955,8 +1000,12 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'asked again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>)., 0 more pull requests',
     'taken up with its pull request still behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind, 0 failing)',
     "someone else's push just after this one: 1 1 0 (0 queued), theirs on origin: someone else's",
+    'put out twice for want of a runner: 0 2 Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'asked after once it was put out: 0 1 (1 queued)',
+    'and again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'never a runner: 1 4 1 0 (0 queued)',
     'from main: 1',
-    'main, at the end: resumed: one,stuck: one,trailing: one,shown later: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
+    'main, at the end: waiting: two,waiting: one,resumed: one,stuck: one,trailing: one,shown later: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
     'tags on origin: 0',
   ]);
 });
