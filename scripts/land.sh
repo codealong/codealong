@@ -50,6 +50,8 @@
 #      can't as it is: a check failed and the queue put it out (it says which run, and how to
 #      read it), it no longer applies on main, or someone took it out of the queue (GitHub
 #      lets nobody push to a queued pull request's branch, so what's queued is what lands).
+#      One the queue put out only because GitHub had no runner to give a job (macOS's, at busy
+#      hours) has nothing wrong with it, and is queued again, up to four times.
 #      On a re-run that queued without a second pre-queue review wait, it watches for the new
 #      commit's review while it waits and prints its findings once kept (or notes when it wasn't
 #      done before landing).
@@ -836,6 +838,22 @@ failed_run() {
     --jq "[.[] | select(.createdAt >= \"$since\") | select(.conclusion == \"failure\" or .conclusion == \"timed_out\" or .conclusion == \"startup_failure\" or .conclusion == \"cancelled\") | select((.headBranch | test(\"/pr-$1-\")) or .headSha == \"$head\")] | first | select(. != null) | (.databaseId | tostring) + \" \" + .url" 2>/dev/null
 }
 
+# The queue's last failed run for a pull request and how many it has had since this landing began,
+# as `id count`, when nothing failed in it but GitHub finding no runner for a job. GitHub gives up
+# on a job no runner has taken in fifteen minutes (macOS's, at busy hours: 9 of the 10 runs that
+# failed the queue on 2026-12-21, .claude/rules/github.md): it's `cancelled` with no runner and no
+# steps, in a run that's a `failure` for the gate's sake. A run that was cancelled itself, by
+# someone or by CI's sweep of the queue's old runs, isn't one of these.
+no_runner() {
+  local line
+  line="$(gh run list --workflow ci.yml --event merge_group --limit 100 --json databaseId,headBranch,conclusion,createdAt \
+    --jq "[.[] | select(.createdAt >= \"$since\" and .conclusion == \"failure\" and (.headBranch | test(\"/pr-$1-\")))] | select(length > 0) | \"\(.[0].databaseId) \(length)\"" 2>/dev/null)"
+  [ -n "$line" ] || return 1
+  [ "$(gh api "repos/$repo/actions/runs/${line%% *}/jobs?per_page=100" \
+    --jq '[.jobs[] | select(.name != "gate" and .conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.[]; .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0)' 2>/dev/null)" = true ] || return 1
+  echo "$line"
+}
+
 # What's said of a pull request that can't land as it is: the run that failed (`$2`, its id and
 # address, when the caller has them; the one found otherwise), and that it's still the pull
 # request.
@@ -975,7 +993,7 @@ EOF
 # it (it still lands then, without this: the note of it is kept, and running this again takes
 # it up).
 wait_landed() {
-  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0 re_failed=0 re_state=""
+  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0 re_failed=0 re_state="" requeued=""
   while :; do
     if ! line="$(standing "$number" 2>"$log")" || [ -z "$line" ]; then
       # GitHub not answering for a moment isn't the landing's end; for five minutes it is ours.
@@ -1050,6 +1068,30 @@ EOF
       fi
       if [ "$said" = merged ]; then
         die "GitHub says the merge queue merged pull request #$number ($pr_url), and still shows it open. It's still noted: run scripts/land.sh again to see it landed." 3
+      fi
+      if [ "$why" = failed_checks ] && line="$(no_runner "$number")"; then
+        if [ "${line%% *}" = "$requeued" ]; then
+          # Queued again just now, and GitHub still shows it out for the run before.
+          if [ "$lagged" -lt 6 ]; then
+            lagged=$((lagged + 1))
+            pause
+            continue
+          fi
+          die "Pull request #$number ($pr_url) was queued again, and GitHub still doesn't show it in the queue. It's still noted: run scripts/land.sh again to see where it stands." 3
+        fi
+        if [ "${line#* }" -le 4 ]; then
+          requeued="${line%% *}"
+          echo "The merge queue put pull request #$number out because GitHub had no runner for a job, not for anything in the change: queued again (${line#* } of 4)…"
+          queue_it "$number"
+          if [ "$no_wait" = 1 ] && [ "$state" = OPEN ]; then
+            echo "Run scripts/land.sh again to see whether it has landed."
+            exit 0
+          fi
+          was="" lagged=0
+          continue
+        fi
+        rm -f "$sent"
+        die "The merge queue put pull request #$number ($pr_url) out ${line#* } times because GitHub had no runner for a job. Nothing in the change failed: run scripts/land.sh again, as it is, once GitHub has runners (githubstatus.com)."
       fi
       rm -f "$sent"
       if [ -n "$why" ]; then
