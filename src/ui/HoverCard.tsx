@@ -35,7 +35,8 @@ const GAP = 4;
 
 /** A card's state, and the handlers what it's beside takes: `show` and `hide` on the pointer's
  *  coming and going, `close` when something on it is done. `hold` keeps it up as the pointer
- *  leaves, once something on it is pressed, until it closes; `held` says whether it is. */
+ *  leaves, once something on it is pressed, until it closes; `held` says whether it is. `pin` is
+ *  a click on what it's beside: it shows at once, held. */
 export interface HoverCardState {
   anchor: MutableRefObject<HTMLElement | null>;
   open: boolean;
@@ -44,6 +45,7 @@ export interface HoverCardState {
   close: () => void;
   hold: () => void;
   held: () => boolean;
+  pin: () => void;
 }
 
 export function useHoverCard(): HoverCardState {
@@ -67,19 +69,19 @@ export function useHoverCard(): HoverCardState {
     [],
   );
 
+  const go = () => {
+    if (shown && shown !== me.current) shown.close();
+    shown = me.current;
+    setOpen(true);
+  };
   const show = () => {
     window.clearTimeout(timer.current);
-    const go = () => {
-      if (shown && shown !== me.current) {
-        // What's being written on one pressed isn't lost to the pointer passing over another.
-        if (shown.held()) return;
-        shown.close();
-      }
-      shown = me.current;
-      setOpen(true);
+    const passing = () => {
+      // What's being written on one pressed isn't lost to the pointer passing over another.
+      if (shown === me.current || !shown?.held()) go();
     };
-    if (performance.now() < warmUntil) go();
-    else timer.current = window.setTimeout(go, SHOW_MS);
+    if (performance.now() < warmUntil) passing();
+    else timer.current = window.setTimeout(passing, SHOW_MS);
   };
   const close = () => {
     window.clearTimeout(timer.current);
@@ -98,7 +100,11 @@ export function useHoverCard(): HoverCardState {
     window.clearTimeout(timer.current);
     holding.current = true;
   };
-  return { anchor, open, show, hide, close, hold, held: () => holding.current };
+  const pin = () => {
+    hold();
+    go();
+  };
+  return { anchor, open, show, hide, close, hold, held: () => holding.current, pin };
 }
 
 /** The card itself, for a component that renders it only while `card.open`: in the page's body,

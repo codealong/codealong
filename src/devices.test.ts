@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceLabel, deviceOf, floatingLanes, needsOn, replyUnavailable, shortOf, withDevices, workingOn } from './devices';
+import { connectionWords, deviceLabel, deviceOf, floatingLanes, needsOn, replyUnavailable, screenUnavailable, shortOf, withDevices, workingOn } from './devices';
 import * as fx from './testing/fixtures';
 import { DEVICES_OFF, type DeviceTag, type Lane, type Session } from './types';
 
@@ -61,6 +61,19 @@ describe('your other devices', () => {
     // A helper or a headless run at work isn't an agent of yours at work.
     const runs = [lane('/a', [session('s2', 'working'), { ...session('r1', 'working'), headless: true }, { ...session('h1', 'working'), helper: { parent: 's2' } }])];
     expect(workingOn(runs, null)).toBe(1);
+  });
+
+  it('says how a device is connected, and why its screen doesn’t open from here', () => {
+    const now = 1_790_000_000_000;
+    const screen = { host: 'sams-mac-mini.tail1234.ts.net', addresses: ['100.101.1.2'] };
+    expect(connectionWords({ online: true, via: 'tailscale', lastSeen: null }, now)).toBe('Connected on your tailnet');
+    expect(connectionWords({ online: true, via: 'iroh', lastSeen: null }, now)).toBe('Connected through iroh');
+    expect(connectionWords({ online: false, via: null, lastSeen: now - 3 * 3_600_000 }, now)).toBe('Last seen 3h ago');
+    expect(connectionWords({ online: false, via: null, lastSeen: null }, now)).toBe('Not connected');
+    // Its screen opens wherever the engine says it is, Codealong connected to it or not.
+    expect(screenUnavailable({ name: 'Mac mini', online: false, screen })).toBeNull();
+    expect(screenUnavailable({ name: 'Mac mini', online: true })).toMatch(/Mac on your tailnet/);
+    expect(screenUnavailable({ name: 'Mac mini', online: false })).toBe('Mac mini is away.');
   });
 
   it('names a device without its owner', () => {

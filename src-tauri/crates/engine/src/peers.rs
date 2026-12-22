@@ -48,10 +48,10 @@ mod personal;
 mod replication;
 mod terms;
 mod view;
-pub use view::{AskView, DeviceFound, DeviceView, DevicesView, FoundView, MeView, ProjectThere, COLORS};
+pub use view::{AskView, DeviceFound, DeviceView, DevicesView, FoundView, MeView, DeviceScreen, ProjectThere, COLORS};
 use view::{caught_up, color_of, project_here, repos_here, short_of};
 #[cfg(test)]
-use view::projects_there;
+use view::{projects_there, screen_of};
 
 const APP: &str = crate::APP_VERSION;
 /// Prefix of the refusal returned when a peer asks for an action requiring remote control while it is off.
@@ -138,6 +138,11 @@ pub struct Linked {
     /// devices from before kinds, which are Macs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Its address on your tailnet, as it last connected over it. It's the same machine's while
+    /// it's connected through iroh, which carries Codealong's messages alone, so its screen
+    /// (`DeviceScreen`) still opens from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet: Option<IpAddr>,
 }
 
 impl Linked {
@@ -300,6 +305,13 @@ struct Conn {
     /// The board (`State::boards`) its last feed was cut from, and when a feed last went to it.
     fed_board: u64,
     fed_at: Option<Instant>,
+}
+
+impl Conn {
+    /// The device's address on your tailnet, when that's what the connection is over.
+    fn tailnet(&self) -> Option<IpAddr> {
+        self.addr.filter(|_| self.via == Via::Tailscale)
+    }
 }
 
 struct Ask {
@@ -1097,7 +1109,7 @@ impl Inner {
                 Via::Test => "test",
             };
             let kind = st.conns.get(key).and_then(|c| c.kind.clone());
-            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind };
+            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind, tailnet: st.conns.get(key).and_then(Conn::tailnet) };
             if let Err(e) = self.change_linked(st, |linked| linked.push(device)) {
                 st.view_dirty = true;
                 return Err(e);
@@ -1378,13 +1390,15 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
             _ => kind,
         };
         if linked {
-            if st.linked.iter().any(|l| l.key == hex && (l.name != name || l.kind != kind)) {
-                // Only its name and kind as it says them now: one that can't be saved is a
+            let tailnet = addr.filter(|_| via == Via::Tailscale);
+            if st.linked.iter().any(|l| l.key == hex && (l.name != name || l.kind != kind || (tailnet.is_some() && l.tailnet != tailnet))) {
+                // Only its name, kind and address as they are now: one that can't be saved is a
                 // notice, and the old ones do meanwhile.
                 let _ = inner.change_linked(&mut st, |linked| {
                     if let Some(l) = linked.iter_mut().find(|l| l.key == hex) {
                         l.name = name.clone();
                         l.kind = kind.clone();
+                        l.tailnet = tailnet.or(l.tailnet);
                     }
                 });
             }
@@ -1940,7 +1954,7 @@ mod tests {
         let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| **k != peerproto::BOT_SETTINGS).map(|k| k.to_string()).collect();
         {
             let mut st = peers.0.lock();
-            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()) });
+            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None });
             st.conns.insert(key.clone(), Conn {
                 serial: 1, dialed: false, via: Via::Test, peer_user: None, addr: None,
                 tx: Out::new(tx, Closer::new(Arc::new(|| {}))), close: Closer::new(Arc::new(|| {})),
@@ -3492,9 +3506,71 @@ mod tests {
         assert!(caught_up(Some(3_000), 4_000));
     }
 
+    /// Its address on the tailnet is kept, in devices.json too, once it's connected another way or
+    /// not at all, and moves with it.
+    #[test]
+    fn a_device_keeps_the_tailnet_address_it_last_connected_from() {
+        let a = device("Book", vec![]);
+        let b = device("Mini", vec![]);
+        join(&a, &b);
+        link(&a, &b);
+        let kept = || a.peers.0.lock().linked[0].tailnet;
+        assert_eq!(kept(), None, "never connected over the tailnet");
+        let over = |via: Via, addr: Option<IpAddr>| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let dialer = TcpStream::connect(("127.0.0.1", l.local_addr().unwrap().port())).unwrap();
+            let (accepted, _) = l.accept().unwrap();
+            a.peers.0.lock().conns.clear();
+            b.peers.0.lock().conns.clear();
+            a.peers.attach(Wire::tcp(dialer).unwrap(), via, true, None, Some("sam@example.com".into()), addr);
+            b.peers.attach(Wire::tcp(accepted).unwrap(), Via::Test, false, None, Some("sam@example.com".into()), None);
+            until("the connection", || a.peers.0.lock().conns.get(&key_of(&b)).is_some_and(|c| c.via == via && c.addr == addr));
+        };
+        let at = |last: u8| Some(IpAddr::from([100, 101, 1, last]));
+        over(Via::Tailscale, at(2));
+        assert_eq!(kept(), at(2));
+        over(Via::Iroh, None);
+        assert_eq!(kept(), at(2), "it's the same machine through iroh");
+        over(Via::Tailscale, at(7));
+        assert_eq!(kept(), at(7), "it moved");
+        assert!(std::fs::read_to_string(a.dir.join("devices.json")).unwrap().contains("100.101.1.7"));
+    }
+
+    #[test]
+    fn a_devices_screen_is_where_your_tailnet_has_it_now() {
+        let node = |name: &str, last: u8, os: &str, online: bool, user: &str| tailnet::Node {
+            id: name.into(),
+            name: name.into(),
+            dns: format!("{name}.tail1234.ts.net"),
+            ips: vec![IpAddr::from([100, 101, 1, last]), format!("fd7a:115c:a1e0::{last}").parse().unwrap()],
+            os: os.into(),
+            online,
+            user: user.into(),
+        };
+        let mine = "sam@example.com";
+        let mut status = tailnet::Status {
+            running: true,
+            tailnet: mine.into(),
+            me: node("book", 1, "macOS", true, mine),
+            peers: vec![node("mini", 2, "macOS", true, mine), node("box", 3, "linux", true, mine), node("old", 4, "macOS", false, mine), node("alexs", 5, "macOS", true, "alex@example.com")],
+        };
+        let at = |last: u8| Some(IpAddr::from([100, 101, 1, last]));
+        assert_eq!(screen_of(at(2), Some(&status)), Some(DeviceScreen { host: "mini.tail1234.ts.net".into(), addresses: status.peers[0].ips.clone() }));
+        assert_eq!(screen_of(at(3), Some(&status)), None, "Linux has no Screen Sharing");
+        assert_eq!(screen_of(at(4), Some(&status)), None, "it's away");
+        assert_eq!(screen_of(at(5), Some(&status)), None, "somebody else's now");
+        assert_eq!(screen_of(at(9), Some(&status)), None, "it left the tailnet");
+        assert_eq!(screen_of(None, Some(&status)), None, "never connected over the tailnet");
+        // A tailnet without MagicDNS names no machine: its address does.
+        status.peers[0].dns = String::new();
+        assert_eq!(screen_of(at(2), Some(&status)).unwrap().host, "100.101.1.2");
+        status.running = false;
+        assert_eq!(screen_of(at(2), Some(&status)), None, "Tailscale is off here");
+    }
+
     #[test]
     fn devices_have_a_color_their_key_picks_until_you_choose() {
-        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None };
+        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None, tailnet: None };
         // The same key picks the same color everywhere, never red or gray.
         assert_eq!(color_of(&l("00ab", None)), "purple");
         assert_eq!(color_of(&l("01ab", None)), "teal");
@@ -3680,7 +3756,7 @@ mod tests {
             old_lane.repo_slug = Some("acme/app".into());
             old_lane.project = "OldProject".into();
             let mut st = a.peers.0.lock();
-            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None });
+            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None, tailnet: None });
             st.replicas.insert(
                 old_key.clone(),
                 Cached { last_seen: 10, fed_at: 10, replica: Replica { lanes: vec![old_lane], archived_on_demand: false, ..Replica::default() }, ..Default::default() },
@@ -4061,7 +4137,7 @@ mod tests {
         {
             let mut st = State::default();
             let dev_key = "mac-reconn".to_string();
-            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()) });
+            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None });
             let (tx, rx) = sync_channel::<Going>(4);
             let modern_knows: Vec<String> = peerproto::KNOWS.into_iter().map(String::from).collect();
             st.conns.insert(

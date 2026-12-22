@@ -1109,8 +1109,8 @@ mod tests {
     }
 }
 
-/// Nothing asks on Windows: only macOS answers Chrome's prompt for Codealong's own connections to it
-/// (devtools/allow.rs), which is what reads them.
+/// Nothing asks on Windows: what reads them is only macOS's, the answer to Chrome's prompt for
+/// Codealong's own connections to it (devtools/allow.rs) and Screen Sharing (the app's screens.rs).
 pub fn sockets_on(_port: u16) -> Vec<super::Socket> {
     Vec::new()
 }

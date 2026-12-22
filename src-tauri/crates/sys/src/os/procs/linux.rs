@@ -613,8 +613,8 @@ pub fn exec_keeping(exe: &Path, args: &[std::ffi::OsString], env: &[(std::ffi::O
     become_it.exec()
 }
 
-/// Nothing asks on Linux: only macOS answers Chrome's prompt for Codealong's own connections to it
-/// (devtools/allow.rs), which is what reads them.
+/// Nothing asks on Linux: what reads them is only macOS's, the answer to Chrome's prompt for
+/// Codealong's own connections to it (devtools/allow.rs) and Screen Sharing (the app's screens.rs).
 pub fn sockets_on(_port: u16) -> Vec<super::Socket> {
     Vec::new()
 }

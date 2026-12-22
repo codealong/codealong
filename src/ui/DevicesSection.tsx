@@ -7,14 +7,16 @@
 
 import { useEffect, useState } from 'react';
 import { below, showContextMenu } from '../contextMenu';
-import { answerLink, askAgent, deviceLinkCode, linkCodeQr, linkDevice, linkWithCode, setDeviceColor, unlinkDevice } from '../api';
+import { answerLink, askAgent, deviceLinkCode, linkCodeQr, linkDevice, linkWithCode, openScreen, setDeviceColor, unlinkDevice } from '../api';
 import { iphoneTask, syncProjectsTask } from '../agentTasks';
+import { connectionWords, screenUnavailable } from '../devices';
 import { agoPhrase } from '../format';
 import { COLOR_WORD } from '../todos';
-import type { Config, DevicesCfg, DevicesView, DeviceView, LabelColor, Rank } from '../types';
+import type { Config, DeviceScreen, DevicesCfg, DevicesView, DeviceView, LabelColor, Rank } from '../types';
 import { DEVICES_OFF, LABEL_COLORS } from '../types';
 import { PersonSettings } from './PersonSettings';
 import { LoadTag } from './LoadTag';
+import { screenTitle } from './MachineChip';
 import { Button, CheckBox, Seg } from './primitives';
 import { errorText } from '../report';
 import { platform } from '../platform';
@@ -174,6 +176,7 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
               // The engine refuses a color it can't save, and says why here.
               onColor={(color) => void run('color', () => setDeviceColor(dev.key, color).then(() => null))}
               onUnlink={() => void run('unlink', () => unlinkDevice(dev.key).then(() => `Unlinked ${dev.name}.`))}
+              onScreen={(screen) => void run('screen', () => openScreen(dev.name, screen).then(() => null))}
             />
           ))}
           {view.phones.map((p) => (
@@ -267,8 +270,7 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
   );
 }
 
-function DeviceCard({ dev, now, busy, onColor, onUnlink }: { dev: DeviceView; now: number; busy: boolean; onColor: (color: LabelColor) => void; onUnlink: () => void }) {
-  const where = dev.online ? (dev.via === 'iroh' ? 'Connected through iroh' : 'Connected on your tailnet') : dev.lastSeen ? `Last seen ${agoPhrase(dev.lastSeen, now)}` : 'Not connected';
+function DeviceCard({ dev, now, busy, onColor, onUnlink, onScreen }: { dev: DeviceView; now: number; busy: boolean; onColor: (color: LabelColor) => void; onUnlink: () => void; onScreen: (screen: DeviceScreen) => void }) {
   // Its projects come with its worktrees, so there's nothing to match until it has sent them.
   const projects = dev.projects ?? [];
   return (
@@ -285,7 +287,7 @@ function DeviceCard({ dev, now, busy, onColor, onUnlink }: { dev: DeviceView; no
           <i className={`ca-labeldot is-${dev.color}`} aria-hidden="true" />
         </button>
         <span className="ca-ucard-name ca-device-name">{dev.name}</span>
-        <span className="ca-ucard-plan">{where}</span>
+        <span className="ca-ucard-plan">{connectionWords(dev, now)}</span>
         <span className="ca-acct-tags">
           {dev.load && <LoadTag load={dev.load} name={dev.name} plain />}
           {dev.automations && (
@@ -300,6 +302,11 @@ function DeviceCard({ dev, now, busy, onColor, onUnlink }: { dev: DeviceView; no
       </div>
       {!dev.linkedBack && <p className="ca-acct-note">{dev.name} doesn't have this device linked any more. Unlink it here, then link again.</p>}
       <div className="ca-acct-actions">
+        {platform() === 'mac' && (
+          <Button size="sm" icon="screen-share" disabled={busy || !dev.screen} title={screenUnavailable(dev) ?? screenTitle(dev.name)} onClick={() => dev.screen && onScreen(dev.screen)}>
+            Open screen sharing
+          </Button>
+        )}
         <Button
           size="sm"
           icon="folder"

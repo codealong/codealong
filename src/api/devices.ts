@@ -1,6 +1,6 @@
 // Peer devices: discovery, linking, colors, and cross-device search (peers.rs).
 
-import type { DeviceFound, DevicesView, LabelColor, SignInRun } from '../types';
+import type { DeviceFound, DeviceScreen, DevicesView, LabelColor, SignInRun } from '../types';
 import { appCall, serverCall, inTauri, onServerEvent } from './core';
 
 /** Your other devices as the engine sees them now; null outside the app. */
@@ -72,4 +72,11 @@ export async function deviceSignInState(device: string, id: string): Promise<Sig
 /** Stops a sign-in running on another device. */
 export async function deviceSignInCancel(device: string, id: string): Promise<void> {
   await serverCall('device_sign_in_cancel', { device, id });
+}
+
+/** Shows another of your Macs' screens in macOS's Screen Sharing: the window already open on it,
+ *  else a new one (screens.rs). `name` is what to call it in what went wrong. */
+export async function openScreen(name: string, screen: DeviceScreen): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_screen', { name, screen });
 }
