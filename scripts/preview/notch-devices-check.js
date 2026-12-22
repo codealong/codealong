@@ -81,14 +81,14 @@
       check('a click opens the notch on it', is('session') && is('open'), title());
       check('read through session_at', sent('session_at').some(function (a) { return a.key === theirs.key; }));
       check('it can be kept on the desktop', !!keep());
-      check('its header says the device', badge() === 'On ' + theirs.device.name, badge() || 'none');
+      check('its header says the device', badge() === theirs.device.name, badge() || 'none');
       check('run by Codealong there, its header still has Main window', !!toMain());
       pill(next.key).click();
       return until(function () { return is('session') && title().indexOf(next.title.slice(0, 20)) === 0; }, 5000, 'the device’s next session');
     })
     .then(function () { return wait(400); })
     .then(function () {
-      check('going on to another of the device’s, it still says the device', badge() === 'On ' + next.device.name, badge() || 'none');
+      check('going on to another of the device’s, it still says the device', badge() === next.device.name, badge() || 'none');
       var shows = calls('show_main').length;
       pill(theirs.key).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
       pill(theirs.key).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));

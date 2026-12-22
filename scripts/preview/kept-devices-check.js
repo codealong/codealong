@@ -21,7 +21,7 @@
     .then(function () { return wait(400); })
     .then(function () {
       check('it shows the device’s session', title().indexOf(theirs.session.title.slice(0, 20)) === 0, title() || document.body.textContent.slice(0, 200));
-      check('its header says the device', badge() === 'On ' + theirs.lane.device.name, badge() || 'none');
+      check('its header says the device', badge() === theirs.lane.device.name, badge() || 'none');
       check('it isn’t taken for gone', document.body.textContent.indexOf('isn’t on the board any more') < 0);
       done();
     })

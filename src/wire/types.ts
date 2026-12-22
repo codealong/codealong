@@ -2422,6 +2422,13 @@ export type DeviceFound = { device: string, name: string, found: Found | null, e
 
 export type DeviceReport = { cost: TokenReport, analytics: Analytics | null, };
 
+export type DeviceScreen = { 
+/**
+ * Its MagicDNS name, by which Screen Sharing keeps its connections and passwords; its address
+ * where the tailnet names none.
+ */
+host: string, addresses: Array<string>, };
+
 export type DeviceTag = { name: string, short: string, 
 /**
  * One of the label colors: gray, red, pink, purple, indigo, blue, teal, green.
@@ -2451,7 +2458,12 @@ terminals?: boolean,
  * Its sessions run commands asked from here (`Run` on a shell block, `!` in the box, and
  * allowing `Run in your terminal` prompts: `proto::MAC_RUN`).
  */
-runs?: boolean, loading: boolean, usage: Array<Usage>, 
+runs?: boolean, 
+/**
+ * Where its screen opens from here, in macOS's Screen Sharing (the app's screens.rs): a Mac
+ * of yours, up on your tailnet now.
+ */
+screen?: DeviceScreen, loading: boolean, usage: Array<Usage>, 
 /**
  * `mac`, `phone` or `tablet` (`peerproto::MAC`…).
  */

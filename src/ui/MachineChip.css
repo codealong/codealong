@@ -1,0 +1,17 @@
+/* The card on the machine a session is on (MachineChip.tsx): its name and how busy it is, how it's
+   connected, and its screen. */
+
+/* Over HoverCard.css's width, which comes later in the sheet. */
+.ca-hovercard.ca-machinecard {
+  width: 260px;
+}
+.ca-machinecard-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-body-strong);
+}
+.ca-machinecard-screen {
+  justify-self: start;
+  margin-top: var(--space-1);
+}

@@ -2,6 +2,7 @@
 // `@<short>:` in front of every lane id and session key, so which device something is on can be
 // read off its key, and a click on it goes back to that device.
 
+import { agoPhrase } from './format';
 import { unattended } from './lanes';
 import type { Board, DevicesCfg, DeviceView, DevicesView, Lane, Session } from './types';
 
@@ -19,6 +20,19 @@ export function replyUnavailable(d: DeviceView | null | undefined, bot: boolean)
   if (bot && !d.delegation) return `Update Codealong on ${d.name} to write to its bots from here.`;
   if (!d.remoteControl) return `To send from here, turn on “Let my linked devices act on sessions here” in Settings › Devices on ${d.name}.`;
   return null;
+}
+
+/** Whether a linked device is connected, and how, or when it last was. */
+export function connectionWords(d: Pick<DeviceView, 'online' | 'via' | 'lastSeen'>, now: number): string {
+  if (d.online) return d.via === 'iroh' ? 'Connected through iroh' : 'Connected on your tailnet';
+  return d.lastSeen ? `Last seen ${agoPhrase(d.lastSeen, now)}` : 'Not connected';
+}
+
+/** Why another device's screen can't be opened from here, where it can't: the engine says where it
+ *  is (peers/view.rs `screen_of`) only for a Mac that's up on your tailnet. */
+export function screenUnavailable(d: Pick<DeviceView, 'name' | 'online' | 'screen'>): string | null {
+  if (d.screen) return null;
+  return d.online ? 'Screen sharing opens from here for a Mac on your tailnet.' : `${d.name} is away.`;
 }
 
 /** The linked device a lane id or session key is on, when it's another device's. */

@@ -60,7 +60,7 @@
   until(function () { return !!shown() && !!theirs; }, 15000, 'a session shown')
     .then(function () { return until(function () { return badge() !== ''; }, 3000, 'the device’s session').catch(function () {}); })
     .then(function () {
-      check('another device’s session waits here, the longest wait first', badge() === 'On Mac mini', badge() || 'no badge');
+      check('another device’s session waits here, the longest wait first', badge() === 'Mac mini', badge() || 'no badge');
       return Promise.all([real('get_board', {}), real('devices', {})]);
     })
     .then(function (both) {

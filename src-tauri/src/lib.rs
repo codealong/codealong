@@ -27,12 +27,12 @@ mod bin_check {
 pub(crate) use codealong_engine::{
     api, attachments, barfeed, boards, build_info, calls, chrome, cli, config, ear,
     editors, emblems, engine, geometry, harness, improve_model, install, irohnet, launch, listen,
-    load, model, peerfeed, perf, prdiff, procs, schedules, serve, server, session_target, shown, snapshot, sounds, start,
+    load, model, peerfeed, peers, perf, prdiff, procs, schedules, serve, server, session_target, shown, snapshot, sounds, start,
     starting, store, todos, util, views, windowfeed, zoom_scale,
 };
 #[cfg(test)]
 pub(crate) use codealong_engine::{
-    experiments, ledger, mcp, peers, resets, shortcut, signin, teamfile, training,
+    experiments, ledger, mcp, resets, shortcut, signin, teamfile, training,
 };
 
 mod app_commands;
@@ -61,6 +61,7 @@ mod peek;
 mod place_cmd;
 mod pointer;
 mod quick;
+mod screens;
 mod sentfiles;
 mod updates;
 mod view;

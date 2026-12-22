@@ -31,6 +31,7 @@
         "key": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
         "short": "9f8e7d6c5b",
         "name": "Mac mini",
+        "screen": { "host": "sams-mac-mini.tail1234.ts.net", "addresses": ["100.101.1.2"] },
         "online": true,
         "via": "tailscale",
         "since": 1790500000000,

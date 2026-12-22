@@ -14,6 +14,7 @@ paths:
   - "src-tauri/crates/engine/src/actions/linked.rs"
   - "src-tauri/crates/engine/src/actions/terminals.rs"
   - "src-tauri/crates/engine/src/todos/sync.rs"
+  - "src-tauri/src/screens.rs"
   - "src-tauri/peer/**"
 ---
 
@@ -50,6 +51,25 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
 - Sends from another device to real sessions are fine to test, with remote control on.
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
   (`crates/engine/src/devicekey.rs`).
+
+## A Mac's screen
+
+`src/screens.rs` opens another Mac's screen in Screen Sharing 7.1 (macOS 27.2, read from its code
+and tried between two Macs, 2026-12-22):
+
+- It takes `vnc://<host>` links and nothing else: its dictionary has only `GetURL`. A link never
+  brings up the session it already has on that host; `openSessionForURL:` compares it with none and
+  adds a session. While one is still asking you to sign in, though, a second link added nothing.
+- Each session is one TCP connection of the app's own process to port 5900 there, from the moment
+  it asks you to sign in, on an IPv6 socket even to an IPv4 address. `sockets_on` finds it.
+- The window that asks you to sign in has no title. It keeps connections and passwords by the
+  host as the link wrote it, so the link has the MagicDNS name, not the address.
+- Asked to come forward with no window open (`open -b`), it shows its Connections window; with one,
+  only that.
+- `a_real_screen_is_found_and_raised` (screens.rs, by hand) tries the lookup on a real one.
+
+Its address there is the one its last connection over Tailscale came from (`Linked::tailnet`), kept
+since iroh often carries the connection between two devices that are both on the tailnet.
 
 ## Offline desktop boards
 
