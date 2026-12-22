@@ -214,7 +214,7 @@ pub struct Said {
 
 /// How long a line of yours is held back once it's settled, for the Mac's words of the same time
 /// to settle too: they come within a second or so of the end of their stretch.
-const HOLD_MS: i64 = 3000;
+pub const HOLD_MS: i64 = 3000;
 
 /// How long one is held in a talk (`Repeats::quick`), when the Mac has made a sound but no words
 /// of its have come: they show as they're being said about a second behind (`SAYING_LAG_MS`), by
