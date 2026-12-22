@@ -4,6 +4,8 @@
 // device's badge on the session's row keeps its chip.
 // @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/reply-device-check.js
 (function () {
+  // This is on a two-line row: one line leaves it to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   var fire = function (el, type) { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1 })); };
   var row = function () { return all('.ca-lane.is-agent').filter(function (r) { return !r.classList.contains('is-away') && !!r.querySelector('.ca-devbadge'); })[0]; };
   var badge = function () { return q('.ca-composer-buttons > .ca-devbadge'); };

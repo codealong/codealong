@@ -36,6 +36,10 @@ describe('prStand', () => {
     expect(prStand(pr({ state: 'approved' }))).toMatchObject({ icon: 'pr-approved', says: null });
     expect(prStand(pr({})).says).toBeNull();
   });
+  it('leaves changes to their reviewer once asked to look again, and counts no approval of an earlier commit', () => {
+    expect(prStand({ ...pr({ state: 'changes' }), turn: { kind: 'rereviewAsked', who: 'ana' } as never })).toMatchObject({ tone: 'plain', says: null });
+    expect(prStand(pr({ state: 'approved', staleApproval: { by: ['ana'], commit: 'abc1234' } as Pr['staleApproval'] }))).toMatchObject({ icon: 'pr', tone: 'plain' });
+  });
   it('puts the one that needs something first, and ended ones last', () => {
     const list = [pr({ state: 'merged' }), pr({ state: 'draft' }), pr({ state: 'approved' }), pr({ state: 'changes' })];
     expect(worstFirst(list).map((p) => p.state)).toEqual(['changes', 'approved', 'draft', 'merged']);

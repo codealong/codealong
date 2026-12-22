@@ -11,6 +11,8 @@
 // and they go at once.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/suggest-check.js
 (function () {
+  // This is on a two-line row: one line leaves it to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // This runs before the app's script: the board it gets has one turn that ended, made from a
   // real session on this device that runs (a send to one that does not resumes it instead), with
   // three suggested replies, and nothing else waiting.

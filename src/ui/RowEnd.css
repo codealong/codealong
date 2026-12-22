@@ -5,11 +5,37 @@
   flex: none;
   align-items: center;
   gap: 6px;
+  max-width: 64%;
   height: 20px;
   margin-left: auto;
   font: var(--type-meta);
   color: var(--ink-3);
   white-space: nowrap;
+}
+/* Laid out from the right: what doesn't fit wraps whole onto a line that's cut off. */
+.ca-rowend-words {
+  display: flex;
+  flex: 0 1 auto;
+  flex-flow: row-reverse wrap;
+  gap: 0 6px;
+  min-width: 0;
+  height: 20px;
+  overflow: clip;
+}
+.ca-rowend-words > * {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+}
+.ca-rowend-who {
+  gap: 6px;
+}
+.ca-rowend-words:not(:has(> :not(:empty))),
+.ca-rowend-who:empty {
+  display: none;
+}
+.ca-rowend > :not(.ca-rowend-words) {
+  flex: none;
 }
 .ca-rowend-word.is-alert { color: var(--alert); }
 .ca-rowend-word.is-attn { color: var(--attn); }

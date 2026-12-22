@@ -9,7 +9,7 @@ import { useContext, useMemo, useState, type MouseEvent } from 'react';
 import { ago } from '../format';
 import { isOpenPr } from '../lanes';
 import { prRefOf } from '../prLinks';
-import { prStand, worstFirst } from '../prStatus';
+import { prStand, staleWords, worstFirst } from '../prStatus';
 import type { Pr, PrItem } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { BoardPrs, cx, Icon, PR_WORD } from './primitives';
@@ -21,7 +21,7 @@ export interface PrActs {
   onOpen?: (pr: Pr) => void;
 }
 
-type RowPr = Pr & Partial<Pick<PrItem, 'repo' | 'reviewRequested' | 'reviewersAsked' | 'deploy'>>;
+type RowPr = Pr & Partial<Pick<PrItem, 'repo' | 'reviewRequested' | 'reviewersAsked' | 'deploy' | 'turn'>>;
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -49,7 +49,14 @@ export function SessionPrs({ prs, sessionKey, now, acts }: { prs: readonly RowPr
   return open.length === 1 ? <OnePr pr={open[0]} acts={acts} /> : <ManyPrs open={open} sessionKey={sessionKey} now={now} acts={acts} />;
 }
 
-const said = (pr: RowPr) => `#${pr.number} ${prStand(pr).says ?? PR_WORD[pr.state]}: ${pr.title}`;
+/** Where a PR stands in words, its state's where nothing holds it up. */
+function standWords(pr: RowPr): string {
+  if (staleWords(pr)) return prStand(pr).says ?? 'Approved before its latest commits';
+  if (pr.state === 'changes') return prStand(pr).says ?? 'Re-review asked for';
+  return prStand(pr).says ?? PR_WORD[pr.state];
+}
+
+const said = (pr: RowPr) => `#${pr.number} ${standWords(pr)}: ${pr.title}`;
 
 function OnePr({ pr, acts }: { pr: RowPr; acts: PrActs }) {
   const ref = prRefOf(pr.url);
@@ -160,7 +167,7 @@ function PrLine({ pr, now, card, acts }: { pr: RowPr; now: number; card: HoverCa
             {!over && (
               <>
                 {' · '}
-                <b className={`is-${stand.tone}`}>{stand.says ?? PR_WORD[pr.state]}</b>
+                <b className={`is-${stand.tone}`}>{standWords(pr)}</b>
                 {prFactWords(pr).map((w) => ` · ${w}`)}
               </>
             )}
