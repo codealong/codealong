@@ -2,7 +2,8 @@
 // you open next, since the panel beside the list has the rest. In order, what its heading and glyph
 // don't say (insights.ts `rowWords`), who works for it (`children`), its labels as dots, and then
 // two columns that line up down the list: where it is and its PRs (SessionPrs.tsx). Something wrong
-// is a pill, and everything else is grey words or an icon.
+// is a pill, and everything else is grey words or an icon. Short of room the words drop off whole
+// from the left, and the title and the two columns stay.
 
 import { useContext, type ReactNode } from 'react';
 import { rowWords, type RowWord } from '../insights';
@@ -69,10 +70,13 @@ export function RowEnd({ s, lane, now, prs, prActs, place, named, onFilterLabel,
   const labels = s.labels ?? [];
   return (
     <span className="ca-rowend">
-      <ProviderFlagChip session={s} />
-      {children}
-      {rowWords(s).map((w) => <Word key={w.label} w={w} />)}
-      <PrWords prs={prs} />
+      {/* From the right, so that short of room who works for it goes first, then the words. */}
+      <span className="ca-rowend-words">
+        <PrWords prs={prs} />
+        {rowWords(s).reverse().map((w) => <Word key={w.label} w={w} />)}
+        <ProviderFlagChip session={s} />
+        <span className="ca-rowend-who">{children}</span>
+      </span>
       {labels.length > 0 && (
         <span className="ca-rowend-labels">
           {labels.map((l) => (

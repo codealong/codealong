@@ -4,6 +4,8 @@
 // structured answers, and dismisses asks cleanly.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-ask-check.js
 (function () {
+  // This is on a two-line row: one line leaves it to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   window.__BOTS__ = { asking: true };
   localStorage.setItem('codealong.project', 'All projects');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };

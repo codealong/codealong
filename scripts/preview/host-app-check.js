@@ -90,12 +90,12 @@
       });
     })
     .then(function () {
-      // Switch to one-line rows and confirm the host app chip still appears.
+      // Switch to one-line rows and confirm they leave the host app to the panel (RowEnd.tsx).
       return until(function () { return viewChoice('One line', 'Rows'); }, 3000, 'One line toggle behind View').then(function (rowsBtn) {
         rowsBtn.click();
         return until(function () { return rowEl() && rowEl().classList.contains('is-slim'); }, 3000, 'row did not switch to slim').then(function () {
           var slimChip = q('.ca-hostappchip', rowEl());
-          check('slim row still shows the host app chip', !!slimChip && slimChip.textContent.trim() === appName, slimChip ? slimChip.textContent : 'none');
+          check('a one-line row leaves the host app to its panel', !slimChip, slimChip ? slimChip.textContent : 'none');
         });
       });
     })

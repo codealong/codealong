@@ -4,6 +4,8 @@
 // in its menu, asks the engine and makes it Your turn at once, its chip gone.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/agent-seen-check.js
 (function () {
+  // This is on a two-line row: one line leaves it to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // This runs before the app's script: the board it gets has two turns that ended and were seen,
   // one of them by its agent, made from real sessions on this device that aren't pinned (which
   // list apart).

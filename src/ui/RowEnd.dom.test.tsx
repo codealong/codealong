@@ -46,7 +46,7 @@ function mount({ session = {}, lane = {}, prs = [], all = prs, acts = {}, shown 
 describe('the end of a one-line row', () => {
   it('has a place for the repo and one for its PRs, empty or not, so they line up', () => {
     const end = mount().querySelector('.ca-rowend')!;
-    expect([...end.children].map((c) => c.className)).toEqual(['ca-rowend-place', 'ca-rowend-pr']);
+    expect([...end.children].map((c) => c.className)).toEqual(['ca-rowend-words', 'ca-rowend-place', 'ca-rowend-pr']);
     expect(end.textContent).toBe('');
   });
 
