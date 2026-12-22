@@ -30,6 +30,8 @@ import { DueChip, LabelChip, TodoGlyph } from './TodoBits';
 import { descriptionLine } from './DescriptionEditor';
 import { useRowDrag, type DragProps } from './useRowDrag';
 import { cmd } from '../platform';
+import { todoSays } from '../rowEnds';
+import { TodoEnd } from './TodoEnd';
 
 /** How much each todo's row says: when it's due, its labels, sessions, worktree and PR on a second
  *  line, or one line with them at the end, as many as fit. */
@@ -188,8 +190,8 @@ interface TodoRowProps {
 }
 
 /** A todo in the list: its title and the start of its description, then when it's due, its labels,
- *  what it waits on, the sessions on it and the worktrees and PR it's in. On one line (`slim`)
- *  they follow its title at the line's end, the last giving way first, its PR always shown. */
+ *  what it waits on, the sessions on it and the worktrees and PR it's in. On one line (`slim`) its
+ *  title is followed by what it waits on, then TodoEnd.tsx. */
 function TodoRow({ item, section, domId, now, slim, added, selected, onSelect, onOpen, onContextMenu, onOpenSession, onShowPr, onOpenPr, onFilterLabel, blocked, hint, drag, under }: TodoRowProps) {
   const { todo } = item;
   const shownProject = useContext(ProjectShown);
@@ -198,6 +200,7 @@ function TodoRow({ item, section, domId, now, slim, added, selected, onSelect, o
   const { shown: sessions, rest: moreSessions } = todoRowSessions(item.sessions, slim);
   const lanes = todoRowLanes(item.places.map((p) => p.lane), todo.project, shownProject, under);
   const waiting = todo.pending.length > 0;
+  const says = todoSays(todo, blocked);
   const attached = attachmentsIn(todo.description);
   const chips = (
     <>
@@ -278,15 +281,9 @@ function TodoRow({ item, section, domId, now, slim, added, selected, onSelect, o
       <div className="ca-seg ca-seg-main">
         <div className="ca-lane-line1">
           <span className="ca-lane-headline ca-todorow-title">{todo.title || 'Untitled'}</span>
-          {detail && <span className="ca-lane-detail">{detail}</span>}
+          {(slim ? says : detail) && <span className="ca-lane-detail">{slim ? says : detail}</span>}
           {slim && (
-            <>
-              <span className="ca-chips ca-lane-tags">
-                {chips}
-                {places}
-              </span>
-              {prChip}
-            </>
+            <TodoEnd item={item} now={now} hint={hint} onOpenSession={onOpenSession} onShowPr={onShowPr} onOpenPr={onOpenPr} onFilterLabel={onFilterLabel} />
           )}
         </div>
         {!slim && (

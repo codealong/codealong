@@ -22,7 +22,7 @@ import { AGES, FIND_IN, READING, saidView, VIEWS } from '../mainViews';
 import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
 import { inProject } from '../quick';
-import { scheduleOf } from '../schedules';
+import { scheduleOf, scheduleProject } from '../schedules';
 import { SNOOZED_PINS, SNOOZED_PR_PINS, type useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
 import { sessionPin } from '../menus/shared';
@@ -49,6 +49,7 @@ import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
+import { PrsElsewhere } from './SessionPrs';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
 import { SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
@@ -562,6 +563,7 @@ export function MainBoardList(p: MainBoardListProps) {
             sessionShown={!!scheduleSessionShown}
             sessionTitle={sessionTitle}
             botName={(id) => board.bots?.find((b) => b.id === id)?.name ?? null}
+            projectOf={(s) => scheduleProject(s, board.lanes, board.bots)}
             showFinished={showFinished}
             onToggleFinished={() => setShowFinished(!showFinished)}
             // A press on the row whose panel shows a worktree, or a session, in its place brings its own back.
@@ -806,7 +808,11 @@ export function MainBoardList(p: MainBoardListProps) {
     </main>
   );
   // A chip of a worktree's own PR says what the board knows of it (chips.tsx `BoardPrs`).
-  return <BoardPrs.Provider value={prsByUrl}>{list}</BoardPrs.Provider>;
+  return (
+    <BoardPrs.Provider value={prsByUrl}>
+      <PrsElsewhere.Provider value={prsElsewhere}>{list}</PrsElsewhere.Provider>
+    </BoardPrs.Provider>
+  );
 }
 
 function ArchivedBotsToggle({ checked, onChange, unfold }: { checked: boolean; onChange: (show: boolean) => void; unfold: (id: string) => void }) {

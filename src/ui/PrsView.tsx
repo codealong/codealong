@@ -23,7 +23,8 @@ import { absolute, ago, count } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { helpsAnAgent, listedStatus } from '../lanes';
-import { asksYou, heldForAgent, prFlag, type PrPrimary } from '../prStatus';
+import { asksYou, heldForAgent, prFlag, prPills, prStand, type PrPrimary } from '../prStatus';
+import { prEndWord } from '../rowEnds';
 import type { GitInfo, Lane, PrItem, Session } from '../types';
 import { rowsOptions, type RowLines } from './ListBar';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
@@ -33,6 +34,7 @@ import { ProjectSaidHere } from './ProjectSaid';
 import { cx, HarnessChip, Icon, MoreChip, PR_ICON, PR_WORD, RepoChip, Row, SectionHeader, WorktreeChip } from './primitives';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { SnoozeChip } from './LaneRow';
+import { EndWords, ProjectTile } from './RowEnd';
 import { useRowDrag, type DragProps } from './useRowDrag';
 import { cmd } from '../platform';
 
@@ -272,11 +274,22 @@ export function PrGlyph({ pr }: { pr: PrItem }) {
   );
 }
 
+/** On one line its icon says where it stands too, in color only where that's yours to fix. */
+function PrStandGlyph({ pr }: { pr: PrItem }) {
+  const st = prStand(pr);
+  const tone = !pr.mine && (st.tone === 'alert' || st.tone === 'attn') ? 'plain' : st.tone;
+  return (
+    <span className={`ca-prglyph is-${tone}`} title={PR_WORD[pr.state]}>
+      <Icon name={st.icon} size={14} stroke={1.75} />
+    </span>
+  );
+}
+
 interface PrRowProps {
   item: PrRowItem;
   domId: string;
   now: number;
-  /** On one line: its number, title and labels, then its standing and size at the end. */
+  /** On one line: its number and title, then whose move it is and its project (rowEnds.ts). */
   slim: boolean;
   /** Sorted by when opened, its age says when it was opened, not when it was last updated. */
   opened: boolean;
@@ -331,7 +344,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
       onMenu={onContextMenu}
     >
       <div className="ca-seg ca-seg-glyph">
-        <PrGlyph pr={pr} />
+        {slim ? <PrStandGlyph pr={pr} /> : <PrGlyph pr={pr} />}
       </div>
       <div className="ca-seg ca-seg-main">
         <div className="ca-lane-line1">
@@ -340,16 +353,13 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
             {pr.title}
           </span>
           {slim ? (
-            <>
-              <span className="ca-chips ca-lane-tags">
+            <span className="ca-rowend">
+              <span className="ca-rowend-words">
+                <EndWords word={prEndWord(pr, section)} title={prPills(pr).map((p) => p.title || p.text).join('\n')} />
                 {snooze}
-                <PrLabels labels={pr.labels} />
               </span>
-              <span className="ca-prrow-end">
-                {repo}
-                <PrPills pr={pr} omit={omit} />
-              </span>
-            </>
+              <ProjectTile project={pr.project} repo={under === 'repo' ? undefined : pr.repo} title={pr.repoSlug} />
+            </span>
           ) : (
             <PrLabels labels={pr.labels} />
           )}

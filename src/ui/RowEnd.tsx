@@ -1,14 +1,16 @@
-// The end of a session's one-line row (LaneRow.tsx `AgentRow`): only what would change which row
+// The end of a one-line row: a session's (LaneRow.tsx `AgentRow`), and the pieces a PR's, a todo's
+// and a schedule's are made of (`EndWords`, `ProjectTile`, `LabelDots`; rowEnds.ts has their words). Only what would change which row
 // you open next, since the panel beside the list has the rest. In order, what its heading and glyph
 // don't say (insights.ts `rowWords`), who works for it (`children`), its labels as dots, and then
 // two columns that line up down the list: where it is and its PRs (SessionPrs.tsx). Something wrong
 // is a pill, and everything else is grey words or an icon. Short of room the words drop off whole
 // from the left, and the title and the two columns stay.
 
-import { useContext, type ReactNode } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
 import { rowWords, type RowWord } from '../insights';
 import { prStand } from '../prStatus';
 import { ALL_PROJECTS } from '../quick';
+import type { EndWord } from '../rowEnds';
 import { worktreeChipParts } from '../rowSignal';
 import type { Label, Lane, Session } from '../types';
 import { ProjectIcon, ProjectShown, useProjectAvatar, useProjectSaid } from './ProjectSaid';
@@ -56,6 +58,48 @@ function Place({ lane, session, named }: { lane: Lane; session: Session; named: 
   );
 }
 
+/** A project's picture on a row under every project, or a folder; nothing under one, where it would be
+ *  on every row, but the `repo` where the row has one to say. */
+export function ProjectTile({ project, repo, title }: { project: string | null | undefined; repo?: string; title?: string }) {
+  const shown = useContext(ProjectShown);
+  const avatar = useProjectAvatar(project);
+  const one = shown !== null && shown !== ALL_PROJECTS;
+  return (
+    <span className="ca-rowend-place" title={title ?? project ?? undefined}>
+      {one ? repo && <span className="ca-rowend-repo">{shortRepo(repo, project)}</span> : project && (avatar ? <ProjectIcon src={avatar} size={14} fallback={<Icon name="folder" size={14} />} /> : <Icon name="folder" size={14} />)}
+    </span>
+  );
+}
+
+/** Words of a row's end, or none. */
+export function EndWords({ word, title }: { word: EndWord | null; title?: string }) {
+  return word && <span className={cx('ca-rowend-word', word.tone && `is-${word.tone}`)} title={title}>{word.text}</span>;
+}
+
+export function LabelDots({ labels, onFilter }: { labels: readonly Pick<Label, 'id' | 'name' | 'color'>[]; onFilter?: (label: Label) => void }) {
+  if (labels.length === 0) return null;
+  return (
+    <span className="ca-rowend-labels">
+      {labels.map((l) => (
+        <i
+          key={l.id}
+          className={cx('ca-labeldot', `is-${l.color}`)}
+          role="img"
+          aria-label={l.name}
+          title={onFilter ? `Labelled ${l.name}. Double-click to show only “${l.name}”.` : `Labelled ${l.name}`}
+          onDoubleClick={
+            onFilter &&
+            ((e) => {
+              e.stopPropagation();
+              onFilter(l as Label);
+            })
+          }
+        />
+      ))}
+    </span>
+  );
+}
+
 interface RowEndProps {
   s: Session;
   lane: Lane;
@@ -70,7 +114,7 @@ interface RowEndProps {
 }
 
 export function RowEnd({ s, lane, now, prs, prActs, place, named, onFilterLabel, children }: RowEndProps) {
-  const labels = s.labels ?? [];
+  const keys = useMemo(() => [s.key], [s.key]);
   return (
     <span className="ca-rowend">
       {/* From the right, so that short of room who works for it goes first, then the words. */}
@@ -80,28 +124,9 @@ export function RowEnd({ s, lane, now, prs, prActs, place, named, onFilterLabel,
         <ProviderFlagChip session={s} />
         <span className="ca-rowend-who">{children}</span>
       </span>
-      {labels.length > 0 && (
-        <span className="ca-rowend-labels">
-          {labels.map((l) => (
-            <i
-              key={l.id}
-              className={cx('ca-labeldot', `is-${l.color}`)}
-              role="img"
-              aria-label={l.name}
-              title={onFilterLabel ? `Labelled ${l.name}. Double-click to show only “${l.name}”.` : `Labelled ${l.name}`}
-              onDoubleClick={
-                onFilterLabel &&
-                ((e) => {
-                  e.stopPropagation();
-                  onFilterLabel(l);
-                })
-              }
-            />
-          ))}
-        </span>
-      )}
+      <LabelDots labels={s.labels ?? []} onFilter={onFilterLabel} />
       {place ? <Place lane={lane} session={s} named={named} /> : <span className="ca-rowend-place" />}
-      <SessionPrs prs={prs} sessionKey={s.key} now={now} acts={prActs} />
+      <SessionPrs prs={prs} sessionKeys={keys} now={now} acts={prActs} />
     </span>
   );
 }

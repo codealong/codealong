@@ -429,7 +429,7 @@ export const isOpenPr = (p: Pick<Pr, 'state'>): boolean => p.state !== 'merged' 
 /** How `s` worked on `p`, as the PRs view links them (boardLists.ts `prRowOf`): by this Mac's
  *  records (`p.sessions`), or for a session on another of your Macs by that Mac's, which this one
  *  can't read (`elsewhere`, the devices view's `prSessions`). */
-function workedOn(p: PrItem, key: string, elsewhere?: PrSessionsElsewhere): PrSession | undefined {
+export function workedOn(p: PrItem, key: string, elsewhere?: PrSessionsElsewhere): PrSession | undefined {
   return p.sessions.find((x) => x.key === key) ?? elsewhere?.[p.key.toLowerCase()]?.find((x) => x.key === key);
 }
 

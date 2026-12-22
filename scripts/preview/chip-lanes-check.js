@@ -29,7 +29,7 @@
   var lanes = function () {
     var cut = [];
     var seen = 0;
-    all('.ca-chips, .ca-rowend, .ca-rowend-words, .ca-prrow-fit, .ca-prrow .ca-prlabels, .ca-prrow-end').filter(shown).forEach(function (lane) {
+    all('.ca-chips, .ca-rowend, .ca-rowend-words, .ca-prrow-fit, .ca-prrow .ca-prlabels').filter(shown).forEach(function (lane) {
       var box = lane.getBoundingClientRect();
       var st = getComputedStyle(lane);
       // The lane's padding is room for a focus ring, not for chips.
