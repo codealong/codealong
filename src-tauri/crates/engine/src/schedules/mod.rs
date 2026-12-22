@@ -258,6 +258,11 @@ pub struct Track {
     pub was: Vec<PastSession>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_wake: Vec<crate::bots::PendingNotice>,
+    /// The session it keeps going was one of yours, made a bot's (`bots::Op::Adopt`), and hasn't
+    /// been told so: the next of what's sent to it says who it is now (bots/run.rs `words_for`),
+    /// and goes to it however full it is, since no other can take over before it has written notes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adopted: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -392,8 +397,12 @@ pub fn duration_ms(text: &str) -> Option<i64> {
     Some(n * unit_ms)
 }
 
-/// Adds a run to a schedule's record, keeping the latest few.
+/// Adds a run to a schedule's record, keeping the latest few. One that reached a session made a
+/// bot's has told it so (`Track::adopted`).
 pub fn note_run(track: &mut Track, run: RunRecord) {
+    if matches!(run.outcome, Outcome::Sent | Outcome::Resumed | Outcome::Started) {
+        track.adopted = false;
+    }
     track.runs.push(run);
     let extra = track.runs.len().saturating_sub(KEEP_RUNS);
     track.runs.drain(..extra);

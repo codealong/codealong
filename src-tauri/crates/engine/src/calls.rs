@@ -1673,13 +1673,16 @@ calls! {
     /// keeps the words it was drawn as: it's kept as its face before the bot is saved, a new bot
     /// given its id first, so the bots read back never ask for another to be drawn.
     fn bot_op(c, op: crate::bots::Op, face: Option<crate::emblems::DrawnFace>) -> Result<crate::bots::OpResult, String> {
+        if matches!(op, crate::bots::Op::Adopt { .. }) {
+            ensure_user_caller(c)?;
+        }
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
         let mut op = op;
         if let Some(result) = actions::linked::remote_op(c, &mut op) {
             return result;
         }
-        if let (crate::bots::Op::Save { bot }, Some(face)) = (&mut op, face) {
+        if let (crate::bots::Op::Save { bot } | crate::bots::Op::Adopt { bot, .. }, Some(face)) = (&mut op, face) {
             // Only a bot that will save wears it.
             if let Some(why) = crate::bots::wont_save(bot, &cfg) {
                 return Err(why);

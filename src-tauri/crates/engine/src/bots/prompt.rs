@@ -4,7 +4,8 @@
 //! to helpers unless your user will take it up, that what its user reads is its conversation, so a
 //! turn they didn't start speaks only by `codealong bot say` (voice.rs), the session it takes over
 //! from and the helpers still at work for it, then what's sent to it (`start`). A session that's
-//! there already is sent only what's sent to it (`send`): it has the rest.
+//! there already is sent only what's sent to it (`send`): it has the rest, but for one of yours
+//! made a bot, which is told it all with the first (`adopted`).
 //!
 //! What's sent keeps its own words: a schedule's message ends with Codealong's line saying which
 //! schedule it's from (runner.rs `prompt_of`), and another session's starts by saying whose it is.
@@ -68,6 +69,12 @@ fn reserved_words() -> String {
 /// prompt above that, as its first message said them, which the summary may have cut short.
 pub fn compacted(name: &str, slug: &str, standing: &str, notes: &Path, n: u32) -> String {
     format!("Your conversation has just been compacted. What this session was told as it started still holds:\n\n{}", start(name, slug, standing, notes, n, None, &[], &[]))
+}
+
+/// What a session of yours made a bot is told with the first of what's sent to it: that it is one
+/// now, with the conversation it has, then what a bot's session is told as it starts (`start`).
+pub fn adopted(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, messages: &[String]) -> String {
+    format!("Your user has made this session a bot. You keep this conversation and go on from it, where you are; what changes is what follows.\n\n{}", start(name, slug, standing, notes, n, None, &[], messages))
 }
 
 /// What a bot's session that's there already is sent: what's sent to it, in the order it came.

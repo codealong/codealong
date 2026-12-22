@@ -281,6 +281,8 @@ pub fn check(bot: &Bot, cfg: &Config) -> std::result::Result<(), String> {
 pub enum Op {
     /// Adds a bot, or replaces the one with its id.
     Save { bot: Bot },
+    /// Makes a new bot of a session of yours, which goes on as the bot's first (`adopt_in`).
+    Adopt { bot: Bot, session: String },
     /// Removes a bot: its session is marked done once its turn is over (`Runs::leaving`), and its
     /// notes are kept in its folder. The schedules that wake it go with it when `with_schedules` says so (Bot settings' Delete
     /// bot…, `bot remove --with-schedules`); else it isn't removed while any does.
@@ -378,7 +380,7 @@ pub enum Op {
 #[cfg_attr(feature = "ts-bindings", ts(rename = "BotOpResult"))]
 #[serde(untagged)]
 pub enum OpResult {
-    /// `Op::Save` and `Op::Pause`.
+    /// `Op::Save`, `Op::Adopt` and `Op::Pause`.
     Bot(Bot),
     /// `Op::Remove`.
     Removed { removed: String },
@@ -720,6 +722,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
     };
     let out = match op {
         Op::Save { bot } => OpResult::Bot(save_in(support, bot, by, cfg, now)?),
+        Op::Adopt { bot, session } => OpResult::Bot(adopt_in(support, bot, &session, by, board, cfg, now)?),
         Op::Remove { id, with_schedules, shown } => {
             let bot = found(&load_in(support)?, &id)?;
             let file = schedules::load_in(support)?;
@@ -891,6 +894,93 @@ pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg
         }
         Ok(bot.clone())
     })
+}
+
+/// What a session made a bot is asked for first: what it knows is only in its conversation, and the
+/// session that takes over from it goes on from the notes.
+const ADOPTED_ASK: &str = "Write what you know of this work into your notes now: what it's for, what's done, what's going on and where, what's next, and what was decided and why. Then go on with whatever you were doing, if you were doing something.";
+
+/// Makes `bot`, a new one, of your session `key`: the session goes on as the bot's first, with the
+/// conversation it has, where it is, and is told so with the first of what's sent to it
+/// (`Track::adopted`), here that it write its notes. Only yours to do, never an agent's: the
+/// session then answers to whatever wakes the bot.
+fn adopt_in(support: &std::path::Path, bot: Bot, key: &str, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<Bot> {
+    if by.is_some() {
+        bail!("Only your user can make a bot of a session of theirs.");
+    }
+    let Some(board) = board else { bail!("Codealong's server isn't running: bots run in it.") };
+    let sess = check_adopt(board, key).map_err(|e| anyhow::anyhow!(e))?;
+    if schedules::kept(&schedules::load_runs_in(support)?, key) {
+        bail!("A schedule or a bot keeps “{}” going already.", sess.title);
+    }
+    if load_in(support)?.bots.iter().any(|b| b.id == bot.id) {
+        bail!("{} is a bot already.", bot.name);
+    }
+    let bot = save_in(support, bot, None, cfg, now)?;
+    let taken = schedules::change_runs_in(support, |r| {
+        let t = r.of.entry(bot.id.clone()).or_default();
+        (t.thread, t.thread_since, t.n, t.adopted) = (Some(key.to_string()), Some(now), 1, true);
+        r.fired.push(Fired {
+            id: schedules::fired_id(),
+            schedule: bot.id.clone(),
+            at: now,
+            title: format!("Made a bot: {}", sess.title),
+            text: ADOPTED_ASK.into(),
+            by_hand: true,
+            codealong: true,
+            ..Fired::default()
+        });
+    });
+    if let Err(e) = taken {
+        // No bot without the session it was made of.
+        change_in(support, |file| {
+            file.bots.retain(|b| b.id != bot.id);
+            Ok(())
+        })?;
+        return Err(e);
+    }
+    // Its conversation begins here (`Known::Read`), not with what the session said as yours.
+    let began = voice::Entry { kind: voice::Kind::TookOver, at: now, to: Some(now), session: key.to_string(), n: 1, text: format!("Made of your session “{}”. What was said before is in the session.", sess.title), ..Default::default() };
+    if let Err(e) = voice::append_in(support, &bot.id, &[began]) {
+        eprintln!("codealong: couldn't note in a bot's conversation the session it was made of: {e:#}");
+    }
+    schedules::runner::poke();
+    Ok(bot)
+}
+
+/// Whether your session `key` can be made a bot: one on this machine, open, that goes on in a
+/// conversation, and that works for nobody but you.
+pub fn check_adopt<'a>(board: &'a Board, key: &str) -> std::result::Result<&'a crate::model::Session, String> {
+    let (_, sess) = yours_here(board, key, "become a bot")?;
+    if sess.helps_an_agent() {
+        return Err(format!("“{}” works for another session. Make it your own first.", sess.title));
+    }
+    Ok(sess)
+}
+
+/// Your session `key`, where it's one that could be a bot's or go under one: on this machine, not
+/// archived, in its own worktree, no headless run, and no bot's already. `what` says what it was
+/// asked to do, for why it can't.
+fn yours_here<'a>(board: &'a Board, key: &str, what: &str) -> std::result::Result<(&'a crate::model::Lane, &'a crate::model::Session), String> {
+    let Some((lane, sess)) = board.session(key) else {
+        return Err(format!("Codealong doesn't know the session {key}."));
+    };
+    if lane.device.is_some() {
+        return Err(format!("Only sessions on this Mac can {what}."));
+    }
+    if sess.archived {
+        return Err(format!("Unarchive “{}” first: an archived session can't {what}.", sess.title));
+    }
+    if sess.visitor.is_some() {
+        return Err(format!("Open the session in its own worktree first: a visiting one can't {what}."));
+    }
+    if sess.headless {
+        return Err(format!("A headless run can't {what}."));
+    }
+    if sess.bot.is_some() || had(board, &sess.key).is_some() {
+        return Err(format!("A bot's own session can't {what}."));
+    }
+    Ok((lane, sess))
 }
 
 /// Asks a bot to take a message, as a run asked of the schedule it runs as: it goes once its
@@ -1182,24 +1272,7 @@ pub fn check_attach<'a>(
         return Err(format!("There's no bot named {bot}. `codealong bot list` lists them."));
     };
     available(&item.bot).map_err(crate::util::words)?;
-    let Some((lane, sess)) = board.session(session) else {
-        return Err(format!("Codealong doesn't know the session {session}."));
-    };
-    if lane.device.is_some() {
-        return Err("Only sessions on this Mac can go under a bot.".into());
-    }
-    if sess.archived {
-        return Err(format!("Unarchive “{}” before putting it under a bot.", sess.title));
-    }
-    if sess.visitor.is_some() {
-        return Err("Open the session in its own worktree to put it under a bot.".into());
-    }
-    if sess.headless {
-        return Err("A headless run can't go under a bot.".into());
-    }
-    if sess.bot.is_some() || had(board, &sess.key).is_some() {
-        return Err("A bot's own session can't go under a bot.".into());
-    }
+    let (lane, sess) = yours_here(board, session, "go under a bot")?;
     let stand_in = stand_in_key(&item.bot.id);
     let under_now = item.attached.iter().any(|k| k == &sess.key)
         || sess.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| p == stand_in || item.session.as_deref() == Some(p));

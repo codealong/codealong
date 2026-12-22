@@ -1818,7 +1818,7 @@ repo: string, number: number, merged: boolean, queued: boolean,
  */
 commit: string | null, };
 
-export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, with_schedules?: boolean, 
+export type BotOp = { "op": "save", bot: Bot, } | { "op": "adopt", bot: Bot, session: string, } | { "op": "remove", id: string, with_schedules?: boolean, 
 /**
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.

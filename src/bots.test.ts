@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archivedBotRows, botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { archivedBotRows, botOfItem, botOfSession, canBecomeBot, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -425,6 +425,22 @@ describe('putting an existing session under a bot', () => {
     expect(helperBotId(bots, session({ key: 'claude:c:h', helper: { parent: 'claude:c:bot1' } }))).toBe('b-1');
     expect(helperBotId(bots, session({ key: 'claude:c:h2', helper: { parent: 'bot:b-2' } }))).toBe('b-2');
     expect(helperBotId(bots, session({ key: 'claude:c:plain' }))).toBeUndefined();
+  });
+
+  it('starts a bot made of a session from it, its later sessions in the repo’s main checkout', () => {
+    const at = (id: string, over = {}) => lane({ id, path: id, repo: 'app', project: 'Northwind', ...over });
+    const [work, main, other] = [at('/app-checkout', { origin: 'worktree' }), at('/app', { origin: 'main' }), at('/api', { origin: 'main', repo: 'api' })];
+    const s = session({ key: 'claude:c:1', title: 'Move checkout to the new API', account: 'work' });
+    const made = botOfSession(s, work, [other, work, main]);
+    expect([made.name, made.folder, made.account]).toEqual(['Move checkout to the new API', '/app', 'work']);
+    expect(made.prompt).toContain('“Move checkout to the new API”');
+    expect(botOfSession(s, work, [other, work]).folder).toBe('/app-checkout');
+    expect(botOfSession(s, at('/chats', { startsChats: true }), [main]).folder).toBe('');
+    // One that's yours alone, here.
+    expect(canBecomeBot(work, s)).toBe(true);
+    expect(canBecomeBot(work, session({ helper: { parent: 'claude:c:boss' } }))).toBe(false);
+    expect(canBecomeBot(work, session({ helper: { parent: 'claude:c:boss', yours: true } }))).toBe(true);
+    expect(canBecomeBot(work, session({ headless: true }))).toBe(false);
   });
 
   it('builds a single action for one bot and a project-first submenu for several, marking the current bot', () => {

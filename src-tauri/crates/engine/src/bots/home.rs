@@ -354,7 +354,7 @@ pub(crate) fn bot_edit(dir: &Path, op: &Op, by: Option<&str>, board: Option<&Boa
     let guard = lock(dir)?;
     let j = read(dir)?;
     let id = match op {
-        Op::Save { bot } => &bot.id,
+        Op::Save { bot } | Op::Adopt { bot, .. } => &bot.id,
         Op::Archive { id, .. } | Op::Remove { id, .. } | Op::Pause { id, .. } | Op::Fresh { id } | Op::Send { id, .. } | Op::Answer { id, .. } | Op::DismissAsk { id, .. } => id,
         _ => by.and_then(|key| board?.session(key)?.1.bot.as_ref()).map_or("", |b| b.id.as_str()),
     };

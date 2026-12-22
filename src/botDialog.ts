@@ -17,9 +17,15 @@ export interface BotAttachAsk {
   lane: Lane;
 }
 
-/** What the dialog is open on: `new` for a new bot, a bot to change, one to delete, a session
- *  being put under a bot, or nothing. */
-export type BotDialogOn = 'new' | BotItem | { archiving: BotItem } | { deleting: BotItem } | { attaching: BotAttachAsk } | null;
+/** A new bot made of a session of yours, which goes on as its first (BotDialog.tsx `from`). */
+export interface BotOfSession {
+  of: { session: Session; lane: Lane };
+}
+
+/** What's open: `new` for a new bot, one made of a session of yours, a bot to change, one to
+ *  delete, a session being put under a bot, or nothing. */
+export type BotPageOn = 'new' | BotOfSession | BotItem;
+export type BotDialogOn = BotPageOn | { archiving: BotItem } | { deleting: BotItem } | { attaching: BotAttachAsk } | null;
 
 let open: BotDialogOn = null;
 /** What opens in the page's place once you've said what becomes of what you changed there, null for
@@ -31,8 +37,13 @@ const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 
 /** Whether it's a bot's settings, a page, rather than a dialog that asks. */
-export function isBotPage(on: BotDialogOn): on is 'new' | BotItem {
-  return on === 'new' || (on !== null && 'slug' in on);
+export function isBotPage(on: BotDialogOn): on is BotPageOn {
+  return on === 'new' || (on !== null && ('slug' in on || 'of' in on));
+}
+
+/** Whether the page is a bot's there is, rather than a new one's. */
+export function isBotThere(on: BotPageOn): on is BotItem {
+  return on !== 'new' && 'slug' in on;
 }
 
 /** Opens `on`, once a page that holds what Save would change has asked about it. */
@@ -44,7 +55,7 @@ function go(on: BotDialogOn): void {
 
 /** Shows a bot's settings, or a new one's. */
 export function openBotDialog(on: 'new' | BotItem): void {
-  const same = isBotPage(open) && (open === 'new' ? on === 'new' : on !== 'new' && open.id === on.id);
+  const same = isBotPage(open) && (isBotThere(open) ? on !== 'new' && open.id === on.id : open === on);
   if (!same) go(on);
 }
 
@@ -66,6 +77,11 @@ export function holdBotPage(unsaved: () => boolean): () => void {
 export function stayOnBotPage(): void {
   leaving = undefined;
   changed();
+}
+
+/** Shows a new bot's settings, filled in to make it of a session of yours. */
+export function openBotOf(session: Session, lane: Lane): void {
+  go({ of: { session, lane } });
 }
 
 /** Asks whether to archive a bot. */
@@ -95,8 +111,9 @@ function subscribe(l: () => void): () => void {
   return () => listeners.delete(l);
 }
 
-/** The bot a dragged session is held over, to go under it (SessionsView.tsx): the sidebar's rows
- *  take one too, and show it. */
+/** The bot a dragged session is held over, to go under it (SessionsView.tsx), or `NEW_BOT_DROP`
+ *  over what makes a bot of it: the sidebar's rows take one too, and show it. */
+export const NEW_BOT_DROP = 'new';
 let dropOver: string | null = null;
 export function setBotDropOver(bot: string | null): void {
   if (dropOver === bot) return;

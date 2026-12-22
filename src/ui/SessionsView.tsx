@@ -40,20 +40,23 @@ import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, SectionHeader } from './primitives';
-import { openBotAttach, setBotDropOver } from '../botDialog';
-import { BOT_PREFIX, botPin, canAttachToBot, type BotsShown } from '../bots';
+import { NEW_BOT_DROP, openBotAttach, openBotOf, setBotDropOver } from '../botDialog';
+import { BOT_PREFIX, botPin, canAttachToBot, canBecomeBot, type BotsShown } from '../bots';
 import { ArchivedBotRow, BotsHeading } from './BotRows';
 import { useRowDrag, type DragProps, type DropTarget } from './useRowDrag';
 
 interface BotDropTarget extends DropTarget {
+  /** The bot, or `NEW_BOT_DROP` for one made of the session. */
   botId: string;
 }
 
-/** Finds a bot under `(x, y)`, its row here or in the sidebar, that can take the dragged session `r` as its helper. */
+/** Finds a bot under `(x, y)`, its row here or in the sidebar, that can take the dragged session `r` as its helper, or the Bots
+ *  heading or New bot, which makes a bot of it. */
 function botDropAt(r: SessionItem | undefined, bots: readonly SessionItem[], x: number, y: number): BotDropTarget | null {
-  if (!r || !canAttachToBot(r.lane, r.session) || bots.length === 0) return null;
-  const botId = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-bot-drop]')?.dataset.botDrop;
-  if (!botId) return null;
+  if (!r || !canAttachToBot(r.lane, r.session)) return null;
+  const at = document.elementFromPoint(x, y);
+  const botId = at?.closest<HTMLElement>('[data-bot-drop]')?.dataset.botDrop;
+  if (!botId) return at?.closest('[data-new-bot-drop]') && canBecomeBot(r.lane, r.session) ? { id: 'bot:new', botId: NEW_BOT_DROP, icon: 'robot', word: 'Make it a bot' } : null;
   const target = bots.find((b) => b.session.bot?.id === botId);
   if (!target) return null;
   const parent = r.session.helper?.parent;
@@ -71,9 +74,11 @@ function BotDropSlot({ botId, dropBotId, children }: { botId: string | undefined
   );
 }
 
-/** Opens the Put under bot dialog when a dragged session is dropped on a bot target. */
+/** Opens the Put under bot dialog when a dragged session is dropped on a bot target, or the page
+ *  that makes a bot of it. */
 function handleBotDrop(r: SessionItem | undefined, target: BotDropTarget): void {
-  if (r) openBotAttach({ botId: target.botId, session: r.session, lane: r.lane });
+  if (r && target.botId === NEW_BOT_DROP) openBotOf(r.session, r.lane);
+  else if (r) openBotAttach({ botId: target.botId, session: r.session, lane: r.lane });
 }
 
 export interface SessionItem {
@@ -822,6 +827,7 @@ export function SessionsView(props: SessionsViewProps) {
               folded={isFolded('orchestrators')}
               onToggle={toggleSection('orchestrators')}
               selectedKey={selectedKey}
+              drop={dropBotId === NEW_BOT_DROP}
             />
           ) : (
             <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />

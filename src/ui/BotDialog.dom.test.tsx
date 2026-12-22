@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import type { ScheduleItem } from '../types';
-import { closeBotDialog, leaveBotPage, openBotDialog } from '../botDialog';
+import { closeBotDialog, leaveBotPage, openBotDialog, openBotOf } from '../botDialog';
 import { BotDialog } from './BotDialog';
 import { BotPageHost } from './MainDialogs';
 
@@ -94,6 +94,7 @@ describe('Bot settings’ Its work', () => {
 });
 
 describe('leaving Bot settings', () => {
+  const went: [string, string][] = [];
   const other = fx.bot({ id: 'b-rel', slug: 'release', name: 'Release captain' });
 
   /** The page as the window hosts it, open on `on`. */
@@ -101,7 +102,7 @@ describe('leaving Bot settings', () => {
     engine.answer('read_markdown', () => new Promise(() => {}));
     engine.answer('get_config', () => new Promise(() => {}));
     engine.answer('bot_emoji', ['🛡️']);
-    const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" setToast={() => {}} onShowSchedule={() => {}} onShowBot={() => {}} />);
+    const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" setToast={() => {}} onShowSchedule={() => {}} onShowBot={() => {}} onShowSession={(...a) => went.push(a)} />);
     act(() => openBotDialog(on));
     await settle();
     return el;
@@ -153,6 +154,27 @@ describe('leaving Bot settings', () => {
     click(byText(el.querySelector('.ca-scrim')!, 'button', 'Save'));
     await settle();
     expect(engine.sent('bot_op').at(-1)).toMatchObject({ op: { op: 'save', bot: { name: 'Operations' } } });
+    expect(named(el)).toBeUndefined();
+  });
+
+  it('makes a bot of a session of yours, filled in from it, then shows it', async () => {
+    const el = await page();
+    act(() => openBotOf(fx.session({ key: 'claude:c:epic', title: 'Move checkout', account: 'work' }), fx.lane({ id: '/app', path: '/app' })));
+    await settle();
+    expect(named(el)).toBe('Move checkout');
+    expect(el.querySelector('.ca-dialog-lede')?.textContent).toContain('“Move checkout” goes on as its first');
+    // Nothing of yours to lose yet: it goes without asking.
+    act(() => leaveBotPage());
+    expect(named(el)).toBeUndefined();
+    act(() => openBotOf(fx.session({ key: 'claude:c:epic', title: 'Move checkout', account: 'work' }), fx.lane({ id: '/app', path: '/app' })));
+    await settle();
+    rename(el, 'Checkout');
+    engine.answer('bot_op', { id: 'b-new', slug: 'checkout' });
+    click(byText(el, 'button[type="submit"]', 'Make bot'));
+    act(() => el.querySelector('form')?.requestSubmit());
+    await settle();
+    expect(engine.sent('bot_op').filter((a) => (a.op as { op: string }).op === 'adopt').at(-1)).toMatchObject({ op: { op: 'adopt', session: 'claude:c:epic', bot: { name: 'Checkout', slug: 'checkout', account: 'work' } } });
+    expect(went.at(-1)).toEqual(['/app', 'claude:c:epic']);
     expect(named(el)).toBeUndefined();
   });
 
