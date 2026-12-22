@@ -4,6 +4,8 @@
 // one lists it with no chip, as its section says it.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-scope-check.js
 (function () {
+  // These chips are a two-line row's: one line leaves them to the panel (RowEnd.tsx).
+  localStorage.setItem('codealong.sessionRows', 'two');
   // The first project's (the stub's), and All projects' on another session.
   window.__ORCHESTRATES__ = { project: '$first' };
   localStorage.setItem('codealong.project', 'All projects');

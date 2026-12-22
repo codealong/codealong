@@ -11,7 +11,7 @@ import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, foldWords, helperLine, isDone, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
+import { branchLabel, foldWords, helperLine, isDone, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -27,6 +27,8 @@ import { DoneAfterChip, FlagChip, InsightChips, LooksFinished } from './InsightB
 import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
 import { useHoverCard } from './HoverCard';
+import { RowEnd } from './RowEnd';
+import { useRowPrs } from './SessionPrs';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
 import { ProjectPrefix } from './ProjectSaid';
@@ -667,11 +669,13 @@ const HELPER_GLYPHS = 3;
  *  reviews of a PR it opened): shown while any helper is active or waiting on you, or while the
  *  user expanded finished ones (`shown`). Finished helpers stay in SessionHeader and the row's
  *  context menu. On a bot's row (`bot`) it stands for its helpers at work too, which its rows
- *  leave out (boardLists.ts `botFamilyListed`). */
-export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions, bot = false }: { helpers: HelperCount | undefined; now: number; shown?: boolean; onToggle?: () => void; actions?: HelperActions; bot?: boolean }) {
+ *  leave out (boardLists.ts `botFamilyListed`). `atWork` draws only the ones at work or waiting on
+ *  you, uncounted, for a one-line row: its card has them all. */
+export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions, bot = false, atWork = false }: { helpers: HelperCount | undefined; now: number; shown?: boolean; onToggle?: () => void; actions?: HelperActions; bot?: boolean; atWork?: boolean }) {
   const card = useHoverCard();
   if (!h || (!shown && !hasActiveHelpers(h))) return null;
-  const more = h.count - HELPER_GLYPHS;
+  const drawn = atWork ? h.each.filter((g) => helperAtWork(g)) : h.each;
+  const more = atWork ? 0 : h.count - HELPER_GLYPHS;
   const lines = h.each.map((g) => `· ${helperLine(g, now)}`).join('\n');
   const how = onToggle ? `\nDouble-click to list ${shown ? (bot ? 'only the ones waiting on you' : 'only the ones at work or waiting on you') : 'them all'} under it.` : '';
   const chip = (
@@ -679,7 +683,7 @@ export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions,
       <Icon name="subtask" size={12} />
       <span className="ca-helperschip-glyphs">
         {/* A snoozed one is drawn quieter: it's put away till its time (lanes.ts `helperAtWork`). */}
-        {h.each.slice(0, HELPER_GLYPHS).map((g) => (snoozedApart(g) ? <span key={g.key} className="ca-helperschip-asleep"><SessionGlyph s={g} size={10} /></span> : <SessionGlyph key={g.key} s={g} size={10} />))}
+        {drawn.slice(0, HELPER_GLYPHS).map((g) => (snoozedApart(g) ? <span key={g.key} className="ca-helperschip-asleep"><SessionGlyph s={g} size={10} /></span> : <SessionGlyph key={g.key} s={g} size={10} />))}
       </span>
       {more > 0 && `+${more}`}
     </Chip>
@@ -740,8 +744,8 @@ export function SuggestedChip({ suggestions: g }: { suggestions: Suggestions | u
  * One session in the Sessions view. On two lines: what it's about first (its title, what it waits
  * on you for, and what it's doing or said last), then where and why (its worktree, todo and
  * insights, its account, and the worktree's PR and diff). On one line (`slim`): what it's about,
- * then its status, worktree and PR chips at the line's end, the worktree giving way before the
- * status chips. A helper under the session it works for is on one line either way, and says only
+ * then only what would change which one you open next, at the line's end (RowEnd.tsx): its panel
+ * has the rest. A helper under the session it works for is on one line either way, and says only
  * what the session's row doesn't: its worktree only when it works in another, and no PR or diff.
  * Under its worktree's heading (`inWorktree`) it leaves those to the heading too. A search that
  * found it by what was said in it adds the line that has the words, under the first.
@@ -755,6 +759,8 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator || !!s.bot);
   const runSince = !started && listedStatus(s) === 'working' ? workingSince(s) : null;
   const shownPrs = nested ? [] : rowPrsOf(lane, prs, inWorktree);
+  // One line has them at its end, the one that needs something first (SessionPrs.tsx).
+  const rowPrs = useRowPrs(shownPrs);
   const leadPr = shownPrs[0];
   const morePrs = shownPrs.slice(1);
   const prChip = leadPr && (
@@ -804,30 +810,28 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
         <div className="ca-seg ca-seg-main">
           <div className="ca-agentrow-line1">
             <SessionText s={s} now={now} flag={false} stripFor={runSince != null} />
-            <span className="ca-chips ca-lane-tags">
-              <HostAppChip app={s.hostApp} />
+            <RowEnd
+              s={s}
+              lane={lane}
+              now={now}
+              prs={rowPrs}
+              prActs={{ onMenu: onPrMenu, onShow: onPrShow, onOpen: onPrOpen }}
+              place={where}
+              named={inRepo}
+              onFilterLabel={onFilterLabel}
+            >
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
-              <FlagChip session={s} />
-              <StartedByChip bot={startedBy} onShow={onShowBot} nested={nested} />
               <HelperChip session={s} nested={nested} />
-              <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
+              <Listens sessionKey={s.key} />
+              <DoneAfterChip session={s} compact />
+              <PeerChatterChip session={s} />
+              {!nested && !inWorktree && lane.teammate && <TeammateBadge teammate={lane.teammate} />}
+              <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} atWork />
               <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
               <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
-              <RaisedChip raised={s.raised} />
               <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
               <DoneChip s={s} now={now} />
-              {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
-              <Listens sessionKey={s.key} />
-              <AgentSeenChip seen={s.agentSeen} />
-              <DoneAfterChip session={s} compact />
-              <SuggestedChip suggestions={s.suggestions} />
-              <SessionLabelChips labels={s.labels} onFilter={onFilterLabel} />
-              <InsightChips session={s} slim />
-              <PeerChatterChip session={s} />
-              {where && <PlaceChip session={s} lane={lane} short alwaysName={!!(nested && elsewhere)} />}
-            </span>
-            {device}
-            {pr}
+            </RowEnd>
           </div>
           {said && <SaidText said={said} className="ca-agentrow-said" />}
         </div>

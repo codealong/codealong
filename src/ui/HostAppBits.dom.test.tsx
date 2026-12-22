@@ -40,7 +40,7 @@ function hostAppSession(overrides: Parameters<typeof fx.session>[0] = {}) {
 }
 
 describe('sessions hosted in a configured session-target app', () => {
-  it('marks rows with the target app badge on two-line and slim rows', () => {
+  it('marks a two-line row with the target app’s badge, and leaves it to the panel on one line', () => {
     const s = hostAppSession();
     const lane = fx.lane({ id: '/Users/me/projects/northwind-app', sessions: [s] });
     const onOpen = vi.fn();
@@ -63,7 +63,7 @@ describe('sessions hosted in a configured session-target app', () => {
         ),
       );
       const chip = host.querySelector('.ca-hostappchip');
-      expect(chip?.textContent).toBe('Atlas Desktop');
+      expect(chip?.textContent).toBe(slim ? undefined : 'Atlas Desktop');
       act(() => root.unmount());
       host.remove();
     }

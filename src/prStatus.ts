@@ -377,6 +377,34 @@ export function chipShade(pr: Pick<PrFacts, 'state' | 'deploy'>): string {
   return pr.state;
 }
 
+/** Where a PR stands at a glance, for a row that has room for its icon and, only while something
+ *  holds it up, a few words (`says`); `rank` puts the one that needs something first. */
+export interface PrStand {
+  rank: number;
+  icon: string;
+  tone: 'alert' | 'attn' | 'pass' | 'plain' | 'merged';
+  says: string | null;
+}
+
+export function prStand(pr: Pick<PrFacts, 'state' | 'checks' | 'merge' | 'deploy'>): PrStand {
+  if (pr.state === 'merged') return pr.deploy?.state === 'failed' ? { rank: 0, icon: 'merge', tone: 'alert', says: 'Deploy failed' } : { rank: 8, icon: 'merge', tone: 'merged', says: null };
+  if (pr.state === 'closed') return { rank: 9, icon: 'pr-closed', tone: 'plain', says: null };
+  const icon = pr.state === 'draft' ? 'pr-draft' : 'pr';
+  const { failed } = pr.checks;
+  if (failed > 0) return { rank: 1, icon: 'pr-failing', tone: 'alert', says: failed === 1 ? '1 check fails' : `${failed} checks fail` };
+  if (pr.merge === 'conflicts') return { rank: 2, icon, tone: 'attn', says: 'Conflicts' };
+  if (pr.state === 'changes') return { rank: 3, icon, tone: 'attn', says: 'Changes requested' };
+  if (pr.merge === 'behind') return { rank: 4, icon, tone: 'attn', says: 'Out of date' };
+  if (pr.state === 'approved') return { rank: 5, icon: 'pr-approved', tone: 'pass', says: null };
+  return { rank: pr.state === 'draft' ? 7 : 6, icon, tone: 'plain', says: null };
+}
+
+/** PRs with the one that needs something first, then approved, open and drafts, then merged and
+ *  closed, each kind the latest first. */
+export function worstFirst<P extends Pick<PrFacts, 'state' | 'checks' | 'merge' | 'deploy'> & { updatedAt: number }>(prs: readonly P[]): P[] {
+  return [...prs].sort((a, b) => prStand(a).rank - prStand(b).rank || b.updatedAt - a.updatedAt);
+}
+
 /** Why a PR is your move, if it is: your review is asked for, or it's yours and GitHub would
  *  merge it, or its checks fail, or it's held up by something you can fix. It puts it under Review
  *  requested, Ready to merge or Needs work, sorted by status (PrsView.tsx `prSections`). */

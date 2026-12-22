@@ -1,8 +1,8 @@
 // Checks helpers in Sessions (SessionsView.tsx `sessionSections`, boardLists.ts `placeHelpers`),
 // on the board helpers-init.js makes: the helpers that work or wait on you are listed under the
-// session that started them, set in, each on one line with no divider above it and a thread from
+// session that started them, set in, each on one line, joined to it by a thread from
 // the session's status into its own (LaneRow.tsx `TreeLines`), and the finished one isn't; the session's chip
-// has each helper's status glyph, the one waiting on you first, in the attention color (LaneRow.tsx
+// has the status glyph of each one at work, the one waiting on you first, in the attention color (LaneRow.tsx
 // `HelpersChip`); a double-click on it lists the finished one too and remembers that, and another
 // takes it away; resting on it brings up its card (HelpersCard.tsx), a row for each helper saying
 // where it stands and who runs it, whose right-click is that helper's menu and whose click lists
@@ -33,13 +33,10 @@
       check('their status sits in from the session’s', kidGlyph && kidGlyph.left > bossGlyph.left + 8, kidGlyph && Math.round(kidGlyph.left - bossGlyph.left) + 'px');
       var shown = kidRows.slice(0, 2);
       check('each on one line, with no PR or diff', shown.every(function (r) { return r && !q('.ca-lane-line2', r) && !q('.ca-diff', r); }));
-      check('naming its worktree only when it isn’t the session’s', shown.every(function (r) {
+      check('saying where it is only when it isn’t where the session is', shown.every(function (r) {
         var kid = h.kids.filter(function (k) { return r && rowOf(k.title) === r; })[0];
-        return !!kid && !!q('.ca-wtchip', r) === (kid.lane !== h.boss.lane);
+        return !!kid && !!q('.ca-rowend-place', r).firstChild === (kid.lane !== h.boss.lane);
       }), h.kids.map(function (k) { return k.lane === h.boss.lane ? 'same' : 'other'; }).join(' '));
-      // One block: no divider between the session and its helpers, only after the last.
-      var clear = function (r) { return getComputedStyle(r).borderBottomColor === 'rgba(0, 0, 0, 0)'; };
-      check('no divider between the session and its helpers, only after the last', clear(listed[at]) && clear(listed[at + 1]) && !clear(listed[at + 2]));
       // The thread (LaneRow.tsx `TreeLines`): down from under the session's glyph, and into each
       // helper's at its middle. `kind` is down, turn, or past for one going on past the row.
       var line = function (r, kind) {
@@ -64,7 +61,7 @@
       check('the finished one isn’t listed', !kidRows[2]);
       var chip = q('.ca-helperschip', boss);
       var glyphs = chip ? all('.ca-helperschip-glyphs .ca-glyph', chip) : [];
-      check('the session’s chip has each helper’s status, the one waiting on you first', glyphs.length === 3 && glyphs[0].classList.contains('ca-glyph--needs') && glyphs[1].classList.contains('ca-glyph--working'), glyphs.map(function (g) { return g.getAttribute('class'); }).join(' | '));
+      check('the session has the status of each helper at work, the one waiting on you first', glyphs.length === 2 && glyphs[0].classList.contains('ca-glyph--needs') && glyphs[1].classList.contains('ca-glyph--working'), glyphs.map(function (g) { return g.getAttribute('class'); }).join(' | '));
       check('in the attention color while one waits on you', !!chip && chip.classList.contains('is-waiting'));
       // A double-click lists them all under the session, the finished one too, and again lists
       // only the ones at work.

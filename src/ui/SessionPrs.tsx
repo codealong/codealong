@@ -1,0 +1,178 @@
+// A session's PRs on its one-line row (RowEnd.tsx): one icon, for the PR that needs something most
+// (prStatus.ts `prStand`), and how many are open when there's more than one. Resting the pointer
+// on it brings up a card (HoverCard.tsx): of the PR itself when it's the only one (PrLink.tsx
+// `usePrCard`), else of every one, the ones that need something first, with the merged and closed
+// ones folded at its foot. A click on one there shows it in the panel, its arrow
+// opens it on GitHub, and a right-click has its menu. A click on the icon is the row's.
+
+import { useContext, useMemo, useState, type MouseEvent } from 'react';
+import { ago } from '../format';
+import { isOpenPr } from '../lanes';
+import { prRefOf } from '../prLinks';
+import { prStand, worstFirst } from '../prStatus';
+import type { Pr, PrItem } from '../types';
+import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
+import { BoardPrs, cx, Icon, PR_WORD } from './primitives';
+import { usePrCard } from './PrLink';
+
+export interface PrActs {
+  onMenu?: (pr: Pr) => void;
+  onShow?: (pr: Pr) => void;
+  onOpen?: (pr: Pr) => void;
+}
+
+type RowPr = Pr & Partial<Pick<PrItem, 'repo' | 'reviewRequested' | 'reviewersAsked' | 'deploy'>>;
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** A row's PRs as the board has them, which says more than a worktree's own record of its PR, the
+ *  one that needs something first. */
+export function useRowPrs(prs: readonly Pr[]): RowPr[] {
+  const board = useContext(BoardPrs);
+  return useMemo(() => worstFirst(prs.map((p): RowPr => board.get(p.url.toLowerCase()) ?? p)), [prs, board]);
+}
+
+function PrGlyph({ pr, size = 14 }: { pr: RowPr; size?: number }) {
+  const st = prStand(pr);
+  return (
+    <span className={`ca-prglyph is-${st.tone}`}>
+      <Icon name={st.icon} size={size} stroke={1.75} />
+    </span>
+  );
+}
+
+/** The icon, in a place of its own whether or not the row has a PR, so they line up. A merged or
+ *  closed one is left to the session's panel. */
+export function SessionPrs({ prs, sessionKey, now, acts }: { prs: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+  const open = prs.filter(isOpenPr);
+  if (open.length === 0) return <span className="ca-rowend-pr" />;
+  return open.length === 1 ? <OnePr pr={open[0]} acts={acts} /> : <ManyPrs open={open} sessionKey={sessionKey} now={now} acts={acts} />;
+}
+
+const said = (pr: RowPr) => `#${pr.number} ${prStand(pr).says ?? PR_WORD[pr.state]}: ${pr.title}`;
+
+function OnePr({ pr, acts }: { pr: RowPr; acts: PrActs }) {
+  const ref = prRefOf(pr.url);
+  return ref ? <HoveredPr pr={pr} prRef={ref} acts={acts} /> : <span className="ca-rowend-pr" title={said(pr)}><PrGlyph pr={pr} /></span>;
+}
+
+function HoveredPr({ pr, prRef, acts }: { pr: RowPr; prRef: NonNullable<ReturnType<typeof prRefOf>>; acts: PrActs }) {
+  const c = usePrCard(pr.url, prRef);
+  return (
+    <span
+      ref={(el) => void (c.anchor.current = el)}
+      className="ca-rowend-pr"
+      aria-label={said(pr)}
+      title={c.hosted ? undefined : said(pr)}
+      onMouseEnter={c.hosted ? c.show : undefined}
+      onMouseLeave={c.hosted ? c.hide : undefined}
+      onContextMenu={menuOf(pr, acts, c.close)}
+    >
+      <PrGlyph pr={pr} />
+      {c.card}
+    </span>
+  );
+}
+
+/** A right-click on a PR shows its menu, not the row's. */
+function menuOf(pr: Pr, acts: PrActs, close: () => void) {
+  if (!acts.onMenu) return undefined;
+  return (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    acts.onMenu?.(pr);
+  };
+}
+
+function ManyPrs({ open, sessionKey, now, acts }: { open: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+  const card = useHoverCard();
+  return (
+    <span ref={(el) => void (card.anchor.current = el)} className="ca-rowend-pr" aria-label={`${count(open.length, 'open PR')}. ${said(open[0])}`} onMouseEnter={card.show} onMouseLeave={card.hide}>
+      <PrGlyph pr={open[0]} />
+      <span className="ca-rowend-count">{open.length}</span>
+      {card.open && <SessionPrsCard card={card} open={open} sessionKey={sessionKey} now={now} acts={acts} />}
+    </span>
+  );
+}
+
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** Where a PR stands, then its review and its checks, as its line on the card says them. */
+export function prFactWords(pr: RowPr): string[] {
+  const c = pr.checks;
+  const stand = prStand(pr);
+  const waits = [...(pr.reviewRequested ? ['you'] : []), ...(pr.reviewersAsked ?? [])];
+  return [
+    stand.says ? (pr.state === 'approved' ? 'approved' : pr.state === 'draft' ? 'draft' : '') : '',
+    waits.length > 0 ? `waits on ${listed(waits)}` : '',
+    c.failed > 0 ? '' : c.pending > 0 ? `${count(c.pending, 'check')} running` : c.passed > 0 ? `${count(c.passed, 'check')} passed` : '',
+  ].filter(Boolean);
+}
+
+function SessionPrsCard({ card, open, sessionKey, now, acts }: { card: HoverCardState; open: readonly RowPr[]; sessionKey: string; now: number; acts: PrActs }) {
+  const board = useContext(BoardPrs);
+  const [unfolded, setUnfolded] = useState(false);
+  // Its helpers' too, as the open ones are: a bot opens few itself.
+  const done = useMemo(
+    () => [...board.values()].filter((p) => !isOpenPr(p) && p.sessions.some((x) => x.key === sessionKey)).sort((a, b) => (b.mergedAt ?? b.closedAt ?? b.updatedAt) - (a.mergedAt ?? a.closedAt ?? a.updatedAt)),
+    [board, sessionKey],
+  );
+  const merged = done.filter((p) => p.state === 'merged').length;
+  const closed = done.length - merged;
+  return (
+    <HoverCard card={card} label="Its PRs" className="ca-prscard">
+      <div className="ca-hovercard-head">{count(open.length, 'open PR')}</div>
+      <div className="ca-prscard-list" role="list">
+        {open.map((p) => <PrLine key={p.url} pr={p} now={now} card={card} acts={acts} />)}
+      </div>
+      {done.length > 0 && (
+        <button type="button" className="ca-prscard-fold" aria-expanded={unfolded} onClick={() => setUnfolded((u) => !u)}>
+          <Icon name={unfolded ? 'chevron-down' : 'chevron-right'} size={12} />
+          {[merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`].filter(Boolean).join(', ')}
+        </button>
+      )}
+      {unfolded && (
+        <div className="ca-prscard-list" role="list">
+          {done.map((p) => <PrLine key={p.url} pr={p} now={now} card={card} acts={acts} />)}
+        </div>
+      )}
+    </HoverCard>
+  );
+}
+
+function PrLine({ pr, now, card, acts }: { pr: RowPr; now: number; card: HoverCardState; acts: PrActs }) {
+  const act = (f?: (pr: Pr) => void) => {
+    card.close();
+    f?.(pr);
+  };
+  const stand = prStand(pr);
+  const over = !isOpenPr(pr);
+  return (
+    <div role="listitem" className={cx('ca-prscard-row', over && 'is-over')} onContextMenu={menuOf(pr, acts, card.close)}>
+      <button type="button" className="ca-prscard-main" title={`${pr.title}\nClick to show it here`} onClick={() => act(acts.onShow)}>
+        <PrGlyph pr={pr} />
+        <span className="ca-prscard-text">
+          <span className="ca-prscard-title">{pr.title}</span>
+          <span className="ca-prscard-facts">
+            <code>#{pr.number}</code>
+            {pr.repo && ` ${pr.repo}`}
+            {!over && (
+              <>
+                {' · '}
+                <b className={`is-${stand.tone}`}>{stand.says ?? PR_WORD[pr.state]}</b>
+                {prFactWords(pr).map((w) => ` · ${w}`)}
+              </>
+            )}
+          </span>
+        </span>
+        <span className="ca-prscard-age">{ago(pr.mergedAt ?? pr.closedAt ?? pr.updatedAt, now)}</span>
+      </button>
+      {acts.onOpen && (
+        <button type="button" className="ca-prscard-open" aria-label="Open on GitHub" title="Open it on GitHub" onClick={() => act(acts.onOpen)}>
+          <Icon name="arrow-up-right" size={12} />
+        </button>
+      )}
+    </div>
+  );
+}

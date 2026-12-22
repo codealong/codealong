@@ -29,7 +29,7 @@
   var lanes = function () {
     var cut = [];
     var seen = 0;
-    all('.ca-chips, .ca-prrow-fit, .ca-prrow .ca-prlabels, .ca-prrow-end').filter(shown).forEach(function (lane) {
+    all('.ca-chips, .ca-rowend, .ca-prrow-fit, .ca-prrow .ca-prlabels, .ca-prrow-end').filter(shown).forEach(function (lane) {
       var box = lane.getBoundingClientRect();
       var st = getComputedStyle(lane);
       // The lane's padding is room for a focus ring, not for chips.
@@ -58,7 +58,8 @@
   var shapes = function () {
     var odd = [];
     all('[role="option"], .ca-lane').forEach(function (row) {
-      all(CHIPS, row).filter(shown).forEach(function (c) {
+      // At a one-line session's end the helpers' and the snooze's are bare icons and words (RowEnd.css).
+      all(CHIPS, row).filter(shown).filter(function (c) { return !c.closest('.ca-rowend') || c.matches('.ca-insight'); }).forEach(function (c) {
         var s = getComputedStyle(c);
         var h = Math.round(c.getBoundingClientRect().height);
         if (h !== 20 || parseFloat(s.borderTopLeftRadius) < 10 || s.fontSize !== '11px') odd.push((c.textContent || '').slice(0, 16) + ' ' + h + 'px/' + s.borderTopLeftRadius + '/' + s.fontSize);

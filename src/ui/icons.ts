@@ -1,7 +1,8 @@
 // Tabler Icons (MIT) outline paths, 24px grid, copied from the Codealong design system (@tabler/icons 3.44.0).
 // Their license is in THIRD_PARTY_NOTICES.md.
 // `notch` and `menu-bar` are drawn in their style: a screen with the notch at its top, for the bar
-// docked there, and one with an item in its menu bar, for the bar in the menu bar.
+// docked there, and one with an item in its menu bar, for the bar in the menu bar. So are
+// `pr-failing` and `pr-approved`: a PR's branch beside a ! or a check.
 export const ICONS: Record<string, string[]> = {
  "microphone": [
   "M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5",
@@ -110,6 +111,19 @@ export const ICONS: Record<string, string[]> = {
   "M6 8l0 8",
   "M11 6h5a2 2 0 0 1 2 2v8",
   "M14 9l-3 -3l3 -3"
+ ],
+ "pr-failing": [
+  "M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+  "M4 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+  "M6 8l0 8",
+  "M16 5l0 8",
+  "M16 18l0 .01"
+ ],
+ "pr-approved": [
+  "M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+  "M4 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+  "M6 8l0 8",
+  "M11 12.5l3.5 3.5l7 -8"
  ],
  "pr-draft": [
   "M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",

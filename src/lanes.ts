@@ -424,7 +424,7 @@ export function stoppable(s: Session): boolean {
   return !!s.stoppable || (!!s.hosted && s.status === 'working');
 }
 
-const isOpenPr = (p: Pick<Pr, 'state'>): boolean => p.state !== 'merged' && p.state !== 'closed';
+export const isOpenPr = (p: Pick<Pr, 'state'>): boolean => p.state !== 'merged' && p.state !== 'closed';
 
 /** How `s` worked on `p`, as the PRs view links them (boardLists.ts `prRowOf`): by this Mac's
  *  records (`p.sessions`), or for a session on another of your Macs by that Mac's, which this one
