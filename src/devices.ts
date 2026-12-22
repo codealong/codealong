@@ -74,6 +74,13 @@ export function deviceLabel(name: string): string {
   return name.replace(/^[^\s’']+[’']s\s+(?=\S)/, '') || name;
 }
 
+/** The machine a bot or session lives on, by name, where that's another of yours; none for this one's. */
+export function machineOf(devices: DevicesView | null | undefined, id: string): string | undefined {
+  if (!shortOf(id)) return undefined;
+  const d = deviceOf(devices ?? null, id);
+  return d ? deviceLabel(d.name) : 'its own machine';
+}
+
 /** A remote helper's owner is a session or a stable bot id on its home machine. Resolve it
  *  against the current cards every time either half changes, including after a bot rotates. */
 export function linkedSessions(board: Board | null, devices: DevicesView | null, there: Lane[]) {

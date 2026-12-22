@@ -1693,6 +1693,10 @@ calls! {
         if let Some(result) = actions::linked::remote_op(c, &mut op) {
             return result;
         }
+        if let Some(result) = crate::bots::home::remote_put_away(&c.peers, &op) {
+            user_only(c, "Archive or delete a linked bot in Codealong’s window.")?;
+            return result.map_err(words);
+        }
         if let (crate::bots::Op::Save { bot } | crate::bots::Op::Adopt { bot, .. }, Some(face)) = (&mut op, face) {
             // Only a bot that will save wears it.
             if let Some(why) = crate::bots::wont_save(bot, &cfg) {

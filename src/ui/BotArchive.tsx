@@ -1,4 +1,5 @@
-// Archive keeps a bot's conversation and schedules. Only its header offers Restore.
+// Archive keeps a bot's conversation and schedules. Only its header offers Restore, on the machine it
+// lives on: no other is told of an archived one.
 import { useContext, useState } from 'react';
 import { botHandle, setBotArchived, triggersOf } from '../bots';
 import { below } from '../contextMenu';
@@ -10,7 +11,7 @@ import { BotConversation } from './BotConversation';
 import { QueueStrip } from './SessionPanel';
 import { Button, Dialog, Icon, SessionEmblem, headerMenu } from './primitives';
 
-export function BotArchiveDialog({ bot, board, onClose }: { bot: BotItem; board: Board; onClose: () => void }) {
+export function BotArchiveDialog({ bot, board, machine, onClose }: { machine?: string; bot: BotItem; board: Board; onClose: () => void }) {
   const report = useContext(WindowReport);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -30,7 +31,7 @@ export function BotArchiveDialog({ bot, board, onClose }: { bot: BotItem; board:
     <Dialog
       className="ca-renamedlg ca-botarchive"
       title={`Archive ${bot.name}?`}
-      lede={`${working ? 'Its current turn will finish first. ' : ''}Its conversation, notes, settings and schedules stay. Messages and schedules won’t wake it. ${bot.paused ? 'Its schedules will stay paused after you restore it.' : 'Missed runs won’t replay.'}`}
+      lede={machine ? `It’s archived on ${machine}, where it lives, once its current turn is over. Its conversation, notes, settings and schedules stay there. Messages and schedules won’t wake it.` : `${working ? 'Its current turn will finish first. ' : ''}Its conversation, notes, settings and schedules stay. Messages and schedules won’t wake it. ${bot.paused ? 'Its schedules will stay paused after you restore it.' : 'Missed runs won’t replay.'}`}
       busy={busy}
       onClose={back}
       onSubmit={archive}
@@ -43,7 +44,7 @@ export function BotArchiveDialog({ bot, board, onClose }: { bot: BotItem; board:
       }
     >
       <div className="ca-dialog-body">
-        <p className="ca-schedinsp-line">Find it later in <b>View → Show archived bots</b>.</p>
+        <p className="ca-schedinsp-line">{machine ? `To see or restore it, open Codealong on ${machine}.` : <>Find it later in <b>View → Show archived bots</b>.</>}</p>
       </div>
     </Dialog>
   );

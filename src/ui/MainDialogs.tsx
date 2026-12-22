@@ -21,6 +21,7 @@ import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { LinkedBotDialog } from './LinkedBot';
 import { BotDialog } from './BotDialog';
+import { machineOf } from '../devices';
 import { closeBotDialog, isBotPage, isBotThere, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
 import { BotArchiveDialog } from './BotArchive';
@@ -96,17 +97,18 @@ export function BotPageHost({ board, devices, now, back, setToast, onShowSchedul
 }
 
 /** What's asked before a bot is archived or deleted, or a session goes under one (botDialog.ts). */
-export function BotDialogHost({ board, setToast }: { board: Board | null; setToast: (message: string) => void }) {
+export function BotDialogHost({ board, devices, setToast }: { board: Board | null; devices: DevicesView | null; setToast: (message: string) => void }) {
   const on = useBotDialog();
   if (!on || !board || isBotPage(on)) return null;
   if ('archiving' in on) {
-    return <BotArchiveDialog bot={on.archiving} board={board} onClose={closeBotDialog} />;
+    return <BotArchiveDialog bot={on.archiving} board={board} machine={machineOf(devices, on.archiving.id)} onClose={closeBotDialog} />;
   }
   if ('deleting' in on) {
     return (
       <BotDeleteDialog
         bot={on.deleting}
         board={board}
+        machine={machineOf(devices, on.deleting.id)}
         onBack={closeBotDialog}
         onDone={(said) => {
           closeBotDialog();
@@ -192,7 +194,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
       {helpersDialog}
-      <BotDialogHost board={board} setToast={setToast} />
+      <BotDialogHost board={board} devices={devices} setToast={setToast} />
       <SessionDeleteHost setToast={setToast} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}

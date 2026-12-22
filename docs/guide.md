@@ -7535,8 +7535,9 @@ on its home machine, read from there. With remote control on at home, change its
 standing prompt, account, model and effort, where it starts (one of that machine’s worktrees, or
 a chat of its own) and runs, how long a session goes on, Quiet, what it may do, where its helpers
 run, and whether its schedules are paused; Save sends the change home, where its own checks run.
-Its `bot:` name, its drawn picture, moving it and deleting it stay on the home machine. Reopen
-Bot settings if it was changed since you opened it. A home machine on an older Codealong says to
+Its `bot:` name, its drawn picture and moving it stay on the home machine. **Archive bot…** and
+**Delete bot…** in its menu, and Delete bot… in its settings, are done at home too, with remote
+control on there; an archived one is seen and restored only there. Reopen Bot settings if it was changed since you opened it. A home machine on an older Codealong says to
 update it there, and still lists the schedules.
 
 **Editing schedules from another machine.** Under a linked bot’s **Its work**, search the

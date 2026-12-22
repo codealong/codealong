@@ -18,7 +18,7 @@ import { reorderGroup } from './groups';
 import { helpsAnAgent, listedStatus, listedUnder, sessionPrs } from './lanes';
 import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
+import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, Schedule, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
 import type { PrSessionsElsewhere } from './boardLists';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
@@ -541,10 +541,19 @@ export async function setBotArchived(b: BotItem, archived: boolean, report: Repo
  *  the schedules that wake it (its watch among them) go with it, those this version can't read too
  *  (schedules/unread.rs). */
 export function deleteWords(b: Pick<BotItem, 'id' | 'triggers' | 'session'>, schedules: readonly ScheduleItem[] | undefined, unread: readonly UnreadSchedule[] = []): string {
-  const names = [...triggersOf(b, schedules).map((s) => `“${s.name}”`), ...unread.filter((u) => u.bot === b.id).map((u) => `“${u.name ?? u.id ?? `entry ${u.entry}`}”`)];
+  return deleteSaid(b, [...triggersOf(b, schedules).map((s) => `“${s.name}”`), ...unread.filter((u) => u.bot === b.id).map((u) => `“${u.name ?? u.id ?? `entry ${u.entry}`}”`)]);
+}
+
+function deleteSaid(b: Pick<BotItem, 'session'>, names: readonly string[]): string {
   const going = names.length === 0 ? '' : ` ${names.length === 1 ? 'The schedule that wakes it' : `The ${names.length} schedules that wake it`}, ${names.join(', ')}, ${names.length === 1 ? 'is' : 'are'} deleted with it.`;
   const kept = b.session ? 'Its session is marked done once its turn is over, and its notes stay in its folder.' : 'Its notes stay in its folder.';
   return `${kept}${going}`;
+}
+
+/** `deleteWords` for a bot on another of your machines (`machine`), with the schedules that wake it
+ *  as that machine has them (`botSchedules`), since a linked bot's card doesn't. */
+export function deleteWordsThere(b: Pick<BotItem, 'session'>, machine: string, wakes: readonly Pick<Schedule, 'name'>[]): string {
+  return `It’s deleted on ${machine}, where it lives. ${deleteSaid(b, wakes.map((s) => `“${s.name}”`))}`;
 }
 
 /** Deletes a bot and the schedules that wake it, those you were shown (`deleteWords`, by the same
@@ -587,8 +596,9 @@ export interface BotMenuCan {
  *  it, and pin it to the desktop. */
 export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
   const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
-  if (b.id.startsWith('@')) return [...show, ...(onEdit ? [{ label: 'Bot schedules…', run: onEdit }] : [])];
   const archive = can.archive ? [{ label: 'Archive bot…', run: can.archive }] : [];
+  // One on another of your machines is woken, paused and restored there, and not pinned here.
+  if (b.id.startsWith('@')) return [...show, ...archive, ...(onEdit ? [{ label: 'Edit bot…', run: onEdit }] : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
   if (b.archivedAt != null) return [...show, ...(can.desktop?.has('bot:' + b.id) ? desktop : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const acts = botActions(b, report, onEdit, onDelete);

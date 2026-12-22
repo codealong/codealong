@@ -217,6 +217,10 @@ pub const BOT_HOME: &str = "bot-home";
 /// bot's settings (bots/home.rs `Action::Settings`): one from before reads only moves and wake
 /// schedules, and refuses the rest as a request it can't parse.
 pub const BOT_SETTINGS: &str = "bot-settings-1";
+/// A Mac's word that a linked window may archive or delete a bot of its (`api::BOT_HOME`,
+/// bots/home.rs `Action::Archive`, `Action::Remove`): one from before refuses either as a request
+/// it can't parse.
+pub const BOT_PUT_AWAY: &str = "bot-put-away-1";
 pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
@@ -244,7 +248,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 39] = [HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 40] = [HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

@@ -90,9 +90,8 @@ describe('a bot on another machine', () => {
     const name = host.querySelector<HTMLInputElement>('input[aria-label="Its name"]')!;
     expect(name.value).toBe('Patrol');
     expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep watch over the deploys.');
-    // Who it is, a move and deleting it stay on its machine.
+    // Who it is and a move stay on its machine.
     expect(host.querySelector<HTMLInputElement>(`input[aria-label="What it's named by in a command or a message"]`)?.readOnly).toBe(true);
-    expect(button(host, 'Delete bot…')).toBeUndefined();
     expect(host.querySelector('select[aria-label="Home machine"]')).toBeNull();
     expect(host.querySelector('select[aria-label="What it keeps watch over"]')).toBeNull();
     // Its helpers are placed as its machine says: there by default, or here.
@@ -198,6 +197,30 @@ describe('a bot on another machine', () => {
     await settle();
     expect(engine.sent('bot_settings').find((a) => a.save)?.save).toMatchObject({ emoji: '🦉' });
     expect(engine.sent('bot_emoji')).toHaveLength(0);
+  });
+
+  it('is deleted on its machine, with the schedules that wake it there, once they’re read', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    let read: (wakes: Schedule[]) => void = () => {};
+    engine.answer('bot_schedules', () => new Promise((r) => { read = r as typeof read; }));
+    engine.answer('bot_op', { removed: ID });
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    act(() => button(host, 'Delete bot…')!.click());
+    await settle();
+    const over = () => host.querySelector<HTMLElement>('.ca-scrim')!;
+    expect(button(over(), 'Delete bot')!.disabled).toBe(true);
+    await act(async () => read([wake]));
+    await settle();
+    expect(over().textContent).toContain('It’s deleted on Kestrel');
+    expect(over().textContent).toContain('“Weekday sweep”');
+    act(() => button(over(), 'Delete bot')!.click());
+    await settle();
+    expect(engine.sent('bot_op').at(-1)).toMatchObject({ op: { op: 'remove', id: ID, with_schedules: true, shown: ['s-wake'] } });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('finds a schedule on Return, and doesn’t save the bot', async () => {
