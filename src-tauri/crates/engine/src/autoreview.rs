@@ -2666,7 +2666,14 @@ mod tests {
         r.told(&post, Went::Drafted("https://github.com/o/r/pull/7/files".into()), NOW + 63_000).unwrap();
         let submit = r.due(&done, &cfg, NOW + 64_000).pop().unwrap();
         assert_eq!(kinds(std::slice::from_ref(&submit)), ["comment on 7 1111111"]);
-        r.told(&submit, Went::Submitted, NOW + 65_000).unwrap();
+        let said = r.told(&submit, Went::Submitted, NOW + 65_000);
+        assert!(said.is_ok());
+        // The board hears of the round, which says the review was submitted for you, before the
+        // review, which would pass for your own answer to a teammate's agent (board/teamasks.rs).
+        let (engine, heard) = Handle::for_tests_reviews();
+        execute::show(&engine, &submit, said, Some(Some(HEAD.into())));
+        assert_eq!(*heard.lock().unwrap(), ["the round", "the review"]);
+        assert_eq!(submissions(&r.store, &Machines::default()), [("o/r#7".to_string(), vec![NOW + 65_000])].into());
         // GitHub asks nobody now: your latest review is the one submitted, a comment.
         let yours = |state: LastReviewState, at: i64| Some(LastReview { state, commit: Some(HEAD.into()), at: Some(at) });
         let after = |head: &str, last_review: Option<LastReview>| PrItem { review_requested: false, requested_at: None, last_review, ..pr(7, head) };

@@ -45,6 +45,26 @@ impl Handle {
         Handle { tx, published: Arc::default(), terminal_use: None, elsewhere: Arc::default(), in_memory: false }
     }
 
+    /// A handle that keeps the order the engine hears of a review's round and its submission in.
+    #[cfg(test)]
+    pub fn for_tests_reviews() -> (Handle, Arc<Mutex<Vec<&'static str>>>) {
+        let (tx, rx) = channel();
+        let heard: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let log = heard.clone();
+        std::thread::spawn(move || {
+            for msg in rx {
+                let what = match &msg {
+                    Msg::Reviewed(_) => "the round",
+                    Msg::Approved(..) => "the review",
+                    _ => continue,
+                };
+                // Before the message goes, which answers whoever waits on it.
+                log.lock().unwrap().push(what);
+            }
+        });
+        (Handle { tx, published: Arc::default(), terminal_use: None, elsewhere: Arc::default(), in_memory: true }, heard)
+    }
+
     /// A handle on a published board whose archived sessions have been extracted into
     /// `ArchivedIndex` (matching production `Engine::publish`, unlike `Handle::over`). Handles
     /// `Msg::SetArchived` atomically so archive/unarchive tests observe real extraction.

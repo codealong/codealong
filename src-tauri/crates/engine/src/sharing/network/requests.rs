@@ -30,6 +30,13 @@ const TEXT: usize = 1_000;
 const DAILY: usize = 20;
 const SHOWN: usize = 20;
 const DAY_MS: i64 = 24 * 3_600_000;
+/// How long a question is off the board's PR before it's kept as answered. What took it off can
+/// turn out not to be yours: a review an agent submitted as you, here or on another machine whose
+/// word of it comes after GitHub's.
+const SETTLE_MS: i64 = 10 * 60_000;
+
+/// The questions the board has shown on their PRs, each with since when it hasn't, if it stopped.
+pub(super) type Shown = BTreeMap<String, Option<i64>>;
 
 /// What's asked of you now, by PR (`pr_key`).
 pub type Open = HashMap<String, Vec<TeamAsk>>;
@@ -102,13 +109,20 @@ fn project_of(local: &Local, board: &Board, caller: Option<&str>, slug: &str) ->
 }
 
 /// The session that asks, when it may: one of this project's alone, whose words no boundary group
-/// keeps. A bot may, though its session is never published: what it asks is all that leaves.
+/// keeps, and which has worked in no other project's folder, nor in a repo of this one's that isn't
+/// shared (`Session::work`: a session started here can edit another's checkout and still be listed
+/// here alone). A folder in no worktree is nobody's: scratch, or a bot's own notes. A bot may
+/// ask, though its session is never published: what it asks is all that leaves.
 fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<&str>) -> Result<Asker> {
     let Some(key) = caller else { return Ok(Asker { id: publication.id("asker", ""), bot: None }) };
     let (_, s) = crate::decisions::own_row(&board.lanes, key).ok_or_else(|| anyhow!("Ask from a session on this computer."))?;
     ensure!(crate::boundary::group_of(cfg, &s.account).is_none(), "This session's account is in a boundary group, which keeps what it says from the team.");
     ensure!(crate::decisions::session_projects(cfg, &board.lanes, key) == Some(vec![Some(publication.project().to_string())]),
         "Ask from a session that has worked only in {}.", publication.project());
+    let strayed = std::iter::once(&s.cwd).chain(&s.work).any(|at| board.lanes.iter()
+        .filter(|l| !l.path.is_empty() && std::path::Path::new(at).starts_with(&l.path)).max_by_key(|l| l.path.len())
+        .is_some_and(|l| !publication.includes(l)));
+    ensure!(!strayed, "This session has worked in a repository the {} team doesn’t share. Ask from one that hasn’t.", publication.project());
     // A bot goes on asking as itself from its next session.
     let id = s.bot.as_ref().map_or(key, |b| b.id.as_str());
     Ok(Asker { id: publication.id("asker", id), bot: s.bot.as_ref().map(|b| b.name.trim().to_string()).filter(|n| !n.is_empty()) })
@@ -130,8 +144,15 @@ fn intro(bot: Option<&str>, slug: &str, number: u64) -> String {
     format!("{who} asks about {slug}#{number}: ")
 }
 
+/// Whether a message is an agent's question. One that replies never is: a person's reply in a
+/// question's thread takes its first message's anchor (TeamThread.tsx), and can link a PR too.
+pub(super) fn asks(m: &TeamMessage) -> bool {
+    m.post.reply.is_none() && m.post.anchor.as_deref().is_some_and(|a| a.starts_with(ASK))
+}
+
 /// Who asked and what, of a message that's a question about a PR.
 fn read(m: &TeamMessage) -> Option<(String, String, TeamAsk)> {
+    if !asks(m) { return None; }
     let (id, bot) = m.post.anchor.as_deref()?.strip_prefix(ASK)?.split_once('/')?;
     let Some(TeamTopic::Pull { repo, number }) = &m.post.link else { return None };
     let bot = Some(bot.trim()).filter(|b| !b.is_empty());
@@ -151,7 +172,7 @@ impl Room {
         let (recipient, devices) = self.reaches(me, to)?;
         let anchor = anchor(asker);
         let to_them = |m: &TeamMessage| m.author == me && matches!(&m.post.topic, TeamTopic::Direct { to } if devices.contains_key(to))
-            && m.post.anchor.as_deref().is_some_and(|a| a.starts_with(ASK));
+            && asks(m);
         let link = TeamTopic::Pull { repo: slug.into(), number };
         let before = |m: &TeamMessage| to_them(m) && m.post.anchor.as_ref() == Some(&anchor) && m.post.link.as_ref() == Some(&link);
         let body = format!("{}{text}", intro(asker.bot.as_deref(), slug, number));
@@ -219,21 +240,23 @@ fn all(local: &Local) -> Open {
     out
 }
 
-/// The questions the board has stopped showing on their PR since it showed them: answered there, or
-/// the PR has ended. Kept, since GitHub tells only the latest of what was said on a PR, and your
-/// answer drops out of that. One the board has yet to show, or whose PR it doesn't list now, stays.
-fn answered_since(open: &Open, board: &Board, shown: &mut BTreeSet<String>) -> BTreeSet<String> {
+/// The questions the board showed on their PR and hasn't for `SETTLE_MS`: answered there, or the PR
+/// has ended. Kept, since GitHub tells only the latest of what was said on a PR, and your answer
+/// drops out of that. One the board has yet to show, or whose PR it doesn't list now, stays, and
+/// one it shows again was never answered.
+fn answered_since(open: &Open, board: &Board, shown: &mut Shown, now: i64) -> BTreeSet<String> {
     let mut gone = BTreeSet::new();
     for pr in &board.prs {
         let Some(asks) = open.get(&pr_key(&pr.key)) else { continue };
         for ask in asks {
             if pr.team_asks.iter().any(|a| a.id == ask.id) {
-                shown.insert(ask.id.clone());
-            } else if shown.remove(&ask.id) {
-                gone.insert(ask.id.clone());
+                shown.insert(ask.id.clone(), None);
+            } else if let Some(since) = shown.get_mut(&ask.id) {
+                if now - *since.get_or_insert(now) >= SETTLE_MS { gone.insert(ask.id.clone()); }
             }
         }
     }
+    shown.retain(|id, _| !gone.contains(id));
     gone
 }
 
@@ -243,7 +266,7 @@ impl Service {
         let board = self.engine.board();
         let mut state = self.lock();
         if !board.loading {
-            let gone = answered_since(&open(), &board, &mut state.shown);
+            let gone = answered_since(&open(), &board, &mut state.shown, now_ms());
             if let Err(e) = self.put_away(&mut state, &gone) { eprintln!("Teammates' questions: {e:#}"); }
         }
         let now = all(&state.local);
@@ -401,6 +424,13 @@ mod tests {
         assert_eq!(with(post.clone()).asked_of("P", "b").len(), 1);
         assert!(with(TeamPost { anchor: None, ..post.clone() }).asked_of("P", "b").is_empty(), "a person's message");
         assert!(with(TeamPost { link: None, ..post.clone() }).asked_of("P", "b").is_empty(), "about no PR");
+        // A person's reply in its thread has its anchor, and may link the same PR: it's their own
+        // words, and asking again doesn't take it back.
+        let reply = TeamPost { reply: Some("1".repeat(64)), body: "Ask me instead".into(), ..post.clone() };
+        assert!(with(reply.clone()).asked_of("P", "b").is_empty());
+        r.outbox.push(TeamMessage { id: "2".repeat(64), author: "a".into(), at: NOW + 1, post: reply });
+        send(&mut r, &agent("s1"), 12, "Better?", NOW + 2).unwrap();
+        assert_eq!(r.outbox.iter().map(|m| m.post.body.as_str()).collect::<Vec<_>>(), ["Ask me instead", "An agent asks about test/r#12: Better?"]);
         let gone = Room { members: there.members.iter().filter(|m| m.id != "a").cloned().collect(), ..there.clone() };
         assert!(gone.asked_of("P", "b").is_empty(), "nor someone's who left the team");
     }
@@ -415,6 +445,13 @@ mod tests {
         let mut elsewhere = b.clone();
         elsewhere.lanes[0].project = "Other".into();
         assert!(of(&cfg, &elsewhere, &key).is_err());
+        // Edits in another project's checkout count, though the session is listed here alone.
+        let mut strayed = b.clone();
+        strayed.lanes.push(crate::model::Lane { repo_slug: Some("test/q".into()), project: "Q".into(), ..crate::fixtures::lane("/q", vec![]) });
+        strayed.lanes[0].sessions[0].work = vec!["/tmp/scratch".into(), "/r/src".into()];
+        assert!(of(&cfg, &strayed, &key).is_ok(), "scratch is no project's");
+        strayed.lanes[0].sessions[0].work.push("/q/src/main.rs".into());
+        assert!(of(&cfg, &strayed, &key).err().unwrap().to_string().contains("doesn’t share"));
         let mut bots = b.clone();
         bots.lanes[0].sessions[0].bot = Some(crate::model::SessionBot { id: "b-1".into(), name: "Triage".into(), ..Default::default() });
         assert_eq!(of(&cfg, &bots, &key).unwrap().bot.as_deref(), Some("Triage"));
@@ -424,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_is_kept_answered_only_once_the_board_showed_it_and_stopped() {
+    fn a_question_is_kept_answered_only_once_the_board_showed_it_and_has_stopped_for_a_while() {
         let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW };
         let open: Open = [("test/r#12".to_string(), vec![ask.clone()])].into();
         let board = |prs: Vec<crate::model::PrItem>| Board { prs, ..Board::default() };
@@ -435,10 +472,18 @@ mod tests {
                 "additions": 0, "deletions": 0, "changedFiles": 0, "createdAt": 0, "updatedAt": 0, "mergedAt": null, "closedAt": null, "lanes": [], "sessions": []
             })).expect("a PR")
         };
-        let mut shown = BTreeSet::new();
-        assert!(answered_since(&open, &board(vec![pr(vec![])]), &mut shown).is_empty(), "a board from before it came");
-        assert!(answered_since(&open, &board(vec![pr(vec![ask])]), &mut shown).is_empty());
-        assert!(answered_since(&open, &board(vec![]), &mut shown).is_empty(), "a PR it doesn't list now says nothing");
-        assert_eq!(answered_since(&open, &board(vec![pr(vec![])]), &mut shown), ["q".to_string()].into());
+        let mut shown = Shown::new();
+        let mut look = |b: &Board, at: i64| answered_since(&open, b, &mut shown, at);
+        let (asked, unasked) = (board(vec![pr(vec![ask])]), board(vec![pr(vec![])]));
+        assert!(look(&unasked, 0).is_empty() && look(&unasked, SETTLE_MS).is_empty(), "a board from before it came");
+        assert!(look(&asked, SETTLE_MS).is_empty());
+        assert!(look(&board(vec![]), 5 * SETTLE_MS).is_empty(), "a PR it doesn't list now says nothing");
+        // A review submitted as you takes it off until the board knows whose it was.
+        let off = 6 * SETTLE_MS;
+        assert!(look(&unasked, off).is_empty() && look(&unasked, off + SETTLE_MS - 1).is_empty());
+        assert!(look(&asked, off + SETTLE_MS).is_empty(), "it's back, and was never answered");
+        let again = off + 2 * SETTLE_MS;
+        assert!(look(&unasked, again).is_empty());
+        assert_eq!(look(&unasked, again + SETTLE_MS), ["q".to_string()].into());
     }
 }

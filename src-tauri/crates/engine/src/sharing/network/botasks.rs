@@ -109,7 +109,8 @@ pub(super) fn names(body: &str, name: &str) -> bool {
     })
 }
 
-/// Whether a message is a bot's answer, which never asks a bot.
+/// Whether a message is a bot's answer, which never asks a bot. Nor does an agent's question to a
+/// person (requests.rs `asks`), whatever names it holds: only people ask bots.
 fn answer(m: &TeamMessage) -> bool {
     m.post.anchor.as_deref().is_some_and(|a| a.starts_with(ANSWER))
 }
@@ -150,7 +151,7 @@ pub(super) fn asked_in(project: &str, r: &Room, me: &str, bots: &[(String, Share
     }
     let mut out = vec![];
     for m in all.iter().filter(|m| recent.contains(m.id.as_str())) {
-        if !looked.insert(m.id.clone()) || answer(m) || crate::sharing::tasks::record(m) || r.member(&m.author).is_err() { continue; }
+        if !looked.insert(m.id.clone()) || answer(m) || requests::asks(m) || crate::sharing::tasks::record(m) || r.member(&m.author).is_err() { continue; }
         // A channel, or a direct message with this computer, whose answers go back to the other one.
         let topic = match &m.post.topic {
             TeamTopic::Channel { name } => TeamTopic::Channel { name: name.clone() },
@@ -449,6 +450,21 @@ mod tests {
         assert!(found[0].1.contains("in a direct message with your user") && found[1].1.contains("your user’s direct message with Sam"));
         let answered = answer_post(&found[0].0, &"c".repeat(32), "Triage", "Green.", &alex);
         assert_eq!(answered.mention, vec![sam.clone()], "who asked is named, and told");
+    }
+
+    #[test]
+    fn an_agents_question_to_a_person_asks_no_bot_on_either_side_though_a_persons_reply_to_it_does() {
+        let (alex, sam) = ("a".repeat(64), "b".repeat(64));
+        let mut r = room();
+        let mut seen = Asks::default();
+        asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 0);
+        let asks = |to: &str| TeamPost { anchor: Some(format!("{}{}/", requests::ASK, "d".repeat(32))), link: Some(TeamTopic::Pull { repo: "northwind/shop".into(), number: 4 }),
+            ..post(TeamTopic::Direct { to: to.into() }, "An agent asks about northwind/shop#4: did @Triage look?") };
+        r.direct.push(TeamMessage { id: "1".repeat(64), author: sam.clone(), at: 10, post: asks(&alex) });
+        r.outbox.push(TeamMessage { id: "2".repeat(64), author: alex.clone(), at: 20, post: asks(&sam) });
+        assert!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 30).is_empty());
+        r.direct.push(TeamMessage { id: "3".repeat(64), author: sam, at: 40, post: TeamPost { reply: Some("1".repeat(64)), body: "@Triage did you?".into(), ..asks(&alex) } });
+        assert_eq!(asked_in("Kestrel", &r, &alex, &triage(), &mut seen, 50).len(), 1);
     }
 
     #[test]
