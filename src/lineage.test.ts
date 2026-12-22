@@ -311,10 +311,10 @@ describe('workTree, the sessions a PR’s, a todo’s or a schedule’s panel li
     const apart = fx.session({ key: 'apart', status: 'unread', lastActivity: at(30), origin: { key: 'not-listed', how: 'started' } });
     const t = workTree(placed(fork, review, idle, apart));
     // Finished itself, it stays for the one at work under it, whose fold leaves out the other.
-    expect(said(t.shown)).toEqual(['apart', ['idle', ['review']]]);
-    expect(said(t.all)).toEqual(['apart', ['idle', ['review', 'fork']]]);
+    expect(said(t.shown)).toEqual([['idle', ['review']], 'apart']);
+    expect(said(t.all)).toEqual([['idle', ['review', 'fork']], 'apart']);
     expect(t.folded.map((s) => s.key)).toEqual(['fork']);
-    expect(t.all[1].kids.map((k) => [k.from?.session.key, k.from?.how])).toEqual([
+    expect(t.all[0].kids.map((k) => [k.from?.session.key, k.from?.how])).toEqual([
       ['idle', 'helper'],
       ['idle', 'fork'],
     ]);
@@ -326,6 +326,11 @@ describe('workTree, the sessions a PR’s, a todo’s or a schedule’s panel li
     const t = workTree(placed(idle, kid, grandkid));
     expect(said(t.shown)).toEqual([['idle', ['grandkid', 'kid']]]);
     expect(t.shown[0].kids[0].from).toMatchObject({ how: 'helper', session: { key: 'kid' } });
+  });
+
+  it('goes by the one under another that wants you most', () => {
+    const helper = fx.session({ key: 'helper', status: 'needs', lastActivity: at(200), helper: { parent: 'old' }, origin: { key: 'old', how: 'started' } });
+    expect(said(workTree(placed(old, busy, helper)).shown)).toEqual([['old', ['helper']], 'busy']);
   });
 
   it('hangs the primary session from none, and goes round no circle', () => {
@@ -342,6 +347,10 @@ describe('workTree, the sessions a PR’s, a todo’s or a schedule’s panel li
     expect(said(workTree(placed(old, gone, idle)).shown)).toEqual(['idle']);
     expect(workTree(placed(old, gone, idle)).folded.map((s) => s.key)).toEqual(['old', 'gone']);
     expect(said(workTree(placed(gone)).shown)).toEqual(['gone']);
+    // One under an archived or an older session is the one to go to, with the one it's under.
+    const kid = fx.session({ key: 'kid', status: 'idle', lastActivity: at(30), origin: { key: 'gone', how: 'started' } });
+    expect(said(workTree(placed(gone, kid, idle)).shown)).toEqual([['gone', ['kid']]]);
+    expect(workTree(placed(gone, kid, idle)).folded.map((s) => s.key)).toEqual(['idle']);
     expect(workTree([])).toEqual({ shown: [], all: [], folded: [] });
   });
 

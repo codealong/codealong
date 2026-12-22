@@ -71,6 +71,13 @@ describe('a schedule’s panel lists the sessions its runs started, as a PR’s 
     expect(titles()).toEqual(['Morning triage', 'Fix the flaky check', 'Yesterday’s triage']);
   });
 
+  it('says the worktree the engine found for a folder written from your home', () => {
+    const shared: ScheduleItem = { ...item, run: { ...item.run, folder: '~/w/atlas' }, worktree: atlas.id };
+    const { el } = render(panel({ item: shared }).node);
+    expect(el.querySelector('.ca-schedinsp-meta .ca-sessinsp-lane')?.textContent).toBe('atlas');
+    expect(el.querySelector('header .ca-psline .ca-sessinsp-lane')?.textContent).toBe('kestrel');
+  });
+
   it('says nothing of sessions for one whose runs started none', () => {
     const { el } = render(panel({ item: { ...item, runs: [] } }).node);
     expect(el.querySelector('.ca-pslines')).toBeNull();

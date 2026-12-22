@@ -11,7 +11,7 @@ import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { nextWords, unreadKey, unreadName, whenIcon } from '../schedules';
+import { nextWords, scheduleLane, unreadKey, unreadName, whenIcon } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { DeleteUnreadDialog } from './DeleteUnreadDialog';
 import { LaneName } from './LaneName';
@@ -244,13 +244,6 @@ function ScheduleSessions({ item, homes, places, home, now }: { item: ScheduleIt
   return <PanelSessions {...places} places={prPlaces([], rows)} label="Its sessions" now={now} home={home?.id} keeps={(key) => listed.has(key)} />;
 }
 
-/** The worktree its runs work in, where one of its sessions is there: not for one that makes a new
- *  worktree a run, or runs in a folder no session of it is in. */
-function runsInLane(item: ScheduleItem, homes: ReadonlyMap<string, Placed>): Lane | undefined {
-  const folder = (item.runsIn ?? item.run.folder).trim();
-  return scheduleSessions(item, homes, true).rows.find((p) => !p.lane.device && p.lane.path === folder)?.lane;
-}
-
 export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
   if (!item) {
     return (
@@ -261,12 +254,13 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
   }
   const s = item;
   const sessionOf: SessionOf = (key) => homes.get(key) ?? null;
-  const home = runsInLane(s, homes);
   const maker = s.createdBy ? sessionOf(s.createdBy) : null;
   const thread = s.thread ? sessionOf(s.thread) : null;
   const target = s.run.to === 'session' ? sessionOf(s.run.session) : null;
   const bot = s.run.to === 'bot' ? botOf?.(s.run.bot ?? '') : undefined;
   const archived = bot?.archivedAt != null;
+  // The worktree it runs in, where a session of its is there to say it.
+  const home = scheduleLane(s, scheduleSessions(s, homes, true).rows.map((p) => p.lane), bot && [bot]) ?? undefined;
   const next = archived ? 'Skipped while the bot is archived' : nextWords(s, now, 'strip');
   const sessionButton = (found: { lane: Lane; session: Session }, phrase: string) => (
     <button type="button" className="ca-sessinsp-kin" title={`Show “${found.session.title}”`} onClick={() => onShowSession(found.lane, found.session)}>

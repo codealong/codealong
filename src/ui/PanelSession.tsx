@@ -228,6 +228,7 @@ export function PanelSessions({ places, label, project, now, home, primary = nul
   // A worktree with no session of its own, which no line would say.
   const bare = places.filter((p) => p.sessions.length === 0 && p.lane.id !== home);
   const notes = new Map(places.map((p) => [p.lane.id, p.note]));
+  const isApart = (row: WorkRow | undefined) => !!row && !!apart && [row, ...row.kids].every((r) => apart.of(r.session));
   if (rows.length + bare.length === 0 && !children) return null;
   const line = (row: WorkRow, under: boolean, goesOn: boolean) => <SessionLine key={row.session.key} row={row} under={under} goesOn={goesOn} note={notes.get(row.lane.id)} now={now} home={home} primary={primary} acts={acts} />;
   return (
@@ -236,7 +237,7 @@ export function PanelSessions({ places, label, project, now, home, primary = nul
         {rows.length + bare.length > 0 && (
           <KinList label={label} rows={[...rows.flatMap((r) => [r.session.key, ...r.kids.map((k) => k.session.key)]), ...bare.map((p) => p.lane.id)]}>
             {rows.flatMap((row, at) => [
-              apart?.of(row.session) && !(at > 0 && apart.of(rows[at - 1].session)) && (
+              apart && isApart(row) && !isApart(rows[at - 1]) && (
                 <div key="apart" className="ca-pslines-apart" title={apart.title}>
                   {apart.says}
                 </div>
