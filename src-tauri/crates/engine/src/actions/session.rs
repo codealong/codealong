@@ -292,8 +292,8 @@ pub(super) fn agent_archive(engine: &Handle, c: &Call) -> Result<Value, String> 
 /// have the name leaves both as they were.
 pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Rename = c.read()?;
-    if let Some(bot) = bot_named(&engine.board(), c.session()?, c.from) {
-        let cfg = crate::config::current().map_err(words)?;
+    let cfg = crate::config::current().map_err(words)?;
+    if let Some(bot) = bot_named(&engine.board(), c.session()?, c.from, cfg.devices.remote_control) {
         let name = crate::harness::session_name(&p.name).map_err(words)?;
         crate::bots::rename_in(&crate::config::support_dir(), &bot, &name, &cfg, now_ms()).map_err(words)?;
         // The bot has its name, whether its session's harness can keep one now or not.
@@ -304,10 +304,12 @@ pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
 }
 
 /// The bot a rename of session `key` names too: the one it's the session of now, where you ask, at a
-/// window, on your phone or in your own terminal. An agent names only the session, and so does
+/// window, in your own terminal, or on your phone while remote control is on here, since the name is
+/// the bot's settings' and goes in what its sessions are told (`Reach::Control`, where naming a
+/// session is `Reach::Organize`). An agent names only the session, and so does
 /// another machine, where one may have asked: its window changes the bot in its settings (ahead.ts).
-fn bot_named(board: &crate::model::Board, key: &str, from: &From) -> Option<String> {
-    let yours = matches!(from, From::Here | From::Phone | From::Command(None));
+fn bot_named(board: &crate::model::Board, key: &str, from: &From, controlled: bool) -> Option<String> {
+    let yours = matches!(from, From::Here | From::Command(None)) || (controlled && matches!(from, From::Phone));
     board.session(key).filter(|_| yours).and_then(|(_, s)| s.bot.as_ref()).filter(|b| b.current).map(|b| b.id.clone())
 }
 
@@ -695,13 +697,15 @@ mod tests {
         let was = crate::model::Session { bot: Some(of(false)), ..crate::fixtures::session("claude:a:was") };
         let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/a", vec![now, was, crate::fixtures::session("claude:a:mine")])], ..crate::model::Board::default() };
         for from in [From::Here, From::Phone, From::Command(None)] {
-            assert_eq!(bot_named(&board, "claude:a:now", &from).as_deref(), Some("b-1"), "{from:?}");
+            assert_eq!(bot_named(&board, "claude:a:now", &from, true).as_deref(), Some("b-1"), "{from:?}");
         }
         for from in [From::Device, From::Command(Some("claude:a:now".into()))] {
-            assert_eq!(bot_named(&board, "claude:a:now", &from), None, "{from:?}");
+            assert_eq!(bot_named(&board, "claude:a:now", &from, true), None, "{from:?}");
         }
-        assert_eq!(bot_named(&board, "claude:a:was", &From::Here), None, "one another took over from is itself");
-        assert_eq!(bot_named(&board, "claude:a:mine", &From::Here), None);
+        assert_eq!(bot_named(&board, "claude:a:now", &From::Phone, false), None, "a phone changes no bot with remote control off");
+        assert_eq!(bot_named(&board, "claude:a:now", &From::Here, false).as_deref(), Some("b-1"));
+        assert_eq!(bot_named(&board, "claude:a:was", &From::Here, true), None, "one another took over from is itself");
+        assert_eq!(bot_named(&board, "claude:a:mine", &From::Here, true), None);
     }
 
     #[test]

@@ -485,7 +485,7 @@ export function renameAhead(s: Pick<Session, 'key' | 'bot'>, name: string): Prom
   const { key, bot } = s;
   const a = made({ kind: 'rename', key, title: nameShown(name) });
   put(a, true);
-  const there = bot?.current && bot.id.startsWith('@') ? botSettings(bot.id).then((b) => botSettings(bot.id, { ...b, name: nameShown(name) })) : Promise.resolve(null);
+  const there = bot?.current && bot.id.startsWith('@') ? botSettings(bot.id).then((b) => botSettings(bot.id, { ...b, name })) : Promise.resolve(null);
   // Named there, the bot has its name, whether its session's harness can keep one now or not.
   return there.then((named) => (named ? renameSession(key, name).catch(() => null) : renameSession(key, name))).then(
     (shownAt) => answered(a.id, shownAt),

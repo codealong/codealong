@@ -908,8 +908,8 @@ describe('renameAhead', () => {
     const bot = { id: '@mini:b-1', slug: 'patrol', name: 'Patrol', n: 1, current: true, paused: false };
     api.renameSession.mockResolvedValue(NOW);
     api.botSettings.mockResolvedValue({ id: bot.id, name: 'Patrol', prompt: 'Watch.' });
-    await renameAhead({ key: '@mini:s', bot }, 'Lookout');
-    expect(api.botSettings.mock.calls).toEqual([[bot.id], [bot.id, { id: bot.id, name: 'Lookout', prompt: 'Watch.' }]]);
+    await renameAhead({ key: '@mini:s', bot }, 'The `api` lookout');
+    expect(api.botSettings.mock.calls).toEqual([[bot.id], [bot.id, { id: bot.id, name: 'The `api` lookout', prompt: 'Watch.' }]]);
     // Its session can't be named (a stopped Codex one, say): the bot is all the same.
     api.renameSession.mockRejectedValueOnce(new Error('It isn’t running.'));
     await renameAhead({ key: '@mini:s', bot }, 'Lookout');
