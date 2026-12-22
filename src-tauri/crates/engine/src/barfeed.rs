@@ -83,10 +83,10 @@ pub struct BarFeed {
     pub terminal: String,
     /// The projects, in your order, for the bar's project menu.
     pub projects: Vec<String>,
-    /// Cached GitHub org avatars by project name, for All projects badges in the notch.
+    /// Project icons by name, for All projects badges in the notch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub project_icons: BTreeMap<String, String>,
+    pub project_icons: BTreeMap<String, crate::model::ProjectIcon>,
     /// In bar order: by group, then each the longest first. The notch, the quick panel and the
     /// waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
     #[cfg_attr(feature = "ts-bindings", ts(type = "Array<Omit<BarItem, 'group'> & { group: 'needs' | 'unread' | 'working' }>"))]

@@ -11,40 +11,44 @@
 // the desktop), no project is said.
 
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { Icon } from './primitives';
+import { imageUrl } from '../api';
+import type { ProjectIcon as IconSource } from '../types';
+import { cx, Icon } from './primitives';
 
 export const ProjectShown = createContext<string | null>(null);
 
-const EMPTY_ICONS: ReadonlyMap<string, string> = new Map();
-/** Project name → cached GitHub org avatar `data:image/…` URL, for All projects badges. */
-export const ProjectIcons = createContext<ReadonlyMap<string, string>>(EMPTY_ICONS);
+const EMPTY_ICONS: ReadonlyMap<string, IconSource> = new Map();
+/** Project name → kept picture or GitHub avatar, for All projects badges. */
+export const ProjectIcons = createContext<ReadonlyMap<string, IconSource>>(EMPTY_ICONS);
 
 /** Builds the lookup map for `ProjectIcons.Provider` from the board's projects. */
-export function projectIconMap(projects: readonly { name: string; icon?: string | null }[] | undefined): ReadonlyMap<string, string> {
+export function projectIconMap(projects: readonly { name: string; icon?: IconSource | null }[] | undefined): ReadonlyMap<string, IconSource> {
   if (!projects || projects.length === 0) return EMPTY_ICONS;
-  const map = new Map<string, string>();
+  const map = new Map<string, IconSource>();
   for (const p of projects) {
     if (p.icon) map.set(p.name, p.icon);
   }
   return map.size > 0 ? map : EMPTY_ICONS;
 }
 
-/** A project's GitHub org avatar, falling back to the folder icon (`fallback={true}`), a custom
- *  element (such as Codealong's `Mark`), or nothing when absent or broken. */
-export function ProjectIcon({ src, size, fallback = false }: { src?: string | null; size: number; fallback?: boolean | ReactNode }) {
+/** A chosen picture or GitHub avatar, with the same fallback if either fails to load. */
+export function ProjectIcon({ src, size, fallback = false }: { src?: IconSource | null; size: number; fallback?: boolean | ReactNode }) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (src && failed !== src) {
-    return (
+  const custom = src && typeof src !== 'string' ? src : null;
+  const url = typeof src === 'string' ? src : custom && imageUrl(custom.picture);
+  if (url && failed !== url) {
+    const image = (
       <img
-        className="ca-projicon"
-        src={src}
+        className={custom?.monochrome ? undefined : cx('ca-projicon', custom && 'is-custom')}
+        src={url}
         width={size}
         height={size}
         alt=""
         draggable={false}
-        onError={() => setFailed(src)}
+        onError={() => setFailed(url)}
       />
     );
+    return custom?.monochrome ? <span className="ca-projicon is-custom is-monochrome">{image}</span> : image;
   }
   if (fallback === true) return <Icon name="folder" size={size} />;
   return fallback || null;
@@ -100,10 +104,10 @@ export function ProjectTag({ project }: { project: string | null | undefined }) 
   );
 }
 
-/** The project's cached org avatar when the window lists another or all projects, even if the
+/** The project's icon when the window lists another or all projects, even if the
  *  place's own name matches the project's (so a chip's avatar replaces its generic folder/book
  *  icon consistently across main checkouts and worktrees). */
-export function useProjectAvatar(project: string | null | undefined): string | null {
+export function useProjectAvatar(project: string | null | undefined): IconSource | null {
   const shown = useContext(ProjectShown);
   const icons = useContext(ProjectIcons);
   if (!project || shown == null || project === shown) return null;

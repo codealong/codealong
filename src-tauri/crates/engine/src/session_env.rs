@@ -84,7 +84,7 @@ mod tests {
     }
 
     fn project(name: &str, env: &[(&str, &str)]) -> ProjectCfg {
-        ProjectCfg { name: name.into(), repos: vec![format!("github.com/{}/*", name.to_lowercase())], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: vars(env) }
+        ProjectCfg { name: name.into(), repos: vec![format!("github.com/{}/*", name.to_lowercase())], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: vars(env) }
     }
 
     fn cfg() -> Config {

@@ -934,6 +934,17 @@ both-orders for 2 arms), and an optional `--eval` command.
   leaderboard; `codealong exp adopt <run>/<trial>` marks the winner; `codealong exp discard <run>`
   cleans up non-adopted worktrees (diffs remain saved under `refs/codealong/experiments/<run>/<trial>`).
 
+## Project icons
+
+When your user asks for a project image, `codealong project icon "Northwind"` gives the current
+local choice and its path. Install a picture you made or found with `codealong project icon
+"Northwind" --picture <file>` (a PNG, or on macOS also JPEG, GIF or WebP). Codealong keeps a small
+copy. For a single-color logo on transparent, add `--monochrome` to follow the text color in light
+and dark mode. Prefer a project's original transparent mark when one is available. To generate a
+new picture from words, use `--draw "a green sailboat"` instead. Each run asks the account that
+draws emblems for a fresh image, uses an image turn and replaces the icon on this computer.
+`--reset` returns to the automatic icon. GitHub's avatar stays as it was.
+
 ## Configuring Codealong
 
 Codealong's settings are one TOML file, `config.toml`, whose path `codealong status` prints.

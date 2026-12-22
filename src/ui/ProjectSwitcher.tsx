@@ -57,7 +57,7 @@ export function ProjectSwitcher({ logoStatus, projects, current, total, actions,
   const otherNeeds = others.reduce((n, p) => n + (actions[p.name]?.needs ?? 0), 0);
   const otherUnread = others.reduce((n, p) => n + (actions[p.name]?.unread ?? 0), 0);
   const badgeTitle = otherNeeds > 0 ? `${otherNeeds} in other projects need you` : otherUnread > 0 ? `${otherUnread} finished in other projects` : '';
-  const item = (name: string, count: number, icon?: string | null) => {
+  const item = (name: string, count: number, icon?: ProjectSummary['icon']) => {
     const a = actions[name];
     const key = projectKey(name, projects);
     return (

@@ -10,7 +10,7 @@ import { keysIn } from '../platform';
 import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER, projectLabel, type QuickDraft } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
-import type { Attachment, LogoStatus, Talk } from '../types';
+import type { Attachment, LogoStatus, ProjectIcon as IconSource, Talk } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
 import { Picker, type PickerSection } from './Picker';
 import { cx, Icon, Kbd, Mark } from './primitives';
@@ -25,7 +25,7 @@ export interface QuickInputProps {
   togglePicker: (k: PickerKind) => void;
   refocus: () => void;
   current: string;
-  projectIcons: ReadonlyMap<string, string>;
+  projectIcons: ReadonlyMap<string, IconSource>;
   logoStatus: LogoStatus;
   projectSections: PickerSection[];
   pickProject: (name: string, keep?: boolean) => void;

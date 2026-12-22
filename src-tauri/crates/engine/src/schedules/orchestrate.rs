@@ -829,7 +829,7 @@ mod tests {
 
     #[test]
     fn an_orchestrator_is_checked_for_its_project_and_its_shape() {
-        let cfg = Config { projects: vec![crate::config::ProjectCfg { name: "Web".into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() }], ..Config::default() };
+        let cfg = Config { projects: vec![crate::config::ProjectCfg { name: "Web".into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() }], ..Config::default() };
         assert!(check(&orch("web", Some("web")), &cfg).is_ok());
         assert!(check(&orch("docs", Some("Docs")), &cfg).is_err());
         let mut new_each = orch("all", None);
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn a_bot_takes_a_projects_watch_over_and_keeps_watch_over_one_thing() {
         let dir = crate::fixtures::scratch("orchestrate-watch");
-        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() };
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() };
         let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
         let zone = crate::schedules::rule::Local;
         let watch = |project: Option<&str>, bot: Option<&str>| super::super::Watch { project: project.map(str::to_string), bot: bot.map(str::to_string), ..Default::default() };
@@ -948,7 +948,7 @@ mod tests {
     #[test]
     fn a_watch_turned_down_is_left_as_it_was_and_a_bot_keeps_watch_over_one_thing() {
         let dir = crate::fixtures::scratch("orchestrate-watch-checked");
-        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() };
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() };
         let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
         let zone = crate::schedules::rule::Local;
         let ask = |w: super::super::Watch, by: Option<&str>| super::super::orchestrate_in(&dir, w, by, None, &cfg, 10, &zone);
@@ -987,7 +987,7 @@ mod tests {
     #[test]
     fn what_a_bots_session_watched_stays_noted_and_a_refused_move_leaves_its_watch() {
         let dir = crate::fixtures::scratch("orchestrate-watched");
-        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() };
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() };
         let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
         let zone = crate::schedules::rule::Local;
         let ask = |project: &str, bot: &str| super::super::orchestrate_in(&dir, super::super::Watch { project: Some(project.into()), bot: Some(bot.into()), ..Default::default() }, None, None, &cfg, 10, &zone);
@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn a_watch_refused_leaves_no_bot_made_for_it() {
         let dir = crate::fixtures::scratch("orchestrate-made");
-        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() };
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default() };
         let cfg = Config { projects: vec![project("Web")], ..Config::default() };
         let zone = crate::schedules::rule::Local;
         let ask = || super::super::orchestrate_in(&dir, super::super::Watch { project: Some("Web".into()), ..Default::default() }, None, None, &cfg, 10, &zone);

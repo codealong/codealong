@@ -169,6 +169,7 @@ Commands:
   browser       Chrome for agents: an MCP server a harness runs that drives Chrome
                 through Chrome DevTools MCP, and shows the pages each session drove on
                 its card
+  project       Projects on this computer. Choose a project icon or draw a new one
   config        Codealong's own settings (config.toml): show them as the app reads them,
                 and check a file before or after editing it. Change settings by editing
                 the file; the app watches it
@@ -6168,6 +6169,74 @@ Options:
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong project
+
+```
+Projects on this computer. Choose a project icon or draw a new one
+
+Usage: codealong project [OPTIONS] <COMMAND>
+
+Commands:
+  icon  Show a project's chosen icon, set one from a file or have the account that draws
+        emblems draw a new one. This computer only. Without a choice Codealong shows its
+        usual GitHub avatar or fallback
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong project icon
+
+```
+Show a project's chosen icon, set one from a file or have the account that draws emblems
+draw a new one. This computer only. Without a choice Codealong shows its usual GitHub
+avatar or fallback
+
+Usage: codealong project icon [OPTIONS] <PROJECT>
+
+Arguments:
+  <PROJECT>
+          The project name in Settings › Projects
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --picture <FILE>
+          Keep a small copy of a PNG (also JPEG, GIF or WebP on macOS). Transparency is
+          preserved
+
+      --draw <DESCRIPTION>
+          Draw a new icon from these words alone. Uses an image turn and waits for the
+          result
+
+      --table
+          Tables, even when piped
+
+      --monochrome
+          Show a transparent mark in the text color, in light and dark mode
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --reset
+          Go back to the automatic icon
 
   -h, --help
           Print help

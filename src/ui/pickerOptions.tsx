@@ -176,7 +176,7 @@ function ProjectCounts({ needs, unread }: { needs: number; unread: number }) {
  *  what waits on you there (`counts`) and the key that goes to it, General chat's being its
  *  shortcut. */
 export function projectMenu(projects: ProjectSummary[], counts: Record<string, { needs: number; unread: number }>, chatShortcut: string | null | undefined): PickerSection[] {
-  const projectOption = (name: string, icon?: string | null): PickerOption => ({
+  const projectOption = (name: string, icon?: ProjectSummary['icon']): PickerOption => ({
     id: name,
     text: name === CHATS ? `${GENERAL_CHAT} question no project no repo` : name,
     label: projectLabel(name),

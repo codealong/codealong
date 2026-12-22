@@ -1104,6 +1104,7 @@ home = "~/.cursor"             # the command line's folder; the Cursor app's cha
 name = "Acme"
 repos = ["github.com/acme/*"]   # with [reviews] auto, a repo of these you haven't cloned is cloned into scan's first folder when a PR there waits on your review
 folders = []                   # folders that belong to it too; a repo in one is this project's, whatever its remote
+# icon = { picture = "0123456789abcdef.png", monochrome = true }  # a kept image chosen in Settings › Projects or with `codealong project icon Acme --picture <file>`
 chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this browser profile ("aside:Work" for Aside's); without it, [apps] browser
 default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
 routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)

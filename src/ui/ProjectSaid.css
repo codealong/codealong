@@ -29,8 +29,21 @@
 .ca-projicon {
   display: block;
   flex: none;
+  object-fit: contain;
+}
+.ca-projicon:not(.is-custom) {
   border-radius: var(--radius-xs);
   object-fit: cover;
   outline: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
   outline-offset: -1px;
+}
+/* Show only the image's shadow in the surrounding text color. An img can load the
+   kept image scheme in every webview, while a CSS mask needs a same-origin URL. */
+.ca-projicon.is-monochrome {
+  overflow: hidden;
+}
+.ca-projicon.is-monochrome img {
+  display: block;
+  transform: translateX(-48px);
+  filter: drop-shadow(48px 0 currentColor);
 }

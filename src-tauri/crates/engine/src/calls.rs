@@ -1658,6 +1658,22 @@ calls! {
         Ok(crate::schedules::orchestrate::bot(&scope, "", None, crate::bots::May::default(), &bots))
     }
 
+    /// A session asks for a new project icon. Only the supplied description goes to the
+    /// drawing account. The caller installs the result if the old icon is still current.
+    fn draw_project_icon(c, words: String) -> Result<String, String> {
+        let cfg = config::current().map_err(util::words)?;
+        let account = harness::drawing_account(&cfg).ok_or("No account can draw. Add one in Settings › Accounts.")?;
+        if let Some(key) = caller_session(c)? {
+            let on = crate::boundary::account_of_key(&key).ok_or("Couldn't identify the account asking for a drawing.")?;
+            let qualifies = crate::signin::current(account, util::now_ms(), crate::signin::Ask::Never).qualifies();
+            if !crate::boundary::reads_for(&cfg, on, &account.name, qualifies) {
+                return Err(format!("The session’s boundary group keeps its description from {}.", account.name));
+            }
+        }
+        let prompt = crate::emblems::project_prompt(&words)?;
+        crate::emblems::draw_by_hand(account, &prompt, crate::emblems::PICTURE_PX).map(|(picture, _)| picture).map_err(util::words)
+    }
+
     /// Draws a bot's face now, as Bot settings asks (Picture, Draw) and `bot edit --draw`: what the
     /// account that draws emblems makes of its name and standing prompt, and of what you ask for
     /// (`ask`), else of the words it was drawn as last (`Bot::drawn_as`), where its account's
