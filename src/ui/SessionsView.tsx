@@ -101,7 +101,7 @@ export interface SessionItem {
 export type SessionSort = 'status' | 'started';
 
 export const SESSION_SORTS: { id: SessionSort; label: string; icon: string; title: string }[] = [
-  { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: what needs you first, then your turns, working agents, snoozed ones and idle ones' },
+  { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: what needs you first, then your turns, working agents, idle ones and snoozed ones' },
   { id: 'started', label: 'Started', icon: 'sort-descending-numbers', title: 'Sort by start: the newest session first' },
 ];
 

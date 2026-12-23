@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { placeHelpers } from '../boardLists';
 import * as fx from '../testing/fixtures';
 import type { Session } from '../types';
-import { helpersUnder, sessionSections, sortSessions, waitingQueue, type SessionItem, type SessionSection } from './SessionsView';
+import { helpersUnder, SESSION_GROUPS, SESSION_SORTS, sessionSections, sortSessions, waitingQueue, type SessionItem, type SessionSection } from './SessionsView';
 
 const item = (key: string, lastActivity: number, status: Session['status'] = 'idle', lastPromptAt = lastActivity, statusSince: number | null = null, startedAt: number | null = null): SessionItem => ({
   kind: 'agent',
@@ -141,6 +141,16 @@ describe('sessionSections', () => {
     // What wants you, runs or is idle heads as a bay does; Snoozed as a section.
     expect(sections.map((s) => s.bay ?? s.id)).toEqual(['needs', 'working', 'idle', 'snoozed']);
     expect(keys(sortSessions(rows, 'status'))).toEqual(sections.flatMap((s) => keys(s.rows)));
+  });
+
+  // From the review of #1118: Sort's tooltip kept Snoozed before Idle once the headings had it last.
+  it('is said in the headings’ order by the tooltips of Sort and Group', () => {
+    const inOrder = (title: string | undefined, words: string[]) => {
+      const at = words.map((w) => (title ?? '').toLowerCase().indexOf(w));
+      expect(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])), title).toBe(true);
+    };
+    inOrder(SESSION_SORTS.find((o) => o.id === 'status')?.title, ['needs you', 'your turn', 'working', 'idle', 'snoozed']);
+    inOrder(SESSION_GROUPS[0].title, ['needs you', 'your turn', 'working', 'idle', 'snoozed']);
   });
 
   // Sort orders the rows and Group heads them (asked 2026-12-21): by start, under the status
