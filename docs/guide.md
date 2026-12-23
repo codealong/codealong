@@ -4799,6 +4799,9 @@ reviews_first`, everywhere or for one repo, which a repo's team file can turn on
 PRs waiting on your review come first instead, ahead of everything else; the notch goes
 through them in the same order. A session moved to the top still comes before them.
 
+When you answer one of a bot’s questions and it still has others open, the waiting window
+stays on the bot even if your answer starts its session under a new ID. Your draft follows it.
+
 #### What waits on you, and in what order
 
 *Settings › Queue; `[queue]` in config.toml*
