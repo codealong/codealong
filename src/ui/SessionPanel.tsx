@@ -66,7 +66,7 @@ import { Button, cx, DialogHostContext, OneLine, PanelBack, Rich, useDialogPlace
 import { RepoHere, useRepoOf } from './RepoRefs';
 import { RunContext, runFolder, type RunPlace } from './RunButton';
 import { SessionBlocker } from './SessionBlocker';
-import { SessionHeader, SessionMark, SessionName, type SessionHeaderProps } from './SessionHeader';
+import { SessionHeader, SessionMark, SessionName, underName, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
 import { SessionThread } from './SessionThread';
 import { useSessionTalk } from './TeammateSession';
@@ -524,11 +524,12 @@ export function QueueStrip({ queue, notice, hotkeys: keyed, session, actions, on
 
 /** What the head of a session's panel says it shows, and its menu, where the panel has one: in the
  *  main window (`named`). */
-function sessionHead({ session, bot, now, renaming, onRename, actions, onMenu }: SessionHeaderProps, named: boolean, away: boolean): PanelHeadOf | undefined {
+function sessionHead({ session, lane, bot, now, renaming, onRename, actions, onMenu }: SessionHeaderProps, named: boolean, away: boolean): PanelHeadOf | undefined {
   if (!named) return undefined;
   return {
-    mark: <SessionMark session={session} away={away} />,
-    name: <SessionName session={session} bot={bot} now={now} renaming={renaming} onRename={onRename} actions={actions} />,
+    mark: <SessionMark session={session} lane={lane} bot={bot} onBot={bot && (() => openBotDialog(bot))} now={now} away={away} />,
+    name: <SessionName session={session} renaming={renaming} onRename={onRename} actions={actions} />,
+    under: underName({ session, bot, now, renaming }),
     onMenu,
     menuTitle: 'Snooze, archive, pin, rename, fork, copy and more',
   };

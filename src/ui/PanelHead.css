@@ -38,12 +38,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ca-panelhead-name > :not(h2, h3, input, textarea, .ca-botconv-status) {
+.ca-panelhead-name > :not(h2, h3, input, textarea) {
   flex: none;
-}
-/* A bot's status takes what its name leaves, and gives way before it (BotConversation.css). */
-.ca-panelhead-name > .ca-botconv-status {
-  margin: 0;
 }
 /* A PR's number, before its title. */
 .ca-panelhead-name > .ca-insp-call {
@@ -57,11 +53,13 @@
 }
 /* Under the title, in what the head has left there, so the title stays on its line: how the last one
    went, or what's to know at a glance. */
-.ca-panelhead-who > .ca-reply-queue-note {
+.ca-panelhead-who > :is(.ca-reply-queue-note, .ca-panelhead-under) {
   position: absolute;
   top: 100%;
   right: 0;
   left: 0;
+}
+.ca-panelhead-who > .ca-reply-queue-note {
   --oneline-room: calc(100% + 12px);
 }
 /* The way back, a round button: where it goes is its tooltip, and its words where there's room. */
@@ -263,6 +261,10 @@
 }
 .ca-panelhead + .ca-insp-body {
   padding-top: 0;
+}
+/* A bot's face and the status under its name come down nearly to the head's foot. */
+.ca-panelhead:has(.ca-botmark) + .ca-sessinsp-head {
+  padding-top: var(--space-2);
 }
 .is-named {
   grid-template-columns: minmax(50%, 1fr) minmax(0, auto);

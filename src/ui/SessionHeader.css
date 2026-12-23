@@ -247,12 +247,15 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-/* With a bot's one-line status beside it, the title keeps to its own width on one line so the
-   status sits right beside it and shares shrinking with the title and tools when the row is
-   tight. */
-.ca-sessinsp-title:has(+ .ca-botconv-status) {
-  flex: 0 1 auto;
-  min-width: 0;
+/* A bot's name and what's under it, beside its face, which the row's tools are level with too. */
+.ca-sessinsp-top:has(> .ca-botmark) {
+  align-items: center;
+}
+.ca-sessinsp-who {
+  flex: 1 1 0;
+  min-width: 110px;
+}
+.ca-sessinsp-who > .ca-sessinsp-title {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;

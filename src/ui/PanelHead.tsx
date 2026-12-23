@@ -23,9 +23,11 @@ import { cx, headerMenu, Icon, OneLine, PanelBack, type PanelBackTo } from './pr
 export interface PanelHeadOf {
   /** Its status and emblem, ahead of its title. */
   mark?: ReactNode;
-  /** Its title (a heading, or the field it's changed in) and what goes right after it: a bot's
-   *  status, a schedule's switch. */
+  /** Its title (a heading, or the field it's changed in) and what goes right after it: a
+   *  schedule's switch. */
   name: ReactNode;
+  /** Under the title, while there's no `note` to say there: a bot's status. */
+  under?: ReactNode;
   /** The menu of what's shown, as its row has it: below the ⋯ button, or at the pointer for a
    *  right-click on the head. Without it there's no ⋯. */
   onMenu?: (at?: { x: number; y: number }) => void;
@@ -95,7 +97,7 @@ function HeadAction({ action: a }: { action: StripAction }) {
   return a.run && a.menu ? <HeadSplit action={a} menu={a.menu} /> : <HeadButton action={a} />;
 }
 
-export function PanelHead({ mark, name, onMenu, menuTitle = 'More', actions = [], keepsPlace, of, back, note, waits, next, onClose, closeTitle = 'Close' }: PanelHeadProps) {
+export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actions = [], keepsPlace, of, back, note, waits, next, onClose, closeTitle = 'Close' }: PanelHeadProps) {
   const inRow = actions.filter((a) => a.inHead !== 'menu');
   const worded = (a: StripAction) => a.inHead === 'main' || a.inHead === 'go';
   // With none of them its to do (a teammate's session), they'd only be dimmed.
@@ -107,7 +109,7 @@ export function PanelHead({ mark, name, onMenu, menuTitle = 'More', actions = []
       {mark && <span className="ca-panelhead-mark">{mark}</span>}
       <div className="ca-panelhead-who">
         <div className="ca-panelhead-name">{name}</div>
-        {note?.text && <OneLine className={cx('ca-reply-queue-note', note.error && 'is-error')} role={note.live ? 'status' : undefined} down text={note.text} />}
+        {note?.text ? <OneLine className={cx('ca-reply-queue-note', note.error && 'is-error')} role={note.live ? 'status' : undefined} down text={note.text} /> : under && <div className="ca-panelhead-under">{under}</div>}
       </div>
       {!note?.text && waits && (
         <span className="ca-reply-queue-note ca-sr" role="status">

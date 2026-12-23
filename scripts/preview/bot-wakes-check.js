@@ -35,7 +35,7 @@
   };
   const row = await until(() => q('.ca-orchestrators [id*="::@9f8e7d6c5b:"]'), 20000, 'linked bot');
   row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-  (await until(() => all('.ca-sessinsp-head .ca-botchip').find((e) => /bot:patrol/.test(e.textContent)), 5000, 'linked bot chip')).click();
+  (await until(() => all('.ca-panelhead .ca-botmark').find((e) => /bot:patrol/.test(e.title)), 5000, 'the linked bot’s face')).click();
   const name = await until(() => q('.ca-botdlg input[aria-label="Its name"]'), 5000, 'Bot settings');
   check('its settings come from its machine', sent('bot_settings').length === 1 && sent('bot_settings')[0].bot === id && !sent('bot_settings')[0].save, JSON.stringify(sent('bot_settings')));
   check('it is Bot settings, saying where it lives', q('.ca-botdlg h2').textContent === 'Bot settings' && /Lives on Mac mini/.test(q('.ca-botdlg .ca-dialog-lede').textContent));

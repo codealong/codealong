@@ -1,8 +1,9 @@
 // A bot as the windows show it (bots.ts): its work, in its settings (`BotWork`: the schedules that
 // wake it, the dashboards it keeps, its notes, its sessions, the one it keeps going and those before
-// it, each with why it was taken over from, and what came of what was sent to it lately); the chip
-// its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
-// a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
+// it, each with why it was taken over from, and what came of what was sent to it lately); its face
+// ahead of its name over its session, which opens them (`BotMark`), and a chip in its header for each
+// dashboard it keeps (`KeptChips`); and its panel while it has no session, a session's panel with
+// nothing said yet, whose box starts its session (`BotPanel`).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { editFile, fileText, revealFile, showMain } from '../api';
@@ -203,43 +204,76 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
   );
 }
 
-/** A bot's chip (`bot:security`): in its session's header and panel (opening its settings, where
- *  what wakes it, its notes and its earlier sessions are: BotDialog.tsx), and on a dashboard it
- *  keeps (DashboardsHost.tsx, showing its session or panel in Sessions). Shows its face when given
- *  (falling back to a robot icon), or no icon when its header already wears its face (`showIcon`). */
-export function BotChip({
-  bot,
-  face,
-  showIcon = true,
-  orchestrator,
-  now,
-  title,
-  does,
-  onOpen,
-  none = false,
-}: {
-  bot: Pick<SessionBot, 'id' | 'slug' | 'name'> & Partial<Pick<SessionBot, 'n' | 'current' | 'paused'>>;
+/** A bot's mark ahead of its name, where a session has its status and its small emblem: its face on
+ *  a round tile (a robot for one with none) with where it stands at its corner, as the sidebar and
+ *  the desktop have it, so a bot reads as one before a word of it does (asked 2026-12-23). Its
+ *  tooltip has its handle and which of its sessions this is, and a click opens its settings, where
+ *  the window has them. */
+export function BotMark({ bot, face, of, status, away = false, none = false, orchestrator, now, onOpen, does = 'open its settings' }: {
+  bot: Pick<SessionBot, 'id' | 'slug' | 'name'> & Partial<Pick<SessionBot, 'n' | 'current'>>;
   face?: Emblem;
-  showIcon?: boolean;
-  orchestrator?: Session['orchestrator'];
-  now?: number;
-  title?: string;
-  does?: string;
-  onOpen?: () => void;
+  /** Whose face it is, by its key: a linked machine's loads from there. */
+  of: string;
+  /** What stands at its corner; none for an archived bot's. */
+  status?: Session;
+  /** Its device can't be reached, so that's only how it was last seen. */
+  away?: boolean;
+  /** It has no session now: its panel stands in for one. */
   none?: boolean;
+  orchestrator?: Session['orchestrator'];
+  now: number;
+  onOpen?: () => void;
+  does?: string;
 }) {
-  const watches =
-    orchestrator && now != null
-      ? `, which keeps watch over ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (paused)' : orchestrator.lookedAt ? ` and looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}`
-      : '';
+  const watches = orchestrator
+    ? `, which keeps watch over ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (paused)' : orchestrator.lookedAt ? ` and looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}`
+    : '';
   const which = none ? `The bot ${bot.name}, with no session now` : bot.current ? `Session ${bot.n ?? 0} of the bot ${bot.name}` : `An earlier session (${bot.n ?? 0}) of the bot ${bot.name}, which another has taken over from`;
-  const hasFace = !!(face?.picture || face?.emoji);
+  const title = `${botHandle(bot)}\n${which}${watches}.${onOpen ? ` Click to ${does}.` : ''}`;
+  const drawn = (
+    <>
+      {face?.picture || face?.emoji ? <SessionEmblem emblem={face} of={of} size={26} /> : <Icon name="robot" size={22} />}
+      {status && (
+        <span className="ca-botmark-badge">
+          <SessionGlyph s={status} size={11} still={away} />
+        </span>
+      )}
+    </>
+  );
+  if (!onOpen) return <span className="ca-botmark" title={title}>{drawn}</span>;
   return (
-    <Chip className={cx('ca-botchip', !showIcon && 'is-plain')} title={title ?? `${which}${watches}`} act={onOpen} does={onOpen ? (does ?? 'open its settings') : undefined}>
-      {showIcon && (hasFace ? <SessionEmblem emblem={face} of={bot.id} size={14} /> : <Icon name="robot" size={12} />)}
+    <button type="button" className="ca-botmark" title={title} aria-label={`${bot.name}’s settings`} onClick={onOpen}>
+      {drawn}
+    </button>
+  );
+}
+
+/** A bot's chip on a dashboard it keeps (DashboardsHost.tsx, showing its session or panel in
+ *  Sessions): its face, or a robot, and its handle (`bot:security`). */
+export function BotChip({ bot, face, title, does, onOpen }: { bot: Pick<SessionBot, 'id' | 'slug'>; face?: Emblem; title: string; does?: string; onOpen?: () => void }) {
+  return (
+    <Chip className="ca-botchip" title={title} act={onOpen} does={onOpen ? does : undefined}>
+      {face?.picture || face?.emoji ? <SessionEmblem emblem={face} of={bot.id} size={14} /> : <Icon name="robot" size={12} />}
       <span>{botHandle(bot)}</span>
     </Chip>
   );
+}
+
+/** What the chip of a dashboard a bot keeps says: its name, and what it is, unless the name does. */
+function keptWords(d: DashKept): string {
+  return /dashboard/i.test(d.name) ? d.name : `${d.name} dashboard`;
+}
+
+/** The dashboards a bot keeps, a chip each, first of those in its session's header and its panel: a
+ *  click shows one in Dashboards. None for a bot that keeps none, while dashboards are off, or on
+ *  another machine, whose bots don't say what they keep. */
+export function KeptChips({ bot }: { bot: BotItem | undefined }) {
+  return (bot?.dashboards ?? []).map((d) => (
+    <Chip key={d.id} className="ca-keptchip" title={`The dashboard ${d.name}, in ${d.project}, which this bot keeps up to date`} does="show it in Dashboards" act={() => showKept(d)}>
+      <Icon name="layout-dashboard" size={12} />
+      <span className="ca-keptchip-name">{keptWords(d)}</span>
+    </Chip>
+  ));
 }
 
 /** Persists a bot stand-in box's unsent text and attachments in `drafts.ts` under `draftKey`, so
@@ -485,9 +519,9 @@ export interface BotPanelProps {
 /** How many helper PR chips a stand-in bot's header shows before "+N", matching SessionHeader. */
 const BOT_PR_CHIPS = 3;
 
-/** A bot's panel while it has no session, as its session's would be: the head with what's done
- *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
- *  settings (where its standing prompt and its work are), an empty conversation that says what
+/** A bot's panel while it has no session, as its session's would be: the head with its face, which
+ *  opens its settings (where its standing prompt and its work are), its name and what's done to it,
+ *  where it works and the dashboards it keeps under that, an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
 export function BotPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
@@ -502,27 +536,21 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
         queue={queue}
         hotkeys={hotkeys}
         of="this bot"
-        say={said}
+        // Under its name, or on the line under that when its status is there.
+        say={bot.status ? undefined : said}
         buttons={lane.device ? [] : [
           { label: acts.fresh.label, headIcon: 'player-play', inHead: 'main', title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
           { label: acts.pause.label, headIcon: bot.paused ? 'clock' : 'player-pause', title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
           { label: 'Edit', headIcon: 'pencil', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
         ]}
         head={{
-          mark: (
-            <>
-              <SessionGlyph s={session} size={14} />
-              <SessionEmblem emblem={bot.face} of={bot.id} size={20} />
-            </>
-          ),
+          mark: <BotMark bot={bot} face={bot.face} of={bot.id} status={session} away={!!away} none now={now} onOpen={onEdit} does={lane.device ? 'view and edit its schedules' : undefined} />,
           name: (
-            <>
-              <h3 className="ca-sessinsp-title" title={bot.name}>
-                {bot.name}
-              </h3>
-              {bot.status && <BotStatus status={bot.status} now={now} />}
-            </>
+            <h3 className="ca-sessinsp-title" title={bot.name}>
+              {bot.name}
+            </h3>
           ),
+          under: bot.status && <BotStatus status={bot.status} now={now} />,
           onMenu: lane.device ? undefined : onMenu,
           menuTitle: 'Wake it, pause its schedules, or change it',
         }}
@@ -530,14 +558,13 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
       <header className="ca-sessinsp-head" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
         <div className="ca-sessinsp-meta">
           {device && <><span>{device.name}</span><span aria-hidden="true">·</span></>}
-          <span>{bot.paused ? 'Its schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>
-          <span aria-hidden="true">·</span>
+          {bot.status && <><span>{said}</span><span aria-hidden="true">·</span></>}
           <span className="ca-sessinsp-lane is-plain" title={tildePath(lane.path)}>
             {lane.project ? `${lane.project} / ${lane.callsign}` : lane.callsign}
           </span>
         </div>
         <div className="ca-sessinsp-links">
-          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} does={lane.device ? 'view and edit its schedules' : undefined} />
+          <KeptChips bot={bot} />
           {(allPrs ? prs : prs.slice(0, BOT_PR_CHIPS)).map((pr) => (
             <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
           ))}

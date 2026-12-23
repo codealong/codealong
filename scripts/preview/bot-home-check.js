@@ -20,7 +20,7 @@
   };
   const row = await until(() => q('.ca-orchestrators [id$="::claude:claude:api-openapi"]'), 20000, 'bot session');
   row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-  (await until(() => all('.ca-sessinsp-head .ca-botchip').find((e) => /bot:security/.test(e.textContent) && /Session/.test(e.title)), 5000, 'bot chip')).click();
+  (await until(() => all('.ca-panelhead .ca-botmark').find((e) => /bot:security\nSession/.test(e.title)), 5000, 'its face')).click();
   await until(() => q('select[aria-label="Home machine"]'), 5000, 'home machine');
   pick('Home machine', '9f8e7d6c5b');
   const move = () => q('.ca-botmove button[type="submit"]');
@@ -37,7 +37,7 @@
   const commits = sent('bot_home').map((a) => a.choice).filter((c) => c.commit);
   check('one move, with the confirmed destination', commits.length === 1 && commits[0].reviewed === 'latest' && commits[0].device === '9f8e7d6c5b' && commits[0].account === 'codex' && commits[0].folder === path);
   mockInvoke({ bot_move_status: () => ({ device: 'Mac mini', ticket: 'transfer-1', cancelling: false }), cancel_bot_move: () => 'Move cancelled.' });
-  (await until(() => all('.ca-sessinsp-head .ca-botchip').find((e) => /bot:security/.test(e.textContent) && /Session/.test(e.title)), 5000, 'bot chip again')).click();
+  (await until(() => all('.ca-panelhead .ca-botmark').find((e) => /bot:security\nSession/.test(e.title)), 5000, 'its face again')).click();
   const cancel = await until(() => all('.ca-botmove button').find((b) => b.textContent === 'Cancel move'), 5000, 'pending move');
   check('names the destination', q('.ca-botmove').textContent.includes('Mac mini'));
   cancel.click();

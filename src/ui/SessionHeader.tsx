@@ -54,7 +54,7 @@ import { hearingShows } from '../listening';
 import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
 import { scopeWords } from '../orchestrators';
-import { BotChip } from './BotFace';
+import { BotMark, KeptChips } from './BotFace';
 import { showSide } from '../side';
 import { snoozedWords } from '../snooze';
 import { sessionTokens } from '../api';
@@ -127,7 +127,7 @@ export interface SessionHeaderProps {
   schedule?: { id: string; name: string } | null;
   onShowSchedule?: (id: string) => void;
   /** The bot whose session it is (bots.ts), as the board has it, and what opens its settings,
-   *  where the window has them (BotDialog.tsx), from its chip (BotFace.tsx `BotChip`). */
+   *  where the window has them (BotDialog.tsx), from its face (BotFace.tsx `BotMark`). */
   bot?: BotItem;
   onBot?: () => void;
   onShowSession?: (lane: Lane, session: Session) => void;
@@ -229,9 +229,11 @@ function NameField({ title, onDone }: { title: string; onDone: (name: string | n
   );
 }
 
-/** A session's status and emblem, ahead of its name; `away`, on a device that can't be reached, whose
- *  status is only what was last seen. */
-export function SessionMark({ session: s, away }: { session: Session; away?: boolean }) {
+/** A session's status and emblem, ahead of its name; a bot's face for one of its sessions, which
+ *  opens the bot's settings where the window has them (`onBot`). `away`, on a device that can't be
+ *  reached, whose status is only what was last seen. */
+export function SessionMark({ session: s, lane, bot, onBot, now, away }: Pick<SessionHeaderProps, 'session' | 'lane' | 'bot' | 'onBot' | 'now'> & { away?: boolean }) {
+  if (s.bot) return <BotMark bot={s.bot} face={s.emblem} of={s.key} status={s} away={away} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} does={lane.device ? 'view and edit its schedules' : undefined} />;
   return (
     <>
       <SessionGlyph s={s} size={14} still={away} />
@@ -240,24 +242,25 @@ export function SessionMark({ session: s, away }: { session: Session; away?: boo
   );
 }
 
-/** A session's name, a bot's with its one-line status after it: at the start of its header, or of
- *  the head over its panel in the main window (PanelHead.tsx). A double-click on the name renames it as the window's Rename does (`actions.rename`, there only where its
- *  harness keeps names). */
-export function SessionName({ session: s, bot, now, renaming, onRename, actions }: Pick<SessionHeaderProps, 'session' | 'bot' | 'now' | 'renaming' | 'onRename' | 'actions'>) {
-  const naming = renaming && onRename;
-  const rename = naming ? undefined : actions?.rename;
+/** A session's name: at the start of its header, or of the head over its panel in the main window
+ *  (PanelHead.tsx). A double-click on it renames it as the window's Rename does (`actions.rename`,
+ *  there only where its harness keeps names). */
+export function SessionName({ session: s, renaming, onRename, actions }: Pick<SessionHeaderProps, 'session' | 'renaming' | 'onRename' | 'actions'>) {
+  if (renaming && onRename) return <NameField title={s.title} onDone={onRename} />;
+  const rename = actions?.rename;
   return (
-    <>
-      {naming ? (
-        <NameField title={s.title} onDone={naming} />
-      ) : (
-        <h3 className="ca-sessinsp-title" title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
-          {s.title}
-        </h3>
-      )}
-      {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
-    </>
+    <h3 className="ca-sessinsp-title" title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
+      {s.title}
+    </h3>
   );
+}
+
+/** What goes under a bot's name: its one-line status, or on a session another took over from, that
+ *  it is one. Nothing for any other session, nor while its name is being changed. */
+export function underName({ session: s, bot, now, renaming }: Pick<SessionHeaderProps, 'session' | 'bot' | 'now' | 'renaming'>): ReactNode {
+  if (!s.bot || renaming) return null;
+  if (!s.bot.current) return <span className="ca-botconv-status">An earlier session ({s.bot.n})</span>;
+  return bot?.status ? <BotStatus status={bot.status} now={now} /> : null;
 }
 
 /** A session this one came from (`parent`, over the title) or that came of it (under the title,
@@ -649,6 +652,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // here, whose Open button goes there already. One on another device has no Open button.
   const toMain = !inMain && !(s.hosted && !device) ? actions?.reveal : undefined;
 
+  const name = <SessionName session={s} renaming={renaming} onRename={onRename} actions={actions} />;
   // The ways to open it and what this window does with it.
   const tools = (
     <div className="ca-sessinsp-tools">
@@ -698,13 +702,13 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       {lineage?.from && <KinRow kin={lineage.from} now={now} parent onShow={onShowSession} onMenu={onSessionMenu} />}
       {!lineage?.from && s.helper?.pr && <ReviewOf pr={s.helper.pr} yours={!!s.helper.yours} prs={prs} onOpenPr={onOpenPr} />}
       {/* Another machine's schedule isn't in this one's Schedules view. */}
-      {/* A bot's session, an orchestrator's among them, says so in its chip (`BotChip`). */}
+      {/* A bot's session, an orchestrator's among them, says so by its face (`BotMark`). */}
       {s.orchestrator && !s.bot && <OrchestratorOf o={s.orchestrator} now={now} onShow={device ? undefined : onShowSchedule} />}
       {!s.orchestrator && !s.bot && !lineage?.from && !s.helper?.pr && schedule && <FromSchedule schedule={schedule} onShow={onShowSchedule} />}
       {!named && (
         <div className="ca-sessinsp-top">
-          <SessionMark session={s} away={!!away} />
-          <SessionName session={s} bot={bot} now={now} renaming={renaming} onRename={onRename} actions={actions} />
+          <SessionMark session={s} lane={lane} bot={bot} onBot={onBot} now={now} away={!!away} />
+          {s.bot ? <div className="ca-sessinsp-who">{name}{underName({ session: s, bot, now, renaming })}</div> : name}
           {tools}
         </div>
       )}
@@ -747,7 +751,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
         <HostAppChip app={s.hostApp} onOpen={!device ? () => onOpen(s.openTarget) : undefined} />
-        {s.bot && <BotChip bot={s.bot} showIcon={!(s.emblem?.picture || s.emblem?.emoji)} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} does={lane.device ? 'view and edit its schedules' : undefined} />}
+        {/* What the bot keeps now: a session another took over from keeps nothing. */}
+        <KeptChips bot={s.bot?.current ? bot : undefined} />
         {(allPrs ? prs : prs.slice(0, CHIPS_SHOWN)).map((pr) => (
           <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
         ))}

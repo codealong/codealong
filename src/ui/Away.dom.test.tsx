@@ -286,6 +286,10 @@ describe('the header and the strip of a session on a Mac that’s away', () => {
     expect(chip.textContent).toBe('Mac miniaway');
     expect(el.textContent).toContain('Working when last seen');
     expect(el.querySelector('.ca-glyph')?.classList).toContain('is-still');
+    // At the corner of a bot's face too.
+    show(remote({ status: 'working', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true } }), mini(GONE));
+    expect(el.querySelector('.ca-botmark-badge > .ca-glyph')?.classList).toContain('is-still');
+    await settle();
   });
 
   it('keeps the head’s buttons in place, off, saying why, with Next going on', async () => {

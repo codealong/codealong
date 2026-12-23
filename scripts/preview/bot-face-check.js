@@ -1,6 +1,6 @@
 // Checks a bot's face and its settings (BotDialog.tsx, BotFacePicker.tsx; bots/mod.rs `Bot::drawn`,
 // emblems.rs `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside
-// its session's title; its session's bot chip opens its settings, which don't say what a bot is (a
+// its session's title; its face over its session opens its settings, which don't say what a bot is (a
 // new bot's do) nor label their fields (tooltips do), and whose face tile shows the picture
 // and opens a picker with Draw another, which draws one now (calls.rs `draw_bot_face`) from what
 // you ask for, as often as you like, the pictures side by side to pick one, which it's saved
@@ -42,10 +42,12 @@
       var img = q('img.ca-emblem', row);
       check('its session shows the bot’s picture', !!img && /stamp\.png/.test(img.getAttribute('src') || ''), (q('.ca-agentline-text', row) || row).innerHTML.slice(0, 400));
       press(row);
-      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent) && /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its bot chip');
+      return until(function () { return all('.ca-panelhead .ca-botmark').filter(function (c) { return /bot:security\nSession/.test(c.title); })[0]; }, 5000, 'its face over its session');
     })
-    .then(function (chip) {
-      chip.click();
+    .then(function (face) {
+      var img = q('img.ca-emblem', face);
+      check('which is its picture', !!img && /stamp\.png/.test(img.getAttribute('src') || ''), face.innerHTML.slice(0, 300));
+      face.click();
       return until(dialog, 5000, 'its settings');
     })
     .then(function (dlg) {

@@ -36,9 +36,59 @@
   margin-top: 4px;
   font: var(--type-meta);
 }
-/* Symmetric padding when a bot chip omits its leading icon (its header already wears its face). */
-.ca-chip.ca-botchip.is-plain {
-  padding: 0 8px;
+/* A bot's face ahead of its name (`BotMark`), on a round tile twice a session's emblem, and where it
+   stands at its corner, as the desktop's face has it (DesktopBot.css). The badge's ground is the
+   panel's, which parts it from the tile. */
+.ca-botmark {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+}
+button.ca-botmark:hover {
+  background: var(--surface-selected);
+}
+button.ca-botmark:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+/* Its own tooltip would stand in for the tile's. */
+.ca-botmark > .ca-emblem {
+  pointer-events: none;
+}
+.ca-botmark-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+/* A dashboard it keeps: its name is words, not a handle, and one too long for the line shortens with
+   an ellipsis. */
+.ca-chip.ca-keptchip {
+  min-width: 0;
+  max-width: 240px;
+  font: var(--type-caption);
+}
+.ca-keptchip > .ca-icon {
+  flex: none;
+}
+.ca-keptchip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The panel of a bot with no session, a session's with nothing said yet: what starts one, in the

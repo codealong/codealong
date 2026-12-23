@@ -1,14 +1,11 @@
 /* A bot's conversation (BotConversation.tsx), in its panel in place of its session's record: its
-   status line beside its name, what it said with who and when over it, quiet turns folded into a
+   status line under its name, what it said with who and when over it, quiet turns folded into a
    line, where another session took over, its work going on, and the bar over its record. */
 
-/* Its status line, beside its name in the header: takes what's left between the name and the
-   tools, keeps a readable stub when the title is long so its text and tooltip stay reachable,
-   and aligns with the title's baseline. */
+/* Its status line, under its name, cut short with an ellipsis: its tooltip has all of it. */
 .ca-botconv-status {
-  flex: 1 2 80px;
-  min-width: 56px;
-  margin: 3px 0 0;
+  display: block;
+  min-width: 0;
   color: var(--ink-2);
   font: var(--type-meta);
   overflow: hidden;
