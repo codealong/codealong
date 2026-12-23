@@ -1,17 +1,18 @@
 // What the preview shows under its head: the file, or how it stands: on its way from another
 // machine, waiting for you to say to show one macOS protects, on a machine that's away, gone, or
 // of a kind Codealong can't show, each saying what still can be done. The files themselves are
-// FileViews.tsx's.
+// FileViews.tsx's, and a folder's FolderView.tsx's.
 
 import { type ReactNode } from 'react';
 import type { FilesFrom } from '../../api';
 import { cantShow, comingWords, fileView, sizeWords, typeWord } from '../../filePreview';
 import { agoPhrase } from '../../format';
-import type { FileAt, FileEntry } from '../../types';
+import type { FileAt, FileEntry, FolderTree } from '../../types';
 import { Button, cx, Icon } from '../primitives';
 import type { FilesDevice, PreviewAsk } from './filesHere';
 import type { FileActs } from './FilePreview';
-import { FolderView, HtmlView, ImageView, MediaView, TextView } from './FileViews';
+import { HtmlView, ImageView, MediaView, TextView } from './FileViews';
+import { FolderView } from './FolderView';
 import type { ShownFile } from './useShownFile';
 
 export interface StageProps {
@@ -35,8 +36,10 @@ export interface StageProps {
   onFilter: (text: string) => void;
   onTurn: (by: 1 | -1) => void;
   onAsk: () => void;
-  /** Opens one of the folder shown's own. */
-  onOpenIn: (entry: FileEntry) => void;
+  /** All that's under the folder shown, asked of its machine the first time. */
+  onTree: () => Promise<FolderTree>;
+  /** Opens one in the folder shown, by the way to it from there, with what's known of it. */
+  onOpenIn: (way: string, entry?: FileEntry) => void;
   /** Opens a file named in the page shown. */
   onOpen: (ask: PreviewAsk) => void;
 }

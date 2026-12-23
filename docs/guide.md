@@ -1088,17 +1088,20 @@ a list. Beside it, a list of all the session presented, together as it presented
 that open in place; it's shut for a file the session only wrote about, and opens from the button at
 the top's start. ← and → turn through the images, those in the folders among them; ↑ and ↓ go
 through the list; esc closes it. Over what's in a folder, **Filter this folder** (⌘F) narrows it to
-the names that hold every word you type, in any order (`-word` leaves out the names that hold it): ↑
-and ↓ go through what's left, ⏎ opens one, and esc clears it. It looks at what's right in the
-folder, not inside the folders in it, and is kept while you go into one of them or a file and back.
-It has the keyboard as a folder opens with no list beside it. A folder is as far up as you can go:
-only what's in it shows, without its hidden files or anything a link in it leads out to. An HTML
-page runs in a sandbox: its scripts work, and it loads the pictures, styles and scripts it names
-from its own folder, but nothing from the network. (On Windows a page's source shows, not the page.)
-Along the top: **Copy image**, **Open in** your editor (`[apps] editor`), **Open** in the app that
-opens its kind, **Reveal in Finder** and **Copy path**. An app, a script or a program is shown in
-the Finder rather than opened, so a click never runs anything. A file of a kind Codealong can't show
-(a 3D model, a PDF) says so, and opens from there.
+the names that hold every word you type, in any order (`-word` leaves out what holds it), and finds
+them in all the folders in it too, each with the way to it, which can hold the words as well (`ui
+panel` finds `src/ui/SidePanel.tsx`): ↑ and ↓ go through what's left, ⏎ opens one, and esc clears
+it. It doesn't look in installed packages (`node_modules`) or a cache (such as Cargo's `target`), or
+in a folder macOS protects, and says which it passed over: open one to filter what's in it. It's
+kept while you go into a folder or a file and back, and has the keyboard as a folder opens with no
+list beside it. A folder is as far up as you can go: only what's in it shows, without its hidden
+files or anything a link in it leads out to. An HTML page runs in a sandbox: its scripts work, and
+it loads the pictures, styles and scripts it names from its own folder, but nothing from the
+network. (On Windows a page's source shows, not the page.) Along the top: **Copy image**, **Open
+in** your editor (`[apps] editor`), **Open** in the app that opens its kind, **Reveal in Finder**
+and **Copy path**. An app, a script or a program is shown in the Finder rather than opened, so a
+click never runs anything. A file of a kind Codealong can't show (a 3D model, a PDF) says so, and
+opens from there.
 
 It's the same for a session on another of your machines, both on a Codealong that has this: its cards
 show there and here, its images come as you scroll to them, and a file you open comes from that

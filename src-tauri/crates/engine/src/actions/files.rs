@@ -48,6 +48,10 @@ pub(super) fn files_known(_: &Value) -> Option<(&'static str, &'static str)> {
     Some((codealong_peer::proto::SESSION_FILES, "to look through its sessions' files from here."))
 }
 
+pub(super) fn tree_known(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::FOLDER_TREE, "to look inside a folder's own folders from here."))
+}
+
 /// A Mac from before each addition reads only `file`.
 /// Retire with `proto::SENT_PICTURES` and `proto::HTML_ASSETS`, once no linked Mac is without
 /// `proto::SESSION_FILES`.
@@ -120,6 +124,11 @@ impl<'a> Citations<'a> {
         sentfile::list(&path, &root, asked)
     }
 
+    fn tree(&mut self, at: &FileAt, asked: bool) -> Result<api::FolderTree, String> {
+        let (path, root) = self.find(at, asked)?;
+        sentfile::tree(&path, &root, asked)
+    }
+
     fn part(&mut self, p: params::SentFile) -> Result<api::FilePart, String> {
         let path = match p.path.is_empty() {
             true => self.of(p.cursor, p.n)?.0.get(p.file as usize).ok_or(NOT_SENT)?.path.clone(),
@@ -143,6 +152,12 @@ pub(super) fn file_stat(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn folder_list(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::FolderList = c.read()?;
     to_value(Citations::new(engine, c)?.list(&p.at, p.asked)?)
+}
+
+/// What's in a folder and all the folders in it, for a filter over it.
+pub(super) fn folder_tree(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::FolderList = c.read()?;
+    to_value(Citations::new(engine, c)?.tree(&p.at, p.asked)?)
 }
 
 /// A part of a file a session's agent handed you or names, for another device to show: which
@@ -377,11 +392,14 @@ mod tests {
             assert_eq!(api::reach(name), Some(Reach::Read));
         }
         assert!(proto::KNOWS.contains(&proto::SESSION_FILES));
+        assert_eq!((find(api::SESSION_FOLDER_TREE).unwrap().knows)(&json!({})).map(|(word, _)| word), Some(proto::FOLDER_TREE), "a Mac that lists folders may be from before this");
+        assert!(READS_TEXT.contains(&api::SESSION_FOLDER_TREE) && proto::KNOWS.contains(&proto::FOLDER_TREE));
+        assert_eq!(api::reach(api::SESSION_FOLDER_TREE), Some(Reach::Read));
     }
 
     #[test]
     fn only_a_person_has_a_protected_file_read() {
-        for name in [api::SENT_FILE, api::SESSION_FOLDER_LIST] {
+        for name in [api::SENT_FILE, api::SESSION_FOLDER_LIST, api::SESSION_FOLDER_TREE] {
             for from in [From::Command(None), From::Command(Some("claude:claude:agent".into()))] {
                 assert!(asked(&from, name, &json!({ "asked": true })).is_err(), "{name} {from:?}");
                 assert!(asked(&from, name, &json!({})).is_ok());
@@ -435,12 +453,16 @@ mod tests {
         assert_eq!(files.list(&at("renders/", "", ""), false).unwrap().folder.holds.map(|h| (h.images, h.others)), Some((1, 1)));
         assert_eq!(files.list(&at("renders/", "", ""), false).unwrap().entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["cameras.json", "light"]);
         assert!(files.list(&at("README.md", "", ""), false).is_err());
+        assert_eq!(files.tree(&at("renders/", "", ""), false).unwrap().folders.iter().map(|f| f.way.as_str()).collect::<Vec<_>>(), ["", "light"]);
+        assert!(files.tree(&at("renders/", "..", ""), false).is_err());
+        assert_eq!(files.tree(&at(&work.to_string_lossy(), "", ""), false).unwrap_err(), NOT_SENT, "nor all it works in");
         assert!(files.stat(&vec![at("README.md", "", ""); api::FILE_STATS_MAX + 1]).is_err());
 
         // In a folder macOS protects, it's named, and read only once it's asked for.
         let held = sentfile::protects::folder(&work.join("renders"));
         assert!(files.stat(&[at("renders/", "", "")]).unwrap()[0].as_ref().unwrap().protected);
         assert!(files.list(&at("renders/", "", ""), false).unwrap().entries.is_empty());
+        assert!(files.tree(&at("renders/", "", ""), false).unwrap_err().contains("macOS asks"));
         assert_eq!(files.list(&at("renders/", "", ""), true).unwrap().entries.len(), 2);
         let cameras = |asked| params::SentFile { cursor, n, path: "renders/".into(), entry: "cameras.json".into(), asked, ..Default::default() };
         assert!(files.part(cameras(false)).unwrap_err().contains("macOS asks"));
@@ -453,6 +475,7 @@ mod tests {
         let mut files = named(&kept);
         assert!(files.stat(&[at("README.md", "", "")]).unwrap()[0].is_none());
         assert!(files.list(&at("renders/", "", ""), false).unwrap_err().contains("boundary group"));
+        assert!(files.tree(&at("renders/", "", ""), false).unwrap_err().contains("boundary group"));
         assert!(files.part(cameras(false)).unwrap_err().contains("boundary group"));
     }
 }

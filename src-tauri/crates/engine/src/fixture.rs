@@ -1256,7 +1256,8 @@ mod tests {
         for folder in presented.iter().filter(|f| f.kind == FileKind::Folder) {
             let inside = &sample.folders[&folder.path];
             let holds = folder.holds.as_ref().unwrap();
-            assert_eq!((holds.images + holds.others) as usize, inside.len(), "{}", folder.path);
+            let under = sample.folders.iter().filter(|(path, _)| Path::new(path).starts_with(&folder.path)).flat_map(|(_, inside)| inside).filter(|f| f.kind == FileKind::File);
+            assert_eq!((holds.images + holds.others) as usize, under.count(), "{}", folder.path);
             assert!(holds.peek.iter().all(|name| inside.iter().any(|f| f.name == *name)), "{}", folder.path);
         }
         // And a session of the made-up Mac's own presented some of them, by the command.

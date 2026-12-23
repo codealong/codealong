@@ -425,6 +425,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_FILE_STAT, here: file_stat, knows: files_known, ..ANY },
     // A folder macOS protects waits there for its question to be answered.
     Request { name: api::SESSION_FOLDER_LIST, here: folder_list, command: unasked, wait: Some(IMAGE_WAIT), knows: files_known, ..ANY },
+    Request { name: api::SESSION_FOLDER_TREE, here: folder_tree, command: unasked, wait: Some(IMAGE_WAIT), knows: tree_known, ..ANY },
     // `codealong present`, from a session on the Mac the files are on.
     Request { name: PRESENT, only_here: Some("Present files on the machine they're on, for a session there."), here: present, ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
@@ -1024,7 +1025,7 @@ pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
 /// printed, the files it sent or names, a side conversation about it, its terminals' screens, and a
 /// listening's notes and what its session makes of what's heard, which a listening another Mac
 /// started shows that Mac (farear.rs).
-pub(crate) const READS_TEXT: [&str; 22] = [api::SESSION_FILES, api::SESSION_FILE_STAT, api::SESSION_FOLDER_LIST, api::SESSION_LISTEN, api::LISTENING_TAIL, api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
+pub(crate) const READS_TEXT: [&str; 23] = [api::SESSION_FILES, api::SESSION_FILE_STAT, api::SESSION_FOLDER_LIST, api::SESSION_FOLDER_TREE, api::SESSION_LISTEN, api::LISTENING_TAIL, api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which

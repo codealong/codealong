@@ -1,6 +1,6 @@
 //! The files and folders a session's agent put in front of you, as another device lists and
-//! opens them (`SESSION_FILES`, `SESSION_FILE_STAT`, `SESSION_FOLDER_LIST`; their bytes come
-//! through `SENT_FILE`). What a device may ask about is only ever what the session's own record
+//! opens them (`SESSION_FILES`, `SESSION_FILE_STAT`, `SESSION_FOLDER_LIST`, `SESSION_FOLDER_TREE`;
+//! their bytes come through `SENT_FILE`). What a device may ask about is only ever what the session's own record
 //! names: a file or folder is asked for by the place of the item that names it (`FileAt`), and
 //! the machine asked finds it there again before it looks at the disk.
 
@@ -16,6 +16,10 @@ pub const SESSION_FILE_STAT: &str = "session-file-stat";
 /// What's in a folder a session names, or in one under it (`params::FolderList`), answering
 /// `FolderList`. Nothing above the folder it names can be listed, nor anything a link leads out to.
 pub const SESSION_FOLDER_LIST: &str = "session-folder-list";
+/// All that's in a folder a session names, or in one under it, and in the folders in it
+/// (`params::FolderList`), by name, for a filter to go through: answers `FolderTree`. It reaches no
+/// further than `SESSION_FOLDER_LIST` does. Only of a Mac that says `proto::FOLDER_TREE`.
+pub const SESSION_FOLDER_TREE: &str = "session-folder-tree";
 /// The most files one `session-file-stat` answers for.
 pub const FILE_STATS_MAX: usize = 200;
 
@@ -146,4 +150,40 @@ pub struct FolderList {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub more: bool,
+}
+
+/// `session-folder-tree`'s answer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", default)]
+pub struct FolderTree {
+    /// The folder itself first, then each one under it, the nearest first.
+    pub folders: Vec<TreeFolder>,
+    /// There's more in it than was gone through.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub more: bool,
+}
+
+/// A folder of a `FolderTree`, and the files right in it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", default)]
+pub struct TreeFolder {
+    /// The way to it from the folder asked about, `src/ui` (`FileAt::entry`); empty for that one.
+    pub way: String,
+    pub files: Vec<TreeFile>,
+    /// It wasn't looked into: installed packages, a cache, or one macOS asks about first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub shut: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct TreeFile {
+    pub name: String,
+    #[cfg_attr(feature = "ts-bindings", ts(type = "number"))]
+    pub size: u64,
 }

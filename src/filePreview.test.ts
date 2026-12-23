@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { comingWords, crumbsOf, fileView, filterEntries, holdsWords, iconOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, presentedWords, sizeWords, spotId, typeWord } from './filePreview';
-import type { FileBundle, FileEntry, FolderList } from './types';
+import { comingWords, crumbsOf, fileView, filterEntries, filterTree, holdsWords, iconOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, presentedWords, shutWords, sizeWords, spotId, typeWord } from './filePreview';
+import type { FileBundle, FileEntry, FolderList, FolderTree } from './types';
 
 const file = (path: string, more: Partial<FileEntry> = {}): FileEntry => ({ path, shown: path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file', size: 10, changed: 1, ...more });
 const bundle = (cursor: number, files: FileEntry[]): FileBundle => ({ cursor, n: 0, at: cursor, files });
@@ -60,7 +60,43 @@ describe('a folder’s filter', () => {
   it('goes by a folder’s own name, its slash too, and says where the words fall', () => {
     expect(left('docs/')).toEqual(['docs']);
     expect(left('/')).toEqual(['docs']);
-    expect(filterEntries(entries, 'json lock')).toEqual([{ entry: entries[1], marks: [[8, 12], [13, 17]] }]);
+    expect(filterEntries(entries, 'json lock')).toEqual([{ dir: '', entry: entries[1], marks: [[8, 12], [13, 17]] }]);
+  });
+
+  const tree: FolderTree = {
+    folders: [
+      { way: '', files: [{ name: 'README.md', size: 1 }, { name: 'package-lock.json', size: 1 }, { name: 'package.json', size: 1 }] },
+      { way: 'docs', files: [{ name: 'guide.md', size: 7 }, { name: 'package.md', size: 8 }] },
+      { way: 'node_modules', files: [], shut: true },
+      { way: 'docs/art', files: [{ name: 'guide.png', size: 9 }] },
+      { way: 'docs/node_modules', files: [], shut: true },
+    ],
+  };
+  const list: FolderList = { folder: file('/w', { kind: 'folder' }), entries };
+  const under = (text: string) => filterTree(list, tree, text).map((h) => `${h.dir}${h.entry.name}`);
+
+  it('goes through the folders in it by the whole way to each, but for what’s only in a folder that matches', () => {
+    expect(under('guide')).toEqual(['docs/guide.md', 'docs/art/guide.png']);
+    expect(under('png docs')).toEqual(['docs/art/guide.png']);
+    expect(under('art/gui')).toEqual(['docs/art/guide.png']);
+    // The folder itself is one of its own, and all in it isn't what was asked for.
+    expect(under('docs')).toEqual([]);
+    expect(under('art')).toEqual(['docs/art']);
+    expect(under('guide -art')).toEqual(['docs/guide.md']);
+    expect(under('package')).toEqual(['docs/package.md']);
+    // Words that only leave things out don't bring up everything else.
+    expect(under('-guide')).toEqual([]);
+  });
+
+  it('says where one further in is, and marks the way to it with its name', () => {
+    expect(filterTree(list, tree, 'art png')).toEqual([{ dir: 'docs/art/', entry: file('/w/docs/art/guide.png', { size: 9, changed: 0 }), marks: [[5, 8], [15, 18]] }]);
+    expect(shutWords(tree)).toBe('node_modules/');
+    expect(shutWords({ folders: [] })).toBeNull();
+  });
+
+  it('has the rest of a folder that lists only its first', () => {
+    const some = { ...list, entries: entries.slice(0, 1), more: true };
+    expect(filterTree(some, tree, 'package').map((h) => [h.dir, h.entry.name])).toEqual([['', 'package-lock.json'], ['', 'package.json'], ['docs/', 'package.md']]);
   });
 });
 

@@ -446,6 +446,9 @@ impl Client {
             if (names_more || matches!(method, api::SESSION_FILES | api::SESSION_FILE_STAT | api::SESSION_FOLDER_LIST)) && !conn.knows.iter().any(|k| k == proto::SESSION_FILES) {
                 return Err(format!("Update Codealong on {name} to look through its sessions' files from here."));
             }
+            if method == api::SESSION_FOLDER_TREE && !conn.knows.iter().any(|k| k == proto::FOLDER_TREE) {
+                return Err(format!("Update Codealong on {name} to look inside a folder's own folders from here."));
+            }
             if TERMINAL_REQUESTS.contains(&method) && !conn.knows.iter().any(|k| k == proto::TERMINALS) {
                 return Err(format!("Update Codealong on {name} to use its terminals from here."));
             }

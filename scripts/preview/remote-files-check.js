@@ -45,7 +45,7 @@
     check(where + 'a card has what was said of the files', /The three finished views/.test(text('.ca-present-caption', views)));
     const cards = all('.ca-foldercard', views);
     check(where + 'a folder of pictures shows a few and says what it holds', cards.length === 2 && text('.ca-foldercard-what', cards[0]) === '6 images, 1 file' && all('.ca-foldercard-peek .ca-filethumb', cards[0]).length === 3, cards.map((c) => c.textContent).join(' | '));
-    check(where + 'a folder without any names its files', /sculpture\.glb, manifest\.json/.test(cards[1].textContent) && /2 files/.test(cards[1].textContent), cards[1].textContent);
+    check(where + 'a folder without any names its files', /sculpture\.glb, manifest\.json/.test(cards[1].textContent) && /4 files/.test(cards[1].textContent), cards[1].textContent);
     check(where + 'each other file is a line', all('.ca-fileline', built).map((l) => l.textContent).join(' | ') === 'tour.htmlHTML · 214 KB | README.mdMarkdown · 2.1 KB | rooms.jsonJSON · 1.8 KB', all('.ca-fileline', built).map((l) => l.textContent).join(' | '));
     check(where + 'nothing in the cards is wider than they are', all('.ca-present', panel).every((c) => c.scrollWidth <= c.clientWidth + 1));
     check(where + 'a protected picture isn’t read for its card', !q('img', lobby) && asked('session_file_pull', 'lobby-before').length === 0);
@@ -126,6 +126,18 @@
 
     await pick('kestrel-mark/');
     await until(() => rows().includes('sculpture.glb'), 8000, where + 'the folder without pictures');
+    // The filter finds what's in its folders too, by a name or the way to it.
+    all('.ca-fileview-pick').find((r) => text('.ca-midcut', r) === 'kestrel-mark/').click();
+    await until(() => title() === 'kestrel-mark/' && q('.ca-fileview-find input'), 8000, where + 'the folder with one in it');
+    const deep = q('.ca-fileview-find input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(deep, 'sculpt');
+    deep.dispatchEvent(new Event('input', { bubbles: true }));
+    const further = await until(() => q('.ca-fileview-further + .ca-filelines .ca-fileline'), 8000, where + 'what’s further in');
+    check(where + 'the filter finds what’s in its folders, with the way to each', text('.ca-fileline-name', further) === 'source/sculpture.blend' && text('.ca-fileview-foot') === '1 of 3 · 1 in its folders', further.textContent + ' | ' + text('.ca-fileview-foot'));
+    check(where + 'its name shows whole beside the way to it', q('.ca-fileline-own', further).scrollWidth <= q('.ca-fileline-own', further).clientWidth);
+    further.click();
+    await until(() => title() === 'sculpture.blend', 8000, where + 'one further in, opened');
+    check(where + 'the way back goes through the folders it’s in', all('.ca-fileview-up').map((b) => b.textContent).join('/') === 'kestrel-mark/source');
     await pick('sculpture.glb');
     await until(() => /can’t show 3D models/.test(text('.ca-fileview-note')), 5000, where + 'what it can’t show');
     check(where + 'one it can’t show isn’t brought until it’s opened', asked('session_file_pull', 'sculpture').length === 0);

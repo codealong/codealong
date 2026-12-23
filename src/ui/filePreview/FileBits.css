@@ -103,12 +103,18 @@
 }
 .ca-fileline-name {
   flex: 1;
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.ca-fileline-name > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
+/* Short of room, the way to it gives way before its name does. */
 .ca-fileline-dir {
+  flex: 0 1000 auto;
   color: var(--ink-3);
 }
 .ca-fileline-what {

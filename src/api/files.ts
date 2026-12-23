@@ -4,7 +4,7 @@
 // actions/files.rs), a file coming whole into a folder here first.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { FileAt, FileEntry, FileText, FolderList, Pulled, SessionFiles } from '../types';
+import type { FileAt, FileEntry, FileText, FolderList, FolderTree, Pulled, SessionFiles } from '../types';
 import { appCall, inPreview, inTauri, serverCall } from './core';
 
 /** Whose files they are: the session's `key`, `away` when it's on another machine, and the
@@ -35,6 +35,12 @@ export async function lookFiles(from: FilesFrom, files: FileAt[]): Promise<(File
 export async function listFolder(from: FilesFrom, at: FileAt, asked: boolean): Promise<FolderList> {
   if (from.away) return serverCall('session_folder', { key: from.key ?? '', at, asked });
   return appCall('file_folder', { roots: from.roots, at, asked });
+}
+
+/** All that's under a folder, by name, for the filter over it. */
+export async function folderTree(from: FilesFrom, at: FileAt, asked: boolean): Promise<FolderTree> {
+  if (from.away) return serverCall('session_folder_tree', { key: from.key ?? '', at, asked });
+  return appCall('file_folder_tree', { roots: from.roots, at, asked });
 }
 
 /** The next part of a file on another machine: how far it has come, and where it is here once

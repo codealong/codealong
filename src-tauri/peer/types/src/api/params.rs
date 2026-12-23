@@ -536,7 +536,8 @@ pub struct FileStat {
     pub files: Vec<super::FileAt>,
 }
 
-/// `session-folder-list`: the folder, and whether someone clicked to show one macOS protects.
+/// `session-folder-list` and `session-folder-tree`: the folder, and whether someone clicked to show
+/// one macOS protects.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct FolderList {

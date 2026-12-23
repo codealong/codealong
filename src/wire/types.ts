@@ -3077,6 +3077,16 @@ completions: Array<string>, };
 
 export type FolderSkills = { folder: string, skills: Array<Skill>, };
 
+export type FolderTree = { 
+/**
+ * The folder itself first, then each one under it, the nearest first.
+ */
+folders: Array<TreeFolder>, 
+/**
+ * There's more in it than was gone through.
+ */
+more?: boolean, };
+
 export type ForkPoint = { "kind": "latest" } | { "kind": "first", cursor: number, } | { "kind": "before", cursor: number, } | { "kind": "through", cursor: number, };
 
 export type FormField = { 
@@ -8783,6 +8793,18 @@ before: number | null,
  * Where reading on (for what comes next) starts.
  */
 after: number, };
+
+export type TreeFile = { name: string, size: number, };
+
+export type TreeFolder = { 
+/**
+ * The way to it from the folder asked about, `src/ui` (`FileAt::entry`); empty for that one.
+ */
+way: string, files: Array<TreeFile>, 
+/**
+ * It wasn't looked into: installed packages, a cache, or one macOS asks about first.
+ */
+shut?: boolean, };
 
 export type Turn = { kind: TurnKind, 
 /**

@@ -4,9 +4,9 @@
 // A file is known by where its session names it (`FileAt`): on whichever machine, the same way.
 
 import { count } from './format';
-import { fileQuery, marks } from './prFiles';
+import { fileQuery, marks, type FileQuery } from './prFiles';
 import { mediaKind } from './sentFiles';
-import type { FileAt, FileBundle, FileEntry, FolderHolds, FolderList } from './types';
+import type { FileAt, FileBundle, FileEntry, FolderHolds, FolderList, FolderTree } from './types';
 
 /** What a file is shown as. `binary` is one Codealong can't show; `text` one it takes for text,
  *  until reading it says otherwise. */
@@ -142,23 +142,56 @@ export function presentedWords(bundles: FileBundle[]): string | null {
   return [files > 0 && count(files, 'file'), folders > 0 && count(folders, 'folder')].filter(Boolean).join(', ') || null;
 }
 
-/** One of a folder's own that its filter leaves, with where the words fall in its name (a folder's
- *  with its slash, as it shows). */
+/** One a folder's filter leaves: `dir` is the way from the folder to the one it's in (`src/ui/`),
+ *  empty for the folder's own, and `marks` where the words fall in that and its name together (a
+ *  folder's with its slash, as it shows). */
 export interface EntryHit {
+  dir: string;
   entry: FileEntry;
   marks: [number, number][];
 }
 
-/** What a folder's filter leaves of `entries`, in their order: those whose names hold every word
- *  typed, less those that hold one after a `-`, as a PR's files are filtered (prFiles.ts). A
- *  folder goes by its own name, not by what's in it. */
+/** Whether a filter leaves what's called `name` in `dir`, and where its words fall: the whole way to
+ *  it holds every word typed, as a PR's files are filtered (prFiles.ts), and none that comes after a
+ *  `-`. One of the words is in its own name, at least in part, or a folder's name would bring up all
+ *  that's in it. Null for one it leaves out. */
+function hitOf({ want, skip }: FileQuery, dir: string, name: string): [number, number][] | null {
+  const way = `${dir}${name}`.toLowerCase();
+  if (!want.every((w) => way.includes(w)) || skip.some((w) => way.includes(w))) return null;
+  const found = marks(`${dir}${name}`, want);
+  return !dir || found.some(([, to]) => to > dir.length) ? found : null;
+}
+
+/** What a folder's filter leaves of `entries`, those right in it, in their order. */
 export function filterEntries(entries: FileEntry[], text: string): EntryHit[] {
-  const { want, skip } = fileQuery(text);
+  const query = fileQuery(text);
   return entries.flatMap((entry) => {
-    const shown = entry.kind === 'folder' ? `${entry.name}/` : entry.name;
-    const name = shown.toLowerCase();
-    return want.every((w) => name.includes(w)) && !skip.some((w) => name.includes(w)) ? [{ entry, marks: marks(shown, want) }] : [];
+    const found = hitOf(query, '', entry.kind === 'folder' ? `${entry.name}/` : entry.name);
+    return found ? [{ dir: '', entry, marks: found }] : [];
   });
+}
+
+/** What a folder's filter leaves of all that's under it (`tree`), the nearest first, but for what
+ *  its own list has. Nothing until there's a word to find: all that's under it isn't an answer. */
+export function filterTree({ folder, entries }: FolderList, tree: FolderTree, text: string): EntryHit[] {
+  const query = fileQuery(text);
+  if (query.want.length === 0) return [];
+  const listed = new Set(entries.map((e) => e.name));
+  const under = (dir: string, name: string, kind: 'file' | 'folder', size: number): EntryHit[] => {
+    if (!dir && listed.has(name)) return [];
+    const found = hitOf(query, dir, kind === 'folder' ? `${name}/` : name);
+    const way = `${dir}${name}`;
+    return found ? [{ dir, entry: { path: `${folder.path}/${way}`, shown: `${folder.shown}/${way}`, name, kind, size, changed: 0 }, marks: found }] : [];
+  };
+  return tree.folders.flatMap(({ way, files }) => {
+    const cut = way.lastIndexOf('/') + 1;
+    return [...(way ? under(way.slice(0, cut), way.slice(cut), 'folder', 0) : []), ...files.flatMap((f) => under(way && `${way}/`, f.name, 'file', f.size))];
+  });
+}
+
+/** The folders a tree names and doesn't go into, by name, each once: `node_modules/, target/`. */
+export function shutWords(tree: FolderTree): string | null {
+  return [...new Set(tree.folders.filter((f) => f.shut).map((f) => `${lastOf(f.way)}/`))].join(', ') || null;
 }
 
 // ---- Where a file is ----

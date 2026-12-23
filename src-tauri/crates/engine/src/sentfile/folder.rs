@@ -1,16 +1,17 @@
 //! Looking up a file or folder a session names, and what's inside one: a folder's files (`list`),
-//! and the way from a named path to something in it (`within`). A named folder is as far as
-//! anyone gets: nothing above it, nothing a link in it leads out to, and nothing hidden. What a
-//! named Markdown file or HTML page names in turn is found the same way, in its own folder or
-//! (Markdown) the one its session works in.
+//! all that's under it (`tree`), and the way from a named path to something in it (`within`). A
+//! named folder is as far as anyone gets: nothing above it, nothing a link in it leads out to, and
+//! nothing hidden. What a named Markdown file or HTML page names in turn is found the same way, in
+//! its own folder or (Markdown) the one its session works in.
 //!
 //! Looking a file up only asks the disk what it is (stat), which macOS lets anyone do; a folder
 //! is listed, and a file read, only where macOS doesn't ask first (`asks_first`), or for someone
 //! who said to (`asked`).
 
+use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
 
-use codealong_peer::api::{FileAt, FileEntry, FileKind, FolderHolds, FolderList};
+use codealong_peer::api::{FileAt, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, TreeFile, TreeFolder};
 
 use super::{asks_first, cited, html, readable};
 use crate::util::{file_name, media_mime, tilde};
@@ -20,6 +21,8 @@ const COUNT_MOST: usize = 2000;
 const COUNT_DEEP: usize = 8;
 /// The most a folder lists.
 const LIST_MOST: usize = 1000;
+/// The most files and folders under one that its filter goes through.
+const TREE_MOST: usize = 20_000;
 /// The pictures and names a folder's card shows.
 const PEEKS: usize = 3;
 /// The most of a Markdown file read for what it names.
@@ -92,11 +95,9 @@ fn holds(folder: &Path, asked: bool) -> FolderHolds {
                 return out;
             }
             if meta.is_dir() {
-                // A folder a link leads to inside it would be counted twice, or without end; one
-                // macOS protects waits until `asked`.
-                let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
-                let held = !asked && dunce::canonicalize(&path).ok().is_some_and(|r| asks_first(&r));
-                if deep + 1 < COUNT_DEEP && !linked && !held {
+                // A folder a link leads to inside it would be counted twice, or without end.
+                let linked = is_link(&path);
+                if deep + 1 < COUNT_DEEP && !linked && !waits(&path, asked) {
                     next.push((path, deep + 1));
                 } else {
                     out.more |= !linked;
@@ -121,6 +122,15 @@ fn holds(folder: &Path, asked: bool) -> FolderHolds {
     out
 }
 
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+}
+
+/// Whether macOS asks before the folder at `path` is read, and nobody said to (`asked`).
+fn waits(path: &Path, asked: bool) -> bool {
+    !asked && dunce::canonicalize(path).ok().is_some_and(|real| asks_first(&real))
+}
+
 /// By name as a person reads them: `shot 2` before `shot 10`, whatever the case.
 fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
     let key = |p: &Path| -> Vec<(u64, String)> {
@@ -139,22 +149,83 @@ fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
     key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
 
+/// The folder at `path`, looked up.
+fn folder_at(path: &Path) -> Result<FileEntry, String> {
+    let folder = look_up(path);
+    match folder.kind {
+        FileKind::Gone => Err(format!("{} is gone from the machine it was on.", folder.name)),
+        FileKind::File => Err(format!("{} isn't a folder.", folder.name)),
+        FileKind::Folder => Ok(folder),
+    }
+}
+
+/// Where `root` really is, once `folder` is found to open: asked for, or where macOS doesn't ask, a
+/// refusal of its own reads as an empty folder without this.
+fn open_in(path: &Path, folder: &FileEntry, root: &Path) -> Result<PathBuf, String> {
+    let root = dunce::canonicalize(root).map_err(|_| NOT_IN_IT.to_string())?;
+    std::fs::read_dir(path).map_err(|e| format!("{} couldn't be read: {e}.", folder.name))?;
+    Ok(root)
+}
+
+/// All that's under the folder at `path`, by name, for a filter to go through (`TREE_MOST` at most,
+/// the nearest first): what `list` shows in it and in each folder under it. A folder of installed
+/// packages or a cache is named and not gone into, as it would drown what's the session's own; opened
+/// itself, it's gone through as any is. So is one macOS asks about first, until it's `asked` for.
+pub fn tree(path: &Path, root: &Path, asked: bool) -> Result<FolderTree, String> {
+    tree_of(path, root, asked, TREE_MOST)
+}
+
+fn tree_of(path: &Path, root: &Path, asked: bool, most: usize) -> Result<FolderTree, String> {
+    let folder = folder_at(path)?;
+    if folder.protected && !asked {
+        return Err(format!("{} is a folder macOS asks about before Codealong reads it.", folder.name));
+    }
+    let root = open_in(path, &folder, root)?;
+    let mut out = FolderTree::default();
+    let mut seen = 0;
+    let mut next = VecDeque::from([(path.to_path_buf(), String::new())]);
+    while let Some((dir, way)) = next.pop_front() {
+        let mut here = TreeFolder { way, ..Default::default() };
+        let under = !here.way.is_empty();
+        here.shut = under && (is_store(&dir) || waits(&dir, asked));
+        // Past the most, what's left is only named; so is a folder a link leads to, gone through
+        // where it is.
+        let mut inside = if out.more || here.shut || (under && is_link(&dir)) { Vec::new() } else { shown_in(&dir, &root) };
+        inside.sort_by(|a, b| by_name(&a.0, &b.0));
+        for (path, meta) in inside {
+            seen += 1;
+            if seen > most {
+                out.more = true;
+                break;
+            }
+            let name = file_name(&path);
+            if meta.is_dir() {
+                let way = if here.way.is_empty() { name } else { format!("{}/{name}", here.way) };
+                next.push_back((path, way));
+            } else {
+                here.files.push(TreeFile { name, size: meta.len() });
+            }
+        }
+        out.folders.push(here);
+    }
+    Ok(out)
+}
+
+/// A folder of packages a project installed, or of what a tool made and can make again, which it
+/// marks (https://bford.info/cachedir/, as Cargo does its `target`).
+fn is_store(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n == "node_modules") || dir.join("CACHEDIR.TAG").is_file()
+}
+
 /// What's right in the folder at `path`: its files, then its folders with what they hold. One
 /// macOS asks about first says only that until it's `asked` for. `root` is the folder the
 /// session named, which nothing listed leads out of.
 pub fn list(path: &Path, root: &Path, asked: bool) -> Result<FolderList, String> {
-    let folder = look_up(path);
-    match folder.kind {
-        FileKind::Gone => return Err(format!("{} is gone from the machine it was on.", folder.name)),
-        FileKind::File => return Err(format!("{} isn't a folder.", folder.name)),
-        FileKind::Folder => {}
-    }
+    let folder = folder_at(path)?;
     if folder.protected && !asked {
         return Ok(FolderList { folder, ..Default::default() });
     }
-    let root = dunce::canonicalize(root).map_err(|_| NOT_IN_IT.to_string())?;
-    // Asked for, or macOS doesn't ask: a refusal of its own reads as an empty folder without this.
-    std::fs::read_dir(path).map_err(|e| format!("{} couldn't be read: {e}.", folder.name))?;
+    let root = open_in(path, &folder, root)?;
     let mut inside = shown_in(path, &root);
     inside.sort_by(|a, b| a.1.is_dir().cmp(&b.1.is_dir()).then_with(|| by_name(&a.0, &b.0)));
     let more = inside.len() > LIST_MOST;
@@ -296,6 +367,53 @@ mod tests {
         assert_eq!(entry_of(&dir.join("gone.png")).kind, FileKind::Gone);
         assert_eq!(entry_of(Path::new("renders")).kind, FileKind::Gone, "only a full path is looked up");
         assert!(list(&dir.join("secret.txt"), &dir, false).is_err());
+    }
+
+    #[test]
+    fn a_folders_tree_is_all_thats_under_it_the_nearest_first() {
+        let dir = renders("folder-tree");
+        let folder = dir.join("renders");
+        for (name, text) in [("light/late/dusk.png", "dusk"), ("node_modules/pad/index.js", "pad"), ("target/CACHEDIR.TAG", ""), ("target/app.o", "o"), ("light/.cache/x", "x")] {
+            let file = folder.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let said = |t: &FolderTree| t.folders.iter().map(|f| (f.way.clone(), f.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "), f.shut)).collect::<Vec<_>>();
+        let row = |way: &str, files: &str, shut: bool| (way.to_string(), files.to_string(), shut);
+        let all = tree(&folder, &folder, false).unwrap();
+        assert_eq!(said(&all), [
+            row("", "cameras.json, shot 2.png, shot 10.png", false),
+            row("light", "hero.png", false),
+            row("node_modules", "", true),
+            row("target", "", true),
+            row("light/late", "dusk.png", false),
+        ]);
+        assert!(!all.more);
+        assert_eq!(all.folders[1].files[0].size, 5);
+        // Opened itself, a folder of packages is gone through.
+        let packages = folder.join("node_modules");
+        assert_eq!(said(&tree(&packages, &folder, false).unwrap()), [row("", "", false), row("pad", "index.js", false)]);
+
+        // Past the most, it says so, and still names the folders it had come to.
+        let some = tree_of(&folder, &folder, false, 5).unwrap();
+        assert_eq!((said(&some), some.more), (vec![row("", "cameras.json, shot 2.png, shot 10.png", false), row("light", "", false), row("node_modules", "", true)], true));
+        assert!(!tree_of(&folder, &folder, false, 9).unwrap().more, "all of it is no more than all of it");
+
+        let held = super::super::protects::folder(&folder.join("light"));
+        let kept = tree(&folder, &folder, false).unwrap();
+        assert_eq!(said(&kept)[1], row("light", "", true));
+        assert!(kept.folders.iter().all(|f| f.way != "light/late"));
+        assert_eq!(said(&tree(&folder, &folder, true).unwrap()), said(&all));
+        assert!(tree(&folder.join("light"), &folder, false).unwrap_err().contains("macOS asks"));
+        drop(held);
+
+        assert!(tree(&folder.join("cameras.json"), &folder, false).is_err());
+        if crate::os::files::symlink(dir.to_path_buf(), folder.join("up")).is_ok() {
+            crate::os::files::symlink(folder.join("light"), folder.join("again")).unwrap();
+            let linked = said(&tree(&folder, &folder, false).unwrap());
+            assert!(linked.contains(&row("again", "", false)), "named, and not gone round: {linked:?}");
+            assert!(linked.iter().all(|(way, ..)| way != "up" && !way.starts_with("again/")), "{linked:?}");
+        }
     }
 
     #[test]

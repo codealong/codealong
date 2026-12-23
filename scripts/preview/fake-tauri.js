@@ -2518,6 +2518,8 @@ var FILES = {
   file_look: function (a, s) { return a.files.map(function (at) { return fileFound(at, s); }); },
   session_folder: function (a, s) { return folderFound(a, s); },
   file_folder: function (a, s) { return folderFound(a, s); },
+  session_folder_tree: function (a, s) { return treeFound(a, s); },
+  file_folder_tree: function (a, s) { return treeFound(a, s); },
   // `window.__PULLS__` holds a file on its way: given the ask, what to answer in place of the whole.
   session_file_pull: function (a, s) {
     var held = window.__PULLS__ && window.__PULLS__(a);
@@ -2553,6 +2555,13 @@ function fileFound(at, s) {
 function folderFound(a, s) {
   var folder = fileFound(a.at, s);
   return { folder: folder, entries: folder.protected && !a.asked ? [] : (s && s.folders[folder.path]) || [] };
+}
+function treeFound(a, s) {
+  var root = fileFound(a.at, s).path;
+  var under = Object.keys((s && s.folders) || {}).filter(function (p) { return p === root || p.indexOf(root + '/') === 0; }).sort(function (p, q) { return p.split('/').length - q.split('/').length; });
+  return { folders: under.map(function (p) {
+    return { way: p.slice(root.length + 1), files: s.folders[p].filter(function (f) { return f.kind === 'file'; }).map(function (f) { return { name: f.name, size: f.size }; }) };
+  }) };
 }
 // The side conversations a check keeps here (`window.__sides`, open, `window.__closing`, closed
 // and answering, and `window.__past`, kept), as the board lists them (side.rs `glances`): by
