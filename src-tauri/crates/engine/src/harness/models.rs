@@ -16,6 +16,11 @@ pub trait Models: Base {
         Vec::new()
     }
 
+    /// Names each of `models` that's an alias for the newest of its family by the version it
+    /// stands for (Claude Code's `opus` is Opus 5.6), where the account's files or the models its
+    /// sessions `ran` on say which, so it's told apart and found by it.
+    fn name_versions(&self, _account: &AccountCfg, _models: &mut [ModelOption], _ran: &[&str]) {}
+
     /// Whether a start on its command line takes a model at all, asked without the list, which
     /// can be slow to get.
     fn takes_model(&self) -> bool {

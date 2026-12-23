@@ -710,18 +710,21 @@ pub fn options_for(cfg: &Config) -> StartOptions {
 pub fn options_here(board: &Board) -> Result<StartOptions> {
     let cfg = config::current()?;
     let mut out = options_for(&cfg);
-    note_isolation(&mut out, &cfg.accounts, board);
+    note_board(&mut out, &cfg.accounts, board);
     Ok(out)
 }
 
 /// Each place's `isolates_in`: the main checkouts on `board` that a session started there moves
 /// out of into a worktree of its own before it changes anything (`Adapter::isolates`), where the
-/// quick panel starts it whatever work is under way there (src/quick.ts `startLaneIn`).
-pub fn note_isolation(options: &mut StartOptions, accounts: &[AccountCfg], board: &Board) {
+/// quick panel starts it whatever work is under way there (src/quick.ts `startLaneIn`). And each
+/// model's name with the version the account's sessions there show it to be (`name_versions`).
+pub fn note_board(options: &mut StartOptions, accounts: &[AccountCfg], board: &Board) {
     let mains: Vec<&str> = board.lanes.iter().filter(|l| l.origin == Origin::Main).map(|l| l.path.as_str()).collect();
     for a in &mut options.accounts {
         let Some(cfg) = accounts.iter().find(|c| c.name == a.name) else { continue };
         let adapter = adapter_of(cfg);
+        let ran: Vec<&str> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.account == a.name).filter_map(|s| s.model.as_deref()).collect();
+        adapter.name_versions(cfg, &mut a.models, &ran);
         for p in &mut a.places {
             p.isolates_in = mains.iter().filter(|m| adapter.isolates(cfg, p.place, Path::new(m))).map(|m| m.to_string()).collect();
         }

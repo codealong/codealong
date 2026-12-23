@@ -4,7 +4,9 @@
 // the filter is empty, and Escape closes it and leaves the panel open. Native menus aren't used here: the panel doesn't activate
 // Codealong, and a menu can't show usage meters or filter. Options seldom picked can be folded
 // away behind one row at the end that says how many, and an option can put text in the filter
-// rather than be picked, to go on typing from (a folder's path).
+// rather than be picked, to go on typing from (a folder's path). What's typed keeps the options
+// that have each word of it, in their order, unless the menu finds its own way (`find`: an agent
+// menu's, best first, find.ts).
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useDismiss } from './useDismiss';
@@ -25,6 +27,11 @@ export interface PickerOption {
   title?: string;
   /** Picking it puts this in the filter instead, to go on typing from: a folder's path. */
   fill?: string;
+  /** What finds it after the options called what's typed (find.ts): what Auto would start. */
+  also?: string;
+  /** Options it stands for, listed in its place where only they have what's typed (find.ts): a
+   *  model at each of its levels. */
+  finer?: PickerOption[];
 }
 
 export interface PickerSection {
@@ -51,6 +58,8 @@ interface PickerProps {
   onStep?: (delta: -1 | 1) => void;
   /** What's typed in the filter, as it changes: for options that depend on it. */
   onFilter?: (text: string) => void;
+  /** The sections with what's typed in them, in the order to list them. */
+  find?: (sections: PickerSection[], filter: string) => PickerSection[];
 }
 
 /** The row that opens the folded sections, as an option: no option's id starts with a NUL. */
@@ -67,7 +76,13 @@ export function matches(o: Pick<PickerOption, 'text'>, words: string[]): boolean
   return words.every((w) => t.includes(w));
 }
 
-export function Picker({ sections, value, placeholder, onPick, onClose, empty = 'Nothing matches.', className, foot, onStep, onFilter }: PickerProps) {
+/** The options with every word typed, in the order they're listed. */
+function findListed(sections: PickerSection[], filter: string): PickerSection[] {
+  const words = filterWords(filter);
+  return sections.map((s) => ({ ...s, options: s.options.filter((o) => matches(o, words)) })).filter((s) => s.options.length > 0);
+}
+
+export function Picker({ sections, value, placeholder, onPick, onClose, empty = 'Nothing matches.', className, foot, onStep, onFilter, find = findListed }: PickerProps) {
   const [filter, setFilter] = useState('');
   const typed = (text: string) => {
     setFilter(text);
@@ -78,12 +93,12 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
   const shown = useMemo(() => {
     const folded = sections.filter((s) => s.folded);
     const open = unfolded || words.length > 0 || folded.some((s) => s.options.some((o) => o.id === value));
-    const listed = [...sections.filter((s) => !s.folded), ...(open ? folded : [])].map((s) => ({ ...s, options: s.options.filter((o) => matches(o, words)) })).filter((s) => s.options.length > 0);
+    const listed = find([...sections.filter((s) => !s.folded), ...(open ? folded : [])], filter);
     const more = open ? 0 : folded.reduce((n, s) => n + s.options.length, 0);
     if (more === 0) return listed;
     const row: PickerOption = { id: MORE, text: '', label: <span className="ca-picker-more">{more} more</span>, lead: <Icon name="chevron-down" size={12} /> };
     return [...listed, { key: MORE, options: [row] }];
-  }, [sections, words, unfolded, value]);
+  }, [sections, words, filter, find, unfolded, value]);
   const pickable = useMemo(() => shown.flatMap((s) => s.options).filter((o) => !o.disabled), [shown]);
   const [active, setActive] = useState<string | null>(value);
   const box = useRef<HTMLDivElement>(null);
@@ -95,8 +110,16 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the words typed: options that change under the same filter leave the highlight where you moved it
   }, [words.join(' ')]);
 
+  // It opens with the option picked in the middle, what's around it in view; from there the list
+  // moves no more than it has to.
+  const placed = useRef(false);
   useEffect(() => {
-    box.current?.querySelector('.ca-picker-opt.is-on')?.scrollIntoView({ block: 'nearest' });
+    const on = box.current?.querySelector<HTMLElement>('.ca-picker-opt.is-on');
+    const list = on?.closest<HTMLElement>('.ca-picker-list');
+    // Not `scrollIntoView` in the middle, which would move the page under the menu too.
+    if (on && list && !placed.current) list.scrollTop = on.offsetTop - list.offsetTop - (list.clientHeight - on.offsetHeight) / 2;
+    else on?.scrollIntoView({ block: 'nearest' });
+    placed.current = true;
   }, [activeId]);
 
   // A press anywhere else closes it, on another menu's button too; its own button, beside it,
@@ -132,40 +155,43 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
 
   return (
     <div ref={box} className={cx('ca-picker', className)} role="dialog">
-      <input
-        className="ca-picker-filter"
-        value={filter}
-        autoFocus
-        spellCheck={false}
-        autoCorrect="off"
-        autoCapitalize="off"
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(e) => typed(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || emacsCtrl(e, 'n')) {
-            e.preventDefault();
-            move(1);
-          } else if (e.key === 'ArrowUp' || emacsCtrl(e, 'p')) {
-            e.preventDefault();
-            move(-1);
-          } else if (e.key === 'Enter') {
-            e.preventDefault();
-            e.stopPropagation();
-            // An option's id may be empty: a schedule's No worktree.
-            if (activeId !== null) pick(activeId);
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            onClose();
-          } else if (e.key === 'Tab') {
-            onClose();
-          } else if (onStep && !filter && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !cmd(e) && !e.altKey && !e.shiftKey) {
-            e.preventDefault();
-            onStep(e.key === 'ArrowLeft' ? -1 : 1);
-          }
-        }}
-      />
+      <label className="ca-picker-find">
+        <Icon name="search" size={14} />
+        <input
+          className="ca-picker-filter"
+          value={filter}
+          autoFocus
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          placeholder={placeholder}
+          aria-label={placeholder}
+          onChange={(e) => typed(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || emacsCtrl(e, 'n')) {
+              e.preventDefault();
+              move(1);
+            } else if (e.key === 'ArrowUp' || emacsCtrl(e, 'p')) {
+              e.preventDefault();
+              move(-1);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              // An option's id may be empty: a schedule's No worktree.
+              if (activeId !== null) pick(activeId);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            } else if (e.key === 'Tab') {
+              onClose();
+            } else if (onStep && !filter && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !cmd(e) && !e.altKey && !e.shiftKey) {
+              e.preventDefault();
+              onStep(e.key === 'ArrowLeft' ? -1 : 1);
+            }
+          }}
+        />
+      </label>
       <div className="ca-picker-list" role="listbox">
         {shown.length === 0 && <p className="ca-picker-empty">{empty}</p>}
         {shown.map((s) => (

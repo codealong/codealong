@@ -1,6 +1,6 @@
 // Checks the quick panel's switch for showing what it starts as it starts (AgentMenu.tsx
-// `AgentFoot`, newSession.ts `showsStart`, `[sessions] show_started`): under Runs in in the agent
-// menu (⌘O), offered only where nothing of the session's own opens (Background, Codealong), off
+// `ShowButton`, newSession.ts `showsStart`, `[sessions] show_started`): an eye at the end of Runs
+// in in the agent menu (⌘O), offered only where nothing of the session's own opens (Background, Codealong), off
 // until turned on. Off, ⌘⏎ on a prompt starts it from the panel (`start_from_quick`) and ⌥⌘⏎
 // hands it to the main window already sent (`show_main` with a new session whose `sent` is the
 // prompt), which shows it as it starts; on, the two swap. Flipping it keeps it in config.toml
@@ -11,7 +11,7 @@
 (function () {
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
-  var switchRow = function () { return q('.ca-quick-agent .ca-picker-foot-check'); };
+  var switchRow = function () { return q('.ca-quick-agent .ca-picker-foot-show'); };
   var placeNow = function () { var p = q('.ca-quick-agent .ca-quick-chip-place'); return p ? p.textContent.trim() : ''; };
   var box = function () { return q('.ca-quick-input textarea'); };
   var filter = function () { return q('.ca-quick-agent .ca-picker-filter'); };
@@ -86,13 +86,13 @@
         })
         .then(function () { return pickPlace(labelOf('terminal')); })
         .then(function () {
-          check('a terminal comes forward by itself: no switch under Runs in', !switchRow(), switchRow() ? switchRow().textContent : '');
+          check('a terminal comes forward by itself: no switch beside Runs in', !switchRow(), switchRow() ? switchRow().title : '');
           return pickPlace(labelOf('background'));
         })
         .then(function () {
           var row = switchRow();
-          check('in the background the switch is under Runs in', !!row && /Show it as it starts/.test(row.textContent), row ? row.textContent : 'none');
-          check('and off until turned on', !!row && !q('input', row).checked, '');
+          check('in the background the switch is at the end of Runs in', !!row && row.closest('.ca-picker-foot-row') === placeRow() && /Show it as it starts/.test(row.getAttribute('aria-label')), row ? row.outerHTML : 'none');
+          check('and off until turned on', !!row && row.getAttribute('aria-pressed') === 'false', '');
           check('it says what it does on hover, with the key for one start', !!row && /⌥⌘⏎/.test(row.title), row ? row.title : '');
           return closeMenu();
         })
@@ -111,7 +111,7 @@
         })
         .then(function () {
           check('turning it on keeps it in config.toml', calls('keep_show_started').pop()[1].on === true, JSON.stringify(calls('keep_show_started')));
-          check('and it shows on at once', q('input', switchRow()).checked, '');
+          check('and it shows on at once', switchRow().getAttribute('aria-pressed') === 'true', '');
           check('the menu stays open for it', !!placeRow(), '');
           return closeMenu();
         })

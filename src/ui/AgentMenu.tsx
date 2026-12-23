@@ -11,22 +11,25 @@
 // No model is Auto's: the account's own, or the best other with room once that one's own limit is
 // nearly used (start.ts `autoModel`, start.rs `auto_model`), so its line says Auto.
 //
-// The rows under the lines are the effort (StartControls.tsx `EffortFoot`) and, where a start
-// picks one, where it runs (`PlaceRow`): each account has a place its sessions start in (its
-// `start` in config.toml, Settings › Accounts), which a start goes by unless another is picked for
-// it alone; Make default keeps the one picked as the account's (asked 2026-10-19). Under them, where
-// nothing of the session's own opens (in the background, in Codealong), the quick panel's switch
-// for showing it in the main window as it starts (`ShowRow`, newSession.ts `showsStart`).
+// The rows under the lines are the effort (StartControls.tsx `EffortFoot`), or the levels a model
+// comes in where its harness names them so (`levelFoot`, modelLines.ts), and, where a start picks
+// one, where it runs (`PlaceRow`): each account has a place its sessions start in (its `start` in
+// config.toml, Settings › Accounts), which a start goes by unless another is picked for it alone;
+// Make default, offered once another is, keeps it as the account's (asked 2026-10-19). At that
+// row's end, where nothing of the session's own opens (in the background, in Codealong), is the
+// quick panel's switch for showing it in the main window as it starts (`ShowRow`, newSession.ts
+// `showsStart`).
 
 import { useMemo, type ComponentProps } from 'react';
+import { findIn } from '../find';
+import { levelsOf, levelStep } from '../modelLines';
 import { opensNothing } from '../newSession';
 import { keysIn } from '../platform';
 import { agentChipWords, agentId, agentOptions, autoPick, effortsForModel, effortStep, isAuto, isGroup, modelName, ownModels, parseAgent, pickFromGroup, placeNote, takesModel, type ModelOption } from '../start';
 import type { Lane, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
-import { CheckBox, Seg } from './primitives';
-import { Kbd } from './primitives';
+import { cx, Icon, Kbd, Seg } from './primitives';
 import { agentMenuSections, EffortFoot } from './StartControls';
 
 /** Where a start runs, among the places its account offers (`places`, each a Seg option with what
@@ -72,43 +75,62 @@ export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof Ef
     <div className="ca-picker-foot-rows">
       {effort && effort.efforts.length > 0 && (
         <div className="ca-picker-foot-row">
-          <EffortFoot {...effort} keys={!placed?.stepped} />
+          <EffortFoot {...effort} keys={effort.keys !== false && !placed?.stepped} />
         </div>
       )}
-      {placed && (
+      {(placed || shows) && (
         <div className="ca-picker-foot-row">
           <span className="ca-picker-foot-label">Runs in</span>
-          <Seg
-            label="Runs in"
-            options={[
-              ...placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) })),
-              ...(app ? [{ id: 'app' as const, label: app.name, title: app.title }] : []),
-            ]}
-            value={app?.selected ? 'app' : placed.value}
-            keepsFocus
-            onPick={(p) => (p === 'app' ? app?.pick() : placed.onPick(p))}
-          />
-          {placed.stepped && <Kbd keys={['←', '→']} />}
+          {placed ? (
+            <Seg
+              label="Runs in"
+              options={[
+                ...placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) })),
+                ...(app ? [{ id: 'app' as const, label: app.name, title: app.title }] : []),
+              ]}
+              value={app?.selected ? 'app' : placed.value}
+              keepsFocus
+              onPick={(p) => (p === 'app' ? app?.pick() : placed.onPick(p))}
+            />
+          ) : (
+            <span className="ca-effort-said">{place?.places.find((p) => p.place === place.value)?.label}</span>
+          )}
+          {shows && <ShowButton {...shows} />}
+          {placed?.stepped && <Kbd keys={['←', '→']} />}
           {app?.selected && app.why && <span className="ca-picker-foot-note" title={app.why}>{app.why}</span>}
-          {kept && placed.value && !kept.kept ? (
+          {kept && placed?.value && !kept.kept && (
             <button type="button" className="ca-linkbtn ca-picker-foot-note" title={`Start ${kept.whose === 'their' ? 'their' : `${kept.whose}’s`} sessions here unless you pick another`} onMouseDown={(e) => e.preventDefault()} onClick={kept.onKeep}>
               Make default
             </button>
-          ) : (
-            kept && <span className="ca-picker-foot-note">{kept.whose === 'their' ? 'Their default' : `${kept.whose}’s default`}</span>
           )}
         </div>
       )}
-      {shows && (
-        // Under the controls, unlabelled, as a quiet setting of the place's: the menu keeps the keyboard.
-        <label className="ca-picker-foot-row ca-picker-foot-check" title={keysIn('Bring Codealong’s window forward on the new session as it starts, rather than leave it in the list. ⌥⌘⏎ does the other for one start.')} onMouseDown={(e) => e.preventDefault()}>
-          <span className="ca-picker-foot-label" aria-hidden="true" />
-          <CheckBox checked={shows.on} onChange={shows.onFlip} />
-          <span>Show it as it starts</span>
-        </label>
-      )}
     </div>
   );
+}
+
+/** The quick panel's switch for showing the session as it starts, at the end of where it runs: a
+ *  quiet setting of the place's, seldom flipped, so an eye that says itself on hover. The menu
+ *  keeps the keyboard. */
+function ShowButton({ on, onFlip }: ShowRow) {
+  return (
+    <button type="button" className={cx('ca-picker-foot-show', on && 'is-on')} aria-pressed={on} aria-label="Show it as it starts" title={keysIn(`Show it as it starts: ${on ? 'on' : 'off'}\nBrings Codealong’s window forward on the new session as it starts, rather than leave it in the list. ⌥⌘⏎ does the other for one start.`)} onMouseDown={(e) => e.preventDefault()} onClick={() => onFlip(!on)}>
+      <Icon name="eye" size={14} />
+    </button>
+  );
+}
+
+/** The effort row for an account whose models come in levels, as their names have them, rather
+ *  than take an effort beside the model (`levelsOf`): each level is a model of its own, which
+ *  `onModel` picks, and `step` is ← →'s. Null for any other. */
+export function levelFoot(a: StartAccount | undefined, model: string | null, onModel: (model: string) => void): { effort: ComponentProps<typeof EffortFoot>; step: (delta: -1 | 1) => void } | null {
+  const levels = a && !a.efforts?.length ? levelsOf(a.models ?? [], model) : [];
+  if (!a || levels.length === 0) return null;
+  const pick = (to: string | null | undefined) => to && to !== model && onModel(to);
+  return {
+    effort: { efforts: levels, value: levels.find((l) => l.model === model)?.id ?? null, onPick: (id) => pick(levels.find((l) => l.id === id)?.model), harness: a.harness, model, running: true },
+    step: (delta) => pick(levelStep(levels, model, delta)),
+  };
 }
 
 /** An account, its model (null for Auto's, or the account's own) and its effort (null for the
@@ -159,16 +181,17 @@ export interface AgentMenuProps {
 
 const AUTO_SAYS = 'Its default, or the next best once its own limit is nearly used';
 
-/** The agent menu's account lines, each account's own model said as Auto's. */
+/** The agent menu's account lines, each account's own model said as Auto's: a line of its own,
+ *  since another model may be what it comes to. */
 export function agentPickSections(accounts: StartAccount[], usage: Usage[], now: number, chosen: string | null): PickerSection[] {
   const models = allModels(accounts);
-  return agentMenuSections(agentOptions(accounts, models, null), accounts, null, usage, models, now, chosen, '').map((s) => ({
+  return agentMenuSections(agentOptions(accounts, models, null), accounts, null, usage, models, now, chosen, '', [], [], 'auto').map((s) => ({
     ...s,
     options: s.options.map((o) => {
       const { choice, model } = parseAgent(o.id);
       const a = accounts.find((x) => x.name === choice);
       if (model !== null || !a || !takesModel(a)) return o;
-      return { ...o, label: `Auto${a.defaultModel ? ` · ${modelName(a.defaultModel, ownModels(a, models))}` : ''}`, detail: AUTO_SAYS };
+      return { ...o, text: `${o.text} auto`, label: 'Auto', detail: a.defaultModel ? `${modelName(a.defaultModel, ownModels(a, models))}, or the next best` : AUTO_SAYS, title: AUTO_SAYS };
     }),
   }));
 }
@@ -213,8 +236,10 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       })
     : null;
   // Auto and a group take the effort of whom they start: only an account has one picked here.
-  const foot =
-    value && !automatic && a && efforts.length > 0 ? (
+  const levels = value && !automatic ? levelFoot(a, modelForEffort, (model) => onPick({ ...value, model })) : null;
+  const foot = levels ? (
+    <AgentFoot effort={levels.effort} />
+  ) : value && !automatic && a && efforts.length > 0 ? (
       <AgentFoot
         effort={{
           efforts,
@@ -229,6 +254,7 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
         }}
       />
     ) : null;
+  const step = value && foot && !levels ? (delta: -1 | 1) => onPick({ ...value, effort: effortStep(efforts, value.effort, delta) }) : levels?.step;
   return (
     <BoxMenu
       kind="model"
@@ -241,7 +267,8 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       disabled={disabled}
       placeholder="Account or model"
       foot={foot}
-      onStep={foot && value ? (delta) => onPick({ ...value, effort: effortStep(efforts, value.effort, delta) }) : undefined}
+      onStep={step}
+      find={findIn}
       onPick={(id) => {
         const { choice, model } = parseAgent(id);
         // Another account takes its own effort; another model of the same keeps the one set while it takes it.

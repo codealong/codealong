@@ -284,7 +284,7 @@ fn model_of(account: &str) -> Option<&'static str> {
         "claude" | "claude2" => Some("claude-opus-5-5"),
         "codex" => Some("gpt-5.5"),
         "cursor" => Some("composer-2"),
-        "antigravity" => Some("gemini-3-pro"),
+        "antigravity" => Some("gemini-3-pro-high"),
         _ => None,
     }
 }
@@ -870,9 +870,9 @@ fn models_of(account: &str, efforts: &[(&str, &str)]) -> Vec<ModelOption> {
         ];
     }
     let listed: &[(&str, &str)] = match account {
-        "claude" | "claude2" => &[("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")],
+        "claude" | "claude2" => &[("fable", "Fable 5.1"), ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 4.5")],
         "cursor" => &[("auto", "Auto"), ("composer-2", "Composer 2")],
-        "antigravity" => &[("gemini-3-pro", "Gemini 3 Pro"), ("gemini-3-flash", "Gemini 3 Flash")],
+        "antigravity" => &[("gemini-3-pro-high", "Gemini 3 Pro (High)"), ("gemini-3-pro-low", "Gemini 3 Pro (Low)"), ("gemini-3-flash", "Gemini 3 Flash")],
         _ => &[],
     };
     listed.iter().map(|(id, label)| ModelOption::new(*id, *label)).collect()

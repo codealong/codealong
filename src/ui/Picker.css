@@ -16,9 +16,6 @@
   box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
-.ca-picker.is-wide {
-  width: 440px;
-}
 /* The bar is at the foot of the quick panel, which keeps one height: its menus open above it,
    over the list, rather than past the card, 6px clear of the bar (whose padding is 8px). */
 .ca-quick-bar .ca-picker {
@@ -29,25 +26,41 @@
   right: 0;
   left: auto;
 }
-.ca-picker-filter {
+/* The filter is the menu's first line, not a field in it: the keyboard is always there. */
+.ca-picker-find {
+  display: flex;
   flex: none;
-  height: 30px;
-  margin: 6px;
-  padding: 0 9px;
+  align-items: center;
+  gap: var(--space-2);
+  height: 38px;
+  padding: 0 12px;
   box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+}
+.ca-picker-find > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-picker-filter {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
   outline: none;
-  background: var(--surface-sunken);
+  background: transparent;
   color: var(--ink);
   font: var(--type-body);
 }
 .ca-picker-filter::placeholder {
   color: var(--ink-3);
 }
+/* Only down: where macOS always shows scrollbars, the one at the side leaves the lines less room
+   than they were laid out in, which would bring one along the bottom too. */
 .ca-picker-list {
-  padding: 0 4px 4px;
-  overflow-y: auto;
+  padding: 4px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
 }
 .ca-picker-head {
   padding: var(--space-2) var(--space-2) var(--space-1);
@@ -118,18 +131,51 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
+/* An agent menu: an account's models a line each, what's said beside a name at the line's end, so
+   the names read down one edge and a dozen show at once. */
+.ca-picker.is-agents {
+  width: 480px;
+  max-height: 460px;
+}
+.ca-picker.is-agents .ca-picker-opt {
+  min-height: 28px;
+  /* Clear of the heading that stays over it. */
+  scroll-margin-top: 30px;
+}
+.ca-picker.is-agents .ca-picker-label {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+.ca-picker.is-agents .ca-picker-title {
+  flex: 0 1 auto;
+}
+.ca-picker.is-agents .ca-picker-detail {
+  flex: 0 1000 auto;
+  min-width: 40px;
+  margin-left: auto;
+  text-align: right;
+}
+/* The account stays over its models while they scroll under it. */
+.ca-picker.is-agents .ca-picker-head {
+  position: sticky;
+  top: -4px;
+  margin-top: var(--space-1);
+  background: var(--surface-raised);
+}
+
 /* A setting under a menu's options (the agent menu's effort), kept while they're filtered. */
 .ca-picker-foot {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 8px;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
 }
 .ca-picker-foot-label {
-  font: var(--type-meta-strong);
-  color: var(--ink-2);
+  font: var(--type-meta);
+  color: var(--ink-3);
 }
 /* Several rows under the lines (AgentMenu.tsx `AgentFoot`): the effort, then where it runs, their
    labels as wide as the widest so the controls line up. */
@@ -137,7 +183,7 @@
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 6px;
+  gap: var(--space-1);
 }
 .ca-picker-foot-row {
   display: flex;
@@ -145,25 +191,125 @@
   align-items: center;
   gap: var(--space-1) var(--space-2);
   min-width: 0;
+  min-height: 24px;
 }
 .ca-picker-foot-rows .ca-picker-foot-label {
-  min-width: 52px;
+  min-width: 44px;
 }
+/* Words on the menu's own ground, the one that's on marked, rather than a control in a well. */
 .ca-picker-foot .ca-segctl {
   flex-wrap: wrap;
-  flex-wrap: balance;
   max-inline-size: 100%;
+  padding: 0;
+  background: transparent;
 }
-.ca-picker-foot .ca-segctl button {
+.ca-picker-foot .ca-segctl button,
+.ca-effort-own {
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-meta-strong);
+  cursor: pointer;
 }
-/* The quick panel's switch under where a start runs, lined up with the controls over it and as
-   quiet as a note beside them. */
-.ca-picker-foot-check {
-  font: var(--type-caption);
-  color: var(--ink-2);
-  cursor: default;
+.ca-picker-foot .ca-segctl button:hover,
+.ca-effort-own:hover {
+  color: var(--ink);
+}
+.ca-picker-foot .ca-segctl button.is-on,
+.ca-effort-own[aria-checked='true'] {
+  background: var(--surface-selected);
+  color: var(--ink);
+  box-shadow: none;
+}
+/* The effort (StartControls.tsx `EffortFoot`): Default, then its levels as steps along a line,
+   filled up to the one it's at, and that one's name. */
+.ca-effort {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-effort-steps {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* Each step is as tall as its row to press, and as wide with the gap after it. */
+.ca-effort-step {
+  position: relative;
+  flex: 0 1 auto;
+  width: 22px;
+  min-width: 12px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ca-effort-step::before {
+  content: '';
+  position: absolute;
+  inset: 9px 3px 9px 0;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  transition: background var(--dur-fast) ease-out;
+}
+.ca-effort-step.is-in::before {
+  background: var(--ink-2);
+}
+.ca-effort.is-own .ca-effort-step.is-in::before {
+  background: var(--ink-3);
+}
+.ca-effort-step:hover::before {
+  background: var(--ink);
+}
+.ca-effort-said {
+  overflow: hidden;
+  min-width: 0;
+  font: var(--type-meta-strong);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-effort-said.is-quiet {
+  color: var(--ink-3);
+}
+/* A step's name, for a screen reader: it's said after the steps. */
+.ca-effort-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.ca-effort-own {
+  position: relative;
+}
+/* The quick panel's switch for showing the session as it starts, at the end of where it runs. */
+.ca-picker-foot-show {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ca-picker-foot-show:hover {
+  color: var(--ink);
+}
+.ca-picker-foot-show.is-on {
+  background: var(--surface-selected);
+  color: var(--ink);
 }
 .ca-picker-foot-note {
   overflow: hidden;

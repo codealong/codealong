@@ -79,7 +79,7 @@
     .then(function () {
       check('mid-turn the chip still switches it, from its next turn', !!chip() && !chip().disabled && /from its next turn/.test(chip().title), chip() ? chip().title + (chip().disabled ? ' (off)' : '') : 'no chip');
       chip().click();
-      return until(function () { return !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-segctl'); }, 3000, 'no effort row under the models');
+      return until(function () { return !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-effort'); }, 3000, 'no effort row under the models');
     })
     .then(function () {
       var foot = q('.ca-peek .ca-modelmenu .ca-picker-foot');

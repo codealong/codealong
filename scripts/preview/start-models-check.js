@@ -11,6 +11,7 @@
   var agentChip = function () { return document.querySelector('.ca-quick-agent .ca-quick-chip'); };
   var options = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-picker-opt')); };
   var listed = null;
+  var LEVEL = / \((Low|Medium|High|XHigh|Max)\)$/;
 
   localStorage.setItem('codealong.quick.project', 'All projects');
   say('start models check: waiting for the panel');
@@ -30,7 +31,8 @@
       listed.forEach(function (a) {
         var models = a.models || [];
         if (a.places.length === 0) return;
-        var shown = models.filter(function (m) { return text.some(function (t) { return t.indexOf(m.label.split(':')[0].replace(' (1M context)', ' 1M')) >= 0; }); }).length;
+        // Models that differ only in the level they end in are one line (modelLines.ts).
+        var shown = models.filter(function (m) { var name = m.label.split(':')[0].replace(' (1M context)', ' 1M'); return text.some(function (t) { return t.indexOf(name) >= 0 || t.indexOf(name.replace(LEVEL, '')) === 0; }); }).length;
         check(a.name + ' lists its ' + models.length + ' models', shown === models.length, shown + ' shown');
       });
       var other = listed.find(function (a) { return a.harness !== 'claude' && (a.models || []).length > 0 && a.places.length > 0; });
@@ -39,7 +41,7 @@
         return null;
       }
       var model = other.models[other.models.length - 1];
-      var opt = options().find(function (o) { return o.textContent.indexOf(model.label) >= 0; });
+      var opt = options().find(function (o) { return o.textContent.indexOf(model.label) >= 0; }) || options().find(function (o) { return o.textContent.indexOf(model.label.replace(LEVEL, '')) === 0; });
       check('its model can be picked', !!opt && !opt.disabled, model.label);
       opt.click();
       return until(function () { return agentChip().textContent.indexOf(model.label) >= 0; }, 5000).then(function () { return [other, model]; });

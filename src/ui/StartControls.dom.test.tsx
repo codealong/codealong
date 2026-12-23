@@ -27,6 +27,7 @@ describe('EffortFoot', () => {
     const buttons = () => Array.from(host.querySelectorAll('button')) as HTMLButtonElement[];
     return {
       buttons,
+      said: () => host.querySelector('.ca-effort-said')?.textContent,
       unmount: () => {
         act(() => root.unmount());
         host.remove();
@@ -81,6 +82,27 @@ describe('EffortFoot', () => {
     expect(native.buttons()[0].textContent).toBe('Default');
     expect(native.buttons()[0].title).toBe('The account’s own: config.toml’s model_reasoning_effort, else the model’s');
     native.unmount();
+  });
+
+  it('fills its steps up to the level it’s at, or that Default comes to, and picks the one pressed', () => {
+    const onPick = vi.fn();
+    const at = (value: string | null) => mount({ efforts: LUNA_EFFORTS, allEfforts: ALL_CODEX_EFFORTS, value, onPick, harness: 'codex', model: 'gpt-6-luna', defaultEffort: 'high', defaultEffortFrom: 'account', accountName: 'codex' });
+    const filled = (row: ReturnType<typeof mount>) => row.buttons().filter((b) => b.classList.contains('is-in')).map((b) => b.textContent);
+    const own = at(null);
+    expect([filled(own), own.said()]).toEqual([['Low', 'Medium', 'High'], 'High']);
+    own.unmount();
+    const low = at('low');
+    expect([filled(low), low.said()]).toEqual([['Low'], 'Low']);
+    act(() => low.buttons().find((b) => b.textContent === 'Max')!.click());
+    act(() => low.buttons()[0].click());
+    expect(onPick.mock.calls).toEqual([['max'], [null]]);
+    low.unmount();
+  });
+
+  it('offers no steps to a model or harness that takes none, and says so', () => {
+    const haiku = mount({ efforts: LUNA_EFFORTS, value: null, onPick: vi.fn(), harness: 'claude', model: 'haiku' });
+    expect([haiku.buttons().length, haiku.said()]).toEqual([0, 'Haiku takes none']);
+    haiku.unmount();
   });
 
   it('shows Persistent as default and explains autonomous mode on hover when the model supports it', () => {

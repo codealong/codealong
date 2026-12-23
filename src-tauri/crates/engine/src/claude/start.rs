@@ -35,6 +35,43 @@ pub(super) const MODELS: [(&str, &str); 8] = [
     ("opusplan", "Opus Plan Mode: Opus to plan, Sonnet to build"),
 ];
 
+/// The families `MODELS` has aliases for, as its labels write them.
+const FAMILIES: [&str; 4] = ["Fable", "Opus", "Sonnet", "Haiku"];
+
+/// Names each alias among `models` by the version it stands for: Opus 5.6, Opus 5.6 (1M context).
+/// Claude Code says nowhere which that is without asking it, so it's what the account's
+/// settings.json sets the alias to (`env.ANTHROPIC_DEFAULT_OPUS_MODEL` and the other families',
+/// 2.1.357), else the newest of the family its sessions `ran` on, an alias being its family's
+/// newest. A family it has run none of goes without: a version guessed would be a wrong name.
+pub(super) fn name_versions(a: &AccountCfg, models: &mut [crate::start::ModelOption], ran: &[&str]) {
+    let settings = std::fs::read(a.home_path().join("settings.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+    for name in FAMILIES {
+        let family = name.to_ascii_lowercase();
+        let set = settings.pointer(&format!("/env/ANTHROPIC_DEFAULT_{}_MODEL", name.to_ascii_uppercase())).and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty());
+        let version = match set {
+            Some(model) => version_of(model, &family),
+            None => ran.iter().filter_map(|m| version_of(m, &family)).max(),
+        };
+        let Some((major, minor)) = version else { continue };
+        let named = minor.map_or_else(|| format!("{name} {major}"), |minor| format!("{name} {major}.{minor}"));
+        for m in models.iter_mut().filter(|m| m.id == family || m.id == format!("{family}[1m]")) {
+            m.label = m.label.replacen(name, &named, 1);
+        }
+    }
+}
+
+/// The version of a model of `family` by its full name, wherever a provider puts it
+/// (`us.anthropic.claude-opus-4-8-v1:0`): 5 and 6 of `claude-opus-5-6[1m]`, 5 alone of
+/// `claude-opus-5` and of `claude-opus-5-20260301`, whose last number is its date.
+fn version_of(model: &str, family: &str) -> Option<(u32, Option<u32>)> {
+    let model = model.to_ascii_lowercase();
+    let (_, rest) = model.split_once(&format!("claude-{family}-"))?;
+    let mut parts = rest.split(|c: char| !c.is_ascii_digit());
+    let major = parts.next().filter(|p| p.len() < 3)?.parse().ok()?;
+    let minor = rest.strip_prefix(&format!("{major}-")).and_then(|_| parts.next()).filter(|p| p.len() < 3).and_then(|p| p.parse().ok());
+    Some((major, minor))
+}
+
 /// The effort levels a start can ask for, as `--effort` takes them, named the way
 /// Claude Code's own picker names them (2.1.284: `xhigh` is Extra). A model that doesn't take
 /// a level gets the nearest it does (`max` and `xhigh` become `high`), and Haiku takes none.
@@ -1008,6 +1045,24 @@ mod tests {
         let out = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", &format!("printf %s {}", flag.trim_start_matches(" --settings="))]).output().unwrap();
         let read: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(read["env"]["NOTE"], "it's \"quoted\"");
+    }
+
+    /// An alias says the version it stands for, so `claude 5.6` finds Opus: the one the account's
+    /// settings set it to, else the newest its sessions ran on, and none where neither says.
+    #[test]
+    fn an_alias_is_named_by_the_version_it_stands_for() {
+        use crate::harness::Models;
+        let home = crate::fixtures::scratch("alias-versions");
+        let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let named = |ran: &[&str]| {
+            let mut models = crate::claude::ClaudeCode.models(&a);
+            crate::claude::ClaudeCode.name_versions(&a, &mut models, ran);
+            models.into_iter().map(|m| m.label).collect::<Vec<_>>()
+        };
+        let ran = ["claude-opus-5-5", "claude-opus-5-6", "claude-opus-5-20260301", "claude-fable-5", "gpt-6-astra"];
+        assert_eq!(named(&ran), ["Fable 5", "Fable 5 (1M context)", "Opus 5.6", "Opus 5.6 (1M context)", "Sonnet", "Sonnet (1M context)", "Haiku", "Opus Plan Mode: Opus to plan, Sonnet to build"]);
+        std::fs::write(home.join("settings.json"), r#"{"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"us.anthropic.claude-opus-4-8-v1:0","ANTHROPIC_DEFAULT_FABLE_MODEL":"my-gateway-model"}}"#).unwrap();
+        assert_eq!(named(&ran)[..4], ["Fable", "Fable (1M context)", "Opus 4.8", "Opus 4.8 (1M context)"], "what the settings set it to, though newer ones ran");
     }
 
     #[test]

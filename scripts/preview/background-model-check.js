@@ -58,7 +58,7 @@
     .then(function () {
       var titles = all('.ca-picker-title', own()).map(function (t) { return t.textContent.trim(); });
       check('it lists the account’s models', titles.length > 0 && models().every(function (o) { return !o.disabled; }), titles.join(', '));
-      check('its effort levels are under them', !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-segctl'), 'no effort row');
+      check('its effort levels are under them', !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-effort'), 'no effort row');
       models().pop().click();
       return until(function () { return calls('switch_session_model').length === 1; }, 5000, 'no switch asked for');
     })
@@ -79,7 +79,7 @@
     })
     .then(function () {
       check('mid-turn its models still switch it', models().length > 0 && models().every(function (o) { return !o.disabled; }), models().map(function (o) { return o.disabled ? 'off' : 'on'; }).join());
-      check('and so do its levels', !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-segctl'), 'no effort row');
+      check('and so do its levels', !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-effort'), 'no effort row');
     })
     .then(done, stopped);
 })();

@@ -22,7 +22,7 @@
   // Opens the agent menu with ⌘O, for its place row's options.
   var placeOptions = function () {
     key(window, { key: 'o', metaKey: true });
-    return until(function () { return placeRow(); }, 3000, 'no Runs in row on ⌘O').then(function () { return all('button', placeRow()); });
+    return until(function () { return placeRow(); }, 3000, 'no Runs in row on ⌘O').then(function () { return all('[role=radio]', placeRow()); });
   };
   var box = function () { return q('.ca-quick-input textarea'); };
   var listed = null;
@@ -51,7 +51,7 @@
         b.click();
         return until(function () { return placeNow() === 'Background'; }, 2000, 'the chip doesn’t say Background').then(function () {
           // Make default is offered where the place picked isn't the account's own.
-          var own = new RegExp(account.name + '’s default').test(placeRow().textContent);
+          var own = account.chosen === 'background';
           check(account.name + ': Make default is offered unless Background is its own place already', own !== !!makeDefault(), placeRow().textContent);
           key(q('.ca-quick-agent .ca-picker-filter'), { key: 'Escape' });
           return wait(200);
@@ -119,7 +119,7 @@
           var asked = calls('keep_start_place').pop()[1];
           var want = (account.places.find(function (p) { return p.label === picked; }) || {}).place;
           check(account.name + ': Make default keeps ' + picked + ' as its start in config.toml', asked.place === want && asked.accounts.join() === account.name, JSON.stringify(asked) + ' wanted ' + want);
-          return until(function () { return !makeDefault() && /default/.test(placeRow().textContent); }, 2000, 'the row doesn’t say it’s the default now');
+          return until(function () { return !makeDefault(); }, 2000, 'Make default is still offered for what’s the default now');
         });
       });
     });

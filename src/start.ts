@@ -616,28 +616,38 @@ export function autoWhy(p: AutoPick, spent: Meter | null, fallback: boolean, now
   return p.reason === 'room' ? 'most room' : '';
 }
 
-/** The agent menu's Auto line: what its filter matches, and the account, model and why. */
-export function autoOptionWords(pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): { text: string; detail: string } {
+/** What an agent menu says of Auto, or of a routing group: what finds it by name, what finds it by
+ *  what it would start (`also`), and the account and model that is, with why on hover. */
+export interface RoutedWords {
+  text: string;
+  also: string;
+  detail: string;
+  why: string;
+}
+
+function routedWords(name: string, pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], why: (spent: Meter | null) => string): RoutedWords {
   const a = accounts.find((x) => x.name === pick.account);
   const m = pick.model ? { model: pick.model, spent: null } : autoModel(a?.defaultModel ?? null, usage.find((u) => u.account === pick.account), a?.usageCap);
   const model = m.model ?? a?.defaultModel ?? null;
-  const why = autoWhy(pick, m.spent, !preferredNames(accounts).includes(pick.account), now);
+  const said = model ? modelName(model, ownModels(a, models)) : null;
   return {
-    text: `auto ${pick.account} ${a ? HARNESS_WORD[a.harness] : ''} ${model ?? ''}`,
-    detail: [pick.account, model ? modelName(model, models) : null, why].filter(Boolean).join(' · '),
+    text: name,
+    also: [pick.account, a ? HARNESS_WORD[a.harness] : null, model, said].filter(Boolean).join(' '),
+    detail: [pick.account, said].filter(Boolean).join(' · '),
+    why: why(m.spent),
   };
 }
 
-/** A routing group's line in the agent menu: what its filter matches, and the account, model and strategy. */
-export function groupOptionWords(group: RoutingGroup, pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): { text: string; detail: string } {
-  const a = accounts.find((x) => x.name === pick.account);
-  const m = pick.model ? { model: pick.model, spent: null } : autoModel(a?.defaultModel ?? null, usage.find((u) => u.account === pick.account), a?.usageCap);
-  const model = m.model ?? a?.defaultModel ?? null;
-  const strat = group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, m.spent, false, now) || (group.strategy === 'pace' ? 'paced' : '');
-  return {
-    text: `${group.name} ${pick.account} ${a ? HARNESS_WORD[a.harness] : ''} ${model ?? ''}`,
-    detail: [pick.account, model ? modelName(model, models) : null, strat].filter(Boolean).join(' · '),
-  };
+/** The agent menu's Auto line. */
+export function autoOptionWords(pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): RoutedWords {
+  return routedWords('auto', pick, accounts, usage, models, (spent) => autoWhy(pick, spent, !preferredNames(accounts).includes(pick.account), now));
+}
+
+/** A routing group's line in the agent menu. */
+export function groupOptionWords(group: RoutingGroup, pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): RoutedWords {
+  const why = (spent: Meter | null) =>
+    group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, spent, false, now) || (group.strategy === 'pace' ? 'paced' : '');
+  return routedWords(group.name, pick, accounts, usage, models, why);
 }
 
 /** An account's heading in the agent menu: its agent and plan, and what shows when its
@@ -653,9 +663,9 @@ export function accountHeadWords(a: StartAccount, u: Usage | undefined, note: st
 export function agentOptionWords(o: Pick<AgentOption, 'model'>, a: StartAccount, all: ModelOption[]): { text: string; label: string; detail: string | null } {
   const models = ownModels(a, all);
   const cant = a.places.length === 0;
-  const text = `${a.name} ${HARNESS_WORD[a.harness]} ${o.model ? `${o.model} ${modelName(o.model, models)}` : 'default'}`;
+  const text = [a.name, HARNESS_WORD[a.harness], ...(o.model ? [o.model, modelName(o.model, models)] : ['default', a.defaultModel && takesModel(a) ? modelName(a.defaultModel, models) : ''])].filter(Boolean).join(' ');
   if (o.model) return { text, label: modelName(o.model, models), detail: models.find((m) => m.id === o.model)?.label.split(': ')[1] ?? null };
-  if (takesModel(a)) return { text, label: `Default${a.defaultModel ? ` · ${modelName(a.defaultModel, models)}` : ''}`, detail: a.harness === 'claude' ? 'From its settings.json' : `The one ${HARNESS_WORD[a.harness]} starts on` };
+  if (takesModel(a)) return { text, label: a.defaultModel ? modelName(a.defaultModel, models) : 'Default', detail: a.defaultModel ? 'Default' : `The one ${HARNESS_WORD[a.harness]} starts on` };
   const detail = cant ? (a.unavailable ?? null) : a.harness === 'codex' ? 'The model is chosen in Codex' : a.harness === 'opencode' ? 'The model comes from OpenCode’s settings' : null;
   return { text, label: a.name, detail };
 }

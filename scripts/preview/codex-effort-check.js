@@ -110,7 +110,9 @@
       return until(function () { return calls('start_from_quick').length > 0; }, 3000).then(function () {
         var top = expected[expected.length - 1];
         var spec = calls('start_from_quick')[0][1].spec;
-        check('the start asks for the model and ' + top.label, spec.account === codex.name && spec.model === model.id && spec.effort === top.id, JSON.stringify({ account: spec.account, model: spec.model, effort: spec.effort, place: spec.place }));
+        // Its default's line is the account's own model, which a start asks for by asking for none.
+        var asks = model.id === codex.defaultModel ? null : model.id;
+        check('the start asks for the model and ' + top.label, spec.account === codex.name && spec.model === asks && spec.effort === top.id, JSON.stringify({ account: spec.account, model: spec.model, effort: spec.effort, place: spec.place }));
       });
     })
     .then(done)
