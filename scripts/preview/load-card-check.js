@@ -1,5 +1,5 @@
-// Checks the card on a machine's load (LoadTag.tsx): this machine strained, the usage bar's
-// "Machine strained" chip opens a card when the pointer rests on it, saying what strained means,
+// Checks the fallback when the heartbeat can't read the ledger (LoadTag.tsx). With this machine
+// strained, resting the pointer on "Machine strained" opens a card saying what strained means,
 // its CPUs, memory and disk as bars with plain words under each, and how busy your other machines
 // are (the Mac mini calm, the Studio away), with the quick panel's key for a calm one, nothing
 // covering it; it goes when the pointer leaves. A Tab to the chip opens it too. With its disk
@@ -15,11 +15,12 @@
   var calm = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false, cpuLevel: 'calm', memoryLevel: 'calm', disk: disk(120e9, 'calm') };
   // This runs before the app's script: the board says this machine is strained.
   var board = null;
-  var real = window.__TAURI_INTERNALS__.invoke;
-  window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
-    var p = real(cmd, args, options);
-    return cmd === 'get_board' ? p.then(function (b) { b.load = strained; board = b; return b; }) : p;
-  };
+  mockInvoke({
+    pulse: function () { return Promise.reject(new Error('Ledger unavailable')); },
+    get_board: function (_, next) {
+      return next().then(function (b) { b.load = strained; board = b; return b; });
+    },
+  });
   // The engine's next board, with this machine's load as `load`, once the usage bar shows it.
   var send = function (load, shown) {
     var b = JSON.parse(JSON.stringify(board));

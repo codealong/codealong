@@ -637,14 +637,20 @@ start = \" terminal \"
         let off = with_config(&out, &full()).unwrap();
         assert!(off.contains("[experimental]\nboards = false"), "{off}");
         assert_eq!(parse(&off).unwrap(), full());
-        // The heartbeat, turned on in Settings, is written and read back, and stays said once off.
-        assert!(!toml::from_str::<Config>("").unwrap().experimental.heartbeat);
-        let beats = Config { experimental: ExperimentalCfg { heartbeat: true, ..Default::default() }, ..full() };
-        let out = with_config(&old, &beats).unwrap();
-        assert!(out.contains("\nheartbeat = true\n"), "{out}");
-        assert_eq!(parse(&out).unwrap(), beats);
-        assert_eq!(parse(&render(&beats)).unwrap(), beats);
-        assert!(with_config(&out, &full()).unwrap().contains("\nheartbeat = false\n"));
+    }
+
+    #[test]
+    fn the_old_heartbeat_switch_has_no_effect_and_leaves_on_save() {
+        let cfg = Config { experimental: ExperimentalCfg { boards: true, ..Default::default() }, ..full() };
+        let current = render(&cfg);
+        assert!(!current.contains("heartbeat"));
+        for value in [false, true] {
+            let old = current.replace("boards = true", &format!("boards = true\nheartbeat = {value}"));
+            assert_eq!(parse(&old).unwrap(), cfg);
+            let saved = with_config(&old, &cfg).unwrap();
+            assert!(!saved.contains("heartbeat"), "{saved}");
+            assert_eq!(parse(&saved).unwrap(), cfg);
+        }
     }
 
     #[test]

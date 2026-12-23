@@ -346,7 +346,7 @@ calls! {
     /// calls on every account. Asking keeps the ledger reading calls as they're written for a
     /// while.
     fn pulse(c) -> Result<pulse::Pulse, String> {
-        pulse::answer(config::experimental().heartbeat, util::now_ms()).map_err(words)
+        pulse::read(util::now_ms()).map_err(words)
     }
 
     /// What the heartbeat's card says of the last hour and day (pulse.rs), its busiest session

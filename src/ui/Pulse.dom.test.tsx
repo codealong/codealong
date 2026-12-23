@@ -36,7 +36,6 @@ function hide(hidden: boolean) {
 }
 
 const beating = (over: Partial<PulseNow> = {}): PulseNow => ({
-  on: true,
   beats: [
     { at: NOW - BEHIND_MS - 12_000, account: 'claude', output: 30 },
     { at: NOW - BEHIND_MS - 5_000, account: 'work', output: 900 },
@@ -221,27 +220,31 @@ describe('the heartbeat', () => {
     expect(card?.textContent).toContain('The last was 5m ago');
   });
 
-  it('shows nothing while the experiment’s off, asking again only now and then, and shows once it’s on', async () => {
-    engine.answer('pulse', { on: false, beats: [], perMinute: 0, perSecond: 0, lastAt: null, asOf: 0 });
+  it('shows the heartbeat by default, even before the first call', async () => {
+    const { host, button } = await mount(calm);
+    expect(button.classList.contains('is-flat')).toBe(true);
+    expect(button.querySelector('.ca-ember')).not.toBeNull();
+    expect(host.querySelector('.ca-load.is-bar')).toBeNull();
+    engine.answer('pulse', beating());
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(button.querySelector('.ca-pulse-beat')).not.toBeNull();
+  });
+
+  it('keeps machine load available if the first read fails and retries on the next tick', async () => {
+    engine.answer('pulse', () => { throw new Error('Ledger unavailable'); });
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
     cleanup = () => {
       act(() => root.unmount());
       host.remove();
     };
-    act(() => root.render(<Pulse order={['claude', 'work']} onOpen={() => {}} />));
+    act(() => root.render(<Pulse order={[]} onOpen={() => {}} load={calm} />));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(host.querySelector('.ca-pulse')).toBeNull();
-    const asked = engine.sent('pulse').length;
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(engine.sent('pulse')).toHaveLength(asked);
-    // Turned on in Settings: the next asking shows it, and it's asked every couple of seconds again.
+    expect(host.querySelector('.ca-load.is-bar')).not.toBeNull();
     engine.answer('pulse', beating());
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
-    expect(host.querySelector('.ca-pulse')).not.toBeNull();
-    const on = engine.sent('pulse').length;
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(engine.sent('pulse')).toHaveLength(on + 1);
+    expect(host.querySelector('.ca-pulse')).not.toBeNull();
+    expect(host.querySelector('.ca-load.is-bar')).toBeNull();
   });
 
   it('asks every couple of seconds while the window’s shown, and not while it’s hidden', async () => {

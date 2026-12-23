@@ -504,7 +504,7 @@ pub fn spawn(
                     eprintln!("The token ledger couldn't start over for subagents' calls: {e:#}");
                 }
             }
-            if let Some(cfg) = config.filter(|c| c.experimental.heartbeat) {
+            if let Some(cfg) = config {
                 if let Err(e) = crate::pulse::plans::record(&db, &cfg.accounts, &board().usage, now_ms()) {
                     eprintln!("The token ledger couldn't record recent plan usage: {e:#}");
                 }

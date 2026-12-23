@@ -1,15 +1,15 @@
-// Checks the heartbeat in the main window's status bar (Pulse.tsx), an experiment turned on here
-// (PREVIEW_HEARTBEAT). One control shows calls and machine load at the far right. With the stub's beats
+// Checks the heartbeat in the main window's status bar (Pulse.tsx). One control shows calls
+// and machine load at the far right by default. With the stub's beats
 // (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
 // Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
 // the page drawing them again only for a reading, not for each step. Resting on it opens a card over it, inside the
 // window and covered by nothing, that says its beats a minute, the last hour's tokens by model, the
 // last hour and day at API prices, the busiest session and what the writing comes to for fun; a
 // click on the session asks the main window to show it. A click on the heartbeat opens the
-// Analytics window.
-// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
-// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SIZE=980,700 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/pulse-check.js
-// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// Analytics window. Settings no longer lists it as an experiment.
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=980,700 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 (function () {
   var pulse = function () { return q('.ca-statusbar-end .ca-pulse'); };
   var card = function () { return q('.ca-pulsecard'); };
@@ -110,6 +110,18 @@
         check('a click on it asks the main window to show it', !!reveal && reveal.kind === 'session' && !!reveal.key, JSON.stringify(reveal));
         check('and the card goes', !card(), '');
       });
+    })
+    .then(async function () {
+      q('.ca-side-config').click();
+      var section = await until(function () {
+        return all('.ca-settings-nav button').find(function (b) { return b.textContent.trim() === 'Experimental'; });
+      }, 5000, 'Settings › Experimental');
+      section.click();
+      await until(function () { return q('.ca-settings-pane .ca-settings-experiment'); }, 5000, 'the experiment switches');
+      var labels = all('.ca-settings-experiment > span').map(function (s) { return s.textContent; });
+      check('Heartbeat is absent from Experimental', labels.includes('Boards') && !labels.includes('Heartbeat'), labels.join(', '));
+      q('.ca-settings [aria-label="Close"]').click();
+      await until(function () { return !q('.ca-settings'); }, 3000, 'Settings closed');
     })
     .then(function () {
       pulse().click();

@@ -407,6 +407,9 @@ may train its models on what you send (Help improve Claude, ChatGPT's Improve th
 everyone, Cursor's Share Data, Antigravity's telemetry) has its chip in amber, and its card on hover
 turns that off.
 
+The [heartbeat](docs/guide.md#heartbeat) at the lower right beats once per model call. Its dot
+shows how busy your machine is. Hover for machine load and model usage, or click for Analytics.
+
 ### Answer agents without switching apps
 
 When an agent wants to run a command, Codealong shows the call with **Allow**, **Always** and
@@ -1020,7 +1023,6 @@ voice = false                  # the keys held to talk, sessions that listen to 
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
 dashboards = false             # the Dashboards view: pages in a project that agents, schedules and scripts write to with `codealong dashboard`
-heartbeat = false              # a line in the status bar's corner that beats for every model call, with a card of the last hour and day
 
 [experiments."two-ways"]       # an experiment by name, once [experimental] experiments is on: `codealong exp run --preset two-ways`; `codealong exp presets` lists them
 arms = ["claude-work:opus", "codex+claude-work"]  # at least two, each a worker and, after a +, the account that reviews its work once; a seat is <account>[:<model>][:<effort>]
