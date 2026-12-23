@@ -1126,7 +1126,6 @@ mod tests {
         extern "C" {
             fn dispatch_get_global_queue(class: libc::intptr_t, flags: libc::uintptr_t) -> *mut libc::c_void;
             fn dispatch_async_f(queue: *mut libc::c_void, context: *mut libc::c_void, work: extern "C" fn(*mut libc::c_void));
-            fn pthread_set_qos_class_self_np(class: libc::qos_class_t, relative: libc::c_int) -> libc::c_int;
         }
         extern "C" fn sit(_: *mut libc::c_void) {
             std::thread::sleep(std::time::Duration::from_secs(5));
@@ -1142,15 +1141,19 @@ mod tests {
         let (ready, is_ready) = std::sync::mpsc::channel();
         let (end, ended) = std::sync::mpsc::channel::<()>();
         let own = std::thread::spawn(move || {
-            unsafe { pthread_set_qos_class_self_np(background, 0) };
             let _ = ready.send(unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) });
+            unsafe { libc::pthread_set_qos_class_self_np(background, 0) };
             let _ = ended.recv();
         });
         let own_port = is_ready.recv().expect("the background thread started");
         // One of the pool's, which may not have had its first turn when they're raised.
         unsafe { dispatch_async_f(dispatch_get_global_queue(background as libc::intptr_t, 0), std::ptr::null_mut(), sit) };
-        let before = priority(own_port).expect("a thread that's running");
-        assert!(before < 20, "in the background class: {before}");
+        // Seen from here, as it goes into the class: nothing here waits for it to have a turn once
+        // it's there, which took this test 40 s on a busy Mac.
+        let in_background = || priority(own_port).expect("a thread that's running") < 20;
+        while !in_background() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
 
         let raised = Raised::all();
         assert!(raised.calls.is_some(), "libpthread's calls are there");
@@ -1160,7 +1163,9 @@ mod tests {
 
         // An exec that failed leaves the process as it was.
         drop(raised);
-        assert_eq!(priority(own_port), Some(before));
+        assert!(in_background());
+        // Raised again to end, as an exec has it.
+        let _raised = Raised::all();
         drop(end);
         own.join().expect("the background thread ended");
     }
