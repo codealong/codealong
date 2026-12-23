@@ -377,6 +377,23 @@ pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: 
     run_with_store(cfg, board, archived, opts, &store, now_ms())
 }
 
+/// Acquires `archive_pass_lock()` (when `!opts.dry_run`) BEFORE invoking `load`, so a manual
+/// `archive_run` waiting behind a background pass snapshots fresh config and board state instead
+/// of acting on pre-wait `last_activity` or stale archive settings.
+pub fn run_locked<F>(opts: &RunOptions, load: F) -> Result<ArchiveRunSummary>
+where
+    F: FnOnce() -> Result<(Arc<Config>, Board, Option<ArchivedIndex>)>,
+{
+    let _pass_guard = if opts.dry_run {
+        None
+    } else {
+        Some(archive_pass_lock().lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let (cfg, board, archived) = load()?;
+    let store = Store::open_default()?;
+    run_with_store(&cfg, &board, archived.as_ref(), opts, &store, now_ms())
+}
+
 /// Scope of a short-circuitable auth error within a single archive pass:
 /// - `Destination`: whole-target auth failure (401, missing/invalid credentials, expired OAuth/SSO)
 ///   that will fail identically for every project targeting the same destination.
@@ -686,7 +703,7 @@ fn archive_eligible<'a>(
         pr_json.as_deref(),
         now,
     ) {
-        return make_result(session, project, target, ArchiveAction::Failed, next_rev, &prepared, Some(format!("recording archive ledger: {e}")));
+        return make_result(session, project, target, ArchiveAction::Failed, next_rev, &prepared, Some(format!("{LEDGER_RECORD_ERR_PREFIX} {e}")));
     }
     let action = if prepared.manifest_only { ArchiveAction::ManifestOnly } else { ArchiveAction::Uploaded };
     make_result(session, project, target, action, next_rev, &prepared, None)
@@ -968,18 +985,72 @@ struct WorkerOutcome {
     worker_error: Option<String>,
 }
 
+const LEDGER_RECORD_ERR_PREFIX: &str = "recording archive ledger:";
+
 fn unpersisted_failure_notice(summary: &ArchiveRunSummary, failed_targets: &HashMap<String, String>) -> Option<String> {
-    if summary.failed == 0 || !failed_targets.is_empty() {
+    if summary.failed == 0 {
         return None;
     }
-    let detail = summary
+    let unpersisted: Vec<&ArchiveSessionResult> = summary
         .sessions
         .iter()
-        .find(|s| s.action == ArchiveAction::Failed)
-        .and_then(|s| s.error.as_deref())
+        .filter(|s| {
+            s.action == ArchiveAction::Failed
+                && (s.error.as_deref().is_some_and(|e| e.starts_with(LEDGER_RECORD_ERR_PREFIX))
+                    || !failed_targets.contains_key(&s.target))
+        })
+        .collect();
+    if unpersisted.is_empty() {
+        return None;
+    }
+    let detail = unpersisted
+        .iter()
+        .find_map(|s| s.error.as_deref())
         .map(|e| format!(": {e}"))
         .unwrap_or_default();
-    Some(format!("Transcript archive had {} failed session(s){detail}", summary.failed))
+    Some(format!("Transcript archive had {} failed session(s){detail}", unpersisted.len()))
+}
+
+fn run_background_tick(
+    cfg: &Config,
+    board: &Board,
+    archived: Option<&ArchivedIndex>,
+    seen_snapshot: &HashSet<String>,
+    store: &Store,
+    now: i64,
+) -> WorkerOutcome {
+    // Capture starting git state BEFORE trying the upload pass lock so fresh sessions created
+    // during a long manual `--backfill` still capture within `START_CAPTURE_MAX_AGE_MS`.
+    // `save_start_if_absent` uses `INSERT OR IGNORE`, so running alongside a manual pass is safe.
+    let mut newly_seen = Vec::new();
+    let scope = ScopeIndex::new(cfg, board);
+    for (lane, s) in all_local_sessions(board, archived) {
+        if !seen_snapshot.contains(&s.key) {
+            capture_start_if_needed_with(cfg, &scope, lane, s, store, now);
+            newly_seen.push(s.key.clone());
+        }
+    }
+    let _pass_guard = match archive_pass_lock().try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            return WorkerOutcome { skipped: true, newly_seen, failed_targets: HashMap::new(), worker_error: None };
+        }
+    };
+    let (failed_targets, worker_error) = match run_with_store(cfg, board, archived, &RunOptions::default(), store, now) {
+        Ok(summary) => {
+            // Derive notices directly from the ledger so failures and quarantines stay visible
+            // across retry backoffs and subsequent ticks until resolved.
+            let targets = compute_target_notices(cfg, store);
+            let err = unpersisted_failure_notice(&summary, &targets);
+            (targets, err)
+        }
+        Err(e) => (
+            compute_target_notices(cfg, store),
+            Some(format!("Transcript archive pass failed: {}", sanitize_diagnostic(&format!("{e:#}")))),
+        ),
+    };
+    WorkerOutcome { skipped: false, newly_seen, failed_targets, worker_error }
 }
 
 fn format_operational_trouble(worker_error: Option<String>, failed_targets: HashMap<String, String>) -> std::result::Result<(), String> {
@@ -1030,41 +1101,16 @@ impl Automation for TranscriptArchiveAutomation {
         codealong_sys::throttle::background(
             "transcript-archive",
             move || {
-                let _pass_guard = match archive_pass_lock().try_lock() {
-                    Ok(g) => g,
-                    Err(TryLockError::Poisoned(p)) => p.into_inner(),
-                    Err(TryLockError::WouldBlock) => {
-                        return WorkerOutcome { skipped: true, newly_seen: Vec::new(), failed_targets: HashMap::new(), worker_error: None };
-                    }
-                };
                 let (board, archived) = engine_work.snapshot();
-                let mut newly_seen = Vec::new();
-                let mut failed_targets: HashMap<String, String> = HashMap::new();
-                let worker_error = match Store::open_default() {
-                    Ok(store) => {
-                        let scope = ScopeIndex::new(&cfg, &board);
-                        for (lane, s) in all_local_sessions(&board, Some(&archived)) {
-                            if !seen_snapshot.contains(&s.key) {
-                                capture_start_if_needed_with(&cfg, &scope, lane, s, &store, now);
-                                newly_seen.push(s.key.clone());
-                            }
-                        }
-                        match run_with_store(&cfg, &board, Some(&archived), &RunOptions::default(), &store, now) {
-                            Ok(summary) => {
-                                // Derive notices directly from the ledger so failures and quarantines
-                                // stay visible across retry backoffs and subsequent ticks until resolved.
-                                failed_targets = compute_target_notices(&cfg, &store);
-                                unpersisted_failure_notice(&summary, &failed_targets)
-                            }
-                            Err(e) => {
-                                failed_targets = compute_target_notices(&cfg, &store);
-                                Some(format!("Transcript archive pass failed: {}", sanitize_diagnostic(&format!("{e:#}"))))
-                            }
-                        }
-                    }
-                    Err(e) => Some(format!("Could not open transcript archive ledger: {}", sanitize_diagnostic(&format!("{e:#}")))),
-                };
-                WorkerOutcome { skipped: false, newly_seen, failed_targets, worker_error }
+                match Store::open_default() {
+                    Ok(store) => run_background_tick(&cfg, &board, Some(&archived), &seen_snapshot, &store, now),
+                    Err(e) => WorkerOutcome {
+                        skipped: false,
+                        newly_seen: Vec::new(),
+                        failed_targets: HashMap::new(),
+                        worker_error: Some(format!("Could not open transcript archive ledger: {}", sanitize_diagnostic(&format!("{e:#}")))),
+                    },
+                }
             },
             move |outcome| {
                 let Ok(mut g) = state_done.lock() else { return };
@@ -1073,11 +1119,11 @@ impl Automation for TranscriptArchiveAutomation {
                     engine_done.automation_fault("archive-worker", Some("Transcript archive background pass stopped unexpectedly.".into()));
                     return;
                 };
+                g.seen_starts.extend(outcome.newly_seen);
                 if outcome.skipped {
                     return;
                 }
                 engine_done.automation_fault("archive-worker", None);
-                g.seen_starts.extend(outcome.newly_seen);
                 // Surface operational upload/quarantine/ledger problems via `Trouble::TranscriptArchive`
                 // rather than `automation_fault` (which is reserved for stopped/panicked automations).
                 engine_done.went(Trouble::TranscriptArchive, format_operational_trouble(outcome.worker_error, outcome.failed_targets));
@@ -1628,8 +1674,9 @@ mod tests {
         assert!(!cleared.notices.iter().any(|n| n.key == "transcript-archive"));
 
         // Ledger write errors that never persist a failed row in `session_archives` must still
-        // surface via `Trouble::TranscriptArchive` instead of clearing the notice silently.
-        let mut unpersisted = ArchiveRunSummary { failed: 2, ..Default::default() };
+        // surface via `Trouble::TranscriptArchive` — even when another (or the same) target
+        // already has an unrelated quarantined row in `failed_targets`.
+        let mut unpersisted = ArchiveRunSummary { failed: 1, ..Default::default() };
         unpersisted.sessions.push(ArchiveSessionResult {
             session_key: "claude:claude:s1".into(),
             project: "Alpha".into(),
@@ -1639,14 +1686,98 @@ mod tests {
             raw_bytes: 0,
             compressed_bytes: 0,
             redactions: 0,
-            error: Some("recording archive ledger: no such column: redaction_json".into()),
+            error: Some("recording archive ledger: disk I/O error".into()),
         });
         let worker_err = unpersisted_failure_notice(&unpersisted, &HashMap::new()).expect("unpersisted failure notice");
-        assert!(worker_err.contains("2 failed session(s)"), "{worker_err}");
+        assert!(worker_err.contains("1 failed session(s)"), "{worker_err}");
         assert!(worker_err.contains("recording archive ledger"), "{worker_err}");
-        let mut persisted_notices = HashMap::new();
-        persisted_notices.insert("r2".into(), "Transcript archive to r2 has 2 failed session(s)".into());
-        assert_eq!(unpersisted_failure_notice(&unpersisted, &persisted_notices), None);
+
+        let mut unrelated_quarantine = HashMap::new();
+        unrelated_quarantine.insert("gcs".into(), "Transcript archive to gcs has 1 quarantined session(s)".into());
+        assert!(unpersisted_failure_notice(&unpersisted, &unrelated_quarantine).is_some());
+
+        let mut same_target_quarantine = HashMap::new();
+        same_target_quarantine.insert("r2".into(), "Transcript archive to r2 has 1 quarantined session(s)".into());
+        assert!(unpersisted_failure_notice(&unpersisted, &same_target_quarantine).is_some());
+
+        // Ordinary upload failure already represented in `failed_targets` isn't duplicated.
+        let mut persisted_upload = ArchiveRunSummary { failed: 1, ..Default::default() };
+        persisted_upload.sessions.push(ArchiveSessionResult {
+            session_key: "claude:claude:s2".into(),
+            project: "Alpha".into(),
+            target: "r2".into(),
+            action: ArchiveAction::Failed,
+            revision: 1,
+            raw_bytes: 0,
+            compressed_bytes: 0,
+            redactions: 0,
+            error: Some("S3 PUT failed (500)".into()),
+        });
+        assert_eq!(unpersisted_failure_notice(&persisted_upload, &same_target_quarantine), None);
+    }
+
+    #[test]
+    fn background_tick_still_captures_start_git_while_pass_lock_is_held() {
+        redact::clear_test_env_secrets();
+        let root = crate::fixtures::scratch("archive-bg-lock-start");
+        let claude_home = root.join("claude");
+        let work = root.join("repo");
+        let dest = root.join("dest");
+        let proj_dir = claude_home.join("projects/-repo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&work).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(&work).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["config", "user.name", "T"]).current_dir(&work).status().unwrap().success());
+        std::fs::write(work.join("a.txt"), "initial\n").unwrap();
+        assert!(std::process::Command::new("git").args(["add", "."]).current_dir(&work).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["commit", "-qm", "init"]).current_dir(&work).status().unwrap().success());
+        std::fs::write(proj_dir.join("s1.jsonl"), "{\"type\":\"user\",\"text\":\"fresh session\"}\n").unwrap();
+        std::fs::write(proj_dir.join("s2.jsonl"), "{\"type\":\"user\",\"text\":\"idle session\"}\n").unwrap();
+
+        let cfg = base_cfg(&claude_home, &root.join("claude-work"), &dest);
+        let now = 2_000_000_000i64;
+        let mut l = lane("l1");
+        l.project = "Alpha".into();
+        l.path = work.to_string_lossy().into_owned();
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        s1.cwd = l.path.clone();
+        s1.started_at = Some(now - 10_000);
+        s1.last_activity = now - 10_000;
+        s1.status = Status::Working;
+
+        let mut s2 = session("claude:claude:s2");
+        s2.id = "s2".into();
+        s2.account = "claude".into();
+        s2.cwd = l.path.clone();
+        s2.started_at = Some(now - 3_600_000);
+        s2.last_activity = now - 3_600_000;
+        s2.status = Status::Done;
+
+        l.sessions = vec![s1, s2];
+        let mut board = Board::default();
+        board.lanes = vec![l];
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+
+        // Hold the write pass lock as a manual `--backfill` would.
+        let held = archive_pass_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let outcome = run_background_tick(&cfg, &board, None, &HashSet::new(), &store, now);
+        assert!(outcome.skipped, "upload pass should yield while manual pass holds archive_pass_lock");
+        assert!(outcome.newly_seen.iter().any(|k| k == "claude:claude:s1"), "fresh session should still be marked seen");
+        assert!(store.has_start("claude:claude:s1").unwrap(), "starting git state must be captured even while manual pass holds the lock");
+        assert!(!dest.exists(), "idle session s2 must not be uploaded while pass lock is held");
+
+        // Once the manual pass releases the lock, the next background tick uploads idle `s2`.
+        drop(held);
+        let seen: HashSet<String> = outcome.newly_seen.into_iter().collect();
+        let after = run_background_tick(&cfg, &board, None, &seen, &store, now);
+        assert!(!after.skipped);
+        assert!(after.worker_error.is_none(), "{:?}", after.worker_error);
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+        let rec = store.get_session("claude:claude:s2", &dest_key).unwrap().expect("s2 archived once lock released");
+        assert_eq!(rec.status, "archived");
     }
 
     #[test]

@@ -1148,8 +1148,6 @@ calls! {
     /// Runs an on-demand transcript archive pass (live or dry-run).
     fn archive_run(c, project: Option<String>, session: Option<String>, dry_run: Option<bool>, backfill: Option<bool>, force: Option<bool>) -> Result<transcript_archive::ArchiveRunSummary, String> {
         user_only(c, "Only your user can trigger transcript archiving.")?;
-        let cfg = config::current().map_err(words)?;
-        let (board, archived) = c.engine.snapshot();
         let opts = transcript_archive::RunOptions {
             project,
             session_key: session,
@@ -1157,7 +1155,12 @@ calls! {
             ignore_idle: backfill.unwrap_or(false),
             force: force.unwrap_or(false),
         };
-        transcript_archive::run(&cfg, &board, Some(&archived), &opts).map_err(words)
+        transcript_archive::run_locked(&opts, || {
+            let cfg = config::current()?;
+            let (board, archived) = c.engine.snapshot();
+            Ok((cfg, board, Some(archived)))
+        })
+        .map_err(words)
     }
 
     /// Saves S3 access credentials for a transcript archive target into the OS secret store.
