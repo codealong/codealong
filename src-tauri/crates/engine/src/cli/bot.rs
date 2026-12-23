@@ -80,13 +80,22 @@ pub(super) enum BotCmd {
         #[arg(allow_hyphen_values = true)]
         text: String,
     },
+    /// From the session of a bot your team shares: add something every copy of it should know to team memory, in a sentence or two, which the whole team and each copy reads. Never a secret, nor what's only your user's.
+    Remember {
+        /// What to know; `-` reads it from stdin.
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        /// The ask (`q-…`) it was learned in, so the entry says which channel it's from.
+        #[arg(long, value_name = "ASK")]
+        ask: Option<String>,
+    },
     /// From a bot's session: set the bot's one-line status, what it's at in a few words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it again as it changes.
     Status {
         /// The line; `-` reads it from stdin.
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
-    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status` and `reply` speak for the bot by its session numbered `--n` while that's the bot's session now.
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply` and `remember` speak for the bot by its session numbered `--n` while that's the bot's session now.
     Mcp {
         /// The bot, by its id.
         bot: String,
@@ -399,6 +408,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             if json { return print_json(&answered); }
             println!("Posted in {} on the {} team{}.", answered.place, answered.project,
                 if answered.left == 0 { ", your last answer to that ask".to_string() } else { String::new() });
+            return Ok(());
+        }
+        BotCmd::Remember { text, ask } => {
+            let session = find_me(c)?.0;
+            c.call_server_typed::<Option<Bot>>("team_bot_op", serde_json::json!({"op": {"op": "remember", "text": message_of(Some(text), None)?, "ask": ask, "session": session}}))?;
+            if json { return print_json(&serde_json::json!({ "added": true })); }
+            println!("Added to team memory: every copy has it.");
             return Ok(());
         }
         BotCmd::Asks { bot } => return list_asks(c, bot.as_deref(), json),

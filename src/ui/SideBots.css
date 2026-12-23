@@ -16,6 +16,13 @@
 .ca-sidebot:is(.is-active, .is-on) .ca-sidebot-device { background: var(--nav-selected); }
 .ca-sidebot-device.is-away { color: var(--ink-3); opacity: 0.7; }
 .ca-side-newbot { color: var(--ink-3); }
+/* One the team shares, its mark in the colour of what's new while a change to it waits for you; and
+   one of the team's you have no copy of. */
+.ca-sidebot-shared { display: grid; flex: none; place-items: center; color: var(--ink-3); }
+.ca-sidebot-shared.is-changed .ca-icon { color: var(--unread); }
+.ca-sidebot.is-add { color: var(--ink-3); }
+.ca-sidebot.is-add .ca-sidebot-face { filter: grayscale(1); opacity: 0.55; }
+.ca-sidebot-addword { flex: none; color: var(--ink-2); font: var(--type-meta-strong); }
 
 /* Dragged among the others: a line where it lands. */
 .ca-sidebot.is-drop-before::before,

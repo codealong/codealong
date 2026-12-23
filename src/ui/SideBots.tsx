@@ -6,14 +6,16 @@
 // card of where it stands, what it last said and its helpers (HoverCard.tsx); dragged among the
 // others it moves there, and out of the window it's pinned to the desktop (DesktopBot.tsx). A session
 // dragged onto one goes under it, and onto New bot or the heading is made a bot (SessionsView.tsx
-// `botDropAt`).
+// `botDropAt`). One your team shares says so, and those of the team's you have no copy of come after
+// yours, greyed, each to add (not on the rail, whose + leads to them).
 
 import { botBadge, botName, botPin, type BotBadge } from '../bots';
-import { isBotPage, isBotThere, NEW_BOT_DROP, openBotDialog, useBotDialog, useBotDropOver } from '../botDialog';
+import { isBotPage, isBotThere, NEW_BOT_DROP, openBotDialog, openTeamBot, useBotDialog, useBotDropOver } from '../botDialog';
 import { deviceLabel } from '../devices';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
-import type { Session } from '../types';
+import { sharedWords, standing, teamBotOf, toAdd, useTeamBots } from '../teamBots';
+import type { BotItem, Session, TeamBot } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { cx, Icon, Rich, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
 import type { SessionItem } from './SessionsView';
@@ -34,16 +36,26 @@ export interface SideBotsProps {
   onMenu: (row: SessionItem) => void;
   /** Moves one, by its session's key, to insertion point `index` among them. */
   onPlace: (key: string, index: number) => void;
+  /** The project shown, whose team's bots there are to add. */
+  project: string;
+  bots: readonly BotItem[];
 }
 
 /** The bots, on the open sidebar or as faces on its rail. */
-export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPlace, rail = false }: SideBotsProps & { rail?: boolean }) {
+export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPlace, project, bots, rail = false }: SideBotsProps & { rail?: boolean }) {
   const row = (key: string) => rows.find((r) => r.session.key === key);
   const drag = useRowDrag({ onPlace, desktop: (key) => botPin(row(key)?.session.bot), label: (key) => botName(row(key)?.session) });
   const over = useBotDropOver();
   // Its settings' page stands for the bot in place of the row Sessions has selected.
   const on = useBotDialog();
-  const page = isBotPage(on) ? (isBotThere(on) ? on.id : 'new') : null;
+  const adding = isBotPage(on) && on !== 'new' && 'adding' in on ? on.adding.id : null;
+  const page = isBotPage(on) ? (isBotThere(on) ? on.id : (adding ?? 'new')) : null;
+  const team = useTeamBots();
+  const sharedOf = (r: SessionItem) => {
+    const bot = bots.find((b) => b.id === r.session.bot?.id);
+    const of = teamBotOf(team, bot);
+    return bot && of ? { of, changed: standing(of, bot) === 'new' } : undefined;
+  };
   return (
     <>
       {rail ? <span className="ca-rail-sep" aria-hidden="true" /> : <div className={cx('ca-label ca-side-label ca-sidebots-label', over === NEW_BOT_DROP && 'is-drop')} data-new-bot-drop>Bots</div>}
@@ -55,6 +67,7 @@ export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPl
             rail={rail}
             moves={rows.length > 1}
             helpers={under.get(r.session.key) ?? []}
+            shared={sharedOf(r)}
             active={page ? r.session.bot?.id === page : r.key === selectedKey}
             drop={!!over && r.session.bot?.id === over}
             now={now}
@@ -62,6 +75,14 @@ export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPl
             onSelect={onSelect}
             onMenu={onMenu}
           />
+        ))}
+        {!rail && toAdd(team, project).map((b) => (
+          <button key={b.id} type="button" className={cx('ca-nav ca-sidebot is-add', adding === b.id && 'is-active')} aria-label={`${b.name}, add your copy`} title={sharedWords(b)} onClick={() => openTeamBot(b)}>
+            <span className="ca-sidebot-face" aria-hidden="true">{b.emoji ? <SessionEmblem emblem={{ emoji: b.emoji, name: b.name }} of={b.id} size={16} /> : <Icon name="robot" size={14} />}</span>
+            <span className="ca-nav-label">{b.name}</span>
+            <Icon name="users" size={12} />
+            <span className="ca-sidebot-addword">Add</span>
+          </button>
         ))}
       </div>
       <button type="button" className={cx(rail ? 'ca-rail-btn' : 'ca-nav ca-side-newbot', page === 'new' && (rail ? 'is-on' : 'is-active'), 'ca-sidebots-new', over === NEW_BOT_DROP && 'is-drop')} data-new-bot-drop aria-label="New bot" title={NEW_BOT} onClick={() => openBotDialog('new')}>
@@ -84,6 +105,8 @@ interface SideBotProps {
   /** There are others to drag it among. */
   moves: boolean;
   helpers: readonly SessionItem[];
+  /** The bot as its team shares it, and whether a change to it waits for you. */
+  shared?: { of: TeamBot; changed: boolean };
   active: boolean;
   /** A session is held over it, to go under it. */
   drop: boolean;
@@ -93,7 +116,7 @@ interface SideBotProps {
   onMenu: (row: SessionItem) => void;
 }
 
-function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
+function SideBot({ row, rail, moves, helpers, shared, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
@@ -113,7 +136,7 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
         data-drag-of={drag.dragOf}
         data-pin-index={drag.pinIndex}
         className={cx('ca-sidebot', rail ? 'ca-rail-btn' : 'ca-nav', active && (rail ? 'is-on' : 'is-active'), waits && 'is-waiting', drop && 'is-drop', drag.extraClass)}
-        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${BADGE_WORD[badge]}`}
+        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${shared ? 'shared with the team, ' : ''}${shared?.changed ? 'its shared instructions changed, ' : ''}${BADGE_WORD[badge]}`}
         aria-pressed={active}
         onClick={() => {
           card.close();
@@ -146,13 +169,18 @@ function SideBot({ row, rail, moves, helpers, active, drop, now, drag, onSelect,
           )}
         </span>
         {!rail && <span className="ca-nav-label">{name}</span>}
+        {!rail && shared && (
+          <span className={cx('ca-sidebot-shared', shared.changed && 'is-changed')} aria-hidden="true">
+            <Icon name="users" size={12} />
+          </span>
+        )}
         {!quiet && (
           <span className="ca-sidebot-badge" aria-hidden="true">
             <StatusGlyph status={badge} size={rail ? 9 : 10} title="" />
           </span>
         )}
       </button>
-      {card.open && card.anchor.current && <BotCard card={card} name={name} machine={machine} session={s} helpers={helpers} badge={badge} now={now} />}
+      {card.open && card.anchor.current && <BotCard card={card} name={name} machine={machine} shared={shared} session={s} helpers={helpers} badge={badge} now={now} />}
     </>
   );
 }
@@ -167,7 +195,7 @@ export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot
   return [head, since, session].filter(Boolean).join(' · ');
 }
 
-function BotCard({ card, name, machine, session: s, helpers, badge, now }: { card: HoverCardState; name: string; machine?: string; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
+function BotCard({ card, name, machine, shared, session: s, helpers, badge, now }: { card: HoverCardState; name: string; machine?: string; shared?: { of: TeamBot; changed: boolean }; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {
   const shown = helpers.slice(0, CARD_HELPERS);
   return (
     <HoverCard card={card} label={botName(s)} className="ca-botcard" beside>
@@ -175,7 +203,8 @@ function BotCard({ card, name, machine, session: s, helpers, badge, now }: { car
         {s.emblem && <SessionEmblem emblem={s.emblem} of={s.key} size={18} />}
         <span className="ca-botcard-name">{name}</span>
       </div>
-      <p className="ca-hovercard-meta">{machine ? `On ${machine} · ` : ''}{botStands(s, badge, now)}</p>
+      <p className="ca-hovercard-meta">{machine ? `On ${machine} · ` : ''}{botStands(s, badge, now)}{shared && ' · shared with the team'}</p>
+      {shared?.changed && <p className="ca-botcard-says">{shared.of.changedBy.name} changed its shared instructions. Your copy keeps the old ones until you accept them in its settings.</p>}
       {s.detail && (
         <p className="ca-botcard-says">
           <Rich text={s.detail} now={now} />

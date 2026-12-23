@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { typed } from '../platform';
 import { mine, online, people, person } from '../team';
 import { asMembers, botSpans, completeName, completing, inlineMentions, isBot, knownBots, mentionPeople, mentionsIn, type MentionBot } from '../teamMentions';
+import { useTeamBots, yourCopy } from '../teamBots';
 import type { TeamPost, TeamView } from '../types';
 import { SlashList } from './SlashList';
 
@@ -48,6 +49,7 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
   const about = (id: string) => {
     const bot = bots.find((b) => asMembers([b])[0].id === id);
     if (!bot) return online(view!, id) ? 'Online' : 'Offline';
+    if (bot.shared) return yourCopy(bot.shared) ? 'Your copy answers in the thread' : 'Shared by the team: add your copy first';
     return (mine(view!, bot.computer) ? 'Your bot' : person(view!, bot.computer) + '’s bot') + ': answers in the thread';
   };
   const menu = list && view && <SlashList sigil="@" label="Mention a teammate or a bot" active={selected} onHover={setPick} onPick={(o) => complete(o.name)}
@@ -57,9 +59,10 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
 
 /** A message's text with the people it mentions picked out, and the bots it asks. */
 export function MentionText({view, post}: {view: TeamView; post: TeamPost}) {
+  const shared = useTeamBots();
   // The people it mentions and the bots it asks, each by their own rules; where both read one
   // name, the first found keeps it.
-  const found = [...inlineMentions(post.body, people(view)).filter(({id}) => post.mention.includes(id)), ...botSpans(post.body, knownBots(view))]
+  const found = [...inlineMentions(post.body, people(view)).filter(({id}) => post.mention.includes(id)), ...botSpans(post.body, knownBots(view, shared))]
     .sort((a, b) => a.start - b.start || b.end - a.end);
   const spans = found.filter((s, i) => !found.slice(0, i).some((t) => s.start < t.end));
   const separate = post.mention.filter((id) => !spans.some((s) => s.id === id));

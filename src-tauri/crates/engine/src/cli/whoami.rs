@@ -293,7 +293,7 @@ pub(super) fn bot_compacted(harness: &str, input: &str) {
 fn compacted_bot(bots: &crate::bots::File, runs: &crate::schedules::Runs, key: &str) -> Option<String> {
     let b = crate::bots::sessions(bots, runs).remove(key).filter(|b| b.current)?;
     let bot = bots.bots.iter().find(|x| x.id == b.id)?;
-    Some(crate::bots::prompt::compacted(&bot.name, &bot.slug, &bot.prompt, &crate::bots::notes(&bot.id), b.n))
+    Some(crate::bots::prompt::compacted(&bot.name, &bot.slug, &crate::bots::prompt::standing(bot, &crate::bots::folder(&bot.id)), &crate::bots::notes(&bot.id), b.n))
 }
 
 /// The key of session `id` of the `harness` account whose folder is the one the hook's environment

@@ -288,7 +288,7 @@ fn segment(s: &str) -> bool {
 /// The files of a bot's folder that are Codealong's, which the bundle carries in its own fields
 /// (`entries`, `status`) or which stay behind. Its notes, `notes.md`, are the bot's to write and
 /// travel as its other files do.
-pub(crate) const RESERVED: [&str; 5] = ["conversation.jsonl", "status.json", "queued.json", "crossing.json", super::merge::FILE];
+pub(crate) const RESERVED: [&str; 6] = ["conversation.jsonl", "status.json", "queued.json", "crossing.json", super::merge::FILE, super::prompt::TEAM_MEMORY];
 
 fn reserved(key: &str) -> bool {
     key.starts_with("bots/") && key.matches('/').count() == 2 && RESERVED.contains(&key.rsplit('/').next().unwrap().to_ascii_lowercase().as_str())

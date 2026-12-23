@@ -525,6 +525,28 @@ mod tests {
     }
 
     #[test]
+    fn shared_bots_reach_everyone_through_another_guest_with_the_creator_asleep() {
+        use crate::sharing::teambots::{Definition, Edit};
+        let (mut a, mut b, mut c) = team();
+        let write = |mac: &mut Computer, edit| { let (me, key) = (mac.id(), mac.key.clone()); mac.edit().write_bot(&me, &key, edit, 10).unwrap() };
+        let what = Definition { name: "Deploys".into(), emoji: "🚀".into(), prompt: "Look after deploys.".into() };
+        let id = write(&mut b, Edit::Share(what.clone()));
+        write(&mut b, Edit::Copy { bot: id.clone(), on: id.clone() });
+        b.talk(&mut c);
+        let better = write(&mut c, Edit::Change { bot: id.clone(), after: id.clone(), to: Definition { prompt: "Look after staging.".into(), ..what } });
+        write(&mut c, Edit::Copy { bot: id.clone(), on: better.clone() });
+        write(&mut c, Edit::Know { bot: id.clone(), text: "Run migrate first.".into(), from: "#general".into(), by_hand: false, thread: String::new() });
+        c.talk(&mut a);
+        c.talk(&mut b);
+        for mac in [&a, &b, &c] {
+            let shared = mac.room().shared_bots();
+            assert_eq!((shared.len(), shared[0].now.prompt.as_str(), shared[0].copies.len(), shared[0].memory.len()), (1, "Look after staging.", 2, 1));
+            assert_eq!((&shared[0].copies[&b.id()].on, &shared[0].copies[&c.id()].on), (&id, &better));
+            assert!(mac.view().messages.is_empty() && mac.view().unread.is_empty());
+        }
+    }
+
+    #[test]
     fn all_projects_counts_match_the_room_without_marking_anything_read() {
         let (mut host, mut guest, _) = team();
         guest.say("Incoming");

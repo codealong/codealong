@@ -1223,13 +1223,20 @@ calls! {
         crate::sharing::network::requests::done(&c.engine, ids).map_err(words)
     }
 
-    // A bot's session answering what a teammate asked it (sharing/network/botasks.rs): only the
-    // bot that was asked, from its session now, and only into the thread that asked it.
-    // `session` is the session a bot's own tool server was started for (cli/mcp.rs `reply`): one
-    // Codealong runs itself has no process the call can be traced to (botasks.rs `answering`).
+    // A bot's session answering what a teammate asked it: `botasks::answering` has which may.
     fn team_bot_reply(c, ask: String, text: String, session: Option<String>) -> Result<crate::sharing::network::botasks::Answered, String> {
-        let caller = caller_session(c)?;
-        crate::sharing::network::botasks::reply(&c.engine, caller.as_deref(), session.as_deref(), &ask, &text).map_err(words)
+        crate::sharing::network::botasks::reply(&c.engine, caller_session(c)?.as_deref(), session.as_deref(), &ask, &text).map_err(words)
+    }
+
+    /// Your teams and the bots they share (sharing/teambots.rs): who has a copy, and what they all know.
+    fn team_bots(c) -> Result<crate::sharing::teambots::TeamBots, String> {
+        team_caller(c).and_then(|_| crate::sharing::network::copies::list(&c.engine).map_err(words))
+    }
+
+    /// A change to them, yours to make but what a copy's own session adds to their memory.
+    fn team_bot_op(c, op: crate::sharing::network::copies::Op) -> Result<Option<crate::bots::Bot>, String> {
+        if !op.by_a_copy() { team_caller(c)?; }
+        crate::sharing::network::copies::apply(&c.engine, op, caller_session(c)?.as_deref()).map_err(words)
     }
 
     /// Teammates' shared work beside yours (sharing/teamlanes.rs): each person, and their shared
@@ -1829,6 +1836,7 @@ calls! {
             bot.drawn_as = face.asked.clone();
             c.engine.bot_face(&bot.id, face);
         }
+        if let Some(saved) = crate::sharing::network::copies::shared_save(&c.engine, &cfg, &op, || team_caller(c)) { return saved; }
         // Your answer to an ask for its helpers goes on to them once it's answered.
         let support = config::support_dir();
         let passing = actions::bots::passing_on(&support, &board, &op);

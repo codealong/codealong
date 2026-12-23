@@ -1532,7 +1532,17 @@ asksFirst?: boolean,
  * a new bot, since what a teammate writes then steers what it
  * does on this machine.
  */
-team?: boolean, createdAt: number, updatedAt: number, 
+team?: boolean, 
+/**
+ * The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
+ * emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
+ * or adding a copy, never by a save.
+ */
+shared?: BotCopyOf | null, 
+/**
+ * What you add to a shared bot's instructions, for your copy alone.
+ */
+own?: string, createdAt: number, updatedAt: number, 
 /**
  * The session whose agent made it with `codealong bot add`; none when you did.
  */
@@ -1592,6 +1602,12 @@ entries: Array<BotEntry>,
  * (`params::BotPage::before`), and there's none before 0.
  */
 start: number, };
+
+export type BotCopyOf = { room: string, id: string, version: string, 
+/**
+ * A later version you looked at and chose not to take, which isn't put to you again.
+ */
+passed?: string | null, };
 
 export type BotEntry = { kind: BotEntryKind, 
 /**
@@ -1875,7 +1891,17 @@ asksFirst?: boolean,
  * a new bot, since what a teammate writes then steers what it
  * does on this machine.
  */
-team?: boolean, createdAt: number, updatedAt: number, 
+team?: boolean, 
+/**
+ * The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
+ * emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
+ * or adding a copy, never by a save.
+ */
+shared?: BotCopyOf | null, 
+/**
+ * What you add to a shared bot's instructions, for your copy alone.
+ */
+own?: string, createdAt: number, updatedAt: number, 
 /**
  * The session whose agent made it with `codealong bot add`; none when you did.
  */
@@ -1937,6 +1963,8 @@ export type BotStatusLine = { line: string, at: number,
  * The session that wrote it, by its key on the bot's Mac.
  */
 session: string, };
+
+export type BotTeam = { project: string, you: string, };
 
 export type BrowserCfg = { 
 /**
@@ -8077,6 +8105,27 @@ bot?: string, text: string,
  */
 at: number, };
 
+export type TeamBot = { id: string, project: string, room: string, name: string, emoji: string, prompt: string, version: string, sharedBy: Who, sharedAt: number, changedBy: Who, changedAt: number, 
+/**
+ * Everyone on the team, you first: whether they have a copy, and whether it goes by the
+ * instructions as they are now.
+ */
+people: Array<TeamBotCopy>, memory: Array<TeamMemory>, 
+/**
+ * Your copy on this computer, by its bot's id.
+ */
+copy?: string, 
+/**
+ * You shared it, or made the team: you can stop sharing it.
+ */
+yours: boolean, };
+
+export type TeamBotCopy = { who: Who, since?: number, current: boolean, };
+
+export type TeamBotOp = { "op": "share", bot: string, prompt: string, own: string, memory: Array<string>, } | { "op": "add", room: string, id: string, version: string, bot: Bot, } | { "op": "settle", bot: string, version: string, accept: boolean, } | { "op": "stop", bot: string, } | { "op": "know", room: string, id: string, text: string, } | { "op": "forget", room: string, id: string, entry: string, } | { "op": "remember", text: string, ask: string | null, session: string | null, };
+
+export type TeamBots = { teams: Array<BotTeam>, bots: Array<TeamBot>, };
+
 export type TeamCfg = { 
 /**
  * Added to what the reviewer of a PR here that waits on your review is told (`[reviews]`).
@@ -8146,6 +8195,12 @@ export type TeamLanes = {
  * Each person once, by their name, however many computers and projects they share from.
  */
 people: Array<Teammate>, lanes: Array<Lane>, };
+
+export type TeamMemory = { id: string, text: string, from: string, 
+/**
+ * The start of the id of the message whose thread it was learned in, which shows it.
+ */
+thread?: string, byHand: boolean, who: Who, at: number, };
 
 export type TeamMessage = { id: string, author: string, at: number, post: TeamPost, };
 
@@ -8957,6 +9012,8 @@ escalates?: boolean, };
 export type Way = { "kind": "typed", app: string, } | { "kind": "background" } | { "kind": "message" } | { "kind": "resume", app: string, } | { "kind": "claude-app" } | { "kind": "codex-app" } | { "kind": "opencode" } | { "kind": "antigravity" } | { "kind": "cursor" } | { "kind": "aside" };
 
 export type WhenLimited = "suggest" | "move";
+
+export type Who = { person: string, name: string, mine: boolean, };
 
 export type WrittenReview = { 
 /**

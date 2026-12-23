@@ -348,6 +348,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
         setSaved((m) => new Map(m).set(key, next));
       },
       detail: (detail, sideReply) => { feeds.stopTyping(); setPlace({...place, detail, sideReply}); },
+      bots: bots ?? [],
       botSessions: botsIn(bots, project).flatMap((b) => b.session && !b.id.startsWith('@') && !b.session.startsWith('@') ? [{key: b.session, name: b.name}] : []),
       onType: (topic) => feeds.onType(view.room, topic),
     };
@@ -406,6 +407,8 @@ export interface RoomProps {
   draft: (key: string | null, text: string) => void;
   drafts: TeamDrafts;
   covered: boolean;
+  /** Your bots, for showing your copy of one the team shares. */
+  bots: readonly BotItem[];
   botSessions: {key: string; name: string}[];
   onType: (topic: TeamTopic) => void;
   place: Place;
@@ -478,8 +481,8 @@ export function Face({view, id, presence}: {view: TeamView; id: string; presence
 
 /** A bot's face in a team's conversation, where it answered: its emoji while it's offered, else a
  *  robot. */
-export function BotMark({view, id}: {view: TeamView; id: string}) {
-  const emoji = teamBots(view).find((b) => b.id === id)?.emoji;
+export function BotMark({view, id, emoji: shared}: {view: TeamView; id: string; emoji?: string}) {
+  const emoji = shared || teamBots(view).find((b) => b.id === id)?.emoji;
   return <span className="ca-team-face is-bot" title="A bot">{emoji || <Icon name="robot" size={16} />}</span>;
 }
 

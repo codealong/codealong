@@ -85,6 +85,15 @@ pub struct Bot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub team: bool,
+    /// The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
+    /// emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
+    /// or adding a copy, never by a save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<CopyOf>,
+    /// What you add to a shared bot's instructions, for your copy alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub own: String,
     pub created_at: i64,
     pub updated_at: i64,
     /// The session whose agent made it with `codealong bot add`; none when you did.
@@ -115,11 +124,29 @@ impl Default for Bot {
             may: May { send: true, start: true, wake: false },
             asks_first: false,
             team: false,
+            shared: None,
+            own: String::new(),
             created_at: 0,
             updated_at: 0,
             created_by: None,
         }
     }
+}
+
+/// Which shared bot a copy is of: the team's room and its id there, and the version of its
+/// definition the copy goes by.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotCopyOf"))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[serde(default, rename_all = "camelCase")]
+pub struct CopyOf {
+    pub room: String,
+    pub id: String,
+    pub version: String,
+    /// A later version you looked at and chose not to take, which isn't put to you again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed: Option<String>,
 }
 
 /// What a bot's sessions may do past what every agent may (`refused`).
@@ -249,7 +276,7 @@ impl BotTools {
     /// The server's name, which its tools go by (`mcp__codealong-bot__say` in Claude Code).
     pub const SERVER: &'static str = "codealong-bot";
     /// Its tools.
-    pub const TOOLS: [&'static str; 6] = ["say", "ask", "asks", "dismiss_ask", "status", "reply"];
+    pub const TOOLS: [&'static str; 7] = ["say", "ask", "asks", "dismiss_ask", "status", "reply", "remember"];
 
     /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
     pub fn of(s: &Session) -> Option<BotTools> {

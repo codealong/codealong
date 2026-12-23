@@ -295,7 +295,13 @@ pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
     let cfg = crate::config::current().map_err(words)?;
     if let Some(bot) = bot_named(&engine.board(), c.session()?, c.from, cfg.devices.remote_control) {
         let name = crate::harness::session_name(&p.name).map_err(words)?;
-        crate::bots::rename_in(&crate::config::support_dir(), &bot, &name, &cfg, now_ms()).map_err(words)?;
+        // One your team shares is renamed for everyone, as its settings would.
+        let shared = crate::bots::load().map_err(words)?.bots.into_iter().find(|b| b.id == bot && b.shared.is_some())
+            .and_then(|b| crate::sharing::network::copies::saved(engine, &cfg, &crate::bots::Bot { name: name.to_string(), ..b }));
+        match shared {
+            Some(saved) => saved.map(|_| ()).map_err(words)?,
+            None => crate::bots::rename_in(&crate::config::support_dir(), &bot, &name, &cfg, now_ms()).map(|_| ()).map_err(words)?,
+        }
         // The bot has its name, whether its session's harness can keep one now or not.
         return Ok(shown_at(c, engine.rename(c.session()?, &name).unwrap_or(None)));
     }

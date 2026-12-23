@@ -4,10 +4,12 @@
 // (`BoxMenu`) and the round Send.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MentionText, useTeamMentions } from './TeamMentions';
-import { botAnswer, teamBots, type MentionBot } from '../teamMentions';
+import { botAnswer, sharedBots, teamBots, withoutCopy, type MentionBot } from '../teamMentions';
+import { answeredBy, learnedIn, useTeamBots } from '../teamBots';
+import { openBotDialog, openTeamBot } from '../botDialog';
 import { useLatest } from '../latest';
-import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
-import type { PostAction, TeamMessage, TeamTopic, TeamView } from '../types';
+import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, person, personId, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
+import type { BotItem, PostAction, TeamBot, TeamMemory, TeamMessage, TeamTopic, TeamView } from '../types';
 import { BotMark, Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
 import { BoxMenu } from './ModelMenu';
@@ -140,8 +142,11 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
   const recipient = reply ? contact(v, reply) : choice;
   const group = topic.kind === 'direct' && !reply ? audience(v, topic.to) : '';
   const together = !!group && group === recipient;
+  const shared = useTeamBots();
   const mentions = useTeamMentions(v, body, (body) => update({body}), topic.kind === 'direct' ? topic.to : undefined,
-    askable(v, topic, together ? destinations.map((d) => d.id) : [recipient ?? '']));
+    askable(v, topic, together ? destinations.map((d) => d.id) : [recipient ?? ''], shared));
+  // A shared bot answers you by your own copy: with none, there's nobody to send it to.
+  const missingCopy = withoutCopy(mentions.asked);
   const missing = topic.kind === 'direct' && !together && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';
   const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
@@ -150,7 +155,7 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
   const focus = () => box.current?.focus();
   const empty = !body.trim();
   const submit = async () => {
-    if (busy || missing || empty) return;
+    if (busy || missing || empty || missingCopy.length) return;
     focus();
     const post = {topic, action, body: body.trim(), mention: mentions.ids, link, reply: reply?.id ?? null, anchor: reply?.post.anchor ?? null};
     const result = topic.kind === 'direct'
@@ -188,12 +193,14 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
             sections={[{key: 'kinds', options: KINDS.map((k) => ({id: k.id, text: k.label, label: k.label, lead: checked(k.id === action)}))}]}
             onPick={(id) => update({action: id as PostAction})} />}
           <LinkMenu view={v} link={link} setLink={(link) => update({link})} done={focus} />
-          {mentions.asked.length > 0 && <span className="ca-team-typing" role="status"><Icon name="robot" size={11} />
+          {missingCopy.length > 0 ? <span className="ca-team-addcopy" role="status"><Icon name="robot" size={11} />
+            You have no copy of {missingCopy[0].name} yet, so nothing is sent. <button type="button" className="ca-linkbtn" onClick={() => openTeamBot(missingCopy[0])}>Add</button></span>
+          : mentions.asked.length > 0 && <span className="ca-team-typing" role="status"><Icon name="robot" size={11} />
             {mentions.asked.map((b) => b.name).join(', ')} {mentions.asked.length === 1 ? 'answers' : 'answer'} {thread || reply ? 'in this thread' : 'in its thread'}</span>}
           {typing.size > 0 && <span className="ca-team-typing" role="status">{[...typing].join(', ')} typing…</span>}
         </div>
         <div className="ca-composer-buttons">
-          <button type="button" className="ca-composer-send" aria-label="Send" title="Send (⏎)" disabled={busy || missing || empty} onClick={() => void submit()}>
+          <button type="button" className="ca-composer-send" aria-label="Send" title="Send (⏎)" disabled={busy || missing || empty || missingCopy.length > 0} onClick={() => void submit()}>
             <Icon name="arrow-up" size={16} stroke={2} />
           </button>
         </div>
@@ -204,10 +211,11 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
 
 /** The bots a message in `topic` can ask (engine sharing/network/botasks.rs): in a channel, any the
  *  team's online computers offer; in a direct message, only those of this computer and of the one
- *  it goes to (`to`), which are the two that have it. None in a PR's discussion. */
-function askable(v: TeamView, topic: TeamTopic, to: string[]): MentionBot[] {
-  if (topic.kind === 'channel') return teamBots(v);
-  return topic.kind === 'direct' ? teamBots(v, (c) => c === v.me || to.includes(c)) : [];
+ *  it goes to (`to`), which are the two that have it; and in either, those the team shares, which
+ *  your own copy answers. None in a PR's discussion. */
+function askable(v: TeamView, topic: TeamTopic, to: string[], shared: readonly TeamBot[]): MentionBot[] {
+  if (topic.kind === 'channel') return [...sharedBots(v, shared), ...teamBots(v)];
+  return topic.kind === 'direct' ? [...sharedBots(v, shared), ...teamBots(v, (c) => c === v.me || to.includes(c))] : [];
 }
 
 /** The reactions a message can be given, from its hover tools: a small menu of them. */
@@ -245,7 +253,18 @@ function Attachment({room, link}: {room: Props; link: TeamTopic}) {
   </button>;
 }
 
-function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked: boolean; toggle: () => void}) {
+/** What a copy added to team memory as it answered, under its answer: a click shows it all. */
+function Learned({entries, bot, bots}: {entries: TeamMemory[]; bot: TeamBot; bots: readonly BotItem[]}) {
+  const show = () => {
+    const own = bots.find((b) => b.id === bot.copy);
+    if (own) openBotDialog(own, 'memory');
+    else openTeamBot(bot);
+  };
+  return <>{entries.map((k) => <button key={k.id} type="button" className="ca-teambot-learned" title={k.text} onClick={show}>
+    <Icon name="notes" size={12} /><strong>Added to team memory</strong><span>{k.text}</span></button>)}</>;
+}
+
+function Message({room, m, learned, picked, toggle}: {room: Props; m: TeamMessage; learned?: TeamMemory[]; picked: boolean; toggle: () => void}) {
   const {view: v, topic, focus, thread, change, busy, reply, groups, saved, save} = room;
   const {post: p, id} = m;
   const group = groups.byId.get(id)!;
@@ -263,12 +282,13 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
   const enabled = canPost(v, topic) && p.action !== 'resolve';
   // A bot's answer is the bot's, on the computer of the person whose bot it is.
   const bot = botAnswer(m);
+  const shared = answeredBy(useTeamBots(), bot?.id ?? '-');
   return <article className={cx('ca-team-post', (picked || focus === id && !thread) && 'is-selected')} id={(thread ? 'ca-team-reply-' : 'ca-team-msg-') + id}>
-    {bot ? <BotMark view={v} id={bot.id} /> : <Face view={v} id={m.author} />}
+    {bot ? <BotMark view={v} id={bot.id} emoji={shared?.emoji} /> : <Face view={v} id={m.author} />}
     <div className="ca-team-text">
       <div className="ca-team-by">
         <strong>{bot ? bot.name : own ? 'You' : person(v, m.author)}</strong>
-        {bot && <span>{own ? 'Your bot' : person(v, m.author) + '’s bot'}</span>}
+        {bot && <span>{(own ? 'Your ' : person(v, m.author) + '’s ') + (shared ? 'copy' : 'bot')}</span>}
         {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
         <time title={new Date(m.at).toLocaleString()}>{v.queued.includes(id) ? 'Queued' : time(m)}</time>
         {saved.includes(id) && <Icon name="pin" size={13} />}
@@ -277,6 +297,7 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
       </div>
       <p><MentionText view={v} post={p} /></p>
       {p.link && <Attachment room={room} link={p.link} />}
+      {shared && learned && <Learned entries={learned} bot={shared} bots={room.bots} />}
       {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
         <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.some((x) => mine(v, x))}
           disabled={!enabled || busy || ids.some((x) => mine(v, x))} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
@@ -347,6 +368,8 @@ export function TeamThread(props: Props) {
     return () => { resize.disconnect(); document.removeEventListener('visibilitychange', mark); };
   }, [unread.length, unseen, update, props.covered]);
 
+  const shared = useTeamBots();
+  const learned = thread ? learnedIn(shared, thread.root.id, messages, (m) => botAnswer(m)?.id ?? null, (computer, who) => personId(v, computer) === who) : undefined;
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
     {!thread && topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
@@ -359,7 +382,7 @@ export function TeamThread(props: Props) {
         {thread && i === 1 && <div className="ca-team-divider">{thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}</div>}
         {!thread && (!i || day(messages[i - 1]) !== day(m)) && <div className="ca-team-divider">{day(m)}</div>}
         {firstNew === m.id && <div className="ca-team-divider is-new">New</div>}
-        <Message room={props} m={m} picked={picked.includes(m.id)} toggle={() => setPicked(picked.includes(m.id) ? picked.filter((x) => x !== m.id) : [...picked, m.id])} />
+        <Message room={props} m={m} learned={learned?.get(m.id)} picked={picked.includes(m.id)} toggle={() => setPicked(picked.includes(m.id) ? picked.filter((x) => x !== m.id) : [...picked, m.id])} />
       </div>)}
     </div>
     {picked.length > 0 && <div className="ca-team-line">{picked.length} selected

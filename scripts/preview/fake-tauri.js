@@ -722,7 +722,9 @@ function withExperiments(board) {
   // (PREVIEW_EMBLEMS=drawn puts them with the kept images), `{ waiting: true }` has an alert
   // sent to it wait for its session's turn to end (runner.rs `Queued`), `{ started: true }` gives
   // it a session it started as one of yours, `{ asks: true }` a fourth helper that asks you, and
-  // `{ along: true }` its conversation what it said along a turn of yours (`botSaid`).
+  // `{ along: true }` its conversation what it said along a turn of yours (`botSaid`), and
+  // `{ shared: {…} }` makes it your copy of a bot the team shares (`Bot::shared`, `own`), as
+  // scripts/preview/shared-bots-init.js has it.
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
@@ -823,6 +825,7 @@ function withBots(out, opts) {
       status: { line: '2 at work · 1 asks you · a PR to review · next sweep 9:00', at: now - 5 * min, session: key }, said: now - min,
     },
   ]);
+  if (opts.shared) Object.assign(out.bots[out.bots.length - 1], opts.shared);
   window.__BOT_SAID__ = opts.atWork ? botSaid(key, now, opts.along).slice(0, -1) : botSaid(key, now, opts.along);
   // With `asking`, two open asks (a single-question ask and a multi-question ask, bots/voice.rs
   // `open_asks`), which the engine lays over its session (board/overlays.rs `apply_bot_asks`).
@@ -1549,6 +1552,7 @@ window.__TAURI_INTERNALS__ = {
     // device short id → how many), their ids, keys and tags made the way the engine makes them.
     if (cmd === 'team_lanes') return Promise.resolve({ people: [], lanes: [] });
     if (cmd === 'team_counts') return Promise.resolve({});
+    if (cmd === 'team_bots') return Promise.resolve({ teams: [], bots: [] });
     if (cmd === 'team_view') return Promise.resolve(null);
     if (cmd === 'devices') {
       return Promise.all([optionalJson('./devices-fixture.json'), fetch('./board.json').then(function (r) { return r.json(); })]).then(function (all) {
