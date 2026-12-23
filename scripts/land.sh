@@ -51,7 +51,7 @@
 #      read it), it no longer applies on main, or someone took it out of the queue (GitHub
 #      lets nobody push to a queued pull request's branch, so what's queued is what lands).
 #      One the queue put out only because GitHub had no runner to give a job (macOS's, at busy
-#      hours) has nothing wrong with it, and is queued again, up to four times.
+#      hours) has nothing wrong with it, and is queued again, up to twelve times.
 #      On a re-run that queued without a second pre-queue review wait, it watches for the new
 #      commit's review while it waits and prints its findings once kept (or notes when it wasn't
 #      done before landing).
@@ -844,6 +844,11 @@ failed_run() {
 # failed the queue on 2026-12-21, .claude/rules/github.md): it's `cancelled` with no runner and no
 # steps, in a run that's a `failure` for the gate's sake. A run that was cancelled itself, by
 # someone or by CI's sweep of the queue's old runs, isn't one of these.
+#
+# A change is queued again for that up to `requeues` times, some three and a half hours of it:
+# four, an hour's, ran out on #1098, which GitHub left without a runner eight times in a row over a
+# night (2026-12-23), and its session had to go on asking by itself.
+requeues=12
 no_runner() {
   local line
   line="$(gh run list --workflow ci.yml --event merge_group --limit 100 --json databaseId,headBranch,conclusion,createdAt \
@@ -1079,9 +1084,9 @@ EOF
           fi
           die "Pull request #$number ($pr_url) was queued again, and GitHub still doesn't show it in the queue. It's still noted: run scripts/land.sh again to see where it stands." 3
         fi
-        if [ "${line#* }" -le 4 ]; then
+        if [ "${line#* }" -le "$requeues" ]; then
           requeued="${line%% *}"
-          echo "The merge queue put pull request #$number out because GitHub had no runner for a job, not for anything in the change: queued again (${line#* } of 4)…"
+          echo "The merge queue put pull request #$number out because GitHub had no runner for a job, not for anything in the change: queued again (${line#* } of $requeues)…"
           queue_it "$number"
           if [ "$no_wait" = 1 ] && [ "$state" = OPEN ]; then
             echo "Run scripts/land.sh again to see whether it has landed."
