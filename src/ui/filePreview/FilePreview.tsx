@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { copyImage, editFile, folderTree, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
 import { bringFile, Stopped } from '../../fileLooks';
-import { crumbsOf, fileView, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
+import { crumbsOf, fileView, folderOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
 import { errorText } from '../../report';
 import type { FileAt, FileEntry, FolderList, FolderTree, Profile, SessionFiles } from '../../types';
 import { CopyButton } from '../CopyButton';
@@ -34,22 +34,26 @@ interface FilePreviewProps {
 /** The most of a session's folders listed as the preview opens, for the arrows to go through. */
 const LISTED_AT_ONCE = 12;
 
+/** In the place of a folder that didn't come. */
+const NOT_LISTED: FolderList = { folder: { path: '', shown: '', name: '', kind: 'gone', size: 0, changed: 0 }, entries: [] };
+
 /** What's in the folders the list and the arrows go through: each session's folder as the preview
- *  opens, and any that's opened in the list, or shown. One that doesn't come is only not gone
- *  through: opening it says why. */
-function useFolderLists(from: FilesFrom, bundles: SessionFiles['bundles'], open: ReadonlySet<string>, said: ReadonlySet<string>) {
+ *  opens, any that's opened in the list, or shown, and the one the picture shown is in (`around`),
+ *  which a folder's filter can go straight to. One that doesn't come is only not gone through:
+ *  opening it says why. */
+function useFolderLists(from: FilesFrom, bundles: SessionFiles['bundles'], open: ReadonlySet<string>, said: ReadonlySet<string>, around: FileAt | null) {
   const [lists, setLists] = useState<ReadonlyMap<string, FolderList>>(new Map());
   const keep = (at: FileAt, list: FolderList) => setLists((was) => (was.get(spotId(at)) === list ? was : new Map(was).set(spotId(at), list)));
   const wanted = useMemo(() => {
     const rows = listedRows(bundles, lists, open).flatMap((b) => b.rows).filter((r) => r.entry.kind === 'folder' && (!r.entry.protected || said.has(namedId(r.at))));
     return rows.filter((r, i) => (open.has(spotId(r.at)) || i < LISTED_AT_ONCE) && !lists.has(spotId(r.at)));
   }, [bundles, lists, open, said]);
-  const next = wanted[0];
+  const next = around && !lists.has(spotId(around)) ? around : wanted[0]?.at;
   useEffect(() => {
     if (!next) return;
     let live = true;
-    const put = (list: FolderList) => live && keep(next.at, list);
-    listFolder(from, next.at, said.has(namedId(next.at))).then(put, () => put({ folder: next.entry, entries: [] }));
+    const put = (list: FolderList) => live && keep(next, list);
+    listFolder(from, next, said.has(namedId(next))).then(put, () => put(NOT_LISTED));
     return () => {
       live = false;
     };
@@ -68,8 +72,11 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   const [filters, setFilters] = useState<ReadonlyMap<string, string>>(new Map());
   // What's under each folder that was filtered, kept for the way back to it too.
   const trees = useRef(new Map<string, Promise<FolderTree>>());
-  const { lists, keep } = useFolderLists(from, bundles, open, said);
   const file = useShownFile(from, device, shown.at, shown.entry, said.has(namedId(shown.at)));
+  // Where macOS protects a picture its folder is too, and waits for you to say so as it does.
+  const turns = !!file.entry && fileView(file.entry.name) === 'image' && (!file.entry.protected || said.has(namedId(shown.at)));
+  const around = useMemo(() => (turns ? folderOf(shown.at) : null), [turns, shown.at]);
+  const { lists, keep } = useFolderLists(from, bundles, open, said, around);
   const list = file.stage.kind === 'folder' ? file.stage.list : null;
   useEffect(() => {
     if (list) keep(shown.at, list);
