@@ -22,6 +22,7 @@
 
 import { useMemo, type ComponentProps } from 'react';
 import { findIn } from '../find';
+import { HARNESS_WORD } from '../harness';
 import { levelsOf, levelStep } from '../modelLines';
 import { opensNothing } from '../newSession';
 import { keysIn } from '../platform';
@@ -191,7 +192,9 @@ export function agentPickSections(accounts: StartAccount[], usage: Usage[], now:
       const { choice, model } = parseAgent(o.id);
       const a = accounts.find((x) => x.name === choice);
       if (model !== null || !a || !takesModel(a)) return o;
-      return { ...o, text: `${o.text} auto`, label: 'Auto', detail: a.defaultModel ? `${modelName(a.defaultModel, ownModels(a, models))}, or the next best` : AUTO_SAYS, title: AUTO_SAYS };
+      // Found by its model's name only after that model's own line, which asks for it by name.
+      const name = a.defaultModel ? modelName(a.defaultModel, ownModels(a, models)) : null;
+      return { ...o, text: `${a.name} ${HARNESS_WORD[a.harness]} auto default`, also: name ? `${a.defaultModel} ${name}` : undefined, label: 'Auto', detail: name ? `${name}, or the next best` : AUTO_SAYS, title: AUTO_SAYS };
     }),
   }));
 }

@@ -1,13 +1,15 @@
 // How an account's models are listed in an agent menu (StartControls.tsx `accountOptions`), a line
 // each, so the one you want is easy to see:
 //
-// - The account's own model is one line with its default, marked Default, where it lists it: a
-//   Default line beside the model it stands for would say one thing twice.
+// - What asking for no model comes to is the line of that model, where the account lists it: a
+//   Default line beside the model it stands for would say one thing twice. That's its default, or
+//   for a session that goes on in Codealong the model it ran on, each marked as what it is.
 // - Models that differ only in the level their names end in (Antigravity's `gemini-4-neon-high`,
 //   "Gemini Neon (High)", and its `-low`, `-xhigh`…) are one line, whose level is picked under the
 //   lines as an effort is (`levelsOf`). Found by a level's name, each is a line of its own again
 //   (`finer`, find.ts).
 
+import { hasVersion } from './find';
 import { HARNESS_WORD } from './harness';
 import { agentOptionWords, modelName, nearestEffort, ownModels, takesModel, type ModelOption } from './start';
 import type { StartAccount } from './types';
@@ -72,52 +74,76 @@ export function levelStep(levels: ModelLevel[], model: string | null, delta: -1 
 
 /** One of an account's lines in an agent menu. */
 export interface AccountLine {
-  /** The model picking it asks for; null for the account's own. */
+  /** What keeps it the same line when the model picking it asks for changes (its level). */
+  key: string;
+  /** The model picking it asks for; null for none, the account's or the session's own. */
   model: string | null;
   /** What finds it, and what it says. */
   text: string;
   label: string;
   detail: string | null;
   title?: string;
+  /** A version typed may be its own, which it doesn't say (find.ts). */
+  unversioned?: boolean;
   /** Its models one by one, found by what the line leaves out: their levels. */
   finer?: { model: string; text: string; label: string }[];
 }
 
-/** What an account's lines say of its own model: `default`, its default, on that model's line;
- *  `auto`, Auto's pick, a line of its own (AgentMenu.tsx `agentPickSections`); `none`, nothing,
+/** What an account's lines have for asking for no model: `named`, the line of the model that comes
+ *  to; `auto`, Auto's pick, a line of its own (AgentMenu.tsx `agentPickSections`); `none`, nothing,
  *  where only a model by its name can be asked for (a running session's switch). */
-export type OwnLine = 'default' | 'auto' | 'none';
+export type OwnLine = 'named' | 'auto' | 'none';
 
 /**
- * An account's lines in an agent menu: its own model first (`own`), then its other models as it
- * lists them. `chosen` is the model picked with it (null for its own, undefined where another
- * account is): the line it's on stands for it, and the others go to the level nearest its.
+ * An account's lines in an agent menu: its own model first (`own`), then its default, then its
+ * other models as it lists them. `chosen` is the model picked with it (null for none, undefined
+ * where another account is): the line it's on stands for it, and the others go to the level
+ * nearest its. `comesTo` is the model asking for none comes to: its default, unless a session
+ * goes on with the one it ran on (start.ts `ChosenStart.ownModel`), when picking the default has
+ * to ask for it by its name.
  */
-export function accountLines(a: StartAccount, all: ModelOption[], chosen: string | null | undefined, own: OwnLine = 'default'): AccountLine[] {
+export function accountLines(a: StartAccount, all: ModelOption[], chosen: string | null | undefined, own: OwnLine = 'named', comesTo: string | null = a.defaultModel ?? null): AccountLine[] {
   const models = takesModel(a) ? ownModels(a, all) : [];
   const lines = modelLines(models);
   const start = a.defaultModel ?? null;
-  const level = levelsOf(models, chosen ?? start).find((l) => l.model === (chosen ?? start))?.id ?? 'high';
+  const lineOf = (model: string | null) => (model ? lines.find((l) => l.models.some((m) => m.id === model)) : undefined);
+  const home = own === 'named' ? lineOf(comesTo) : undefined;
+  const standard = own === 'named' ? lineOf(start) : undefined;
+  const at = chosen ?? comesTo;
+  const level = levelsOf(models, at).find((l) => l.model === at)?.id ?? 'high';
   const said = (name: string, ids: string[]) => `${a.name} ${HARNESS_WORD[a.harness]} ${name} ${ids.join(' ')}`;
-  const line = (l: ModelLine, isDefault: boolean): AccountLine => {
+  const line = (l: ModelLine): AccountLine => {
     const picked = l.models.find((m) => m.id === chosen)?.id;
     const near = nearestEffort(LEVELS, l.levels, level);
+    const isDefault = l === standard && (l !== home || comesTo === start);
     const words = agentOptionWords({ model: l.models[0].id }, a, models);
+    const asks = l === home ? null : isDefault ? start : (l.levels.find((x) => x.id === near)?.model ?? l.models[0].id);
     return {
-      model: picked ?? (isDefault ? null : (l.levels.find((x) => x.id === near)?.model ?? l.models[0].id)),
+      key: `${a.name}|${l.models[0].id}`,
+      model: picked ?? asks,
       text: said(l.name, l.levels.length > 0 ? [] : [l.models[0].id, isDefault ? 'default' : '']).trim(),
       label: l.name,
-      detail: isDefault ? 'Default' : words.detail,
+      detail: isDefault ? 'Default' : l === home ? ITS_OWN : words.detail,
       title: isDefault ? ownTitle(a) : undefined,
+      // One that says what it does in place of a version (Opus Plan Mode) isn't any version.
+      unversioned: !words.detail && !hasVersion(l.models.map((m) => `${l.name} ${m.id}`).join(' ')),
       finer: l.levels.length > 0 ? l.levels.map((x) => ({ model: x.model, text: said(l.name, [x.label, x.model]), label: `${l.name} (${x.label})` })) : undefined,
     };
   };
-  const home = own === 'default' ? lines.find((l) => start && l.models.some((m) => m.id === start)) : undefined;
-  const rest = lines.filter((l) => l !== home).map((l) => line(l, false));
-  if (home) return [line(home, true), ...rest];
-  if (own === 'none') return rest;
-  return [{ model: null, ...agentOptionWords({ model: null }, a, models), title: models.length > 0 ? ownTitle(a) : undefined }, ...rest];
+  const first = [...new Set([home, standard])].filter((l) => l !== undefined);
+  const rest = [...first, ...lines.filter((l) => !first.includes(l))].map(line);
+  if (home || own === 'none') return rest;
+  // Asking for none has a line of its own where no model listed is what it comes to.
+  const key = `${a.name}|`;
+  if (own === 'named' && models.length > 0 && comesTo && comesTo !== start) {
+    const name = modelName(comesTo, models);
+    return [{ key, model: null, text: said(name, [comesTo]), label: name, detail: ITS_OWN }, ...rest];
+  }
+  return [{ key, model: null, ...agentOptionWords({ model: null }, a, models), title: models.length > 0 ? ownTitle(a) : undefined }, ...rest];
 }
+
+/** What a session's own model says of itself, where that isn't its account's default. */
+const ITS_OWN = 'Its model';
 
 /** Where an account's default model is set. */
 function ownTitle(a: StartAccount): string {

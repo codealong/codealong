@@ -15,6 +15,9 @@ import { cmd, emacsCtrl } from '../platform';
 
 export interface PickerOption {
   id: string;
+  /** What it is, where picking it can come to ask for something else while the menu is open (a
+   *  model's line, at another level): the highlight stays on it. Its id otherwise. */
+  line?: string;
   /** What the filter matches, lowercased or not. */
   text: string;
   label: ReactNode;
@@ -32,7 +35,11 @@ export interface PickerOption {
   /** Options it stands for, listed in its place where only they have what's typed (find.ts): a
    *  model at each of its levels. */
   finer?: PickerOption[];
+  /** A version typed may be its own, which it doesn't say (find.ts). */
+  unversioned?: boolean;
 }
+
+const lineOf = (o: PickerOption): string => o.line ?? o.id;
 
 export interface PickerSection {
   key: string;
@@ -100,13 +107,19 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
     return [...listed, { key: MORE, options: [row] }];
   }, [sections, words, filter, find, unfolded, value]);
   const pickable = useMemo(() => shown.flatMap((s) => s.options).filter((o) => !o.disabled), [shown]);
-  const [active, setActive] = useState<string | null>(value);
+  // The option highlighted, by its line; as it opens, by the id picked.
+  const [active, setActive] = useState<string | null>(() => {
+    const o = sections.flatMap((s) => s.options).find((x) => x.id === value);
+    return o ? lineOf(o) : value;
+  });
   const box = useRef<HTMLDivElement>(null);
-  const activeId = pickable.some((o) => o.id === active) ? active : (pickable[0]?.id ?? null);
+  const activeOption = pickable.find((o) => lineOf(o) === active) ?? pickable.find((o) => o.id === active) ?? pickable[0] ?? null;
+  const activeId = activeOption?.id ?? null;
+  const highlight = (o: PickerOption | undefined) => setActive(o ? lineOf(o) : null);
 
   // A new filter starts from the best match.
   useEffect(() => {
-    if (words.length > 0) setActive(pickable[0]?.id ?? null);
+    if (words.length > 0) highlight(pickable[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the words typed: options that change under the same filter leave the highlight where you moved it
   }, [words.join(' ')]);
 
@@ -144,13 +157,13 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
       return;
     }
     setUnfolded(true);
-    setActive(sections.flatMap((s) => (s.folded ? s.options : [])).find((o) => !o.disabled)?.id ?? null);
+    highlight(sections.flatMap((s) => (s.folded ? s.options : [])).find((o) => !o.disabled));
   };
 
   const move = (delta: number) => {
     if (pickable.length === 0) return;
-    const i = pickable.findIndex((o) => o.id === activeId);
-    setActive(pickable[Math.min(pickable.length - 1, Math.max(0, i + delta))].id);
+    const i = pickable.findIndex((o) => o === activeOption);
+    highlight(pickable[Math.min(pickable.length - 1, Math.max(0, i + delta))]);
   };
 
   return (
@@ -199,14 +212,14 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
             {s.head && <div className="ca-picker-head">{s.head}</div>}
             {s.options.map((o) => (
               <button
-                key={o.id}
+                key={lineOf(o)}
                 type="button"
                 role="option"
                 aria-selected={o.id === value}
                 disabled={o.disabled}
                 title={o.title}
                 className={cx('ca-picker-opt', o.id === activeId && 'is-on', o.id === value && 'is-chosen')}
-                onMouseMove={() => !o.disabled && o.id !== activeId && setActive(o.id)}
+                onMouseMove={() => !o.disabled && o.id !== activeId && highlight(o)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(o.id)}
               >

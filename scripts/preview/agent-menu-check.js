@@ -65,8 +65,14 @@
         })
         .then(function () {
           check('→ goes to the next, and the menu stays', !!filter() && q('.ca-effort-said').textContent === 'High', '');
-          return find('zzqx');
+          check('with the line it’s on still the one ⏎ picks', on() === 'Gemini 3 Pro', on());
+          return enter();
         })
+        .then(function () {
+          check('so ⏎ keeps the account and its level', /antigravity/.test(agentChip().textContent) && /Gemini 3 Pro \(High\)/.test(agentChip().textContent), agentChip().textContent);
+          return open();
+        })
+        .then(function () { return find('zzqx'); })
         .then(function () {
           check('words nothing has say so', /Nothing matches/.test(list().textContent), list().textContent);
         });

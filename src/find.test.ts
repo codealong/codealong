@@ -13,7 +13,7 @@ const MENU: { key: string; options: Line[] }[] = [
   { key: 'auto', options: [line('auto', 'auto', { also: 'codex Codex gpt-6.3-astra GPT-6.3-Astra' }), line('reviewers', 'reviewers', { also: 'claude Claude Code opus Opus 5.6' })] },
   {
     key: 'claude',
-    options: [line('opus1m', 'claude Claude Code Opus 5.6 1M opus[1m] default'), line('fable', 'claude Claude Code Fable 5.2 fable'), line('opus', 'claude Claude Code Opus 5.6 opus'), line('sonnet', 'claude Claude Code Sonnet sonnet'), line('sonnet1m', 'claude Claude Code Sonnet 1M sonnet[1m]')],
+    options: [line('opus1m', 'claude Claude Code Opus 5.6 1M opus[1m] default'), line('fable', 'claude Claude Code Fable 5.2 fable'), line('opus', 'claude Claude Code Opus 5.6 opus'), line('sonnet', 'claude Claude Code Sonnet sonnet', { unversioned: true }), line('sonnet1m', 'claude Claude Code Sonnet 1M sonnet[1m]', { unversioned: true }), line('opusplan', 'claude Claude Code Opus Plan Mode opusplan')],
   },
   { key: 'codex', options: [line('astra63', 'codex Codex GPT-6.3-Astra gpt-6.3-astra default'), line('astra62', 'codex Codex GPT-6.2-Astra gpt-6.2-astra'), line('astra6', 'codex Codex GPT-6-Astra gpt-6-astra'), line('luna56', 'codex Codex GPT-5.6-Luna gpt-5.6-luna')] },
   {
@@ -66,7 +66,8 @@ describe('finding a model in an agent menu', () => {
     expect(found('snnt')).toEqual(['sonnet', 'sonnet1m']);
     expect(found('cluade fabel')).toEqual(['fable']);
     expect(found('antigravty neon')).toEqual(['neon', 'off']);
-    // Sonnet's version isn't known, so it may be the one meant; Opus's is, and it isn't.
+    // Sonnet's version isn't known, so it may be the one meant; Opus's is, and it isn't, nor is
+    // Opus Plan Mode, which is no version of it.
     expect(found('sonnet 5.6')).toEqual(['sonnet', 'sonnet1m']);
     expect(found('opus 5.7')).toEqual([]);
     expect(found('9.9')).toEqual([]);

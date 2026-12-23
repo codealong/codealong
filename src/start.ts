@@ -324,6 +324,9 @@ export interface ChosenStart {
   /** The model asked for: Auto's pick, or the one picked, where the place takes one. */
   modelNow: string | null;
   defaultModel: string | null;
+  /** What asking for none comes to: the account's default, or for a session that goes on in
+   *  Codealong, the one it ran on. */
+  ownModel: string | null;
   /** What it starts on: the model asked for, else the account's own, where the place takes one. */
   startsOn: string | null;
   /** The model the effort row speaks of. */
@@ -437,6 +440,7 @@ export function startChoice(
     takesAModel,
     modelNow,
     defaultModel,
+    ownModel: implicitModel,
     startsOn,
     effortModel,
     efforts: levels,

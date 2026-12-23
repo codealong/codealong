@@ -105,7 +105,7 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   let value: string | null = null;
   if (resume && a && resume.chosen.takesAModel) {
     value = resume.chosen.agentNow ?? agentId(a.name, null);
-    own.push(...accountOptions(a, models, value));
+    own.push(...accountOptions(a, models, value, 'named', undefined, resume.chosen.ownModel));
   } else if (live?.switches && a) {
     // Only a model by its name: the account's own isn't one `/model` takes. The one it's on is
     // checked where the account lists it by the name its replies have.
@@ -122,7 +122,7 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
     const opts: PickerOption[] = [];
     if (ta && takesModel(ta) && (ta.models ?? []).length > 0) {
       const line = (o: PickerOption): PickerOption => ({ ...o, text: `${o.text} move handoff`, disabled: false, finer: o.finer?.map(line) });
-      opts.push(...accountOptions(ta, ta.models ?? [], null, 'default', idOf).map(line));
+      opts.push(...accountOptions(ta, ta.models ?? [], null, 'named', idOf).map(line));
     } else {
       const said = ta ? agentOptionWords({ model: null }, ta, []) : null;
       opts.push({

@@ -4154,8 +4154,9 @@ message, it shows open.
 
 A session that isn't running is resumed with the prompt where the foot's left says. Where its
 account offers more than one place, that's a chip of its own: click it to pick another (Codealong
-rather than your terminal, say). The chip beside Send picks it too: its menu has the account's models and effort, as the start menu has them, and
-under them a *Runs in* row of the places its account starts sessions in that its harness can go on
+rather than your terminal, say). The chip beside Send picks it too: its menu has the account's models and effort, as the start menu has them
+(*Its model* marks the one it goes on with when none is picked in Codealong, where that isn't the
+account's default), and under them a *Runs in* row of the places its account starts sessions in that its harness can go on
 in (each saying what it is on hover): a terminal, the background (Claude Code's background
 service, else tmux with no window), its app, or Codealong, which runs it from then on.
 Picking a model leaves only the places that take one, and a place whose app picks the model leaves
