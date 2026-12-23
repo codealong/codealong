@@ -84,7 +84,7 @@ impl Inner {
                 return Err(format!("Update Codealong on {them} to allow commands in {me}'s terminal from there."));
             }
         }
-        let by_window = !watching && crate::actions::asked_by_window(method, &params);
+        let by_window = !watching && crate::actions::asked_by_window(method, &params, &knows);
         let yours = watching || by_window;
         if by_window {
             let mut st = self.lock();

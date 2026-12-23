@@ -147,7 +147,6 @@ impl Inner {
     /// at once while any does (actions/terminals.rs), which checks it's the session's.
     pub(super) fn watch_terminal(&self, device: &str, serial: u64, params: Value) -> Result<(), String> {
         let p = codealong_peer::api::params::TerminalWatch::deserialize(&params).map_err(|e| format!("The request doesn't read: {e}"))?;
-        let by_window = crate::actions::asked_by_window(codealong_peer::api::TERMINAL_WATCH, &params);
         let yours = {
             let mut st = self.lock();
             let Some(c) = st.conns.get(device).filter(|c| c.serial == serial && Self::is_linked(&st, device)) else {
@@ -156,6 +155,7 @@ impl Inner {
             if !c.knows.iter().any(|k| k == peerproto::TERMINALS) {
                 return Err("Update Codealong on this device to watch a terminal from it.".into());
             }
+            let by_window = crate::actions::asked_by_window(codealong_peer::api::TERMINAL_WATCH, &params, &c.knows);
             if by_window {
                 st.by_window.insert(device.to_string());
             }

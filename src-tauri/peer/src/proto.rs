@@ -211,6 +211,12 @@ pub const MAC_TERMINALS: &str = "mac-terminals";
 /// them only from a Mac that says it too, and asks them only of one that does. A phone doesn't
 /// say it: what it asks is its user's own.
 pub const MAC_RUN: &str = "mac-run";
+/// A Mac's word that `byWindow` in a read it asks for (the engine's actions.rs `BY_WINDOW`) is its
+/// windows' alone: its own `codealong` command never sends it, where an agent may have typed it. So
+/// a Mac goes by it only from one that says this: a build from before passes on whatever params its
+/// command is given by hand (`codealong devices ask`). A phone doesn't say it: what it asks is its
+/// user's own.
+pub const MAC_READS: &str = "mac-reads";
 pub const DELEGATION: &str = "delegation";
 pub const BOT_HOME: &str = "bot-home";
 /// A Mac's word that its `api::BOT_HOME` answers a linked window's read and guarded edit of a
@@ -253,7 +259,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 41] = [SESSION_FILES, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 42] = [SESSION_FILES, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
