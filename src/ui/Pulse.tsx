@@ -269,7 +269,7 @@ function PulseCardView({ card, now: p, error, load, machines }: CardProps) {
   const tolstoy = c ? warAndPeace(c.day.output) : null;
   return (
     <HoverCard card={card} label={load ? 'Heartbeat and machine load' : 'Heartbeat'} className="ca-pulsecard">
-      {load && <PulseLoad load={load} />}
+      {load && <PulseLoad load={load} network={p.network} />}
       <div className={cx('ca-pulse-model', load && 'ca-hovercard-sec')}>
         <div className="ca-pulse-heading">
           <Icon name="activity-heartbeat" size={16} />Model usage

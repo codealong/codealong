@@ -1,7 +1,7 @@
 //! The machine on macOS: `sysctl` and `proc_pid_rusage`, threads' quality-of-service classes, and
 //! App Nap.
 
-use super::System;
+use super::{System, Traffic};
 
 fn sysctl<T: Copy>(name: &str) -> Option<T> {
     let name = std::ffi::CString::new(name).ok()?;
@@ -49,6 +49,59 @@ pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
     let unit = fs.f_bsize as u64;
     let size = fs.f_blocks.saturating_mul(unit);
     (size > 0).then(|| (fs.f_bavail.saturating_mul(unit), size))
+}
+
+/// What each of the machine's hardware network interfaces has received and sent (`en0` and on:
+/// Wi-Fi, Ethernet, a tethered phone), from the kernel's list of them (`NET_RT_IFLIST2`). Its counts
+/// have 64 bits, but macOS gives a program without its entitlement only the low 32 of them, in whole
+/// KB (seen on 27.2): they start again from 0 every 4 GB. None when the list couldn't be read.
+pub fn traffic() -> Option<Vec<Traffic>> {
+    let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
+    let mut size = 0usize;
+    // SAFETY: with no buffer, sysctl only says how big the list is.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    // Room for an interface that comes up in between.
+    size += 4096;
+    let mut list = vec![0u8; size];
+    // SAFETY: sysctl writes at most `size` bytes into the buffer, and says how many it wrote.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, list.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    list.truncate(size);
+    Some(interfaces(&list))
+}
+
+/// The hardware interfaces in a `NET_RT_IFLIST2` list: messages one after another, each starting
+/// with its length, version and type. An interface's (`RTM_IFINFO2`) is an `if_msghdr2` and then
+/// its `sockaddr_dl`, which has its name; the others are its addresses.
+fn interfaces(list: &[u8]) -> Vec<Traffic> {
+    const HEADER: usize = std::mem::size_of::<libc::if_msghdr2>();
+    let mut found = Vec::new();
+    let mut rest = list;
+    while rest.len() >= 4 {
+        let len = u16::from_ne_bytes([rest[0], rest[1]]) as usize;
+        if len < 4 || len > rest.len() {
+            break;
+        }
+        let (message, after) = rest.split_at(len);
+        rest = after;
+        if message[3] as i32 != libc::RTM_IFINFO2 || len < HEADER + 8 {
+            continue;
+        }
+        // The name's length is the address's sixth byte, and the name starts at its ninth.
+        let address = &message[HEADER..];
+        let Some(name) = address.get(8..8 + address[5] as usize) else { continue };
+        let name = String::from_utf8_lossy(name).into_owned();
+        if !name.strip_prefix("en").is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit())) {
+            continue;
+        }
+        // SAFETY: the message holds a whole if_msghdr2, plain old data, read wherever it's aligned.
+        let header = unsafe { std::ptr::read_unaligned(message.as_ptr().cast::<libc::if_msghdr2>()) };
+        found.push(Traffic { name, received: header.ifm_data.ifi_ibytes, sent: header.ifm_data.ifi_obytes });
+    }
+    found
 }
 
 /// What a process of yours holds of memory, compressed and swapped included: Activity
@@ -172,6 +225,39 @@ mod tests {
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68,
         65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    /// An interface's message as the kernel lists it.
+    fn message(name: &str, received: u64, sent: u64) -> Vec<u8> {
+        // SAFETY: a zeroed if_msghdr2 is a valid one.
+        let mut header: libc::if_msghdr2 = unsafe { std::mem::zeroed() };
+        let mut address = vec![20, libc::AF_LINK as u8, 0, 0, 6, name.len() as u8, 6, 0];
+        address.extend(name.as_bytes());
+        address.resize(20, 0);
+        header.ifm_msglen = (std::mem::size_of::<libc::if_msghdr2>() + address.len()) as u16;
+        header.ifm_type = libc::RTM_IFINFO2 as u8;
+        header.ifm_data.ifi_ibytes = received;
+        header.ifm_data.ifi_obytes = sent;
+        // SAFETY: plain old data, read as the bytes it is.
+        let bytes = unsafe { std::slice::from_raw_parts((&raw const header).cast::<u8>(), std::mem::size_of::<libc::if_msghdr2>()) };
+        [bytes, &address].concat()
+    }
+
+    #[test]
+    fn only_wifi_and_ethernet_are_counted_not_what_goes_out_through_them() {
+        // An address's message, which each interface has a few of.
+        let address = [8u8, 0, 5, libc::RTM_NEWADDR as u8, 0, 0, 0, 0].to_vec();
+        let list = [message("lo0", 9, 9), message("en0", 2_048, 1_024), address, message("utun4", 2_048, 1_024), message("awdl0", 5, 5), message("en12", 7, 8)].concat();
+        let en = |name: &str, received, sent| Traffic { name: name.into(), received, sent };
+        assert_eq!(interfaces(&list), [en("en0", 2_048, 1_024), en("en12", 7, 8)]);
+        // One cut short is left out, and nothing past the end is read.
+        assert_eq!(interfaces(&list[..list.len() - 1]), [en("en0", 2_048, 1_024)]);
+        assert_eq!(interfaces(&[0; 64]), []);
+    }
+
+    #[test]
+    fn this_macs_interfaces_can_be_read() {
+        assert!(traffic().is_some());
+    }
 
     #[test]
     fn a_picture_goes_on_the_pasteboard_as_png_and_tiff() {

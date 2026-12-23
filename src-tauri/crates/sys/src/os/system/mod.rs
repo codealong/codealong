@@ -45,6 +45,16 @@ pub struct System {
     pub disk_size: Option<u64>,
 }
 
+/// What a network interface has received and sent, in bytes, since it came up. Each OS's `traffic`
+/// lists the hardware ones alone, Wi-Fi's and Ethernet's: a VPN's, a bridge's or a virtual
+/// machine's traffic goes out through one of those, and would be counted twice.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Traffic {
+    pub name: String,
+    pub received: u64,
+    pub sent: u64,
+}
+
 /// macOS's memory pressure: `kern.memorystatus_vm_pressure_level`, which is 1 when memory is
 /// enough, 2 when macOS warns that it's getting short (it compresses and swaps more), and 4 when
 /// it's critical (it kills what it can). Only macOS reads one (macos.rs); elsewhere the type is

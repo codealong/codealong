@@ -471,7 +471,7 @@ function samplePulse(board) {
   }
   var minute = beats.filter(function (b) { return b.at > now - 60e3; });
   var written = minute.reduce(function (n, b) { return n + b.output; }, 0);
-  return { beats: beats, perMinute: minute.length, perSecond: written / 60, lastAt: beats.length ? beats[beats.length - 1].at : null, asOf: now - 1500 };
+  return { beats: beats, perMinute: minute.length, perSecond: written / 60, lastAt: beats.length ? beats[beats.length - 1].at : null, asOf: now - 1500, network: { received: 4240000, sent: 310400 } };
 }
 
 /** What the heartbeat's card says of the last hour and day (pulse.rs `card`), with the board's

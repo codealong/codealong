@@ -2,6 +2,7 @@
 //! process's commit, threads' priorities, and whether the workstation is locked.
 
 use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
@@ -9,7 +10,7 @@ use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDes
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenProcess, SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
 
-use super::System;
+use super::{System, Traffic};
 
 /// Windows' memory and page file. What's free is what it says is available; the page file is
 /// what its commit limit holds beyond the memory itself. It keeps no load average.
@@ -44,6 +45,31 @@ pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
     // SAFETY: reads the NUL-ended path and writes the two counts it's given; the third may be null.
     let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut size, std::ptr::null_mut()) } != 0;
     (ok && size > 0).then_some((free, size))
+}
+
+/// What each of the machine's hardware network interfaces has received and sent, from the IP
+/// helper's table. None when it couldn't be read.
+pub fn traffic() -> Option<Vec<Traffic>> {
+    /// `InterfaceAndOperStatusFlags`' first two bits: an adapter's own row, and one of the filter
+    /// drivers stacked on an adapter, each of which counts the same bytes again.
+    const HARDWARE: u8 = 1;
+    const FILTER: u8 = 1 << 1;
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    // SAFETY: on success it hands over a table of `NumEntries` rows, freed once they're read.
+    unsafe {
+        if GetIfTable2(&mut table) != 0 || table.is_null() {
+            return None;
+        }
+        let first = (&raw const (*table).Table).cast::<MIB_IF_ROW2>();
+        let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let found = rows
+            .iter()
+            .filter(|r| r.InterfaceAndOperStatusFlags._bitfield & (HARDWARE | FILTER) == HARDWARE)
+            .map(|r| Traffic { name: r.InterfaceIndex.to_string(), received: r.InOctets, sent: r.OutOctets })
+            .collect();
+        FreeMibTable(table.cast());
+        Some(found)
+    }
 }
 
 /// What a process of yours holds of memory, paged out included: its commit charge.

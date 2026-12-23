@@ -5449,7 +5449,11 @@ lastAt: number | null,
 /**
  * When the ledger last read records (0 before its first read).
  */
-asOf: number, };
+asOf: number, 
+/**
+ * How fast the machine is receiving and sending (traffic.rs), for the card's machine load.
+ */
+network?: PulseNetwork, };
 
 export type PulseBusiest = { key: string, output: number, 
 /**
@@ -5479,6 +5483,8 @@ models: Array<PulseShare>,
  * Consumption of the five-hour limits in the last hour.
  */
 plans: Array<PulsePlan>, };
+
+export type PulseNetwork = { received: number, sent: number, };
 
 export type PulsePlan = { account: string, 
 /**

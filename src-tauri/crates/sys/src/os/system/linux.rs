@@ -1,6 +1,6 @@
 //! The machine on Linux: `/proc`, and threads' niceness.
 
-use super::System;
+use super::{System, Traffic};
 
 /// Linux's load, memory and swap: `/proc/meminfo`, where what's free is what the kernel says it
 /// could give a new program without swapping (`MemAvailable`).
@@ -41,6 +41,28 @@ pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
     let unit = fs.f_frsize as u64;
     let size = (fs.f_blocks as u64).saturating_mul(unit);
     (size > 0).then(|| ((fs.f_bavail as u64).saturating_mul(unit), size))
+}
+
+/// What each of the machine's hardware network interfaces has received and sent, from sysfs. None
+/// when it lists none, as in a container.
+pub fn traffic() -> Option<Vec<Traffic>> {
+    interfaces(std::path::Path::new("/sys/class/net"))
+}
+
+/// The interfaces under `dir` with a device behind them, which a bridge, a VPN's or a container's
+/// hasn't.
+fn interfaces(dir: &std::path::Path) -> Option<Vec<Traffic>> {
+    let count = |path: std::path::PathBuf| std::fs::read_to_string(path).ok()?.trim().parse().ok();
+    let found: Vec<Traffic> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("device").exists())
+        .filter_map(|e| {
+            let counts = e.path().join("statistics");
+            Some(Traffic { name: e.file_name().to_string_lossy().into_owned(), received: count(counts.join("rx_bytes"))?, sent: count(counts.join("tx_bytes"))? })
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// A `Name: <n> kB` line of `/proc/meminfo` or `/proc/<pid>/status`, in kB.
@@ -102,6 +124,23 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(theirs, app);
+    }
+
+    #[test]
+    fn only_interfaces_with_a_device_behind_them_are_counted() {
+        let dir = crate::fixtures::scratch("interfaces");
+        for (name, device) in [("lo", false), ("wlan0", true), ("docker0", false), ("tailscale0", false)] {
+            let of = dir.join(name);
+            std::fs::create_dir_all(of.join("statistics")).unwrap();
+            std::fs::write(of.join("statistics/rx_bytes"), "2048\n").unwrap();
+            std::fs::write(of.join("statistics/tx_bytes"), "1024\n").unwrap();
+            if device {
+                std::fs::create_dir(of.join("device")).unwrap();
+            }
+        }
+        assert_eq!(interfaces(&dir), Some(vec![Traffic { name: "wlan0".into(), received: 2_048, sent: 1_024 }]));
+        std::fs::remove_dir_all(dir.join("wlan0")).unwrap();
+        assert_eq!(interfaces(&dir), None, "none to count");
     }
 
     #[test]

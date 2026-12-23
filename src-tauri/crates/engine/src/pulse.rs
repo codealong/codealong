@@ -106,6 +106,10 @@ pub struct Pulse {
     pub last_at: Option<i64>,
     /// When the ledger last read records (0 before its first read).
     pub as_of: i64,
+    /// How fast the machine is receiving and sending (traffic.rs), for the card's machine load.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub network: Option<crate::traffic::Network>,
 }
 
 /// What the calls over a span came to.
@@ -177,6 +181,7 @@ pub fn read(now: i64) -> Result<Pulse> {
     ask(now);
     let mut pulse = crate::ledger::with_db(|db| read_in(db, now))?;
     pulse.as_of = crate::ledger::heard();
+    pulse.network = crate::traffic::now(now);
     Ok(pulse)
 }
 
@@ -188,7 +193,7 @@ pub fn read_in(db: &Connection, now: i64) -> Result<Pulse> {
     let minute: Vec<&Beat> = beats.iter().filter(|b| b.at > now - MINUTE_MS).collect();
     let written: u64 = minute.iter().map(|b| b.output).sum();
     let last_at = db.query_row("SELECT max(at) FROM calls", [], |r| r.get::<_, Option<i64>>(0))?;
-    Ok(Pulse { per_minute: minute.len() as u32, per_second: written as f64 / 60.0, beats, last_at, as_of: 0 })
+    Ok(Pulse { per_minute: minute.len() as u32, per_second: written as f64 / 60.0, beats, last_at, as_of: 0, network: None })
 }
 
 /// What the card says now, from the app's ledger, at config.toml's prices.

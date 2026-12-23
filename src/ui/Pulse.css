@@ -99,6 +99,15 @@
 .ca-pulse-load .is-normal .ca-meter-fill { background: var(--logo-working); }
 .ca-pulse-load .is-critical .ca-loadbar-detail { color: var(--alert); }
 .ca-pulse-load .is-warning .ca-loadbar-detail { color: var(--attn); }
+/* On the bars' columns: down starts where they do, up ends where their notes end. */
+.ca-pulse-network {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) max-content;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  color: var(--ink-2);
+}
+.ca-pulse-network strong { font: var(--type-heading-sm); color: var(--ink); }
 .ca-pulsecard .ca-hovercard-sec { padding-top: var(--space-3); }
 .ca-pulse-rates, .ca-pulse-hour { display: flex; align-items: baseline; flex-wrap: wrap; color: var(--ink-2); }
 .ca-pulse-rates { margin: var(--space-1) 0; gap: var(--space-4); }

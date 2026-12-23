@@ -6794,6 +6794,11 @@ Hover over the line or its dot, or Tab to it, for one card with this machine's r
 model calls per minute and tokens written per second over the last minute, and the last hour's
 totals. Click the heartbeat to open Analytics.
 
+*Network* is how fast this machine is receiving (*down*) and sending (*up*) over Wi-Fi and Ethernet,
+everything on it together, over the last ten seconds. It has no bar and never changes the dot's
+color, because nothing says how fast your connection could go. It's read only while the main window
+is shown.
+
 *Tokens by model* lists the three models that wrote the most in the last hour, on all your
 accounts together: the tokens each wrote, and its share of the hour's total as a bar and a
 percentage. *Other* is what the rest wrote. Rest the pointer on a name for the model's full ID, or

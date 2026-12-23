@@ -9,8 +9,8 @@
 // pick from, and Settings is a dialog, drawn over the cards.
 
 import { chordSigns } from '../platform';
-import { CALMER_CHORD, LOAD_WORDS, loadAlert, loadHead, loadMeters, loadSays, loadSentence, loadSummary, loadWorst, meterNote, type LoadMeter } from '../machineLoad';
-import type { DeviceView, Load } from '../types';
+import { byteRate, CALMER_CHORD, LOAD_WORDS, loadAlert, loadHead, loadMeters, loadSays, loadSentence, loadSummary, loadWorst, meterNote, type LoadMeter } from '../machineLoad';
+import type { DeviceView, Load, PulseNetwork } from '../types';
 import { HoverCard, useHoverCard } from './HoverCard';
 import { cx, Icon } from './primitives';
 
@@ -71,8 +71,10 @@ function LoadDetails({ load, name, others }: Pick<LoadTagProps, 'load' | 'name' 
 }
 
 /** The heartbeat shares the load card's bars. Leave the longer explanation on the bar
- *  itself for a pointer or a screen reader, and show the cause of a warning above the bars. */
-export function PulseLoad({ load }: { load: Load }) {
+ *  itself for a pointer or a screen reader, and show the cause of a warning above the bars.
+ *  The network has numbers alone, with no bar and no part in the level: nothing says how fast the
+ *  connection could go. */
+export function PulseLoad({ load, network }: { load: Load; network?: PulseNetwork }) {
   const level = loadWorst(load);
   const label = load.level !== 'strained' && load.disk?.level === 'strained' ? 'Disk almost full' : LOAD_WORDS[level];
   return (
@@ -83,6 +85,13 @@ export function PulseLoad({ load }: { load: Load }) {
       </div>
       <p className="ca-hovercard-meta">{loadSummary(load)}</p>
       <LoadBars load={load} compact />
+      {network && (
+        <div className="ca-pulse-network" title="What this machine receives and sends over Wi-Fi and Ethernet, over the last ten seconds">
+          <span className="ca-loadbar-label">Network</span>
+          <span><strong>{byteRate(network.received)}</strong> down</span>
+          <span><strong>{byteRate(network.sent)}</strong> up</span>
+        </div>
+      )}
     </div>
   );
 }
