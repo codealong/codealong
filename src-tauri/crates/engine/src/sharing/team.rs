@@ -170,6 +170,9 @@ pub(super) struct Room {
     /// ids. Here rather than in the dashboards: leaving the team ends it, and joining again shares none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub dashboards: BTreeSet<String>,
+    /// What your bot was given of them and wrote (network/drafts.rs), by message.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drafts: BTreeMap<String, super::network::drafts::Kept>,
     pub waiting: Option<(String, String)>,
     pub revoked: bool,
 }
@@ -306,7 +309,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), dashboards: BTreeSet::new(), seen: BTreeSet::new(),
+            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), dashboards: BTreeSet::new(), drafts: BTreeMap::new(), seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }

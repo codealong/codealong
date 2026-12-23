@@ -127,10 +127,18 @@ function reReviewPill(pr: PrFacts): PrPill | null {
 
 const isOpen = (state: PrState) => state !== 'merged' && state !== 'closed';
 
+/** The teammates' agents' questions that wait on you now: not one a bot of yours is still drafting
+ *  a reply to (model `TeamAsk::waits`). */
+export const questions = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => (pr.teamAsks ?? []).filter((a) => !a.draft?.holds);
+
+/** Since when a question waits on you: since it was asked, or since your bot was done with it
+ *  (model `TeamAsk::since`). */
+export const askedSince = (a: TeamAsk): number => Math.max(a.at, a.draft?.at ?? 0);
+
 /** Something is asked of you on it: your review, or an answer to a teammate's agent (model
  *  `PrItem::asks_you`). It waits on you for either, and is snoozed and dealt with alike. */
 export function asksYou(pr: { reviewRequested?: boolean; teamAsks?: TeamAsk[] }): boolean {
-  return !!pr.reviewRequested || !!pr.teamAsks?.length;
+  return !!pr.reviewRequested || questions(pr).length > 0;
 }
 
 /** Codealong's agent hasn't finished reviewing the PR's commit (autoreview.rs, `[reviews] auto`):
@@ -138,20 +146,32 @@ export function asksYou(pr: { reviewRequested?: boolean; teamAsks?: TeamAsk[] })
  *  `PrItem::waits_on_review`). One a teammate's agent asked you about isn't: no review answers
  *  that. */
 export function heldForAgent(pr: { autoReview?: { holds?: boolean }; teamAsks?: TeamAsk[] }): boolean {
-  return !!pr.autoReview?.holds && !pr.teamAsks?.length;
+  return !!pr.autoReview?.holds && questions(pr).length === 0;
 }
 
 /** Who asked, in words, as the engine says it (`TeamAsk::asker`). */
 export const askerOf = (a: TeamAsk): string => (a.bot ? `${a.bot}, ${a.from}’s bot` : `${a.from}’s agent`);
 
 /** What teammates' agents asked you about it, each on a line, for a title. */
-const questionWords = (asks: TeamAsk[]) => asks.map((a) => `${askerOf(a)} asks: ${a.text}`).join('\n');
+const questionWords = (asks: TeamAsk[]) => asks.map((a) => `${askerOf(a)} asks: ${a.text}${a.draft?.text ? ` ${a.draft.name} drafted a reply.` : ''}`).join('\n');
 
 /** A teammate's agent waits on your answer, ahead of where its review stands: someone's waiting
  *  for your words, which no review state says. */
 export function questionPill(pr: PrFacts): PrPill | null {
-  if (!pr.teamAsks?.length || !isOpen(pr.state)) return null;
-  return reviewPillOf('attn', pr.teamAsks.length === 1 ? 'Question' : `${pr.teamAsks.length} questions`, questionWords(pr.teamAsks), 'help');
+  const asks = questions(pr);
+  if (!asks.length || !isOpen(pr.state)) return null;
+  const drafted = asks.every((a) => a.draft?.text);
+  const one = drafted ? 'Reply drafted' : 'Question';
+  const many = drafted ? `${asks.length} replies drafted` : `${asks.length} questions`;
+  return reviewPillOf('attn', asks.length === 1 ? one : many, questionWords(asks), 'help');
+}
+
+/** A bot of yours is drafting a reply to a question on a PR nothing else has wait on you: it's
+ *  yours once there's a draft, or ten minutes after it was asked. */
+function draftingPill(pr: PrFacts): PrPill | null {
+  const by = pr.teamAsks?.find((a) => a.draft?.holds);
+  if (!by || !isOpen(pr.state) || pr.reviewRequested) return null;
+  return reviewPillOf('plain', 'Drafting a reply', `${askerOf(by)} asks: ${by.text}\n${by.draft?.name} is drafting a reply for you to post`, 'robot');
 }
 
 /** Codealong's agent is reviewing the commit the PR is at: one it holds out of what waits on you
@@ -240,7 +260,7 @@ function reviewPill(pr: PrFacts): PrPill {
   const pill = reviewPillOf;
   // A draft that asks for your review is reviewed too ([reviews] drafts): where the agent stands
   // says more than Draft, which its chip's icon still says.
-  const agent = questionPill(pr) ?? agentPill(pr);
+  const agent = questionPill(pr) ?? agentPill(pr) ?? draftingPill(pr);
   if (agent) return agent;
   const turn = turnPill(pr);
   if (turn) return turn;
@@ -293,7 +313,8 @@ export interface ReviewMark {
  *  says what's asked of you. */
 export function reviewMark(pr: Pick<PrItem, 'state'> & Partial<Pick<PrItem, 'reviewRequested' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'headOid' | 'lastReview' | 'mine' | 'staleApproval' | 'turn' | 'teamAsks'>>): ReviewMark | null {
   if (!isOpen(pr.state)) return null;
-  if (pr.teamAsks?.length && !pr.snoozedUntil) return { key: 'asked', tone: 'attn', icon: 'help', title: questionWords(pr.teamAsks) };
+  const asks = questions(pr);
+  if (asks.length && !pr.snoozedUntil) return { key: 'asked', tone: 'attn', icon: 'help', title: questionWords(asks) };
   if (pr.state === 'draft') return null;
   if (heldForAgent(pr)) {
     const before = approvedBefore(pr);
@@ -372,7 +393,7 @@ export function prPills(pr: PrFacts): PrPill[] {
     // A teammate's agent's question goes beside it, else where the agent stands, else whose move
     // it is, else, asked for your review again, Re-review: a review it waits on isn't to be taken
     // for one done.
-    const first = questionPill(pr) ?? agentPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
+    const first = questionPill(pr) ?? agentPill(pr) ?? draftingPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
     return [first, ready].filter((p): p is PrPill => p !== null);
   }
   const base = pr.base ?? 'its base';

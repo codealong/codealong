@@ -35,6 +35,7 @@ impl Engine {
             let exists = |k: &str| keys.as_ref().map_or(true, |set| set.contains(k));
             prlinks::picks_after_moves(&self.pr_store, |k| move_index.moved_to(k, exists), &mut worked)
         };
+        let asked = crate::sharing::network::requests::open();
         board::PrLinks {
             worked,
             unlinked,
@@ -54,7 +55,8 @@ impl Engine {
             agent_posts: self.reviews.prs.values().flat_map(|t| t.rounds.iter().filter_map(|r| r.comment.clone())).collect(),
             agent_submitted: crate::autoreview::submissions(&self.reviews, &self.machines),
             reviewed_elsewhere: crate::autoreview::done_elsewhere(&self.machines),
-            team_asks: crate::sharing::network::requests::open().as_ref().clone(),
+            team_asks: asked.asks.clone(),
+            replies: asked.replies.clone(),
         }
     }
 

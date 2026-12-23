@@ -1,7 +1,9 @@
 //! What teammates' agents asked you about a PR (`TeamAsk`, sharing/network/requests.rs), and when
-//! you've answered. A question waits on you until you've said something on the PR since it reached
+//! you've answered. A question waits until you've said something on the PR since it reached
 //! you, a review or a comment on GitHub, however you gave it, until the PR merges or closes, or
 //! until you put it away with Done (requests.rs `done`, which leaves it out of what's asked here).
+//! A comment posted as the reply to one question, your bot's draft (drafts.rs `reply`), puts that
+//! one away and answers no other: you were asked about each.
 //!
 //! What Codealong's agent posts or submits for you reads as yours on GitHub and answers nobody: a
 //! question it cleared would go unanswered with nobody told. This machine knows its own agent's
@@ -35,7 +37,7 @@ fn answered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, at: i64)
     }
     p.said.iter()
         .filter(|s| s.asked.is_none() && login.is_some_and(|me| s.who.eq_ignore_ascii_case(me)))
-        .filter(|s| !s.url.as_ref().is_some_and(|u| links.agent_posts.contains(u)))
+        .filter(|s| !s.url.as_ref().is_some_and(|u| links.agent_posts.contains(u) || links.replies.contains(u)))
         .any(|s| yours(s.at))
 }
 
@@ -48,7 +50,7 @@ mod tests {
     const KEY: &str = "northwind/shop#12";
 
     fn ask(id: &str, at: i64) -> TeamAsk {
-        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at }
+        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at, draft: None }
     }
 
     fn links(asks: Vec<TeamAsk>) -> PrLinks {
@@ -94,6 +96,16 @@ mod tests {
         let submitted = PrRaw { said: vec![posted, said("gwen", 251_000, None)], ..reviewed(251_000) };
         assert_eq!(ids(&submitted, &l), ["q"], "a review it submitted is no answer of yours");
         assert!(ids(&PrRaw { said: vec![said("gwen", 300_000, None)], ..submitted }, &l).is_empty(), "your own comment is");
+    }
+
+    #[test]
+    fn a_reply_posted_to_one_question_leaves_the_others_waiting() {
+        let mut l = links(vec![ask("q", 100_000)]);
+        let url = "https://github.com/northwind/shop/pull/12#issuecomment-2";
+        let replied = PrRaw { said: vec![said("gwen", 200_000, Some(url))], ..pr() };
+        l.replies.insert(url.into());
+        assert_eq!(ids(&replied, &l), ["q"]);
+        assert!(ids(&PrRaw { said: vec![said("gwen", 200_000, Some(url)), said("gwen", 300_000, None)], ..pr() }, &l).is_empty(), "a comment of your own answers all");
     }
 
     #[test]

@@ -312,9 +312,48 @@ pub struct TeamAsk {
     pub text: String,
     /// When it reached this machine.
     pub at: i64,
+    /// What your bot that drafts replies makes of it; none without such a bot in its project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub draft: Option<AskDraft>,
+}
+
+/// A bot of yours on a teammate's agent's question (`Bot::drafts_replies`): it has the question
+/// first, and what it writes is yours to post (sharing/network/drafts.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskDraft {
+    /// The bot, by its id, and its name.
+    pub bot: String,
+    pub name: String,
+    /// It's at work on it: the question waits on you only once it's done, or has had its time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub holds: bool,
+    /// Since when it's been where it is: asked, drafted, or out of time.
+    pub at: i64,
+    /// The reply it wrote, for you to post on the PR as yours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub text: Option<String>,
+    /// What it says to you alone: what it couldn't check, or why there's no reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub note: Option<String>,
 }
 
 impl TeamAsk {
+    /// It waits on you now, and not on your bot's draft (`AskDraft::holds`).
+    pub fn waits(&self) -> bool {
+        !self.draft.as_ref().is_some_and(|d| d.holds)
+    }
+
+    /// Since when it waits on you: since it was asked, or since your bot was done with it.
+    pub fn since(&self) -> i64 {
+        self.draft.as_ref().map_or(self.at, |d| d.at.max(self.at))
+    }
+
     /// Who asked, in words: `Sam’s agent`, or `Triage, Sam’s bot`.
     pub fn asker(&self) -> String {
         match &self.bot {
@@ -656,9 +695,15 @@ pub struct ReviewPart {
 }
 
 impl PrItem {
+    /// The teammates' agents' questions that wait on you now, the longest wait first: not one your
+    /// bot is still drafting a reply to.
+    pub fn questions(&self) -> impl Iterator<Item = &TeamAsk> {
+        self.team_asks.iter().filter(|a| a.waits())
+    }
+
     /// Something is asked of you on it: your review, or an answer to a teammate's agent.
     pub fn asks_you(&self) -> bool {
-        self.review_requested || !self.team_asks.is_empty()
+        self.review_requested || self.questions().next().is_some()
     }
 
     /// It's open, your review is asked for, you haven't snoozed it, and Codealong's agent isn't
@@ -666,7 +711,7 @@ impl PrItem {
     /// needs you. So does one a teammate's agent asked you about, which no review of an agent's
     /// answers, so none holds it.
     pub fn waits_on_review(&self) -> bool {
-        let held = self.team_asks.is_empty() && self.auto_review.as_ref().is_some_and(|a| a.holds);
+        let held = self.questions().next().is_none() && self.auto_review.as_ref().is_some_and(|a| a.holds);
         self.asks_you() && self.state.is_open() && self.snoozed_until.is_none() && !held
     }
 
@@ -674,7 +719,7 @@ impl PrItem {
     /// agent's question, else its last update. A question asked after you dealt with the PR moves
     /// it on, so the queue, which keeps out what you dealt with until then, has it back.
     pub fn waits_since(&self) -> i64 {
-        self.requested_at.into_iter().chain(self.team_asks.iter().map(|a| a.at)).max().unwrap_or(self.updated_at)
+        self.requested_at.into_iter().chain(self.questions().map(TeamAsk::since)).max().unwrap_or(self.updated_at)
     }
 
     /// It waits on you to merge it (`waits_to_merge`), and you haven't snoozed it: the floating

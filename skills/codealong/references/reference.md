@@ -2762,6 +2762,11 @@ Commands:
             (a message from Codealong gives the ask's id, `q-…`): what you write is
             posted in the thread they asked in, for everyone in it, naming them. Nothing
             else you write reaches them. A few answers to one ask, within a day of it
+  draft     From a bot's session: leave your user a reply to a teammate's agent that
+            asked them about a PR (a message from Codealong gives the question's id).
+            They see it with the question, and only they post it, as their own comment
+            on the PR. Without a reply, `--note` says why. Another draft of the same
+            question takes this one's place
   remember  From the session of a bot your team shares: add something every copy of it
             should know to team memory, in a sentence or two, which the whole team and
             each copy reads. Never a secret, nor what's only your user's
@@ -2771,8 +2776,8 @@ Commands:
   mcp       Codealong's own MCP server for a bot's session, over stdio, which Codealong
             hands the session as it starts or resumes (Claude Code, and sessions
             Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`,
-            `status`, `reply` and `remember` speak for the bot by its session numbered
-            `--n` while that's the bot's session now
+            `status`, `reply`, `draft_reply` and `remember` speak for the bot by its
+            session numbered `--n` while that's the bot's session now
   help      Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3038,6 +3043,14 @@ Options:
           (`bot reply`). What teammates write then steers it on this machine, so an
           agent turns it on only when its user asks
 
+      --drafts-replies[=<YES|NO>]
+          Have it draft your user's replies to teammates' agents (a new bot's doesn't),
+          or not (`=no`): what an agent of a teammate's asks your user about a PR in the
+          bot's project goes to it first, and it leaves a reply that only your user
+          posts (`bot draft`). One bot of a project does it, the first set to. Each
+          question is a turn of its own, on your user's accounts, so an agent turns it
+          on only when its user asks
+
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
 
@@ -3201,6 +3214,14 @@ Options:
           your user, sends it the thread, and it answers there with its `reply` tool
           (`bot reply`). What teammates write then steers it on this machine, so an
           agent turns it on only when its user asks
+
+      --drafts-replies[=<YES|NO>]
+          Have it draft your user's replies to teammates' agents (a new bot's doesn't),
+          or not (`=no`): what an agent of a teammate's asks your user about a PR in the
+          bot's project goes to it first, and it leaves a reply that only your user
+          posts (`bot draft`). One bot of a project does it, the first set to. Each
+          question is a turn of its own, on your user's accounts, so an agent turns it
+          on only when its user asks
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
@@ -3599,6 +3620,41 @@ Options:
           Print help
 ```
 
+## codealong bot draft
+
+```
+From a bot's session: leave your user a reply to a teammate's agent that asked them
+about a PR (a message from Codealong gives the question's id). They see it with the
+question, and only they post it, as their own comment on the PR. Without a reply,
+`--note` says why. Another draft of the same question takes this one's place
+
+Usage: codealong bot draft [OPTIONS] <ASK> [TEXT]
+
+Arguments:
+  <ASK>
+          The question's id, as the message that brought it says it
+
+  [TEXT]
+          The comment for them to post, in Markdown; `-` reads it from stdin
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --note <NOTE>
+          A line for your user alone, which isn't posted: what you couldn't check,
+          what's theirs to decide, or why there's no reply
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong bot remember
 
 ```
@@ -3660,8 +3716,9 @@ Options:
 ```
 Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the
 session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its
-tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply` and `remember` speak for
-the bot by its session numbered `--n` while that's the bot's session now
+tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply`, `draft_reply` and
+`remember` speak for the bot by its session numbered `--n` while that's the bot's
+session now
 
 Usage: codealong bot mcp [OPTIONS] --n <N> <BOT>
 

@@ -299,6 +299,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
           unsaved={!!bot && unsaved(bot)}
           now={now}
           project={worktree?.project}
+          other={drafterIn(board.bots, worktree?.project, draft.id)}
           draft={draft}
           setDraft={setDraft}
           onStop={() => setAsking('stop')}
@@ -342,6 +343,8 @@ interface BotPartProps {
   unsaved: boolean;
   now: number;
   project?: string;
+  /** Another bot that drafts your replies there (`DraftsReplies`). */
+  other?: string;
   draft: Bot;
   setDraft: (b: Bot) => void;
   onStop: () => void;
@@ -350,11 +353,11 @@ interface BotPartProps {
 }
 
 /** What the page's tab shows: a bot being added has only what its team shares of it, to read. */
-function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, draft, setDraft, onStop, work, settings }: BotPartProps) {
+function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, other, draft, setDraft, onStop, work, settings }: BotPartProps) {
   const to = useBotTeams().find((t) => t.project === project);
   if (tab === 'memory' && team) return <BotMemory team={team} now={now} readOnly={adding} />;
   if (tab === 'team' && adding && team) return <div className="ca-teambot"><Part title="Who has a copy"><People team={team} now={now} /></Part></div>;
-  if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} to={linked ? undefined : to} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} />;
+  if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} to={linked ? undefined : to} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} drafts={<AgentsAsk draft={draft} setDraft={setDraft} project={project} other={other} linked={linked} />} />;
   if (tab === 'work' && bot) return <div className="ca-botface ca-botdlg-work">{work()}</div>;
   if (!adding && !bot?.shared) return settings;
   return (
@@ -459,6 +462,7 @@ function BotSettings({ bot, shared, draft, setDraft, choices, watch, linked, dev
         )}
         <BotMay draft={draft} setDraft={setDraft} />
         {!bot && !shared && <TeamCanAsk draft={draft} setDraft={setDraft} project={worktree?.project} />}
+        {!bot && <DraftsReplies draft={draft} setDraft={setDraft} project={worktree?.project} />}
       </div>
     </>
   );
@@ -541,6 +545,45 @@ function TeamCanAsk({ draft, setDraft, project }: TeamCanAskProps) {
       <CheckBox checked={!!draft.team && !!project} disabled={!project} onChange={(team) => setDraft({ ...draft, team })} />
       <span>Team can ask it</span>
     </label>
+  );
+}
+
+interface DraftsRepliesProps extends TeamCanAskProps {
+  /** Another bot of the project's that does it. */
+  other?: string;
+  /** It runs on another machine, which has the setting. */
+  linked?: boolean;
+}
+
+/** The bot, other than `not`, that drafts your replies in `project`: the first set to, as the engine
+ *  picks it (drafts.rs `drafter`). */
+export function drafterIn(bots: readonly BotItem[] | undefined, project: string | undefined, not: string): string | undefined {
+  return project ? bots?.find((b) => b.draftsReplies && b.id !== not && b.project === project && !b.paused && b.archivedAt == null && !b.id.startsWith('@'))?.name : undefined;
+}
+
+/** Whether a bot has first look at what teammates' agents ask you about PRs, and drafts the reply
+ *  (sharing/network/drafts.rs). One bot of a project does. */
+function DraftsReplies({ draft, setDraft, project, other, linked }: DraftsRepliesProps) {
+  const on = !!draft.draftsReplies && !!project;
+  const cannot = linked ? 'Change it on the computer the bot runs on.' : !project ? 'It drafts them for its project: pick a worktree in a project first.' : other && !on ? `${other} drafts them for ${project}. Turn that off first.` : null;
+  return (
+    <label className="ca-check" title={cannot ?? `When a teammate’s agent asks you about a PR in ${project}, it gets the question first and drafts a reply. Only you post it.`}>
+      <CheckBox checked={on} disabled={!!cannot} onChange={(draftsReplies) => setDraft({ ...draft, draftsReplies })} />
+      <span>Draft my replies to teammates’ agents</span>
+    </label>
+  );
+}
+
+/** The same in its Team tab, with what it comes to. */
+function AgentsAsk(props: DraftsRepliesProps) {
+  return (
+    <section className="ca-botdlg-team">
+      <DraftsReplies {...props} />
+      <p className="ca-schedinsp-note">
+        When a teammate’s agent asks you about a PR, this bot gets the question first, for up to ten minutes. It reads the PR and leaves you a reply to post, change or ignore. Nothing is posted until you do. Each question is a turn on your accounts.
+      </p>
+      {props.other && !props.draft.draftsReplies && <p className="ca-schedinsp-note">{props.other} does this for {props.project} now.</p>}
+    </section>
   );
 }
 

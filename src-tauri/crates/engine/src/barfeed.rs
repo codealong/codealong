@@ -392,7 +392,7 @@ pub fn feed(shown: Shown) -> BarFeed {
             url: p.url.clone(),
             project: p.project.clone(),
             // Whoever's question it waits on, over who asked GitHub for your review.
-            requested_by: p.team_asks.first().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
+            requested_by: p.questions().next().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
             since: since(p),
             updated_at: p.updated_at,
             approves: p.auto_review.as_ref().and_then(|a| a.approves.as_deref()).is_some_and(|a| p.head_oid.as_deref() == Some(a)),
@@ -973,7 +973,7 @@ mod tests {
         assert_eq!(got, vec![(1, 20, 50, "o/r".into(), "https://github.com/o/r/pull/1".into()), (2, 50, 50, "o/r".into(), "https://github.com/o/r/pull/2".into())]);
         // A teammate's agent's question has the PR wait since it was asked, by whom, though GitHub
         // asks nobody and an agent of yours is still reviewing it.
-        let ask = crate::model::TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at: 70 };
+        let ask = crate::model::TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at: 70, draft: None };
         let held = Some(crate::model::AutoReview { holds: true, ..serde_json::from_value(serde_json::json!({ "head": "h", "stage": "reviewing", "at": 0, "rounds": 1 })).expect("a review") });
         let asked = PrItem { review_requested: false, auto_review: held.clone(), team_asks: vec![ask], ..pr(4, None) };
         let unasked = PrItem { team_asks: vec![], ..asked.clone() };

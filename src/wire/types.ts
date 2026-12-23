@@ -631,6 +631,28 @@ command?: string | null, };
 
 export type AsideProfile = { id: number, name: string, email: string | null, };
 
+export type AskDraft = { 
+/**
+ * The bot, by its id, and its name.
+ */
+bot: string, name: string, 
+/**
+ * It's at work on it: the question waits on you only once it's done, or has had its time.
+ */
+holds?: boolean, 
+/**
+ * Since when it's been where it is: asked, drafted, or out of time.
+ */
+at: number, 
+/**
+ * The reply it wrote, for you to post on the PR as yours.
+ */
+text?: string, 
+/**
+ * What it says to you alone: what it couldn't check, or why there's no reply.
+ */
+note?: string, };
+
 export type AskMerge = { 
 /**
  * The choice it rides on, by its label: the bot's words.
@@ -1534,6 +1556,12 @@ asksFirst?: boolean,
  */
 team?: boolean, 
 /**
+ * What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
+ * reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
+ * a teammate's agent then start its turns, on your accounts.
+ */
+draftsReplies?: boolean, 
+/**
  * The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
  * emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
  * or adding a copy, never by a save.
@@ -1892,6 +1920,12 @@ asksFirst?: boolean,
  * does on this machine.
  */
 team?: boolean, 
+/**
+ * What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
+ * reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
+ * a teammate's agent then start its turns, on your accounts.
+ */
+draftsReplies?: boolean, 
 /**
  * The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
  * emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
@@ -2831,6 +2865,20 @@ message: string,
  * session leaving its list says it was done.
  */
 noted: boolean, };
+
+export type Drafted = { 
+/**
+ * The PR, as `owner/name#number`.
+ */
+pr: string, 
+/**
+ * Who asked, in words (`TeamAsk::asker`).
+ */
+asker: string, 
+/**
+ * There's a reply to post, not only a word on why there's none.
+ */
+reply: boolean, };
 
 export type DrawnFace = { picture: string, name: string, 
 /**
@@ -8173,7 +8221,11 @@ bot?: string, text: string,
 /**
  * When it reached this machine.
  */
-at: number, };
+at: number, 
+/**
+ * What your bot that drafts replies makes of it; none without such a bot in its project.
+ */
+draft?: AskDraft, };
 
 export type TeamBot = { id: string, project: string, room: string, name: string, emoji: string, prompt: string, version: string, sharedBy: Who, sharedAt: number, changedBy: Who, changedAt: number, 
 /**

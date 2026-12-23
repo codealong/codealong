@@ -5,15 +5,18 @@
 //! teammate's computers, marked by its anchor (`ASK`) and saying in its own words that an agent
 //! asks, so a computer from before this shows it whole.
 //!
-//! On the teammate's side it's a request, never an instruction: it wakes no bot, starts no review
+//! On the teammate's side it's a request, never an instruction: it asks no bot, starts no review
 //! and goes to no session. The PR waits on them with it (board/teamasks.rs) until they answer on
 //! the PR or put it away (`done`), and what's answered is kept (`Room::answered`), as GitHub's
 //! latest words, which say so, move on. Each agent's latest question about a PR is the one that
 //! counts, so asking again replaces it.
 //!
+//! A bot of theirs set to is given the question first and drafts their reply (drafts.rs), which is
+//! the one way it reaches an agent, and only they post it.
+//!
 //! What's open is published for the board to take (`open`), which never waits on this service.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::config::Config;
@@ -38,8 +41,14 @@ const SETTLE_MS: i64 = 10 * 60_000;
 /// The questions the board has shown on their PRs, each with since when it hasn't, if it stopped.
 pub(super) type Shown = BTreeMap<String, Option<i64>>;
 
-/// What's asked of you now, by PR (`pr_key`).
-pub type Open = HashMap<String, Vec<TeamAsk>>;
+/// What's asked of you now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Open {
+    /// The questions, by PR (`pr_key`).
+    pub asks: HashMap<String, Vec<TeamAsk>>,
+    /// The comments you posted as the reply to one question (drafts.rs `reply`), by link.
+    pub replies: HashSet<String>,
+}
 
 static OPEN: Mutex<Option<Arc<Open>>> = Mutex::new(None);
 
@@ -89,7 +98,7 @@ pub fn ask(engine: &Handle, caller: Option<&str>, pr: &str, to: &str, text: &str
     Ok(asked)
 }
 
-fn parts(pr: &str) -> Result<(&str, u64)> {
+pub(super) fn parts(pr: &str) -> Result<(&str, u64)> {
     pr.split_once('#').and_then(|(slug, n)| Some((slug, n.parse().ok()?))).filter(|(slug, _)| slug.split('/').count() == 2)
         .ok_or_else(|| anyhow!("Give the PR as owner/name#number."))
 }
@@ -157,7 +166,7 @@ fn read(m: &TeamMessage) -> Option<(String, String, TeamAsk)> {
     let Some(TeamTopic::Pull { repo, number }) = &m.post.link else { return None };
     let bot = Some(bot.trim()).filter(|b| !b.is_empty());
     let said = m.post.body.strip_prefix(&intro(bot, repo, *number)).unwrap_or(&m.post.body);
-    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text: crate::util::clip(said.trim(), TEXT), at: m.at };
+    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text: crate::util::clip(said.trim(), TEXT), at: m.at, draft: None };
     Some((id.to_string(), pr_key(&format!("{repo}#{number}")), ask))
 }
 
@@ -219,7 +228,8 @@ impl Room {
     }
 
     /// Puts questions `ids` away, where they're here, and forgets the ones no longer kept.
-    fn put_away(&mut self, ids: &BTreeSet<String>) -> bool {
+    pub(super) fn put_away(&mut self, ids: &BTreeSet<String>) -> bool {
+        self.forget_drafts();
         let before = self.answered.clone();
         let here: BTreeSet<&String> = self.direct.iter().map(|m| &m.id).collect();
         self.answered.extend(ids.iter().filter(|id| here.contains(id)).cloned());
@@ -228,15 +238,16 @@ impl Room {
     }
 }
 
-/// Everything asked of you, by PR.
-fn all(local: &Local) -> Open {
-    let mut out = Open::new();
+/// Everything asked of you, each question with what your bot in its project makes of it.
+pub(super) fn all(local: &Local, board: &Board, now: i64) -> Open {
+    let mut out = Open { replies: drafts::posted(local), ..Open::default() };
     for (project, room) in local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none()) {
+        let by = drafts::drafter(board, project);
         for (pr, ask) in room.asked_of(project, &local.me) {
-            out.entry(pr).or_default().push(ask);
+            out.asks.entry(pr).or_default().push(room.with_draft(ask, by.as_ref(), now));
         }
     }
-    out.values_mut().for_each(|asks| asks.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id))));
+    out.asks.values_mut().for_each(|asks| asks.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id))));
     out
 }
 
@@ -247,7 +258,7 @@ fn all(local: &Local) -> Open {
 fn answered_since(open: &Open, board: &Board, shown: &mut Shown, now: i64) -> BTreeSet<String> {
     let mut gone = BTreeSet::new();
     for pr in &board.prs {
-        let Some(asks) = open.get(&pr_key(&pr.key)) else { continue };
+        let Some(asks) = open.asks.get(&pr_key(&pr.key)) else { continue };
         for ask in asks {
             if pr.team_asks.iter().any(|a| a.id == ask.id) {
                 shown.insert(ask.id.clone(), None);
@@ -261,17 +272,23 @@ fn answered_since(open: &Open, board: &Board, shown: &mut Shown, now: i64) -> BT
 }
 
 impl Service {
-    /// Keeps what the board shows answered, and has it show what's asked now: each tick.
+    /// Keeps what the board shows answered, gives your bots what's theirs to draft, and has the
+    /// board show what's asked now: each tick, once it has loaded and says which bots there are.
     pub(super) fn team_asks(&self) {
         let board = self.engine.board();
+        if board.loading { return; }
+        let now = now_ms();
         let mut state = self.lock();
-        if !board.loading {
-            let gone = answered_since(&open(), &board, &mut state.shown, now_ms());
-            if let Err(e) = self.put_away(&mut state, &gone) { eprintln!("Teammates' questions: {e:#}"); }
-        }
-        let now = all(&state.local);
+        let gone = answered_since(&open(), &board, &mut state.shown, now);
+        if let Err(e) = self.put_away(&mut state, &gone) { eprintln!("Teammates' questions: {e:#}"); }
+        let given = self.give(&mut state, &board, now);
+        let asked = all(&state.local, &board, now);
         drop(state);
-        self.show(now);
+        self.show(asked);
+        for f in given {
+            // A bot that's gone or moved since drafts nothing, and the question is yours in a while.
+            if let Err(e) = crate::bots::post(f) { eprintln!("Drafts of replies: {e:#}"); }
+        }
     }
 
     fn put_away(&self, state: &mut State, ids: &BTreeSet<String>) -> Result<()> {
@@ -285,9 +302,9 @@ impl Service {
         Ok(())
     }
 
-    fn show(&self, now: Open) {
+    pub(super) fn show(&self, now: Open) {
         let mut slot = OPEN.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.as_deref().is_some_and(|was| *was == now) || (slot.is_none() && now.is_empty()) { return; }
+        if slot.as_deref().is_some_and(|was| *was == now) || (slot.is_none() && now == Open::default()) { return; }
         *slot = Some(Arc::new(now));
         drop(slot);
         self.engine.team_asks_changed();
@@ -300,7 +317,7 @@ pub fn done(engine: &Handle, ids: Vec<String>) -> Result<()> {
     let s = started(engine)?;
     let mut state = s.lock();
     s.put_away(&mut state, &ids.into_iter().collect())?;
-    let now = all(&state.local);
+    let now = all(&state.local, &engine.board(), now_ms());
     drop(state);
     s.show(now);
     Ok(())
@@ -462,8 +479,8 @@ mod tests {
 
     #[test]
     fn a_question_is_kept_answered_only_once_the_board_showed_it_and_has_stopped_for_a_while() {
-        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW };
-        let open: Open = [("test/r#12".to_string(), vec![ask.clone()])].into();
+        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW, draft: None };
+        let open = Open { asks: [("test/r#12".to_string(), vec![ask.clone()])].into(), ..Open::default() };
         let board = |prs: Vec<crate::model::PrItem>| Board { prs, ..Board::default() };
         let pr = |asks: Vec<TeamAsk>| -> crate::model::PrItem {
             serde_json::from_value(serde_json::json!({

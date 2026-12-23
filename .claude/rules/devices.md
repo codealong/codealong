@@ -263,7 +263,11 @@ own (`agentAsks`, which `agentLinks` never implies): one short question to one p
 in a published repo, from a session that has worked only in that project and is outside every
 boundary group. It's a direct message whose anchor is `codealong.ask/1/<asker>/<bot name>` and
 whose body says an agent asks, for builds that don't know the anchor. The receiver treats it as
-words to show: it wakes no bot, starts no review and is sent to no session. Its caps hold on the
+words to show: it starts no review and is sent to no session or bot, but the one its user set to
+draft their replies (`Bot::drafts_replies`, `sharing/network/drafts.rs`), as an agent's words to
+weigh. That bot's `team_ask_draft` keeps text on this computer and posts nothing. Only
+`team_ask_reply`, a click in Codealong's own window (`app_only`), posts it on GitHub, in the words
+that window showed. A held question never waits past ten minutes. Its caps hold on the
 receiving side too, whatever the sender's build allows. `team_asks_done` is the person's alone.
 The third is `team_bot_reply` (`sharing/network/botasks.rs`): a bot its user lets the team
 ask (`Bot::team`) answers an ask with its own text, but only from

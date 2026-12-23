@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { asksYou, agentApproves, approvedBefore, asksFor, chipWord, commentPreview, commentText, commentsToAsk, heldForAgent, mayApprove, nudgeKind, nudgeMerges, nudgeWords, prFlag, prPills, prReady, primaryHere, primaryWords, reviewedBefore, reviewMark, reviewersWords, staleWords, withMerges, yourReview, yourVerdictStands, type PrFacts } from './prStatus';
+import { askedSince, asksYou, agentApproves, approvedBefore, asksFor, chipWord, commentPreview, commentText, commentsToAsk, heldForAgent, mayApprove, nudgeKind, nudgeMerges, nudgeWords, prFlag, prPills, prReady, primaryHere, primaryWords, reviewedBefore, reviewMark, reviewersWords, staleWords, withMerges, yourReview, yourVerdictStands, type PrFacts } from './prStatus';
 import * as fx from './testing/fixtures';
-import type { LastReview, PrComment, PrDeploy, PrItem, Turn } from './types';
+import type { AskDraft, LastReview, PrComment, PrDeploy, PrItem, Turn } from './types';
 
 const checks = fx.checks;
 const facts = (f: Partial<PrFacts> = {}): PrFacts => ({ state: 'open', checks: checks({ passed: 12 }), merge: 'blocked', base: 'main', ...f });
@@ -555,5 +555,22 @@ describe('a teammate’s agent’s question', () => {
     expect(prPills({ ...pr, merge: 'clean', checks: checks({ passed: 12 }) }).map((p) => p.text)).toEqual(['Question', 'Ready to merge']);
     expect(reviewMark(pr)).toMatchObject({ key: 'asked', title: 'Sam’s agent asks: Is the retry limit right?' });
     expect(prPills({ ...pr, state: 'merged' }).some((p) => p.text === 'Question')).toBe(false);
+  });
+
+  it('waits on you only once your bot is done drafting a reply to it', () => {
+    const with_ = (draft: Partial<AskDraft>) => ({ ...pr, teamAsks: [{ ...teamAsks[0], draft: { bot: 'b', name: 'Triage', at: 9, ...draft } }] });
+    const drafting = with_({ holds: true });
+    expect([asksYou(drafting), prFlag(drafting), reviewMark(drafting)?.key]).toEqual([false, null, undefined]);
+    expect(prPills(drafting).find((p) => p.key === 'review')).toMatchObject({ text: 'Drafting a reply', tone: 'plain', title: expect.stringContaining('Triage is drafting') });
+    // A review asked of you waits on its own meanwhile, and one an agent is on is held by that.
+    expect(prPills({ ...drafting, reviewRequested: true }).find((p) => p.key === 'review')?.text).toBe('Review requested');
+    expect(heldForAgent({ ...drafting, autoReview: { holds: true } })).toBe(true);
+    const drafted = with_({ text: 'Yes: `retry.rs` says why.' });
+    expect([asksYou(drafted), prFlag(drafted)]).toEqual([true, 'attn']);
+    expect(prPills(drafted).find((p) => p.key === 'review')).toMatchObject({ text: 'Reply drafted', title: 'Sam’s agent asks: Is the retry limit right? Triage drafted a reply.' });
+    // Out of time, or with only a word on why there's none, it's a question like any other.
+    expect(prPills(with_({ note: 'Only you know.' })).find((p) => p.key === 'review')?.text).toBe('Question');
+    expect(prPills({ ...pr, teamAsks: [...drafted.teamAsks, ...teamAsks] }).find((p) => p.key === 'review')?.text).toBe('2 questions');
+    expect(askedSince(drafted.teamAsks[0])).toBe(9);
   });
 });

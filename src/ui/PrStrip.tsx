@@ -22,7 +22,7 @@ import { useLatest } from '../latest';
 import * as menus from '../menus';
 import { agentsWords } from '../agentReview';
 import { verdictWords } from '../prDraft';
-import { asksYou } from '../prStatus';
+import { askerOf, asksYou } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { reviewItems } from '../review';
 import { AUTO_SNOOZE_CHORD, autoPrSnooze, autoSnoozeIn, reviewSnoozeMenu } from '../snooze';
@@ -78,6 +78,18 @@ export function prActions(pr: PrItem, box: PrBox, { report, lanes, usage, review
   };
 }
 
+/** What a verdict submits past what's written on Review alone, as the box's buttons say it: a bot's
+ *  draft of a reply, the agent's review (your draft review, or a link to the review posted), or your
+ *  draft review on GitHub with its comments. Null for only what's written. */
+function sends(pr: PrItem, box: PrBox, verdict: 'approve' | 'comment'): string | null {
+  if (verdict === 'comment' && box.reply) return `Post ${box.reply.draft?.name}’s draft reply to ${askerOf(box.reply)}, as your comment`;
+  if (box.agents === verdict) {
+    const yours = box.reviewText.trim() ? ', what you wrote before it' : '';
+    return `${verdict === 'approve' ? 'Approve' : 'Comment'} ${agentsWords(pr.autoReview?.stage ?? '', box.draft ? box.draft.count : null)}${yours}`;
+  }
+  return box.draft ? `${verdictWords(verdict, box.draft) ?? ''}, what’s written on Review going first` : null;
+}
+
 interface PrStripProps {
   pr: PrItem;
   actions: menus.PrActions;
@@ -131,15 +143,7 @@ export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, head,
   const then = after ? `, and go ${after}` : '';
   // Where the verdicts' keys are the box's, the buttons say so.
   const fromBox = (name: 'approve' | 'comment') => (panel ? ` (${sign(name)} from the box)` : '');
-  // What a verdict submits, as the box's buttons say it: the agent's review (your draft review, or
-  // a link to the review posted), your draft review on GitHub with its comments, or what's written
-  // on Review alone.
-  const says = (verdict: 'approve' | 'comment', alone: string) =>
-    box.agents === verdict
-      ? `${verdict === 'approve' ? 'Approve' : 'Comment'} ${agentsWords(pr.autoReview?.stage ?? '', box.draft ? box.draft.count : null)}${box.reviewText.trim() ? ', what you wrote before it' : ''}`
-      : box.draft
-        ? `${verdictWords(verdict, box.draft) ?? ''}, what’s written on Review going first`
-        : alone;
+  const says = (verdict: 'approve' | 'comment', alone: string) => sends(pr, box, verdict) ?? alone;
   const { approve, comment, snooze, autoSnooze: prAuto, review, github } = actions;
   const autoSnoozeAction = autoSnoozeIn(snooze);
   const first = review?.items[0];

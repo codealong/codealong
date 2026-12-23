@@ -116,7 +116,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
   const after = !settles ? undefined : from ? 'back' : leave ? 'on' : undefined;
   const back: PanelBackTo | undefined = from && { label: middleTruncate(from.title, 40), onBack: () => from.onBack() };
   const onSent = settles && leave ? (verdict: Verdict) => leave(LEFT[verdict]) : undefined;
-  const box = usePrBox(pr, { report, usage, now, autoFocus, onSent, onFailed: can.failed });
+  const box = usePrBox(pr, { report, usage, now, autoFocus, onSent, onFailed: can.failed, onAsksLeft: pr.reviewRequested || pr.waitsToMerge ? undefined : leave });
   const tabs = usePrTab(pr);
   // Whether GitHub didn't answer the PR's reads, which its details find and its box says.
   const [unanswered, setUnanswered] = useState(false);
@@ -177,7 +177,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
         <div className="ca-prreview-body ca-prinsp">
           <PrDetails item={item} now={now} onMenu={menu} keys goesOn={goesOn} tabs={tabs} report={report} apps={apps} teamFiles={teamFiles} onShowSession={onShowSession} onOpenSession={onOpenSession} onShowLane={onShowLane} onLaneMenu={onLaneMenu} onSessionMenu={onSessionMenu} onUnanswered={setUnanswered} />
         </div>
-        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} onAsksDone={pr.reviewRequested || pr.waitsToMerge ? undefined : () => leave?.('done')} />
+        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
       </DialogHostContext.Provider>
     </div>
   );

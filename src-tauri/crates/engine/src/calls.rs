@@ -1212,6 +1212,19 @@ calls! {
         crate::sharing::network::requests::done(&c.engine, ids).map_err(words)
     }
 
+    // Your bot's draft of a reply to one of them, kept for you to post: `botasks::answering` has
+    // which session may.
+    fn team_ask_draft(c, ask: String, text: String, note: String, session: Option<String>) -> Result<crate::sharing::network::drafts::Drafted, String> {
+        crate::sharing::network::drafts::draft(&c.engine, caller_session(c)?.as_deref(), session.as_deref(), &ask, &text, &note).map_err(words)
+    }
+
+    // Posts such a reply on the PR as you, in the words the window showed: your click's alone, as
+    // it speaks for you on GitHub.
+    fn team_ask_reply(c, id: String, text: String) -> Result<(), String> {
+        app_only(c, "Only your click in Codealong's own window posts a reply as you.")?;
+        crate::sharing::network::drafts::reply(&c.engine, &id, &text).map_err(words)
+    }
+
     // A bot's session answering what a teammate asked it: `botasks::answering` has which may.
     fn team_bot_reply(c, ask: String, text: String, session: Option<String>) -> Result<crate::sharing::network::botasks::Answered, String> {
         crate::sharing::network::botasks::reply(&c.engine, caller_session(c)?.as_deref(), session.as_deref(), &ask, &text).map_err(words)
