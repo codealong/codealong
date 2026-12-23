@@ -802,11 +802,12 @@ fn most_worked(home: &HomeIndex<'_>, sessions: Vec<&PrSession>, key: &str, links
 /// `pr_primary` ranks them: news on it that asks for work brings that one back (nudges.rs
 /// `stopped_primaries`), as a reply of yours would, while what was made for it is still kept. Not
 /// an automatic review, nor a helper: nobody comes back to a helper; nor one moved to another
-/// account (`Session::moved_to`), whose copy went on with its work. A PR that has ended keeps none,
-/// as one whose sessions are all Archived does.
+/// account (`Session::moved_to`), whose copy went on with its work; nor a bot's own session
+/// (`Session::bot`), whose retirement marks it Done and must never bring it back as a session of
+/// yours. A PR that has ended keeps none, as one whose sessions are all Archived does.
 pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, now: i64) {
     let home = HomeIndex::new(lanes);
-    let done = |k: &str| home.get(k).is_some_and(|(_, s)| is_done(s, now) && s.helper.is_none() && s.moved_to.is_none());
+    let done = |k: &str| home.get(k).is_some_and(|(_, s)| is_done(s, now) && s.helper.is_none() && s.moved_to.is_none() && s.bot.is_none());
     for p in prs.iter_mut().filter(|p| p.primary.is_none() && p.state.is_open()) {
         let key = crate::prlinks::pr_key(&p.key);
         let found = most_worked(&home, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
@@ -1386,6 +1387,11 @@ mod tests {
         // went on with the work.
         let moved = lane(vec![Session { moved_to: Some("copy".into()), ..s("original", NOW - 7_200_000) }, s("copy", NOW - 3_600_000)]);
         assert_eq!(primary(&moved, PrState::Open).1.as_deref(), Some("copy"));
+        // Nor a bot's retired/done session, which must never come back out of Done for a PR nudge.
+        let retired_bot = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 7, current: false, ..Default::default() }), ..s("bot-7", NOW - 3_600_000) };
+        assert_eq!(primary(&lane(vec![retired_bot]), PrState::Open), (None, None, None));
+        let done_current_bot = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 8, current: true, ..Default::default() }), ..s("bot-8", NOW - 3_600_000) };
+        assert_eq!(primary(&lane(vec![done_current_bot]), PrState::Open), (None, None, None));
     }
 
     /// From a real PR: one session opened a small PR from its worktree, with a quiet

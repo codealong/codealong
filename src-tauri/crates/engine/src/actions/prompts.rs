@@ -832,7 +832,7 @@ pub(super) fn to_outgrown_bot(engine: &Handle, from: &From, key: &str, text: &st
 /// `to_outgrown_bot` has it, and for one at work, which takes it into its turn.
 pub(super) fn to_bot_gone_on(engine: &Handle, from: &From, key: &str, text: &str, support: &std::path::Path, cfg: impl FnOnce() -> Result<std::sync::Arc<config::Config>, String>) -> Option<Result<send::Sent, String>> {
     let (board, archived) = engine.snapshot();
-    let bot = crate::bots::gone_on_from(&board, key)?;
+    let bot = crate::bots::gone_on_from_in(&board, &archived, key)?;
     let (_, session) = board.session(key).or_else(|| archived.get(key))?;
     if session.live && crate::automate::in_turn(session) {
         return None;

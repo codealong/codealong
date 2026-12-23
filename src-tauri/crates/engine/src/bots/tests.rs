@@ -373,9 +373,22 @@ fn the_session_a_bot_kept_going_is_still_its_own_once_marked_done() {
 #[test]
 fn a_bot_has_not_gone_on_from_the_session_it_keeps_going() {
     let item = Item { bot: bot("b-1", "security"), session: Some("now".into()), kept: Some("now".into()), past: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Item::default() };
-    let board = Board { lanes: vec![lane("/r", vec![session("now")])], bots: vec![item], ..Board::default() };
+    let moved_past = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), n: 1, current: false, ..Default::default() }), ..session("one-copy") };
+    let archived_copy = Session { archived: true, ..Session { bot: moved_past.bot.clone(), ..session("one-copy-archived") } };
+    let mut board = Board { lanes: vec![lane("/r", vec![session("now"), moved_past, archived_copy])], bots: vec![item], ..Board::default() };
+    let archived = crate::archived::ArchivedIndex::extract(&mut board);
     assert!(gone_on_from(&board, "now").is_none());
     assert_eq!(gone_on_from(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert_eq!(had(&board, "one-copy").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert_eq!(gone_on_from(&board, "one-copy").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert_eq!(gone_on_from_in(&board, &archived, "one-copy-archived").map(|b| b.bot.id.as_str()), Some("b-1"));
+    // An unarchived `kept` session on the board is still live even if `Item::session` wasn't set.
+    let kept_only = Board {
+        lanes: vec![lane("/r", vec![session("now")])],
+        bots: vec![Item { bot: bot("b-1", "security"), kept: Some("now".into()), ..Item::default() }],
+        ..Board::default()
+    };
+    assert!(gone_on_from(&kept_only, "now").is_none());
 }
 
 #[test]
