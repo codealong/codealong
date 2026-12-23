@@ -5,62 +5,77 @@
       return b.getAttribute('aria-label') === text || (b.querySelector('.ca-nav-label') || b).textContent.trim() === text;
     });
   }
-  function results(n) { return waitFor(function () {return all('.ca-team-inbox .ca-team-result').length === n;}); }
-  function row(text) { return all('.ca-team-inbox .ca-team-result').find(function (b) {return b.textContent.includes(text);}); }
+  function results(n) { return waitFor(function () {return all('.ca-team-inbox .ca-teamrow').length === n;}); }
+  function row(text) { return all('.ca-team-inbox .ca-teamrow').find(function (b) {return b.textContent.includes(text);}); }
   function enter(el, value) {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value);
     el.dispatchEvent(new Event('input', {bubbles: true}));
   }
+  // A row is picked as a list's is, on the press.
+  function pickRow(el) { el.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0})); }
+  // Its project and what it shows are in View, over the list.
+  function view(words) { return waitFor(function () { return viewChoice(words, 'Show'); }).then(function (b) { b.click(); return closeView(); }); }
+  function closeView() { if (q('.ca-viewmenu-pop')) q('.ca-viewmenu-btn').click(); return waitFor(function () { return !q('.ca-viewmenu-pop'); }); }
+  function team(name) {
+    if (!q('.ca-viewmenu-pop')) q('.ca-viewmenu-btn').click();
+    return waitFor('.ca-viewmenu-pop select').then(function (el) { el.value = name; el.dispatchEvent(new Event('change', {bubbles: true})); return closeView(); });
+  }
+  function unread() { return all('.ca-team-main .ca-whose button').find(function (b) { return /^Unread/.test(b.textContent); }); }
   await results(8);
   check('project teams grouped below Team', all('.ca-team-fold').length === 2 && !!q('.ca-win-bar-end .ca-barplace'));
-  check('newest conversation per room', row('fresh account') === q('.ca-team-result') && !row('setup flow'));
+  check('newest conversation per room', row('fresh account') === q('.ca-teamrow') && !row('setup flow'));
   check('aggregating leaves unread alone and has no presence', !window.inboxWrites.length && !window.inboxReads.some(function (r) {return r.presence;}));
-  button('Unread').click(); await results(4);
-  button('Mentions').click(); await results(2);
+  check('Unread counts them', unread().textContent === 'Unread 4', unread().textContent);
+  unread().click(); await results(4);
+  await view('Mentions'); await results(2);
   check('mentions across teams', !!row('onboarding') && !!row('receipt'));
-  button('All').click(); await results(8);
-  var project = q('.ca-team-head select');
-  project.value = 'Kestrel';
-  project.dispatchEvent(new Event('change', {bubbles:true}));
+  button('All', '.ca-team-main .ca-whose').click(); await results(8);
+  await team('Kestrel');
   await results(4);
-  var mark = button('Mark all read');
-  mark.focus();
-  var bounds = mark.getBoundingClientRect();
-  var clip = mark.closest('.ca-team-filters').getBoundingClientRect();
-  check('keyboard focus on Mark all read fits in the toolbar', document.activeElement === mark &&
-    bounds.top - clip.top >= 4 && clip.bottom - bounds.bottom >= 4 && clip.right - bounds.right >= 4);
-  row('fresh account').click();
-  await waitFor('.ca-team-detail textarea');
-  check('reply opens the right thread', q('.ca-team-detail').textContent.includes('fresh account') && q('.ca-team-head .ca-team-project').textContent.includes('Kestrel'));
+  check('Mark all read is there while something is', !!button('Mark all read'));
+  pickRow(row('fresh account'));
+  await waitFor('.ca-teampane textarea');
+  check('a thread shows beside the list', q('.ca-teampane').textContent.includes('fresh account') && q('.ca-teampane-head .ca-team-project').textContent.includes('Kestrel') && row('fresh account').classList.contains('is-selected'));
   await waitFor(function () {return window.inboxWrites.some(function (w) {return w.change.kind === 'seen';});});
   check('opening a thread only reads in its team', window.inboxWrites.every(function (w) {return w.room === 'bird' && w.change.ids.join() === 'answer';}));
   check('presence names the selected room', window.inboxReads.some(function (r) {return r.presence && r.room === 'bird';}) &&
     !window.inboxReads.some(function (r) {return r.presence && r.room !== 'bird';}));
   check('global project stays put', q('.ca-projswitch-btn').textContent.includes('All projects'));
+  check('once read it stays in the list, and the sidebar’s Team row stays lit', await waitFor(function () { return !row('fresh account').classList.contains('is-unread'); }) && all('.ca-team-inbox .ca-teamrow').length === 4 && !q('.ca-team-chat.is-active'));
+  // ⌘] goes to the next unread one, and the arrows through the list.
+  key(document.body, {key: ']', code: 'BracketRight', metaKey: true});
+  await waitFor(function () { return row('onboarding guide').classList.contains('is-selected'); });
+  check('Next goes to the next unread', q('.ca-teampane').textContent.includes('onboarding guide'));
+  var list = q('.ca-teamrows');
+  list.focus();
+  key(list, {key: 'ArrowUp'});
+  await waitFor(function () { return row('fresh account').classList.contains('is-selected'); });
+  check('↑ goes back up the list', q('.ca-teampane').textContent.includes('fresh account'));
   button('Team settings').click();
   await waitFor('.ca-team-settings .ca-tabs');
-  check('settings leave both panes in place', !!q('.ca-team-detail textarea') && q('.ca-team-settings .ca-dialog-head').textContent.includes('Kestrel'));
+  check('settings leave both panes in place', !!q('.ca-teampane textarea') && q('.ca-team-settings .ca-dialog-head').textContent.includes('Kestrel'));
   button('Sharing', '.ca-team-settings').click();
   await waitFor('#ca-team-options-sharing:not([hidden])');
   check('publishing still requires a preview', !!button('Preview sharing', '.ca-team-settings'));
   button('Close', '.ca-team-settings').click();
-  button('Back to list').click();
+  key(list, {key: 'Escape'});
+  await waitFor(function () { return !q('.ca-teampane'); });
   await results(4);
-  check('return keeps the filter', q('.ca-team-head select').value === 'Kestrel');
-  project = q('.ca-team-head select');
-  project.value = '';
-  project.dispatchEvent(new Event('change',{bubbles:true}));
+  check('putting it away keeps the filter', q('.ca-viewmenu-btn').textContent.includes('Kestrel'));
+  await team('');
   await results(8);
-  button('Direct').click(); await results(2);
-  button('Save in Inbox', '.ca-team-entry').click();
-  button('Saved').click(); await results(1);
+  await view('Direct'); await results(2);
+  pickRow(row('Mac mini'));
+  await waitFor('.ca-teampane');
+  button('Save', '.ca-teampane').click();
+  await view('Saved'); await results(1);
   check('saving a shared id is local to one room', !!row('Mac mini'));
-  button('Direct').click(); await results(2);
-  row('Mac mini').click();
+  await view('Direct'); await results(2);
+  row('Mac mini').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
   var box = await waitFor('.ca-team-main textarea');
   enter(box, 'Northwind draft');
   button('Back to list').click(); await results(2);
-  row('mobile changes').click();
+  row('mobile changes').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
   box = await waitFor('.ca-team-main textarea');
   check('same person in different rooms has separate drafts', box.value === '' && box.getAttribute('aria-placeholder').includes('Kestrel'));
   enter(box, 'For Kestrel @Sam @Maya');
@@ -69,19 +84,19 @@
   check('only the DM recipient can be mentioned', sent.change.post.mention.join() === 'sam');
   check('DM stays with the source room', sent.project === 'Kestrel' && sent.room === 'bird' && sent.change.post.topic.to === 'sam');
   button('Back to list').click(); await results(2);
-  row('Mac mini').click();
+  row('Mac mini').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
   box = await waitFor('.ca-team-main textarea');
   check('draft restored', box.value === 'Northwind draft');
   check('no separate work list in the rollup', !button('Shared work'));
   // Threads is a tab on Team's own page, which Back to list goes to from a conversation.
   button('Back to list').click();
   (await waitFor(function () { return button('Threads', '.ca-team-tabs'); })).click(); await results(1);
-  check('thread rollup identifies the source', row('fresh account').textContent.includes('Kestrel'));
+  check('thread rollup names its first message, and its team', row('fresh account').textContent.includes('setup flow') && row('fresh account').querySelector('.ca-team-project').title === 'Kestrel');
   button('Search messages').click();
   var query = await waitFor('.ca-team-picker input');
   enter(query, 'setup flow');
-  await waitFor(function () {return all('.ca-team-picker .ca-team-result').length === 1;});
-  check('search reaches older messages', q('.ca-team-picker .ca-team-result').textContent.includes('setup flow'));
+  await waitFor(function () {return all('.ca-team-picker .ca-teamrow').length === 1;});
+  check('search reaches older messages', q('.ca-team-picker .ca-teamrow').textContent.includes('setup flow'));
   button('Close', '.ca-team-picker').click();
   button('Kestrel team settings').click();
   await waitFor('.ca-team-settings');
@@ -99,9 +114,9 @@
   var error = await waitFor('.ca-team-picker [role="alert"]');
   check('shows a failed action in the dialog', error.textContent.includes('Channel already exists'));
   button('Close', '.ca-team-picker').click();
-  button('Inbox').click(); await results(2);
+  button('Inbox', '.ca-team-tabs').click(); await results(2);
   check('leaving the dialog clears the error', !q('.ca-team [role="alert"]'));
-  button('All').click(); await results(8);
+  button('All', '.ca-team-main .ca-whose').click(); await results(8);
   var previousBadge = Number(button('Team').querySelector('.ca-nav-badge').textContent);
   window.addTeamWithoutCheckout();
   button('Start or join a team').click();
@@ -117,7 +132,7 @@
   }) && !!button('Invite person', '.ca-team-settings'));
   button('Close', '.ca-team-settings').click();
   await results(9);
-  check('an unchecked-out project still has a team', !!button('Orchard team settings') && row('Ready before checkout').textContent.includes('Orchard'));
+  check('an unchecked-out project still has a team', !!button('Orchard team settings') && row('Ready before checkout').querySelector('.ca-team-project').title === 'Orchard');
   check('its unread messages count in the Team badge', Number(button('Team').querySelector('.ca-nav-badge').textContent) === previousBadge + 1);
   q('.ca-side-config').click();
   (await waitFor(function () {return button('Projects');})).click();

@@ -7137,24 +7137,30 @@ nothing.
 ## Project teams
 
 Team's channels and people are in the sidebar below **Team**, whichever view shows, and its
-people's faces on the folded rail. Open **Team** itself for its **Inbox** and **Threads**, the tabs
-across its page. With **All projects** selected, **Inbox**
-shows the latest message in each conversation across your teams, newest first. Each row
-names the project. Teams stay in this list even if there are no local checkouts yet.
-**Unread** shows the latest unread message in each conversation, even
-when a newer message is already read. **Mentions** and **Saved** show individual messages.
-**Direct** groups private messages by person within each team.
+people's faces on the folded rail. Open **Team** itself for its **Inbox** and **Threads**, at the
+start of the bar over its list. With **All projects** selected, **Inbox**
+has a line for each conversation across your teams, by day, at its latest message, and one more for
+each thread with replies you haven't read. A blue dot marks what's unread, and the picture at the
+line's end its project. Teams stay in this list even if there are no local checkouts yet.
+**Unread** leaves only what you haven't read. **Threads** lists each discussion with replies by the
+message it began with.
 
-Use the project selector beside **Inbox** or **Threads** to narrow the list
+A click shows the conversation beside the list, with its box, and it's read once it shows there.
+**↑** and **↓** go through the list, **⌘]** goes to the next unread one, **Esc** puts the conversation
+away, and **Save** keeps its message under Saved. A double-click, **Enter** or **Open** goes to its own
+page, and for a session's discussion to the session in **Sessions**.
+
+**View** has what the list shows: **Mentions** and **Saved** list single messages, and **Direct** only
+direct messages. Its team choice narrows the list
 without changing the project selected elsewhere in the app. Expand a project in the
 sidebar to see its channels and direct messages. **New message** groups destinations by
 project. A conversation, its replies and saved messages always belong to one team, even
-if the same people share another project. Go back with the arrow beside the project name
-to return to the filtered list. Unsent drafts stay in this window while you switch conversations.
+if the same people share another project. On a conversation's own page, the arrow beside the project
+name goes back to the filtered list. Unsent drafts stay in this window while you switch conversations.
 
 Opening the combined list leaves messages unread and shares no viewing activity. The
-Team badge includes unread messages and pending requests. To mark a whole team read,
-select the project in the inbox and choose **Mark all read**.
+Team badge includes unread messages and pending requests. **Mark all read**, the tick over the list,
+marks every team it lists, or the one picked in View.
 
 A team puts everyone's shared work in one project. Each person keeps a normal local project,
 which can have a different name, folders and checkouts on their machine. A team belongs to
@@ -7346,8 +7352,8 @@ the session is read only for you.
 
 The list never loads conversation text: a session's turns are read from its computer only when
 you open it. An offline team keeps the last shared activity, and the conversation can open again
-once its computer reconnects. A session's discussion in **Team** (a row in Inbox, a link in a
-message) opens the session in **Sessions**, its person picked too.
+once its computer reconnects. A session's discussion in **Team** (a link in a
+message, or Open session on a row's) opens the session in **Sessions**, its person picked too.
 
 ### Check for overlapping work
 
@@ -7479,7 +7485,7 @@ Use a build with team todos on each computer to plan together.
 - Type **@** to choose a teammate: the box lists the teammates whose names start with what
   follows, as **/** lists skills in a session's box. **↑** and **↓** choose, **Tab** completes a
   name. A unique first name or full name works regardless of capitalization. Channels, replies, session and PR discussions
-  deliver mentions to **Team › Mentions**. A direct message can only mention its recipient.
+  deliver mentions to Team's Inbox, under **View › Mentions**. A direct message can only mention its recipient.
   A new mention in a team todo title or description also posts that field to **#general**.
   Assignment is separate.
 - In a published session's agent prompt, naming a teammate with **@** offers **Comment for the

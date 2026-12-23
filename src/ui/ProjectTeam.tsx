@@ -241,6 +241,15 @@ function useTeamPage(shown: boolean) {
   return [list, setList] as const;
 }
 
+/** The team whose conversation shows: on its own page, or beside Inbox or Threads (`Place.peek`), which
+ *  leaves the list and the sidebar's Team row as they are. */
+function showing(rooms: RoomProps[], chosen: Place | null | undefined, all: boolean): { beside?: RoomProps; current?: RoomProps } {
+  if (chosen === null) return {};
+  if (!chosen) return { current: all ? undefined : rooms[0] };
+  const at = rooms.find((r) => r.view.room === chosen.room && r.project === chosen.project);
+  return chosen.peek ? { beside: at } : { current: at };
+}
+
 function Controller({ project: scope, projects, children, bots, draft, shown, show, personal, showSession, ask, asked, report }: Props) {
   const all = scope === ALL_PROJECTS;
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
@@ -328,6 +337,11 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
       open, place, pick: (picker) => pick(picker, [view.room]), drafts, covered,
       draft: (target, text) => draft(project, target, text),
       back: () => browse(list), settings: (tab) => manage(project, tab),
+      peek: (row) => {
+        clear();
+        feeds.stopTyping();
+        setPlace(row ? {project, room: view.room, to: row.topic, message: row.message, thread: row.thread, peek: row.key} : null);
+      },
       saved: bookmarks, save: (id) => {
         const next = bookmarks.includes(id) ? bookmarks.filter((i) => i !== id) : [...bookmarks, id];
         writeStored(key, strings, next);
@@ -343,8 +357,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     const v = feeds.feeds.get(p)?.view;
     return v && !v.waiting ? [roomFor(p, v)] : [];
   });
-  const current = chosen ? rooms.find((r) => r.view.room === chosen.room && r.project === chosen.project)
-    : chosen === undefined && !all ? rooms[0] : undefined;
+  const { beside, current } = showing(rooms, chosen, all);
   useTeamAsk({ ask, asked, rooms, feeds, reads: selected, drafts, report });
   const available = feeds.index.counts ? names.filter((p) => !selected.includes(p)) : [];
   const badge = selected.reduce((n, p) => {
@@ -363,7 +376,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   }
   const loading = feeds.loading;
   const problems = [feeds.index.error, ...selected.map((p) => error(p) && p + ' · ' + error(p))].filter(Boolean);
-  const page = <TeamContent {...{all, rooms, current, list, browse, filter, setFilter, mask, setMask, scroll, loading}} errors={problems}
+  const page = <TeamContent {...{all, rooms, current, beside, list, browse, filter, setFilter, mask, setMask, scroll, loading}} errors={problems}
     waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
@@ -397,6 +410,8 @@ export interface RoomProps {
   onType: (topic: TeamTopic) => void;
   place: Place;
   detail: (to?: Place['detail'], sideReply?: string) => void;
+  /** Shows a conversation beside Inbox or Threads, by its row; none puts it away. */
+  peek: (row?: {key: string; topic: TeamTopic; message: string; thread: boolean}) => void;
   pick: (picker: Picker) => void;
   settings: (tab?: Tab) => void;
   back: () => void;
@@ -468,11 +483,12 @@ export function BotMark({view, id}: {view: TeamView; id: string}) {
   return <span className="ca-team-face is-bot" title="A bot">{emoji || <Icon name="robot" size={16} />}</span>;
 }
 
-export function ProjectTag({project}: {project: string}) {
+/** A team's project: its picture, or its first letter, and its name, which `bare` leaves to the tooltip. */
+export function ProjectTag({project, bare = false}: {project: string; bare?: boolean}) {
   const icons = useContext(ProjectIcons);
   return <span className="ca-team-project" title={project}>
     <ProjectIcon src={icons.get(project)} size={16} fallback={<span aria-hidden="true">{Array.from(project)[0]?.toUpperCase()}</span>} />
-    <strong>{project}</strong>
+    {!bare && <strong>{project}</strong>}
   </span>;
 }
 

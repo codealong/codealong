@@ -269,7 +269,8 @@
 .ca-prpanel > .ca-reply-queue,
 .ca-todoinsp > .ca-reply-queue,
 .ca-laneinsp > .ca-reply-queue,
-.ca-schedinsp > .ca-reply-queue {
+.ca-schedinsp > .ca-reply-queue,
+.ca-teampane > .ca-reply-queue {
   padding: 4px 12px 4px var(--space-4);
 }
 .ca-reply .ca-thread {

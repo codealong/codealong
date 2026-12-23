@@ -16,6 +16,8 @@ export interface Place {
   thread?: boolean;
   detail?: TeamTopic;
   sideReply?: string;
+  /** The row of Inbox or Threads it shows beside (team.ts `InboxRow.key`), the list staying up. */
+  peek?: string;
 }
 
 interface Feed { view?: TeamView | null; error?: string }
