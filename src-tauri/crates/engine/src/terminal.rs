@@ -2144,8 +2144,9 @@ mod tests {
     fn what_a_run_printed_waits_while_a_non_hosted_session_waits_at_a_prompt() {
         let scratch = crate::fixtures::scratch("terminal-prompt-hold");
         TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
-        let support = scratch.join("support");
-        let _ = std::fs::create_dir_all(&support);
+        let support_dir = scratch.join("support");
+        let _ = std::fs::create_dir_all(&support_dir);
+        let support = support_dir.as_path();
         let key = "claude:claude:terminal-prompt-hold-test";
         let run = Run { id: "run-prompt-held".into(), session: key.into(), command: "npm test".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: 1_000, reports: true, ..Default::default() };
         write_folder(&dir(&run.id), &run, Duration::ZERO).unwrap();
@@ -2170,7 +2171,7 @@ mod tests {
         };
         let hold_on = |board: &crate::model::Board, kept_by: Option<String>| {
             let waits_prompt = session_waits_on_prompt(board, key);
-            move |_k: &str, waited: Option<&str>| report_hold_for(&support, kept_by.clone(), waits_prompt, waited)
+            move |_k: &str, waited: Option<&str>| report_hold_for(support, kept_by.clone(), waits_prompt, waited)
         };
 
         let waiting_board = board_with(waiting.clone());
@@ -2189,7 +2190,7 @@ mod tests {
         // If a bot keeping the session has since moved away (gone in bots/home journal), drop wins
         // over the prompt marker even when `waited` holds `WAITS_ON_PROMPT`.
         std::fs::write(support.join("bot-moves.json"), r#"{"gone":["b-gone"]}"#).unwrap();
-        assert_eq!(report_hold_for(&support, Some("b-gone".into()), true, Some(WAITS_ON_PROMPT)), Hold::Drop);
+        assert_eq!(report_hold_for(support, Some("b-gone".into()), true, Some(WAITS_ON_PROMPT)), Hold::Drop);
 
         // Once the prompt is answered, the held output is delivered and marked reported.
         let answered_board = board_with(answered);
