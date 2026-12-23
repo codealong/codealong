@@ -28,6 +28,10 @@ use super::PageView;
 use crate::geometry::{Rect, Screen};
 use crate::panel::{Config, Level, Top};
 
+/// Windows has no macOS automatic mouse-scrollbar switch; CSS (`src/styles/base.css`) styles
+/// WebView2's scrollbars thin and muted.
+pub fn prefer_overlay_scrollbars() {}
+
 /// The process's first thread, which runs `main` and Tauri's event loop: the one whose creation
 /// time is earliest among this process's threads, found once.
 fn main_thread_id() -> Option<u32> {

@@ -82,6 +82,10 @@
   padding: var(--space-2) 0;
   box-sizing: border-box;
   overflow: hidden auto;
+  scrollbar-width: none;
+}
+.ca-rail::-webkit-scrollbar {
+  display: none;
 }
 .ca-rail-btn {
   position: relative;

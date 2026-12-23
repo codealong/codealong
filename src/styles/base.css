@@ -68,6 +68,15 @@ body {
   user-select: none;
   cursor: default;
 }
+/* On Windows and Linux, scrollbars aren't macOS's floating overlay bars: keep them thin and
+   muted to the theme, at zero specificity so compact strips that hide theirs still win. */
+:where(.is-windows, .is-linux) {
+  scrollbar-color: var(--line-strong) transparent;
+}
+:where(.is-windows, .is-linux) * {
+  scrollbar-width: thin;
+}
+
 input,
 textarea {
   -webkit-user-select: text;

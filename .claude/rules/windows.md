@@ -73,8 +73,17 @@ links macOS opens with it) is in `tauri.md`.
   AppKit's became-key and resigned-key notifications, follow it (os/windows `has_keys`,
   `src/terminals.ts` `hasKeys`). A WKWebView takes mouse moves
   from its own tracking area, active always with classic scroll bars and in the key window with
-  overlay ones, and has no `mouseMoved:` to call: a test would send them with
-  `_simulateMouseMove:`.
+  overlay ones (`WebViewImpl::trackingAreaOptions`), and has no `mouseMoved:` to call: a test
+  would send them with `_simulateMouseMove:`. With overlay scroll bars, AppKit's
+  `-[NSWindow(NSEventRouting) _updateMouseMovedState]` turns `_wantsMouseMoveEventsInBackground`
+  off even while our `isKeyWindow` override keeps WebKit's `ActiveInKeyWindow` area enabled
+  (checked on macOS 27.2.1, 2026-12-23). Because `lib.rs::run` calls
+  `os::windows::prefer_overlay_scrollbars` before Tauri builds `NSApplication` (overriding
+  `AppleShowScrollBars` to `"WhenScrolling"` in `NSArgumentDomain` when System Settings is on
+  Automatic, while leaving an explicit `"Always"` alone), `panel::make` attaches a silent
+  `ActiveAlways` tracking area (`attach_background_tracking`, removed in `unmake`) to every
+  panel whose `keys != Keys::Always`, keeping `_wantsMouseMoveEventsInBackground` on. Switching
+  System Settings to `"Always"` while Codealong is running takes effect on relaunch.
 - A window ordered front is scaled in by AppKit over a fifth of a second unless its
   `animationBehavior` is none (`panel::no_animation`; `CGWindowListCopyWindowInfo` reports its
   bounds smaller meanwhile). What another process draws can be seen without the screen:
@@ -269,3 +278,8 @@ links macOS opens with it) is in `tauri.md`.
   waiting window (`side_frame`), that it takes the keyboard as it shows, that its strip's top
   line drags it, and that it comes back at launch. The preview shows the window's page and the
   commands it and the box it left send (`side-window-check.js`).
+- Not yet checked by hand (2026-12-23): background hover and tooltips in the floating bar, docked
+  notch, peek, kept sessions and desktop cards under `prefer_overlay_scrollbars` with a real
+  pointer while another app is active (`os/windows/macos.rs` `attach_background_tracking`). The
+  ObjC harness confirmed `_wantsMouseMoveEventsInBackground` stays on with the extra
+  `ActiveAlways` area and `WKWebView` drops its 17px gutter to 0 under `NSArgumentDomain`.

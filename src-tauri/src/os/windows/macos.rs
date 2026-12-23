@@ -6,13 +6,13 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{c_void, CString};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObjectProtocol, Sel};
-use objc2::{msg_send, sel, ClassType, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSGlassEffectView, NSGlassEffectViewStyle, NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDidBecomeKeyNotification, NSWindowLevel, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask};
-use objc2_foundation::{NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{msg_send, sel, AnyThread, ClassType, MainThreadMarker};
+use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSGlassEffectView, NSGlassEffectViewStyle, NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSStatusWindowLevel, NSTrackingArea, NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDidBecomeKeyNotification, NSWindowLevel, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask};
+use objc2_foundation::{NSArgumentDomain, NSMutableDictionary, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use tauri::WebviewWindow;
 
 use super::PageView;
@@ -148,6 +148,114 @@ fn class(keys: Keys, unconstrained: bool) -> &'static AnyClass {
     made
 }
 
+/// Keeps macOS overlay scrollbars on in this process when System Settings › Appearance › Show
+/// scroll bars is at its automatic default (unset or `"Automatic"`), so plugging in a wheel mouse
+/// doesn't turn every scrollable pane into a 17px permanent track. An explicit `"Always"` (often
+/// chosen for accessibility) or `"WhenScrolling"` is left alone. Must run before Tauri builds
+/// `NSApplication` and its `WKWebView`s; lives only in the volatile `NSArgumentDomain` (never
+/// written to the app's plist), so switching System Settings to `"Always"` while Codealong is
+/// running takes effect after a relaunch.
+pub fn prefer_overlay_scrollbars() {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let current = defaults.stringForKey(&NSString::from_str("AppleShowScrollBars")).map(|s| s.to_string());
+    prefer_overlay_scrollbars_for(&defaults, current.as_deref());
+}
+
+/// Applies the `NSArgumentDomain` override on `defaults` when `current` says macOS is on
+/// Automatic, keeping any other entries in `NSArgumentDomain` intact.
+fn prefer_overlay_scrollbars_for(defaults: &NSUserDefaults, current: Option<&str>) {
+    if !super::should_force_overlay(current) {
+        return;
+    }
+    // SAFETY: NSArgumentDomain is a constant Foundation string, and NSString implements NSCopying
+    // and is an NSObject subclass.
+    unsafe {
+        let existing = defaults.volatileDomainForName(NSArgumentDomain);
+        let merged = NSMutableDictionary::dictionaryWithDictionary(&existing);
+        let key = NSString::from_str("AppleShowScrollBars");
+        let value = NSString::from_str("WhenScrolling");
+        merged.setObject_forKey(&*value, ProtocolObject::from_ref(&*key));
+        defaults.setVolatileDomain_forName(&merged, NSArgumentDomain);
+    }
+}
+
+/// The silent owner class for the panel tracking area that keeps background mouse moves flowing
+/// under overlay scrollbars (`attach_background_tracking`): handles the callbacks with no-ops so
+/// it never duplicates WebKit's own event handling.
+fn tracking_owner_class() -> &'static AnyClass {
+    extern "C" fn ignore(_: &AnyObject, _: Sel, _: *const AnyObject) {}
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let name = c"CodealongTrackingOwner";
+        match ClassBuilder::new(name, NSObject::class()) {
+            Some(mut builder) => {
+                // SAFETY: matches NSResponder's mouse-tracking callbacks (`- (void)mouse…:(NSEvent *)`).
+                unsafe {
+                    builder.add_method(sel!(mouseMoved:), ignore as extern "C" fn(_, _, _));
+                    builder.add_method(sel!(mouseEntered:), ignore as extern "C" fn(_, _, _));
+                    builder.add_method(sel!(mouseExited:), ignore as extern "C" fn(_, _, _));
+                }
+                builder.register()
+            }
+            None => AnyClass::get(name).unwrap_or(NSObject::class()),
+        }
+    })
+}
+
+/// A process-lifetime silent owner for panel tracking areas: `NSTrackingArea` keeps an unretained
+/// pointer to its owner, so keeping one instance alive on the main thread ensures it never dangles.
+fn tracking_owner() -> Retained<NSObject> {
+    thread_local! {
+        static OWNER: OnceCell<Retained<NSObject>> = const { OnceCell::new() };
+    }
+    OWNER.with(|cell| {
+        cell.get_or_init(|| {
+            let cls = tracking_owner_class();
+            // SAFETY: `cls` is a subclass of NSObject (or NSObject itself) whose `new` returns a
+            // retained instance.
+            unsafe { msg_send![cls, new] }
+        })
+        .clone()
+    })
+}
+
+/// Builds the `ActiveAlways` tracking area that keeps AppKit requesting background mouse moves
+/// when WebKit switches its own tracking area to `ActiveInKeyWindow` under overlay scrollbars
+/// (windows.md).
+fn background_tracking_area() -> Retained<NSTrackingArea> {
+    let owner = tracking_owner();
+    let options = NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::InVisibleRect;
+    // SAFETY: `owner` lives in `OWNER` for the process lifetime and implements the tracking
+    // callbacks; `unmake` also removes the area from its view before teardown.
+    unsafe { NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), NSRect::ZERO, options, Some(&*owner), None) }
+}
+
+thread_local! {
+    /// The silent `ActiveAlways` tracking area attached to each background-hovering panel's
+    /// content view (`make`, removed in `unmake`), keyed by its NSWindow address.
+    static TRACKING: RefCell<HashMap<usize, Retained<NSTrackingArea>>> = RefCell::new(HashMap::new());
+}
+
+fn attach_background_tracking(n: &NSWindow) {
+    let Some(view) = n.contentView() else { return };
+    let key = n as *const NSWindow as usize;
+    let area = background_tracking_area();
+    TRACKING.with(|areas| {
+        if let Some(old) = areas.borrow_mut().insert(key, area.clone()) {
+            view.removeTrackingArea(&old);
+        }
+    });
+    view.addTrackingArea(&area);
+}
+
+fn detach_background_tracking(n: &NSWindow) {
+    let key = n as *const NSWindow as usize;
+    let old = TRACKING.with(|areas| areas.borrow_mut().remove(&key));
+    if let (Some(area), Some(view)) = (old, n.contentView()) {
+        view.removeTrackingArea(&area);
+    }
+}
+
 /// The class a window had before `make` swapped it.
 pub struct Original(&'static AnyClass);
 
@@ -166,6 +274,9 @@ pub struct Original(&'static AnyClass);
 pub fn make(w: &WebviewWindow, config: Config) -> Option<Original> {
     let n = ns(w)?;
     let original = swap(n, config.keys, config.unconstrained);
+    if original.is_some() && config.keys != Keys::Always {
+        attach_background_tracking(n);
+    }
     match (config.steps, original.is_some()) {
         (Steps::Two, made) => {
             if made && config.tooltips {
@@ -219,6 +330,7 @@ fn place(n: &NSWindow, config: Config) {
 /// because it is not registered", an exception that aborts the app.
 pub fn unmake(w: &WebviewWindow, original: Original) {
     let Some(n) = ns(w) else { return };
+    detach_background_tracking(n);
     n.orderOut(None);
     engage(n, false);
     n.setStyleMask(n.styleMask() & !NSWindowStyleMask::NonactivatingPanel);
@@ -798,5 +910,56 @@ mod tests {
         let everywhere = NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle;
         assert_eq!(Spaces::Stationary.behavior(), everywhere | NSWindowCollectionBehavior::Stationary);
         assert_eq!(Spaces::Transient.behavior(), everywhere | NSWindowCollectionBehavior::Transient);
+    }
+
+    #[test]
+    fn prefer_overlay_scrollbars_sets_argument_domain_without_dropping_other_args() {
+        struct Restore(Retained<NSUserDefaults>, Retained<objc2_foundation::NSDictionary<NSString, AnyObject>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                // SAFETY: NSArgumentDomain is a constant Foundation string; restores the saved domain.
+                unsafe { self.0.setVolatileDomain_forName(&self.1, NSArgumentDomain) };
+            }
+        }
+        let defaults = NSUserDefaults::standardUserDefaults();
+        // SAFETY: NSArgumentDomain is a constant Foundation string; snapshot and restore around the test.
+        let saved = unsafe { defaults.volatileDomainForName(NSArgumentDomain) };
+        let _guard = Restore(defaults.clone(), saved);
+
+        let seed = NSMutableDictionary::<NSString, AnyObject>::new();
+        let kept_key = NSString::from_str("CodealongTestArg");
+        let kept_val = NSString::from_str("kept");
+        let bar_key = NSString::from_str("AppleShowScrollBars");
+        unsafe {
+            seed.setObject_forKey(&*kept_val, ProtocolObject::from_ref(&*kept_key));
+            defaults.setVolatileDomain_forName(&seed, NSArgumentDomain);
+        }
+
+        // Explicit Always / WhenScrolling leave NSArgumentDomain untouched.
+        prefer_overlay_scrollbars_for(&defaults, Some("Always"));
+        prefer_overlay_scrollbars_for(&defaults, Some("WhenScrolling"));
+        let after_explicit = unsafe { defaults.volatileDomainForName(NSArgumentDomain) };
+        assert!(after_explicit.objectForKey(&bar_key).is_none());
+        assert!(after_explicit.objectForKey(&kept_key).is_some());
+
+        // Automatic (or unset) adds AppleShowScrollBars=WhenScrolling while preserving other args.
+        prefer_overlay_scrollbars_for(&defaults, Some("Automatic"));
+        let after_auto = unsafe { defaults.volatileDomainForName(NSArgumentDomain) };
+        let got = after_auto.objectForKey(&bar_key).and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string());
+        let kept = after_auto.objectForKey(&kept_key).and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string());
+        assert_eq!(got.as_deref(), Some("WhenScrolling"));
+        assert_eq!(kept.as_deref(), Some("kept"));
+    }
+
+    #[test]
+    fn background_tracking_area_requests_always_active_mouse_moves() {
+        let area = background_tracking_area();
+        let want = NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::InVisibleRect;
+        assert_eq!(area.options(), want);
+        let owner = area.owner().expect("tracking area has a silent owner");
+        let cls = owner.class();
+        assert!(cls.instance_method(sel!(mouseMoved:)).is_some());
+        assert!(cls.instance_method(sel!(mouseEntered:)).is_some());
+        assert!(cls.instance_method(sel!(mouseExited:)).is_some());
     }
 }
