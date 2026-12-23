@@ -316,7 +316,7 @@ export function reAskedWords(pr: Pick<PrItem, 'state' | 'mine' | 'reviewRequeste
   const mine = yourReview(pr);
   if (!mine?.current) return null;
   const t = pr.turn;
-  if (t?.kind === 'authorReplied') {
+  if (t?.kind === 'authorReplied' && !(pr.requestedAt != null && t.since != null && pr.requestedAt > t.since)) {
     const at = t.since ?? pr.requestedAt;
     return { icon: 'message-circle', text: at != null ? `${t.who} replied ${agoPhrase(at, now)}` : `${t.who} replied` };
   }
