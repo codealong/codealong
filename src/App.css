@@ -36,7 +36,7 @@
 
 .ca-win-body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w); min-height: 0; }
 
-.ca-board { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; background: var(--ground); }
+.ca-board { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; background: var(--surface); }
 /* The board and its scroller are stacking contexts of their own. Its rows are positioned (rows.css),
    and in a scroller that isn't one, WebKit gives each row it composites a layer outside the
    scroller's, which a proxy moves by the scroller's scroll position. Near the top of Sessions that
@@ -50,12 +50,10 @@
 /* Clipped to its own box by clip-path too, so the card's rounded corners (*The card*, below) hold
    over composited layers in WebKit. */
 .ca-board { clip-path: inset(0); }
-/* What scrolls under the list strip (ListBar.tsx): a scroller of its own below the strip, so its
-   scrollbar starts under the strip rather than running over it. */
+/* What scrolls under the list's head (ListBar.tsx): a scroller of its own below it, so its
+   scrollbar starts under the head rather than running over it. */
 .ca-board-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding-bottom: var(--space-6); isolation: isolate; }
-/* A list's page is the rows' own ground to its foot, so what's under the last row isn't a grey band. */
-.ca-board:not(.is-canvas):not(.is-kanban) > .ca-board-body { background: var(--surface); }
-/* On it a row (rows.css .ca-lane) is set in from the edges and rounded, so hover and selection
+/* On its page a row (rows.css .ca-lane) is set in from the edges and rounded, so hover and selection
    float on the page rather than run edge to edge, and nothing parts one row from the next but its
    own room. */
 .ca-board-body .ca-lane { margin: 0 var(--space-2); border-radius: var(--radius-md); }
@@ -312,7 +310,7 @@
    the panel's, its overflow's. It has no line round it of its own: its shadow's ring is its edge
    (shadow-card), and the line between the board and the panel is the panel's own (panel.css). */
 .ca-win--app .ca-win-body {
-  --card-r: var(--radius-md);
+  --card-r: var(--radius-sheet);
   padding-right: var(--space-2);
 }
 .ca-win--app .ca-win-body.is-panel-max {

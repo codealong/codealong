@@ -11,7 +11,8 @@ import { FinishedChip } from './InsightBits';
 import { PickKeys, PickList, PickPanel, PickRow } from './PickPanel';
 import { AccountLabel, SessionGlyph, STATUS_WORD, WorktreeChip } from './primitives';
 import { autoSnoozeIn, AUTO_SNOOZE_CHORD } from '../snooze';
-import { Hotkey, SplitHotkey, snoozeKeys } from './SessionPanel';
+import { Hotkey, SplitHotkey } from './Hotkey';
+import { snoozeKeys } from './SessionPanel';
 import type { SessionItem } from './SessionsView';
 
 interface SessionPickPanelProps {

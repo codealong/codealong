@@ -15,7 +15,6 @@ import { keysIn } from '../platform';
 import { useLatest } from '../latest';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import { enterEndsTalk } from '../talk';
-import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
 import { replyUnavailable } from '../devices';
@@ -30,7 +29,7 @@ import { AwayLine } from './AwayLine';
 import { DeviceBadge } from './DeviceBadge';
 import { AttachmentStrip } from './DescriptionEditor';
 import { BoxMenu } from './ModelMenu';
-import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
+import { BoxText, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
 import { TalkButton } from './SessionReply';
 import { placeIcon } from './StartControls';
@@ -486,7 +485,7 @@ export interface BotPanelProps {
 /** How many helper PR chips a stand-in bot's header shows before "+N", matching SessionHeader. */
 const BOT_PR_CHIPS = 3;
 
-/** A bot's panel while it has no session, as its session's would be: the strip with what's done
+/** A bot's panel while it has no session, as its session's would be: the head with what's done
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
@@ -505,23 +504,30 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
         of="this bot"
         say={said}
         buttons={lane.device ? [] : [
-          { label: acts.fresh.label, title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
-          { label: acts.pause.label, title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
-          { label: 'Edit', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
+          { label: acts.fresh.label, headIcon: 'player-play', inHead: 'main', title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
+          { label: acts.pause.label, headIcon: bot.paused ? 'clock' : 'player-pause', title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
+          { label: 'Edit', headIcon: 'pencil', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
         ]}
+        head={{
+          mark: (
+            <>
+              <SessionGlyph s={session} size={14} />
+              <SessionEmblem emblem={bot.face} of={bot.id} size={20} />
+            </>
+          ),
+          name: (
+            <>
+              <h3 className="ca-sessinsp-title" title={bot.name}>
+                {bot.name}
+              </h3>
+              {bot.status && <BotStatus status={bot.status} now={now} />}
+            </>
+          ),
+          onMenu: lane.device ? undefined : onMenu,
+          menuTitle: 'Wake it, pause its schedules, or change it',
+        }}
       />
       <header className="ca-sessinsp-head" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
-        <div className="ca-sessinsp-top">
-          <SessionGlyph s={session} size={14} />
-          <SessionEmblem emblem={bot.face} of={bot.id} size={20} />
-          <h3 className="ca-sessinsp-title" title={bot.name}>
-            {bot.name}
-          </h3>
-          {bot.status && <BotStatus status={bot.status} now={now} />}
-          <div className="ca-sessinsp-tools">
-            {!lane.device && onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Wake it, pause its schedules, or change it" onClick={(e) => onMenu(below(e.currentTarget))} />}
-          </div>
-        </div>
         <div className="ca-sessinsp-meta">
           {device && <><span>{device.name}</span><span aria-hidden="true">·</span></>}
           <span>{bot.paused ? 'Its schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>

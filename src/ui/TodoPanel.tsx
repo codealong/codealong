@@ -18,6 +18,7 @@ import { blockedBy, isOpen, itemSection, SECTION_WORD, sectionOf, STATUSES, STAT
 import type { Label, Lane, Session, Todo, TodoHint, TodoSuggested } from '../types';
 import { DescriptionEditor, useTodoDraft } from './DescriptionEditor';
 import { LaneName } from './LaneName';
+import type { PanelHeadOf } from './PanelHead';
 import { PanelSessions, TODO_PRIMARY, type ShowSession } from './PanelSession';
 import { PickList, PickPanel, PickRow } from './PickPanel';
 import { BranchLabel, Button, headerMenu, Icon, Seg } from './primitives';
@@ -88,6 +89,8 @@ export function TitleField({ value, onSave }: { value: string; onSave: (title: s
     const fit = () => {
       el.style.height = 'auto';
       el.style.height = `${el.scrollHeight + 2}px`;
+      // Past the one line a panel's head has for it, which shows the rest once it's pointed at.
+      el.toggleAttribute('data-long', el.scrollHeight > 44);
     };
     fit();
     // The same words take more lines when the field narrows: the chevron coming in beside it as
@@ -142,6 +145,9 @@ function placeNote(lane: Lane): string | null {
   return branch && branch !== lane.callsign ? middleTruncate(branch, 28) : null;
 }
 
+/** What its ⋯ says it has. */
+const MENU_HAS = 'Move, copy, archive or delete';
+
 interface TodoPanelProps {
   item: TodoItem;
   /** Every todo, in any project, for what this one waits on and what waits on it. */
@@ -185,8 +191,9 @@ interface TodoPanelProps {
   pickDue?: boolean;
   /** The picker opened for `pickDue`. */
   onPickDue?: () => void;
-  /** The strip over it in the main window (TodoStrip.tsx); a card has its own over the card. */
-  strip?: ReactNode;
+  /** Its panel's head in the main window (TodoStrip.tsx), which has its title and its menu, and
+   *  starts a session on it; a card has a strip of its own over the card. */
+  strip?: (head: PanelHeadOf) => ReactNode;
 }
 
 export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, onStart, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, onLinkMenu, onMoreMenu, onMenu, onLabelMenu, onError, hint, onDismissHint, suggest = false, projects = [], pickDue = false, onPickDue, strip }: TodoPanelProps) {
@@ -203,19 +210,23 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
   const home = item.primary?.lane ?? item.lane;
   const linkedTo = (lane: Lane) => !!item.places.find((p) => p.lane.id === lane.id)?.linked;
   const link = (e: MouseEvent<HTMLButtonElement>) => onLinkMenu(below(e.currentTarget));
+  const mark = <TodoGlyph status={todo.status} waiting={section === 'waiting'} review={section === 'review'} size={14} />;
+  const name = <TitleField value={todo.title} onSave={(title) => update({ title })} />;
 
   return (
     <aside className="ca-insp ca-todoinsp" aria-label="Todo details">
-      {strip}
+      {strip?.({ mark, name: <><h3 aria-hidden="true">{todo.title || 'Untitled'}</h3>{name}</>, onMenu: (at) => (at ? onMoreMenu(at) : onMenu?.()), menuTitle: MENU_HAS })}
       <div className="ca-insp-body">
       <header className="ca-todoinsp-head" onContextMenu={headerMenu(onMenu)}>
-        <div className="ca-todoinsp-top">
-          <TodoGlyph status={todo.status} waiting={section === 'waiting'} review={section === 'review'} size={14} />
-          <TitleField value={todo.title} onSave={(title) => update({ title })} />
-          <div className="ca-todoinsp-tools">
-            <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Move, copy, archive or delete" onClick={(e) => onMoreMenu(below(e.currentTarget))} />
+        {!strip && (
+          <div className="ca-todoinsp-top">
+            {mark}
+            {name}
+            <div className="ca-todoinsp-tools">
+              <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title={MENU_HAS} onClick={(e) => onMoreMenu(below(e.currentTarget))} />
+            </div>
           </div>
-        </div>
+        )}
         <div className="ca-todoinsp-meta">
           {/* Its section where that says more than the status switch below (Ready, Waiting, In
               review), and when it changed where that's another time than when it was added. */}
@@ -289,8 +300,9 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
       </header>
       <div className="ca-insp-actions ca-todoinsp-actions">
         {/* While its primary session runs, its line in the header shows it, and another start is
-            ⌘N or the todo's menu, so the way on isn't a button here. */}
-        {!item.primary && (
+            ⌘N or the todo's menu, so the way on isn't a button here. In the main window the
+            panel's head has Start. */}
+        {!item.primary && !strip && (
           <Button variant="primary" icon="player-play" title={keysIn('Start a session for this todo (⌘N). ⌘-click other todos in the list to start them with it, in one session.')} onClick={onStart}>
             Start session
           </Button>

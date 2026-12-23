@@ -5,8 +5,8 @@
 // (PrPickPanel.tsx) and todos (TodoPanel.tsx `TodoPickPanel`).
 
 import type { ReactNode } from 'react';
-import { below } from '../contextMenu';
-import { Button, cx, headerMenu, Icon } from './primitives';
+import { PanelHead } from './PanelHead';
+import { cx, Icon } from './primitives';
 import { keysIn } from '../platform';
 
 interface PickPanelProps {
@@ -32,22 +32,28 @@ interface PickPanelProps {
 export function PickPanel({ label, icon, head, help, moreTitle, onMoreMenu, actions, children }: PickPanelProps) {
   return (
     <aside className="ca-insp ca-pick" aria-label={label}>
-      <header className="ca-pick-header" onContextMenu={headerMenu(() => onMoreMenu())}>
-        <div className="ca-insp-title">
-          <Icon name={icon} size={14} />
-          <span className="ca-tag">Selected</span>
-          <Button variant="ghost" size="sm" icon="dots" aria-label="More" title={moreTitle} className="ca-pick-more" onClick={(e) => onMoreMenu(below(e.currentTarget))} />
-        </div>
-        <h2 className="ca-pick-head">{head}</h2>
+      <PanelHead
+        mark={<Icon name={icon} size={16} />}
+        name={
+          <>
+            <h2 className="ca-pick-head">{head}</h2>
+            <span className="ca-tag">Selected</span>
+          </>
+        }
+        of="them"
+        onMenu={onMoreMenu}
+        menuTitle={moreTitle}
+      />
+      <div className="ca-insp-body">
         <p className="ca-pick-help">{keysIn(help)}</p>
-      </header>
-      {actions}
-      {children}
+        {actions}
+        {children}
+      </div>
     </aside>
   );
 }
 
-/** The strip of what's done to all of them, the one a session's panel has over its box
+/** The strip of what's done to all of them, the one a session's card has over its header
  *  (SessionPanel.tsx `Hotkey`), at the panel's start. */
 export function PickKeys({ children }: { children: ReactNode }) {
   return (

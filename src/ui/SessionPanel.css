@@ -104,7 +104,7 @@
   min-width: 40px;
   --oneline-room: calc(100cqw + 12px);
 }
-/* One line, at the strip's end. Where the strip is too short for them all (a session's panel, the
+/* One line, at the strip's end. Where the strip is too short for them all (the notch, the
    waiting window at its narrowest), the ones it hasn't room for are in its ⋯ menu instead, from
    the last, as SessionPanel.tsx `fitFor` measures it. */
 .ca-hotkeys {
@@ -262,16 +262,6 @@
   flex: none;
   width: calc(80px / var(--card-zoom, 1) - 20px);
   height: 22px;
-}
-/* Over every main-window panel (Sessions, PRs, Todo, Worktrees, Schedules): lined up with the
-   panel's header, sitting above its scrolling body rather than inside it. */
-.ca-sessinsp .ca-reply-queue,
-.ca-prpanel > .ca-reply-queue,
-.ca-todoinsp > .ca-reply-queue,
-.ca-laneinsp > .ca-reply-queue,
-.ca-schedinsp > .ca-reply-queue,
-.ca-teampane > .ca-reply-queue {
-  padding: 4px 12px 4px var(--space-4);
 }
 .ca-reply .ca-thread {
   --thread-edge: var(--space-3);

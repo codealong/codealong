@@ -85,7 +85,7 @@
         if (ls.some(function (l) { return !!q('.ca-psline-primary', l); })) {
           marked++;
           if (ls.some(function (l) { return !!q('.ca-sessinsp-lane', l); })) apart++;
-          if (!primaryLeads(ls)) wrong.push(q('.ca-prinsp-head .ca-insp-call').textContent);
+          if (!primaryLeads(ls)) wrong.push(q('.ca-prpanel .ca-insp-call').textContent);
         }
         return step(i + 1);
       });

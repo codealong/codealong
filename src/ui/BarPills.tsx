@@ -211,7 +211,7 @@ export function SnoozedPill({ items, now, onOpen, measure }: { items: BarSnoozed
           : undefined
       }
     >
-      <Icon name="zzz" size={12} stroke={1.75} />
+      <Icon name="moon" size={12} stroke={1.75} />
       <span>{items.length} snoozed</span>
     </button>
   );

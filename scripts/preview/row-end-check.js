@@ -58,7 +58,7 @@
   check('its card lists every open PR it counts', open.length >= 3 && open.length === Number(q('.ca-rowend-count', crowded()).textContent), open.length + ' of ' + q('.ca-rowend-count', crowded()).textContent);
   var n = q('code', open[1]).textContent;
   q('.ca-prscard-main', open[1]).click();
-  var shown = await waitFor(function () { return q('.ca-prinsp .ca-insp-call'); });
+  var shown = await waitFor(function () { return q('.ca-prpanel .ca-insp-call'); });
   check('a click on one shows it beside the list, whose row stays selected', shown.textContent === n && crowded().getAttribute('aria-selected') === 'true', shown.textContent + ' for ' + n);
   done();
 })().catch(stopped);

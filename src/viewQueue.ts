@@ -1,5 +1,5 @@
 // What Next goes through in each of the main window's views, as pure functions with tests: the
-// strip over every panel has Next (SessionPanel.tsx `QueueStrip`), and it stays within the view
+// head of every panel has Next (PanelHead.tsx), and it stays within the view
 // you're in, so the selection visibly moves down its list. Sessions goes through the sessions that
 // wait on you (boardLists.ts `waitingRows`), PRs through the PRs it lists that wait on your review,
 // Todo and Kanban through the todos they list that wait on you, due ones and then ready ones

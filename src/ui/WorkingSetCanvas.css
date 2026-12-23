@@ -7,9 +7,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background:
-    radial-gradient(circle, color-mix(in srgb, var(--line-strong) 26%, transparent) 1px, transparent 1px),
-    var(--ground);
+  background: radial-gradient(circle, color-mix(in srgb, var(--line-strong) 26%, transparent) 1px, transparent 1px);
   background-size: var(--space-6) var(--space-6);
   border-top: 1px solid var(--line);
   outline: none;

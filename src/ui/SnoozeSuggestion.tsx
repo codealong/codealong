@@ -41,7 +41,7 @@ export function SnoozeSuggestion({ session, snooze, now }: Props) {
           aria-keyshortcuts={AUTO_SNOOZE_CHORD.replace('Cmd', 'Meta')}
           onClick={() => action.run()}
         >
-          <Icon name="zzz" size={13} />
+          <Icon name="moon" size={13} />
           <span className="ca-suggest-text">Snooze until {when}</span>
           <Kbd keys={chordKeys(AUTO_SNOOZE_CHORD)} />
         </button>

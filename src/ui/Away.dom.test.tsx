@@ -288,7 +288,7 @@ describe('the header and the strip of a session on a Mac that’s away', () => {
     expect(el.querySelector('.ca-glyph')?.classList).toContain('is-still');
   });
 
-  it('keeps the strip’s buttons in place, off, saying why, with Next going on', async () => {
+  it('keeps the head’s buttons in place, off, saying why, with Next going on', async () => {
     const onNext = vi.fn();
     const does = (label: string) => ({ label, run: vi.fn() });
     const s = remote({ status: 'unread' });
@@ -300,13 +300,13 @@ describe('the header and the strip of a session on a Mac that’s away', () => {
     } as unknown as Partial<SessionPanelProps>;
     show(s, mini(HERE), strip);
     await settle();
-    const buttons = () => [...el.querySelectorAll<HTMLButtonElement>('.ca-hotkeys .is-foldable')];
+    const buttons = () => [...el.querySelectorAll<HTMLButtonElement>('.ca-panelhead-acts .ca-hotkey:not(.is-split-more)')];
     const were = buttons().map((b) => b.querySelector('.ca-hotkey-label, span')?.textContent);
-    expect(buttons().map((b) => b.disabled)).toEqual([false, false, false, false, false]);
+    expect(buttons().map((b) => b.disabled)).toEqual([false, false, false, false]);
     show(s, mini(GONE), strip);
     await settle();
     expect(buttons().map((b) => b.querySelector('.ca-hotkey-label, span')?.textContent)).toEqual(were);
-    for (const b of buttons()) expect([b.disabled, b.title]).toEqual([true, 'Mac mini is away, and it keeps its own sessions: this works once it’s back']);
+    for (const b of buttons()) expect([b.disabled, b.title]).toEqual([true, expect.stringContaining('Mac mini is away, and it keeps its own sessions: this works once it’s back')]);
     const next = [...el.querySelectorAll<HTMLButtonElement>('.ca-hotkeys button')].find((b) => b.textContent?.startsWith('Next'))!;
     act(() => next.click());
     expect(onNext).toHaveBeenCalledOnce();

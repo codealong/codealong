@@ -3,10 +3,12 @@
 import { useRef, useState } from 'react';
 import { mentioned, mentionPeople } from '../teamMentions';
 import { useTeamMentions } from './TeamMentions';
-import { ago } from '../format';
+import { ago, agoPhrase } from '../format';
 import { assigneeChoices, people, person, personId } from '../team';
 import type { TeamTodo, TeamTodoStatus, TeamView } from '../types';
 import { Face, ProjectTag, TodoScope, type RoomProps } from './ProjectTeam';
+import { ListBar, ListTitle } from './ListBar';
+import { PanelHead } from './PanelHead';
 import { Button, CheckBox, cx, Icon, Row, SectionHeader, Seg, Select } from './primitives';
 
 interface Entry { room: RoomProps; todo: TeamTodo; key: string }
@@ -108,13 +110,16 @@ function AddTodo({rooms, single, suggested, pick}: {
   </form>;
 }
 
-function TextField({entry: {room, todo}, field}: {entry: Entry; field: 'title' | 'description'}) {
-  const [draft, setDraft] = useState<{value: string; after: string}>();
+/** A field of a team todo, its words until they're pressed and then a form. The title's words are in
+ *  the head over it (`Details`), so there it's only the form, which `close` puts away. */
+function TextField({entry: {room, todo}, field, close}: {entry: Entry; field: 'title' | 'description'; close?: () => void}) {
   const after = todo.versions[field] ?? todo.id;
+  const [draft, setDraft] = useState<{value: string; after: string} | undefined>(close && {value: todo[field], after});
+  const end = () => { setDraft(undefined); close?.(); };
   const title = field === 'title';
   const mentions = useTeamMentions(room.view, draft?.value ?? '', (value) => draft && setDraft({...draft, value}));
-  if (!draft) return <button type="button" className={cx('ca-joint-text', title && 'is-title')}
-    aria-label={title ? 'Edit team todo title' : 'Edit team todo description'}
+  if (!draft) return <button type="button" className="ca-joint-text"
+    aria-label="Edit team todo description"
     onClick={() => setDraft({value: todo[field], after})}>
     {todo[field] || 'Add a description…'} <Icon name="pencil" size={13} />
   </button>;
@@ -130,7 +135,7 @@ function TextField({entry: {room, todo}, field}: {entry: Entry; field: 'title' |
     const result = await room.change({kind: 'todo', id: todo.id, mention: notify, edit: title
       ? {kind: 'rename', after, title: value}
       : {kind: 'describe', after, description: value}});
-    if (result !== false) setDraft(undefined);
+    if (result !== false) end();
   }}>
     {title ? <input autoFocus {...handlers} aria-label="Todo title" maxLength={240} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} /> :
       <textarea autoFocus {...handlers} aria-label="Todo description" rows={5} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} />}
@@ -140,7 +145,7 @@ function TextField({entry: {room, todo}, field}: {entry: Entry; field: 'title' |
       <Button size="sm" onClick={() => setDraft({after, value})}>Keep my edit</Button></div>}
     <div className="ca-team-line">
       <Button size="sm" variant="primary" type="submit" disabled={room.busy || stale || title && !value.trim()}>Save</Button>
-      <Button size="sm" variant="ghost" disabled={room.busy} onClick={() => setDraft(undefined)}>Cancel</Button>
+      <Button size="sm" variant="ghost" disabled={room.busy} onClick={end}>Cancel</Button>
     </div>
   </form>;
 }
@@ -165,20 +170,18 @@ function Assignment({room, todo}: Entry) {
 
 function Details({entry, close, select}: {entry: Entry; close: () => void; select: () => void}) {
   const {room, todo} = entry;
+  const [renaming, setRenaming] = useState(false);
   const queued = [todo.id, ...Object.values(todo.versions)].some((id) => room.view.queued.includes(id));
   // Pin the initial automatic selection when editing it. A newer task can
   // otherwise replace this form on the next sync before the user saves.
   return <section className="ca-joint-details" onFocusCapture={select}>
-    <header className="ca-joint-bar">
-      <Button size="sm" variant="ghost" icon="chevron-left" className="ca-joint-back" aria-label="Back to team todos" onClick={close} />
-      <ProjectTag project={room.project} />
-      <span>{queued ? 'Waiting for host' : room.view.online ? 'Shared with team' : 'Offline · Saved here'}</span>
-      <Button className="ca-team-end" size="sm" variant="ghost" icon="settings" aria-label="Team settings" onClick={() => room.settings()} />
-    </header>
+    <PanelHead of="this team todo" back={{label: 'Team todos', onBack: close}}
+      name={<h3 title={`${todo.title}\nClick to change it`}><button type="button" aria-label="Edit team todo title" onClick={() => setRenaming(true)}>{todo.title}</button></h3>}
+      actions={[{label: 'Team settings', headIcon: 'settings', title: 'Team settings', run: () => room.settings()}]} />
     <div className="ca-joint-content">
       <div>
-        <TextField entry={entry} field="title" />
-        <span>Added by {person(room.view, todo.author)} · {ago(todo.at, Date.now())}</span>
+        {renaming && <TextField entry={entry} field="title" close={() => setRenaming(false)} />}
+        <span className="ca-joint-meta"><ProjectTag project={room.project} /> · {queued ? 'Waiting for host' : room.view.online ? 'Shared with team' : 'Offline · Saved here'} · Added by {person(room.view, todo.author)} {agoPhrase(todo.at, Date.now())}</span>
       </div>
       <Seg label="Team todo status" options={statuses} value={todo.status} disabled={room.busy} onPick={(s) => void statusChange(entry, s)} />
       <div><div className="ca-label">Assigned to</div><Assignment {...entry} /></div>
@@ -228,7 +231,8 @@ export function TeamTodos({rooms, all, mask, setMask}: {
   const current = selected ?? entries.find((e) => e.todo.status !== 'done') ?? entries[0];
   return <div className={cx('ca-joint', !!selected && 'has-selection')}>
     <section className="ca-joint-list">
-      <header className="ca-joint-bar">
+      <ListBar>
+        <ListTitle count={entries.filter((e) => e.todo.status !== 'done').length}>Todo</ListTitle>
         <Select className="ca-team-filter" label="Filter by assignee" value={selectedPerson || free ? filter : ''} onPick={(f) => {pick(''); setFilter(f);}} options={[
           {id: '', label: 'Everyone'}, {id: 'free', label: 'Unassigned'},
           ...[...options].map(([key, member]) => ({id: key, label: member.label + (scope.length > 1 && key !== 'me' ? ' · ' + member.projects.join(', ') : '')})),
@@ -237,7 +241,7 @@ export function TeamTodos({rooms, all, mask, setMask}: {
           {id: '', label: 'All projects'}, ...!visible.length ? [{id: mask, label: mask}] : [], ...rooms.map((r) => ({id: r.project, label: r.project})),
         ]} />}
         <TodoScope shared />
-      </header>
+      </ListBar>
       <AddTodo key={mask} rooms={scope} single={!all || !!mask} suggested={selectedPerson?.assignees} pick={(key, matches) => {if (!matches) setFilter(''); pick(key);}} />
       <div className="ca-joint-rows">
         {sections.map(([key, {label, rows}]) => rows.length > 0 && <section key={key}>

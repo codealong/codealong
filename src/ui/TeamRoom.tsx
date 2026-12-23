@@ -7,7 +7,7 @@ import { Button, Icon } from './primitives';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { useSaysProject } from './RowEnd';
 import { QueueStrip } from './SessionPanel';
-import { PaneHead, paneTitle, saveButton } from './TeamPane';
+import { paneHead, PaneMeta, paneTitle, saveButton } from './TeamPane';
 import { TopicMark } from './TeamRows';
 import { TeamThread } from './TeamThread';
 import { useEscape } from './useDismiss';
@@ -45,8 +45,8 @@ export function TeamRoom(props: RoomProps) {
     </div>
     {side && <aside className="ca-team-detail" aria-label={paneTitle(v, shown, threaded)}>
       <QueueStrip of="this conversation" back={child ? { label: topicLabel(v, shown), onBack: () => props.detail(detail) } : undefined}
-        buttons={at ? [saveButton(props, at)] : []} hotkeys={{ onClose: close, next: false }} />
-      <PaneHead room={props} topic={shown} thread={threaded} />
+        buttons={at ? [saveButton(props, at)] : []} hotkeys={{ onClose: close, next: false }} head={paneHead(props, shown, threaded)} />
+      <PaneMeta room={props} thread={threaded} />
       {detail ? <>
           <div className="ca-team-context" hidden={!!child}><TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /></div>
           {child && <TeamThread key={'thread' + child.root.id} {...room} topic={detail} thread={child} />}

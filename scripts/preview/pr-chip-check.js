@@ -257,7 +257,7 @@
             return;
           }
           // The list stays as it was: the row is selected, and its panel gives way to the PR's.
-          var shown = q('.ca-prinsp .ca-insp-call');
+          var shown = q('.ca-prpanel .ca-insp-call');
           // At the start of the strip over it (SessionPanel.tsx `QueueStrip`), not over its header.
           var back = q('.ca-prpanel > .ca-reply-queue > .ca-panelback.is-strip');
           check('then shows the PR’s panel beside the list, which stays', view() === from && !!shown && shown.textContent === '#' + n, (shown && shown.textContent) + ' in ' + view());

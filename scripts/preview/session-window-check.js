@@ -59,7 +59,7 @@
     await until(function () { return calls('session_window').length > before; }, 3000, 'its window brought forward');
     check('clicking it again brings its window forward, with the keyboard', last('session_window').key === key && last('session_window').keys === true);
 
-    var labels = await menuOf(q('.ca-sessinsp-top', panel));
+    var labels = await menuOf(q('.ca-panelhead', panel));
     check('its menu offers Show its window, not to pop it out again', labels.indexOf('Show its window') >= 0 && labels.indexOf('Open in its own window') < 0, labels.join(' | '));
 
     // When the popped-out window closes, the engine emits session-windows without this key.
@@ -68,7 +68,7 @@
     await until(function () { return q('.ca-sessinsp-popout', panel) && !q('.ca-sessinsp-popout.is-on', panel); }, 3000, 'Pop out back to inactive');
     check('once its window closes, the header button returns to Pop out', q('.ca-sessinsp-popout', panel).getAttribute('aria-label') === 'Pop out');
 
-    labels = await menuOf(q('.ca-sessinsp-top', panel));
+    labels = await menuOf(q('.ca-panelhead', panel));
     check('its menu offers Open in its own window again', labels.indexOf('Open in its own window') >= 0, labels.join(' | '));
     before = calls('session_window').length;
     menuItem('Open in its own window')();

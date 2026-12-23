@@ -9,8 +9,9 @@
 // they were, and a click on it shows it in Sessions (`showFromPanel`). The window passes what
 // the panels show and what their clicks do.
 //
-// Every panel has the strip over it (SessionPanel.tsx `QueueStrip`): what's commonly done to what
-// it shows, each with its key, the way back where it's shown in another's place, and Next (⌘]),
+// Every panel starts with a head (PanelHead.tsx, through SessionPanel.tsx `QueueStrip`): what it
+// shows, what's commonly done to that, each with its key, the way back where it's shown in
+// another's place, and Next (⌘]),
 // which goes on through what waits on you in the view (useViewQueues.ts): Sessions' sessions,
 // PRs' reviews, Todo's and Kanban's todos, and once those have run out, the view where the next
 // kind waits. On the canvas and in Schedules it stays dimmed: there's no order there.
@@ -326,7 +327,7 @@ export function MainPanel(props: MainPanelProps) {
     <PeekOnHover.Provider value={peekFromPanel}>
       <TodoPanel
         key={item.todo.id}
-        strip={<TodoStrip todo={item.todo} lane={item.lane} actions={acts} queue={viewQueue} hotkeys={{ nowhere }} panel startKey={listed} />}
+        strip={(head) => <TodoStrip todo={item.todo} lane={item.lane} actions={acts} queue={viewQueue} hotkeys={{ nowhere }} head={head} startKey={listed} />}
         item={item}
         todos={todoStore.todos}
         onShowTodo={showTodoFromPanel}
@@ -342,7 +343,7 @@ export function MainPanel(props: MainPanelProps) {
         onLaneMenu={(lane) => laneMenu(lane)}
         onSessionMenu={(lane, s) => sessionMenu(lane, s, 'worktree')}
         onLinkMenu={(at) => todoLinkMenu(item, at)}
-        onMoreMenu={(at) => todoMoreMenu(item, at)}
+        onMoreMenu={(at) => todoMoreMenu(item, at, acts.snooze)}
         onMenu={() => todoMenu(item)}
         onLabelMenu={labelMenu}
         onError={setToast}

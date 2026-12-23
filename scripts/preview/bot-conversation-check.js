@@ -26,8 +26,8 @@
       var panel = q('.ca-sessinsp');
       var log = q('.ca-botconv', panel);
       check('its conversation shows in place of its session’s record', !!log && !q('.ca-thread:not(.ca-botconv)', panel));
-      var titleEl = q('.ca-sessinsp-top > .ca-sessinsp-title', panel);
-      var statusEl = q('.ca-sessinsp-top > .ca-botconv-status', panel);
+      var titleEl = q('.ca-panelhead-name > .ca-sessinsp-title', panel);
+      var statusEl = q('.ca-panelhead-name > .ca-botconv-status', panel);
       var titleRect = titleEl && titleEl.getBoundingClientRect();
       var statusRect = statusEl && statusEl.getBoundingClientRect();
       check(
@@ -40,6 +40,13 @@
           Math.abs(statusRect.top - titleRect.top) < 8,
         JSON.stringify({ text: statusEl && statusEl.textContent, titleRect, statusRect }),
       );
+      var buttons = q('.ca-panelhead .ca-hotkeys', panel).getBoundingClientRect();
+      var origStatus = statusEl && statusEl.textContent;
+      if (titleEl && statusEl) {
+        statusEl.textContent = '2 at work · 1 asks you · a PR to review · next sweep 9:00 · nothing else until the morning';
+        check('a long status gives way to its name, and to the head’s buttons', titleEl.scrollWidth <= titleEl.clientWidth && titleEl.getBoundingClientRect().width > 20 && statusEl.getBoundingClientRect().right <= buttons.left, JSON.stringify({ title: titleEl.getBoundingClientRect(), status: statusEl.getBoundingClientRect(), buttons }));
+        statusEl.textContent = origStatus;
+      }
       var origTitle = titleEl && titleEl.textContent;
       if (titleEl && statusEl) {
         titleEl.textContent = 'Very long bot title that would otherwise consume the entire header row';
@@ -54,6 +61,16 @@
         );
         titleEl.textContent = origTitle;
       }
+      // As narrow as a panel gets, and as it opens: its tools (PanelHead.css, SessionHeader.css) are
+      // each in their own place.
+      var crowded = [300, 380, 460].map(function (width) {
+        panel.style.width = width + 'px';
+        var tools = q('.ca-sessinsp-tools', panel);
+        var over = overlap(all('.ca-split-main, .ca-split-caret, :scope > .ca-btn', tools)) || overlap([tools, tools.nextElementSibling]);
+        return over && 'at ' + width + 'px ' + over;
+      }).filter(Boolean);
+      panel.style.width = '';
+      check('its tools aren’t over one another in a narrow panel, nor over the line beside them', crowded.length === 0, crowded.join(', '));
       check('where another session took over is a line across, saying why where it outgrew the context cap', /Session 14 took over: session 13 had grown past 300k tokens of context/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
       var saids = all('.ca-botconv-said', log).map(function (s) { return s.textContent; });
       check('what it said to you shows whole', saids.some(function (t) { return /This week’s sweep/.test(t); }) && saids.some(function (t) { return /One: the session-signing key rotation/.test(t); }), saids.join(' | ').slice(0, 300));

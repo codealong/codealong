@@ -146,7 +146,7 @@ time: Pinned's heading counts it, and a chip beside the count (the snooze icon a
 the snoozed ones in their places, quieter, until you click it again or the app next opens. A search
 lists them too, as does showing one from elsewhere, and one with a helper that waits on you stays in
 sight. Drag any session up among them to pin it there,
-and a pinned one down to the rest to unpin it. View, in the bar over the list, has its four
+and a pinned one down to the rest to unpin it. View, the round button at the head of the list, has its four
 settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-project-repo-or-worktree)), Started
 sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Group puts the
 rest under the headings the other views have, as it starts: Needs you, Your turn and Working
@@ -215,7 +215,7 @@ the finished are grouped among themselves, and the harnesses' own schedules aren
 also groups by Bot: each bot heads the schedules that wake it, and the ones that
 wake none go under No bot. The schedule selected never folds
 away, wherever pausing it or another order takes it. A press on a worktree's heading shows the
-worktree in the schedule's panel's place, with the way back on its strip.
+worktree in the schedule's panel's place, with the way back in its head.
 
 A worktree's heading is one line of what belongs to the worktree: its chevron, its name and how many
 rows it has, then where it is (its
@@ -274,7 +274,7 @@ Terminal or Rex tab, closes that tab whatever the session is doing, and End back
 Code background job; either way its conversation is kept and resumes. A session Codealong runs
 itself that's archived some other way (moved, or a helper's) has its agent's process closed, once a
 turn under way ends (a Codex one's stays, as its adapter can't close one session alone); a message to
-it, or taking it out of the archive, starts it again. Mark as done (⇧⌘E, or Done on the strip) is for
+it, or taking it out of the archive, starts it again. Mark as done (⇧⌘E, or Done at the head of its panel) is for
 a session you're finished with but may come back to: it closes the session's terminal, ends its
 background job or closes its agent where Codealong runs it, as Close does, and marks it seen and
 archives it, so it leaves every list but Done & Archived. There it's Done, with a check for its box,
@@ -983,7 +983,7 @@ the question, so even an answer that comes at once brings it back, and one whose
 be asked stays as it was, its box saying why. ⌘⏎ on a session that doesn't wait on you (one
 that's working) only asks, as ⌘⏎ in its own box only sends. A prompt sent to it meanwhile,
 or a new need of its own (the question answered in its terminal and another asked), ends it too.
-⌘E (Seen on the strip) sets a session aside the same way while its side conversation answers,
+⌘E (Seen at the head of its panel) sets a session aside the same way while its side conversation answers,
 after you've asked with ⏎, and the menu of a session shown as a card (the notch, the waiting
 window, the peek) has *Set aside until its side conversation answers* in Mark as seen's place
 meanwhile. A session on
@@ -1755,16 +1755,16 @@ if the turn hits an error, is cut short, asks you something, leaves next steps (
 as unfinished or unpushed/uncommitted, leaves uncommitted or unpushed changes in an isolated
 worktree, or can't close cleanly, it disarms and comes back to *Your turn* / *Needs you* with a
 chip saying why. Mid-turn approvals and questions still reach *Needs you* and stay armed once you
-answer them. While a turn is already running, **Done ▾** on the strip, the session's right-click
+answer them. While a turn is already running, the ▾ beside Done at the head of the panel, the session's right-click
 menu, or bare `/done` arms *Done after this turn* without changing ⇧⌘E (which still stops and marks
 done on a second press); clicking the *Done after turn* chip in the header cancels it. ⌘⏎ on an answer you typed to a session's questions
 answers and goes on too. ⌘E (or the check at the top of the panel) marks a finished turn seen and
 goes on, and the keys stay where they were, so ⌘E works down the list or from box to box; from a
 session that doesn't wait on you (one that runs, say) it goes on as ⌘] does. Snoozing, closing or
-archiving a session that waits on you goes on to the next as well, by its key, the strip's button or
+archiving a session that waits on you goes on to the next as well, by its key, the head's button or
 its menu. ⌘] or ⌥⇧↓ skips to the next, ⌘[ or ⌥⇧↑ goes back to the one before, and a skipped one
 comes round again after the rest. A message that doesn't go after ⌘⏎ went on is back in its
-session's box, and that session comes round again: the strip over the one you went on to says why,
+session's box, and that session comes round again: the head of the one you went on to says why,
 rather than a toast over the box you're typing in. The window's toasts are a line in the usage bar
 at the window's foot, over neither the list nor the panel. ⇧⌘F (or the button beside the check) expands the panel to the
 whole window, the list and sidebar out of the way while you work through them, and stays so until
@@ -1779,39 +1779,46 @@ list, the canvas or a board. The panel itself stays as it was, showing the sessi
 while its window is open, the picture-in-picture button (and Show its window in its menu) brings
 that window forward.
 
-#### The strip
+#### The head of the panel
 
-A strip at the top of the panel says how the last one went, at its left, on one line beside its
-buttons, cut short where they leave it too little room, with all of it under the pointer (what the
-box has to say is in the box: *What the box says*). With nothing else to say it says how many wait
-on you after the session shown and which is next (*2 more waiting · next: Release notes*), so where
-Next goes reads without pointing at it. It has what's commonly done to a session as
-buttons that say their keys: Seen (⌘E), Done (⇧⌘E), Snooze (a split button: its face, *Snooze · 30m* say,
-or ⇧⌘H, is Auto Snooze (*Snooze*, below), and its ▾ has ⌃⌘1 to ⌃⌘7: 15
-minutes, 30 minutes, 1 hour, 3 hours, 5 PM, the next morning, the next week), Close (⌃⌘W, which closes its terminal, or ends a
-background job where the session is one; the conversation stays, to go on with later), Archive (⌃⌘A)
-and Next (⌘]). One that doesn't apply to the session shown is dimmed in its place. Ahead of them,
-for a PR's primary session once the PR is ready to merge, is Merge and done (⇧⌘M), whose words and
-key show where the strip has room for them and its icon always, so the rest stay where they
-were. The buttons keep to one line: where the strip hasn't room for them all, the last of them
-are in a ⋯ menu at their end instead, each with its key, which works as ever. Clicking a
+The panel starts with one row, level with the head of the list beside it: the session's status, emblem
+and name, on one line at the size every page's title is, then what's commonly done to a session, each
+an icon that says its key: Seen (⌘E), Done (⇧⌘E), Snooze (⇧⌘H, which is Auto Snooze (*Snooze*,
+below), its tooltip saying when; the ▾ beside it has ⌃⌘1 to ⌃⌘7: 15
+minutes, 30 minutes, 1 hour, 3 hours, 5 PM, the next morning, the next week) and Archive (⌃⌘A); a ⋯
+with the session's own menu, Close among it (⌃⌘W, which closes its terminal, or ends a
+background job where the session is one; the conversation stays, to go on with later); and Next
+(⌘]), with how many wait on you after this one, its tooltip saying which goes next. One that doesn't
+apply to the session shown is dimmed in its place. For a PR's primary session, once the PR is ready
+to merge, there's a green Merge and done (⇧⌘M) too. Double-click the name to rename it.
+
+Under the name goes how the last one went (*Release notes: sent*, or why a message didn't go), with
+nothing moving for it (what the box has to say is in the box: *What the box says*). In a narrower
+panel the keys go under their icons, and then the icons go, what they do being in ⋯ and their keys
+working as ever; the name is cut short last, all of it in its tooltip. Clicking a
 session puts the cursor in its box; ⌥↑ ⌥↓ from there move along with the cursor in the next one's
 box, the arrows on the list leave the keys with the list, and Escape in the box gives them back.
 
-#### The strip over every panel
+#### The head of every panel
 
-Every panel beside a list has the same strip over it, with what's commonly done to what it shows,
-each with its key where it has one, and Next (⌘]) at its end:
+Every panel beside a list starts the same way, with what it shows, what's commonly done to it, each
+with its key where it has one, and Next (⌘]) at its end:
 
-- a session's: Seen, Done, Snooze, Close and Archive (above);
-- a PR's: Approve, Comment, Snooze, Review with and GitHub (*Your review*);
-- a todo's: Start (⌘N), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, out of what waits on you until then, its
-  due date as it is) and Due…;
-- a worktree's: New session (⌘N), Terminal (⌘1), Editor (⌘2) and GitHub (⌘O, for its PR), the
-  keys said where the worktree is the row selected; its Open in menu stays under its header;
-- a schedule's: Run now and Edit (the switch in its header turns it on and off), and at its start
-  when it runs next (*Next run in 2h*, *Next look in 5m* for a watch; *Paused*, *Finished* or *Runs
+- a session's: Seen, Done, Snooze and Archive (above);
+- a PR's: Snooze, Review with and GitHub; it's approved or commented on from the box at its foot
+  (*Your review*), and merged from the line under its head (*Merging*);
+- a todo's: Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, out of what waits on you until then, its
+  due date as it is), Due… and Start (⌘N). Its title is changed there: click it, and all of a long one
+  shows;
+- a worktree's: Terminal (⌘1), Editor (⌘2), GitHub (⌘O, for its PR) and New session (⌘N), the
+  keys said where the worktree is the row selected; its Open in menu stays under its head;
+- a schedule's: Edit and Run now, the switch after its name, which turns it on and off, and under its
+  name when it runs next (*Next run in 2h*, *Next look in 5m* for a watch; *Paused*, *Finished* or *Runs
   when it's fired* where none is coming).
+
+A session's, a PR's or a todo's card in the notch and the waiting window has a strip over it instead,
+with the same actions in words, and a PR's Approve and Comment; it folds the ones it hasn't room for
+into a ⋯ menu at their end, each with its key.
 
 Next stays in the view you're in, so the selection moves down its list: in Sessions it goes through
 the sessions that wait on you, in PRs through the PRs listed that wait on your review or on you to
@@ -1821,12 +1828,11 @@ those ready to start, in your order (*What waits on you, and in what order*). �
 work there as in Sessions, a skipped one coming round again after the rest, and Done or Snooze on a
 todo that waits goes on to the next, as on a session. From what doesn't wait (a worktree, a todo
 with no due date) Next goes to the first that does. Once a view's own are through, Next offers the
-next kind in your order that waits in another view, the strip saying so (*Nothing else waits in
-PRs · next: 2 sessions in Sessions*), and goes there, on the first of them. On the canvas and in
+next kind in your order that waits in another view, its tooltip saying so (*2 sessions in Sessions*), and goes there, on the first of them. On the canvas and in
 Schedules there's no order to go through, and Next stays dimmed, saying so.
 
 A panel shown in place of another's, a PR from a session's chip or a worktree from a todo's, has
-the way back at the strip's start, where the queue's words would be, so what's under it starts where
+the way back at the start of its head, so what's under it starts where
 it always does.
 
 ### PRs
@@ -1863,7 +1869,7 @@ A primary session that did none of the PR's work itself (not on its branch, no p
 its records of it), one that took it over from a helper, or one picked (by hand, by a watch, which
 picks the primary it starts on, or as the copy a primary was resumed as), is told of what happens
 on the PR with a line saying another session did its work. The PR isn't its work: merging the PR
-doesn't make it done or finished, its strip has no Merge and done for it (the PR waits on you by
+doesn't make it done or finished, its head has no Merge and done for it (the PR waits on you by
 itself: *What waits on you, and in what order*), and Codealong's review of a PR of yours isn't
 handed to it. While it is working, it still holds the PR out of Ready to merge and the merge queue
 (Fixing).
@@ -1912,7 +1918,7 @@ that wait on your review), a view with none of them yet says it's reading them, 
 than that there are none. When GitHub can't be asked (`gh` missing or signed out, a rate limit), it
 says why instead.
 
-Tabs at the end of the bar over the list, across from View, show All the PRs, Yours (the ones you
+Tabs at the head of the list, beside View, show All the PRs, Yours (the ones you
 opened) or Others (everyone else's), each counting the PRs in it that need you; the list keeps the tab you last picked, and a
 PR shown from elsewhere (a link, the queue, the history) that the tab doesn't list switches to its
 own. Pinned PRs show in every tab. Sorted by status, as it starts, each tab leads with what you can
@@ -2180,7 +2186,7 @@ hand-started reviews and rounds superseded by new commits, another machine, or r
 off), Codealong surfaces a board notice naming the harness and cause; it clears as soon as an
 automatic review on that harness succeeds or is skipped, or once the streak ages past 24 hours.
 
-Review with… on a PR (the strip over its panel or card, ⌃⌘R, or its menu) starts the same review
+Review with… on a PR (the head of its panel or the strip over its card, ⌃⌘R, or its menu) starts the same review
 by hand, whatever `[reviews] auto` says: first the reviewer Settings names (Auto's account when it
 names none), then each routing group and account that can run one where reviews run, saying where. It's a round like
 any other, on the PR's card and in its Reviews tab, its review posted where `[reviews] post` says and
@@ -2547,9 +2553,9 @@ top; drag a pinned one down to unpin it, or ⌃⌘↑ ⌃⌘↓ to reorder), wha
 whose review or merge you snoozed is out of sight behind **Show N snoozed** on Pinned's heading until its
 time, as a snoozed pinned session is in Sessions. Then
 reviews asked of you; they're listed for every repo a project has here, one checked out only on its
-default branch too, whose other PRs aren't read. Approve is on the strip over a PR's panel and in
+default branch too, whose other PRs aren't read. Approve is in the box at the foot of a PR's panel and in
 its menu, not on its row, for any open PR but your own (GitHub doesn't let you approve that), your
-review asked for or not. Snooze review / Snooze (in the menu, or Snooze on the panel's strip:
+review asked for or not. Snooze review / Snooze (in the menu, or Snooze at the panel's head:
 ⇧⌘H auto-snoozes from its state, or ⌃⌘1 to ⌃⌘7 for a fixed time)
 puts a PR waiting on your review or on you to merge off until its picked time or event (CI finishing
 or new review activity), or until a day and time you pick: it leaves Review requested or Ready to merge,
@@ -2561,8 +2567,8 @@ approved one after another with one toast, and the ones waiting on your review o
 #### Merging
 
 A PR's panel, and its card in the notch and the waiting window, has GitHub's merge box in its
-header: its buttons at the end of the title's line, where a session's header has Open (under the
-title where the panel is too narrow for both), and where it stands for merging after its pills and
+header: its buttons at the end of its first line, where a session's header has Open (on a line of
+their own where the panel is too narrow), and where it stands for merging after its pills and
 size; so does the card that hovering an
 open PR's chip or a link to it brings up, at its foot before Open on GitHub, so a session's PR
 merges from the session. It's what you may do now, and
@@ -2588,8 +2594,7 @@ card that queues the commit you saw (see *Bots*).
 A PR's primary session (see [PRs](#prs)) can merge it and be done with in one go, once GitHub says
 the PR is ready to merge, unless it took the PR over from a helper it started, whose own work isn't
 the PR's (the PR waits on you by itself then: *What waits on you, and in what order*): Merge and
-done (⇧⌘M), first on the strip over the session with Seen and
-Done where it has one, and in its right-click menu after Mark as done, asks first in a dialog that says what happens, with the
+done (⇧⌘M), at the head of the session's panel or first on the strip over its card, and in its right-click menu after Mark as done, asks first in a dialog that says what happens, with the
 method kept for the repo (from its menu), GitHub's commit for it, the email it goes under and
 whether the branch goes too. Confirmed, the dialog goes at once, as though GitHub had merged it: the
 PR shows merged and the session done, and the window goes on as from Mark as done. Behind it the
@@ -2661,20 +2666,20 @@ one of its sessions, its worktree and its size. A double-click on the repo's chi
 repo's PRs, and another shows them all again. A label shows with a dot in its color on GitHub and its description on hover; on two
 lines as many as fit in a little under half the line. All of them show in its header and on a
 link's card. The search finds a PR by a label's name. A label added on GitHub shows within ten minutes,
-when the repo's PRs are next read in full. Selecting a PR shows, along the panel's top, the strip
-its card has in the notch and the waiting window: Approve (⌘⏎), Comment (⌥⌘⏎), Snooze (⌃⌘1 to
-⌃⌘7), Review with (⌃⌘R) and GitHub (⌃⌘G), each a button that says its key, dimmed where it doesn't
-apply to the PR (Approve on your own, Snooze when neither your review nor your merge waits on it). Approve and Comment go
-with what's written in the box at the panel's foot, and their keys work from the box, since ⌘⏎
-elsewhere is the list's; the others work from anywhere in the window while the panel shows the PR,
-one shown in place of a session's too, rather than acting on the row selected. Under it, a short
-header: its number and title with what merges it (see *Merging*), a line of its repo, the worktree that holds it, its branch, author and
-last update, one of where it stands on GitHub (its pills, the names of any checks that fail, its size
+when the repo's PRs are next read in full. Selecting a PR shows its panel, whose head
+has its number and title, then Snooze (⇧⌘H, or ⌃⌘1 to
+⌃⌘7), Review with (⌃⌘R) and GitHub (⌃⌘G), each an icon that says its key, dimmed where it doesn't
+apply to the PR (Snooze when neither your review nor your merge waits on it). They work from anywhere
+in the window while the panel shows the PR, one shown in place of a session's too, rather than acting
+on the row selected. Approve (⌘⏎) and Comment (⌥⌘⏎) are in the box at the panel's foot, with what's
+written there, and their keys work from the box, since ⌘⏎ elsewhere is the list's; its card in the
+notch and the waiting window has all five on its strip. Under the head, a short
+header: a line of its repo, the worktree that holds it, its branch, author and
+last update, with what merges it at its end (see *Merging*), one of where it stands on GitHub (its pills, the names of any checks that fail, its size
 and its labels, and what holds back its merge, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
 behind it](#the-sessions-behind-it)). A PR's row on two lines names one of its sessions by its title,
 its primary one first, and how many more; a todo's row names up to three. The chevron
-beside the title opens its details, and they stay open for the next PR until you close them: the
-whole title, its repo, branch, author, when it was opened and its commits.
+at the end of its first line opens its details, and they stay open for the next PR until you close them: its repo, branch, author, when it was opened and its commits.
 ⇧⌘F (or the button beside the chevron) expands the panel to the whole window, as a session's does
 in Sessions, for reading its description and diffs at the window's width. Under the header are
 its parts as tabs, by whose words they are, which stay at the top as what's under them scrolls
@@ -2763,7 +2768,7 @@ Ready, Waiting and Done, each in your order, or, sorted by when they were added 
 the list), the newest first, with Done still last; your order is kept for when they're sorted by
 status again, and they're reordered only then, under their headings. Each heading's caret folds its todos, and they stay folded
 across launches until it opens them or a search does; Done and Archived are folded each launch
-until their carets open them. Add one with New todo at the end of the bar over the list (`n`),
+until their carets open them. Add one with New todo at the head of the list (`n`),
 which opens a box at the top of it until you leave it empty or press Escape, reorder by dragging
 or with ⌃⌘↑ ⌃⌘↓,
 mark one done with `x`. A todo under way is In review once its work waits on your verdict: while
@@ -2862,11 +2867,11 @@ comes or something happens:
 every weekday at 9, every two hours, whenever a deploy goes out, when a PR merges or a todo is
 ready. The Schedules view (⇧⌘L) lists the project's (under All projects, every one on this machine),
 each saying when it runs, what it does and when next, and a mark when it can't run as it is or its
-last run failed; New schedule at the end of the bar over the list makes one, in the worktree selected, else
+last run failed; New schedule at the head of the list makes one, in the worktree selected, else
 where the quick panel would start. A schedule is in its worktree's project, else in the project
 of the session it sends to, or of the bot it wakes (where that bot starts its sessions); one that
 starts a chat of its own, or wakes a bot in a chat of its own, is in none, and only All projects
-lists it. View, in the bar over the list, has Sort, Group (see [Grouped by project, repo or
+lists it. View, at the head of the list, has Sort, Group (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree); Schedules can also be grouped by the bot each
 wakes) and Rows, each kept as you leave it. Sort orders the schedules
 Codealong keeps, the one-offs and the paused among themselves: Next run, as it starts, puts the
@@ -2881,8 +2886,8 @@ on a line of their own. Every schedule is under a heading that folds it: the one
 running under Repeating, then One-off, Paused, the harnesses' own and Finished; with no groups
 (None, in Group), every one that isn't finished is in one list under no heading, in Sort's order,
 before the harnesses' own and Finished.
-The panel beside a schedule says when it runs on its first line, with a switch at that line's end
-that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
+The panel beside a schedule has a switch after its name that turns it on (*Active*) and off
+(*Paused*), when it runs next under that, and when it runs on its first line, and
 has its sessions, its prompt (or command), the session it keeps going, and its runs. Its sessions
 are the ones its runs started or sent to, each with the sessions it started (what a triage handed
 on), a line each under its header, as a PR's or a todo's panel has theirs (see [The sessions behind
@@ -2897,8 +2902,8 @@ it went, and why it ran where that says more than its time (a watch's find, an e
 else what it said, with *late* for a time
 run late and the machine where another of yours ran it; its session is a click away at the line's
 end. A click on a line opens it to all it said (a command's whole output), why it ran, and the
-minute; *Show N earlier runs* lists the rest. Run now and Edit are on the strip over it (*The strip
-over every panel*); its right-click menu has those, Pause or Resume, Copy schedule ID and Delete
+minute; *Show N earlier runs* lists the rest. Run now and Edit are at its head (*The head of
+every panel*); its right-click menu has those, Pause or Resume, Copy schedule ID and Delete
 schedule. What it says (when it runs, what it's told, its command, its notes, what an opened run
 said) can be selected and copied, as a conversation can. A session a
 run started says *From the schedule* and its name over its title, a click from the schedule.
@@ -3184,7 +3189,7 @@ the top says what the board takes in, and how many cards were added and taken of
 are kept per Mac, in `boards.json`.
 
 Whichever layout shows, the panel beside it stays open, saying what to select while nothing is,
-and the button at the right end of the strip over the board hides it, or brings it back, for every
+and the button at the right end of the board's head hides it, or brings it back, for every
 board. Select a card for its panel. On the Map and the Canvas, ⌘-click or ⇧-click adds a card to
 the ones selected or leaves it out, a drag across empty space selects what it crosses (with ⌘ or ⇧
 held, adds it), ⌘A selects everything, ⇧2 fits what's selected on screen and Esc lets it go.
@@ -3517,8 +3522,9 @@ each a computer with its color and its dot at the corners.
 
 ### What narrows a view
 
-Each list's View menu (the button at the start of the bar over it) has, under its settings, what
-narrows it: to the devices you
+Each list's head says what the page is and how many it lists, and has its View menu (the round
+button, which names whatever setting isn't at its default). Under its settings the menu has what
+narrows it, which shows as chips under the head while any is on: to the devices you
 pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick (Needs you, Your
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
@@ -3530,10 +3536,11 @@ panel) clears what would hide it. Devices, statuses and these toggle; within one
 picks shows, none picked shows all, and Clear unpicks them. Save the view as it is under a name to
 come back to it (Saved views, at the menu's foot); right-click a saved view to update or delete it
 (they're kept per Mac, not in config.toml), with the agents, repos and labels picked. Whose rows
-a list shows (Sessions' people, PRs' All, Yours and Others) stays at the end of its bar.
+a list shows (Sessions' people, PRs' All, Yours and Others) is at its head, beside View.
 
 The title bar, the sidebar and the status bar are one ground, with no line between them, and the
-list and the panel beside it are a card lying on it, with rounded corners and a soft shadow.
+list and the panel beside it are one sheet lying on it, with rounded corners and a soft shadow, their
+titles on one line across it. A dashboard has no sheet: its cards lie on that ground themselves.
 
 ### Find in the window
 
@@ -3557,7 +3564,7 @@ Finding anything anywhere, and starting work, is the quick panel's (the box in t
 title bar, ⌘K), and finding in what a window shows is ⌘F's (*Find in the window*). Narrowing what
 the view lists is ⌥⌘F's or `/`'s, from anywhere in the window but among a PR's files, which ⌥⌘F
 filters instead (a panel taking the whole window gives the list its place back): a find opens in
-the strip over the list (after the View button and the filters), saying the view it finds in.
+the place of the list's title, saying the view it finds in.
 What's typed narrows the view's list, and on the canvas fades the cards that don't match. ↓ hands
 the list the keyboard, ⏎ opens the selected row (on the canvas, zooms to what matches), Escape or
 its × clears it and puts it away. Left with nothing typed it goes away by itself; left with words it
@@ -3624,7 +3631,7 @@ bigger, while the notch's shape and the bar's pills stay at actual size.
 
 *Settings › Appearance › Always show keyboard shortcuts, or `show_keys` under `[appearance]`; on by default*
 
-On, the keys that work a button or a row (the session strip's, the quick panel's ⌘1 to ⌘9, a
+On, the keys that work a button or a row (a panel's head's, the quick panel's ⌘1 to ⌘9, a
 suggested reply's, Allow's ⌘⏎) show beside them all the time, and so do the lines under the message
 box that only say keys. Off, they're out of sight until you hold ⌘ or ⌃ (Ctrl on Linux and
 Windows) alone a moment: then every window shows them, as a cheat sheet, until you let go. A chord
@@ -3637,19 +3644,16 @@ pressed at once shows nothing. Tooltips and menus say the keys either way, and w
 
 With glass on, the main window and the project windows show what's behind them through macOS's own
 glass, as the Finder does: Liquid Glass from macOS 26, and the sidebar's blur on earlier versions.
-The title bar, the sidebar and the usage bar, one pane of it, and Kanban's columns let it
-through, in light and in dark; the bands between the list's groups are frosted, so they take the glass's tint without
-showing the wallpaper, and the strip over the list, which the list scrolls below rather than under,
-is a solid shade, so nothing shows through it; the strip over a session's conversation is the same shade,
-so the two read as one toolbar across the window. What
+The title bar, the sidebar and the usage bar are one pane of it, and a dashboard's cards lie on it
+too, in light and in dark. The list and the panel beside it, or a board, are one solid sheet, so
+nothing of the wallpaper is behind what you read there. What
 sits on the glass (a field, a button's well, a selected or hovered row in the sidebar, a keycap, a
 line) is a shade of whatever is behind it rather than a gray of its own, as macOS's own sidebars
 draw it, so it suits whatever color the wallpaper gives the glass. The title bar's buttons, the
 bar-placement capsule, the search pill and the quick panel's footer chips sit on thin glass
 platters, as macOS 26's toolbars have them; the usage bar's chips
 and buttons stay flat, with a see-through tint on hover; and secondary text and usage meters are a see-through black or white rather
-than a gray, so they keep their contrast over any wallpaper. The rows, the cards and the panel
-on the right keep their own ground, so what you read is as legible as before. The quick panel's bar, along its foot, shows the glass too,
+than a gray, so they keep their contrast over any wallpaper. The quick panel's bar, along its foot, shows the glass too,
 while the rest of the panel keeps its ground. The floating bar's pill sits on macOS's glass too,
 under a light tint. Docked in the notch, the bar stays black, so it still reads as part of the
 screen, and the other windows that float are as they were.
@@ -4875,7 +4879,7 @@ stays on the bot even if your answer starts its session under a new ID. Your dra
 
 The notch, the waiting window and the main window's panels go through what waits on you in
 one order, Next (⌘]) going on to what comes after the one you're on (in the main window, within the
-view: *The strip over every panel*): by default the sessions that
+view: *The head of every panel*): by default the sessions that
 need you, the PRs waiting on your review, your own PRs ready to merge, the unassigned todos that are due, the sessions whose turn
 ended, and last the unassigned todos ready to start, each kind the longest wait first but the ready
 todos, which go in your todo list's order. The waiting window has the due todos but not the ready
@@ -7207,7 +7211,7 @@ nothing.
 
 Team's channels and people are in the sidebar below **Team**, whichever view shows, and its
 people's faces on the folded rail. Open **Team** itself for its **Inbox** and **Threads**, at the
-start of the bar over its list. With **All projects** selected, **Inbox**
+head of its list. With **All projects** selected, **Inbox**
 has a line for each conversation across your teams, by day, at its latest message, and one more for
 each thread with replies you haven't read. A blue dot marks what's unread, and the picture at the
 line's end its project. Teams stay in this list even if there are no local checkouts yet.
@@ -7394,8 +7398,8 @@ access. Other people can keep what they've already seen.
 
 ### See a teammate’s sessions
 
-**Sessions** lists your own sessions, as it starts: **Mine** is picked at the end of the bar
-over the list, across from View. Pick a teammate's name there too to list their shared
+**Sessions** lists your own sessions, as it starts: **Mine** is picked at the head of
+the list, beside View. Pick a teammate's name there too to list their shared
 sessions beside yours, or pick **Mine** again to leave yours out and see only theirs. **All**
 lists yours and every teammate's. Picking the one name that's left keeps it. The choice is
 remembered on this computer, and the same person's linked computers are one name.
@@ -8260,7 +8264,7 @@ beside its title and a chip first among its header's chips that says whose it is
 which of the bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens
 the bot's settings; in the main window, the bot's conversation (below) is in place of the session's
 record. A bot with no session opens as its session would: its face, its name, where it works and its chip
-(which opens its settings) over its conversation, or until there is one, an empty one that says what wakes it next, under a strip
+(which opens its settings) over its conversation, or until there is one, an empty one that says what wakes it next, under a head
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
 starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`

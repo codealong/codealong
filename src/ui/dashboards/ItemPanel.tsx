@@ -8,6 +8,7 @@ import { dueSaid, SEVERITY, sinceSaid, STATUS, writerWords } from '../../dashboa
 import { agoPhrase } from '../../format';
 import type { Dashboard, DashItem, DashSection } from '../../types';
 import { Markdown } from '../Markdown';
+import { PanelHead } from '../PanelHead';
 import { Button, cx, Icon } from '../primitives';
 import { DashLinkView } from './Sections';
 
@@ -44,18 +45,18 @@ export function ItemPanel({ d, s, item, now, bot, onClose, onStart, onAsk }: Ite
   };
   return (
     <aside className="ca-insp ca-dash-panel" aria-label={item.title}>
-      <div>
-        <div className="ca-insp-title">
-          <span className="ca-insp-call" title={item.title}>
+      <PanelHead
+        name={
+          <h3 className="ca-insp-call" title={item.title}>
             {item.title}
-          </span>
-          <Button variant="ghost" size="sm" icon="x" aria-label="Close" title="Close" onClick={onClose} />
-        </div>
-        <div className="ca-insp-path">
-          <Icon name="layout-dashboard" size={12} />
-          {d.name} · {s.title}
-        </div>
-      </div>
+          </h3>
+        }
+        of="this item"
+        note={{ text: `${d.name} · ${s.title}` }}
+        actions={[{ label: 'Start session', headIcon: 'player-play', inHead: 'main', title: 'Start a session on this: the quick panel, with this item quoted, to say what to do with it', run: onStart }]}
+        onClose={onClose}
+      />
+      <div className="ca-insp-body">
       <div className="ca-chips">
         {sev && <span className={cx('ca-tag ca-dash-sev', sev.tone && `is-${sev.tone}`)}>{sev.label}</span>}
         {status && <span className={cx('ca-chip ca-dash-tone', status.tone && `is-${status.tone}`)}>{status.label}</span>}
@@ -72,11 +73,6 @@ export function ItemPanel({ d, s, item, now, bot, onClose, onStart, onAsk }: Ite
             <span>{t}</span>
           </span>
         ))}
-      </div>
-      <div className="ca-insp-actions">
-        <Button variant="primary" size="sm" icon="plus" title="The quick panel, with this item quoted, to say what to do with it" onClick={onStart}>
-          Start a session on this
-        </Button>
       </div>
       {item.detail && (
         <section className="ca-insp-sec">
@@ -133,6 +129,7 @@ export function ItemPanel({ d, s, item, now, bot, onClose, onStart, onAsk }: Ite
           <p>Its words are its writer's, and may come from outside: starting a session or asking the bot passes them on quoted, as what the dashboard says, never as your instructions.</p>
         </div>
       </section>
+      </div>
     </aside>
   );
 }

@@ -6,7 +6,6 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: var(--ground);
   border-top: 1px solid var(--line);
   outline: none;
   touch-action: none;

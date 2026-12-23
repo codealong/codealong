@@ -5,11 +5,10 @@
 /* The bar: what the conversation is, then who's in it, quieter. */
 .ca-team-heading { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-3); font: var(--type-meta); white-space: nowrap; }
 .ca-team-heading > h2 { overflow: hidden; text-overflow: ellipsis; }
-.ca-team .ca-team-heading > h2 { font: var(--type-body-strong); }
+.ca-team .ca-team-heading > h2 { font: var(--type-heading-xl); }
 .ca-team-private { display: inline-flex; align-items: center; gap: var(--space-1); }
 .ca-team-count { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .ca-team-count:hover { color: var(--ink); }
-.ca-listbar > .ca-team-heading ~ .ca-team-end ~ .ca-listbar-add { margin-left: 0; }
 
 .ca-team-thread {
   --talk: max(var(--space-4), calc((100% - 860px) / 2));

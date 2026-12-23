@@ -152,7 +152,7 @@
       var opens = calls('open_url').length;
       links()[0].click();
       return until(function () { return document.querySelector('.ca-prinsp') && document.querySelector('.ca-panelback'); }, 3000, 'the PR’s panel in the session’s place').then(function () {
-        var shown = document.querySelector('.ca-prinsp .ca-insp-call').textContent;
+        var shown = document.querySelector('.ca-prpanel .ca-insp-call').textContent;
         check('a click on a listed PR’s link shows its panel in the session’s place', shown === '#' + picked.pr.number, shown);
         check('without opening it on GitHub', calls('open_url').length === opens, JSON.stringify(last('open_url')));
         check('with the session’s row still selected', !!row() && row().getAttribute('aria-selected') === 'true');
@@ -202,7 +202,7 @@
       return until(function () { return document.querySelector('.ca-prinsp'); }, 3000);
     })
     .then(function () {
-      var shown = document.querySelector('.ca-prinsp .ca-insp-call').textContent;
+      var shown = document.querySelector('.ca-prpanel .ca-insp-call').textContent;
       check('which shows it in the PRs view', shown === '#' + picked.pr.number, shown + ', not #' + picked.pr.number);
       check('widening the age filter as far as lists it', localStorage.getItem('codealong.age') === '7d', localStorage.getItem('codealong.age'));
       check('and closes the card', !card());

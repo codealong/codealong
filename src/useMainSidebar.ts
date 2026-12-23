@@ -91,9 +91,7 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const boardShowing = view === 'kanban' || view === 'canvas';
   const layoutShown = boardShowing ? view : lastLayout;
   const boardCount = layoutShown === 'canvas' ? (canvas.doc?.items.filter((it) => it.kind === 'ref').length ?? '') : openCardCount;
-  // The project's schedules that aren't paused or finished, for the sidebar's count.
-  const activeSchedules = schedView.projectSchedules.filter((x) => !x.paused && x.finished == null).length;
-  const sideViews = sideViewsOf(views, layoutShown, { sessions: shownSessionCount, todos: openTodoCount, schedules: activeSchedules, prs: openPrCount, prsComing: githubPrs === 'coming', requested: requestedCount });
+  const sideViews = sideViewsOf(views, layoutShown, { sessions: shownSessionCount, todos: openTodoCount, schedules: schedView.activeCount, prs: openPrCount, prsComing: githubPrs === 'coming', requested: requestedCount });
   // The project's boards go under the Board view (under All projects, every project's, each
   // saying its project). The one it shows has the view's keys beside it, which go back to it, and
   // its count while it shows.

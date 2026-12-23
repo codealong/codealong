@@ -11,9 +11,9 @@
 //
 // Answered in turn, it works through what waits on you: ⌘⏎ in the box sends (or allows the call
 // the session waits on) and goes on to the next, the check (⌘E) marks a finished turn seen and
-// goes on, and ⌘] skips to it. Where a session is worked from the keyboard (its panel in
-// Sessions, the notch, the waiting window) a strip above the header has what's commonly done to
-// a session as buttons that say their keys: mark seen, mark done, snooze, close its terminal,
+// goes on, and ⌘] skips to it. In the main window what's commonly done to a session is in the head
+// of its panel, beside its name (PanelHead.tsx). Where its card is worked from the keyboard (the
+// notch, the waiting window) a strip above the header has it as buttons that say their keys: mark seen, mark done, snooze, close its terminal,
 // archive, back and next (`Hotkeys`), with Merge and done… ahead of them for a PR's primary
 // session once the PR is ready to merge. They keep to one line: the ones it hasn't room for, from
 // the last, are in a ⋯ menu at their end instead (`fitFor`), with their keys, which work as ever.
@@ -39,7 +39,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type R
 import type { AccountLimit } from '../accountLimit';
 import { runCommand } from '../api';
 import { awayActs, awayOf, type Away } from '../away';
-import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
+import type { MenuAction, MenuGroup, MenuSpec } from '../contextMenu';
 import { replyUnavailable, shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
 import { asideable, seenable, waitsOnYou } from '../lanes';
@@ -62,20 +62,21 @@ import { BotAskOver } from './BotAsk';
 import { cardZoom, scaleOf } from '../zoom';
 import { useMessageFork } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
-import { Button, cx, DialogHostContext, Icon, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
+import { Button, cx, DialogHostContext, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
 import { RepoHere, useRepoOf } from './RepoRefs';
 import { RunContext, runFolder } from './RunButton';
 import { SessionBlocker } from './SessionBlocker';
-import { SessionHeader, type SessionHeaderProps } from './SessionHeader';
+import { SessionHeader, SessionMark, SessionName, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
 import { SessionThread } from './SessionThread';
 import { useSessionTalk } from './TeammateSession';
+import { drop, Hotkey, SplitHotkey, type Room, type StripAction } from './Hotkey';
 import { MovedNote, useMovedCopy } from './MovedNote';
+import { PanelHead, type PanelHeadOf } from './PanelHead';
 import { SnoozeSuggestion } from './SnoozeSuggestion';
 import { LiveStrip } from './Listening';
 import { useListening } from '../listening';
 import type { FindAsk } from './ThreadFind';
-import { keysSaid } from '../platform';
 
 /** Working through what waits on you: the next after this one. */
 export interface Queue {
@@ -121,7 +122,7 @@ export interface Hotkeys {
 /** How the one before went: sent, or why it didn't go. */
 export type Notice = { text: string; error: boolean };
 
-export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'compact' | 'accountBelow' | 'inMain' | 'onPopOut' | 'poppedOut'> {
+export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'named' | 'compact' | 'accountBelow' | 'inMain' | 'onPopOut' | 'poppedOut'> {
   /** Active account-level usage limit that a new turn on this session would hit, when this
    *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
   accountLimit?: AccountLimit | null;
@@ -214,70 +215,6 @@ export function queueSigns(action: QueueAction): string[] {
   return QUEUE_CHORDS[action].map(chordSigns);
 }
 
-/** A button on the strip that says its key. One that doesn't apply to the session shown stays in
- *  its place, dimmed, so the strip holds still from one session to the next. One there only at
- *  times says as much of itself as the strip has `room` for (`fitFor`), its icon always, so its
- *  coming never moves a strip that fits without it. */
-export function Hotkey({ label, icon, keys, title, run, room, className }: { label?: string; icon?: string; keys?: string; title: string; run: ((el: HTMLElement) => void) | undefined; room?: Room; className?: string }) {
-  return (
-    <button type="button" className={cx('ca-hotkey', room && 'is-roomy', room && room !== 'all' && 'is-wordless', room === 'icon' && 'is-keyless', className)} title={title} aria-label={label && !room ? undefined : title} disabled={!run} onClick={(e) => run?.(e.currentTarget)}>
-      {icon && <Icon name={icon} size={12} />}
-      {label && <span>{label}</span>}
-      {keys && <kbd>{keysSaid(keys)}</kbd>}
-    </button>
-  );
-}
-
-/** One of what's commonly done on the strip: a `Hotkey` where the strip has room for it, and an
- *  item of its ⋯ menu where it hasn't (`fitFor`), which shows the same key beside it. */
-export interface StripAction {
-  label: string;
-  /** Compact hint beside the label on a split button (e.g. `30m`, `CI`, `tmrw`). */
-  hint?: string;
-  /** Its chord, as menus.ts keeps it: the button says it, and the ⋯ menu shows it. */
-  chord?: string;
-  /** What the button says in its place, for several chords: Snooze's ⌃⌘1–7. */
-  keys?: string;
-  icon?: string;
-  title: string;
-  /** None where it doesn't apply to what's shown. */
-  run?: () => void;
-  /** The menu it drops instead (Snooze's times), or beside `run` on a split button, and a submenu of ⋯. */
-  menu?: MenuSpec;
-  /** Tooltip for the chevron half of a split button (when both `run` and `menu` are set). */
-  menuTitle?: string;
-  /** It's there only at times (Merge and done…), and gives up its words and key before any of the
-   *  rest go into ⋯, so its coming moves nothing else (`Room`). */
-  roomy?: boolean;
-}
-
-/** A split strip button whose primary half runs the default action (Auto snooze) and whose chevron
- *  half drops the full menu of choices (`Snooze · 30m [⇧⌘H] ▾`). Measured as a single foldable
- *  child by `fitFor`. */
-export function SplitHotkey({ label, hint, icon, keys, title, menuTitle, run, menu, className }: { label: string; hint?: string; icon?: string; keys?: string; title: string; menuTitle?: string; run: (() => void) | undefined; menu: MenuSpec | undefined; className?: string }) {
-  return (
-    <span className={cx('ca-hotkey-split', className)}>
-      <button type="button" className="ca-hotkey is-split-main" title={title} disabled={!run} onClick={() => run?.()}>
-        {icon && <Icon name={icon} size={12} />}
-        <span>{label}</span>
-        {hint && <span className="ca-hotkey-hint">· {hint}</span>}
-        {keys && <kbd>{keysSaid(keys)}</kbd>}
-      </button>
-      <button
-        type="button"
-        className="ca-hotkey is-split-more"
-        title={menuTitle ?? `More ${label.toLowerCase()} options`}
-        aria-label={menuTitle ?? `More ${label.toLowerCase()} options`}
-        aria-haspopup="menu"
-        disabled={!menu}
-        onClick={(e) => menu && drop(menu)(e.currentTarget)}
-      >
-        <Icon name="chevron-down" size={10} />
-      </button>
-    </span>
-  );
-}
-
 /** An action that's in the strip's ⋯ menu, as it is there. */
 function itemOf(action: StripAction): MenuAction | MenuGroup {
   const chord = action.chord;
@@ -290,16 +227,6 @@ function itemOf(action: StripAction): MenuAction | MenuGroup {
   const run = action.run;
   return { label: action.label, run: () => run?.(), enabled: !!run, ...(chord ? { accelerator: chord } : {}) };
 }
-
-/** Drops a menu from the button clicked. One that didn't pop up leaves nothing half done, and the
- *  keys for what's in it still work. */
-function drop(menu: MenuSpec): (el: HTMLElement) => void {
-  return (el) => void showContextMenu(menu, below(el)).catch(() => {});
-}
-
-/** How much of a button that's there only at times the strip has room for: its words and key, its
- *  key alone, or its icon alone. */
-export type Room = 'all' | 'key' | 'icon';
 
 /** How the strip's actions fit on its one line beside what it says: how much the one there only at
  *  times shows, and how many of them, from the last, are in its ⋯ menu instead. */
@@ -392,7 +319,8 @@ function useFit(strip: RefObject<HTMLDivElement | null>, on: boolean, shape: str
 interface QueueStripProps {
   queue?: Queue;
   notice?: Notice | null;
-  /** With these, the strip is always there and has the session's common actions and their keys. */
+  /** With these, or as a panel's head (`head`), the strip is always there and has the session's
+   *  common actions and their keys. */
   hotkeys?: Hotkeys;
   session?: Session;
   actions?: SessionActions;
@@ -411,6 +339,9 @@ interface QueueStripProps {
   /** Why nothing reaches the session's device, which keeps what's done to it: its buttons keep
    *  their places and say so, and Next goes on as ever. */
   away?: Away | null;
+  /** Over a panel in the main window, the strip is the panel's head (PanelHead.tsx): what it shows,
+   *  its title first, with these actions beside it. */
+  head?: PanelHeadOf;
 }
 
 /** The strip's Done button: plain `Done ⇧⌘E` when idle, or a split `Done ⇧⌘E ▾` (showing
@@ -440,17 +371,11 @@ function awayAction(action: StripAction, away: Away): StripAction {
   return { ...action, hint: undefined, run: undefined, menu: undefined, title: awayActs(away) };
 }
 
-/** Above a session answered in turn: how the one before went, and the way on to the next (⌘]).
- *  With `hotkeys` it's always there, and has what's commonly done to the session as buttons that
- *  say their keys, the ones the session's menu runs (menus.ts); the keys for back, next and
- *  putting it away are the queue's (queue.ts). */
-export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, buttons: own, of = 'this session', back, say, away }: QueueStripProps) {
-  const next = queue?.next;
-  const [nextKey, nextToo] = queueSigns('next');
-  const stripRef = useRef<HTMLDivElement>(null);
+/** What's commonly done to a session, each with its key, as the strip over its card and the head of
+ *  its panel have it. */
+function sessionButtons(session: Session | undefined, actions: SessionActions | undefined, { onSeen, answering, queue, hotkeys }: { onSeen: (() => void) | undefined; answering: boolean; queue: Queue | undefined; hotkeys: Hotkeys | undefined }): StripAction[] {
   // One that needs you for something else, while its side conversation answers, is set aside
   // until that's done by the same key (board.rs `apply_aside`).
-  const answering = useSideAnswering(session?.key);
   const aside = session && answering && asideable(session) ? (onSeen ?? actions?.aside?.run) : undefined;
   const seen = session && seenable(session) ? (onSeen ?? actions?.seen?.run) : aside;
   const snooze = actions?.snooze;
@@ -461,13 +386,14 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   const mergeDone = actions?.mergeDone;
   const sign = (name: keyof typeof CHORDS) => chordSigns(CHORDS[name] ?? '');
   // Seen goes on to the next only through the session's own queue.
-  const seenGoes = !!next && hotkeys?.ownQueue !== false;
-  const listed: StripAction[] = own ?? [
+  const seenGoes = !!queue?.next && hotkeys?.ownQueue !== false;
+  return [
     // Only where there's a PR to merge, and first, where its coming and going moves nothing
     // else: the strip keeps to the right.
-    ...(mergeDone ? [{ label: 'Merge and done', icon: 'merge', chord: CHORDS.mergeDone, roomy: true, title: `${mergeDone.label.replace('…', '')}${hotkeys?.noKeys ? '' : ` (${sign('mergeDone')})`}: it merges once you confirm, and then this session is marked done`, run: () => mergeDone.run() }] : []),
+    ...(mergeDone ? [{ label: 'Merge and done', icon: 'merge', headIcon: 'merge', inHead: 'go' as const, chord: CHORDS.mergeDone, roomy: true, title: `${mergeDone.label.replace('…', '')}${hotkeys?.noKeys ? '' : ` (${sign('mergeDone')})`}: it merges once you confirm, and then this session is marked done`, run: () => mergeDone.run() }] : []),
     {
       label: 'Seen',
+      headIcon: 'eye',
       chord: CHORDS.seen,
       title: !seen
         ? seenGoes && queue?.waiting === false
@@ -480,9 +406,10 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
             : 'Mark as seen: it goes idle and leaves what waits on you',
       run: seen && (() => seen()),
     },
-    doneStripAction(session, actions),
+    { ...doneStripAction(session, actions), headIcon: 'circle-check' },
     {
       label: 'Snooze',
+      headIcon: 'moon',
       hint: autoSnoozeInfo?.short,
       chord: AUTO_SNOOZE_CHORD,
       title:
@@ -496,13 +423,30 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
       menu: snooze?.items,
     },
     // Short, as Done beside it is, so more of the strip shows before any goes into ⋯.
-    { label: close?.label === 'End background job' ? 'End job' : 'Close', chord: CHORDS.close, title: close ? `${close.label}: the conversation stays, to go on with later` : 'It has no terminal of its own to close', run: close && (() => close.run()) },
-    { label: archive?.label === 'Unarchive' ? 'Unarchive' : 'Archive', chord: CHORDS.archive, title: archive?.label ?? 'Archive', run: archive && (() => archive.run()) },
+    { label: close?.label === 'End background job' ? 'End job' : 'Close', inHead: 'menu', chord: CHORDS.close, title: close ? `${close.label}: the conversation stays, to go on with later` : 'It has no terminal of its own to close', run: close && (() => close.run()) },
+    { label: archive?.label === 'Unarchive' ? 'Unarchive' : 'Archive', headIcon: 'archive', chord: CHORDS.archive, title: archive?.label ?? 'Archive', run: archive && (() => archive.run()) },
   ];
+}
+
+/** A panel's head with no queue to go through. */
+const HEAD_ALONE: Hotkeys = { next: false };
+
+/** Above a session answered in turn: how the one before went, and the way on to the next (⌘]).
+ *  With `hotkeys` it's always there, and has what's commonly done to the session as buttons that
+ *  say their keys, the ones the session's menu runs (menus.ts); the keys for back, next and
+ *  putting it away are the queue's (queue.ts). */
+export function QueueStrip({ queue, notice, hotkeys: keyed, session, actions, onSeen, buttons: own, of = 'this session', back, say, head, away }: QueueStripProps) {
+  // A panel's head is there whether or not its window has keys for it.
+  const hotkeys = keyed ?? (head && HEAD_ALONE);
+  const next = queue?.next;
+  const [nextKey, nextToo] = queueSigns('next');
+  const stripRef = useRef<HTMLDivElement>(null);
+  const answering = useSideAnswering(session?.key);
+  const listed: StripAction[] = own ?? sessionButtons(session, actions, { onSeen, answering, queue, hotkeys });
   // Where the window's keys aren't this session's, its buttons say none (`Hotkeys.noKeys`).
   const signed = hotkeys?.noKeys && !own ? listed.map((action) => ({ ...action, chord: undefined, keys: undefined })) : listed;
   const strip = away ? signed.map((action) => awayAction(action, away)) : signed;
-  const fit = useFit(stripRef, !!hotkeys, strip.map((action) => `${action.label}:${action.hint ?? ''}`).join('|'));
+  const fit = useFit(stripRef, !!hotkeys && !head, strip.map((action) => `${action.label}:${action.hint ?? ''}`).join('|'));
   if (!hotkeys) {
     if (!notice && !next) return null;
     return (
@@ -514,6 +458,24 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
           </Button>
         )}
       </div>
+    );
+  }
+  const nextTitle = next ? `Next that waits on you: ${next.title}. ${nextToo} goes on too, and ${queueSigns('back')[0]} back` : (hotkeys.nowhere ?? 'Nothing else waits on you');
+  const goOn = next && queue ? () => queue.onNext() : undefined;
+  if (head) {
+    return (
+      <PanelHead
+        {...head}
+        actions={strip}
+        keepsPlace={!!away}
+        of={of}
+        back={back}
+        note={notice ? { ...notice, live: true } : say ? { text: say } : undefined}
+        waits={back ? undefined : queueWords(queue)}
+        next={hotkeys.next === false ? undefined : { left: queue?.elsewhere ? undefined : queue?.left, keys: nextKey, title: nextTitle, run: goOn }}
+        onClose={hotkeys.onClose}
+        closeTitle={`Put it away (${chordSigns(AWAY_CHORD)})`}
+      />
     );
   }
   const shown = strip.length - fit.over;
@@ -542,7 +504,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
       <Hotkey icon="dots" title={over.length ? `More: ${over.map((action) => action.label).join(', ')}` : 'More'} run={over.length ? drop(over.map(itemOf)) : undefined} className={cx('is-more', !over.length && 'is-folded')} />
       {(hotkeys.onBack !== undefined || hotkeys.next !== false) && gap}
       {hotkeys.onBack !== undefined && <Hotkey label="Back" keys={queueSigns('historyBack')[0]} title={`Back to the session you looked at before; ${queueSigns('historyForward')[0]} goes forward again`} run={hotkeys.onBack ?? undefined} />}
-      {hotkeys.next !== false && <Hotkey label="Next" keys={nextKey} title={next ? `Next that waits on you: ${next.title}. ${nextToo} goes on too, and ${queueSigns('back')[0]} back` : (hotkeys.nowhere ?? 'Nothing else waits on you')} run={next && queue ? () => queue.onNext() : undefined} />}
+      {hotkeys.next !== false && <Hotkey label="Next" keys={nextKey} title={nextTitle} run={goOn} />}
       {hotkeys.onClose && (
         <>
           {gap}
@@ -558,6 +520,18 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
       {buttons}
     </div>
   );
+}
+
+/** What the head of a session's panel says it shows, and its menu, where the panel has one: in the
+ *  main window (`named`). */
+function sessionHead({ session, bot, now, renaming, onRename, actions, onMenu }: SessionHeaderProps, named: boolean, away: boolean): PanelHeadOf | undefined {
+  if (!named) return undefined;
+  return {
+    mark: <SessionMark session={session} away={away} />,
+    name: <SessionName session={session} bot={bot} now={now} renaming={renaming} onRename={onRename} actions={actions} />,
+    onMenu,
+    menuTitle: 'Snooze, archive, pin, rename, fork, copy and more',
+  };
 }
 
 /** Nowhere to run: a teammate's session runs on their computer. */
@@ -676,13 +650,16 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
   const repo = useRepoOf(lane);
+  const named = variant === 'panel' && !!hotkeys;
+  const over = hotkeys ? { strip: header.back } : { header: header.back };
   const body = (
     <SessionFilesHost sessionKey={key} device={device} folder={s.cwd} worktree={lane.path} moved={s.lastActivity} none={!!lane.teammate}>
     <RepoHere.Provider value={repo}>
     <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
-          {/* The way back goes on the strip where there's one, else over the header. */}
-          <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} away={away} />
-          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies && !s.hostApp} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
+          {/* The way back goes on the strip where there's one, else over the header. In the main
+              window's panel the strip is its head, which names it. */}
+          <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={over.strip} head={sessionHead(header, named, !!away)} away={away} />
+          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={over.header} seenAbove={!!hotkeys} named={named} compact={variant === 'card'} accountBelow={replies && !s.hostApp} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal

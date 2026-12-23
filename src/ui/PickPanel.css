@@ -1,21 +1,6 @@
 /* Rows picked together in a list (PickPanel.tsx): how many, the strip of what's done to all of
    them, and each of them. */
 
-.ca-pick-header {
-  display: grid;
-  gap: 6px;
-}
-.ca-pick .ca-insp-title .ca-tag {
-  margin-left: 0;
-}
-.ca-pick-more {
-  margin-left: auto;
-}
-.ca-pick-head {
-  margin: 0;
-  color: var(--ink);
-  font: var(--type-heading-lg);
-}
 .ca-pick-help {
   margin: 0;
   font: var(--type-meta);

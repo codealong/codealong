@@ -8,7 +8,8 @@ import { chordSigns, KEYS, type PrsActions } from '../menus';
 import { PickKeys, PickList, PickPanel, PickRow } from './PickPanel';
 import { PrGlyph, prIsOpen, type PrRowItem } from './PrsView';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn } from '../snooze';
-import { Hotkey, SplitHotkey, snoozeKeys } from './SessionPanel';
+import { Hotkey, SplitHotkey } from './Hotkey';
+import { snoozeKeys } from './SessionPanel';
 
 interface PrPickPanelProps {
   /** The PRs picked, in the list's order. */

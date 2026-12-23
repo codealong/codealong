@@ -44,10 +44,11 @@
     var sends = all('.ca-schedrow').filter(function (r) { return /Sends? to|to “/.test(r.querySelector('.ca-schedrow-does').textContent); })[0];
     if (sends) check('one that sends to a session shows none', !sends.querySelector('.ca-lane-line1 > .ca-emblem'), sends.textContent);
     row.click();
-    await until(function () { return !!q('.ca-schedinsp-name .ca-emblem'); }, 5000, 'its panel’s emblem');
-    var big = q('.ca-schedinsp-name .ca-emblem');
-    check('its panel shows it larger, before its name', big.getBoundingClientRect().width === 20 && big.nextElementSibling.textContent === 'Morning triage', q('.ca-schedinsp-name').outerHTML);
-    check('on the name’s line', Math.abs(big.getBoundingClientRect().top + 10 - (big.nextElementSibling.getBoundingClientRect().top + big.nextElementSibling.getBoundingClientRect().height / 2)) <= 2);
+    await until(function () { return !!q('.ca-schedinsp .ca-panelhead-mark .ca-emblem'); }, 5000, 'its panel’s emblem');
+    var big = q('.ca-schedinsp .ca-panelhead-mark .ca-emblem');
+    var named = q('.ca-schedinsp .ca-schedinsp-name').getBoundingClientRect();
+    check('its panel shows it larger, before its name', big.getBoundingClientRect().width === 20 && big.getBoundingClientRect().right <= named.left && q('.ca-schedinsp-name').textContent === 'Morning triage', q('.ca-schedinsp-name').outerHTML);
+    check('on the name’s line', Math.abs(big.getBoundingClientRect().top + 10 - (named.top + named.height / 2)) <= 2);
     // Its run's session wears it; the ones that session started are the stub's to leave without.
     var theirs = all('.ca-schedinsp .ca-psline .ca-emblem');
     check('a session in its panel shows the same one', theirs.length > 0 && theirs.every(function (e) { return e.textContent === '🦉'; }), theirs.length + ' of ' + all('.ca-schedinsp .ca-psline').length + ' sessions with one');

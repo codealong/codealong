@@ -19,7 +19,8 @@ import { errorText } from '../report';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, Lane, StartPlace } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
-import { BoxText, Button, cx, Icon, OneLine } from './primitives';
+import { PanelHead } from './PanelHead';
+import { BoxText, cx, Icon, OneLine } from './primitives';
 import { ProjectPrefix } from './ProjectSaid';
 import { BoxPlace } from './SessionAgent';
 import { placeIcon } from './StartControls';
@@ -99,13 +100,8 @@ export function NewSessionPanel({ draft, lane, sending, error, started, onSend, 
   const where = spec.place === 'background' ? 'the background' : draft.placeLabel;
   return (
     <aside className="ca-insp ca-sessinsp ca-newsess" aria-label="New session">
+      <PanelHead name={<h3 className="ca-sessinsp-title">New session</h3>} of="this session" onClose={busy ? undefined : onClose} closeTitle="Close: nothing was started, and what you wrote is kept for the next new session here" />
       <header className="ca-sessinsp-head">
-        <div className="ca-sessinsp-top">
-          <h3 className="ca-sessinsp-title">New session</h3>
-          <div className="ca-sessinsp-tools">
-            <Button variant="ghost" size="sm" icon="x" aria-label="Close" title="Close: nothing was started, and what you wrote is kept for the next new session here" onClick={onClose} disabled={busy} />
-          </div>
-        </div>
         <div className="ca-sessinsp-meta">
           <span>{busy ? 'Starting' : 'Not started'}</span>
           <span aria-hidden="true">·</span>

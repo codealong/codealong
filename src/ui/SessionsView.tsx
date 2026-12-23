@@ -399,7 +399,7 @@ export function sortSessions(rows: SessionItem[], sort: SessionSort, place: Star
 /** Sessions' tools in the bar over the list (ListBar.tsx): how the list is sorted, what groups
  *  it, where a session another one started goes, how much each row says, and what narrows it
  *  (`panel`, ViewFilters.tsx), with the chips of the filters on (`filters`). */
-export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started, onStarted, lines, onLines, filters, panel }: { sort: SessionSort; onSort: (sort: SessionSort) => void; group: SessionGroupBy; plainGroup: SessionGroupBy; onGroup: (group: SessionGroupBy) => void; started: StartedPlace; onStarted: (place: StartedPlace) => void; lines: RowLines; onLines: (lines: RowLines) => void; filters?: ReactNode; panel?: ReactNode }) {
+export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started, onStarted, lines, onLines, panel }: { sort: SessionSort; onSort: (sort: SessionSort) => void; group: SessionGroupBy; plainGroup: SessionGroupBy; onGroup: (group: SessionGroupBy) => void; started: StartedPlace; onStarted: (place: StartedPlace) => void; lines: RowLines; onLines: (lines: RowLines) => void; panel?: ReactNode }) {
   return (
     <ListTools label="How Sessions is listed">
       <ViewMenu
@@ -412,7 +412,6 @@ export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started,
         ]}
         filters={panel}
       />
-      {filters}
     </ListTools>
   );
 }

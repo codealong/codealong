@@ -1,4 +1,4 @@
-// Checks a right-click on a session's header in the main window's panel (SessionHeader.tsx): it
+// Checks a right-click on a session's header in the main window's panel (PanelHead.tsx, SessionHeader.tsx): it
 // gives the session's menu at the pointer, the same one ⋯ drops from its button; a PR and a
 // session the header names keep their own menus, one menu a click; and the conversation under
 // the header gives none.
@@ -11,6 +11,8 @@
   var count = function () { return window.__menu().length + ' items'; };
   var right = function (el) { rightClick(el, { clientX: 40, clientY: 40 }); };
   var head = function () { return document.querySelector('.ca-sessinsp .ca-sessinsp-head'); };
+  // The head over it, which names the session and has its ⋯ (PanelHead.tsx).
+  var over = function () { return document.querySelector('.ca-sessinsp .ca-panelhead'); };
   var rows = function () { return document.querySelectorAll('.ca-lane.is-agent'); };
   var session = '';
 
@@ -23,7 +25,7 @@
     .then(function () { return wait(400); })
     .then(function () {
       var n = menus();
-      right(head().querySelector('.ca-sessinsp-title'));
+      right(over().querySelector('.ca-sessinsp-title'));
       return wait(300).then(function () {
         session = labels();
         check('a right-click on the title gives the session’s menu', menus() === n + 1 && /Rename…/.test(session) && /Pin to desktop/.test(session), count());
@@ -40,7 +42,7 @@
     })
     .then(function () {
       var n = menus();
-      head().querySelector('button[aria-label="More"]').click();
+      over().querySelector('button[aria-label="More"]').click();
       return wait(300).then(function () {
         var at = calls('popup_menu').pop();
         check('⋯ drops the same menu from its button', menus() === n + 1 && labels() === session && !!at && !!at[1].at, count());

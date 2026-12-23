@@ -43,7 +43,7 @@ import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter } from './TeamSessions';
 import { TeamPullsChoice, TodoScope } from './ProjectTeam';
-import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
+import { byWords, ListBar, ListFind, ListTitle, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
@@ -126,19 +126,19 @@ export interface MainBoardListProps {
   setShowArchivedTodos: (v: boolean) => void;
 }
 
-/** What adds to a list, at the end of the strip over it, never a line
+/** What adds to a list, at the end of its head, never a line
  *  of the list's own: New todo, which opens the box at the top of Todo, and
  *  New schedule. None over the other lists. */
 function ListAdd({ view, onTodo, onSchedule }: { view: string; onTodo: () => void; onSchedule: () => void }) {
   if (view === 'todo')
     return (
-      <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" title="New todo (N)" onClick={onTodo}>
+      <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" aria-label="New todo" title="New todo (N)" onClick={onTodo}>
         New todo
       </Button>
     );
   if (view !== 'schedules') return null;
   return (
-    <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" title="New schedule: a session it starts, or a message it sends, at the times you give it" onClick={onSchedule}>
+    <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" aria-label="New schedule" title="New schedule: a session it starts, or a message it sends, at the times you give it" onClick={onSchedule}>
       New schedule
     </Button>
   );
@@ -372,6 +372,11 @@ export function MainBoardList(p: MainBoardListProps) {
     showTodo,
   });
 
+  // What the page is and how many it lists, as the sidebar counts them; a board's is its own name
+  // (BoardBar.tsx).
+  const counted: Partial<Record<string, number | string>> = { sessions: lists.shownSessionCount, prs: lists.openPrCount, todo: lists.openTodoCount, schedules: schedView.activeCount };
+  const title = view in counted ? { label: VIEWS.find((v) => v.id === view)?.label, count: counted[view] } : null;
+
   const list = (
     // Where you are for the finds (findKeys.ts): ⌘F starts here, and ⌥⌘F filters the list from here, but not while a panel takes the whole window.
     <main ref={boardRef} className={cx('ca-board', view === 'canvas' && 'is-canvas', view === 'kanban' && 'is-kanban')} aria-label={VIEWS.find((v) => v.id === view)?.label} data-find={maxed ? undefined : 'window'}>
@@ -381,61 +386,7 @@ export function MainBoardList(p: MainBoardListProps) {
           {(view === 'kanban' || view === 'canvas') && shownBoard && (
             <BoardBar board={shownBoard} project={shownBoard.project !== current ? shownBoard.project : null} layout={boardBarLayout} labels={todoStore.labels} onLayout={pickBoardLayout} onMenu={() => boardMenu()} onEdit={() => setBoardEdit({ board: shownBoard })} />
           )}
-          {(view === 'kanban' || view === 'canvas') && shownBoard && (
-            <ListTools label="What the board shows">
-              <ViewMenu label="What the board shows" settings={[]} filters={<ViewFilters {...viewFilters} />} />
-              {filterChips}
-            </ListTools>
-          )}
-          {view === 'sessions' && (
-            <SessionsBar
-              sort={sessionSort}
-              onSort={setSessionSort}
-              group={sessionGroup}
-              plainGroup={leftOnWorktrees ? 'worktree' : 'none'}
-              onGroup={setSessionGroup}
-              started={sessionStarted}
-              onStarted={setSessionStarted}
-              lines={sessionLines}
-              onLines={setSessionLines}
-              filters={filterChips}
-              panel={
-                <>
-                  <ViewFilters {...viewFilters} />
-                  <ArchivedBotsToggle checked={lists.showArchivedBots} onChange={mainActs.showArchivedBots} unfold={sectionFolds.unfold} />
-                </>
-              }
-            />
-          )}
-          {view === 'prs' && <>
-            <ListTools label="How PRs are listed">
-              <ViewMenu
-                label="How PRs are listed"
-                settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, groupWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
-                filters={<ViewFilters {...viewFilters} />}
-              />
-              {filterChips}
-            </ListTools>
-          </>}
-          {view === 'todo' && (
-            <ListTools label="How Todo is listed">
-              <ViewMenu
-                label="How Todo is listed"
-                settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, groupWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
-                filters={<ViewFilters {...viewFilters} />}
-              />
-              {filterChips}
-            </ListTools>
-          )}
-          {view === 'schedules' && (
-            <ListTools label="How Schedules is listed">
-              <ViewMenu
-                label="How Schedules is listed"
-                settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, groupWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
-                filters={<ViewFilters {...viewFilters} />}
-              />
-            </ListTools>
-          )}
+          {title && <ListTitle count={title.count}>{title.label}</ListTitle>}
           {findShown && (
             <ListFind
               inputRef={searchRef}
@@ -449,7 +400,6 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {/* Whose rows, after Find, which grows to fill the line, so they end the strip. */}
           {view === 'prs' && (
             <Whose label="Whose PRs">
               <Tabs
@@ -463,10 +413,63 @@ export function MainBoardList(p: MainBoardListProps) {
               <TeamPullsChoice />
             </Whose>
           )}
-          <ListAdd view={view} onTodo={todoView.openComposer} onSchedule={newSchedule} />
-          {view === 'todo' && <TodoScope />}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
+          {(view === 'kanban' || view === 'canvas') && shownBoard && (
+            <ListTools label="What the board shows">
+              <ViewMenu label="What the board shows" settings={[]} filters={<ViewFilters {...viewFilters} />} />
+            </ListTools>
+          )}
+          {view === 'sessions' && (
+            <SessionsBar
+              sort={sessionSort}
+              onSort={setSessionSort}
+              group={sessionGroup}
+              plainGroup={leftOnWorktrees ? 'worktree' : 'none'}
+              onGroup={setSessionGroup}
+              started={sessionStarted}
+              onStarted={setSessionStarted}
+              lines={sessionLines}
+              onLines={setSessionLines}
+              panel={
+                <>
+                  <ViewFilters {...viewFilters} />
+                  <ArchivedBotsToggle checked={lists.showArchivedBots} onChange={mainActs.showArchivedBots} unfold={sectionFolds.unfold} />
+                </>
+              }
+            />
+          )}
+          {view === 'prs' && (
+            <ListTools label="How PRs are listed">
+              <ViewMenu
+                label="How PRs are listed"
+                settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, groupWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
+                filters={<ViewFilters {...viewFilters} />}
+              />
+            </ListTools>
+          )}
+          {view === 'todo' && (
+            <ListTools label="How Todo is listed">
+              <ViewMenu
+                label="How Todo is listed"
+                settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, groupWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
+                filters={<ViewFilters {...viewFilters} />}
+              />
+            </ListTools>
+          )}
+          {view === 'schedules' && (
+            <ListTools label="How Schedules is listed">
+              <ViewMenu
+                label="How Schedules is listed"
+                settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, groupWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
+                filters={<ViewFilters {...viewFilters} />}
+              />
+            </ListTools>
+          )}
+          <ListAdd view={view} onTodo={todoView.openComposer} onSchedule={newSchedule} />
+          {/* Last, as in the team's own todos, so it's in one place as you go between the two. */}
+          {view === 'todo' && <TodoScope />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
+          {view !== 'schedules' && filterChips}
         </ListBar>
       )}
       <div className="ca-board-body">

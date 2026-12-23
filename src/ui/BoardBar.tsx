@@ -1,5 +1,6 @@
-// The Board view's tools, in the strip over it (ListBar.tsx): the board shown, whose menu picks
-// another, makes one or changes this one, the Kanban | Map | Canvas toggle, and what the board takes in.
+// The Board view's tools, in the head over it (ListBar.tsx): the board shown, whose menu picks
+// another, makes one or changes this one, what the board takes in, and the Map | Kanban | Canvas
+// toggle.
 
 import { ruleWords, type BoardDoc } from '../boards/model';
 import { keysIn } from '../platform';
@@ -35,13 +36,13 @@ export function BoardBar({ board, project, layout, labels, onLayout, onMenu, onE
         <span>{board.name}</span>
         <Icon name="chevron-down" size={12} />
       </button>
-      <Seg className="ca-boardbar-layout" label="Show as" look="both" iconSize={14} options={LAYOUTS} value={layout} onPick={onLayout} />
       <button type="button" className="ca-linkbtn ca-boardbar-takes" title="What it takes in by itself: change it" onClick={onEdit}>
         {project && `In ${project}: `}
         {ruleWords(board.rule, labels)}
         {board.added.length > 0 && ` · ${board.added.length} added`}
         {board.removed.length > 0 && ` · ${board.removed.length} taken off`}
       </button>
+      <Seg className="ca-boardbar-layout" label="Show as" look="both" iconSize={14} options={LAYOUTS} value={layout} onPick={onLayout} />
     </div>
   );
 }
@@ -51,13 +52,13 @@ export function BoardPanelToggle({ open, onToggle }: { open: boolean; onToggle: 
   return (
     <button
       type="button"
-      className="ca-listbar-end ca-boardbar-panel"
+      className="ca-boardbar-panel"
       aria-label="Inspector panel"
       aria-pressed={open}
       title={open ? 'Hide inspector panel' : 'Show inspector panel'}
       onClick={onToggle}
     >
-      <Icon name="layout-sidebar-right" size={15} />
+      <Icon name="layout-sidebar-right" size={17} />
     </button>
   );
 }

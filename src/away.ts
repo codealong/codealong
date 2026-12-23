@@ -1,7 +1,7 @@
 // Why nothing reaches another of your devices from here just now, and what the panels of what's on
 // it say of that: the line that ends a conversation cut off by it (ui/AwayLine.tsx), the box, which
-// keeps what you write until it can go (ui/AwayBox.tsx), and the strip's buttons, which wait for it
-// (ui/SessionPanel.tsx). The engine says when it's this machine that reaches nothing
+// keeps what you write until it can go (ui/AwayBox.tsx), and what's done to it from its strip or head, which
+// waits for it (ui/SessionPanel.tsx). The engine says when it's this machine that reaches nothing
 // (`DeviceView.cutOff`, peers/view.rs), so no window works that out for itself.
 
 import { agoPhrase } from './format';
