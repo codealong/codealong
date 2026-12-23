@@ -428,9 +428,10 @@ fn note_started(runs: &mut Runs, now: i64) {
 }
 
 /// Whether a schedule or a bot started session `key`, not only sent to it: as noted (`Runs::started`),
-/// or by a run still kept, for one not noted yet.
+/// or for one not noted yet, by its latest start or a run still kept.
 pub fn started(runs: &Runs, key: &str) -> bool {
-    runs.started.contains_key(key) || runs.of.values().flat_map(|t| &t.runs).any(|r| r.outcome == Outcome::Started && r.session.as_deref() == Some(key))
+    let by = |t: &Track| t.confirmed_start.as_deref() == Some(key) || t.runs.iter().any(|r| r.outcome == Outcome::Started && r.session.as_deref() == Some(key));
+    runs.started.contains_key(key) || runs.of.values().any(by)
 }
 
 /// Notes ids as seen, keeping the latest few, and never the ones given now: a watch whose output

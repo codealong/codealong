@@ -286,9 +286,12 @@ mod tests {
         let run = |outcome, key: &str| RunRecord { outcome, session: Some(key.into()), ..Default::default() };
         let sent = [Outcome::Sent, Outcome::Resumed, Outcome::Queued, Outcome::Failed].map(|o| run(o, "claude:claude:mine"));
         let track = Track { runs: [run(Outcome::Started, "claude:claude:sched")].into_iter().chain(sent).collect(), ..Default::default() };
-        let runs = Runs { of: [("s-1".to_string(), track)].into(), ..Runs::default() };
+        // And one kept going since before then, whose start its later runs have pushed out.
+        let kept = session("claude:claude:kept");
+        let going = Track { confirmed_start: Some(kept.key.clone()), runs: vec![run(Outcome::Sent, &kept.key)], ..Default::default() };
+        let runs = Runs { of: [("s-1".to_string(), track), ("s-2".to_string(), going)].into(), ..Runs::default() };
         let by_another = |s: &Session| started_by_another(&Board::default(), &runs, &Store::default(), s);
-        for s in [&helper, &review, &started, &scheduled] {
+        for s in [&helper, &review, &started, &scheduled, &kept] {
             assert!(by_another(s), "{}", s.key);
         }
         assert!(!by_another(&yours));
