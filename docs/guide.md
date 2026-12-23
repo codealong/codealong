@@ -1049,6 +1049,11 @@ in a bubble, so a block of commands in a reply doesn't read as a prompt of yours
 fence names its language (```` ```ts ````, ```` ```rust ````, ```` ```bash ````) is in that language's
 colors, as a PR's files are, once the agent has finished writing it; one with no language, or
 longer than 10,000 characters, stays plain.
+The prompt a session was started with is a card too where you didn't write it, though its harness
+records it as yours: Codealong's, for its review of a PR, says which PR and has the files it gave
+with it, and another session's agent's (its helper's brief, or that of a session it started) says
+whose it is and its first lines. A click opens it to the whole. It isn't one of the prompts pinned
+over the top or gone back to with ⌘⇧↑, which are yours.
 Another session's message (an agent's, sent with `codealong session send`) is a card on one line, as
 Codealong's own messages are: who it's from, a link to its session (or to the side conversation it
 came from), FYI where it was sent with `--fyi` (it waits on no answer), as much of the message as

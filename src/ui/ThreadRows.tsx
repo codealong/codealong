@@ -5,6 +5,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
+import type { Brief } from '../briefs';
 import { callLine, fileLine, phrasesOf, runsSubagent, type CallLine } from '../callLine';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useLooked } from '../fileLooks';
@@ -23,7 +24,7 @@ import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { FileWhy, useNamedFileActions } from './fileActions';
 import { Link, linked, Markdown, MarkdownLine } from './Markdown';
 import { memoRow } from './memoRow';
-import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
+import { BriefCard, CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
 import { answeredOf, QuestionList } from './QuestionList';
 import { NamesAt, useFilesFrom, type NamedFile } from './filePreview/filesHere';
@@ -527,6 +528,45 @@ function Placed({ cursor, n, children }: { cursor: number; n: number; children: 
   );
 }
 
+/** A message's words, drawn as whose they are: a command you ran, your answers to questions
+ *  (`answers`), a prompt of yours in its bubble, or what an agent, Codealong or a `brief` says. */
+function SaidWords({ item, result, answers, brief }: { item: TranscriptItem; result?: TranscriptItem; answers: ReturnType<typeof answeredOf> | null; brief: boolean }) {
+  if (item.kind === 'you' && item.input != null) return <RanCommand item={item} result={result} />;
+  if (answers) return <YourAnswers answers={answers} />;
+  if (brief) return <Markdown text={item.text} className="ca-thread-brief" written />;
+  switch (item.kind) {
+    case 'you':
+      return (
+        <>
+          <YourText text={item.text} />
+          {item.link && <MadeLine link={item.link} />}
+        </>
+      );
+    case 'codealong':
+      // Its files (a review handed back) open as yours do.
+      return (
+        <div className="ca-thread-codealong">
+          <DescriptionView text={item.text} />
+        </div>
+      );
+    case 'peer':
+      // Its card cuts a long one to its first lines (MessageCard.tsx).
+      return (
+        <div className="ca-thread-peer">
+          <Markdown text={item.text} className="ca-thread-agent" />
+        </div>
+      );
+    default:
+      // Its pictures and the files it names, of a session on another machine, are asked for by
+      // where it is.
+      return (
+        <Placed cursor={item.cursor} n={item.n}>
+          <Markdown text={item.text} className="ca-thread-agent" />
+        </Placed>
+      );
+  }
+}
+
 /** Something said: yours or the agent's, who said it ahead of it where it starts a run of them
  *  (`head`), and when under it where it ends one (`foot`, the time it was said, 0 when none was),
  *  with what's said of it (`label`: who sent it, Writing). A command you ran in the session's shell with `!` shows as the command, which can run
@@ -534,8 +574,9 @@ function Placed({ cursor, n, children }: { cursor: number; n: number; children: 
  *  selected and Copy message for the message as it was written, markdown and all, which marks
  *  the message for a moment once it's copied, then Fork from here or Rewind to this question
  *  (`action`). A command has its own Copy. A reply that went to you elsewhere has an
- *  edge that says so. */
-function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onPutBack, onMenu, action }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; action?: MenuAction }) {
+ *  edge that says so. A `brief`, a prompt of the record's you didn't write (briefs.ts), is its
+ *  card's body: no bubble, and none of the prompts ⌘⇧↑ goes to or the top pins. */
+function SaidView({ item, result, asked, now, label, who, head, foot, toYou, brief = false, onPutBack, onMenu, action }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; brief?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; action?: MenuAction }) {
   const ran = item.kind === 'you' && item.input != null;
   const answers = item.kind === 'result' ? answeredOf(asked ?? [], item.answers ?? {}) : null;
   const words = answers ? answers.map((a) => `${a.header ?? a.question}: ${a.answer}`).join('\n') : item.text;
@@ -564,36 +605,11 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onP
     onMenu(items);
   };
   return (
-    <div className={cx('ca-thread-said', answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn', toYou && 'is-to-you')} data-prompt={item.kind === 'you' ? keyOf(item) : undefined} title={toYou ? 'Said to you in the conversation' : undefined} onContextMenu={menu}>
+    <div className={cx('ca-thread-said', brief ? 'is-brief' : answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn', toYou && 'is-to-you')} data-prompt={item.kind === 'you' && !brief ? keyOf(item) : undefined} title={toYou ? 'Said to you in the conversation' : undefined} onContextMenu={menu}>
       {/* Who said it, out of sight but for a screen reader, ahead of it: a label under it (who sent
           it, Writing) comes only after it's been read. */}
       {head !== undefined && <span className="ca-sr">{who}</span>}
-      {ran ? (
-        <RanCommand item={item} result={result} />
-      ) : answers ? (
-        <YourAnswers answers={answers} />
-      ) : item.kind === 'you' ? (
-        <>
-          <YourText text={item.text} />
-          {item.link && <MadeLine link={item.link} />}
-        </>
-      ) : item.kind === 'codealong' ? (
-        // Its files (a review handed back) open as yours do.
-        <div className="ca-thread-codealong">
-          <DescriptionView text={item.text} />
-        </div>
-      ) : item.kind === 'peer' ? (
-        // Its card cuts a long one to its first lines (MessageCard.tsx).
-        <div className="ca-thread-peer">
-          <Markdown text={item.text} className="ca-thread-agent" />
-        </div>
-      ) : (
-        // Its pictures and the files it names, of a session on another machine, are asked for by
-        // where it is.
-        <Placed cursor={item.cursor} n={item.n}>
-          <Markdown text={item.text} className="ca-thread-agent" />
-        </Placed>
-      )}
+      <SaidWords item={item} result={result} answers={answers} brief={brief} />
       {/* When, under it, and what's said of it: who sent it where that's said, Writing while it's
           being written, Taken back. */}
       {(label || (foot !== undefined && (foot > 0 || item.withdrawn))) && (
@@ -759,10 +775,18 @@ export function heldItem(m: QueuedMessage): TranscriptItem | null {
   return { at: m.at, kind: 'peer', text: m.said, from: m.from, fromKey: m.fromKey, fromSide: m.fromSide, fyi: m.fyi, failed: false, cursor: 0, n: 0 };
 }
 
-/** A held message that isn't yours (`heldItem`) as the card it will be once it goes in, with
- *  `side` saying where it is (Queued, Sending…) and what can be done with it. A PR's news its
- *  session held showed as a bubble of yours (2026-12-05). */
-export function HeldCard({ item, at, now, sessionKey, side, onMenu }: { item: TranscriptItem; at: number; now: number; sessionKey?: string; side: ReactNode; onMenu?: (spec: MenuSpec) => void }) {
+/** A message that isn't yours nor the agent's as its card (MessageCard.tsx): Codealong's own,
+ *  another session's, or the `brief` its session was started with. One its session still holds
+ *  (`heldItem`) is the card it will be once it goes in, with `side` saying where it is (Queued,
+ *  Sending…) and what can be done with it: a PR's news its session held showed as a bubble of
+ *  yours (2026-12-05). */
+export function SentCard({ item, brief, at, now, sessionKey, side, onMenu, action }: { item: TranscriptItem; brief?: Brief; at: number; now: number; sessionKey?: string; side?: ReactNode; onMenu?: (spec: MenuSpec) => void; action?: MenuAction }) {
+  if (brief)
+    return (
+      <BriefCard item={item} brief={brief} at={at} now={now}>
+        <Said item={item} brief now={0} who={brief.by === 'codealong' ? 'Codealong' : 'Another session'} onMenu={onMenu} action={action} />
+      </BriefCard>
+    );
   if (item.kind === 'codealong')
     return (
       <CodealongCard item={item} at={at} glance={item.glance ?? undefined} now={now} side={side}>
@@ -821,7 +845,7 @@ export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: 
   if (held)
     return (
       <>
-        <HeldCard item={held} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>} />
+        <SentCard item={held} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>} />
         {check}
       </>
     );
