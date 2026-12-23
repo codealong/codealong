@@ -155,6 +155,7 @@ fn one_no_longer_shared_goes_from_teammates_once_its_computer_says_so() {
     stopped.publication.options.activity = true;
     stopped.share_nothing();
     assert!(stopped.dashboards.is_empty() && !stopped.publication.options.activity, "Stop sharing my work is all of it");
+    assert_eq!((alex.room().view(&alex.id(), &Live::default(), T0).dashboards, stopped.view(&alex.id(), &Live::default(), T0).dashboards), (3, 0));
     let room = alex.room().id.clone();
     let known = alex.room().publication.dashboard_id(&ids[0]);
     assert!(alex.state.dashboard_page(&sam.id(), &room, &known).is_ok());
@@ -219,17 +220,66 @@ fn what_stays_here_is_left_out_and_said_before_its_shared() {
     let d = dash::find_in(&alex.dir, &id).unwrap().unwrap();
     let s = sharing_in(&cfg, alex.room(), &alex.id(), &d);
     assert_eq!((s.project.as_str(), &s.room, &s.people[..], s.shared), ("Northwind", &alex.room().id, &["Sam".to_string()][..], false));
-    assert_eq!(s.goes, ["summary", "Activity"]);
+    assert_eq!(s.goes, ["summary", "Numbers", "Activity"]);
     let stay = |title: &str, why, some| Stays { title: title.into(), why, some };
-    assert_eq!(s.stays, [stay("work", Why::Live, false), stay("chart", Why::Custom, false), stay("findings", Why::Boundary, false), stay("Numbers", Why::Boundary, false), stay("Activity", Why::Boundary, true)]);
+    assert_eq!(s.stays, [stay("work", Why::Live, false), stay("chart", Why::Custom, false), stay("findings", Why::Boundary, false), stay("Numbers", Why::Boundary, true), stay("Activity", Why::Boundary, true)]);
 
     alex.share(&cfg, &id).unwrap();
     alex.publish(&cfg);
     let room = alex.room().id.clone();
     let known = alex.room().publication.dashboard_id(&id);
     let text = alex.state.dashboard_page(&sam.id(), &room, &known).unwrap();
-    assert!(text.contains("For everyone") && text.contains("Rotated the keys"));
-    assert!(!text.contains("secret") && !text.contains("Private board"), "{text}");
+    assert!(text.contains("For everyone") && text.contains("Rotated the keys") && text.contains(r#""label":"Open""#));
+    assert!(!text.contains("secret") && !text.contains("Private board") && !text.contains("claude:"), "{text}");
+}
+
+#[test]
+fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it() {
+    let (cfg, (alex, _)) = (on(), team());
+    let id = alex.make("Security");
+    let at = |n: i64| T0 + n * 3_600_000;
+    let stat = |label: &str, value: i64, by: Writer, n| { apply_in(&alex.dir, Op::Stat { id: id.clone(), section: "numbers".into(), title: None, stat: serde_json::from_value(serde_json::json!({ "label": label, "value": value })).unwrap(), by }, at(n)).unwrap(); };
+    let log = |text: &str, by: Writer, n| { apply_in(&alex.dir, Op::Log { id: id.clone(), section: "activity".into(), title: None, entry: serde_json::from_value(serde_json::json!({ "at": at(n), "text": text })).unwrap(), by }, at(n)).unwrap(); };
+    let sent = || page(&cfg, dash::find_in(&alex.dir, &id).unwrap().unwrap(), &"a".repeat(32)).unwrap().1;
+    // A feed written whole says nothing of whose each entry is, until another writer adds to it.
+    alex.put(&id, "activity", serde_json::from_value(serde_json::json!({ "kind": "feed", "entries": [{ "at": T0, "text": "secret entry" }] })).unwrap(), session("kept"));
+    stat("Secret number", 1, session("kept"), 0);
+    assert_eq!(stays(&cfg, &dash::find_in(&alex.dir, &id).unwrap().unwrap().sections[0]), Some((Why::Boundary, false)));
+    // Past every version either keeps, a different writer each time.
+    for n in 1..=2 * dash::KEEP_VERSIONS as i64 {
+        let by = if n % 2 == 0 { session("claude") } else { Writer::You };
+        stat("Open", n, by.clone(), n);
+        log(&format!("Entry {n}"), by, n);
+        let text = sent();
+        assert!(text.contains(&format!("Entry {n}")) && text.contains(r#""label":"Open""#), "{text}");
+        assert!(!text.to_lowercase().contains("secret"), "after {n}: {text}");
+    }
+    let d = dash::find_in(&alex.dir, &id).unwrap().unwrap();
+    assert!(d.sections.iter().all(|s| s.history.iter().all(|v| !kept_inside(&cfg, &v.written.by))), "no version left says so");
+    assert!(d.sections.iter().all(|s| stays(&cfg, s) == Some((Why::Boundary, true))));
+    // The feed read and written whole again, by one outside, says no more of whose it is than it did.
+    let mut feed = d.section("activity").unwrap().body.content.clone();
+    if let Content::Feed { entries } = &mut feed { entries.iter_mut().for_each(|e| e.by = None); }
+    alex.put(&id, "activity", feed, Writer::You);
+    assert!(!sent().contains("secret entry"));
+    // Numbers written whole are their writer's: what was kept is gone with them.
+    alex.put(&id, "numbers", serde_json::from_value(serde_json::json!({ "kind": "stats", "stats": [{ "label": "Open", "value": 2 }] })).unwrap(), Writer::You);
+    assert_eq!(stays(&cfg, dash::find_in(&alex.dir, &id).unwrap().unwrap().section("numbers").unwrap()), None);
+}
+
+#[test]
+fn numbers_and_entries_from_before_each_said_whose_it_is_go_by_the_versions_kept() {
+    let cfg = on();
+    let part = |content: serde_json::Value, account: &str, rev: u64| serde_json::json!({ "title": "Part", "content": content, "written": { "by": { "kind": "session", "key": format!("claude:{account}:1"), "title": "" }, "at": T0, "rev": rev } });
+    let stats = |list: &[&str]| serde_json::json!({ "kind": "stats", "stats": list.iter().map(|l| serde_json::json!({ "id": l, "label": l, "value": 1 })).collect::<Vec<_>>() });
+    let feed = |list: &[&str]| serde_json::json!({ "kind": "feed", "entries": list.iter().map(|l| serde_json::json!({ "at": T0, "text": l })).collect::<Vec<_>>() });
+    for (one, both) in [(stats(&["theirs"]), stats(&["theirs", "ours"])), (feed(&["theirs"]), feed(&["theirs", "ours"]))] {
+        let mut s = part(both, "claude", 2);
+        s["id"] = "part".into();
+        s["history"] = serde_json::json!([part(one, "kept", 1)]);
+        let s: Section = serde_json::from_value(s).unwrap();
+        assert_eq!(kept_parts(&cfg, &s), [true, false]);
+    }
 }
 
 #[test]

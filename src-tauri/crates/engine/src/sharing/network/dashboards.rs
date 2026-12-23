@@ -93,7 +93,7 @@ pub enum Why {
     Boundary,
 }
 
-/// A section that isn't in what the team gets, or, of a feed, `some` of its entries.
+/// A section that isn't in what the team gets, or `some` of its headline numbers or entries.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "DashStays"))]
@@ -137,19 +137,26 @@ fn kept_inside(cfg: &Config, by: &Writer) -> bool {
     }
 }
 
-/// Why the team doesn't get section `s`; none when it does.
-fn stays(cfg: &Config, s: &Section) -> Option<Why> {
-    let inside = match &s.body.content {
-        Content::Live { .. } => return Some(Why::Live),
-        Content::Custom { .. } => return Some(Why::Custom),
-        // Each entry says whose it is, so a feed goes without the ones that stay (`page`).
-        Content::Feed { entries } if !entries.is_empty() => entries.iter().all(|e| kept_inside(cfg, e.by.as_ref().unwrap_or(&s.written.by))),
-        // Setting one number leaves the others, so the ones a session inside wrote may still be
-        // there under another's name: while a version it wrote is kept, they're taken to be.
-        Content::Stats { .. } => s.history.iter().map(|v| &v.written).chain([&s.written]).any(|w| kept_inside(cfg, &w.by)),
-        _ => kept_inside(cfg, &s.written.by),
-    };
-    inside.then_some(Why::Boundary)
+/// Whether a boundary group keeps each of the headline numbers or entries section `s` holds, in
+/// order: several writers can add to one section, so each goes by its own.
+fn kept_parts(cfg: &Config, s: &Section) -> Vec<bool> {
+    match &s.body.content {
+        Content::Stats { stats } => stats.iter().map(|x| kept_inside(cfg, s.stat_by(x))).collect(),
+        Content::Feed { entries } => entries.iter().map(|x| kept_inside(cfg, s.entry_by(x))).collect(),
+        _ => vec![],
+    }
+}
+
+/// Why the team doesn't get section `s`, and whether that's only some of what it holds; none when
+/// they get it whole.
+fn stays(cfg: &Config, s: &Section) -> Option<(Why, bool)> {
+    let parts = kept_parts(cfg, s);
+    match &s.body.content {
+        Content::Live { .. } => Some((Why::Live, false)),
+        Content::Custom { .. } => Some((Why::Custom, false)),
+        _ if parts.is_empty() => kept_inside(cfg, &s.written.by).then_some((Why::Boundary, false)),
+        _ => parts.contains(&true).then(|| (Why::Boundary, parts.contains(&false))),
+    }
 }
 
 /// A page with nothing in it but what's to be read, as its own computer sends it and as another
@@ -169,10 +176,14 @@ fn plain(d: Dashboard) -> Result<Dashboard> {
 fn page(cfg: &Config, mut d: Dashboard, id: &str) -> Result<(String, String)> {
     d.id = id.into();
     d.project = String::new();
-    d.sections.retain(|s| stays(cfg, s).is_none());
+    d.sections.retain(|s| !matches!(stays(cfg, s), Some((_, false))));
     for s in &mut d.sections {
-        if let Content::Feed { entries } = &mut s.body.content {
-            entries.retain(|e| !kept_inside(cfg, e.by.as_ref().unwrap_or(&s.written.by)));
+        let mut kept = kept_parts(cfg, s).into_iter();
+        let mut goes = || !kept.next().unwrap_or(true);
+        match &mut s.body.content {
+            Content::Stats { stats } => stats.retain(|_| goes()),
+            Content::Feed { entries } => entries.retain(|_| goes()),
+            _ => {}
         }
     }
     let text = serde_json::to_string(&plain(d)?)?;
@@ -307,8 +318,9 @@ impl State {
             for (id, o) in now.iter_mut().filter(|(_, o)| o.page.is_none()) {
                 o.page = was.get(id).and_then(|w| w.page.clone());
             }
-            let trouble = |of: &BTreeMap<String, Ours>| of.values().filter_map(|o| Some((o.local.clone(), o.trouble.clone()?))).collect::<Vec<_>>();
-            changed |= trouble(&was) != trouble(&now);
+            // As the windows say it of each: that it's shared, however that came to be, and its trouble.
+            let stands = |of: &BTreeMap<String, Ours>| of.values().map(|o| (o.local.clone(), o.trouble.clone())).collect::<Vec<_>>();
+            changed |= stands(&was) != stands(&now);
             let says = now.iter().filter_map(|(id, o)| Some(SharedDashboard { id: id.clone(), hash: o.page.as_ref()?.0.clone() })).collect::<Vec<_>>();
             let l = self.live.entry(room.clone()).or_default();
             if l.dashboards.as_ref() != Some(&says) {
@@ -553,14 +565,9 @@ fn sharing_in(cfg: &Config, r: &Room, me: &str, d: &Dashboard) -> Sharing {
     let (mut goes, mut here) = (vec![], vec![]);
     for s in &d.sections {
         let title = s.body.title.clone();
-        if let Some(why) = stays(cfg, s) {
-            here.push(Stays { title, why, some: false });
-            continue;
-        }
-        if matches!(&s.body.content, Content::Feed { entries } if entries.iter().any(|e| kept_inside(cfg, e.by.as_ref().unwrap_or(&s.written.by)))) {
-            here.push(Stays { title: title.clone(), why: Why::Boundary, some: true });
-        }
-        goes.push(title);
+        let back = stays(cfg, s);
+        if !matches!(back, Some((_, false))) { goes.push(title.clone()); }
+        here.extend(back.map(|(why, some)| Stays { title, why, some }));
     }
     let people = r.members.iter().filter(|m| r.person_id(&m.id) == m.id && r.teammate(me, &m.id)).map(|m| m.name.clone()).collect();
     Sharing { project: d.project.clone(), room: r.id.clone(), people, shared: r.dashboards.contains(&d.id), goes, stays: here }

@@ -7542,7 +7542,8 @@ their own on an item, which quotes it as what the dashboard says. While your com
 have its last copy. Their agents aren't given it.
 
 - **What stays with you.** Live sections and custom pages, what a session on an account in a
-  boundary group wrote (*Boundary groups*), who wrote each section and where it's from, earlier
+  boundary group wrote (*Boundary groups*; of headline numbers and feeds, the numbers and entries it
+  added, whoever adds to them since), who wrote each section and where it's from, earlier
   versions and the lines drawn from them, its keeper, links to your sessions and todos, and which
   items are flagged, since a flag is for you.
 - **Shared** on its bar says that the team has it, and a click there, or **Stop sharing with

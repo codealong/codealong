@@ -2279,7 +2279,12 @@ export type DashEntry = {
 /**
  * When, in ms since the epoch; given as a number or in RFC 3339, else now.
  */
-at: number, text: string, tone?: DashTone, links: Array<string>, by?: DashWriter, };
+at: number, text: string, tone?: DashTone, links: Array<string>, 
+/**
+ * Who added it. None of one its section was written with, which is the section's writer's
+ * until another adds to it (`credit`, `Section::entry_by`).
+ */
+by?: DashWriter, };
 
 export type DashGroupBy = "none" | "due" | "severity" | "status" | "group";
 
@@ -2402,7 +2407,12 @@ detail?: string, link?: string,
 /**
  * The writer's own points, oldest first, drawn in place of the history Codealong keeps.
  */
-trend: Array<number>, };
+trend: Array<number>, 
+/**
+ * Who wrote it, which Codealong says as it's written (`credit`): setting one number leaves the
+ * others whose they were. None of one written before 2026-12-23 (`Section::stat_by`).
+ */
+by?: DashWriter, };
 
 export type DashStatus = "open" | "inProgress" | "blocked" | "waiting" | "done";
 
@@ -8270,7 +8280,11 @@ export type TeamTodoStatus = "todo" | "inProgress" | "done";
 
 export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
 
-export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, includeComputers?: boolean, joinedFrom?: string, automatic?: { [key in string]: string }, sponsors?: Array<string>, contacts?: Array<TeamContact>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, todos?: Array<TeamTodo>, todoPeople?: { [key in string]: string }, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
+export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, includeComputers?: boolean, joinedFrom?: string, automatic?: { [key in string]: string }, sponsors?: Array<string>, contacts?: Array<TeamContact>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, todos?: Array<TeamTodo>, todoPeople?: { [key in string]: string }, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, 
+/**
+ * How many dashboards this computer shares with the team, whether or not it shares its work.
+ */
+dashboards?: number, localKeys: { [key in string]: string }, error: string | null, };
 
 export type Teammate = { person: string, name: string, };
 

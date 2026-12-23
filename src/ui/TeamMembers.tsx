@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
+import { count } from '../format';
 import { computers, mine, online, people, person } from '../team';
 import type { ProjectMember, PublishOptions, SharePreview } from '../types';
 import { Button, CheckBox, Icon, Row, Seg, Select, Tabs } from './primitives';
@@ -62,10 +63,13 @@ function Publish({ project, view: v, change, busy }: Props) {
       setOpts({ ...opts, [field]: on });
     }} />{label}</label>;
   }
+  // Dashboards are shared one by one from their own menus, with or without the rest.
+  const shares = v.options.activity || !!v.dashboards;
   const off = { activity: false, titles: false, todos: false, conversations: false, helpers: false, agentLinks: false, agentAsks: false };
   return <div className="ca-team-group">
-    <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
+    <h2>Share from this Mac · {shares ? 'On' : 'Off'}</h2>
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
+    {!!v.dashboards && <p>{count(v.dashboards, 'dashboard')} shared, each from its own menu in Dashboards.</p>}
     {(!opts.activity || !opts.titles || !opts.conversations || !opts.helpers) && <Button size="sm" disabled={checking || busy}
       onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true, helpers: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
@@ -90,7 +94,7 @@ function Publish({ project, view: v, change, busy }: Props) {
         catch (e) { setError(String(e)); }
         finally { setChecking(false); }
       }}>Preview sharing</Button>}
-      {v.options.activity && <Button size="sm" disabled={busy || checking} onClick={async () => {
+      {shares && <Button size="sm" disabled={busy || checking} onClick={async () => {
         if (await change({kind: 'publish', options: off, scope: ''}) !== false) {
           setOpts(off);
           setPreview(undefined);

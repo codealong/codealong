@@ -151,6 +151,17 @@ pub struct Stat {
     /// The writer's own points, oldest first, drawn in place of the history Codealong keeps.
     #[serde(default)]
     pub trend: Vec<f64>,
+    /// Who wrote it, which Codealong says as it's written (`credit`): setting one number leaves the
+    /// others whose they were. None of one written before 2026-12-23 (`Section::stat_by`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Writer>,
+}
+
+impl Stat {
+    /// Whether it's the same number as another, whoever each says wrote it.
+    fn is(&self, o: &Stat) -> bool {
+        (&self.id, &self.label, &self.value, self.tone, &self.detail, &self.link, &self.trend) == (&o.id, &o.label, &o.value, o.tone, &o.detail, &o.link, &o.trend)
+    }
 }
 
 /// A line of an item's history.
@@ -219,8 +230,17 @@ pub struct Entry {
     pub tone: Option<Tone>,
     #[serde(default)]
     pub links: Vec<String>,
+    /// Who added it. None of one its section was written with, which is the section's writer's
+    /// until another adds to it (`credit`, `Section::entry_by`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Writer>,
+}
+
+impl Entry {
+    /// Whether it's the same entry as another, whoever each says wrote it.
+    fn is(&self, o: &Entry) -> bool {
+        (self.at, &self.text, self.tone, &self.links) == (o.at, &o.text, o.tone, &o.links)
+    }
 }
 
 /// What a section holds.
@@ -404,6 +424,42 @@ impl Section {
             Content::Items { items, .. } => items.iter().filter(|i| i.flag).count(),
             _ => 0,
         }
+    }
+
+    /// Who wrote a headline number it holds, which needn't be who wrote the section last.
+    pub(crate) fn stat_by<'a>(&'a self, stat: &'a Stat) -> &'a Writer {
+        self.author(stat.by.as_ref(), |c| match c {
+            Content::Stats { stats } => stats.iter().find(|s| s.is(stat)).map(|s| s.by.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// Who wrote an entry of the feed it holds.
+    pub(crate) fn entry_by<'a>(&'a self, entry: &'a Entry) -> &'a Writer {
+        self.author(entry.by.as_ref(), |c| match c {
+            Content::Feed { entries } => entries.iter().find(|e| e.is(entry)).map(|e| e.by.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// Whose a thing it holds is: as it says (`by`), else, of one from before that was kept, as the
+    /// versions kept tell: going back from now, the writer of the first that had it. `held` finds it
+    /// in a version, with what it says there.
+    fn author<'a>(&'a self, by: Option<&'a Writer>, held: impl Fn(&'a Content) -> Option<Option<&'a Writer>>) -> &'a Writer {
+        if let Some(by) = by {
+            return by;
+        }
+        let mut before: Vec<&Version> = self.history.iter().filter(|v| v.written.rev <= self.written.rev).collect();
+        before.sort_by_key(|v| v.written.rev);
+        let mut who = &self.written.by;
+        for v in before.into_iter().rev() {
+            match held(&v.body.content) {
+                Some(Some(by)) => return by,
+                Some(None) => who = &v.written.by,
+                None => break,
+            }
+        }
+        who
     }
 
     fn version(&self) -> Version {
@@ -860,9 +916,39 @@ fn change(d: &mut Dashboard, op: Op, now: i64) -> Result<Option<Written>> {
     Ok(replaced)
 }
 
+/// Says whose each headline number and feed entry is, as `by` writes `content` over what `was`
+/// there: what's sent to a team goes by it (sharing/network/dashboards.rs), so it's kept for as long
+/// as the thing is, and never taken from what the writer gives. A section of numbers written whole is
+/// its writer's; `only` one set leaves the others whose they were. An entry that was there is whose
+/// it was, whoever writes the feed again with it.
+fn credit(content: &mut Content, was: Option<&Section>, by: &Writer, only: Option<&str>) {
+    match content {
+        Content::Stats { stats } => {
+            for stat in stats {
+                let theirs = was.filter(|_| only.is_some_and(|id| stat.id != id)).map(|s| s.stat_by(stat).clone());
+                stat.by = Some(theirs.unwrap_or_else(|| by.clone()));
+            }
+        }
+        Content::Feed { entries } => {
+            for entry in entries {
+                let had = was.and_then(|s| match &s.body.content {
+                    Content::Feed { entries } => entries.iter().find(|e| e.is(entry)).map(|e| (e.by.is_some(), s.entry_by(e).clone())),
+                    _ => None,
+                });
+                entry.by = match had {
+                    Some((said, who)) => (said || !who.same(by)).then_some(who),
+                    None => entry.by.take().filter(|b| b.same(by)),
+                };
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Writes a section whole: who wrote what it replaced, when that was another writer. Its headline
 /// numbers' histories take the values written, or only `only`'s when one was set.
-fn write(d: &mut Dashboard, id: &str, body: Body, by: Writer, now: i64, only: Option<&str>) -> Result<Option<Written>> {
+fn write(d: &mut Dashboard, id: &str, mut body: Body, by: Writer, now: i64, only: Option<&str>) -> Result<Option<Written>> {
+    credit(&mut body.content, d.section(id), &by, only);
     if let Some(s) = d.sections.iter_mut().find(|s| s.id == id) {
         let replaced = (!s.written.by.same(&by)).then(|| s.written.clone());
         let rev = s.next_rev();
