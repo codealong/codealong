@@ -170,14 +170,6 @@ impl Store {
                 policy_hash TEXT NOT NULL DEFAULT ''
             );",
         )?;
-        for ddl in [
-            "ALTER TABLE session_archives ADD COLUMN git_json TEXT",
-            "ALTER TABLE session_archives ADD COLUMN redaction_json TEXT",
-            "ALTER TABLE session_archives ADD COLUMN pr_json TEXT",
-            "ALTER TABLE session_starts ADD COLUMN policy_hash TEXT NOT NULL DEFAULT ''",
-        ] {
-            let _ = conn.execute(ddl, []);
-        }
         Ok(Self { conn })
     }
 
@@ -269,13 +261,16 @@ impl Store {
 
     pub fn record_quarantined(&self, session_key: &str, dest_key: &str, project: &str, source_fp: &str, reason: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO session_archives (session_key, target, project, revision, source_fp, outcome_fp, status, last_error, attempts, retry_after)
-             VALUES (?1, ?2, ?3, 0, ?4, '', 'quarantined', ?5, 0, 0)
+            "INSERT INTO session_archives (session_key, target, project, revision, source_fp, outcome_fp, status, last_error, attempts, retry_after, blobs_json, git_json, redaction_json)
+             VALUES (?1, ?2, ?3, 0, ?4, '', 'quarantined', ?5, 0, 0, NULL, NULL, NULL)
              ON CONFLICT(session_key, target) DO UPDATE SET
                project = excluded.project,
                source_fp = excluded.source_fp,
                status = 'quarantined',
-               last_error = excluded.last_error",
+               last_error = excluded.last_error,
+               blobs_json = NULL,
+               git_json = NULL,
+               redaction_json = NULL",
             params![session_key, dest_key, project, source_fp, reason],
         )?;
         Ok(())
@@ -360,14 +355,17 @@ impl Store {
 
     pub fn record_excluded(&self, session_key: &str, dest_key: &str, project: &str, source_fp: &str, scope_fp: &str, reason: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO session_archives (session_key, target, project, revision, source_fp, outcome_fp, status, last_error, attempts, retry_after)
-             VALUES (?1, ?2, ?3, 0, ?4, ?5, 'excluded', ?6, 0, 0)
+            "INSERT INTO session_archives (session_key, target, project, revision, source_fp, outcome_fp, status, last_error, attempts, retry_after, blobs_json, git_json, redaction_json)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, 'excluded', ?6, 0, 0, NULL, NULL, NULL)
              ON CONFLICT(session_key, target) DO UPDATE SET
                project = excluded.project,
                source_fp = excluded.source_fp,
                outcome_fp = excluded.outcome_fp,
                status = 'excluded',
-               last_error = excluded.last_error",
+               last_error = excluded.last_error,
+               blobs_json = NULL,
+               git_json = NULL,
+               redaction_json = NULL",
             params![session_key, dest_key, project, source_fp, scope_fp, reason],
         )?;
         Ok(())

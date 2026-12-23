@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::git_state::GitSnapshot;
 use super::redact::{scrub_plain_string, scrub_text, RedactOptions, RedactionReport, RULESET_VERSION};
-use super::select::{canonical_or_clean, project_slug};
+use super::select::project_slug;
 use super::store::StoredStartGit;
 use crate::boundary;
 use crate::config::{ArchiveTargetCfg, Config, ProjectArchiveCfg, ProjectCfg, RedactMode};
@@ -173,21 +173,17 @@ fn origin_uid_from_key(key: &str) -> Option<String> {
 /// True when `session` no longer owns `lane`'s current git checkout / PR:
 /// - marked `earlier` by reusable-worktree tracking (`board.rs`),
 /// - already `archived` on a reusable worktree or a lane where a newer non-archived session exists,
-/// - its worktree was removed and it was folded under its repo's main checkout lane (`cwd` is
-///   outside `lane.path`, or `lane.path` exists on disk while `session.cwd` no longer exists).
+/// - its worktree was removed and it was folded under its repo's main checkout lane (`lane.path`
+///   exists on disk while `session.cwd` no longer exists).
+///
+/// Note: a live session started in one checkout (e.g. main) and working in a sibling worktree lane
+/// has BOTH `session.cwd` and `lane.path` present on disk and is NOT detached.
 pub fn is_detached_from_lane(lane: &Lane, session: &Session) -> bool {
     if session.earlier {
         return true;
     }
-    if !session.cwd.is_empty() && !lane.path.is_empty() {
-        if let (Some(cwd_c), Some(lane_c)) = (canonical_or_clean(&session.cwd), canonical_or_clean(&lane.path)) {
-            if !cwd_c.starts_with(&lane_c) {
-                return true;
-            }
-        }
-        if Path::new(&lane.path).exists() && !Path::new(&session.cwd).exists() {
-            return true;
-        }
+    if !session.cwd.is_empty() && !lane.path.is_empty() && Path::new(&lane.path).exists() && !Path::new(&session.cwd).exists() {
+        return true;
     }
     if !session.archived {
         return false;
@@ -436,7 +432,12 @@ pub fn build(input: BuildInput<'_>) -> Result<PreparedBundle> {
     }
 
     let lane_branch = if is_detached_from_lane(input.lane, input.session) {
-        input.reused_git.as_ref().and_then(|g| g.branch.clone())
+        input
+            .reused_git
+            .as_ref()
+            .and_then(|g| g.branch.clone())
+            .or_else(|| input.session.branch.as_deref().filter(|b| !b.is_empty()).map(String::from))
+            .or_else(|| input.start_git.and_then(|g| g.branch.as_deref()).filter(|b| !b.is_empty()).map(String::from))
     } else {
         input.lane.branch.as_deref().filter(|b| !b.is_empty()).map(String::from)
     };

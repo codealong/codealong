@@ -5,9 +5,10 @@
 //! string values before re-serialization so JSON-escaped quotes/backslashes never hide secrets
 //! and regex replacements can never corrupt JSON syntax or span lines.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use anyhow::{anyhow, Result};
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::select::glob_match;
+use super::select::{glob_match, project_slug};
 use crate::config::RedactMode;
 
 /// Bumped whenever the built-in redaction ruleset changes meaningfully.
@@ -24,6 +25,122 @@ pub const RULESET_VERSION: &str = "2";
 /// Minimum length for a local `.env` value to be scrubbed literally (avoids redacting `"true"`,
 /// `"8080"`, `"us-west1"`, etc.).
 const MIN_ENV_SECRET_LEN: usize = 12;
+const ENV_STORE_PREFIX: &str = "v1z:";
+
+thread_local! {
+    /// Per-thread stand-in for `os::secrets` while running under `cargo test` (`os::in_tests()`),
+    /// storing the exact `v1z:<base64url>` encoded payload so tests exercise serialization without
+    /// touching the developer's OS keychain.
+    static TEST_ENV_SECRETS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+/// Process-local fallback map used outside tests when the OS secret store is unavailable (e.g.,
+/// headless Linux without Secret Service or a locked keychain), so rotated `.env` secrets remain
+/// remembered at least for the lifetime of the running server.
+fn fallback_env_secrets() -> &'static Mutex<HashMap<String, BTreeMap<String, String>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, BTreeMap<String, String>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Clears the thread-local test stand-in for remembered `.env` secrets.
+#[cfg(test)]
+pub fn clear_test_env_secrets() {
+    TEST_ENV_SECRETS.with(|m| m.borrow_mut().clear());
+}
+
+/// OS secret store service name for remembered `.env` secret literals of one project
+/// (`project_slug` emits only ASCII `[a-z0-9-]`, safe inside macOS `security -i` double quotes).
+pub fn env_secrets_service(project_name: &str) -> String {
+    format!("codealong-archive-env-{}", project_slug(project_name))
+}
+
+/// Encodes remembered `(value -> key)` `.env` secrets in a compact, quote-safe representation
+/// (`v1z:<base64url(gzip(json))>`) so macOS `security -i` and Windows Credential Manager
+/// round-trip arbitrary secret characters cleanly.
+pub fn encode_env_secrets(secrets: &BTreeMap<String, String>) -> Result<String> {
+    let json = serde_json::to_vec(secrets)?;
+    let gz = super::bundle::gzip_bytes(&json)?;
+    Ok(format!("{ENV_STORE_PREFIX}{}", data_encoding::BASE64URL_NOPAD.encode(&gz)))
+}
+
+/// Decodes a payload produced by `encode_env_secrets`.
+pub fn decode_env_secrets(raw: &str) -> Result<BTreeMap<String, String>> {
+    let trimmed = raw.trim();
+    if let Some(b64) = trimmed.strip_prefix(ENV_STORE_PREFIX) {
+        let gz = data_encoding::BASE64URL_NOPAD.decode(b64.as_bytes())?;
+        let json = super::bundle::gunzip_bytes(&gz)?;
+        return Ok(serde_json::from_slice(&json)?);
+    }
+    Ok(serde_json::from_str(trimmed)?)
+}
+
+fn read_stored_env_secrets(service: &str) -> BTreeMap<String, String> {
+    if crate::os::in_tests() {
+        return TEST_ENV_SECRETS.with(|m| {
+            m.borrow()
+                .get(service)
+                .and_then(|raw| decode_env_secrets(raw).ok())
+                .unwrap_or_default()
+        });
+    }
+    let mut out = crate::os::secrets::read(service)
+        .and_then(|raw| decode_env_secrets(&raw).ok())
+        .unwrap_or_default();
+    if let Ok(guard) = fallback_env_secrets().lock() {
+        if let Some(mem) = guard.get(service) {
+            for (v, k) in mem {
+                out.entry(v.clone()).or_insert_with(|| k.clone());
+            }
+        }
+    }
+    out
+}
+
+fn save_stored_env_secrets(service: &str, secrets: &BTreeMap<String, String>) {
+    let Ok(encoded) = encode_env_secrets(secrets) else { return };
+    if crate::os::in_tests() {
+        TEST_ENV_SECRETS.with(|m| {
+            m.borrow_mut().insert(service.to_string(), encoded);
+        });
+        return;
+    }
+    if let Ok(mut guard) = fallback_env_secrets().lock() {
+        guard.insert(service.to_string(), secrets.clone());
+    }
+    let _ = crate::os::secrets::save(service, &encoded);
+}
+
+/// Merges currently on-disk `.env*` secrets for `project_name` with previously remembered values
+/// persisted in `os::secrets`, so rotating or deleting a `.env` file never lets a later full
+/// rebuild (session resumed, ruleset bumped, or custom pattern edited) upload an earlier secret in
+/// clear. When `persist` is true and new values appear, writes the merged set back to the secret
+/// store. `cache` avoids repeated keychain reads across sessions within a single archive pass.
+pub fn remember_env_secrets(
+    project_name: &str,
+    on_disk: &[(String, String)],
+    persist: bool,
+    cache: Option<&mut HashMap<String, BTreeMap<String, String>>>,
+) -> Vec<(String, String)> {
+    let service = env_secrets_service(project_name);
+    let mut merged = match &cache {
+        Some(c) if c.contains_key(&service) => c[&service].clone(),
+        _ => read_stored_env_secrets(&service),
+    };
+    let mut changed = false;
+    for (key, val) in on_disk {
+        if !merged.contains_key(val) {
+            merged.insert(val.clone(), key.clone());
+            changed = true;
+        }
+    }
+    if changed && persist {
+        save_stored_env_secrets(&service, &merged);
+    }
+    if let Some(c) = cache {
+        c.insert(service, merged.clone());
+    }
+    merged.into_iter().map(|(v, k)| (k, v)).collect()
+}
 
 /// Summary of everything scrubbed from a blob or bundle, stored in `manifest.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -71,8 +188,9 @@ pub struct RedactOptions {
 
 /// Stable hash of the effective config-level export & redaction policy, used to invalidate
 /// reused ledger blobs whenever redaction/inclusion rules change. Intentionally excludes transient
-/// local `.env` values so deleting or rotating a `.env` file NEVER triggers a less-redacted
-/// re-upload of an already-archived transcript.
+/// local `.env` values so deleting or rotating a `.env` file doesn't churn unchanged sessions
+/// (while `remember_env_secrets` retains previously seen values in `os::secrets` so any later full
+/// rebuild still scrubs them).
 pub fn policy_hash(
     opts: &RedactOptions,
     env_files: &[String],
@@ -649,5 +767,31 @@ mod tests {
         let globs: Vec<String> = codealong_model::transcript_archive::DEFAULT_ENV_REDACT_FILES.iter().map(|s| (*s).to_string()).collect();
         let secrets = load_env_secrets(&[dir.to_path_buf()], &globs);
         assert_eq!(secrets, vec![("VENDOR_CLIENT_SECRET".into(), "very-secret-vendor-value-999".into())]);
+    }
+
+    #[test]
+    fn env_secrets_encoding_is_quote_safe_and_remembered_across_deletion() {
+        clear_test_env_secrets();
+        let mut map = BTreeMap::new();
+        map.insert("val\"with\\quote and space\nline".into(), "TRICKY_KEY".into());
+        let encoded = encode_env_secrets(&map).unwrap();
+        assert!(encoded.starts_with("v1z:"));
+        assert!(!encoded.contains('"') && !encoded.contains('\\') && !encoded.contains(' ') && !encoded.contains('\n'), "{encoded}");
+        assert_eq!(decode_env_secrets(&encoded).unwrap(), map);
+
+        let initial = vec![("VENDOR_SECRET".into(), "super-unique-vendor-token-9999".into())];
+        let first = remember_env_secrets("Demo-Persist", &initial, true, None);
+        assert_eq!(first, initial);
+
+        // Even after `.env.local` is deleted (`on_disk = []`), the remembered value stays active.
+        let after_delete = remember_env_secrets("Demo-Persist", &[], true, None);
+        assert_eq!(after_delete, initial);
+
+        // Rotating to a new value keeps BOTH the rotated-out secret and the new one.
+        let rotated = vec![("VENDOR_SECRET".into(), "rotated-vendor-token-8888".into())];
+        let merged = remember_env_secrets("Demo-Persist", &rotated, true, None);
+        assert!(merged.iter().any(|(_, v)| v == "super-unique-vendor-token-9999"));
+        assert!(merged.iter().any(|(_, v)| v == "rotated-vendor-token-8888"));
+        clear_test_env_secrets();
     }
 }

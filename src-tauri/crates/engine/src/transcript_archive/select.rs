@@ -1,8 +1,9 @@
 //! Pure session-eligibility rules for per-project transcript archiving.
 //!
-//! Enforces strict canonical project containment (matching `sharing.rs`, plus full exported
-//! record directory scanning so visits older than `session.work`'s 12-entry cap are still
-//! caught), boundary-group isolation (`include_boundary` defaults to `false`), per-project
+//! Enforces project boundary isolation (refusing sessions whose `cwd`, `session.work`, or exported
+//! transcript paths enter another project's folders/lanes, hidden/chat lanes, or repos excluded by
+//! `only_repos`/`exclude_repos`, while allowing removed worktrees and non-project paths such as
+//! `/tmp`), boundary-group isolation (`include_boundary` defaults to `false`), per-project
 //! repo/account filters, and idle debounce.
 
 use std::path::{Component, PathBuf};

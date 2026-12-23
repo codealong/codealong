@@ -10,9 +10,10 @@
 //! Safety invariants:
 //! - Default off per project; never archives `Elsewhere`, `Chats`, or remote-device lanes.
 //! - Boundary-group accounts (`boundary.rs`) are skipped unless `include_boundary = true`.
-//! - Strict canonical project containment (`select.rs`): `cwd`, `session.work`, AND every
-//!   directory recorded inside the exported transcript blobs must stay within the configured
-//!   project and outside `exclude_repos`.
+//! - Project boundary isolation (`select.rs`): refuses sessions whose `cwd`, `session.work`, or
+//!   exported transcript paths enter another project's folders/lanes, hidden/chat lanes, or a
+//!   repo excluded by `only_repos`/`exclude_repos` (while allowing removed worktrees and
+//!   non-project paths such as `/tmp`).
 //! - Per-harness session-isolated raw extraction (`harness::Export`) never uploads shared SQLite
 //!   databases (`opencode.db`, `state.vscdb`, `conversation_summaries.db`).
 
@@ -23,7 +24,7 @@ pub mod redact;
 pub mod select;
 pub mod store;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -33,15 +34,15 @@ use serde::{Deserialize, Serialize};
 use crate::archived::ArchivedIndex;
 use crate::automate::Automation;
 use crate::config::{ArchiveTargetCfg, Config, ProjectArchiveCfg, ProjectCfg, RedactMode};
-use crate::engine::Handle;
+use crate::engine::{Handle, Trouble};
 use crate::harness;
 use crate::model::{Board, Lane, Session};
 use crate::util::{home, now_ms};
 
 use self::backend::{sanitize_diagnostic, Backend};
 use self::bundle::{build, env_roots, gzip_bytes, is_detached_from_lane, outcome_fingerprint, BuildInput, Manifest, ManifestBlob, ManifestGit, ManifestPr, ManifestRedaction, PreparedBundle};
-use self::redact::{load_env_secrets, policy_hash, scrub_text, start_patch_policy_hash, RedactOptions};
-use self::select::{evaluate, exported_blobs_contained, Decision};
+use self::redact::{load_env_secrets, policy_hash, remember_env_secrets, scrub_text, start_patch_policy_hash, RedactOptions};
+use self::select::{canonical_or_clean, evaluate, exported_blobs_contained, Decision};
 use self::store::{destination_key, SessionRecord, Store, StoredStartGit};
 use sha2::{Digest, Sha256};
 
@@ -170,14 +171,36 @@ pub fn overview(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>) -
     ArchiveOverview { targets, projects }
 }
 
-fn effective_policy_hash(cfg: &Config, archive: &ProjectArchiveCfg, opts: &RedactOptions) -> String {
+fn effective_policy_hash(cfg: &Config, archive: &ProjectArchiveCfg) -> String {
     let include_git = archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
-    policy_hash(opts, &archive.effective_env_redact_files(), include_git, cfg.transcript_archive.max_patch_bytes, archive.prefix.as_deref())
+    let opts = RedactOptions {
+        mode: archive.redact.unwrap_or(cfg.transcript_archive.redact),
+        include_images: archive.include_images.unwrap_or(cfg.transcript_archive.include_images),
+        normalize_paths: cfg.transcript_archive.normalize_paths,
+        home_dir: None,
+        env_secrets: Vec::new(),
+        custom_patterns: archive.custom_redact_patterns.clone(),
+    };
+    policy_hash(&opts, &archive.effective_env_redact_files(), include_git, cfg.transcript_archive.max_patch_bytes, archive.prefix.as_deref())
 }
 
 fn effective_start_policy_hash(cfg: &Config, archive: &ProjectArchiveCfg, opts: &RedactOptions) -> String {
     let include_git = archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
     start_patch_policy_hash(opts, &archive.effective_env_redact_files(), include_git, cfg.transcript_archive.max_patch_bytes, archive.prefix.as_deref())
+}
+
+/// Returns the checkout directory whose git state belongs to `session`: normally `session.cwd`,
+/// or `lane.path` when a live session started in one checkout (e.g. main) and works in a sibling
+/// worktree lane (`session.cwd` is outside `lane.path` and `lane.path` exists on disk).
+fn git_capture_path<'a>(lane: &'a Lane, session: &'a Session) -> &'a Path {
+    if !lane.path.is_empty() && !session.cwd.is_empty() {
+        if let (Some(cwd_c), Some(lane_c)) = (canonical_or_clean(&session.cwd), canonical_or_clean(&lane.path)) {
+            if !cwd_c.starts_with(&lane_c) && Path::new(&lane.path).exists() {
+                return Path::new(&lane.path);
+            }
+        }
+    }
+    Path::new(&session.cwd)
 }
 
 /// Fingerprint of the board's project/lane boundaries and repo filters, used to cache
@@ -263,8 +286,7 @@ fn needs_upload(cfg: &Config, lane: &Lane, s: &Session, archive: &ProjectArchive
     let prev = store.and_then(|st| st.get_session(&s.key, dest_key).ok().flatten());
     let prior_pr = prev.as_ref().and_then(parse_prior_pr);
     let outcome_fp = outcome_fingerprint(lane, s, prior_pr.as_ref());
-    let opts = build_redact_options(cfg, archive, lane, s);
-    let policy_tag = format!(":p={}", effective_policy_hash(cfg, archive, &opts));
+    let policy_tag = format!(":p={}", effective_policy_hash(cfg, archive));
     let Some(raw_fp) = harness::adapter(s.harness).export_fingerprint(acc, s) else {
         return prev.as_ref().is_some_and(|r| r.status == "archived" && r.blobs_json.is_some() && r.source_fp.ends_with(&policy_tag) && r.outcome_fp != outcome_fp);
     };
@@ -314,7 +336,7 @@ pub fn inspect_session(cfg: &Config, board: &Board, archived: Option<&ArchivedIn
     };
     let target = cfg.transcript_archive.target(&archive.target).ok_or_else(|| anyhow!("Missing target {:?}", archive.target))?;
     let store = Store::open_default()?;
-    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, &store, 1, None, None, now_ms())? {
+    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, &store, 1, None, None, now_ms(), false, None)? {
         PrepareOutcome::Ready(p) => p,
         PrepareOutcome::NoRecords => bail!("No local transcript records found for {session_key}."),
         PrepareOutcome::OutsideProject => bail!("Session {session_key:?} contains records from outside project {:?}.", project.name),
@@ -343,6 +365,7 @@ pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: 
 pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: &RunOptions, store: &Store, now: i64) -> Result<ArchiveRunSummary> {
     let mut summary = ArchiveRunSummary { dry_run: opts.dry_run, ..Default::default() };
     let mut backends: HashMap<String, Box<dyn Backend>> = HashMap::new();
+    let mut env_cache: HashMap<String, BTreeMap<String, String>> = HashMap::new();
 
     for (lane, s) in all_local_sessions(board, archived) {
         if let Some(p) = opts.project.as_deref() {
@@ -355,7 +378,7 @@ pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedInd
                 continue;
             }
         }
-        process_one(cfg, board, lane, s, opts, store, &mut backends, &mut summary, now);
+        process_one(cfg, board, lane, s, opts, store, &mut backends, &mut env_cache, &mut summary, now);
     }
     Ok(summary)
 }
@@ -369,6 +392,7 @@ fn process_one(
     opts: &RunOptions,
     store: &Store,
     backends: &mut HashMap<String, Box<dyn Backend>>,
+    env_cache: &mut HashMap<String, BTreeMap<String, String>>,
     summary: &mut ArchiveRunSummary,
     now: i64,
 ) {
@@ -395,7 +419,7 @@ fn process_one(
         Decision::Eligible { project, archive } => {
             summary.scanned += 1;
             let Some(target) = cfg.transcript_archive.target(&archive.target) else { return };
-            let res = archive_eligible(cfg, board, target, project, archive, lane, session, opts, store, backends, now);
+            let res = archive_eligible(cfg, board, target, project, archive, lane, session, opts, store, backends, env_cache, now);
             tally_result(summary, res);
         }
     }
@@ -444,8 +468,7 @@ fn plan_session(
         }
     }
 
-    let redact_opts = build_redact_options(cfg, archive, lane, session);
-    let policy_tag = format!(":p={}", effective_policy_hash(cfg, archive, &redact_opts));
+    let policy_tag = format!(":p={}", effective_policy_hash(cfg, archive));
 
     let Some(raw_fp) = raw_fp else {
         // Local transcript expired or was pruned: allow manifest-only outcome updates ONLY when
@@ -505,6 +528,7 @@ fn archive_eligible(
     opts: &RunOptions,
     store: &Store,
     backends: &mut HashMap<String, Box<dyn Backend>>,
+    env_cache: &mut HashMap<String, BTreeMap<String, String>>,
     now: i64,
 ) -> ArchiveSessionResult {
     let Some(account) = cfg.accounts.iter().find(|a| a.name == session.account) else {
@@ -520,7 +544,7 @@ fn archive_eligible(
         Plan::Build { source_fp, outcome_fp, next_rev, reuse, prior_pr } => (source_fp, outcome_fp, next_rev, reuse, prior_pr),
     };
 
-    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now) {
+    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now, !opts.dry_run, Some(env_cache)) {
         Ok(PrepareOutcome::Ready(p)) => p,
         Ok(PrepareOutcome::NoRecords) => return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedNoRecords, None),
         Ok(PrepareOutcome::OutsideProject) => {
@@ -624,6 +648,8 @@ fn prepare_session(
     reuse: Option<ReuseState>,
     prior_pr: Option<ManifestPr>,
     now: i64,
+    persist_env_secrets: bool,
+    env_cache: Option<&mut HashMap<String, BTreeMap<String, String>>>,
 ) -> Result<PrepareOutcome> {
     let Some(account) = cfg.accounts.iter().find(|a| a.name == session.account) else {
         return Ok(PrepareOutcome::NoRecords);
@@ -636,14 +662,14 @@ fn prepare_session(
         if blobs.is_empty() {
             return Ok(PrepareOutcome::NoRecords);
         }
-        // Whole-session containment check across every exported record (catches visits dropped
+        // Whole-session isolation check across every exported record (catches visits dropped
         // from `session.work`'s 12-entry cap and cross-project subagent descendants).
         if !exported_blobs_contained(cfg, board, &blobs, project.name.trim(), archive) {
             return Ok(PrepareOutcome::OutsideProject);
         }
         blobs
     };
-    let redact_opts = build_redact_options(cfg, archive, lane, session);
+    let redact_opts = build_redact_options(cfg, &project.name, archive, lane, session, persist_env_secrets, env_cache);
     let current_start_policy = effective_start_policy_hash(cfg, archive, &redact_opts);
     let want_git = !manifest_only && archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
     let start_git = if want_git { store.get_start(&session.key).ok().flatten() } else { None };
@@ -651,7 +677,7 @@ fn prepare_session(
     // Capture end_git only when the session still owns the checkout and its activity is recent
     // (avoiding stamping today's checkout onto historical idle sessions or shared worktrees).
     let end_git = (want_git && can_capture_end_git(cfg, lane, session, now))
-        .then(|| git_state::capture(Path::new(&session.cwd), cfg.transcript_archive.max_patch_bytes, preferred_anchor))
+        .then(|| git_state::capture(git_capture_path(lane, session), cfg.transcript_archive.max_patch_bytes, preferred_anchor))
         .flatten();
 
     let (reused_blobs, reused_git, reused_redaction, effective_prior_pr) = match reuse {
@@ -703,12 +729,21 @@ fn upload_prepared(
     Ok(())
 }
 
-fn build_redact_options(cfg: &Config, archive: &ProjectArchiveCfg, lane: &Lane, session: &Session) -> RedactOptions {
+fn build_redact_options(
+    cfg: &Config,
+    project_name: &str,
+    archive: &ProjectArchiveCfg,
+    lane: &Lane,
+    session: &Session,
+    persist_env_secrets: bool,
+    env_cache: Option<&mut HashMap<String, BTreeMap<String, String>>>,
+) -> RedactOptions {
     let mode = archive.redact.unwrap_or(cfg.transcript_archive.redact);
     let env_secrets = if mode == RedactMode::Off {
         Vec::new()
     } else {
-        load_env_secrets(&env_roots(lane, session), &archive.effective_env_redact_files())
+        let on_disk = load_env_secrets(&env_roots(lane, session), &archive.effective_env_redact_files());
+        remember_env_secrets(project_name, &on_disk, persist_env_secrets, env_cache)
     };
     RedactOptions {
         mode,
@@ -721,27 +756,27 @@ fn build_redact_options(cfg: &Config, archive: &ProjectArchiveCfg, lane: &Lane, 
 }
 
 /// Captures a session's starting git delta once for genuinely new active sessions on an
-/// archive-enabled project. Skips historical, archived, or `earlier` sessions so enabling
-/// archiving never stamps today's checkout onto older sessions.
+/// archive-enabled project. Skips historical, archived, `earlier`, or detached sessions so
+/// enabling archiving never stamps today's checkout onto older or removed-worktree sessions.
 pub fn capture_start_if_needed(cfg: &Config, board: &Board, lane: &Lane, session: &Session, store: &Store, now: i64) {
-    if session.archived || session.earlier {
+    if session.archived || session.earlier || is_detached_from_lane(lane, session) {
         return;
     }
     let origin_ts = session.started_at.filter(|&t| t > 0).unwrap_or(session.last_activity);
     if origin_ts <= 0 || now.saturating_sub(origin_ts) > START_CAPTURE_MAX_AGE_MS {
         return;
     }
-    let Decision::Eligible { archive, .. } = evaluate(cfg, board, lane, session, now, true) else { return };
+    let Decision::Eligible { project, archive } = evaluate(cfg, board, lane, session, now, true) else { return };
     if !archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff) {
         return;
     }
     if store.has_start(&session.key).unwrap_or(true) {
         return;
     }
-    let Some(snap) = git_state::capture(Path::new(&session.cwd), cfg.transcript_archive.max_patch_bytes, None) else {
+    let Some(snap) = git_state::capture(git_capture_path(lane, session), cfg.transcript_archive.max_patch_bytes, None) else {
         return;
     };
-    let opts = build_redact_options(cfg, archive, lane, session);
+    let opts = build_redact_options(cfg, &project.name, archive, lane, session, true, None);
     let p_hash = effective_start_policy_hash(cfg, archive, &opts);
     let (patch_gz, patch_raw_bytes, redactions_json) = match &snap.patch_bytes {
         Some(raw) => match scrub_text(raw, false, &opts) {
@@ -811,7 +846,6 @@ struct WorkerState {
     running: bool,
     last_run_ms: i64,
     seen_starts: HashSet<String>,
-    noticed_errors: HashSet<String>,
 }
 
 /// Board-driven automation registered with `serve.rs` `Supervisor`. Captures starting git state
@@ -828,7 +862,6 @@ impl Default for TranscriptArchiveAutomation {
                 running: false,
                 last_run_ms: 0,
                 seen_starts: HashSet::new(),
-                noticed_errors: HashSet::new(),
             })),
         }
     }
@@ -841,6 +874,23 @@ struct WorkerOutcome {
     newly_seen: Vec<String>,
     failed_targets: HashMap<String, String>,
     worker_error: Option<String>,
+}
+
+fn format_operational_trouble(worker_error: Option<String>, failed_targets: HashMap<String, String>) -> std::result::Result<(), String> {
+    let mut parts = Vec::new();
+    if let Some(err) = worker_error {
+        parts.push(err);
+    }
+    let mut targets: Vec<(String, String)> = failed_targets.into_iter().collect();
+    targets.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, msg) in targets {
+        parts.push(msg);
+    }
+    if parts.is_empty() {
+        Ok(())
+    } else {
+        Err(parts.join(" "))
+    }
 }
 
 impl Automation for TranscriptArchiveAutomation {
@@ -906,19 +956,11 @@ impl Automation for TranscriptArchiveAutomation {
                     engine_done.automation_fault("archive-worker", Some("Transcript archive background pass stopped unexpectedly.".into()));
                     return;
                 };
-                engine_done.automation_fault("archive-worker", outcome.worker_error);
+                engine_done.automation_fault("archive-worker", None);
                 g.seen_starts.extend(outcome.newly_seen);
-                let prev_noticed = g.noticed_errors.clone();
-                for target in prev_noticed {
-                    if !outcome.failed_targets.contains_key(&target) {
-                        engine_done.automation_fault(&format!("archive-{target}"), None);
-                        g.noticed_errors.remove(&target);
-                    }
-                }
-                for (target, err) in outcome.failed_targets {
-                    engine_done.automation_fault(&format!("archive-{target}"), Some(err));
-                    g.noticed_errors.insert(target);
-                }
+                // Surface operational upload/quarantine/ledger problems via `Trouble::TranscriptArchive`
+                // rather than `automation_fault` (which is reserved for stopped/panicked automations).
+                engine_done.went(Trouble::TranscriptArchive, format_operational_trouble(outcome.worker_error, outcome.failed_targets));
             },
         );
         Ok(())
@@ -986,6 +1028,7 @@ mod tests {
 
     #[test]
     fn end_to_end_archive_handles_redaction_pr_updates_repoint_force_expiry_and_worktree_reuse() {
+        redact::clear_test_env_secrets();
         let root = crate::fixtures::scratch("archive-e2e");
         let claude_home = root.join("claude");
         let dest1 = root.join("bucket1");
@@ -1042,12 +1085,30 @@ mod tests {
         assert!(!plain.contains("ghp_1234567890") && !plain.contains("super-unique-vendor-token-9999"));
 
         // Pass 2 (unchanged, even AFTER deleting `.env.local`!): deleting or rotating `.env`
-        // must NEVER trigger a less-redacted re-upload of an already-archived transcript.
+        // must NEVER trigger an unnecessary re-upload of an already-archived transcript.
         std::fs::remove_file(work.join(".env.local")).unwrap();
         let r2 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 60_000).unwrap();
         assert_eq!((r2.uploaded, r2.manifest_only, r2.unchanged), (0, 0, 1));
 
-        // Pass 3 (PR opens & merges AFTER local transcript expires!): still emits manifest-only rev 2
+        // Pass 2b (full rebuild AFTER deleting `.env.local`!): resuming the session appends to
+        // `s1.jsonl`, triggering a full rebuild while `.env.local` is gone. Remembered `.env`
+        // secrets MUST still scrub `super-unique-vendor-token-9999` from the new blob!
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&main_jsonl).unwrap();
+            writeln!(f, "{{\"type\":\"assistant\",\"text\":\"follow-up turn\"}}").unwrap();
+        }
+        let r2b = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 90_000).unwrap();
+        assert_eq!(r2b.uploaded, 1);
+        let rec2b = store.get_session("claude:claude:s1", &dest1_key).unwrap().unwrap();
+        assert_eq!(rec2b.revision, 2);
+        let m2b: Manifest = serde_json::from_slice(&std::fs::read(dest1.join(rec2b.manifest_key.as_ref().unwrap())).unwrap()).unwrap();
+        let main_blob_2b = m2b.blobs.iter().find(|b| b.logical_path == "raw/main.jsonl").unwrap();
+        let plain_2b = String::from_utf8(bundle::gunzip_bytes(&std::fs::read(dest1.join(&main_blob_2b.object_key)).unwrap()).unwrap()).unwrap();
+        assert!(plain_2b.contains("[REDACTED:LOCAL_ENV:VENDOR_SECRET]"), "remembered env secret must still be scrubbed: {plain_2b}");
+        assert!(!plain_2b.contains("super-unique-vendor-token-9999"), "rotated/deleted env secret leaked on full rebuild: {plain_2b}");
+
+        // Pass 3 (PR opens & merges AFTER local transcript expires!): still emits manifest-only rev 3
         // AND preserves original redaction counts!
         std::fs::remove_file(&main_jsonl).unwrap();
         std::fs::remove_file(proj_dir.join("s1/subagents/agent-1.jsonl")).unwrap();
@@ -1055,10 +1116,10 @@ mod tests {
         let r3 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 120_000).unwrap();
         assert_eq!((r3.uploaded, r3.manifest_only), (0, 1));
         let rec2 = store.get_session("claude:claude:s1", &dest1_key).unwrap().unwrap();
-        assert_eq!(rec2.revision, 2);
+        assert_eq!(rec2.revision, 3);
         let m2: Manifest = serde_json::from_slice(&std::fs::read(dest1.join(rec2.manifest_key.as_ref().unwrap())).unwrap()).unwrap();
         assert_eq!(m2.outcome.pr.as_ref().map(|p| p.number), Some(42));
-        assert_eq!(m2.redaction.total_redactions, m1.redaction.total_redactions);
+        assert_eq!(m2.redaction.total_redactions, m2b.redaction.total_redactions);
 
         // Worktree reuse: s1 becomes `earlier = true` and lane moves to a brand-new PR #99.
         // s1 must NOT adopt PR #99 (stays unchanged with its original PR #42!).
@@ -1240,5 +1301,210 @@ mod tests {
         assert!(notices_during_backoff.get("local").is_some_and(|m| m.contains("1 failed") && m.contains("boom")));
         store.record_success("claude:claude:s2", &dest_key, "Demo", 1, "fp", "out", "m", "[]", None, None, None, now + 10_000).unwrap();
         assert!(compute_target_notices(&cfg, &store).is_empty());
+    }
+
+    #[test]
+    fn live_cross_checkout_session_keeps_pr_branch_and_captures_lane_git_state() {
+        redact::clear_test_env_secrets();
+        let root = crate::fixtures::scratch("archive-cross-checkout");
+        let claude_home = root.join("claude");
+        let dest = root.join("bucket");
+        let main_checkout = root.join("repo");
+        let sibling_wt = root.join("repo-feat");
+        let proj_dir = claude_home.join("projects/-repo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&main_checkout).unwrap();
+
+        // Create a real git repo + sibling worktree so end_git captures the sibling's diff.
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(cwd)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&main_checkout, &["init", "-b", "main"]);
+        std::fs::write(main_checkout.join("file.txt"), "base\n").unwrap();
+        run_git(&main_checkout, &["add", "."]);
+        run_git(&main_checkout, &["commit", "-m", "init"]);
+        run_git(&main_checkout, &["worktree", "add", "-b", "feat-sibling", sibling_wt.to_str().unwrap()]);
+        std::fs::write(sibling_wt.join("file.txt"), "base\nsibling-edit\n").unwrap();
+
+        std::fs::write(proj_dir.join("s1.jsonl"), "{\"type\":\"user\",\"text\":\"cross checkout\"}\n").unwrap();
+
+        let mut cfg = base_cfg(&claude_home, &root.join("cw"), &dest);
+        cfg.transcript_archive.include_git_diff = true;
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        // Session started in main_checkout, but `board.rs` placed it on the sibling worktree lane.
+        s1.cwd = main_checkout.to_string_lossy().into_owned();
+        s1.status = Status::Idle;
+        s1.last_activity = 1_000;
+
+        let mut l_main = lane(&main_checkout.to_string_lossy(), vec![]);
+        l_main.project = "Demo".into();
+        l_main.branch = Some("main".into());
+        let mut l_sib = lane(&sibling_wt.to_string_lossy(), vec![s1]);
+        l_sib.project = "Demo".into();
+        l_sib.branch = Some("feat-sibling".into());
+        l_sib.pr = Some(demo_pr(55, PrState::Open, 2_000));
+        let board = Board { lanes: vec![l_main, l_sib], ..Board::default() };
+
+        assert!(!is_detached_from_lane(&board.lanes[1], &board.lanes[1].sessions[0]));
+
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+        let now = 1_000 + 10 * 60_000;
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+        let r = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now).unwrap();
+        assert_eq!(r.uploaded, 1);
+
+        let rec = store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap();
+        let m: Manifest = serde_json::from_slice(&std::fs::read(dest.join(rec.manifest_key.as_ref().unwrap())).unwrap()).unwrap();
+        assert_eq!(m.branch.as_deref(), Some("feat-sibling"));
+        assert_eq!(m.outcome.pr.as_ref().map(|p| p.number), Some(55));
+        let end_patch = m.blobs.iter().find(|b| b.kind == "git_end_patch").expect("sibling worktree end_patch must be captured");
+        let patch_text = String::from_utf8(bundle::gunzip_bytes(&std::fs::read(dest.join(&end_patch.object_key)).unwrap()).unwrap()).unwrap();
+        assert!(patch_text.contains("sibling-edit"), "expected diff from sibling worktree lane, got: {patch_text}");
+    }
+
+    #[test]
+    fn removed_worktree_first_archive_and_full_rebuild_preserve_session_branch() {
+        redact::clear_test_env_secrets();
+        let root = crate::fixtures::scratch("archive-removed-wt-branch");
+        let claude_home = root.join("claude");
+        let dest = root.join("bucket");
+        let main_checkout = root.join("repo");
+        let gone_wt = root.join("repo-gone");
+        let proj_dir = claude_home.join("projects/-repo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&main_checkout).unwrap();
+        let main_jsonl = proj_dir.join("s1.jsonl");
+        std::fs::write(&main_jsonl, "{\"type\":\"user\",\"text\":\"first turn\"}\n").unwrap();
+
+        let cfg = base_cfg(&claude_home, &root.join("cw"), &dest);
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        s1.cwd = gone_wt.to_string_lossy().into_owned(); // does not exist on disk
+        s1.branch = Some("feat-removed".into());
+        s1.status = Status::Idle;
+        s1.last_activity = 1_000;
+
+        let mut l = lane(&main_checkout.to_string_lossy(), vec![s1]);
+        l.project = "Demo".into();
+        l.branch = Some("main".into());
+        let board = Board { lanes: vec![l], ..Board::default() };
+
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+        let now = 1_000 + 10 * 60_000;
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+
+        // First archive after worktree removal preserves `session.branch`.
+        let r1 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now).unwrap();
+        assert_eq!(r1.uploaded, 1);
+        let rec1 = store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap();
+        let m1: Manifest = serde_json::from_slice(&std::fs::read(dest.join(rec1.manifest_key.as_ref().unwrap())).unwrap()).unwrap();
+        assert_eq!(m1.branch.as_deref(), Some("feat-removed"));
+
+        // Full rebuild (transcript grows) also preserves `session.branch`.
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&main_jsonl).unwrap();
+            writeln!(f, "{{\"type\":\"assistant\",\"text\":\"second turn\"}}").unwrap();
+        }
+        let r2 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 60_000).unwrap();
+        assert_eq!(r2.uploaded, 1);
+        let rec2 = store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap();
+        let m2: Manifest = serde_json::from_slice(&std::fs::read(dest.join(rec2.manifest_key.as_ref().unwrap())).unwrap()).unwrap();
+        assert_eq!(m2.branch.as_deref(), Some("feat-removed"));
+    }
+
+    #[test]
+    fn excluded_and_quarantined_clear_cached_blobs_preventing_stale_rearchive() {
+        redact::clear_test_env_secrets();
+        let root = crate::fixtures::scratch("archive-excluded-clears-blobs");
+        let claude_home = root.join("claude");
+        let dest = root.join("bucket");
+        let work_demo = root.join("demo");
+        let work_other = root.join("other");
+        let proj_dir = claude_home.join("projects/-demo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&work_demo).unwrap();
+        std::fs::create_dir_all(&work_other).unwrap();
+        let main_jsonl = proj_dir.join("s1.jsonl");
+        std::fs::write(&main_jsonl, format!("{{\"type\":\"user\",\"cwd\":{},\"text\":\"clean\"}}\n", serde_json::to_string(&work_demo.to_string_lossy()).unwrap())).unwrap();
+
+        let cfg = base_cfg(&claude_home, &root.join("cw"), &dest);
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        s1.cwd = work_demo.to_string_lossy().into_owned();
+        s1.status = Status::Idle;
+        s1.last_activity = 1_000;
+
+        let mut l_demo = lane(&work_demo.to_string_lossy(), vec![s1]);
+        l_demo.project = "Demo".into();
+        let mut l_other = lane(&work_other.to_string_lossy(), vec![]);
+        l_other.project = "Other".into();
+        let mut board = Board { lanes: vec![l_demo, l_other], ..Board::default() };
+
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+        let now = 1_000 + 10 * 60_000;
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+
+        // Rev 1 archives cleanly.
+        assert_eq!(run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now).unwrap().uploaded, 1);
+        assert!(store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap().blobs_json.is_some());
+
+        // Session resumes and touches another project -> excluded, clearing cached `blobs_json`.
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&main_jsonl).unwrap();
+            writeln!(f, "{{\"type\":\"tool_use\",\"file_path\":{}}}", serde_json::to_string(&work_other.join("secret.rs").to_string_lossy()).unwrap()).unwrap();
+        }
+        let r_excl = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 60_000).unwrap();
+        assert_eq!((r_excl.uploaded, r_excl.manifest_only, r_excl.skipped_filter), (0, 0, 1));
+        let rec_excl = store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap();
+        assert_eq!(rec_excl.status, "excluded");
+        assert!(rec_excl.blobs_json.is_none(), "record_excluded must clear cached blobs_json");
+
+        // Another worktree is added -> `scope_fp` changes -> must re-check and stay excluded, NEVER
+        // reuse rev-1's blobs and mark `archived`!
+        let mut l_extra = lane(&root.join("extra").to_string_lossy(), vec![]);
+        l_extra.project = "Demo".into();
+        board.lanes.push(l_extra);
+        let r_scope = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 120_000).unwrap();
+        assert_eq!((r_scope.uploaded, r_scope.manifest_only, r_scope.skipped_filter), (0, 0, 1));
+        assert_eq!(store.get_session("claude:claude:s1", &dest_key).unwrap().unwrap().status, "excluded");
+
+        // `record_quarantined` also clears cached `blobs_json` on an existing archived record.
+        store.record_success("claude:claude:q1", &dest_key, "Demo", 1, "fp1", "out1", "m1", "[{}]", Some("{}"), Some("{}"), None, now).unwrap();
+        store.record_quarantined("claude:claude:q1", &dest_key, "Demo", "fp2", "secret hit").unwrap();
+        let rec_q = store.get_session("claude:claude:q1", &dest_key).unwrap().unwrap();
+        assert_eq!(rec_q.status, "quarantined");
+        assert!(rec_q.blobs_json.is_none() && rec_q.git_json.is_none() && rec_q.redaction_json.is_none());
+    }
+
+    #[test]
+    fn operational_archive_notice_uses_trouble_title_not_automation_stopped() {
+        let (handle, mut next_board) = Handle::for_tests_engine();
+        let mut failed = HashMap::new();
+        failed.insert("r2".into(), "Transcript archive to r2 has 1 failed session(s): timeout".into());
+        handle.went(Trouble::TranscriptArchive, format_operational_trouble(None, failed));
+        let board = next_board();
+        let notice = board.notices.iter().find(|n| n.key == "transcript-archive").expect("expected transcript-archive notice");
+        assert_eq!(notice.title, "Transcript archiving has a problem");
+        assert!(!notice.title.to_ascii_lowercase().contains("stopped"));
+        assert!(notice.text.contains("r2"));
+
+        handle.went(Trouble::TranscriptArchive, format_operational_trouble(None, HashMap::new()));
+        let cleared = next_board();
+        assert!(!cleared.notices.iter().any(|n| n.key == "transcript-archive"));
     }
 }

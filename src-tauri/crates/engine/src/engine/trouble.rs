@@ -149,15 +149,18 @@ pub enum Trouble {
     /// Why Allow wasn't pressed when Chrome asked to let a session's chrome-devtools-mcp in, with
     /// `[browser] allow_own_connections` on (devtools/allow.rs).
     ChromeAllow,
+    /// Why transcript archiving failed to upload or quarantined a session
+    /// (transcript_archive/mod.rs).
+    TranscriptArchive,
     /// What the engine's own thread fell over on, when it did and carried on (`run_guarded`).
     Engine,
 }
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 27] = {
+    const ALL: [Trouble; 28] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -190,6 +193,7 @@ impl Trouble {
             Trouble::Emblems => ("emblems", "An emblem wasn't drawn"),
             Trouble::Sweep => ("worktree-sweep", "A worktree wasn't removed"),
             Trouble::ChromeAllow => ("chrome-allow", "Chrome's prompt wasn't answered"),
+            Trouble::TranscriptArchive => ("transcript-archive", "Transcript archiving has a problem"),
         }
     }
 }
@@ -291,6 +295,7 @@ impl Engine {
             trouble(Trouble::Emblems),
             trouble(Trouble::Sweep),
             trouble(Trouble::ChromeAllow),
+            trouble(Trouble::TranscriptArchive),
             said("reviews", "A pull request wasn't reviewed", review.map(|s| &s.text)).map(|n| Notice { review_again: review.and_then(|s| s.again.clone()), ..n }),
             said("team-files", "A repo's team settings aren't used", team_files.as_ref()),
             said("clones", "A repo wasn't cloned for its review", clones.as_ref()),
@@ -384,7 +389,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
         );
     }
 
