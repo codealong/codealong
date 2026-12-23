@@ -1182,7 +1182,7 @@ A PR a reply only names by its number (`#1075`) is that link too, in a session w
 GitHub: its own repo's, or the one the word before it names (`infra #574`). A number the board's PRs
 say nothing of, or too small to be more likely a PR than a place in a list, stays a number. A commit
 by its hash (`732e96062`, as code or not) opens on GitHub on a click, or says that it's only on this
-machine so far. A reply that opens with how far its work got (`Landed:`, `Pushed:`, `Committed:` or
+machine so far, where no branch of the remote has it and GitHub says it hasn't either. A reply that opens with how far its work got (`Landed:`, `Pushed:`, `Committed:` or
 `Not committed:`) has that as the chip a session's row has for it. A longer reply's lines are cut to
 a length to read, and a line all in bold over what it's about is a heading.
 A link to a session, todo, schedule or bot, as the codealong skill has an agent write one when it

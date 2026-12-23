@@ -20,12 +20,16 @@ export function reposOf(prs: readonly Pick<PrItem, 'repoSlug' | 'number'>[]): Kn
 }
 
 /** A PR's number, or a commit's hash, standing by itself in a line: not part of a path, a URL, an
- *  id or another repo's `name#12`. A hash is one Git shortens to, or whole, with a digit and a
+ *  id, a color (`#000123`) or another repo's `name#12`. A hash is one Git shortens to, or whole, with a digit and a
  *  letter in it, so neither a word nor a number is one. */
-export const REPO_REF = /(?<![\w/&#.@:-])(?:#(\d{1,6})(?![\w-])|((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])(?:[0-9a-f]{40}|[0-9a-f]{7,12}))(?![\w/-]|\.\w))/g;
+export const REPO_REF = /(?<![\w/&#.@:-])(?:#([1-9]\d{0,5})(?![\w-])|((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])(?:[0-9a-f]{40}|[0-9a-f]{7,12}))(?![\w/-]|\.\w))/g;
 
 /** Whether a code span is a commit's hash alone. */
 export const isHash = (code: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{7,12})$/.test(code) && /\d/.test(code) && /[a-f]/.test(code);
+
+/** What was written before a place in a line, as it reads: its links as their words, without the
+ *  marks for code and emphasis, so `**infra** #574` still says whose PR it is. */
+export const readBefore = (written: string): string => written.slice(-200).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '');
 
 /** The word a number comes after: `Specbook #1944`, `infra's #574`. */
 const NAMED = /([A-Za-z][\w.-]*?)(?:['’]s)?\s+$/;

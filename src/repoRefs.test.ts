@@ -12,7 +12,7 @@ describe('REPO_REF', () => {
   it('leaves what only looks like one', () => {
     // An id, a path, a version, another repo's PR, a color, a word, a number, an entity, a UUID.
     expect(found('ask-49fc75a5 jobs/0a1552e8/tmp v0.0.2-rdda853c99 web#12 #1075a deadbeef 20261223 &#8217; 714d2fb2-d191-4dfc-ab3a-0c90e0a0e63a')).toEqual([]);
-    expect(found('a1b2c3d.txt x@a1b2c3d')).toEqual([]);
+    expect(found('a1b2c3d.txt x@a1b2c3d #000000 #000123')).toEqual([]);
   });
 });
 

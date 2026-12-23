@@ -8,7 +8,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import { commitPage, openUrl } from '../api';
 import { showLinkMenu } from '../menus';
 import { prRefOf } from '../prLinks';
-import { REPO_REF } from '../repoRefs';
+import { readBefore, REPO_REF } from '../repoRefs';
 import { errorText } from '../report';
 import type { Lane } from '../types';
 import { FileWhy } from './fileActions';
@@ -77,13 +77,14 @@ export function CommitRef({ sha, code = false }: { sha: string; code?: boolean }
   );
 }
 
-/** A line's words with the PRs and commits it names (`REPO_REF`) drawn as theirs. */
-export function withRefs(text: string, key: string): ReactNode[] {
+/** A line's words with the PRs and commits it names (`REPO_REF`) drawn as theirs. `before`: what
+ *  was written ahead of them in the line, which can say whose PR a number is. */
+export function withRefs(text: string, key: string, before = ''): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(REPO_REF)) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(m[1] ? <PrNumber key={`${key}-r${m.index}`} number={Number(m[1])} before={text.slice(Math.max(0, m.index - 60), m.index)} /> : <CommitRef key={`${key}-r${m.index}`} sha={m[2]} />);
+    out.push(m[1] ? <PrNumber key={`${key}-r${m.index}`} number={Number(m[1])} before={readBefore(before + text.slice(0, m.index))} /> : <CommitRef key={`${key}-r${m.index}`} sha={m[2]} />);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));

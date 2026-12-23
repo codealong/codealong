@@ -331,6 +331,20 @@ pub fn display_name(owner: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Whether GitHub has a commit in a repo, on a branch or not: it keeps a merged PR's once its
+/// branch is gone. None when it didn't say (offline, or a repo `gh` can't see).
+pub fn has_commit(slug: &str, sha: &str) -> Option<bool> {
+    match procs::run("gh", &["api", &format!("repos/{slug}/commits/{sha}"), "--jq", ".sha"], None, Duration::from_secs(10)) {
+        Ok(_) => Some(true),
+        Err(e) => no_commit(&format!("{e:#}")).then_some(false),
+    }
+}
+
+/// GitHub's answer for a commit it doesn't have: "No commit found for SHA: 1a2b3c4 (HTTP 422)".
+fn no_commit(said: &str) -> bool {
+    said.contains("No commit found for SHA")
+}
+
 /// What GitHub calls a repo now (`oldorg/app` → `neworg/app`). A repo that was
 /// renamed, or whose owner was renamed or changed, still answers to its old name, which older
 /// checkouts' remotes keep: GitHub redirects it. A repo GitHub refuses you for good goes by its

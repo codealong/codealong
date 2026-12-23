@@ -142,14 +142,15 @@ export function Link({ url, children, plain }: { url: string; children?: ReactNo
 }
 
 /** Plain text with its bare links made links: web links, and in a reply's text Codealong's own to
- *  a session or a todo, and the PRs and commits it names by number and hash (RepoRefs.tsx). */
-function bare(text: string, key: number, output = false): ReactNode[] {
+ *  a session or a todo, and the PRs and commits it names by number and hash (RepoRefs.tsx), read
+ *  with what was written `before` it in its line. */
+function bare(text: string, key: number, output = false, before = ''): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   const words = (from: number, to?: number) => {
     const said = text.slice(from, to);
     if (output) out.push(said);
-    else out.push(...withRefs(said, `${key}-${from}`));
+    else out.push(...withRefs(said, `${key}-${from}`, before + text.slice(0, from)));
   };
   for (const m of text.matchAll(output ? IN_OUTPUT : BARE_OR_OWN)) {
     if (m.index > last) words(last, m.index);
@@ -409,15 +410,16 @@ const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MA
  *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a
  *  link. Inside a link (`links` false) nothing more becomes a link, since links can't nest. Codex's
  *  follow-ups (`:codex-followup[label]{prompt="…"}`) and the files it cites
- *  (`:codex-file-citation{path="…"}`) are drawn as theirs. */
-export function inline(text: string, links = true): ReactNode[] {
+ *  (`:codex-file-citation{path="…"}`) are drawn as theirs. `before`: what was written ahead of it in
+ *  its line, for one inside another's marks. */
+export function inline(text: string, links = true, before = ''): ReactNode[] {
   const out: ReactNode[] = [];
   const re = new RegExp(INLINE, 'g');
   let last = 0;
   let m: RegExpExecArray | null;
   let n = 0;
   while ((m = re.exec(text))) {
-    if (m.index > last) out.push(...(links ? bare(text.slice(last, m.index), n++) : [text.slice(last, m.index)]));
+    if (m.index > last) out.push(...(links ? bare(text.slice(last, m.index), n++, false, before + text.slice(0, last)) : [text.slice(last, m.index)]));
     if (m[1] != null) {
       const named = links ? codealongNameOf(m[1]) : null;
       const at = links && !named ? (pathIn(m[1]) ?? relativeIn(m[1])) : null;
@@ -429,7 +431,7 @@ export function inline(text: string, links = true): ReactNode[] {
       const expr = (m[2] ?? m[3] ?? m[4]).trim();
       if (!expr) out.push(m[0]);
       else out.push(<MathInline key={n++} expr={expr} raw={m[0]} display={m[2] != null} />);
-    } else if (m[5] != null || m[6] != null) out.push(<strong key={n++}>{inline(m[5] ?? m[6], links)}</strong>);
+    } else if (m[5] != null || m[6] != null) out.push(<strong key={n++}>{inline(m[5] ?? m[6], links, before + text.slice(0, m.index))}</strong>);
     else if (m[7] != null) {
       const target = linkTarget(m[8]);
       const own = links ? codealongLinkOf(target) : null;
@@ -455,7 +457,7 @@ export function inline(text: string, links = true): ReactNode[] {
     else if (m[10] != null) out.push(<FollowUp key={n++} label={m[10]} prompt={attrsOf(m[11]).prompt ?? ''} />);
     else if (m[12] != null) out.push(<FileLink key={n++} path={attrsOf(m[12]).path ?? ''} opens={links} />);
     else if (m[13] != null) out.push(<span key={n++} className="ca-md-mark">{annotationWords(attrsOf(m[13]))}</span>);
-    else if (m[14] != null) out.push(<em key={n++}>{inline(m[14], links)}</em>);
+    else if (m[14] != null) out.push(<em key={n++}>{inline(m[14], links, before + text.slice(0, m.index))}</em>);
     else {
       // Kept images and local image paths (`![alt](/abs/path.png)` or `file:///…`) show in place.
       // Any other is a photo, then its link: the window doesn't fetch a web image (its CSP lets in
@@ -478,7 +480,7 @@ export function inline(text: string, links = true): ReactNode[] {
     }
     last = m.index + m[0].length;
   }
-  if (last < text.length) out.push(...(links ? bare(text.slice(last), n++) : [text.slice(last)]));
+  if (last < text.length) out.push(...(links ? bare(text.slice(last), n++, false, before + text.slice(0, last)) : [text.slice(last)]));
   return out;
 }
 
@@ -740,7 +742,7 @@ function replyBlocks(text: string): Block[] {
   if (status) out[0] = { kind: 'para', text: status.rest, landing: status.label };
   // A line all in bold over what it's about is a heading, which agents write that way as often.
   out.forEach((b, i) => {
-    const said = b.kind === 'para' && i < out.length - 1 ? boldHeading(b.text) : null;
+    const said = b.kind === 'para' && !b.landing && i < out.length - 1 ? boldHeading(b.text) : null;
     if (said) out[i] = { kind: 'heading', level: 3, text: said };
   });
   if (!verdict) return out;

@@ -467,20 +467,22 @@ pub(crate) fn branches_sharing_unpushed(root: &Path, base: Option<&str>, remote_
 
 /// A commit's page on GitHub (`repo`, `owner/name`), by its hash as a conversation about the
 /// worktree in `folder` writes it (none for one that isn't here). One that's only on this machine has
-/// none yet, and says so; one the checkout doesn't have may have come to GitHub since it last fetched.
-pub(crate) fn commit_page(folder: Option<&Path>, repo: &str, sha: &str) -> Result<String, String> {
+/// none yet, and says so; one the checkout doesn't have may have come to GitHub since it last
+/// fetched. No remote branch here having one doesn't settle it, since a merged PR's branch goes and
+/// GitHub keeps its commits, so then GitHub is asked (`there`, github.rs `has_commit`).
+pub(crate) fn commit_page(folder: Option<&Path>, repo: &str, sha: &str, there: impl Fn(&str, &str) -> Option<bool>) -> Result<String, String> {
     if !(7..=40).contains(&sha.len()) || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("“{sha}” isn't a commit."));
     }
-    if folder.is_some_and(|f| only_here(f, sha)) {
+    if folder.is_some_and(|f| on_no_remote(f, sha)) && there(repo, sha) == Some(false) {
         return Err(format!("{sha} isn't on GitHub yet: it's only on this machine."));
     }
     Ok(format!("https://github.com/{repo}/commit/{sha}"))
 }
 
-/// Whether the checkout has a commit that no remote has, as far as its last fetch or push knows.
-/// Not one it doesn't have at all.
-fn only_here(root: &Path, sha: &str) -> bool {
+/// Whether the checkout has a commit that none of its remotes' branches has, as far as its last
+/// fetch or push knows. Not one it doesn't have at all.
+fn on_no_remote(root: &Path, sha: &str) -> bool {
     let Some(oid) = git(root, &["rev-parse", "--verify", "--quiet", &format!("{sha}^{{commit}}")]) else { return false };
     git(root, &["for-each-ref", "--count=1", "--format=%(refname)", &format!("--contains={}", oid.trim()), "refs/remotes"]).is_some_and(|refs| refs.trim().is_empty())
 }
@@ -833,24 +835,32 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_is_only_here_until_a_remote_has_it() {
+    fn a_commit_opens_on_github_unless_its_only_here() {
         let root = crate::fixtures::scratch("only-here");
         run_git(&root, &["init", "-q", "-b", "main"]);
         run_git(&root, &["commit", "-qm", "first", "--allow-empty"]);
         let first = run_git(&root, &["rev-parse", "HEAD"]).trim().to_string();
-        assert!(only_here(&root, &first[..9]), "no remote at all");
+        assert!(on_no_remote(&root, &first[..9]), "no remote at all");
         run_git(&root, &["update-ref", "refs/remotes/origin/main", &first]);
         run_git(&root, &["commit", "-qm", "second", "--allow-empty"]);
         let second = run_git(&root, &["rev-parse", "HEAD"]).trim().to_string();
-        assert!(!only_here(&root, &first[..9]) && only_here(&root, &second));
+        assert!(!on_no_remote(&root, &first[..9]) && on_no_remote(&root, &second));
         // One it doesn't have may be on GitHub since the last fetch, and a tree isn't a commit.
-        assert!(!only_here(&root, "0123456789abcdef"));
+        assert!(!on_no_remote(&root, "0123456789abcdef"));
         let tree = run_git(&root, &["rev-parse", "HEAD^{tree}"]);
-        assert!(!only_here(&root, tree.trim()));
-        assert_eq!(commit_page(Some(&root), "acme/web", &first[..9]), Ok(format!("https://github.com/acme/web/commit/{}", &first[..9])));
-        assert!(commit_page(Some(&root), "acme/web", &second).unwrap_err().contains("only on this machine"));
-        assert!(commit_page(None, "acme/web", &second).is_ok(), "a session on another machine's");
-        assert!(commit_page(Some(&root), "acme/web", "--upload-pack").is_err());
+        assert!(!on_no_remote(&root, tree.trim()));
+        let page = |folder: Option<&Path>, sha: &str, there: Option<bool>| commit_page(folder, "acme/web", sha, |repo, asked| {
+            assert_eq!((repo, asked), ("acme/web", second.as_str()), "asked only of one no remote branch has");
+            there
+        });
+        let on_github = |sha: &str| Ok(format!("https://github.com/acme/web/commit/{sha}"));
+        assert_eq!(page(Some(&root), &first[..9], None), on_github(&first[..9]));
+        assert!(page(Some(&root), &second, Some(false)).unwrap_err().contains("only on this machine"));
+        // A merged PR's, whose branch is gone from the remote; and one GitHub didn't say of.
+        assert_eq!(page(Some(&root), &second, Some(true)), on_github(&second));
+        assert_eq!(page(Some(&root), &second, None), on_github(&second));
+        assert_eq!(page(None, "0123456789abcdef", None), on_github("0123456789abcdef"), "a session on another machine's");
+        assert!(page(Some(&root), "--upload-pack", None).is_err());
     }
 
     /// The refs' stamp moves with every way a ref moves, from a linked worktree's folder too, and
