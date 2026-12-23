@@ -465,6 +465,26 @@ pub(crate) fn branches_sharing_unpushed(root: &Path, base: Option<&str>, remote_
     Some(matched.lines().filter_map(|l| l.trim().strip_prefix("refs/heads/").map(String::from)).collect())
 }
 
+/// A commit's page on GitHub (`repo`, `owner/name`), by its hash as a conversation about the
+/// worktree in `folder` writes it (none for one that isn't here). One that's only on this machine has
+/// none yet, and says so; one the checkout doesn't have may have come to GitHub since it last fetched.
+pub(crate) fn commit_page(folder: Option<&Path>, repo: &str, sha: &str) -> Result<String, String> {
+    if !(7..=40).contains(&sha.len()) || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("“{sha}” isn't a commit."));
+    }
+    if folder.is_some_and(|f| only_here(f, sha)) {
+        return Err(format!("{sha} isn't on GitHub yet: it's only on this machine."));
+    }
+    Ok(format!("https://github.com/{repo}/commit/{sha}"))
+}
+
+/// Whether the checkout has a commit that no remote has, as far as its last fetch or push knows.
+/// Not one it doesn't have at all.
+fn only_here(root: &Path, sha: &str) -> bool {
+    let Some(oid) = git(root, &["rev-parse", "--verify", "--quiet", &format!("{sha}^{{commit}}")]) else { return false };
+    git(root, &["for-each-ref", "--count=1", "--format=%(refname)", &format!("--contains={}", oid.trim()), "refs/remotes"]).is_some_and(|refs| refs.trim().is_empty())
+}
+
 /// Lists `refname -> target` for all `refs/remotes/*` plus the given `refs/heads/*` branches in
 /// one `git for-each-ref` call. Symbolic refs (such as `refs/remotes/origin/HEAD`) are stored as
 /// `"symref:<target>"` so moving `origin/main` doesn't look like `origin/HEAD` changed. Used on
@@ -810,6 +830,27 @@ mod tests {
         let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_commit_is_only_here_until_a_remote_has_it() {
+        let root = crate::fixtures::scratch("only-here");
+        run_git(&root, &["init", "-q", "-b", "main"]);
+        run_git(&root, &["commit", "-qm", "first", "--allow-empty"]);
+        let first = run_git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+        assert!(only_here(&root, &first[..9]), "no remote at all");
+        run_git(&root, &["update-ref", "refs/remotes/origin/main", &first]);
+        run_git(&root, &["commit", "-qm", "second", "--allow-empty"]);
+        let second = run_git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+        assert!(!only_here(&root, &first[..9]) && only_here(&root, &second));
+        // One it doesn't have may be on GitHub since the last fetch, and a tree isn't a commit.
+        assert!(!only_here(&root, "0123456789abcdef"));
+        let tree = run_git(&root, &["rev-parse", "HEAD^{tree}"]);
+        assert!(!only_here(&root, tree.trim()));
+        assert_eq!(commit_page(Some(&root), "acme/web", &first[..9]), Ok(format!("https://github.com/acme/web/commit/{}", &first[..9])));
+        assert!(commit_page(Some(&root), "acme/web", &second).unwrap_err().contains("only on this machine"));
+        assert!(commit_page(None, "acme/web", &second).is_ok(), "a session on another machine's");
+        assert!(commit_page(Some(&root), "acme/web", "--upload-pack").is_err());
     }
 
     /// The refs' stamp moves with every way a ref moves, from a linked worktree's folder too, and

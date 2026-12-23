@@ -1178,6 +1178,13 @@ Reviews for one to a review or a comment. ⌘-click, or Open on GitHub in its ca
 GitHub instead. A PR the board doesn't list (an older one, another repo's) is asked of GitHub when
 its card first shows, and has no panel here, so a click opens it on GitHub. A link to a PR in a
 PR's description shows it the same way.
+A PR a reply only names by its number (`#1075`) is that link too, in a session whose repo is on
+GitHub: its own repo's, or the one the word before it names (`infra #574`). A number the board's PRs
+say nothing of, or too small to be more likely a PR than a place in a list, stays a number. A commit
+by its hash (`732e96062`, as code or not) opens on GitHub on a click, or says that it's only on this
+machine so far. A reply that opens with how far its work got (`Landed:`, `Pushed:`, `Committed:` or
+`Not committed:`) has that as the chip a session's row has for it. A longer reply's lines are cut to
+a length to read, and a line all in bold over what it's about is a heading.
 A link to a session, todo, schedule or bot, as the codealong skill has an agent write one when it
 names them to you (`[its title](codealong://session/<key>)`, `codealong://todo/<id>`,
 `codealong://schedule/<id>`, `codealong://bot/<slug>`), is that entity:

@@ -52,6 +52,17 @@ export function landingLabel(i: SessionInsight | undefined): InsightLabel | null
   return { label: l.label, tone: l.tone, title: `${readOf(i, 'the last reply')}: ${l.says}.${noteWords(i)}` };
 }
 
+/** The status line a reply opens with, as the engine reads one (insights.rs `landing_said`), and the
+ *  rest of the line. None of a line whose marks go on past the word, which stays as written. */
+const STATUS_LINE = /^(\*\*|__|)(Landed|Pushed|Committed|Not committed):\1\s+(?=\S)/i;
+export function landingIn(line: string): { label: InsightLabel; rest: string } | null {
+  const m = STATUS_LINE.exec(line);
+  if (!m) return null;
+  const said = m[2].toLowerCase();
+  const l = LANDING[said === 'not committed' ? 'uncommitted' : said];
+  return { label: { label: l.label, tone: l.tone, title: `The reply says ${l.says}.` }, rest: line.slice(m[0].length) };
+}
+
 const RISK: { label: string; tone: Tone; says: string }[] = [
   { label: 'Reads only', tone: 'quiet', says: 'only reads or inspects' },
   { label: 'Local changes', tone: 'info', says: 'changes files or state on this machine' },

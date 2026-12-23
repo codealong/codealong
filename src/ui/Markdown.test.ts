@@ -555,3 +555,16 @@ describe('a review an agent wrote', () => {
     expect(quoted).not.toContain('ca-md-review');
   });
 });
+
+describe('a reply’s headings', () => {
+  const html = (text: string, written = false) => renderToStaticMarkup(createElement(Markdown, { text, written }));
+
+  it('are its lines in bold over what they’re about too, as agents write them', () => {
+    expect(html('**What changed**\n\n- One\n\n**Still to do**:\n\nTwo')).toMatch(/<p class="ca-md-h ca-md-h3">What changed<\/p>.*<p class="ca-md-h ca-md-h3">Still to do:<\/p>/);
+  });
+
+  it('aren’t a sentence in bold, the last line, one that goes on, or a line of a prompt', () => {
+    for (const text of ['**It broke.**\n\nSo I fixed it.', '**Which one?**\n\nA or B.', 'Done.\n\n**What changed**', '**Build:** it passes.\n\nMore.']) expect(html(text), text).not.toContain('ca-md-h');
+    expect(html('**What changed**\n\nTwo', true)).not.toContain('ca-md-h');
+  });
+});

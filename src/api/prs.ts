@@ -58,6 +58,13 @@ export async function prCard(repo: string, number: number): Promise<PrItem> {
   return serverCall('pr_card', { repo, number });
 }
 
+/** A commit's page on GitHub, by its hash as written in a conversation about the worktree in
+ *  `folder`: refused, saying so, while the commit is only on this machine. */
+export async function commitPage(folder: string, repo: string, sha: string): Promise<string> {
+  if (!inTauri) return `https://github.com/${repo}/commit/${sha}`;
+  return serverCall('commit_page', { folder, repo, sha });
+}
+
 /** Which of a PR's comments ask for a change, by comment id, from Jev. Empty while that's off. */
 export async function prCommentAsks(title: string, project: string | null, comments: { id: string; author: string; body: string; path: string | null }[]): Promise<Record<string, number>> {
   if (!inTauri || comments.length === 0) return {};

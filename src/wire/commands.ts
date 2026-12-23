@@ -35,6 +35,7 @@ export interface ServerCommands {
   close_idle_sessions: { args: { keys: Array<string>; afterMs: number; archive: boolean }; result: Array<CloseOutcome> };
   close_session: { args: { key: string }; result: string };
   close_stale_terminals: { args: { keys: Array<string>; afterMs: number }; result: Array<StaleOutcome> };
+  commit_page: { args: { folder: string; repo: string; sha: string }; result: string };
   copy_account_settings: { args: { from: string; to: string }; result: void };
   dashboard_get: { args: { id: string }; result: Dashboard };
   dashboard_op: { args: { op: DashOp }; result: DashApplied };

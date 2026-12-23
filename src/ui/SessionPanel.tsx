@@ -63,6 +63,7 @@ import { cardZoom, scaleOf } from '../zoom';
 import { useMessageFork } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
 import { Button, cx, DialogHostContext, Icon, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
+import { RepoHere, useRepoOf } from './RepoRefs';
 import { RunContext, runFolder } from './RunButton';
 import { SessionBlocker } from './SessionBlocker';
 import { SessionHeader, type SessionHeaderProps } from './SessionHeader';
@@ -674,8 +675,10 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // that its window is open and brings it forward on a click.
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
+  const repo = useRepoOf(lane);
   const body = (
     <SessionFilesHost sessionKey={key} device={device} folder={s.cwd} worktree={lane.path} moved={s.lastActivity} none={!!lane.teammate}>
+    <RepoHere.Provider value={repo}>
     <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} away={away} />
@@ -764,6 +767,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             />
           )}
     </FileTerminalSession.Provider>
+    </RepoHere.Provider>
     </SessionFilesHost>
   );
   // Card dialogs render directly under `.ca-reply` outside `.ca-reply-scroll` so `.ca-scrim`
