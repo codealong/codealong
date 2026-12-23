@@ -2666,7 +2666,10 @@ mod tests {
         let home = std::path::PathBuf::from(own);
         assert_eq!(crate::util::home(), home, "never the real home folder");
         let account = config::AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        config::write(&config::Config { accounts: vec![account], ..Default::default() }).unwrap();
+        config::write(&config::Config { accounts: vec![account], experimental: config::ExperimentalCfg { analytics: true, ..Default::default() }, ..Default::default() }).unwrap();
+        // What Analytics counts as sessions you left, and how they stood (dismissed.rs).
+        let noted = || crate::ledger::with_db(|db| Ok(db.query_row("SELECT count(*) FROM dismissals WHERE session = 'opencode:opencode:bot-old'", [], |r| r.get::<_, i64>(0))?)).unwrap();
+        let before = noted();
 
         let repo = home.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -2695,6 +2698,7 @@ mod tests {
         let mut rec = crate::schedules::RunRecord { outcome: crate::schedules::Outcome::Started, session: Some("opencode:opencode:bot-new".into()), ..Default::default() };
         crate::schedules::runner::retire(&engine, &bot_sched, Some("opencode:opencode:bot-old"), &mut rec);
         assert!(rec.said.is_empty(), "retire should succeed cleanly: {}", rec.said);
+        assert_eq!(noted(), before, "its bot goes on: nobody left it");
 
         let (board, archived) = engine.snapshot();
         assert!(board.session("opencode:opencode:bot-old").is_none() && archived.get("opencode:opencode:bot-old").is_some(), "old bot session should be archived");
@@ -2709,6 +2713,7 @@ mod tests {
         let out = local(&engine2, &From::Here, api::SESSION_DONE, "opencode:opencode:bot-old", api::params::Done { stop: true, archive: true, ..Default::default() }).unwrap();
         let done: api::Done = typed(out).unwrap();
         assert!(done.done, "{done:?}");
+        assert_eq!(noted(), before + 1, "you marked this one done");
         let (board2, archived2) = engine2.snapshot();
         assert!(archived2.get("opencode:opencode:helper-idle").is_some(), "SESSION_DONE should archive idle helper");
         let (_, working2) = board2.session("opencode:opencode:helper-working").expect("unfinished helper stays on board");

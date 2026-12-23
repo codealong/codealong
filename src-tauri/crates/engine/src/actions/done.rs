@@ -228,7 +228,8 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
         engine.move_when_free(key, None);
     }
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
-    let leaving = crate::dismissed::leaving(&board, s, leave.what(), c.from);
+    // Not a bot's session another has taken over from: its bot goes on with what it left open.
+    let leaving = if helpers.hands_over() { None } else { crate::dismissed::leaving(&board, s, leave.what(), c.from) };
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, Some(leave), leaving.clone());
     if let Some(why) = leave.still_running(s, ended.as_deref(), note.as_deref(), idle) {
         return to_value(api::Done { done: false, message: why, noted: true });
@@ -348,6 +349,12 @@ pub(super) enum Helpers<'a> {
 }
 
 impl Helpers<'_> {
+    /// Whether the session goes because its bot went on in another, not because anyone was done
+    /// with it.
+    fn hands_over(self) -> bool {
+        matches!(self, Self::Leave)
+    }
+
     fn keeps_any(self) -> bool {
         match self {
             Self::Sort(c) => !c.keep.is_empty(),
