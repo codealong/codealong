@@ -10,8 +10,8 @@
 //! yours, your answers to its asks among them), since an agent's bot sends even your words with
 //! Codealong's line. What you wrote another session is its record's prompts that its harness's
 //! reader takes for yours (`Adapter::turn_step`, turns.rs `Source::You`): not one Codealong or
-//! another session sent, which their lines mark, nor, for a session another session started, the
-//! prompt it was started with, which that session wrote.
+//! another session sent, which their lines mark, nor, for a session another session or a schedule
+//! started, the prompt it was started with, which that one wrote.
 //!
 //! Only a helper of the session passing them on gets them (`helper_of`), and only words written in
 //! the last two days (`WITHIN_MS`), whole (`pick`): a part of a message could say what the whole
@@ -27,6 +27,7 @@ use anyhow::{bail, Result};
 
 use crate::config::Config;
 use crate::model::{Board, OriginHow, Session};
+use crate::schedules::Runs;
 use crate::turns::{Came, Source, State};
 
 /// How far back your words can be to be passed on: a go-ahead is for the work at hand.
@@ -90,7 +91,7 @@ pub fn from_bot(entries: &[crate::bots::voice::Entry], since: i64) -> Vec<Yours>
 
 /// What you wrote a session since `since`, of what came in to it (`cames`, oldest first, as its
 /// record has them): what's yours, typed or answering a question it asked, but the prompt it was
-/// started with when another session started it (`started_by_another`), which that session wrote.
+/// started with when something else started it (`started_by_another`), which that one wrote.
 pub fn from_record(cames: &[Came], started_by_another: bool, since: i64) -> Vec<Yours> {
     let first_prompt = cames.iter().position(|c| c.kind == "prompt");
     cames
@@ -103,10 +104,31 @@ pub fn from_record(cames: &[Came], started_by_another: bool, since: i64) -> Vec<
 }
 
 /// Whether something else started `s`, whose first prompt is its, not yours: another session (a
-/// helper, an automatic review, which is one, or `codealong start` run from one) or a schedule
-/// (one of its runs on the board names it), which starts a session with no origin.
-fn started_by_another(board: &Board, s: &Session) -> bool {
-    s.helper.is_some() || s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started) || board.schedules.iter().any(|sch| sch.runs.iter().any(|r| r.session.as_deref() == Some(s.key.as_str())))
+/// helper, an automatic review, which is one, or `codealong start` run from one) or a schedule,
+/// which starts a session with no origin and notes it with its runs (`schedules::started`). A copy
+/// has the first prompt of the session it copies, so it goes by what started that one: a schedule's
+/// later run can go on as a copy, and the session it copies be gone from the board.
+fn started_by_another(board: &Board, runs: &Runs, origins: &crate::origins::Store, s: &Session) -> bool {
+    if s.helper.is_some() {
+        return true;
+    }
+    let mut at = s.key.clone();
+    let mut origin = s.origin.clone();
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(at.clone()) {
+        if crate::schedules::started(runs, &at) {
+            return true;
+        }
+        match origin {
+            None => return false,
+            Some(o) if o.how == OriginHow::Started => return true,
+            Some(o) => {
+                origin = board.session(&o.key).and_then(|(_, s)| s.origin.clone()).or_else(|| origins.origin_of(&o.key));
+                at = o.key;
+            }
+        }
+    }
+    false
 }
 
 /// What came in to session `s` since `since`, from its harness's records: the files its reader
@@ -143,7 +165,8 @@ fn came_in(board: &Board, cfg: &Config, s: &Session, since: i64) -> Result<Vec<C
 /// Your words `wanted` (or your latest, with none) that the session `from` passes on to `key`
 /// (`session send --yours`), as `key` gets them: refused unless `key` is a helper of `from`'s and
 /// you wrote `from` those words whole in the last two days. `support` is where a bot's
-/// conversation is kept.
+/// conversation is kept, and what says where a session came from: one of those files that doesn't
+/// read refuses too, since what started `from` can't be told.
 pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str, key: &str, wanted: &str, now: i64) -> Result<Given> {
     let Some((_, s)) = board.session(from) else { bail!("Codealong doesn't know the session running this command ({from}), so it can't find what your user wrote it.") };
     if !helper_of(board, from, key) {
@@ -152,7 +175,10 @@ pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str,
     let since = now - WITHIN_MS;
     let (yours, to) = match s.bot.as_ref() {
         Some(bot) => (from_bot(&crate::bots::voice::read_in(support, &bot.id), since), format!("{}{}", crate::bots::PREFIX, bot.slug)),
-        None => (from_record(&came_in(board, cfg, s, since)?, started_by_another(board, s), since), format!("{} ({})", crate::send::quoted(&s.title), s.key)),
+        None => {
+            let (runs, origins) = (crate::schedules::load_runs_in(support)?, crate::origins::current_checked_at(&support.join("origins.json"))?);
+            (from_record(&came_in(board, cfg, s, since)?, started_by_another(board, &runs, &origins, s), since), format!("{} ({})", crate::send::quoted(&s.title), s.key))
+        }
     };
     let Some(y) = pick(&yours, wanted) else {
         if wanted.trim().is_empty() {
@@ -174,6 +200,8 @@ fn given_text(to: &str, y: &Yours) -> String {
 mod tests {
     use super::*;
     use crate::fixtures::{lane, session};
+    use crate::origins::Store;
+    use crate::schedules::{change_runs_in, drop_runs, load_runs_in, note_run, runner, Outcome, RunRecord, Track};
 
     fn came(at: i64, source: Source, kind: &'static str, text: &str) -> Came {
         Came { id: format!("c{at}"), at, source, kind, sender: None, mid: false, text: text.into(), picked: None }
@@ -242,7 +270,7 @@ mod tests {
     }
 
     /// A session another session, a review or a schedule started has its first prompt from it, not
-    /// from you; one you started has its own.
+    /// from you; one you started has its own, though a schedule sent to it since.
     #[test]
     fn what_started_a_session_tells_whose_its_first_prompt_is() {
         let mut helper = session("claude:claude:h1");
@@ -253,12 +281,69 @@ mod tests {
         started.origin = Some(crate::model::SessionOrigin { key: "claude:claude:boss".into(), how: OriginHow::Started });
         let scheduled = session("claude:claude:sched");
         let yours = session("claude:claude:mine");
-        let run = crate::schedules::RunRecord { session: Some("claude:claude:sched".into()), ..Default::default() };
-        let board = Board { schedules: vec![crate::schedules::Item { runs: vec![run], ..Default::default() }], ..Board::default() };
+        // Runs from before the sessions schedules start were noted by themselves.
+        let run = |outcome, key: &str| RunRecord { outcome, session: Some(key.into()), ..Default::default() };
+        let sent = [Outcome::Sent, Outcome::Resumed, Outcome::Queued, Outcome::Failed].map(|o| run(o, "claude:claude:mine"));
+        let track = Track { runs: [run(Outcome::Started, "claude:claude:sched")].into_iter().chain(sent).collect(), ..Default::default() };
+        let runs = Runs { of: [("s-1".to_string(), track)].into(), ..Runs::default() };
+        let by_another = |s: &Session| started_by_another(&Board::default(), &runs, &Store::default(), s);
         for s in [&helper, &review, &started, &scheduled] {
-            assert!(started_by_another(&board, s), "{}", s.key);
+            assert!(by_another(s), "{}", s.key);
         }
-        assert!(!started_by_another(&board, &yours));
+        assert!(!by_another(&yours));
+    }
+
+    /// A session a schedule started stays one however many times that has run since, and once it's
+    /// deleted, for as long as its prompt could be passed on; one it only sent to never is.
+    #[test]
+    fn a_schedules_session_is_its_own_past_its_runs_and_the_schedule_itself() {
+        let dir = crate::fixtures::scratch("passon-started");
+        let change = |f: &dyn Fn(&mut Runs)| change_runs_in(&dir, |r| f(r)).unwrap();
+        let ran = |id: &str, outcome, key: &str| {
+            let record = RunRecord { at: crate::util::now_ms(), outcome, session: Some(key.into()), ..Default::default() };
+            change(&|r| runner::apply_done(r, id, runner::Done { record: Some(record.clone()), ..Default::default() }));
+        };
+        ran("s-busy", Outcome::Started, "claude:claude:first");
+        // One whose harness names it as it shows, matched to its run then.
+        let at = crate::util::now_ms() - 1000;
+        change(&|r| note_run(r.of.get_mut("s-busy").unwrap(), RunRecord { at, outcome: Outcome::Started, pending: Some(Default::default()), ..Default::default() }));
+        change(&|r| runner::apply(r, &runner::Note::Shown { id: "s-busy".into(), run_at: at, key: "codex:codex:shown".into(), thread: false }));
+        ran("s-busy", Outcome::Sent, "claude:claude:mine");
+        for i in 0..40 {
+            ran("s-busy", Outcome::Started, &format!("claude:claude:later{i}"));
+        }
+        ran("s-gone", Outcome::Started, "claude:claude:orphan");
+        change(&|r| drop_runs(r, &["s-gone".to_string()].into()));
+        let runs = load_runs_in(&dir).unwrap();
+        assert!(!runs.of.contains_key("s-gone") && !runs.of["s-busy"].runs.iter().any(|r| r.session.as_deref() == Some("claude:claude:first")));
+        let by_another = |key: &str| started_by_another(&Board::default(), &runs, &Store::default(), &session(key));
+        for key in ["claude:claude:first", "codex:codex:shown", "claude:claude:orphan", "claude:claude:later39"] {
+            assert!(by_another(key), "{key}");
+        }
+        assert!(!by_another("claude:claude:mine"));
+    }
+
+    /// A copy opens with the prompt of the session it copies, so what started that one tells whose
+    /// it is, through a copy of a copy and with the first gone from the board.
+    #[test]
+    fn a_copys_first_prompt_is_from_what_started_the_session_it_copies() {
+        let from = |key: &str, how| Some(crate::model::SessionOrigin { key: key.into(), how });
+        let copy_of = |key: &str, of: &str| Session { origin: from(of, OriginHow::Fork), ..session(key) };
+        let entry = |of: &str, how| crate::origins::Entry { from: of.into(), how, at: 1, helper: false, report: false, known: true };
+        let mut origins = Store::default();
+        // Gone from the board: a copy of the schedule's session, and one an agent started.
+        origins.sessions.insert("claude:claude:copy".into(), entry("claude:claude:sched", OriginHow::Fork));
+        origins.sessions.insert("claude:claude:agents".into(), entry("claude:claude:boss", OriginHow::Started));
+        // A copy of itself by way of another, which ends all the same.
+        origins.sessions.insert("claude:claude:round".into(), entry("claude:claude:loop", OriginHow::Fork));
+        let runs = Runs { started: [("claude:claude:sched".to_string(), 1)].into(), ..Runs::default() };
+        let board = Board { lanes: vec![lane("/r/app", vec![copy_of("claude:claude:again", "claude:claude:copy"), session("claude:claude:mine")])], ..Board::default() };
+        let by_another = |s: &Session| started_by_another(&board, &runs, &origins, s);
+        assert!(by_another(&copy_of("claude:claude:c1", "claude:claude:sched")));
+        assert!(by_another(&copy_of("claude:claude:c2", "claude:claude:again")));
+        assert!(by_another(&copy_of("claude:claude:c3", "claude:claude:agents")));
+        assert!(!by_another(&copy_of("claude:claude:c4", "claude:claude:mine")));
+        assert!(!by_another(&copy_of("claude:claude:loop", "claude:claude:round")));
     }
 
     /// The helper is told whose words they are, when they were written and to whom, quoted.
