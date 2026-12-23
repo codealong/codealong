@@ -1107,6 +1107,9 @@ fn deliver_target(board: &Board, archived: &ArchivedIndex, job: &Job) -> Deliver
         if bot.session.as_deref().is_some_and(|cur| board.automation_blocked(cur)) {
             return DeliverTo::Skip;
         }
+        if job.stopped && bot.session.as_deref() == Some(job.session.as_str()) && !still_due(board, job) {
+            return DeliverTo::Skip;
+        }
         let pr_now = board.prs.iter().find(|p| p.key == job.pr.key);
         if pr_now.is_some_and(|p| (p.state.is_open() && !p.nudge) || p.primary.as_deref().is_some_and(|k| k != job.session && bot.session.as_deref() != Some(k))) {
             return DeliverTo::Skip;
@@ -1650,10 +1653,19 @@ mod tests {
         };
         let arch_rot = ArchivedIndex::extract(&mut b_rot);
         assert_eq!(deliver_target(&b_rot, &arch_rot, &make_job(A, true)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
-        // 3. Current bot session grown past context cap: routes to the bot so it rotates cleanly.
-        let over = Session { context: Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) }), bot: cur_mark, ..live(B) };
+        // 3. Current bot session grown past context cap: routes to the bot so it rotates cleanly,
+        //    but if it's stopped it still honors `still_due` (skipping on `Beside` / `Never`).
+        let over = Session { context: Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) }), bot: cur_mark.clone(), ..live(B) };
         let b_cap = Board { bots: vec![bot_item(Some(B), None)], ..board(vec![pr("o/r#1", PrState::Open, &[B])], vec![over]) };
         assert_eq!(deliver_target(&b_cap, &ArchivedIndex::default(), &make_job(B, false)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        let over_stopped = Session { context: Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) }), bot: cur_mark, ..stopped(B) };
+        let mut b_cap_stopped = Board { bots: vec![bot_item(Some(B), None)], ..board(vec![pr("o/r#1", PrState::Open, &[B])], vec![over_stopped]) };
+        b_cap_stopped.pr_stopped.insert("o/r#1".into(), Stopped::Resumes);
+        assert_eq!(deliver_target(&b_cap_stopped, &ArchivedIndex::default(), &make_job(B, true)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        b_cap_stopped.pr_stopped.insert("o/r#1".into(), Stopped::Beside);
+        assert_eq!(deliver_target(&b_cap_stopped, &ArchivedIndex::default(), &make_job(B, true)), DeliverTo::Skip);
+        b_cap_stopped.pr_stopped.insert("o/r#1".into(), Stopped::Never);
+        assert_eq!(deliver_target(&b_cap_stopped, &ArchivedIndex::default(), &make_job(B, true)), DeliverTo::Skip);
         // 4. Archived bot: skipped, never woken.
         let b_arch_bot = Board { bots: vec![bot_item(None, Some(NOW))], ..b.clone() };
         assert_eq!(deliver_target(&b_arch_bot, &archived, &make_job(copy, false)), DeliverTo::Skip);

@@ -25,23 +25,32 @@ fn with_runs(mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
 }
 
 /// Resolves a helper's starter `p` through schedule/bot succession and session moves: checks
-/// succession on `p` first so a post-retirement move of an earlier bot session (whose old key is
-/// what `Track::was` holds) can't steal its helpers back from the bot's current session, then
-/// follows moves from either `p` (for a move before rotation) or its successor (when the current
-/// session moved).
+/// succession on `p`, its moved head, and any intermediate legs along that move chain so a
+/// post-retirement move of an earlier bot session (whose old key is what `Track::was` holds)
+/// can't steal its helpers back from the bot's current session, even when `p` moved before
+/// rotation (`pre -> old -> zombie`).
 fn resolve_helper_parent(p: &str, moves: &origins::MoveIndex<'_>, runs: &crate::schedules::Runs, exists: impl Fn(&str) -> bool) -> String {
     let follow = |k: &str| if moves.is_empty() { k.to_string() } else { moves.follow(k, &exists) };
-    if let Some(succ) = crate::schedules::successor(runs, p) {
+    let successor_of = |k: &str| {
+        let succ = crate::schedules::successor(runs, k)?;
         let resolved = follow(&succ);
-        if exists(&resolved) {
-            return resolved;
-        }
+        exists(&resolved).then_some(resolved)
+    };
+    if let Some(resolved) = successor_of(p) {
+        return resolved;
     }
     let moved = follow(p);
-    crate::schedules::successor(runs, &moved)
-        .map(|k| follow(&k))
-        .filter(|k| exists(k))
-        .unwrap_or(moved)
+    if let Some(resolved) = successor_of(&moved) {
+        return resolved;
+    }
+    if !moves.is_empty() {
+        for leg in moves.aliases(&moved) {
+            if let Some(resolved) = successor_of(leg) {
+                return resolved;
+            }
+        }
+    }
+    moved
 }
 
 /// Each live session's terminal app (`Session::terminal`): the one its process runs under, asked
@@ -1485,10 +1494,14 @@ mod tests {
         let out = e.apply_origins(vec![sess("old", true), sess("zombie", false), sess("new", true), sess("new-copy", false), sess("h", false)], &store);
         let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
         assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new-copy"));
-        // Pre-rotation move (`pre -> old` before `old` was retired into `was`) still follows to `new-copy`.
-        store.sessions.insert("claude:claude:h2".into(), origins::Entry { from: "claude:claude:pre".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
-        store.record_move("claude:claude:pre", "claude:claude:old", 1, None);
-        let out = e.apply_origins(vec![sess("pre", true), sess("old", true), sess("zombie", false), sess("new", true), sess("new-copy", false), sess("h2", false)], &store);
+        // Pre-rotation move followed in chronological order by a post-retirement move
+        // (`pre -> old -> zombie` as one move chain, with `old` in `was`) still resolves to `new-copy`.
+        let mut chrono = origins::Store::default();
+        chrono.sessions.insert("claude:claude:h2".into(), origins::Entry { from: "claude:claude:pre".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        chrono.record_move("claude:claude:pre", "claude:claude:old", 1, None);
+        chrono.record_move("claude:claude:old", "claude:claude:zombie", 2, None);
+        chrono.record_move("claude:claude:new", "claude:claude:new-copy", 3, None);
+        let out = e.apply_origins(vec![sess("pre", true), sess("old", true), sess("zombie", false), sess("new", true), sess("new-copy", false), sess("h2", false)], &chrono);
         let h2 = out.iter().find(|s| s.key == "claude:claude:h2").unwrap();
         assert_eq!(h2.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new-copy"));
     }
