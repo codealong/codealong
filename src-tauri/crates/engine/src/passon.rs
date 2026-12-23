@@ -15,7 +15,13 @@
 //!
 //! Only a helper of the session passing them on gets them (`helper_of`), and only words written in
 //! the last two days (`WITHIN_MS`), whole (`pick`): a part of a message could say what the whole
-//! didn't.
+//! didn't. They stay in the sending session's boundary group as what it says does (send.rs
+//! `leaves_boundary`, by `Sender::Given`'s `from`).
+//!
+//! Not told apart: a prompt another session's agent gave a copy it made (`codealong session fork
+//! <key> "<prompt>"`), which goes in unmarked, among the copied lines of the conversation, which
+//! are yours; so a copy an agent made can pass that prompt on as yours. Only an agent that means to
+//! does it, and the line says which session the words were given to.
 
 use anyhow::{bail, Result};
 

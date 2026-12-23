@@ -1876,7 +1876,12 @@ calls! {
             bot.drawn_as = face.asked.clone();
             c.engine.bot_face(&bot.id, face);
         }
-        crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)
+        // Your answer to an ask for its helpers goes on to them once it's answered.
+        let support = config::support_dir();
+        let passing = actions::bots::passing_on(&support, &board, &op);
+        let done = crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)?;
+        actions::bots::pass_on(&c.engine, &support, passing, util::now_ms());
+        Ok(done)
     }
 
     /// Your click on the choice of a bot's ask that merges a PR (bots/merge.rs `pick_in`), the ask

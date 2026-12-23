@@ -14,7 +14,7 @@ pub use codealong_peer::glance::{About, Glance, Named, Part, Pr};
 /// The line itself, and reading what it led (`from_codealong`), are codealong-core's (marks.rs),
 /// beside the other lines that say who a message is from; what the line says the message is about
 /// is read here (`of`), from the modules that wrote it.
-pub use codealong_core::marks::{from_codealong, given_header, header, GIVEN_OPENS, OUT_LOUD};
+pub use codealong_core::marks::{from_codealong, given_header, header, users_own, GIVEN_OPENS, OUT_LOUD};
 
 /// Text Codealong sends by itself as a session gets it: after the line that says so (`header`),
 /// which names what the text is about as the text's own card reads it, so the two agree. For what

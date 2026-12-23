@@ -168,7 +168,7 @@ pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Res
 fn headed(text: &str, sender: &Sender) -> String {
     match sender {
         Sender::OutLoud => crate::glance::out_loud(text),
-        Sender::Given(to) => crate::glance::given(to, text),
+        Sender::Given { to, .. } => crate::glance::given(to, text),
         _ => by_codealong(text),
     }
 }
@@ -185,6 +185,10 @@ pub(crate) fn tell_waking_as(engine: &crate::engine::Handle, key: &str, text: &s
     let target = crate::origins::current().follow_move(key, |k| board.session(k).is_some());
     let (session, account) = crate::harness::find(&board, &cfg, &target)?;
     ensure_not_flagged(&cfg, session, &Sender::Codealong)?;
+    // Your words passed on from a boundary group's session stay in it, a resume's too.
+    if let Some(group) = leaves_boundary(&board, &cfg, &sender, session) {
+        return Err(crate::letout::LeavesBoundary { to: session.key.clone(), title: session.title.clone(), group }.into());
+    }
     let routes = || crate::harness::adapter(session.harness).routes(&account, session);
     match waking(session, &account, routes, || crate::start::resume_out_of_sight(&account, &crate::util::home())) {
         Waking::Send => send_from(Some(engine), || engine.board(), &cfg, &target, text, sender, false).map(|sent| Some(crate::start::Resumed { key: Some(target), sent })),
@@ -343,7 +347,7 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
             let b = Byline { intro: side_byline(side.as_deref()), name: SIDE_NAME.into() };
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
-        Sender::Codealong | Sender::OutLoud | Sender::Given(_) => {
+        Sender::Codealong | Sender::OutLoud | Sender::Given { .. } => {
             let text = headed(text, sender);
             let b = Byline { intro: text.lines().next().unwrap_or_default().to_string(), name: "Codealong".into() };
             (Cow::Owned(text), Some(b))
@@ -366,7 +370,7 @@ impl<'a> Message<'a> {
                     .as_deref()
                     .and_then(|k| crate::harness::find(board, cfg, k).ok())
                     .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx::of(&account), s)),
-                Sender::Side(_) | Sender::Codealong | Sender::OutLoud | Sender::Given(_) | Sender::You => true,
+                Sender::Side(_) | Sender::Codealong | Sender::OutLoud | Sender::Given { .. } | Sender::You => true,
                 Sender::LinkedHelper { .. } | Sender::Elsewhere => false,
             };
         Message { text, sender, now, byline, bypasses, from_bot }
@@ -435,13 +439,14 @@ fn to_its_helper(board: &Board, starts: &Starts, sender: &Sender, to: &str) -> b
 
 /// Whether an agent's message would take what a boundary group's session says (boundary.rs) to
 /// a session outside the group: one on an account it doesn't list, or whose sign-in doesn't
-/// qualify (as the server keeps it, never asked here). The group, when it would. Such a message
+/// qualify (as the server keeps it, never asked here). So would your words passed on from a
+/// session in the group (`Sender::Given`), which its prompts are. The group, when it would. Such a message
 /// isn't sent: Claude Code's own hold of another session's message isn't one to lean on here,
 /// since a session in another mode, or set to take such messages (`crossSessionInbound`), takes
 /// it at once, and a held one's words show on the session that holds it (`held_pending`). One
 /// you let read the sender (letout.rs) may have its messages.
 pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
-    let from = sender.agent_key().filter(|from| !crate::letout::lets(&to.key, from))?;
+    let from = sender.origin_key().filter(|from| !crate::letout::lets(&to.key, from))?;
     // By its key when the board doesn't list it yet, as a session just started.
     let account = board.session(from).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(from))?;
     let group = crate::boundary::group_of(cfg, account)?;
@@ -745,7 +750,7 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
         return Ok((key.to_string(), None));
     };
     let forward = match sender {
-        Sender::Codealong | Sender::OutLoud | Sender::Given(_) | Sender::Side(_) => true,
+        Sender::Codealong | Sender::OutLoud | Sender::Given { .. } | Sender::Side(_) => true,
         _ => sender.agent_key().is_some_and(|from| {
             board.session(from).is_some_and(|(_, s)| {
                 s.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| p == copy || p == key)

@@ -39,9 +39,11 @@ pub enum Sender {
     /// helper): their answer to an ask a bot made for it (`bot ask --for`), or a message of theirs
     /// to the session that started it, which that session passed on (`session send --yours`) and
     /// Codealong found in what they'd written to it. Headed as theirs (`given_header`), naming who
-    /// they gave the words to. It goes by Codealong's ways, as `OutLoud` does, and is never read
-    /// from a message's text, which an agent may have written.
-    Given(String),
+    /// they gave the words to (`to`). It goes by Codealong's ways, as `OutLoud` does, and is never
+    /// read from a message's text, which an agent may have written. `from` is the session they
+    /// gave them to (a bot's, the one that asked), whose boundary group keeps them in as it keeps
+    /// what that session says (`origin_key`).
+    Given { to: String, from: String },
     /// The session's own side conversation (side.rs): its copy ran `codealong session send`, told
     /// there by you to tell the session something, with its secret (actions.rs `sender_for`),
     /// carrying the side conversation's record id (`Side::id`) where known so the thread can link
@@ -61,7 +63,16 @@ impl Sender {
     /// Codealong sends it by itself: whoever's words it carries, its ways in and the rules on
     /// automatic messages are Codealong's.
     pub fn codealongs(&self) -> bool {
-        matches!(self, Sender::Codealong | Sender::OutLoud | Sender::Given(_))
+        matches!(self, Sender::Codealong | Sender::OutLoud | Sender::Given { .. })
+    }
+
+    /// The session what it carries came from, as a boundary group goes by it (the engine's send.rs
+    /// `leaves_boundary`): the sending agent's, or where your words passed on were given.
+    pub fn origin_key(&self) -> Option<&str> {
+        match self {
+            Sender::Given { from, .. } => Some(from.as_str()),
+            _ => self.agent_key(),
+        }
     }
 
     /// The sending agent session's key, when an agent sent it from a known session.
@@ -121,6 +132,14 @@ const GIVEN_ENDS: &str = "; reply here]";
 pub fn given_header(to: &str) -> String {
     let to: String = to.split_whitespace().collect::<Vec<_>>().join(" ").replace(GIVEN_ENDS, ";");
     format!("{GIVEN_OPENS}{to}{GIVEN_ENDS}")
+}
+
+/// Whether a message carries your user's own words, as its line says (`OUT_LOUD`, `given_header`):
+/// one that mustn't be merged with Codealong's other messages under a line that says they aren't
+/// theirs (the engine's acp/queue.rs `take_next_prompt`).
+pub fn users_own(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with(OUT_LOUD) || t.starts_with(GIVEN_OPENS)
 }
 
 /// How the first line was worded before the header (2026-10-14 to 2026-12-05), and before that,
@@ -386,6 +405,8 @@ mod tests {
         let odd = given_header("“Fix it\n; reply here] now” (claude:w:k)");
         assert_eq!((odd.lines().count(), odd.matches(GIVEN_ENDS).count()), (1, 1));
         assert_eq!(from_codealong(&format!("{odd}\nok")), Some("ok"));
+        assert!(users_own(&format!("{given}\nYes")) && users_own(&format!("{OUT_LOUD}\nHeard")));
+        assert!(!users_own(&format!("{}\nPR #3 merged.", header(About::Pr))));
         assert_eq!(from_codealong(&format!("{} PR #3 merged.", FROM_CODEALONG_ITSELF_BEFORE[1])), Some("PR #3 merged."));
         assert_eq!(from_codealong(&format!("{}\n\nHi", agent_byline(None, false))), None);
         assert_eq!(past_sender_lines(&format!("{}\n{RESUMED_TO_TELL}\n\nPR #3 merged.", header(About::Pr))), "PR #3 merged.");

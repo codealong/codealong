@@ -8238,8 +8238,10 @@ which nothing else would show you, since a helper's turns go to the bot. Each mu
 of the bot's sessions, or of one of their helpers, and the ask links to it. Your answer goes to the
 bot as any answer does, saying it went to them too, and to each helper as your own words, headed
 `[Codealong · your user's words, given to bot:<slug>, answering its ask for you; reply here]`, with
-the question it answers, resuming one that has stopped; what you answered says if one couldn't be
-reached. Such an ask can't carry a merge.
+the question it answers, resuming one that has stopped, whichever window or Mac you answered it
+from. One it couldn't reach is told to the bot, which passes your answer on itself (`session send
+--yours`). Your answer stays in the bot's boundary group as what it says does. Such an ask can't
+carry a merge.
 
 A bot normally asks whether to merge a PR with plain choices like *Merge now* and *Wait*.
 You can answer on your phone or any linked computer with remote control on. The question

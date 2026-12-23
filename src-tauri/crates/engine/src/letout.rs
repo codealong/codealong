@@ -817,6 +817,11 @@ mod tests {
         let from_secret = crate::send::Sender::Agent(Some(SECRET.into()));
         assert_eq!(crate::send::leaves_boundary(&board, &cfg, &from_secret, &to(READER)), None);
         assert_eq!(crate::send::leaves_boundary(&board, &cfg, &from_secret, &to(OTHER_READER)).as_deref(), Some("authorized"));
+        // Your words passed on from it (`session send --yours`, an ask for its helpers) stay in as
+        // what it says does, and go where it's let.
+        let given = crate::send::Sender::Given { to: "bot:x".into(), from: SECRET.into() };
+        assert_eq!(crate::send::leaves_boundary(&board, &cfg, &given, &to(OTHER_READER)).as_deref(), Some("authorized"));
+        assert_eq!(crate::send::leaves_boundary(&board, &cfg, &given, &to(READER)), None);
 
         // That message is held for you, on its sender, and let out in Codealong's name.
         let held = crate::outbox::send_or_hold_outcome(&engine, OTHER_READER, "The review found two issues.", from_secret.clone(), false).unwrap();
