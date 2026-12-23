@@ -188,7 +188,12 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
         let sent = prompts::send_prompt_as(engine, &call, send, send::Sender::Elsewhere)?;
         return to_value(Reply::Live(typed(sent)?));
     }
-    match local::apply_op(op, None, Some(&board), &cfg, crate::util::now_ms()).map_err(words)? {
+    // Your answer to an ask for its helpers goes on to them here, where they run.
+    let support = crate::config::support_dir();
+    let passing = super::bots::passing_on(&support, &board, &op);
+    let done = local::apply_op(op, None, Some(&board), &cfg, crate::util::now_ms()).map_err(words)?;
+    super::bots::pass_on(engine, &support, passing, crate::util::now_ms());
+    match done {
         local::OpResult::Sent(fired) => to_value(Reply::Sent(fired)),
         local::OpResult::Said(entry) => to_value(Reply::Said(entry)),
         _ => Err("Unexpected bot reply.".into()),

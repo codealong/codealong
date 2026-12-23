@@ -147,44 +147,74 @@ pub(super) fn bot_answer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::BotAnswer = c.read()?;
     let support = support_dir();
     let board = engine.board();
-    let for_helpers = for_helpers(&support, &board, &p);
+    let passing = bot_of(&board, &p.bot).ok().and_then(|item| for_answer(&support, &board, &item.bot.id, p.ask_id.as_deref(), p.at, p.answers.clone(), &p.text));
     let mut sent = answer_in(&support, &*cfg()?, &board, &p, now_ms())?;
-    if let Some(passing) = for_helpers {
-        sent.message = format!("{} {}", sent.message, pass_on_answer(passing, |key, words, to| crate::send::tell_waking_as(engine, key, words, crate::send::Sender::Given(to.to_string())).map(|r| r.is_some())));
+    if let Some(said) = pass_on(engine, &support, passing, now_ms()) {
+        sent.message = format!("{} {said}", sent.message);
     }
     to_value(sent)
 }
 
 /// Your answer to an ask a bot made for its helpers (`bot ask --for`), as they get it: who to,
-/// the bot that asked, and the words. None for an ask that's for no helper, or that isn't open.
+/// the bot that asked and its session, and the words.
 pub(crate) struct ForHelpers {
-    helpers: Vec<String>,
+    bot: String,
     handle: String,
+    /// The bot's session that asked, whose boundary group keeps your answer in (`Sender::Given`).
+    from: String,
+    helpers: Vec<String>,
     words: String,
 }
 
-/// What of your answer `p` goes to helpers (`ForHelpers`), read before it's answered, which
-/// closes the ask.
-pub(crate) fn for_helpers(support: &std::path::Path, board: &Board, p: &params::BotAnswer) -> Option<ForHelpers> {
-    let item = bot_of(board, &p.bot).ok()?;
-    let asked = bots::open_ask_in(support, &item.bot.id, p.ask_id.as_deref(), p.at)?;
+/// What of your answer to bot `bot_id`'s ask goes on to the helpers it was for (`ForHelpers`),
+/// read before it's answered, which closes the ask. None for an ask that's for no helper, that
+/// isn't open, or that the answer doesn't answer (it's turned down then).
+fn for_answer(support: &std::path::Path, board: &Board, bot_id: &str, ask_id: Option<&str>, at: i64, answers: std::collections::BTreeMap<String, Vec<String>>, text: &str) -> Option<ForHelpers> {
+    let item = board.bots.iter().find(|i| i.bot.id == bot_id)?;
+    let asked = bots::open_ask_in(support, bot_id, ask_id, at)?;
     if asked.helpers.is_empty() {
         return None;
     }
     let handle = format!("{}{}", bots::PREFIX, item.bot.slug);
-    let words = bots::answer_for_helpers(&asked, &handle, p.answers.clone(), &p.text).ok()?;
-    Some(ForHelpers { helpers: asked.helpers, handle, words })
+    let words = bots::answer_for_helpers(&asked, &handle, answers, text).ok()?;
+    Some(ForHelpers { bot: bot_id.to_string(), handle, from: asked.session.clone(), helpers: asked.helpers, words })
+}
+
+/// `for_answer` of a bot op, where it's your answer (`Op::Answer`): the windows' and a linked
+/// Mac's way to answer, which `bot_answer` shares, so each passes it on.
+pub(crate) fn passing_on(support: &std::path::Path, board: &Board, op: &Op) -> Option<ForHelpers> {
+    let Op::Answer { id, ask_id, at, answers, text } = op else { return None };
+    for_answer(support, board, id, ask_id.as_deref(), *at, answers.clone(), text)
+}
+
+/// Passes your answer on (`pass_on_answer`) once it's answered, through `send::tell_waking_as`,
+/// and tells the bot of each helper it didn't reach, so it passes it on itself. What came of it,
+/// for a reply that says so.
+pub(crate) fn pass_on(engine: &Handle, support: &std::path::Path, passing: Option<ForHelpers>, now: i64) -> Option<String> {
+    let passing = passing?;
+    let bot = passing.bot.clone();
+    let (said, missed) = pass_on_answer(passing, |key, words, sender| crate::send::tell_waking_as(engine, key, words, sender).map(|r| r.is_some()));
+    if !missed.is_empty() {
+        let text = format!(
+            "Codealong couldn't pass your user's answer on to {}. Pass it on yourself, as theirs: `codealong session send <its key> --yours \"<their answer, as they wrote it>\"`.",
+            missed.join("; ")
+        );
+        if let Err(e) = bots::tell_in(support, &bot, "Answer not passed on", text, now) {
+            eprintln!("codealong: couldn't tell bot {bot} that its helpers didn't get your answer: {e:#}");
+        }
+    }
+    Some(said)
 }
 
 /// Passes your answer on to each helper its ask was for, as your own words (`Sender::Given`),
-/// resuming one that has stopped, through `tell` (send.rs `tell_waking_as`: Ok(false) where it
-/// can't go on without someone at this Mac). What came of it, for the answer's message.
-pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &str, &str) -> anyhow::Result<bool>) -> String {
+/// resuming one that has stopped, through `tell` (Ok(false) where it can't go on without someone
+/// at this Mac). What came of it, and the helpers it didn't reach, each with why.
+pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &str, crate::send::Sender) -> anyhow::Result<bool>) -> (String, Vec<String>) {
     let to = format!("{}, answering its ask for you", passing.handle);
     let mut went = 0;
     let mut missed = Vec::new();
     for h in &passing.helpers {
-        match tell(h, &passing.words, &to) {
+        match tell(h, &passing.words, crate::send::Sender::Given { to: to.clone(), from: passing.from.clone() }) {
             Ok(true) => went += 1,
             Ok(false) => missed.push(format!("{h} (it can't go on without someone at this Mac)")),
             Err(e) => missed.push(format!("{h} ({})", words(e).trim_end_matches('.'))),
@@ -196,9 +226,10 @@ pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &st
         n => format!("Your answer went to the {n} helpers it was for, as yours."),
     };
     if missed.is_empty() {
-        return said;
+        return (said, missed);
     }
-    format!("{said} It couldn't reach {}: answer it there.", missed.join("; ")).trim().to_string()
+    let said = format!("{said} It couldn't reach {}, so {} was told to pass it on.", missed.join("; "), passing.handle).trim().to_string();
+    (said, missed)
 }
 
 /// Answers an open ask of a bot, by `ask_id` or `at`: refused once it's been answered or dismissed
@@ -579,14 +610,41 @@ mod tests {
         assert!(boundary_reader_for(&cfg, &board, &archived, &From::Device).is_some());
     }
 
+    /// An answer as the windows and a linked Mac send it (`Op::Answer`, through `bot_op` and
+    /// `linked::desktop`) has what goes on to the helpers read from it as `bot_answer`'s does,
+    /// before it closes the ask; another op, or an ask for no helper, has nothing to pass on.
+    #[test]
+    fn an_answer_from_any_window_has_what_goes_on_to_the_helpers_read_from_it() {
+        let (dir, mut board) = mac("answer-for-helpers", security("atlas"), Some("claude:atlas:s1"));
+        let helper = Session { helper: Some(crate::model::Helper { parent: Some("claude:atlas:s1".into()), report: true, ..Default::default() }), ..session("claude:atlas:h1") };
+        board.lanes[0].sessions.push(helper);
+        let cfg = atlas();
+        let ask = |helpers: Vec<String>, at: i64| {
+            let op = Op::Ask { title: String::new(), text: String::new(), question: "Spend $3 on the test?".into(), choices: vec!["Yes".into(), "No".into()], questions: vec![], about: vec![], merge: None, helpers };
+            bots::apply_op_in(&dir, op, Some("claude:atlas:s1"), Some(&board), &cfg, at).unwrap();
+            voice::open_asks(&voice::read_in(&dir, "b-1")).into_iter().find(|a| a.at == at).expect("asked")
+        };
+        let for_it = ask(vec!["claude:atlas:h1".into()], 20);
+        let plain = ask(vec![], 21);
+        let answer = |id: &str| Op::Answer { id: "b-1".into(), ask_id: Some(id.into()), at: 0, answers: Default::default(), text: "Yes".into() };
+        let passing = passing_on(&dir, &board, &answer(&for_it.id)).expect("it goes on");
+        assert_eq!((passing.helpers.as_slice(), passing.handle.as_str(), passing.from.as_str()), (["claude:atlas:h1".to_string()].as_slice(), "bot:security", "claude:atlas:s1"));
+        assert_eq!(passing.words, format!("Your user answered “Spend $3 on the test?” ({}), which bot:security asked them for you:\n\nYes", for_it.id));
+        assert!(passing_on(&dir, &board, &answer(&plain.id)).is_none(), "an ask for no helper");
+        assert!(passing_on(&dir, &board, &Op::Pause { id: "b-1".into(), paused: true }).is_none());
+        // Answered, it's closed: nothing more goes on.
+        bots::apply_op_in(&dir, answer(&for_it.id), None, Some(&board), &cfg, 30).unwrap();
+        assert!(passing_on(&dir, &board, &answer(&for_it.id)).is_none());
+    }
+
     /// Your answer to an ask a bot made for its helpers goes to each as yours, given to the bot
-    /// that asked, and what you're told says which it couldn't reach and why.
+    /// that asked and from its session, and what you're told says which it couldn't reach and why.
     #[test]
     fn your_answer_to_an_ask_for_helpers_goes_to_each_as_yours() {
-        let passing = ForHelpers { helpers: vec!["claude:c:a".into(), "claude:c:b".into(), "claude:c:c".into()], handle: "bot:review".into(), words: "Your user answered “Finish it?”".into() };
+        let passing = |helpers: &[&str]| ForHelpers { bot: "b-1".into(), handle: "bot:review".into(), from: "claude:work:asker".into(), helpers: helpers.iter().map(|h| h.to_string()).collect(), words: "Your user answered “Finish it?”".into() };
         let mut told = Vec::new();
-        let said = pass_on_answer(passing, |key, words, to| {
-            told.push((key.to_string(), words.to_string(), to.to_string()));
+        let (said, missed) = pass_on_answer(passing(&["claude:c:a", "claude:c:b", "claude:c:c"]), |key, words, sender| {
+            told.push((key.to_string(), words.to_string(), sender));
             match key {
                 "claude:c:b" => Ok(false),
                 "claude:c:c" => Err(anyhow::anyhow!("It's archived.")),
@@ -594,9 +652,11 @@ mod tests {
             }
         });
         assert_eq!(told.len(), 3);
-        assert_eq!(told[0], ("claude:c:a".to_string(), "Your user answered “Finish it?”".to_string(), "bot:review, answering its ask for you".to_string()));
-        assert_eq!(said, "Your answer went to the helper it was for, as yours. It couldn't reach claude:c:b (it can't go on without someone at this Mac); claude:c:c (It's archived): answer it there.");
-        let all = ForHelpers { helpers: vec!["claude:c:a".into(), "claude:c:d".into()], handle: "bot:review".into(), words: "w".into() };
-        assert_eq!(pass_on_answer(all, |_, _, _| Ok(true)), "Your answer went to the 2 helpers it was for, as yours.");
+        let given = crate::send::Sender::Given { to: "bot:review, answering its ask for you".into(), from: "claude:work:asker".into() };
+        assert_eq!(told[0], ("claude:c:a".to_string(), "Your user answered “Finish it?”".to_string(), given));
+        assert_eq!(said, "Your answer went to the helper it was for, as yours. It couldn't reach claude:c:b (it can't go on without someone at this Mac); claude:c:c (It's archived), so bot:review was told to pass it on.");
+        assert_eq!(missed.len(), 2);
+        let (all, none) = pass_on_answer(passing(&["claude:c:a", "claude:c:d"]), |_, _, _| Ok(true));
+        assert_eq!((all.as_str(), none.len()), ("Your answer went to the 2 helpers it was for, as yours.", 0));
     }
 }

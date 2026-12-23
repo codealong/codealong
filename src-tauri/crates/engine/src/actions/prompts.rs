@@ -932,7 +932,7 @@ fn pass_on_yours(engine: &Handle, c: &Call, p: &params::Send) -> Result<Value, S
         return Err("--yours passes on your user's words from the session they wrote them to, to a helper it started: run it in that session.".into());
     };
     let given = crate::passon::given(&engine.board(), &*cfg()?, &crate::config::support_dir(), from, key, &p.text, crate::util::now_ms()).map_err(words)?;
-    match send::tell_waking_as(engine, key, &given.text, send::Sender::Given(given.to)) {
+    match send::tell_waking_as(engine, key, &given.text, send::Sender::Given { to: given.to, from: from.clone() }) {
         Ok(Some(resumed)) => to_value(resumed.sent),
         Ok(None) => Err(format!("{key} can't go on without someone at this Mac, so your user's words weren't passed on: tell them it waits there.")),
         Err(e) => Err(words(e)),

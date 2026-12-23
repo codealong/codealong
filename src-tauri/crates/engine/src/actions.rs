@@ -23,7 +23,7 @@ use crate::stops::Stop;
 use crate::util::{now_ms, words};
 use crate::{acp, config, harness, peerfeed, send, stops, transcript};
 mod aside;
-mod bots;
+pub(crate) mod bots;
 mod device;
 mod done;
 mod files;

@@ -105,7 +105,7 @@ impl QueueAuthor {
         match sender {
             crate::send::Sender::You => Some(Self::User),
             crate::send::Sender::Elsewhere => None,
-            crate::send::Sender::Codealong | crate::send::Sender::OutLoud | crate::send::Sender::Given(_) => Some(Self::Codealong),
+            crate::send::Sender::Codealong | crate::send::Sender::OutLoud | crate::send::Sender::Given { .. } => Some(Self::Codealong),
             crate::send::Sender::Agent(_) | crate::send::Sender::AgentFyi(_) | crate::send::Sender::LinkedHelper { .. } | crate::send::Sender::Side(_) => Some(Self::Agent),
         }
     }
@@ -785,7 +785,10 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, Vec<HeldPr
         return Some((entry, Vec::new(), false));
     };
     let is_bound = |id: &str| h.after_prompt_switch.as_ref().is_some_and(|a| a.matches_prompt(id));
-    if is_bound(&h.queue[0].id) {
+    // Your own words (Talk's, or passed on to a helper) go as they are, under the line that says
+    // they're yours: a batch's line says its messages aren't.
+    let own = |m: &HeldPrompt| crate::glance::users_own(&m.text);
+    if is_bound(&h.queue[0].id) || own(&h.queue[0]) {
         let entry = h.queue.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
         return Some((entry, Vec::new(), false));
@@ -793,7 +796,7 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, Vec<HeldPr
     let mut count = 1usize;
     let mut bytes = first_body.len();
     while count < h.queue.len() && count < MAX_BATCH_ITEMS {
-        if !is_codealong(&h.queue[count]) || is_bound(&h.queue[count].id) {
+        if !is_codealong(&h.queue[count]) || is_bound(&h.queue[count].id) || own(&h.queue[count]) {
             break;
         }
         let Some(body) = crate::send::from_codealong(&h.queue[count].text) else { break };
@@ -1866,6 +1869,26 @@ fn flush_queued_dispatch(ag: Arc<Agent>, key: String, lookup: Option<AccountLook
 mod tests {
     use super::*;
     use crate::model::{Harness, PrItem, PrState, Session};
+
+    /// Your words passed on to a busy helper (or said out loud) go in a turn of their own, under
+    /// their own line: never merged with Codealong's news under a line that says they aren't yours.
+    #[test]
+    fn your_words_queued_among_codealongs_news_go_on_their_own() {
+        let mut h = Hosted::default();
+        let news = |said: &str| format!("{}\n{said}", codealong_core::marks::header(crate::glance::About::Other));
+        let given = codealong_core::marks::Sender::Given { to: "bot:review, answering its ask for you".into(), from: "claude:work:bot".into() };
+        let author = QueueAuthor::from_sender(&given);
+        enqueue(&mut h, news("PR #3 merged."), Some(QueueAuthor::Codealong));
+        let yours = format!("{}\nYour user answered “Finish it?”:\n\nFinish it", codealong_core::marks::given_header("bot:review, answering its ask for you"));
+        enqueue(&mut h, yours.clone(), author);
+        enqueue(&mut h, news("PR #4 merged."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, news("PR #5 merged."), Some(QueueAuthor::Codealong));
+        let texts: Vec<String> = std::iter::from_fn(|| take_next_prompt(&mut h).map(|(m, _, _)| m.text)).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert_eq!(texts[0], news("PR #3 merged."));
+        assert_eq!(texts[1], yours, "as it was sent, its line and all");
+        assert!(texts[2].contains("2 messages from Codealong") && texts[2].contains("PR #4 merged.") && texts[2].contains("PR #5 merged."), "{}", texts[2]);
+    }
 
     #[test]
     fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
