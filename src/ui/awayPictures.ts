@@ -9,8 +9,10 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { sessionPicture } from '../api';
 import { errorText } from '../report';
+import { teamKeyOf } from '../teammates';
 
-/** The key of the session whose conversation this is, when it's on another machine. */
+/** The key of the session whose conversation this is, when it's on another machine: a teammate's
+ *  only once their computer says it shares its files (SessionFiles.tsx). */
 export const PicturesFrom = createContext<string | null>(null);
 
 /** Where the item a picture is in sits in its session's conversation (`TranscriptItem`'s
@@ -26,12 +28,13 @@ export type AwayPicture = { kind: 'none' } | { kind: 'coming' } | { kind: 'here'
  *  waits its turn, which a conversation of pictures would otherwise take all of. */
 export const PICTURES_AT_ONCE = 2;
 
-/** The pictures asked of each machine (by its key's `@<short>`), and those waiting to be. */
+/** The pictures asked of each machine (by its key's `@<short>`, or the teammate's computer), and
+ *  those waiting to be. */
 const asking = new Map<string, { out: number; waiting: (() => void)[] }>();
 
 /** `ask`, once fewer than `PICTURES_AT_ONCE` pictures are being asked of the machine `key` is on. */
 export function inTurn<T>(key: string, ask: () => Promise<T>): Promise<T> {
-  const machine = key.slice(0, key.indexOf(':') + 1) || key;
+  const machine = teamKeyOf(key)?.owner ?? (key.slice(0, key.indexOf(':') + 1) || key);
   const line = asking.get(machine) ?? { out: 0, waiting: [] };
   asking.set(machine, line);
   const go = () => {

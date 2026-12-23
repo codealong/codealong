@@ -1,8 +1,8 @@
 //! Project sharing is independent of personal device links. Only this projection, made from the
 //! local board, may leave the machine. The same function supplies the publisher's preview and the
 //! ids that may be opened. In particular, a visitor or a copied conversation can't confer access
-//! to another project. Files, terminal activity, account names and approval details have no fields
-//! in the public view.
+//! to another project. Terminal activity, account names and approval details have no fields in the
+//! public view. A file goes only from a conversation shared with its files, by its name (`files_of`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -24,7 +24,7 @@ pub mod teambots;
 pub mod network;
 pub mod teamlanes;
 pub mod overlaps;
-use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
+use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
 
 /// Whether a room's message is a record of a team todo or a shared bot, which shows where those do
 /// and never as something said.
@@ -40,6 +40,11 @@ pub struct PublishOptions {
     pub activity: bool,
     pub titles: bool,
     pub conversations: bool,
+    /// With `conversations`: the pictures their prompts and replies show, and the files their agents
+    /// handed over. Off until it's chosen, for a team that shared conversations before it too.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub files: bool,
     #[serde(default)]
     pub helpers: bool,
     /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
@@ -277,14 +282,36 @@ impl Publication {
         self.project_view(cfg, board).feed.session(id)?.emblem.as_ref()?.picture.clone()
     }
 
+    /// The session here whose files a member may open, by its id: one whose conversation they may
+    /// read, while files are shared with those.
+    pub fn files_of(&self, cfg: &Config, board: &Board, id: &str) -> Option<String> {
+        if !self.options.files { return None; }
+        let view = self.project_view(cfg, board);
+        view.feed.session(id).filter(|s| s.conversation)?;
+        view.keys.get(id).cloned()
+    }
+
     fn words(&self, id: &str, page: transcript::Page) -> SharedPage {
-        let turns = page.items.into_iter().filter(|i| matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell)
+        let files = if self.options.files { handed_over(&page.items) } else { Vec::new() };
+        let turns = page.items.into_iter().filter(transcript::said)
             .map(|i| SharedTurn {
                 id: self.id("turn", &format!("{id}.{}.{}.{}", i.cursor, i.n, i.text)),
                 at: i.at, agent: i.kind == "agent", text: crate::util::truncate(&i.text, 16384),
+                place: self.options.files.then_some((i.cursor, i.n)),
             }).collect();
-        SharedPage { turns, before: page.before }
+        SharedPage { turns, before: page.before, files }
     }
+}
+
+/// The files the calls among `items` handed over, but for those that failed.
+fn handed_over(items: &[transcript::Item]) -> Vec<SharedFiles> {
+    let failed: BTreeSet<&str> = items.iter().filter(|i| i.failed).filter_map(|i| i.id.as_deref()).collect();
+    items.iter().filter(|i| !i.earlier && !i.id.as_deref().is_some_and(|id| failed.contains(id))).filter_map(|i| {
+        let files: Vec<String> = crate::sentfile::shared(i, &[]).into_iter().map(|c| c.written).collect();
+        let sent = i.sent.as_ref().filter(|_| i.kind == "tool" && !files.is_empty())?;
+        let caption = sent.caption.as_deref().map(|c| crate::util::clip(c, 2000));
+        Some(SharedFiles { at: i.at, place: (i.cursor, i.n), sent: codealong_peer::api::SentFiles { files, caption } })
+    }).collect()
 }
 
 #[cfg(test)]
@@ -364,7 +391,7 @@ mod tests {
     }
 
     /// Each change to a feed has its own proof, so a replica from before it checks and passes on
-    /// what it can read, and what it drops comes back from one that kept it.
+    /// what it can read. A copy with what that one dropped takes its place.
     #[test]
     fn replicas_from_before_emblems_or_helpers_still_carry_a_feed_with_them() {
         use codealong_peer::sharing::replica::Activity;
@@ -415,6 +442,36 @@ mod tests {
         assert!(fresh.clone().accept_activity(&room.id, changed.clone()).is_err());
         changed.emblems = None;
         assert!(fresh.clone().accept_activity(&room.id, changed).is_err());
+    }
+
+    #[test]
+    fn files_go_with_a_conversation_only_once_theyre_shared_too() {
+        use crate::transcript::{item, Item, Page};
+        use codealong_peer::api::SentFiles;
+        let (cfg, b, mut p) = example();
+        p.options = PublishOptions { activity: true, titles: true, conversations: true, ..Default::default() };
+        let id = p.project_view(&cfg, &b).keys.into_keys().next().unwrap();
+        let handed = |id: &str, file: &str| Item { id: Some(id.into()), sent: Some(SentFiles { files: vec![file.into()], caption: Some("Look".into()) }), cursor: 40, n: 1, ..item(7, "tool", "Bash") };
+        let page = || Page { before: None, after: 0, items: vec![
+            Item { cursor: 20, ..item(6, "you", "Draw it") }, handed("c1", "/w/shop/out/hero.png"), handed("c2", "/w/shop/out/never.png"),
+            Item { id: Some("c2".into()), failed: true, ..item(8, "result", "") }, Item { cursor: 60, ..item(9, "agent", "Drawn.") },
+        ] };
+        let without = p.words(&id, page());
+        assert!(without.files.is_empty() && without.turns.iter().all(|t| t.place.is_none()));
+        assert_eq!(p.files_of(&cfg, &b, &id), None);
+        assert!(!serde_json::to_string(&without).unwrap().contains("hero"));
+
+        p.options.files = true;
+        let with = p.words(&id, page());
+        assert_eq!(with.turns.iter().map(|t| t.place).collect::<Vec<_>>(), [Some((20, 0)), Some((60, 0))]);
+        assert_eq!(with.files, [SharedFiles { at: 7, place: (40, 1), sent: SentFiles { files: vec!["hero.png".into()], caption: Some("Look".into()) } }], "by name, and not a call that failed");
+        assert_eq!(p.files_of(&cfg, &b, &id).as_deref(), Some("private-key"));
+        // They go with the conversation, and stop with it.
+        p.options.conversations = false;
+        assert_eq!(p.files_of(&cfg, &b, &id), None);
+        // A team that shared conversations before files could be shares none until it's chosen.
+        let before: PublishOptions = serde_json::from_str(r#"{"activity":true,"titles":true,"conversations":true,"todos":false}"#).unwrap();
+        assert!(!before.files && !Publication::new("P").sessions(&cfg, &b).unwrap().options.files);
     }
 
     #[test]

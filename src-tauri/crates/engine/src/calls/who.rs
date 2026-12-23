@@ -63,6 +63,13 @@ pub(super) fn team_caller(c: &Ctx) -> Result<(), String> {
     ensure_user_caller(c).map_err(|_| "Only a person in Codealong can use project sharing.".into())
 }
 
+/// The teammate's session a key names, for a person to read; none for any other key.
+pub(super) fn theirs(c: &Ctx, key: &str) -> Result<Option<crate::sharing::teamlanes::Key>, String> {
+    let key = crate::sharing::teamlanes::Key::parse(key);
+    if key.is_some() { team_caller(c)?; }
+    Ok(key)
+}
+
 /// `asked` is a click in the app's own windows: whatever else calls the server isn't you, and
 /// macOS's question on another machine isn't its to bring up.
 pub(super) fn app_only_asked(c: &Ctx, asked: bool) -> Result<(), String> {

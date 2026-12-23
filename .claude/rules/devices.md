@@ -228,7 +228,13 @@ opening a discussion always uses the original project, room, publisher and sessi
 `page`, never through `actions::run`. None of these lanes goes on a board or to a device.
 A session's emblem goes in the feed with its title (`SharedSession::emblem`). Its picture is asked
 of its publisher by the session's id (`ProjectRequest::Picture`), which reads the picture's name off
-its own board, and is kept here as another device's is (`actions::fetched_image`). A field added to
+its own board, and is kept here as another device's is (`actions::fetched_image`).
+A conversation's files go only while `PublishOptions::files` is on too (`Publication::files_of`), and
+stay out of the feed. The turns then carry their place in the record, and the page what calls handed
+over, by name. A window asks for them as for another device's, by `FileAt`, and
+`ProjectRequest::Files` is answered by the same reader (`actions::for_a_teammate`), over
+`transcript::shared_at`: never widen that to `cited_at`, which finds every path a reply names. Never
+answer with a path, `asked`, a page's own assets or a record's error. A field added to
 the signed feed needs a proof of its own beside the older ones (`activity_hashes` in
 `sharing/history.rs`): a replica that can't read the field drops it before it checks the signature.
 

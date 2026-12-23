@@ -8,6 +8,8 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import type { FilesFrom } from '../../api';
 import { useLooked } from '../../fileLooks';
 import { isFullPath, usePathKind } from '../../filePaths';
+import { fileView } from '../../filePreview';
+import { isTeammateKey } from '../../teammates';
 import type { DeviceTag, FileAt, FileEntry, PathKind, SessionFiles } from '../../types';
 import { ImagesFrom } from '../DescriptionEditor';
 import { FilePreview } from './FilePreview';
@@ -73,7 +75,10 @@ export function useNamedFile(path: string | null): NamedFile | null {
   const plain = path !== null && !away && isFullPath(path);
   const kind = usePathKind(plain ? path : null);
   // Nothing to take one from a folder from, it's just what's written.
-  const placed = path !== null && (isFullPath(path) || !!names || !!files?.from.roots.length);
+  // A teammate shares the pictures a conversation shows and what was handed over, never the other
+  // files it names, so those aren't asked for.
+  const theirs = isTeammateKey(files?.from.key ?? '');
+  const placed = path !== null && (isFullPath(path) || !!names || !!files?.from.roots.length) && !(theirs && fileView(path) !== 'image');
   const at = path === null || !files || !placed ? null : names ? names(path) : away ? null : byPath(path);
   const entry = useLooked(files?.from ?? null, plain ? null : at);
   if (path === null) return null;

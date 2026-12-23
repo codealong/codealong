@@ -294,10 +294,20 @@ pub fn presented_with(board: &Board, archived: &crate::archived::ArchivedIndex, 
         files_from(&mut page, &s.cwd, &s.key);
         Ok(page)
     };
-    let mut bundles = crate::presented::of_session(key, restricted, back, newer)?;
+    let reader = if restricted { crate::presented::Reader::Restricted } else { crate::presented::Reader::You };
+    let mut bundles = crate::presented::of_session(key, reader, back, newer)?;
     let mut lets: BTreeMap<u64, bool> = BTreeMap::new();
     bundles.retain(|b| b.n == codealong_peer::api::NOTED || b.cursor < EARLIER || *lets.entry(b.cursor / EARLIER).or_insert_with(|| copies_back(&find, &copied, key, b.cursor / EARLIER).is_ok()));
     Ok(bundles)
+}
+
+/// What the session `key` presented itself, for a teammate who reads its conversation: nothing from
+/// a session it was copied from.
+pub(crate) fn presented_alone(board: &Board, cfg: &Config, key: &str) -> Result<Vec<codealong_peer::api::FileBundle>> {
+    let (s, account) = find(board, cfg, key)?;
+    let (ctx, a) = (Ctx::of(&account), adapter(s.harness));
+    let with_files = |page: Result<Page>| page.map(|mut page| { files_from(&mut page, &s.cwd, &s.key); page });
+    crate::presented::of_session(key, crate::presented::Reader::Teammate, |before, limit| with_files(a.conversation(&ctx, s, before, limit)), |after| with_files(a.conversation_after(&ctx, s, after)))
 }
 
 /// The paths the item at `(cursor, n)` names, as its session's own record says, which are what
@@ -325,6 +335,32 @@ pub(crate) fn cited_at(board: &Board, archived: &crate::archived::ArchivedIndex,
     let mut page = Page { items: items.into_iter().filter(|i| i.n == n).collect(), before: None, after: 0 };
     files_from(&mut page, &s.cwd, &s.key);
     Ok((page.items.first().map(|it| crate::sentfile::cited(it, handed(it), &roots)).unwrap_or_default(), roots))
+}
+
+/// What a teammate may open of the item at `(cursor, n)` (sentfile/cited.rs `shared`): far less than
+/// `cited_at`, and of the session's own record alone, as they read its conversation.
+pub(crate) fn shared_at(board: &Board, cfg: &Config, key: &str, (cursor, n): (u64, u32)) -> Result<Vec<crate::sentfile::Cited>> {
+    if n == codealong_peer::api::NOTED {
+        return Ok(crate::sentfile::named(&crate::presented::noted_at(key, cursor)));
+    }
+    let (s, account) = find(board, cfg, key)?;
+    let (ctx, a) = (Ctx::of(&account), adapter(s.harness));
+    // A prompt's images can be on a line of their own before it.
+    let before = a.conversation(&ctx, s, Some(cursor), 1)?.items;
+    let own = before.iter().rposition(|i| i.kind != IMAGES).map_or(0, |at| at + 1);
+    let here = a.conversation_at(&ctx, s, cursor)?.into_iter().filter(|i| i.n == n);
+    let mut page = Page { items: before.into_iter().skip(own).chain(here).collect(), before: None, after: 0 };
+    files_from(&mut page, &s.cwd, &s.key);
+    let roots = [Some(s.cwd.clone()), board.session(key).map(|(l, _)| l.path.clone())];
+    let roots: Vec<PathBuf> = roots.into_iter().flatten().map(PathBuf::from).filter(|r| r.is_absolute()).collect();
+    let page = shown(page, key, false);
+    Ok(page.items.iter().find(|i| i.cursor == cursor && i.n == n).map(|i| crate::sentfile::shared(i, &roots)).unwrap_or_default())
+}
+
+/// Whether an item is something you or the agent said, which is what a teammate reads of a
+/// conversation: not a command you ran, nor a prompt taken back.
+pub(crate) fn said(i: &Item) -> bool {
+    matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell
 }
 
 /// What of an item's files comes first in `cited_at`, in full: those handed over or linked, then

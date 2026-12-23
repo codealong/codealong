@@ -6,6 +6,7 @@
 pub mod botasks;
 pub mod copies;
 pub mod dashboards;
+pub mod files;
 pub mod links;
 mod mesh;
 mod people;
@@ -342,12 +343,17 @@ pub fn page(engine: &Handle, project: &str, member: &str, session: &str, before:
     }
 }
 
-/// The picture beside a teammate's session, asked of the computer that shares it. One that isn't
-/// connected isn't tried: a list of its sessions would wait on it, a picture at a time.
-pub fn picture(engine: &Handle, key: &super::teamlanes::Key) -> Result<codealong_peer::api::Image> {
+/// The service, to ask the computer that shares a teammate's session for what it shows. One that
+/// isn't connected isn't tried: a list or a conversation would wait on it, a picture at a time.
+fn online(engine: &Handle, key: &super::teamlanes::Key) -> Result<Arc<Service>> {
     let s = started(engine)?;
     ensure!(listed(&s, None).iter().any(|f| f.room == key.room && f.owner == key.owner && !f.offline), "Their computer is offline.");
-    match s.ask(&key.owner, ProjectRequest::Picture { room: key.room.clone(), session: key.id.clone() })? {
+    Ok(s)
+}
+
+/// The picture beside a teammate's session.
+pub fn picture(engine: &Handle, key: &super::teamlanes::Key) -> Result<codealong_peer::api::Image> {
+    match online(engine, key)?.ask(&key.owner, ProjectRequest::Picture { room: key.room.clone(), session: key.id.clone() })? {
         ProjectReply::Picture(image) if image.data.len() <= PICTURE_MAX * 4 / 3 + 4 => Ok(image),
         _ => bail!("Picture unavailable."),
     }
@@ -459,6 +465,9 @@ impl Service {
         if let ProjectRequest::Picture { room, session } = request {
             return Ok(ProjectReply::Picture(self.picture(actor, &room, &session)?));
         }
+        if let ProjectRequest::Files { room, session, ask } = request {
+            return Ok(ProjectReply::Files(Box::new(self.files(actor, &room, &session, ask)?)));
+        }
         let mut state = self.lock();
         // Only an actual refusal can end membership. A retryable error (for instance,
         // failing to save a batch) must never revoke access or discard queued messages.
@@ -500,7 +509,7 @@ impl State {
         let id = match &request {
             ProjectRequest::Enroll { room, .. } | ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
                 | ProjectRequest::Deliver { room, .. } => room.clone(),
-            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } | ProjectRequest::Dashboard { .. } | ProjectRequest::Picture { .. } => bail!("Not a hosted request."),
+            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } | ProjectRequest::Dashboard { .. } | ProjectRequest::Picture { .. } | ProjectRequest::Files { .. } => bail!("Not a hosted request."),
         };
         let mut next = self.local.clone();
         let me = &next.me;

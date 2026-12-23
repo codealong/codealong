@@ -46,6 +46,7 @@ use session::*;
 
 pub use device::{fetched_image, image_from, kept_picture, picture_from};
 pub use files::{pull, Present, Pulled, PRESENT};
+pub(crate) use files::for_a_teammate;
 #[cfg(test)]
 pub(crate) use files::pull_to;
 pub use done::{clean_up_archived, end_after_turn};

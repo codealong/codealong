@@ -7,7 +7,9 @@ import type { FileAt, FileBundle, FileEntry, FolderList, FolderTree } from '../.
 import { ImagesFrom } from '../DescriptionEditor';
 import { Markdown } from '../Markdown';
 import { SentFiles } from '../SentFiles';
-import { NamesAt } from './filesHere';
+import { ItemAt, PicturesFrom } from '../awayPictures';
+import { pictureFrom } from '../../teammates';
+import { NamesAt, useFilesFrom } from './filesHere';
 import { FilesChip, SessionFilesHost } from './SessionFiles';
 
 const file = (path: string, more: Partial<FileEntry> = {}): FileEntry => ({ path, shown: path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file', size: 2_100_000, changed: 5, ...more });
@@ -621,6 +623,67 @@ describe('a file on another machine', () => {
     expect(q('.ca-fileview-doc .ca-desc-noimg')?.textContent).toContain('Unconfirmed · on the session’s machine');
   });
 });
+
+describe('a teammate’s session', () => {
+  const THEIRS = 'team:r1:laptop:s1';
+  const said = (words: string) => (
+    <PicturesFrom.Provider value={THEIRS}>
+      <ItemAt.Provider value={{ cursor: 40, n: 0 }}>
+        <NamesAt.Provider value={(path) => ({ cursor: 40, n: 0, path })}>
+          <FilesChip />
+          <Markdown text={words} />
+        </NamesAt.Provider>
+      </ItemAt.Provider>
+    </PicturesFrom.Provider>
+  );
+  const show = async (children: React.ReactNode) => {
+    act(() =>
+      root.render(
+        <ImagesFrom.Provider value={pictureFrom(THEIRS)}>
+          <SessionFilesHost sessionKey={THEIRS} device={null} teammate={{ name: 'Sam', offline: false }} folder="" worktree="" moved={1}>
+            {children}
+          </SessionFilesHost>
+        </ImagesFrom.Provider>,
+      ),
+    );
+    await settled();
+  };
+
+  it('has no files until their computer says it shares them, and never looks for theirs on this Mac', async () => {
+    engine.answer('session_files', () => Promise.reject(new Error('Its files aren’t shared with the team.')));
+    await show(<FilesReach />);
+    expect(el.textContent).toBe('none');
+    expect([...engine.sent('session_file_stat'), ...engine.sent('path_kinds'), ...engine.sent('file_look')]).toEqual([]);
+  });
+
+  it('opens what was handed over by its name, from their computer', async () => {
+    const hero = file('hero.png');
+    engine.answer('session_files', () => ({ bundles: [{ cursor: 40, n: 1, at: 1, caption: 'The new page', files: [hero] }] }));
+    await show(<FilesChip />);
+    await click(el.querySelector('.ca-fileschip'));
+    expect(engine.sent('session_file_pull')).toContainEqual({ key: THEIRS, at: { cursor: 40, n: 1, path: 'hero.png' }, asked: false });
+    expect(dialog().querySelector('.ca-devbadge')?.textContent).toBe('Sam');
+  });
+
+  it('asks for the pictures its conversation shows by where they are in it, and for no other file it names', async () => {
+    engine.answer('session_files', () => ({ bundles: [] }));
+    engine.answer('session_picture', (a: Record<string, unknown>) => (a.path === '/tmp/after.png' ? '0123456789abcdef.png' : 'fedcba9876543210.png'));
+    await show(said('![After](/tmp/after.png) ![Pasted image](images/fedcba9876543210.png) The key is in `/Users/sam/projects/shop/.env`, see `src/pay.rs`.'));
+    expect(engine.sent('session_picture')).toEqual([
+      { key: THEIRS, cursor: 40, n: 0, path: '/tmp/after.png' },
+      { key: THEIRS, cursor: 40, n: 0, path: 'images/fedcba9876543210.png' },
+    ]);
+    expect(el.querySelectorAll('.ca-md-img img')).toHaveLength(2);
+    const looked = engine.sent('session_file_stat').flatMap((a) => (a as { files: FileAt[] }).files.map((f) => f.path));
+    expect(looked.sort()).toEqual(['/tmp/after.png', 'images/fedcba9876543210.png']);
+    expect([...engine.sent('path_kinds'), ...engine.sent('file_look')]).toEqual([]);
+  });
+});
+
+/** Whether the conversation around has files to ask for. */
+function FilesReach() {
+  return <>{useFilesFrom() ? 'some' : 'none'}</>;
+}
 
 describe('a card of what a call presented', () => {
   const sent = { files: BUNDLES[0].files.map((f) => f.path), caption: BUNDLES[0].caption };

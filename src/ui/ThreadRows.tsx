@@ -20,6 +20,7 @@ import { errorText } from '../report';
 import { says } from '../windowFind';
 import { ItemAt } from './awayPictures';
 import { CodeBlock } from './CopyButton';
+import { isTeammateKey } from '../teammates';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { FileWhy, useNamedFileActions } from './fileActions';
 import { Link, linked, Markdown, MarkdownLine } from './Markdown';
@@ -515,7 +516,17 @@ export function TurnFoldView({ row, renderRow }: { row: Extract<ThreadRow, { kin
  *  still running, waiting for you or gone wrong, or that made a page too, keeps its line (`ToolLineView`). */
 export const presentsFiles = (item: TranscriptItem, result: TranscriptItem | undefined, state: CallState): boolean => !!item.sent && state === 'done' && !item.failed && !result?.failed && !item.link && !result?.link;
 
-/** Where a reply sits in its conversation, for the pictures and paths in it to be asked for by. */
+/** A prompt's words: a teammate's has its pictures asked for by where it is, as a reply's are. */
+function Prompt({ item, children }: { item: TranscriptItem; children: ReactNode }) {
+  if (!isTeammateKey(useContext(ImagesFrom) ?? '')) return children;
+  return (
+    <Placed cursor={item.cursor} n={item.n}>
+      {children}
+    </Placed>
+  );
+}
+
+/** Where something said sits in its conversation, for the pictures and paths in it to be asked for by. */
 function Placed({ cursor, n, children }: { cursor: number; n: number; children: ReactNode }) {
   const at = useMemo(() => ({ cursor, n }), [cursor, n]);
   // One still being written has no place yet to name anything from, nor anything in the record.
@@ -533,7 +544,12 @@ function Placed({ cursor, n, children }: { cursor: number; n: number; children: 
 function SaidWords({ item, result, answers, brief }: { item: TranscriptItem; result?: TranscriptItem; answers: ReturnType<typeof answeredOf> | null; brief: boolean }) {
   if (item.kind === 'you' && item.input != null) return <RanCommand item={item} result={result} />;
   if (answers) return <YourAnswers answers={answers} />;
-  if (brief) return <Markdown text={item.text} className="ca-thread-brief" written />;
+  if (brief)
+    return (
+      <Prompt item={item}>
+        <Markdown text={item.text} className="ca-thread-brief" written />
+      </Prompt>
+    );
   if (item.kind === 'agent' && item.failed)
     return (
       <div className="ca-thread-error">
@@ -547,7 +563,9 @@ function SaidWords({ item, result, answers, brief }: { item: TranscriptItem; res
     case 'you':
       return (
         <>
-          <YourText text={item.text} />
+          <Prompt item={item}>
+            <YourText text={item.text} />
+          </Prompt>
           {item.link && <MadeLine link={item.link} />}
         </>
       );

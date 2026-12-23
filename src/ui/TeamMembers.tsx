@@ -36,7 +36,7 @@ export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'cha
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     <div>
       <label><CheckBox checked={sessions} disabled={busy} onChange={setSessions} />Share project sessions from this Mac</label>
-      <p>Teammates and their agents can see activity and session titles in the current repositories. While you’re online, teammates can also open earlier and future prompts and replies, including helpers of shared sessions. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
+      <p>Teammates and their agents can see activity, session titles and emblems in the current repositories. While you’re online, teammates can also open earlier and future prompts and replies, including helpers of shared sessions. Text may contain secrets. Members can keep copies. Tool output, files and personal todos stay private.</p>
     </div>
     <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
@@ -65,7 +65,7 @@ function Publish({ project, view: v, change, busy }: Props) {
   }
   // Dashboards are shared one by one from their own menus, with or without the rest.
   const shares = v.options.activity || !!v.dashboards;
-  const off = { activity: false, titles: false, todos: false, conversations: false, helpers: false, agentLinks: false, agentAsks: false };
+  const off = { activity: false, titles: false, todos: false, conversations: false, files: false, helpers: false, agentLinks: false, agentAsks: false };
   return <div className="ca-team-group">
     <h2>Share from this Mac · {shares ? 'On' : 'Off'}</h2>
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
@@ -76,6 +76,8 @@ function Publish({ project, view: v, change, busy }: Props) {
     {opts.activity && <>
       {option('titles', 'Session titles and emblems')}
       {option('conversations', 'Prompt and agent text, including earlier turns')}
+      {opts.conversations && option('files', 'Pictures and files in shared conversations, from earlier turns too')}
+      {opts.conversations && opts.files && <p>Teammates can open the pictures your prompts and your agents’ replies show, and the files and folders your agents hand you. Other files a conversation mentions stay on this Mac.</p>}
       {option('helpers', 'Include helpers started by shared sessions')}
       {opts.titles && option('titlesOnly', 'List your bots’ work and sessions on protected accounts, by title only')}
       {opts.titles && opts.titlesOnly && <p>Teammates and their agents see its title, repository, branch, PR and status, so they can tell when they’re on the same work. They can’t open its conversation.</p>}

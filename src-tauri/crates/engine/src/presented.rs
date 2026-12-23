@@ -323,17 +323,28 @@ impl Read {
     }
 }
 
-/// The records read of late, by session and whether its asker is restricted (transcript.rs
-/// `presented_with`), so a session's list costs only what's new in it.
-static READS: Mutex<BTreeMap<(String, bool), Read>> = Mutex::new(BTreeMap::new());
+/// Who a session's list is read for, each seeing as far back into the sessions it was copied from as
+/// they may (transcript.rs `presented_with`, `presented_alone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reader {
+    You,
+    /// One a boundary group keeps from some of them.
+    Restricted,
+    /// Who sees none but the session's own.
+    Teammate,
+}
+
+/// The records read of late, by session and who for, so a session's list costs only what's new in
+/// it.
+static READS: Mutex<BTreeMap<(String, Reader), Read>> = Mutex::new(BTreeMap::new());
 const READS_KEPT: usize = 64;
 /// How many items a page back through a record has.
 const PAGE: usize = 400;
 
 /// All the session `key` presented, oldest first: `back` reads a page of its record before a
 /// place (its end with none), and `newer` what came after one.
-pub fn of_session(key: &str, restricted: bool, back: impl Fn(Option<u64>, usize) -> Result<Page>, newer: impl Fn(u64) -> Result<Page>) -> Result<Vec<FileBundle>> {
-    let slot = (key.to_string(), restricted);
+pub fn of_session(key: &str, reader: Reader, back: impl Fn(Option<u64>, usize) -> Result<Page>, newer: impl Fn(u64) -> Result<Page>) -> Result<Vec<FileBundle>> {
+    let slot = (key.to_string(), reader);
     let was = READS.lock().unwrap_or_else(|e| e.into_inner()).get(&slot).cloned();
     let mut read = was.clone().unwrap_or_default();
     if was.is_some() {
@@ -447,15 +458,15 @@ mod tests {
         };
         let key = "claude:northwind:lists-all";
         let captions = |b: Vec<FileBundle>| b.into_iter().filter_map(|b| b.caption).collect::<Vec<_>>();
-        assert_eq!(captions(of_session(key, false, pages, |_| panic!("not read yet")).unwrap()), ["one", "two"]);
+        assert_eq!(captions(of_session(key, Reader::You, pages, |_| panic!("not read yet")).unwrap()), ["one", "two"]);
         let on = |after: u64| {
             assert_eq!(after, 50);
             Ok(Page { items: vec![sent("three", 60, "/w/three.png")], before: None, after: 70 })
         };
-        assert_eq!(captions(of_session(key, false, |_, _| panic!("read already"), on).unwrap()), ["one", "two", "three"]);
+        assert_eq!(captions(of_session(key, Reader::You, |_, _| panic!("read already"), on).unwrap()), ["one", "two", "three"]);
         // Its result came since, and it failed.
         let then = |_: u64| Ok(Page { items: vec![result("three", true)], before: None, after: 80 });
-        assert_eq!(captions(of_session(key, false, |_, _| panic!("read already"), then).unwrap()), ["one", "two"]);
+        assert_eq!(captions(of_session(key, Reader::You, |_, _| panic!("read already"), then).unwrap()), ["one", "two"]);
     }
 
     #[test]

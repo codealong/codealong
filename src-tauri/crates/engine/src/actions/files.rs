@@ -5,8 +5,12 @@
 //! folder macOS protects is read only when its user clicked to (`asked`), which is a window's or
 //! a phone's to say, never the command's.
 //!
-//! A file from another Mac comes to a window here a part at a time (`pull`), kept as it comes, so
-//! the window says how far along it is, and stops it by asking for no more.
+//! A teammate asks about the files of a conversation shared with them the same way (`for_a_teammate`),
+//! of what `transcript::shared_at` finds, which is less, and by name.
+//!
+//! A file from another machine, yours or a teammate's, comes to a window here a part at a time
+//! (`pull`), kept as it comes, so the window says how far along it is, and stops it by asking for no
+//! more.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +18,7 @@ use std::sync::Arc;
 use super::*;
 use crate::sentfile;
 use codealong_peer::api::{FileAt, FileEntry, FileKind, SessionFiles};
+use codealong_peer::sharing::{FilesAnswer, FilesAsk};
 
 /// Keeps a note of the files and folders `codealong present` was given for a session.
 pub const PRESENT: &str = "session-present";
@@ -75,13 +80,9 @@ pub(super) fn session_files(engine: &Handle, c: &Call) -> Result<Value, String> 
     to_value(SessionFiles { bundles })
 }
 
-/// The paths a session's items name, each item's record read once, for whoever asks (`from`).
+/// The paths a session's items name, each item's record read once (`find`), for whoever asks.
 struct Citations<'a> {
-    board: Arc<crate::model::Board>,
-    archived: Arc<crate::archived::ArchivedIndex>,
-    cfg: Arc<config::Config>,
-    from: &'a From,
-    key: &'a str,
+    find: Box<dyn Fn((u64, u32)) -> anyhow::Result<(Vec<sentfile::Cited>, Vec<PathBuf>)> + 'a>,
     read: BTreeMap<(u64, u32), Named>,
 }
 
@@ -90,16 +91,20 @@ type Named = Result<Arc<(Vec<sentfile::Cited>, Vec<PathBuf>)>, String>;
 
 impl<'a> Citations<'a> {
     fn new(engine: &Handle, c: &'a Call<'a>) -> Result<Self, String> {
-        let (board, archived) = engine.snapshot();
-        Ok(Citations { board, archived, cfg: cfg()?, from: c.from, key: c.session()?, read: BTreeMap::new() })
+        Ok(Citations::of_session(engine.snapshot(), cfg()?, c.from, c.session()?))
+    }
+
+    /// Of all the session `key` names, for `from`, as far back as they may read.
+    fn of_session((board, archived): (Arc<crate::model::Board>, Arc<crate::archived::ArchivedIndex>), cfg: Arc<config::Config>, from: &'a From, key: &'a str) -> Self {
+        let find = move |at| transcript::cited_at(&board, &archived, &cfg, key, at, |key: &str| boundary_may_read_in(&cfg, &board, &archived, from, key));
+        Citations { find: Box::new(find), read: BTreeMap::new() }
     }
 
     fn of(&mut self, cursor: u64, n: u32) -> Named {
         if let Some(read) = self.read.get(&(cursor, n)) {
             return read.clone();
         }
-        let may_read = |key: &str| boundary_may_read_in(&self.cfg, &self.board, &self.archived, self.from, key);
-        let read = transcript::cited_at(&self.board, &self.archived, &self.cfg, self.key, (cursor, n), may_read).map(Arc::new).map_err(words);
+        let read = (self.find)((cursor, n)).map(Arc::new).map_err(words);
         self.read.insert((cursor, n), read.clone());
         read
     }
@@ -168,9 +173,68 @@ pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(Citations::new(engine, c)?.part(c.read()?)?)
 }
 
-// ---- A file from another Mac, kept here ----
+// ---- What a teammate may open ----
 
-/// How far a file from another Mac has come (`pull`): `path` is the whole of it here, once it has.
+/// What a teammate is told of the files of the session `key`, whose conversation is shared with them
+/// and its files too (sharing.rs `files_of`): only of those `transcript::shared_at` finds, by the
+/// names it gives them, and never where they are. A page's own pictures and links aren't among them,
+/// nor is one macOS asks about first: its question would come up on this screen, for nobody.
+pub(crate) fn for_a_teammate(board: &crate::model::Board, cfg: &config::Config, key: &str, ask: FilesAsk) -> FilesAnswer {
+    told(ask, || transcript::presented_alone(board, cfg, key), |at| transcript::shared_at(board, cfg, key, at)).unwrap_or_else(FilesAnswer::No)
+}
+
+fn told(ask: FilesAsk, all: impl Fn() -> anyhow::Result<Vec<api::FileBundle>>, find: impl Fn((u64, u32)) -> anyhow::Result<Vec<sentfile::Cited>>) -> Result<FilesAnswer, String> {
+    // What goes wrong reading a record can say where it is.
+    let unread = |_| "That session’s record couldn’t be read.".to_string();
+    let mut files = Citations { find: Box::new(move |at| find(at).map(|named| (named, Vec::new())).map_err(|e| anyhow::anyhow!(unread(e)))), read: BTreeMap::new() };
+    let its_own = |at: &FileAt| at.asset.is_empty().then_some(()).ok_or_else(|| NOT_SENT.to_string());
+    Ok(match ask {
+        FilesAsk::All => FilesAnswer::All(SessionFiles {
+            bundles: all().map_err(unread)?.into_iter().map(|b| {
+                let names = sentfile::named(&b.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>());
+                let files = b.files.into_iter().zip(names).map(|(f, name)| by_name(f, &name.written)).collect();
+                api::FileBundle { files, ..b }
+            }).collect(),
+        }),
+        FilesAsk::Look(asked) => {
+            let found = files.stat(&asked)?;
+            FilesAnswer::Look(asked.iter().zip(found).map(|(at, entry)| Some(by_name(entry.filter(|_| its_own(at).is_ok())?, &way_of(at)))).collect())
+        }
+        FilesAsk::Folder(at) => {
+            its_own(&at)?;
+            let (list, way) = (files.list(&at, false)?, way_of(&at));
+            if list.folder.protected {
+                return Err(format!("{} is in a folder macOS asks about before Codealong reads it, so it opens only on the machine it's on.", list.folder.name));
+            }
+            let entries = list.entries.into_iter().map(|e| { let way = format!("{way}/{}", e.name); by_name(e, &way) }).collect();
+            FilesAnswer::Folder(api::FolderList { folder: by_name(list.folder, &way), entries, ..list })
+        }
+        FilesAsk::Tree(at) => {
+            its_own(&at)?;
+            FilesAnswer::Tree(files.tree(&at, false)?)
+        }
+        FilesAsk::Part { at, from } => {
+            its_own(&at)?;
+            FilesAnswer::Part(files.part(params::SentFile { cursor: at.cursor, n: at.n, from, path: at.path, entry: at.entry, ..Default::default() })?)
+        }
+    })
+}
+
+/// The way to a file from what its session's conversation names, as a teammate asks for it.
+fn way_of(at: &FileAt) -> String {
+    [at.path.trim_end_matches('/'), at.entry.trim_end_matches('/')].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("/")
+}
+
+/// A file as a teammate is told of it: by `way`, with nothing of where that is. One macOS asks about
+/// first isn't said to be, since there's no asking for it from there; opening it says why.
+fn by_name(entry: FileEntry, way: &str) -> FileEntry {
+    let way = way.trim_end_matches('/').to_string();
+    FileEntry { path: way.clone(), shown: way, protected: false, ..entry }
+}
+
+// ---- A file from another machine, kept here ----
+
+/// How far a file from another machine has come (`pull`): `path` is the whole of it here, once it has.
 #[derive(Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -184,12 +248,12 @@ pub struct Pulled {
     pub path: Option<String>,
 }
 
-/// Where files from other Macs are kept while they're looked at: a folder a file, a folder in it
+/// Where files from other machines are kept while they're looked at: a folder a file, a folder in it
 /// for the version that came, and the file in that, `.part` after its name until it's whole.
 fn fetched_dir() -> PathBuf {
     config::support_dir().join("fetched")
 }
-/// A file from another Mac nobody opened for this long is cleared.
+/// A file from another machine nobody opened for this long is cleared.
 const FETCHED_KEEP: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 
 /// What of a file is here.
@@ -200,7 +264,23 @@ struct Here {
     got: u64,
 }
 
-/// Asks for the next part of a file another Mac's session names, and adds it to what came: each
+/// The machine the session `key` is on when it's another: one of yours by its short id, or the
+/// computer that shares a teammate's.
+pub(super) fn whose(key: &str) -> Option<String> {
+    crate::sharing::teamlanes::Key::parse(key).map(|k| k.owner).or_else(|| peerfeed::split_remote(key).map(|(device, _)| device.to_string()))
+}
+
+/// A part of a file a session on another machine names, one of yours or a teammate's, from `from`.
+pub(super) fn part_from(engine: &Handle, peers: &Peers, key: &str, at: &FileAt, from: u64, asked: bool) -> Result<api::FilePart, String> {
+    if let Some(theirs) = crate::sharing::teamlanes::Key::parse(key) {
+        return crate::sharing::network::files::part(engine, &theirs, at.clone(), from);
+    }
+    // A Mac from before `path` would go by `file`: there's none so far along.
+    let part = params::SentFile { cursor: at.cursor, n: at.n, file: u32::MAX, from, path: at.path.clone(), entry: at.entry.clone(), asset: at.asset.clone(), asked, ..Default::default() };
+    typed(run(engine, peers, api::SENT_FILE, key, part)?)
+}
+
+/// Asks for the next part of a file another machine's session names, and adds it to what came: each
 /// ask brings `api::FILE_PART_BYTES` at most, so a window shows how it goes and stops by not asking
 /// again. A file that's whole here is asked about once, for whether it has changed there since.
 pub fn pull(engine: &Handle, peers: &Peers, key: &str, at: &FileAt, asked: bool) -> Result<Pulled, String> {
@@ -212,17 +292,14 @@ pub fn pull(engine: &Handle, peers: &Peers, key: &str, at: &FileAt, asked: bool)
 
 /// `pull`, into `dir`.
 pub(crate) fn pull_to(dir: &Path, engine: &Handle, peers: &Peers, key: &str, at: &FileAt, asked: bool) -> Result<Pulled, String> {
-    let Some((device, _)) = peerfeed::split_remote(key) else {
+    let Some(machine) = whose(key) else {
         return Err("That session's files are on this machine already.".into());
     };
     // Two windows showing one file add to it in turn; a device sends one part at a time anyway.
-    let turn = one_at_a_time(device);
+    let turn = one_at_a_time(&machine);
     let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
     let slot = dir.join(slot_of(key, at));
-    pull_in(&slot, &name_of(at), |from| {
-        let part = params::SentFile { cursor: at.cursor, n: at.n, file: u32::MAX, from, path: at.path.clone(), entry: at.entry.clone(), asset: at.asset.clone(), asked, ..Default::default() };
-        typed(run(engine, peers, api::SENT_FILE, key, part)?)
-    })
+    pull_in(&slot, &name_of(at), |from| part_from(engine, peers, key, at, from, asked))
 }
 
 fn slot_of(key: &str, at: &FileAt) -> String {
@@ -318,6 +395,54 @@ mod tests {
     fn part(bytes: &[u8], from: u64, most: usize, changed: i64) -> api::FilePart {
         let from = (from as usize).min(bytes.len());
         api::FilePart { data: data_encoding::BASE64.encode(&bytes[from..(from + most).min(bytes.len())]), size: bytes.len() as u64, changed }
+    }
+
+    #[test]
+    fn a_teammate_is_told_of_the_files_shared_with_them_by_name_and_of_no_others() {
+        let dir = crate::fixtures::scratch("for-a-teammate");
+        std::fs::create_dir_all(dir.join("renders/light")).unwrap();
+        for (name, text) in [("tour.txt", "The tour"), ("secret.txt", "no"), ("plan.md", "See ![x](secret.png) and `secret.txt`"), ("secret.png", "no"), ("renders/a.png", "aa"), ("renders/.env", "no"), ("renders/light/b.png", "b")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let full = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let handed = sentfile::named(&[full("tour.txt"), full("plan.md"), format!("{}/", full("renders"))]);
+        let all = || Ok(vec![api::FileBundle { cursor: 4, n: 1, at: 9, caption: Some("The tour".into()), files: vec![sentfile::entry_of(&dir.join("tour.txt")), sentfile::entry_of(&dir.join("renders"))] }]);
+        let ask = |ask: FilesAsk| told(ask, all, |at| if at == (4, 1) { Ok(handed.clone()) } else { anyhow::bail!("reading {}", dir.display()) });
+        let at = |path: &str, entry: &str| FileAt { cursor: 4, n: 1, path: path.into(), entry: entry.into(), ..Default::default() };
+        let nowhere = |answer: &FilesAnswer| assert!(!format!("{answer:?}").contains(&*dir.file_name().unwrap().to_string_lossy()), "{answer:?}");
+
+        let told_all = ask(FilesAsk::All).unwrap();
+        nowhere(&told_all);
+        let FilesAnswer::All(files) = told_all else { panic!() };
+        assert_eq!(files.bundles[0].files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["tour.txt", "renders"]);
+
+        let looked = ask(FilesAsk::Look(vec![at("tour.txt", ""), at("secret.txt", ""), at(&full("secret.txt"), ""), at("renders/", "light/b.png"), at("renders/", ".env"), at("renders/", "../secret.txt"),
+            FileAt { asset: "secret.png".into(), ..at("plan.md", "") }, FileAt { cursor: 5, ..at("tour.txt", "") }])).unwrap();
+        nowhere(&looked);
+        let FilesAnswer::Look(found) = looked else { panic!() };
+        assert_eq!(found.iter().map(|f| f.as_ref().map(|f| f.shown.as_str())).collect::<Vec<_>>(), [Some("tour.txt"), None, None, Some("renders/light/b.png"), None, None, None, None]);
+
+        let listed = ask(FilesAsk::Folder(at("renders/", ""))).unwrap();
+        nowhere(&listed);
+        let FilesAnswer::Folder(list) = listed else { panic!() };
+        assert_eq!((list.folder.shown.as_str(), list.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>()), ("renders", vec!["renders/a.png", "renders/light"]));
+        assert!(matches!(ask(FilesAsk::Tree(at("renders/", ""))), Ok(FilesAnswer::Tree(t)) if t.folders.len() == 2));
+
+        let part = |at: FileAt| ask(FilesAsk::Part { at, from: 0 });
+        let Ok(FilesAnswer::Part(read)) = part(at("tour.txt", "")) else { panic!() };
+        assert_eq!(data_encoding::BASE64.decode(read.data.as_bytes()).unwrap(), b"The tour");
+        for no in [at("secret.txt", ""), at("renders/", ".env"), FileAt { asset: "secret.txt".into(), ..at("plan.md", "") }] {
+            assert!(part(no).is_err());
+        }
+        assert_eq!(part(FileAt { cursor: 5, ..at("tour.txt", "") }).unwrap_err(), "That session’s record couldn’t be read.", "and not where that is");
+
+        // One macOS asks about first opens on its own machine alone, where the question would come up.
+        let _held = sentfile::protects::folder(&dir.join("renders"));
+        let FilesAnswer::Look(found) = ask(FilesAsk::Look(vec![at("renders/", "a.png")])).unwrap() else { panic!() };
+        assert!(!found[0].as_ref().unwrap().protected, "there's no asking for it from there");
+        for why in [part(at("renders/", "a.png")).unwrap_err(), ask(FilesAsk::Folder(at("renders/", ""))).unwrap_err()] {
+            assert!(why.contains("opens only on the machine it's on"), "{why}");
+        }
     }
 
     #[test]
@@ -424,6 +549,26 @@ mod tests {
         (Board { lanes: vec![lane], ..Board::default() }, toml::from_str(&account).unwrap(), key)
     }
 
+    /// The same record another of your machines opens a named file from, below.
+    #[test]
+    fn a_teammate_opens_the_pictures_a_record_shows_and_not_the_files_it_names() {
+        let dir = crate::fixtures::scratch("shared-record");
+        let work = dir.join("app");
+        std::fs::create_dir_all(work.join("renders")).unwrap();
+        for (name, text) in [("README.md", "words"), ("renders/hero.png", "hero"), ("renders/other.png", "other")] {
+            std::fs::write(work.join(name), text).unwrap();
+        }
+        let (board, cfg, key) = aside_session(&dir.join("aside"), &work, "![Hero](renders/hero.png) is in, from `README.md` and all of `renders/`.");
+        let page = transcript::page(&board, &cfg, &key, None, 20).unwrap();
+        let at = |path: &str, entry: &str| FileAt { cursor: page.items[0].cursor, n: page.items[0].n, path: path.into(), entry: entry.into(), ..Default::default() };
+        let ask = |ask: FilesAsk| for_a_teammate(&board, &cfg, &key, ask);
+        let FilesAnswer::Look(found) = ask(FilesAsk::Look(vec![at("renders/hero.png", ""), at("README.md", ""), at("renders/", ""), at("renders/", "other.png")])) else { panic!() };
+        assert_eq!(found.iter().map(|f| f.as_ref().map(|f| (f.path.as_str(), f.size))).collect::<Vec<_>>(), [Some(("renders/hero.png", 4)), None, None, None]);
+        assert!(matches!(ask(FilesAsk::Part { at: at("renders/hero.png", ""), from: 0 }), FilesAnswer::Part(p) if p.data == data_encoding::BASE64.encode(b"hero")));
+        assert_eq!(ask(FilesAsk::Part { at: at("README.md", ""), from: 0 }), FilesAnswer::No(NOT_SENT.into()));
+        assert_eq!(ask(FilesAsk::All), FilesAnswer::All(SessionFiles::default()));
+    }
+
     #[test]
     fn a_device_can_pull_an_image_named_by_a_gallery_in_the_same_project() {
         let dir = crate::fixtures::scratch("gallery-remote");
@@ -458,7 +603,7 @@ mod tests {
         let page = transcript::page_with(&board, &Default::default(), &cfg, &key, None, 20, |_| Ok(())).unwrap();
         let (cursor, n) = (page.items[0].cursor, page.items[0].n);
         let at = |path: &str, entry: &str, asset: &str| FileAt { cursor, n, path: path.into(), entry: entry.into(), asset: asset.into() };
-        let named = |cfg: &config::Config| Citations { board: Arc::new(board.clone()), archived: Default::default(), cfg: Arc::new(cfg.clone()), from: &From::Device, key: &key, read: BTreeMap::new() };
+        let named = |cfg: &config::Config| Citations::of_session((Arc::new(board.clone()), Default::default()), Arc::new(cfg.clone()), &From::Device, &key);
         let mut files = named(&cfg);
         let found = files.stat(&[at("README.md", "", ""), at("renders/", "", ""), at("private.txt", "", ""), at("renders/", "light/hero.png", ""), at("README.md", "", "renders/light/hero.png"), at("README.md", "", "private.txt")]).unwrap();
         assert_eq!(found.iter().map(|f| f.as_ref().map(|f| f.name.as_str())).collect::<Vec<_>>(), [Some("README.md"), Some("renders"), None, Some("hero.png"), Some("hero.png"), None]);
