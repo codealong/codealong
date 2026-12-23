@@ -21,6 +21,17 @@
   background: var(--surface-selected);
   color: var(--ink);
 }
+/* Quiet, and fainter with nowhere to go, as the window's own back and forward are. */
+.ca-fileview-travel {
+  display: flex;
+  flex: none;
+}
+.ca-fileview-travel .ca-btn[aria-disabled='true'] {
+  background: transparent;
+  color: var(--ink-3);
+  opacity: 0.45;
+  cursor: default;
+}
 .ca-fileview-id {
   flex: 1;
   display: grid;

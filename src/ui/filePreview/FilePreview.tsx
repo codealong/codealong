@@ -3,13 +3,16 @@
 // session presented; the stage, the file itself, with its kind's own controls under it
 // (FileViews.tsx, FolderView.tsx). A file inside a folder says the way to it from there, and no further up: the
 // folder is all the session showed. On another machine it's brought here to be shown, and a copy
-// is what opens or is saved. ← and → turn the pictures, ↑ and ↓ go through the list, and ⌘F filters
-// the folder shown.
+// is what opens or is saved. ← and → turn the pictures, ↑ and ↓ go through the list, ⌃- and ⌃⇧- go
+// back and forward through the files shown (useFileHistory.ts), and ⌘F filters the folder shown.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { copyImage, editFile, folderTree, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
 import { bringFile, Stopped } from '../../fileLooks';
 import { crumbsOf, fileView, folderOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
+import { middleTruncate } from '../../format';
+import { HISTORY_CHORDS, historyChord } from '../../history';
+import { chordSigns } from '../../platform';
 import { errorText } from '../../report';
 import type { FileAt, FileEntry, FolderList, FolderTree, Profile, SessionFiles } from '../../types';
 import { CopyButton } from '../CopyButton';
@@ -19,6 +22,7 @@ import { Button, cx, Dialog, Icon } from '../primitives';
 import type { FilesDevice, PreviewAsk } from './filesHere';
 import { FileStage } from './FileStage';
 import { PreviewSide } from './PreviewSide';
+import { stopId, useFileHistory, type FileHistory, type FileStop } from './useFileHistory';
 import { useShownFile, type ShownFile } from './useShownFile';
 
 const NONE: SessionFiles['bundles'] = [];
@@ -62,7 +66,8 @@ function useFolderLists(from: FilesFrom, bundles: SessionFiles['bundles'], open:
 }
 
 export function FilePreview({ ask, from, device, presented, onClose }: FilePreviewProps) {
-  const [shown, setShown] = useState<{ at: FileAt; entry?: FileEntry; line?: number | null; poster?: string }>(() => ({ ...ask, ...listedAt(presented?.bundles ?? NONE, ask.at, ask.entry) }));
+  const way = useFileHistory(() => ({ ...ask, ...listedAt(presented?.bundles ?? NONE, ask.at, ask.entry) }));
+  const { shown } = way;
   const bundles = presented?.bundles ?? NONE;
   const [side, setSide] = useState(!!ask.side);
   // The folders open in the list, and those macOS protects that you've said to show.
@@ -85,16 +90,32 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
 
   const rows = useMemo(() => listedRows(bundles, lists, open), [bundles, lists, open]);
   const pictures = useMemo(() => picturesFrom(shown.at, bundles, lists), [shown.at, bundles, lists]);
-  const show = (at: FileAt, entry?: FileEntry, line?: number | null) => {
-    setShown({ at, entry, line });
-    // What's shown is in view in the list: the folders on the way to it are open.
+  // What's shown is in view in the list: the folders on the way to it are open.
+  const reveal = ({ at, entry }: FileStop) => {
     if (at.entry) setOpen((was) => new Set([...was, ...crumbsOf(at).map((c) => spotId(c.at))]));
     else if (entry?.kind === 'folder') setOpen((was) => new Set([...was, spotId(at)]));
   };
-  const go = (row: FileRow | null) => row && show(row.at, row.entry);
+  const show = (stop: FileStop, passing = false) => {
+    way.show(stop, passing);
+    reveal(stop);
+  };
+  const travel = (dir: 'back' | 'forward') => {
+    const to = way[dir];
+    if (!to) return;
+    way.travel(dir);
+    reveal(to);
+  };
+  const go = (row: FileRow | null) => row && show(row, true);
   const turn = (by: 1 | -1) => go(nextOf(pictures, shown.at, by, true));
   const step = (by: 1 | -1) => go(nextOf(rows.flatMap((b) => b.rows), shown.at, by));
   const onKeyDown = (e: KeyboardEvent) => {
+    // From a folder's filter too, as they go back through the sessions from any field.
+    if (historyChord(e) && !e.defaultPrevented) {
+      e.preventDefault();
+      e.stopPropagation();
+      travel(e.shiftKey ? 'forward' : 'back');
+      return;
+    }
     // A player's own arrows wind it, and a modifier makes it another key.
     if (e.altKey || e.shiftKey || e.defaultPrevented || e.nativeEvent.getModifierState('Meta') || e.nativeEvent.getModifierState('Control')) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, video, audio, [role="radiogroup"]')) return;
@@ -105,9 +126,16 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
     act();
   };
 
-  const name = file.entry?.name ?? shown.entry?.name ?? (shown.at.entry || shown.at.asset || shown.at.path).split('/').filter(Boolean).pop() ?? '';
+  const name = file.entry?.name ?? nameOf(shown);
   const [why, setWhy] = useState<{ id: string; why: string } | null>(null);
   const id = spotId(shown.at);
+  const stop = stopId(shown);
+  const mid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // A link in the file before may have had the keyboard, and went with it: the preview takes it
+    // back, for its own keys.
+    if (document.activeElement === document.body) mid.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+  }, [stop]);
   const tried = (work: Promise<unknown>) => {
     setWhy(null);
     work.catch((err: unknown) => {
@@ -135,15 +163,16 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
       head={(titleId) => (
         <header className="ca-fileview-head">
           {hasSide && <Button variant="ghost" size="sm" icon="layout-sidebar" className={cx('ca-fileview-toggle', side && 'is-on')} aria-label={side ? 'Hide the files' : 'Show the files'} title={side ? 'Hide the files this session showed you' : 'Show the files this session showed you'} aria-pressed={side} onClick={() => setSide(!side)} />}
+          <Travel way={way} onTravel={travel} />
           <div className="ca-fileview-id">
-            <FileName at={shown.at} name={name} folder={file.entry?.kind === 'folder'} titleId={titleId} onUp={show} />
+            <FileName at={shown.at} name={name} folder={file.entry?.kind === 'folder'} titleId={titleId} onUp={(at) => show({ at })} />
             <Where device={device} entry={file.entry} />
           </div>
           <FileTools file={file} name={name} acts={acts} away={from.away} line={shown.line ?? null} onClose={onClose} />
         </header>
       )}
     >
-      <div className="ca-fileview-mid">
+      <div ref={mid} className="ca-fileview-mid">
         {side && hasSide && (
           <PreviewSide
             from={from}
@@ -151,7 +180,7 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
             shown={id}
             open={open}
             said={said}
-            onShow={(r) => show(r.at, r.entry)}
+            onShow={show}
             onToggle={(r) => setOpen((was) => (was.has(spotId(r.at)) ? new Set([...was].filter((o) => o !== spotId(r.at))) : new Set([...was, spotId(r.at)])))}
           />
         )}
@@ -162,7 +191,7 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
             </p>
           )}
           <FileStage
-            key={id}
+            key={stop}
             from={from}
             device={device}
             at={shown.at}
@@ -180,15 +209,29 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
             onTurn={turn}
             onAsk={() => setSaid((was) => new Set([...was, namedId(shown.at)]))}
             onTree={treeOf}
-            onOpenIn={(way, entry) => show(inside(shown.at, way), entry)}
-            onOpen={(a) => {
-              const named = listedAt(bundles, a.at, a.entry);
-              show(named.at, named.entry, a.line);
-            }}
+            onOpenIn={(path, entry) => show({ at: inside(shown.at, path), entry })}
+            onOpen={(a) => show({ ...listedAt(bundles, a.at, a.entry), line: a.line })}
           />
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** What a stop's file is called, before it's been looked up. */
+const nameOf = ({ at, entry }: FileStop) => entry?.name ?? (at.entry || at.asset || at.path).split('/').filter(Boolean).pop() ?? '';
+
+/** Back and forward through the files shown, as the window's bar has them for its sessions. With
+ *  nowhere to go they're `aria-disabled`: a disabled one would keep the keys pressed on it. */
+function Travel({ way, onTravel }: { way: FileHistory; onTravel: (dir: 'back' | 'forward') => void }) {
+  const to = (dir: 'back' | 'forward', word: string, icon: string, none: string) => (
+    <Button variant="ghost" size="sm" icon={icon} aria-label={word} aria-disabled={!way[dir]} title={`${way[dir] ? `${word} to ${middleTruncate(nameOf(way[dir]), 60)}` : none} (${chordSigns(HISTORY_CHORDS[dir])})`} onClick={() => onTravel(dir)} />
+  );
+  return (
+    <div className="ca-fileview-travel" role="group" aria-label="Files you looked at">
+      {to('back', 'Back', 'chevron-left', 'Back to the file you looked at before')}
+      {to('forward', 'Forward', 'chevron-right', 'Forward again, after going back')}
+    </div>
   );
 }
 

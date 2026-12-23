@@ -1087,12 +1087,16 @@ an HTML page or its source, and a folder as a grid of its images with its other 
 a list. Beside it, a list of all the session presented, together as it presented them, with folders
 that open in place; it's shut for a file the session only wrote about, and opens from the button at
 the top's start. ← and → turn through the images, those in the folders among them; ↑ and ↓ go
-through the list; esc closes it. Over what's in a folder, **Filter this folder** (⌘F) narrows it to
-the names that hold every word you type, in any order (`-word` leaves out what holds it), and finds
-them in all the folders in it too, each with the way to it, which can hold the words as well (`ui
-panel` finds `src/ui/SidePanel.tsx`): ↑ and ↓ go through what's left, ⏎ opens one, and esc clears
-it. It doesn't look in installed packages (`node_modules`) or a cache (such as Cargo's `target`), or
-in a folder macOS protects, and says which it passed over: open one to filter what's in it. It's
+through the list; esc closes it. **Back** and **Forward**, beside the list's button, go through the
+files you looked at since it opened, as ⌃- and ⌃⇧- do (the keys that go through your sessions in the
+window behind it): a link in a document, a row of the list or a folder you opened is a stop, and one
+← → ↑ ↓ brought up is once it has shown for a second. Over what's in a folder, **Filter this
+folder** (⌘F) narrows it to the names that hold every word you type, in any order (`-word` leaves
+out what holds it), and finds them in all the folders in it too, each with the way to it, which can
+hold the words as well (`ui panel` finds `src/ui/SidePanel.tsx`): ↑ and ↓ go through what's left, ⏎
+opens one, and esc clears it. It doesn't look in installed packages (`node_modules`) or a cache
+(such as Cargo's `target`), or in a folder macOS protects, and says which it passed over: open one
+to filter what's in it. It's
 kept while you go into a folder or a file and back, and has the keyboard as a folder opens with no
 list beside it. A folder is as far up as you can go: only what's in it shows, without its hidden
 files or anything a link in it leads out to. An HTML page runs in a sandbox: its scripts work, and

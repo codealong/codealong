@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, engine, settle } from '../../testing/dom';
+import { act, engine, keyOf, settle } from '../../testing/dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { DWELL_MS } from '../../history';
 import type { FileAt, FileBundle, FileEntry, FolderList, FolderTree } from '../../types';
 import { ImagesFrom } from '../DescriptionEditor';
 import { Markdown } from '../Markdown';
@@ -175,6 +176,122 @@ describe('the file preview', () => {
     expect(tool('Open in Zed')).not.toBeNull();
     await click(tool('Show the files'));
     expect(rows()).toHaveLength(5);
+  });
+});
+
+describe('the preview’s Back and Forward', () => {
+  const chord = async (keys: string, on: Element = document.activeElement!) => {
+    const e = new KeyboardEvent('keydown', { ...keyOf(keys), bubbles: true, cancelable: true });
+    act(() => void on.dispatchEvent(e));
+    await settled();
+    return e;
+  };
+  const goes = (label: string) => [tool(label)?.getAttribute('aria-disabled'), tool(label)?.title];
+  const openList = async () => {
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+  };
+
+  it('go through the files you opened, by the buttons and by ⌃- and ⌃⇧-', async () => {
+    await openList();
+    expect(goes('Back')).toEqual(['true', 'Back to the file you looked at before (⌃-)']);
+    expect(goes('Forward')).toEqual(['true', 'Forward again, after going back (⌃⇧-)']);
+    // A link in the document has the keyboard as it's opened, and goes with the document.
+    const link = q('.ca-fileview-doc .ca-ic-path')!;
+    act(() => link.focus());
+    await click(link);
+    expect([title(), goes('Back')]).toEqual(['rooms.json', ['false', 'Back to README.md (⌃-)']]);
+    expect(document.activeElement).toBe(dialog());
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
+    const e = await chord('Ctrl+-');
+    window.removeEventListener('keydown', behind);
+    expect([title(), e.defaultPrevented, behind.mock.calls.length]).toEqual(['README.md', true, 0]);
+    expect(row('README.md')?.getAttribute('aria-current')).toBe('true');
+    expect([goes('Back')[0], goes('Forward')]).toEqual(['true', ['false', 'Forward to rooms.json (⌃⇧-)']]);
+    // Nowhere further back.
+    await chord('Ctrl+-');
+    expect(title()).toBe('README.md');
+    await chord('Ctrl+Shift+-');
+    expect(title()).toBe('rooms.json');
+    await click(tool('Back'));
+    expect(title()).toBe('README.md');
+    // Another one opened from here takes the place of what was ahead.
+    await click(row('hero.png'));
+    expect(goes('Forward')[0]).toBe('true');
+    await click(tool('Back'));
+    expect(title()).toBe('README.md');
+  });
+
+  it('pass over what the arrows only went by', async () => {
+    await openList();
+    await click(row('hero.png'));
+    await press('ArrowRight');
+    await press('ArrowRight');
+    expect(title()).toBe('01-entry.png');
+    await chord('Ctrl+-');
+    expect(title()).toBe('hero.png');
+    // Where the run came to is ahead, in the folder it's in.
+    await click(q('.ca-fileview-twist'));
+    expect(rows()).not.toContain('01-entry.png');
+    await chord('Ctrl+Shift+-');
+    expect([title(), row('01-entry.png')?.getAttribute('aria-current')]).toEqual(['01-entry.png', 'true']);
+    // One gone on from by opening another is a stop, however it was come to.
+    await press('ArrowRight');
+    await click(row('README.md'));
+    await chord('Ctrl+-');
+    expect(title()).toBe('02-desks.png');
+    await chord('Ctrl+-');
+    expect(title()).toBe('01-entry.png');
+  });
+
+  it('stop at one the arrows brought up once you’ve looked at it a moment', async () => {
+    await openList();
+    await click(row('hero.png'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      act(() => void dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+      act(() => void vi.advanceTimersByTime(DWELL_MS));
+    } finally {
+      vi.useRealTimers();
+    }
+    await press('ArrowRight');
+    expect(title()).toBe('01-entry.png');
+    await chord('Ctrl+-');
+    expect(title()).toBe('studio.png');
+    await chord('Ctrl+-');
+    expect(title()).toBe('hero.png');
+  });
+
+  it('work from a folder’s filter, which is as you left it', async () => {
+    await panel(null, <Markdown text="See `eye-level/`." />);
+    await click(el.querySelector('.ca-ic-path'));
+    const field = () => q('.ca-fileview-find input') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'cam');
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settled();
+    await press('Enter', field());
+    expect(title()).toBe('cameras.json');
+    await chord('Ctrl+-');
+    expect([title(), field().value, document.activeElement]).toEqual(['eye-level/', 'cam', field()]);
+    await chord('Ctrl+Shift+-', field());
+    expect(title()).toBe('cameras.json');
+  });
+
+  it('come back to the line a file was opened at', async () => {
+    engine.answer('file_text', (a: Record<string, unknown>) => ({ kind: 'text', text: /README/.test(a.path as string) ? 'See `rooms.json:2` and `rooms.json:3`.' : '{\n  "a": 1,\n  "b": 2\n}\n', clipped: false }));
+    await openList();
+    const at = () => q('.ca-fileview-ln.is-at')?.getAttribute('data-line');
+    await click(q('.ca-fileview-doc .ca-ic-path'));
+    expect(at()).toBe('2');
+    await chord('Ctrl+-');
+    await click(dialog().querySelectorAll('.ca-fileview-doc .ca-ic-path')[1]);
+    expect(at()).toBe('3');
+    await chord('Ctrl+-');
+    await chord('Ctrl+Shift+-');
+    expect([title(), at()]).toEqual(['rooms.json', '3']);
   });
 });
 
