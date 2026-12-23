@@ -134,6 +134,25 @@ describe('one team in a project', () => {
     expect([ids('All'), ids('All', key), ids('Unread', key)]).toEqual([['two-a'], ['two-a', 'one-a'], ['one-a']]);
   });
 
+  it('keeps the channel’s own row while it shows, whatever is newer in a thread there', () => {
+    const v = view();
+    const reply = message('b', 'answer', topic);
+    reply.post.reply = 'root';
+    v.messages = [message('b', 'root', topic), reply];
+    v.unread = ['root', 'answer'];
+    const rows = (filter: 'All' | 'Unread', keep?: string) => inboxRows(v, filter, [], false, undefined, keep).map((r) => [r.key, r.m.id, r.fresh]);
+    const key = 'topic:' + topicKey(topic);
+    expect(rows('All')).toEqual([['thread:root', 'answer', true], [key, 'root', true]]);
+    // Read, with the reply still unread.
+    v.unread = ['answer'];
+    expect(rows('All', key)).toEqual([['thread:root', 'answer', true], [key, 'root', false]]);
+    expect(rows('Unread', key)).toEqual([['thread:root', 'answer', true], [key, 'root', false]]);
+    // And with the reply read too, where the thread's row would speak for the channel.
+    v.unread = [];
+    expect(rows('All')).toEqual([['thread:root', 'answer', false]]);
+    expect(rows('All', key)).toEqual([[key, 'root', false]]);
+  });
+
   it('names the day a message is under', () => {
     const now = new Date(2026, 11, 22, 9).getTime();
     const at = (month: number, date: number, year = 2026) => dayLabel(new Date(year, month, date, 23).getTime(), now);

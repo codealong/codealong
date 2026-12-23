@@ -7496,7 +7496,8 @@ Use a build with team todos on each computer to plan together.
 - Pick a channel or a person in the sidebar. **Enter** sends, **Shift+Enter**
   adds a line. Hover over a message to reply in a side panel, react or save it on this
   computer. **Threads** lists discussions with replies. The magnifying glass searches
-  messages on this computer across the selected teams. The global search and window controls stay in the title bar.
+  messages on this computer across the selected teams. **↑** and **↓** go
+  through what it finds and **Enter** opens it. The global search and window controls stay in the title bar.
 - The box is a session's reply box. **Link work**, at its foot, attaches a shared session, pull
   request or channel. In a PR's discussion the chip beside it says what a message is: a comment,
   a suggestion, a handoff, **Looks good** or **Request changes**. A direct message to someone with
