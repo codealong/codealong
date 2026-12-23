@@ -20,7 +20,7 @@ pub enum Scope<'a> {
 
 impl Scope<'_> {
     fn allows(&self, parent: &Path) -> bool {
-        let contains = |root: &Path| dunce::canonicalize(root).is_ok_and(|r| !super::folder::holds_home(&r) && parent.starts_with(r));
+        let contains = |root: &Path| root.is_absolute() && dunce::canonicalize(root).is_ok_and(|r| !super::folder::holds_home(&r) && parent.starts_with(r));
         match self {
             Self::Folder(folder) => contains(folder),
             Self::Session(roots) => roots.iter().any(|r| contains(r)) || in_bot_folder(parent, &crate::config::support_dir()),
