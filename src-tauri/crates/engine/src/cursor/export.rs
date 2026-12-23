@@ -80,12 +80,17 @@ impl Export for Cursor {
             Surface::App => {
                 let db = self.app_database(account).ok()?;
                 let composer_key = format!("composerData:{}", s.id);
-                let bubble_prefix = format!("bubbleId:{}:%", s.id);
+                let bubble_start = format!("bubbleId:{}:", s.id);
+                // `;` is ASCII `:` + 1, so `[bubble_start, bubble_end)` matches the exact prefix
+                // using SQLite's `key` index (unlike `LIKE`, which forces a full table scan).
+                let bubble_end = format!("bubbleId:{};", s.id);
                 let mut stmt = db
-                    .prepare("SELECT key, CAST(value AS TEXT) FROM cursorDiskKV WHERE key = ?1 OR key LIKE ?2 ORDER BY key")
+                    .prepare("SELECT key, CAST(value AS TEXT) FROM cursorDiskKV WHERE key = ?1 OR (key >= ?2 AND key < ?3) ORDER BY key")
                     .ok()?;
                 let rows = stmt
-                    .query_map(rusqlite::params![&composer_key, &bubble_prefix], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+                    .query_map(rusqlite::params![&composer_key, &bubble_start, &bubble_end], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    })
                     .ok()?;
                 let mut h = Sha256::new();
                 let mut count = 0usize;

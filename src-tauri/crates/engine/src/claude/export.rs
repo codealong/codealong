@@ -5,66 +5,170 @@
 //! companion subagent logs under `<project>/<session>/subagents/agent-*.jsonl`, `.meta.json`
 //! sidecars, and `custom-title.json` when present.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 
-use super::{reader::{subagent_logs_under, transcripts_named}, ClaudeCode};
+use super::ClaudeCode;
 use crate::config::AccountCfg;
 use crate::harness::{files_fingerprint, read_file_blob, Export, ExportedBlob};
 use crate::model::Session;
 
-const SUBAGENT_CACHE_TTL: Duration = Duration::from_secs(15);
+const EXPORT_CACHE_TTL: Duration = Duration::from_secs(15);
 
-struct SubagentCache {
+struct AccountExportCache {
     scanned_at: Instant,
-    by_owner: HashMap<String, Vec<PathBuf>>,
+    projects_mtime: Option<SystemTime>,
+    project_dirs: Vec<PathBuf>,
+    main_by_id: HashMap<String, Vec<PathBuf>>,
+    subagents_by_owner: HashMap<String, Vec<PathBuf>>,
+    missed_ids: HashSet<String>,
 }
 
-fn subagents_for_owner(projects: &std::path::Path, sid: &str) -> Vec<PathBuf> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, SubagentCache>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let Ok(mut map) = cache.lock() else { return Vec::new() };
-    let key = projects.to_path_buf();
-    let stale = map.get(&key).is_none_or(|c| c.scanned_at.elapsed() >= SUBAGENT_CACHE_TTL);
-    if stale {
-        let mut by_owner: HashMap<String, Vec<PathBuf>> = HashMap::new();
-        for (owner, path) in subagent_logs_under(projects) {
-            by_owner.entry(owner).or_default().push(path);
+fn dir_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn scan_one_project_dir(
+    project_dir: &Path,
+    main_by_id: &mut HashMap<String, BTreeSet<PathBuf>>,
+    subagents_by_owner: &mut HashMap<String, BTreeSet<PathBuf>>,
+) {
+    let Ok(entries) = std::fs::read_dir(project_dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            let Ok(logs) = std::fs::read_dir(p.join("subagents")) else { continue };
+            let owner = e.file_name().to_string_lossy().into_owned();
+            for l in logs.flatten() {
+                let lp = l.path();
+                if lp.extension().and_then(|x| x.to_str()) == Some("jsonl") && lp.is_file() {
+                    subagents_by_owner.entry(owner.clone()).or_default().insert(lp);
+                }
+            }
+        } else if p.extension().and_then(|x| x.to_str()) == Some("jsonl") && p.is_file() {
+            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                main_by_id.entry(stem.to_string()).or_default().insert(p);
+            }
         }
-        map.insert(key.clone(), SubagentCache { scanned_at: Instant::now(), by_owner });
     }
-    map.get(&key)
-        .and_then(|c| c.by_owner.get(sid))
-        .map(|paths| paths.iter().filter(|p| p.is_file()).cloned().collect())
-        .unwrap_or_default()
+}
+
+fn scan_projects_dir(projects: &Path) -> AccountExportCache {
+    let projects_mtime = dir_mtime(projects);
+    let mut project_dirs = Vec::new();
+    let mut main_by_id: HashMap<String, BTreeSet<PathBuf>> = HashMap::new();
+    let mut subagents_by_owner: HashMap<String, BTreeSet<PathBuf>> = HashMap::new();
+    if let Ok(dirs) = std::fs::read_dir(projects) {
+        for project in dirs.flatten() {
+            let path = project.path();
+            project_dirs.push(path.clone());
+            scan_one_project_dir(&path, &mut main_by_id, &mut subagents_by_owner);
+        }
+    }
+    AccountExportCache {
+        scanned_at: Instant::now(),
+        projects_mtime,
+        project_dirs,
+        main_by_id: main_by_id.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
+        subagents_by_owner: subagents_by_owner.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
+        missed_ids: HashSet::new(),
+    }
+}
+
+fn collect_subagents_in(dir: &Path, sid: &str, out: &mut BTreeSet<PathBuf>) {
+    let Ok(logs) = std::fs::read_dir(dir.join(sid).join("subagents")) else { return };
+    for l in logs.flatten() {
+        let lp = l.path();
+        if lp.extension().and_then(|x| x.to_str()) == Some("jsonl") && lp.is_file() {
+            out.insert(lp);
+        }
+    }
+}
+
+fn probe_missing_sid(cache: &mut AccountExportCache, projects: &Path, sid: &str) -> Vec<PathBuf> {
+    if dir_mtime(projects) != cache.projects_mtime {
+        *cache = scan_projects_dir(projects);
+        let out: Vec<PathBuf> = cache
+            .main_by_id
+            .get(sid)
+            .map(|ps| ps.iter().filter(|p| p.is_file()).cloned().collect())
+            .unwrap_or_default();
+        if out.is_empty() {
+            cache.missed_ids.insert(sid.to_string());
+        }
+        return out;
+    }
+    let file_name = format!("{sid}.jsonl");
+    let mut found: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut found_subs: BTreeSet<PathBuf> = BTreeSet::new();
+    for dir in &cache.project_dirs {
+        let p = dir.join(&file_name);
+        if p.is_file() {
+            found.insert(p);
+        }
+        collect_subagents_in(dir, sid, &mut found_subs);
+    }
+    let out: Vec<PathBuf> = found.into_iter().collect();
+    if out.is_empty() {
+        cache.missed_ids.insert(sid.to_string());
+    } else {
+        cache.main_by_id.insert(sid.to_string(), out.clone());
+        if !found_subs.is_empty() {
+            cache.subagents_by_owner.insert(sid.to_string(), found_subs.into_iter().collect());
+        }
+    }
+    out
+}
+
+fn cached_session_paths(projects: &Path, sid: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    if !crate::util::is_file_name(sid) {
+        return (Vec::new(), Vec::new());
+    }
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, AccountExportCache>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut map) = cache.lock() else { return (Vec::new(), Vec::new()) };
+    let key = projects.to_path_buf();
+    let just_refreshed = map.get(&key).is_none_or(|c| c.scanned_at.elapsed() >= EXPORT_CACHE_TTL);
+    if just_refreshed {
+        map.insert(key.clone(), scan_projects_dir(projects));
+    }
+    let Some(entry) = map.get_mut(&key) else { return (Vec::new(), Vec::new()) };
+    let mut main: Vec<PathBuf> = entry
+        .main_by_id
+        .get(sid)
+        .map(|ps| ps.iter().filter(|p| p.is_file()).cloned().collect())
+        .unwrap_or_default();
+    if main.is_empty() {
+        if just_refreshed {
+            entry.missed_ids.insert(sid.to_string());
+        } else if !entry.missed_ids.contains(sid) {
+            main = probe_missing_sid(entry, projects, sid);
+        }
+    }
+    if main.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let subagents = entry
+        .subagents_by_owner
+        .get(sid)
+        .map(|ps| ps.iter().filter(|p| p.is_file()).cloned().collect())
+        .unwrap_or_default();
+    (main, subagents)
 }
 
 fn session_files(account: &AccountCfg, s: &Session) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let sid = s.continues.as_deref().unwrap_or(&s.id);
     // Strictly look only inside `account`'s own home folder so a moved synthetic copy without its
     // own transcript never silently borrows an excluded or boundary-group source account's records.
-    let mut main: Vec<PathBuf> = transcripts_named(&account.home_path(), sid)
-        .into_iter()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    main.sort();
+    let projects = account.home_path().join("projects");
+    let (main, subagents) = cached_session_paths(&projects, sid);
     if main.is_empty() {
         return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     }
-
-    let mut subagents: BTreeSet<PathBuf> = BTreeSet::new();
-    if crate::util::is_file_name(sid) {
-        let projects = account.home_path().join("projects");
-        for path in subagents_for_owner(&projects, sid) {
-            subagents.insert(path);
-        }
-    }
-    let subagents: Vec<PathBuf> = subagents.into_iter().collect();
 
     let mut sub_meta = Vec::new();
     for p in &subagents {
@@ -163,5 +267,12 @@ mod tests {
         moved.origin = Some(SessionOrigin { key: "claude:claude-boundary:moved-id".into(), how: OriginHow::Fork });
         assert!(ClaudeCode.export_fingerprint(&account, &moved).is_none());
         assert!(ClaudeCode.export_raw(&account, &moved).unwrap().is_empty());
+
+        // A new transcript written after the projects cache was already warmed is discovered
+        // immediately on lookup instead of waiting for the 15s TTL.
+        std::fs::write(p1.join("s3.jsonl"), "{\"type\":\"user\",\"text\":\"fresh\"}\n").unwrap();
+        let mut s3 = session("claude:claude:s3");
+        s3.id = "s3".into();
+        assert!(ClaudeCode.export_fingerprint(&account, &s3).is_some());
     }
 }

@@ -26,7 +26,7 @@ pub mod store;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -357,9 +357,22 @@ pub fn inspect_session(cfg: &Config, board: &Board, archived: Option<&ArchivedIn
     })
 }
 
+/// Serializes write-capable archive passes (`run` and the periodic background automation) so a
+/// manual `--backfill` and the 60s background worker never race on `archive.sqlite` or upload the
+/// same sessions concurrently.
+fn archive_pass_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 /// Runs one archive pass over `board` (plus optional `archived` index), optionally scoped to one
 /// project or session.
 pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: &RunOptions) -> Result<ArchiveRunSummary> {
+    let _pass_guard = if opts.dry_run {
+        None
+    } else {
+        Some(archive_pass_lock().lock().unwrap_or_else(|e| e.into_inner()))
+    };
     let store = Store::open_default()?;
     run_with_store(cfg, board, archived, opts, &store, now_ms())
 }
@@ -949,9 +962,24 @@ impl Default for TranscriptArchiveAutomation {
 const AUTO_INTERVAL_MS: i64 = 60_000;
 
 struct WorkerOutcome {
+    skipped: bool,
     newly_seen: Vec<String>,
     failed_targets: HashMap<String, String>,
     worker_error: Option<String>,
+}
+
+fn unpersisted_failure_notice(summary: &ArchiveRunSummary, failed_targets: &HashMap<String, String>) -> Option<String> {
+    if summary.failed == 0 || !failed_targets.is_empty() {
+        return None;
+    }
+    let detail = summary
+        .sessions
+        .iter()
+        .find(|s| s.action == ArchiveAction::Failed)
+        .and_then(|s| s.error.as_deref())
+        .map(|e| format!(": {e}"))
+        .unwrap_or_default();
+    Some(format!("Transcript archive had {} failed session(s){detail}", summary.failed))
 }
 
 fn format_operational_trouble(worker_error: Option<String>, failed_targets: HashMap<String, String>) -> std::result::Result<(), String> {
@@ -1002,11 +1030,17 @@ impl Automation for TranscriptArchiveAutomation {
         codealong_sys::throttle::background(
             "transcript-archive",
             move || {
+                let _pass_guard = match archive_pass_lock().try_lock() {
+                    Ok(g) => g,
+                    Err(TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(TryLockError::WouldBlock) => {
+                        return WorkerOutcome { skipped: true, newly_seen: Vec::new(), failed_targets: HashMap::new(), worker_error: None };
+                    }
+                };
                 let (board, archived) = engine_work.snapshot();
                 let mut newly_seen = Vec::new();
                 let mut failed_targets: HashMap<String, String> = HashMap::new();
-                let mut worker_error = None;
-                match Store::open_default() {
+                let worker_error = match Store::open_default() {
                     Ok(store) => {
                         let scope = ScopeIndex::new(&cfg, &board);
                         for (lane, s) in all_local_sessions(&board, Some(&archived)) {
@@ -1015,18 +1049,22 @@ impl Automation for TranscriptArchiveAutomation {
                                 newly_seen.push(s.key.clone());
                             }
                         }
-                        if let Err(e) = run_with_store(&cfg, &board, Some(&archived), &RunOptions::default(), &store, now) {
-                            worker_error = Some(format!("Transcript archive pass failed: {}", sanitize_diagnostic(&format!("{e:#}"))));
+                        match run_with_store(&cfg, &board, Some(&archived), &RunOptions::default(), &store, now) {
+                            Ok(summary) => {
+                                // Derive notices directly from the ledger so failures and quarantines
+                                // stay visible across retry backoffs and subsequent ticks until resolved.
+                                failed_targets = compute_target_notices(&cfg, &store);
+                                unpersisted_failure_notice(&summary, &failed_targets)
+                            }
+                            Err(e) => {
+                                failed_targets = compute_target_notices(&cfg, &store);
+                                Some(format!("Transcript archive pass failed: {}", sanitize_diagnostic(&format!("{e:#}"))))
+                            }
                         }
-                        // Derive notices directly from the ledger so failures and quarantines stay
-                        // visible across retry backoffs and subsequent ticks until resolved.
-                        failed_targets = compute_target_notices(&cfg, &store);
                     }
-                    Err(e) => {
-                        worker_error = Some(format!("Could not open transcript archive ledger: {}", sanitize_diagnostic(&format!("{e:#}"))));
-                    }
-                }
-                WorkerOutcome { newly_seen, failed_targets, worker_error }
+                    Err(e) => Some(format!("Could not open transcript archive ledger: {}", sanitize_diagnostic(&format!("{e:#}")))),
+                };
+                WorkerOutcome { skipped: false, newly_seen, failed_targets, worker_error }
             },
             move |outcome| {
                 let Ok(mut g) = state_done.lock() else { return };
@@ -1035,6 +1073,9 @@ impl Automation for TranscriptArchiveAutomation {
                     engine_done.automation_fault("archive-worker", Some("Transcript archive background pass stopped unexpectedly.".into()));
                     return;
                 };
+                if outcome.skipped {
+                    return;
+                }
                 engine_done.automation_fault("archive-worker", None);
                 g.seen_starts.extend(outcome.newly_seen);
                 // Surface operational upload/quarantine/ledger problems via `Trouble::TranscriptArchive`
@@ -1585,6 +1626,27 @@ mod tests {
         handle.went(Trouble::TranscriptArchive, format_operational_trouble(None, HashMap::new()));
         let cleared = next_board();
         assert!(!cleared.notices.iter().any(|n| n.key == "transcript-archive"));
+
+        // Ledger write errors that never persist a failed row in `session_archives` must still
+        // surface via `Trouble::TranscriptArchive` instead of clearing the notice silently.
+        let mut unpersisted = ArchiveRunSummary { failed: 2, ..Default::default() };
+        unpersisted.sessions.push(ArchiveSessionResult {
+            session_key: "claude:claude:s1".into(),
+            project: "Alpha".into(),
+            target: "r2".into(),
+            action: ArchiveAction::Failed,
+            revision: 1,
+            raw_bytes: 0,
+            compressed_bytes: 0,
+            redactions: 0,
+            error: Some("recording archive ledger: no such column: redaction_json".into()),
+        });
+        let worker_err = unpersisted_failure_notice(&unpersisted, &HashMap::new()).expect("unpersisted failure notice");
+        assert!(worker_err.contains("2 failed session(s)"), "{worker_err}");
+        assert!(worker_err.contains("recording archive ledger"), "{worker_err}");
+        let mut persisted_notices = HashMap::new();
+        persisted_notices.insert("r2".into(), "Transcript archive to r2 has 2 failed session(s)".into());
+        assert_eq!(unpersisted_failure_notice(&unpersisted, &persisted_notices), None);
     }
 
     #[test]
