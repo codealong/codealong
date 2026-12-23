@@ -72,7 +72,10 @@
   all('.ca-bay').find(function (b) { return b.textContent.indexOf('Working') === 0; }).querySelector('button').click();
   await waitFor(function () { return all('.ca-bay.is-folded').some(function (b) { return b.textContent.indexOf('Working') === 0; }); });
   all('.ca-side .ca-nav').find(function (b) { return b.querySelector('.ca-nav-label')?.textContent === 'Team'; }).click();
-  (await waitFor('.ca-team-result')).click();
+  (await waitFor('.ca-teamrow')).dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
+  await waitFor('.ca-teampane .ca-team-messages');
+  check('a session’s discussion shows beside Team’s list', q('.ca-teampane-head').textContent.includes('Open session'));
+  all('.ca-teampane-head button').find(function (b) { return b.textContent === 'Open session'; }).click();
   await waitFor(function () { return pressed() === 'Mine,Sam'; });
   await waitFor('.ca-lane.is-selected .ca-devbadge.is-teammate');
   check('Team opens a session’s discussion in Sessions, its person listed and it picked', !q('.ca-team-transcript') && !!q('.ca-sessinsp .ca-comment'));

@@ -19,4 +19,4 @@
 .ca-teamrows:focus-visible .ca-teamrow.is-selected { box-shadow: inset 0 0 0 2px var(--focus); }
 /* The two pages are the bar's first choice, before View; what the bar does is at its end. */
 .ca-listbar > .ca-team-tabs { margin-left: 0; }
-.ca-listbar > .ca-team-end ~ :is(.ca-listbar-add, .ca-whose) { margin-left: 0; }
+.ca-listbar > .ca-team-tabs ~ .ca-team-end ~ :is(.ca-listbar-add, .ca-whose) { margin-left: 0; }
