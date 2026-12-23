@@ -42,7 +42,7 @@ use crate::util::{home, now_ms};
 use self::backend::{sanitize_diagnostic, Backend};
 use self::bundle::{build, env_roots, gzip_bytes, is_detached_from_lane, outcome_fingerprint, BuildInput, Manifest, ManifestBlob, ManifestGit, ManifestPr, ManifestRedaction, PreparedBundle};
 use self::redact::{load_env_secrets, policy_hash, remember_env_secrets, scrub_text, start_patch_policy_hash, RedactOptions};
-use self::select::{canonical_or_clean, evaluate, exported_blobs_contained, Decision};
+use self::select::{canonical_or_clean, Decision, ScopeIndex};
 use self::store::{destination_key, SessionRecord, Store, StoredStartGit};
 use sha2::{Digest, Sha256};
 
@@ -117,6 +117,7 @@ fn all_local_sessions<'a>(board: &'a Board, archived: Option<&'a ArchivedIndex>)
 pub fn overview(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>) -> ArchiveOverview {
     let store = Store::open_default().ok();
     let now = now_ms();
+    let scope = ScopeIndex::new(cfg, board);
     let all = all_local_sessions(board, archived);
     let targets = cfg
         .transcript_archive
@@ -144,7 +145,7 @@ pub fn overview(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>) -
             if lane.project.trim() != p.name.trim() {
                 continue;
             }
-            match evaluate(cfg, board, lane, s, now, true) {
+            match scope.evaluate(cfg, lane, s, now, true) {
                 Decision::SkippedBoundary => skipped_boundary += 1,
                 Decision::Eligible { archive, .. } => {
                     if needs_upload(cfg, lane, s, archive, &dest_key, store.as_ref()) {
@@ -331,12 +332,13 @@ pub fn delete_s3_credentials(cfg: &Config, target_name: &str) -> Result<()> {
 /// Builds the exact scrubbed archive bundle for one session without uploading anything.
 pub fn inspect_session(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, session_key: &str) -> Result<InspectReport> {
     let (lane, session) = find_session(board, archived, session_key).ok_or_else(|| anyhow!("Session {session_key:?} not found on the board."))?;
-    let Decision::Eligible { project, archive } = evaluate(cfg, board, lane, session, now_ms(), true) else {
+    let scope = ScopeIndex::new(cfg, board);
+    let Decision::Eligible { project, archive } = scope.evaluate(cfg, lane, session, now_ms(), true) else {
         bail!("Session {session_key:?} is not eligible for archiving under current project/boundary settings.");
     };
     let target = cfg.transcript_archive.target(&archive.target).ok_or_else(|| anyhow!("Missing target {:?}", archive.target))?;
     let store = Store::open_default()?;
-    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, &store, 1, None, None, now_ms(), false, None)? {
+    let prepared = match prepare_session(cfg, &scope, target, project, archive, lane, session, &store, 1, None, None, now_ms(), false, None)? {
         PrepareOutcome::Ready(p) => p,
         PrepareOutcome::NoRecords => bail!("No local transcript records found for {session_key}."),
         PrepareOutcome::OutsideProject => bail!("Session {session_key:?} contains records from outside project {:?}.", project.name),
@@ -362,10 +364,38 @@ pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: 
     run_with_store(cfg, board, archived, opts, &store, now_ms())
 }
 
+/// True when an upload error indicates a target-level authentication or credential problem
+/// (401/403 or missing credentials) so remaining sessions for the same destination can short-circuit
+/// within the current pass instead of repeating hundreds of failing uploads.
+fn is_destination_auth_error(err: &str) -> bool {
+    err.contains("failed (401)")
+        || err.contains("failed (403)")
+        || err.contains("No S3 credentials stored")
+        || err.contains("AWS_ACCESS_KEY_ID is not set")
+        || err.contains("AWS_SECRET_ACCESS_KEY is not set")
+        || err.contains("No Google Cloud ADC")
+        || err.contains("gcloud auth")
+        || err.contains("SignatureDoesNotMatch")
+        || err.contains("InvalidAccessKeyId")
+}
+
+struct RunState<'a> {
+    scope: ScopeIndex<'a>,
+    backends: HashMap<String, Box<dyn Backend>>,
+    env_cache: HashMap<String, BTreeMap<String, String>>,
+    scope_fps: HashMap<String, String>,
+    blocked_destinations: HashMap<String, String>,
+}
+
 pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: &RunOptions, store: &Store, now: i64) -> Result<ArchiveRunSummary> {
     let mut summary = ArchiveRunSummary { dry_run: opts.dry_run, ..Default::default() };
-    let mut backends: HashMap<String, Box<dyn Backend>> = HashMap::new();
-    let mut env_cache: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+    let mut state = RunState {
+        scope: ScopeIndex::new(cfg, board),
+        backends: HashMap::new(),
+        env_cache: HashMap::new(),
+        scope_fps: HashMap::new(),
+        blocked_destinations: HashMap::new(),
+    };
 
     for (lane, s) in all_local_sessions(board, archived) {
         if let Some(p) = opts.project.as_deref() {
@@ -378,26 +408,25 @@ pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedInd
                 continue;
             }
         }
-        process_one(cfg, board, lane, s, opts, store, &mut backends, &mut env_cache, &mut summary, now);
+        process_one(cfg, board, lane, s, opts, store, &mut state, &mut summary, now);
     }
     Ok(summary)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn process_one(
-    cfg: &Config,
-    board: &Board,
+fn process_one<'a>(
+    cfg: &'a Config,
+    board: &'a Board,
     lane: &Lane,
     session: &Session,
     opts: &RunOptions,
     store: &Store,
-    backends: &mut HashMap<String, Box<dyn Backend>>,
-    env_cache: &mut HashMap<String, BTreeMap<String, String>>,
+    state: &mut RunState<'a>,
     summary: &mut ArchiveRunSummary,
     now: i64,
 ) {
     let target_name = cfg.projects.iter().find(|p| p.name.trim() == lane.project.trim()).and_then(|p| p.archive.as_ref()).map(|a| a.target.clone()).unwrap_or_default();
-    match evaluate(cfg, board, lane, session, now, opts.ignore_idle) {
+    match state.scope.evaluate(cfg, lane, session, now, opts.ignore_idle) {
         Decision::NoConfig | Decision::SkippedRemote => return,
         Decision::SkippedBoundary => {
             summary.scanned += 1;
@@ -419,7 +448,7 @@ fn process_one(
         Decision::Eligible { project, archive } => {
             summary.scanned += 1;
             let Some(target) = cfg.transcript_archive.target(&archive.target) else { return };
-            let res = archive_eligible(cfg, board, target, project, archive, lane, session, opts, store, backends, env_cache, now);
+            let res = archive_eligible(cfg, board, target, project, archive, lane, session, opts, store, state, now);
             tally_result(summary, res);
         }
     }
@@ -517,9 +546,9 @@ fn plan_session(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn archive_eligible(
-    cfg: &Config,
-    board: &Board,
+fn archive_eligible<'a>(
+    cfg: &'a Config,
+    board: &'a Board,
     target: &ArchiveTargetCfg,
     project: &ProjectCfg,
     archive: &ProjectArchiveCfg,
@@ -527,24 +556,32 @@ fn archive_eligible(
     session: &Session,
     opts: &RunOptions,
     store: &Store,
-    backends: &mut HashMap<String, Box<dyn Backend>>,
-    env_cache: &mut HashMap<String, BTreeMap<String, String>>,
+    state: &mut RunState<'a>,
     now: i64,
 ) -> ArchiveSessionResult {
     let Some(account) = cfg.accounts.iter().find(|a| a.name == session.account) else {
         return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedFilter, Some("account missing".into()));
     };
     let dest_key = destination_key(target);
+    if !opts.dry_run {
+        if let Some(err) = state.blocked_destinations.get(&dest_key) {
+            return simple_result(session, &project.name, &target.name, ArchiveAction::Failed, Some(err.clone()));
+        }
+    }
     let prev = store.get_session(&session.key, &dest_key).ok().flatten();
     let raw_fp = harness::adapter(session.harness).export_fingerprint(account, session);
-    let scope_fp = scope_fingerprint(cfg, board, archive);
+    let scope_fp = state
+        .scope_fps
+        .entry(project.name.clone())
+        .or_insert_with(|| scope_fingerprint(cfg, board, archive))
+        .clone();
 
     let (source_fp, outcome_fp, next_rev, reuse, prior_pr) = match plan_session(cfg, archive, lane, session, raw_fp, &scope_fp, prev.as_ref(), opts, now) {
         Plan::Skip(action) => return simple_result(session, &project.name, &target.name, action, None),
         Plan::Build { source_fp, outcome_fp, next_rev, reuse, prior_pr } => (source_fp, outcome_fp, next_rev, reuse, prior_pr),
     };
 
-    let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now, !opts.dry_run, Some(env_cache)) {
+    let prepared = match prepare_session(cfg, &state.scope, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now, !opts.dry_run, Some(&mut state.env_cache)) {
         Ok(PrepareOutcome::Ready(p)) => p,
         Ok(PrepareOutcome::NoRecords) => return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedNoRecords, None),
         Ok(PrepareOutcome::OutsideProject) => {
@@ -576,9 +613,12 @@ fn archive_eligible(
         return make_result(session, project, target, action, next_rev, &prepared, None);
     }
 
-    if let Err(e) = upload_prepared(target, &dest_key, &prepared, store, backends, opts.force) {
+    if let Err(e) = upload_prepared(target, &dest_key, &prepared, store, &mut state.backends, opts.force) {
         let err = sanitize_diagnostic(&format!("{e:#}"));
         let _ = store.record_failure(&session.key, &dest_key, &project.name, &err, now);
+        if is_destination_auth_error(&err) {
+            state.blocked_destinations.insert(dest_key, err.clone());
+        }
         return make_result(session, project, target, ArchiveAction::Failed, next_rev, &prepared, Some(err));
     }
 
@@ -637,7 +677,7 @@ enum PrepareOutcome {
 #[allow(clippy::too_many_arguments)]
 fn prepare_session(
     cfg: &Config,
-    board: &Board,
+    scope: &ScopeIndex<'_>,
     target: &ArchiveTargetCfg,
     project: &ProjectCfg,
     archive: &ProjectArchiveCfg,
@@ -664,7 +704,7 @@ fn prepare_session(
         }
         // Whole-session isolation check across every exported record (catches visits dropped
         // from `session.work`'s 12-entry cap and cross-project subagent descendants).
-        if !exported_blobs_contained(cfg, board, &blobs, project.name.trim(), archive) {
+        if !scope.exported_blobs_contained(&blobs, project.name.trim(), archive) {
             return Ok(PrepareOutcome::OutsideProject);
         }
         blobs
@@ -759,6 +799,11 @@ fn build_redact_options(
 /// archive-enabled project. Skips historical, archived, `earlier`, or detached sessions so
 /// enabling archiving never stamps today's checkout onto older or removed-worktree sessions.
 pub fn capture_start_if_needed(cfg: &Config, board: &Board, lane: &Lane, session: &Session, store: &Store, now: i64) {
+    let scope = ScopeIndex::new(cfg, board);
+    capture_start_if_needed_with(cfg, &scope, lane, session, store, now);
+}
+
+fn capture_start_if_needed_with(cfg: &Config, scope: &ScopeIndex<'_>, lane: &Lane, session: &Session, store: &Store, now: i64) {
     if session.archived || session.earlier || is_detached_from_lane(lane, session) {
         return;
     }
@@ -766,7 +811,7 @@ pub fn capture_start_if_needed(cfg: &Config, board: &Board, lane: &Lane, session
     if origin_ts <= 0 || now.saturating_sub(origin_ts) > START_CAPTURE_MAX_AGE_MS {
         return;
     }
-    let Decision::Eligible { project, archive } = evaluate(cfg, board, lane, session, now, true) else { return };
+    let Decision::Eligible { project, archive } = scope.evaluate(cfg, lane, session, now, true) else { return };
     if !archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff) {
         return;
     }
@@ -930,9 +975,10 @@ impl Automation for TranscriptArchiveAutomation {
                 let mut worker_error = None;
                 match Store::open_default() {
                     Ok(store) => {
+                        let scope = ScopeIndex::new(&cfg, &board);
                         for (lane, s) in all_local_sessions(&board, Some(&archived)) {
                             if !seen_snapshot.contains(&s.key) {
-                                capture_start_if_needed(&cfg, &board, lane, s, &store, now);
+                                capture_start_if_needed_with(&cfg, &scope, lane, s, &store, now);
                                 newly_seen.push(s.key.clone());
                             }
                         }
@@ -1506,5 +1552,59 @@ mod tests {
         handle.went(Trouble::TranscriptArchive, format_operational_trouble(None, HashMap::new()));
         let cleared = next_board();
         assert!(!cleared.notices.iter().any(|n| n.key == "transcript-archive"));
+    }
+
+    #[test]
+    fn destination_auth_error_short_circuits_remaining_sessions_in_pass() {
+        redact::clear_test_env_secrets();
+        let root = crate::fixtures::scratch("archive-auth-short-circuit");
+        let claude_home = root.join("claude");
+        let work = root.join("repo");
+        let proj_dir = claude_home.join("projects/-repo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(proj_dir.join("s1.jsonl"), "{\"type\":\"user\",\"text\":\"one\"}\n").unwrap();
+        std::fs::write(proj_dir.join("s2.jsonl"), "{\"type\":\"user\",\"text\":\"two\"}\n").unwrap();
+
+        let mut cfg = base_cfg(&claude_home, &root.join("cw"), &root.join("bucket"));
+        // Use S3 with `auth = "env"` and unset env creds (isolated via invalid/empty target) —
+        // verify helper recognizes 401/403 and missing-credential errors, and verify a missing
+        // keychain target fails fast after session 1 without putting session 2 into backoff.
+        assert!(is_destination_auth_error("S3 PUT k failed (401): Unauthorized"));
+        assert!(is_destination_auth_error("S3 PUT k failed (403): SignatureDoesNotMatch"));
+        assert!(is_destination_auth_error("No S3 credentials stored for target \"r2\""));
+        assert!(!is_destination_auth_error("connection reset by peer"));
+
+        cfg.transcript_archive.targets[0].provider = ArchiveProvider::S3;
+        cfg.transcript_archive.targets[0].bucket = "codealong-test-bucket".into();
+        cfg.transcript_archive.targets[0].endpoint = Some("https://127.0.0.1:1".into());
+        cfg.transcript_archive.targets[0].auth = Some(crate::config::ArchiveAuth::Env);
+        // Ensure missing env vars trigger an immediate credential error without network I/O.
+        if std::env::var("AWS_ACCESS_KEY_ID").is_ok() {
+            // Skip live env mutation when developer shell happens to export AWS keys.
+            return;
+        }
+
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        s1.cwd = work.to_string_lossy().into_owned();
+        s1.status = Status::Idle;
+        s1.last_activity = 1_000;
+        let mut s2 = s1.clone();
+        s2.key = "claude:claude:s2".into();
+        s2.id = "s2".into();
+
+        let mut l = lane(&work.to_string_lossy(), vec![s1, s2]);
+        l.project = "Demo".into();
+        let board = Board { lanes: vec![l], ..Board::default() };
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+
+        let res = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, 1_000 + 10 * 60_000).unwrap();
+        assert_eq!(res.failed, 2);
+        // Only the first session is recorded in backoff; the second was short-circuited in-pass.
+        assert!(store.get_session("claude:claude:s1", &dest_key).unwrap().is_some());
+        assert!(store.get_session("claude:claude:s2", &dest_key).unwrap().is_none());
     }
 }
