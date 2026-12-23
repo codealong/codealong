@@ -43,8 +43,8 @@
   // Threads is a tab on Team's own page, which the Team row goes to while a conversation shows.
   button('Team').click();
   (await waitFor(function () { return q('.ca-team-tabs') && button('Threads'); })).click();
-  await waitFor('.ca-team-result');
-  q('.ca-team-result').click();
+  await waitFor('.ca-teamrow');
+  q('.ca-teamrow').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
   await waitFor('.ca-team-detail textarea');
   check('Threads returns to the conversation', q('.ca-team-detail').textContent.includes('Thanks!'));
   check('work lives in its main views', !button('Shared work'));
@@ -123,16 +123,16 @@
   q('#ca-team-msg-question [aria-label="Save in Inbox"]').click();
   button('Team').click();
   (await waitFor(function () { return q('.ca-team-tabs') && button('Inbox'); })).click();
-  await waitFor(function () { return button('Saved'); });
-  button('Saved').click();
-  await waitFor(function () { return all('.ca-team-result').length === 1; });
-  check('saved messages are local to this room', q('.ca-team-result').textContent.includes('same order twice'));
+  (await waitFor(function () { return viewChoice('Saved', 'Show'); })).click();
+  q('.ca-viewmenu-btn').click();
+  await waitFor(function () { return all('.ca-teamrow').length === 1; });
+  check('saved messages are local to this room', q('.ca-teamrow').textContent.includes('same order twice'));
   button('Search messages').click();
   var search = await waitFor('.ca-team-picker input');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Following up');
   search.dispatchEvent(new Event('input', {bubbles: true}));
-  await waitFor(function () { return all('.ca-team-picker .ca-team-result').length === 1; });
-  q('.ca-team-picker .ca-team-result').click();
+  await waitFor(function () { return all('.ca-team-picker .ca-teamrow').length === 1; });
+  q('.ca-team-picker .ca-teamrow').click();
   await waitFor('.ca-team-detail textarea');
   check('search opens a private reply in its DM thread', q('.ca-team-main h2').textContent === 'Sam' && q('.ca-team-detail').textContent.includes('Following up'));
   button('Team settings').click();

@@ -1,18 +1,23 @@
 // Merging happens only in the list. Every button keeps the source room's
 // callbacks, even if the same person or channel appears in another project.
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, type InboxFilter, type TeamList } from '../team';
+import { inboxRows, mine, pending, people, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
-import { Button, cx, Dialog, Icon, Row, Seg, Select, Tabs } from './primitives';
+import { typed } from '../platform';
+import { ListBar, ListTools, ViewMenu, viewSetting, Whose, type ListOption } from './ListBar';
+import { Button, cx, Dialog, SectionHeader, Select } from './primitives';
+import { TeamPane } from './TeamPane';
+import { byDay, MessageRow, rowId, rowKey, type TeamRow } from './TeamRows';
 import { TeamTodos } from './TeamTodos';
-import { BotMark, Face, ProjectTag, type RoomProps } from './ProjectTeam';
-import { botAnswer } from '../teamMentions';
+import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { TeamRoom } from './TeamRoom';
 
 export type Picker = 'channel' | 'direct' | 'compose' | 'search';
 interface Overview {
   all: boolean;
   rooms: RoomProps[];
+  /** The team whose conversation shows beside the list. */
+  beside?: RoomProps;
   list: TeamList;
   /** Shows another of Team's pages: its tabs, Inbox and Threads. */
   browse: (list: TeamList) => void;
@@ -56,18 +61,33 @@ export function TeamContent(props: Content) {
   </>;
 }
 
-/** Team's own pages, as tabs across the top of its page: the sidebar holds its channels and
+/** Team's own pages, chosen at the start of the bar over them: the sidebar holds its channels and
  *  people. The team's todos are Todo's, by its Mine | Team choice. */
 const TEAM_TABS = [
-  { id: 'inbox' as const, label: 'Inbox', title: 'The latest message in each conversation' },
+  { id: 'inbox' as const, label: 'Inbox', title: 'Each conversation at its latest message' },
   { id: 'threads' as const, label: 'Threads', title: 'Conversations with replies' },
 ];
 
-function OverviewPage({rooms, all, list, browse, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
-  const restricted = all && !!mask;
-  const visible = restricted ? rooms.filter((r) => r.project === mask) : rooms;
-  const first = visible[0];
-  const unread = visible.reduce((count, r) => count + r.view.unread.length, 0);
+const SHOWS: ListOption<InboxFilter>[] = [
+  { id: 'All', label: 'All', icon: 'inbox', title: 'Every conversation' },
+  { id: 'Mentions', label: 'Mentions', icon: 'at', title: 'Messages that mention you' },
+  { id: 'Direct', label: 'Direct', icon: 'lock', title: 'Direct messages' },
+  { id: 'Saved', label: 'Saved', icon: 'pin', title: 'Messages you saved' },
+];
+
+const toggled = (set: ReadonlySet<string>, key: string) => { const next = new Set(set); if (!next.delete(key)) next.add(key); return next; };
+
+/** Inbox or Threads, and beside it the conversation of the row picked (TeamPane.tsx). */
+function OverviewPage(props: Overview) {
+  const {rooms, all, beside, list, filter, mask, setMask, scroll} = props;
+  const visible = all && mask ? rooms.filter((r) => r.project === mask) : rooms;
+  const threads = list === 'threads';
+  const keep = beside?.place.peek;
+  const listed = (of: InboxFilter) => visible.flatMap((room) => inboxRows(room.view, of, room.saved, threads, undefined, room === beside ? keep : undefined).map((r) => ({...r, room})))
+    .sort((a, b) => b.m.at - a.m.at);
+  const rows = listed(threads ? 'All' : filter);
+  const waiting = (threads || filter === 'Unread' ? rows : listed('Unread')).filter((r) => r.fresh);
+  const shown = beside && keep ? `${beside.view.room}:${keep}` : undefined;
   const viewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -75,72 +95,94 @@ function OverviewPage({rooms, all, list, browse, filter, setFilter, mask, setMas
     el.scrollTop = scroll.current;
     return () => { scroll.current = el.scrollTop; };
   }, [scroll]);
-  const open = (kind: Picker) => pick(kind, visible.map((r) => r.view.room));
-  return <div className="ca-team-main">
-    <header className="ca-team-head ca-team-toolbar">
-      <Tabs className="ca-listtabs ca-team-tabs" label="Team" idBase="ca-teamtabs" tabs={TEAM_TABS} value={list === 'threads' ? 'threads' : 'inbox'} onPick={browse} />
-      {all && <Select className="ca-team-filter" label="Filter by project" value={mask} onPick={setMask} options={[
-        {id: '', label: 'All teams'}, ...!first ? [{id: mask, label: mask}] : [], ...rooms.map((r) => ({id: r.project, label: r.project})),
-      ]} />}
-      {first && list === 'inbox' && <div className="ca-team-filters">
-        <Seg label="Inbox" options={inboxFilters.map((id) => ({id, label: id}))} value={filter} onPick={setFilter} />
-        {all && !restricted ? <span>{unread} unread</span> :
-          <Button size="sm" variant="ghost" icon="check" disabled={first.busy || !unread} onClick={() => void first.change({kind: 'seen', ids: first.view.unread})}>Mark all read</Button>}
-      </div>}
-      <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
-      <Button size="sm" variant="ghost" icon="pencil" aria-label="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
-      {first && (!all || restricted) && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
-    </header>
-    <div className="ca-team-inbox" ref={viewport} role="tabpanel" id={`ca-teamtabs-${list}`} aria-labelledby={`ca-teamtabs-${list}-tab`}>
-      {!first ? <p className="ca-team-empty">This team is unavailable. Choose another project above.</p> :
-        <Results rooms={visible} filter={filter} threads={list === 'threads'} />}
+  const empty = !visible.length ? <>This team is unavailable. <Button size="sm" onClick={() => setMask('')}>Show all teams</Button></> :
+    threads ? 'No threads yet.' : filter === 'Unread' ? 'You’re caught up.' : 'No messages here yet.';
+  return <div className="ca-team-layout">
+    <div className="ca-team-main">
+      <OverviewBar {...props} visible={visible} threads={threads} unread={waiting.length} />
+      <div className={cx('ca-board-body', 'ca-board-list', 'ca-team-inbox', threads && 'is-threads')} ref={viewport} role="tabpanel" id={`ca-teamtabs-${list}`} aria-labelledby={`ca-teamtabs-${list}-tab`}>
+        {rows.length ? <Conversations rows={rows} shown={shown} threads={threads} away={beside && (() => beside.peek())} /> : <p className="ca-team-empty">{empty}</p>}
+      </div>
     </div>
+    {beside && <TeamPane room={beside} others={waiting.filter((r) => rowKey(r) !== shown).length} next={nextUnread(rows, shown)} show={show} />}
   </div>;
 }
 
-type Result = ReturnType<typeof inboxRows>[number] & {room: RoomProps};
-function ResultRow({row}: {row: Result}) {
-  const {room, m, fresh, topic, thread, replies} = row;
-  const {view, open, saved, save} = room;
-  const pinned = saved.includes(m.id);
-  const bot = botAnswer(m);
-  const date = new Date(m.at);
-  return <Row className={cx('ca-team-entry', fresh && 'is-unread')}>
-    <button className="ca-team-result" type="button" onClick={() => open(topic, m.id, thread)}>
-      {bot ? <BotMark view={view} id={bot.id} /> : <Face view={view} id={m.author} />}
-      <span>
-        <span className="ca-team-source">
-          <ProjectTag project={room.project} />
-          {topic.kind === 'direct' && <Icon name="lock" size={13} />}
-          <span>{thread && 'Thread in '}{topic.kind === 'direct' && 'DM · '}{topicLabel(view, topic)}</span>
-          {thread && replies > 0 && <span>{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
-        </span>
-        <span className="ca-team-summary"><strong>{bot ? bot.name : mine(view, m.author) ? 'You' : person(view, m.author)}</strong> {m.post.body}</span>
-      </span>
-      <time title={date.toLocaleString()}>{date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</time>
-    </button>
-    <Button variant="ghost" size="sm" icon={pinned ? 'pinned' : 'pin'} aria-pressed={pinned}
-      aria-label={pinned ? 'Remove from Saved' : 'Save in Inbox'} onClick={() => save(m.id)} />
-  </Row>;
+/** The bar over Inbox and Threads, as over every list: which of the two, how it shows, what it does,
+ *  and all of it or what's unread. */
+function OverviewBar({rooms, visible, all, threads, list, browse, filter, setFilter, mask, setMask, pick, unread}: Overview & {visible: RoomProps[]; threads: boolean; unread: number}) {
+  const first = visible[0];
+  const open = (kind: Picker) => pick(kind, visible.map((r) => r.view.room));
+  const settings = [
+    ...threads ? [] : [viewSetting('Show', SHOWS, filter === 'Unread' ? 'All' : filter, 'All', setFilter, (l) => l)],
+    ...all ? [{label: 'Team', said: mask || null, control: <Select className="ca-team-filter" label="Filter by project" value={mask} onPick={setMask} options={[
+      {id: '', label: 'All teams'}, ...!first ? [{id: mask, label: mask}] : [], ...rooms.map((r) => ({id: r.project, label: r.project})),
+    ]} />}] : [],
+  ];
+  const readAll = () => {
+    for (const r of visible) if (r.view.unread.length) void r.change({kind: 'seen', ids: r.view.unread});
+  };
+  return <ListBar>
+    <div className="ca-whose ca-team-tabs" role="tablist" aria-label="Team">
+      {TEAM_TABS.map((t) => <button key={t.id} type="button" role="tab" id={`ca-teamtabs-${t.id}-tab`} aria-controls={`ca-teamtabs-${t.id}`} aria-selected={t.id === list} title={t.title} onClick={() => browse(t.id)}>{t.label}</button>)}
+    </div>
+    {settings.length > 0 && <ListTools label="Team’s list"><ViewMenu label={threads ? 'How Threads shows' : 'How Inbox shows'} settings={settings} /></ListTools>}
+    <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
+    {!threads && unread > 0 && <Button size="sm" variant="ghost" icon="check" title="Mark all read" aria-label="Mark all read" onClick={readAll} />}
+    {visible.length === 1 && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
+    <Button className="ca-listbar-add" size="sm" variant="ghost" icon="plus" aria-label="New message" title="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
+    {!threads && <Whose label="Which messages">
+      <button type="button" aria-pressed={filter === 'All'} onClick={() => setFilter('All')}>All</button>
+      <button type="button" aria-pressed={filter === 'Unread'} onClick={() => setFilter('Unread')}>Unread{unread > 0 && ` ${unread}`}</button>
+    </Whose>}
+  </ListBar>;
 }
 
-function Results({rooms, filter = 'All', threads = false, search}: {
-  rooms: RoomProps[]; filter?: InboxFilter; threads?: boolean; search?: string;
-}) {
-  const rows = rooms.flatMap((room) => inboxRows(room.view, filter, room.saved, threads, search).map((r) => ({...r, room})))
-    .sort((a,b) => b.m.at - a.m.at);
-  const today = new Date().toDateString();
-  const days = new Map<string, Result[]>();
-  for (const row of rows) {
-    const key = new Date(row.m.at).toDateString();
-    if (!days.has(key)) days.set(key, []);
-    days.get(key)!.push(row);
-  }
-  if (!rows.length) return <p className="ca-team-empty">{filter === 'Unread' ? 'You’re caught up.' : 'No matching messages.'}</p>;
-  return <>{Array.from(days, ([day, items]) => <section key={day}>
-    <div className="ca-label">{day === today ? 'Today' : new Date(items[0].m.at).toLocaleDateString()}</div>
-    {items.map((row) => <ResultRow key={row.room.view.room + ':' + row.m.id} row={row} />)}
-  </section>)}</>;
+const show = (r: TeamRow) => r.room.peek({key: r.key, topic: r.topic, message: r.m.id, thread: r.thread});
+const openRow = (r: TeamRow) => r.room.open(r.topic, r.m.id, r.thread);
+
+/** The rows by day, and the list's own keys: the window's (mainKeys.ts) are for its other views' rows. */
+function Conversations({rows, shown, threads, away}: {rows: TeamRow[]; shown?: string; threads: boolean; away?: () => void}) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const now = Date.now();
+  const days = byDay(rows, now);
+  const reached = days.filter((d) => !folded.has(d.label)).flatMap((d) => d.rows);
+  const at = reached.findIndex((r) => rowKey(r) === shown);
+  const step = (by: number) => {
+    const to = reached[at < 0 ? 0 : Math.min(reached.length - 1, Math.max(0, at + by))];
+    if (!to) return;
+    show(to);
+    document.getElementById(rowId(to))?.scrollIntoView({block: 'nearest'});
+  };
+  const keys: Record<string, (() => void) | undefined> = {
+    ArrowDown: () => step(1), ArrowUp: () => step(-1), Enter: at >= 0 ? () => openRow(reached[at]) : undefined, Escape: away,
+  };
+  return <div className="ca-teamrows" role="listbox" aria-label={threads ? 'Threads' : 'Inbox'} tabIndex={0} aria-activedescendant={at >= 0 ? rowId(reached[at]) : undefined}
+    onKeyDown={(e) => {
+      const run = e.target === e.currentTarget && typed(e) && !e.shiftKey ? keys[e.key] : undefined;
+      if (!run) return;
+      e.preventDefault();
+      e.stopPropagation();
+      run();
+    }}>
+    {days.map((d) => <section key={d.label} className="ca-bayblock">
+      <SectionHeader label={d.label} count={d.rows.length} folded={folded.has(d.label)} onToggle={() => setFolded((f) => toggled(f, d.label))} />
+      {!folded.has(d.label) && d.rows.map((r) => <MessageRow key={rowKey(r)} row={r} now={now} threads={threads} selected={rowKey(r) === shown} onSelect={() => show(r)} onOpen={() => openRow(r)} />)}
+    </section>)}
+  </div>;
+}
+
+/** The next unread one down the list from the one shown, round to the top from the end. */
+function nextUnread(rows: TeamRow[], shown: string | undefined): TeamRow | undefined {
+  const at = rows.findIndex((r) => rowKey(r) === shown);
+  return [...rows.slice(at + 1), ...rows.slice(0, Math.max(0, at))].find((r) => r.fresh);
+}
+
+function Found({rooms, search}: {rooms: RoomProps[]; search: string}) {
+  const now = Date.now();
+  const rows = rooms.flatMap((room) => inboxRows(room.view, 'All', room.saved, false, search).map((r) => ({...r, room}))).sort((a, b) => b.m.at - a.m.at);
+  if (!rows.length) return <p className="ca-team-empty">No matching messages.</p>;
+  return <div className="ca-teamrows" role="listbox" aria-label="Messages found">{rows.map((r) => <MessageRow key={rowKey(r)} row={r} now={now} onOpen={() => openRow(r)} />)}</div>;
 }
 
 const label = {channel: 'New channel', compose: 'New message', direct: 'New direct message', search: 'Search messages'};
@@ -177,7 +219,7 @@ export function TeamPicker({picker, close, rooms, error}: {
     foot={channel ? <Button variant="primary" type="submit" disabled={busy || !query.trim()}>Create channel</Button> : null}>
     <input type={channel ? 'text' : 'search'} autoFocus aria-label={label[picker]} placeholder={channel ? 'Channel name' : search ? 'Search team messages' : 'Find a conversation'} value={query} onChange={(e) => setQuery(e.target.value)} />
     {error && <p role="alert">{error}</p>}
-    {search && <Results rooms={rooms} search={query} />}
+    {search && <Found rooms={rooms} search={query} />}
     {!search && !channel && rooms.map((room) => <Destinations key={room.view.room} room={room} compose={picker === 'compose'} query={query} />)}
   </Dialog>;
 }

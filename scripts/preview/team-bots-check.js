@@ -49,14 +49,15 @@
   type(box, '');
 
   button('Back to list').click();
-  (await waitFor(function () { return button('Mentions'); })).click();
-  await waitFor(function () { return all('.ca-team-result').some(function (b) { return b.textContent.includes('checkout_test'); }); });
-  check('its answer is in your Mentions, under the bot’s name', all('.ca-team-result').some(function (b) {
-    return b.textContent.includes('checkout_test') && b.querySelector('.ca-team-summary strong').textContent === 'Triage' && !!b.querySelector('.ca-team-face.is-bot');
+  (await waitFor(function () { return viewChoice('Mentions', 'Show'); })).click();
+  q('.ca-viewmenu-btn').click();
+  await waitFor(function () { return all('.ca-teamrow').some(function (b) { return b.textContent.includes('checkout_test'); }); });
+  check('its answer is in your Mentions, under the bot’s name', all('.ca-teamrow').some(function (b) {
+    return b.textContent.includes('checkout_test') && b.querySelector('.ca-lane-detail').textContent.indexOf('Triage: ') === 0;
   }));
   button('All').click();
-  var row = await waitFor(function () { return all('.ca-team-result').find(function (b) { return b.textContent.includes('Ready for a look'); }); });
-  row.click();
+  var row = await waitFor(function () { return all('.ca-teamrow').find(function (b) { return b.textContent.includes('Ready for a look'); }); });
+  row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
   await waitFor(function () { return q('.ca-team-head') && q('.ca-team-head').textContent.includes('#84'); });
   box = q('.ca-team-main textarea');
   type(box, 'Ask @');

@@ -294,47 +294,99 @@ export function teamRowLit(room: {view: TeamView; place: {to: Destination}} | un
   return [...channels, ...direct].some((c) => topicKey(c.topic) === key);
 }
 
-function includeMessage(v: TeamView, m: TeamMessage, filter: InboxFilter, saved: Set<string>, fresh: boolean) {
-  switch (filter) {
-    case 'Saved': return saved.has(m.id);
-    case 'Mentions': return m.post.mention.some((id) => mine(v, id));
-    case 'Direct': return m.post.topic.kind === 'direct';
-    case 'Unread': return fresh;
-    case 'All': return true;
-  }
+/** A row of Inbox or Threads: the message it shows and what a click on it opens. */
+export interface InboxRow {
+  /** Which conversation it is, for the row to stay the selected one as messages come. */
+  key: string;
+  m: TeamMessage;
+  topic: TeamTopic;
+  thread: boolean;
+  /** The message its thread began with, or itself. */
+  root: TeamMessage;
+  replies: number;
+  fresh: boolean;
 }
 
-export function inboxRows(v: TeamView, filter: InboxFilter, saved: string[], threads: boolean, search?: string) {
+/** What Inbox, Threads and the search list, newest first. `keep` is the key of the row whose
+ *  conversation shows beside the list, which stays listed once that has marked it read. */
+export function inboxRows(v: TeamView, filter: InboxFilter, saved: string[], threads: boolean, search?: string, keep?: string): InboxRow[] {
   const { byId } = threadsOf(v);
   const unread = new Set(v.unread);
+  const row = (m: TeamMessage, key: string, thread: boolean, fresh: boolean): InboxRow => {
+    const { root, replies } = byId.get(m.id)!;
+    return { key, m, topic: locationOf(v, m), thread, root, replies: replies.length, fresh };
+  };
+  const messages = [...v.messages].reverse();
+  if (search === undefined && !threads && filter !== 'Saved' && filter !== 'Mentions') return conversationRows(v, messages, byId, filter, row, keep);
   const booked = new Set(saved);
   const seen = new Set<string>();
-  const count = unreadFor(v);
-  const rows = [];
-  const messages = [...v.messages].reverse();
-  for (const m of messages) {
-    const topic = locationOf(v, m);
+  return messages.flatMap((m) => {
     const group = byId.get(m.id)!;
-    const fresh = unread.has(m.id);
     if (search !== undefined) {
-      const text = [person(v, m.author), topicLabel(v, topic), m.post.body].join(' ');
-      if (!text.toLowerCase().includes(search.toLowerCase().trim())) continue;
+      const text = [person(v, m.author), topicLabel(v, locationOf(v, m)), m.post.body].join(' ');
+      if (!text.toLowerCase().includes(search.toLowerCase().trim())) return [];
     } else if (threads) {
-      if (!group.replies.length || seen.has(group.root.id)) continue;
+      if (!group.replies.length || seen.has(group.root.id)) return [];
       seen.add(group.root.id);
-    } else {
-      if (!includeMessage(v, m, filter, booked, fresh)) continue;
-      if (filter !== 'Saved' && filter !== 'Mentions') {
-        const k = topicKey(topic);
-        if (seen.has(k)) continue;
-        seen.add(k);
-      }
+      return [row(m, threadKey(group), true, group.replies.some((r) => unread.has(r.id)))];
+    } else if (filter === 'Saved' ? !booked.has(m.id) : !m.post.mention.some((id) => mine(v, id))) return [];
+    return [row(m, 'message:' + m.id, m !== group.root, unread.has(m.id))];
+  });
+}
+
+const threadKey = (g: Discussion) => 'thread:' + g.root.id;
+
+/** A row for each conversation, at its latest message, and one for each thread with replies you
+ *  haven't read, which the channel's own row would hide once something newer is said there. */
+function conversationRows(v: TeamView, messages: TeamMessage[], byId: Map<string, Discussion>, filter: InboxFilter,
+  row: (m: TeamMessage, key: string, thread: boolean, fresh: boolean) => InboxRow, keep?: string): InboxRow[] {
+  const unread = new Set(v.unread);
+  // A reaction to a thread's first message is seen in the channel, not in the thread (TeamThread.tsx).
+  const inside = (m: TeamMessage) => {
+    const g = byId.get(m.id)!;
+    return m !== g.root && (g.replies.includes(m) || m.post.reply !== g.root.id);
+  };
+  const waiting = new Set(messages.filter((m) => unread.has(m.id) && inside(m)).map((m) => byId.get(m.id)!));
+  const apart = (m: TeamMessage) => {
+    const g = byId.get(m.id)!;
+    return inside(m) && (waiting.has(g) || threadKey(g) === keep);
+  };
+  const topicOf = (m: TeamMessage) => topicKey(locationOf(v, m));
+  const freshTopics = new Set(messages.filter((m) => unread.has(m.id) && !inside(m)).map(topicOf));
+  const seen = new Set<string>();
+  const rows: InboxRow[] = [];
+  const add = (r: InboxRow) => {
+    if (seen.has(r.key)) return;
+    seen.add(r.key);
+    if (filter !== 'Unread' || r.fresh || r.key === keep) rows.push(r);
+  };
+  for (const m of messages) {
+    if (filter === 'Direct' && m.post.topic.kind !== 'direct') continue;
+    const topic = topicOf(m);
+    const fresh = freshTopics.has(topic);
+    if (apart(m)) {
+      const g = byId.get(m.id)!;
+      add(row(m, threadKey(g), true, waiting.has(g)));
+      // Its thread was the last thing said there, so that row speaks for the channel too.
+      if (!fresh) seen.add(topic);
+    } else if (!seen.has(topic) && !(fresh && inside(m))) {
+      seen.add(topic);
+      const thread = m !== byId.get(m.id)!.root && inside(m);
+      add(row(m, thread ? threadKey(byId.get(m.id)!) : 'topic:' + topic, thread, fresh));
     }
-    const combined = search === undefined && !threads && (filter === 'All' || filter === 'Direct');
-    rows.push({m, topic, thread: threads || m !== group.root, replies: group.replies.length,
-      fresh: combined ? count(topic) > 0 : fresh});
   }
   return rows;
+}
+
+/** The day a list puts a message under: Today, Yesterday, the weekday for the week before, then its date. */
+export function dayLabel(at: number, now: number): string {
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  const date = new Date(at);
+  if (days < 7) return date.toLocaleDateString('en-US', { weekday: 'long' });
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: date.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
 }
 
 export function pending(v: TeamView) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { assigneeChoices, audience, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { assigneeChoices, audience, canPost, computers, contact, dayLabel, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -110,12 +110,34 @@ describe('one team in a project', () => {
     reply.post.mention = ['a'];
     v.messages = [root, reply, message('a', 'latest', topic)];
     v.unread = ['answer'];
-    expect(inboxRows(v, 'All', [], false)).toMatchObject([{m: {id: 'latest'}, fresh: true, thread: false}]);
+    expect(inboxRows(v, 'All', [], false)).toMatchObject([{m: {id: 'latest'}, fresh: false, thread: false}, {m: {id: 'answer'}, fresh: true, thread: true}]);
     expect(inboxRows(v, 'Unread', [], false)).toMatchObject([{m: {id: 'answer'}, fresh: true, thread: true}]);
     expect(inboxRows(v, 'Direct', [], true)).toMatchObject([{m: {id: 'answer'}, replies: 1, thread: true}]);
     expect(inboxRows(v, 'Mentions', [], false).map((r) => r.m.id)).toEqual(['answer', 'root']);
     expect(inboxRows(v, 'Saved', ['root', 'latest'], false).map((r) => r.m.id)).toEqual(['latest', 'root']);
     expect(inboxRows(v, 'All', [], false, 'TRY this').map((r) => r.m.id)).toEqual(['latest', 'answer', 'root']);
+  });
+
+  it('gives each unread thread a row, and one row where a thread was the last thing said', () => {
+    const v = view();
+    const reply = (id: string, to: string) => { const m = message('b', id, topic); m.post.reply = to; return m; };
+    v.messages = [message('b', 'one', topic), message('b', 'two', topic), reply('one-a', 'one'), reply('two-a', 'two')];
+    v.unread = ['one-a', 'two-a'];
+    const ids = (filter: 'All' | 'Unread', keep?: string) => inboxRows(v, filter, [], false, undefined, keep).map((r) => r.m.id + (r.fresh ? '*' : ''));
+    expect(ids('All')).toEqual(['two-a*', 'one-a*']);
+    // Something unread in the channel itself is a row of its own, at that message and not a thread's.
+    v.unread.push('two');
+    expect(ids('Unread')).toEqual(['two-a*', 'one-a*', 'two*']);
+    // The one that shows beside the list stays there once it's read, under the same key.
+    v.unread = [];
+    const key = inboxRows({ ...v, unread: ['one-a'] }, 'All', [], false).find((r) => r.fresh)!.key;
+    expect([ids('All'), ids('All', key), ids('Unread', key)]).toEqual([['two-a'], ['two-a', 'one-a'], ['one-a']]);
+  });
+
+  it('names the day a message is under', () => {
+    const now = new Date(2026, 11, 22, 9).getTime();
+    const at = (month: number, date: number, year = 2026) => dayLabel(new Date(year, month, date, 23).getTime(), now);
+    expect([at(11, 22), at(11, 21), at(11, 20), at(11, 1), at(11, 1, 2025)]).toEqual(['Today', 'Yesterday', 'Sunday', 'Dec 1', 'Dec 1, 2025']);
   });
 
   it('shows the latest DM per person with their incoming and outgoing messages together', () => {
