@@ -219,7 +219,7 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
                 }
             };
             if let Some((harness, home, mode)) = check {
-                if super::slot::above().acp(harness).is_some_and(|a| a.auto_allows(&home, mode.as_deref(), call)) {
+                if answers_itself(harness, &home, mode.as_deref(), call, || super::slot::above().bot_tools(&key).is_some_and(|t| t.asks_first)) {
                     set(&key, |h| {
                         if !h.in_prompt_turn() {
                             mark_autonomous(h);
@@ -256,6 +256,13 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
         sync_turn(&key, b);
     }
     notify(Change::Board);
+}
+
+/// Whether Codealong answers a request itself, as the harness's own terminal UI would under the
+/// account's settings (`Acp::auto_allows`): never for a bot set to ask before it changes anything
+/// (`asks_first`), read at each request, as the settings are.
+pub(super) fn answers_itself(harness: crate::model::Harness, home: &std::path::Path, mode: Option<&str>, call: &Value, asks_first: impl FnOnce() -> bool) -> bool {
+    super::slot::above().acp(harness).is_some_and(|a| a.auto_allows(home, mode, call)) && !asks_first()
 }
 
 /// A form the agent asks you to fill in (forms.rs), which waits as a permission request does.

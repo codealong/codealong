@@ -33,14 +33,10 @@ pub trait Starting: Base {
     }
 
     /// Whether a bot's session that asks before it changes anything (`Bot::asks_first`) can be told
-    /// to at `place`, or why it can't. In Codealong its agent is put in the mode of its that asks
-    /// (acp/start_mode.rs `Mode::Asks`); a command line only where its harness has a flag that
-    /// outranks its settings.
-    fn asks_first(&self, _account: &AccountCfg, place: crate::start::Place) -> std::result::Result<(), String> {
-        match place {
-            crate::start::Place::Codealong => Ok(()),
-            _ => Err(format!("{} can be told to ask first only where Codealong runs it", self.harness().word())),
-        }
+    /// to at `place`, or why it can't. In Codealong a harness that has a mode that asks is put in it
+    /// (acp/start_mode.rs `asking_mode`); on a command line, only by a flag that outranks its settings.
+    fn asks_first(&self, _account: &AccountCfg, _place: crate::start::Place) -> std::result::Result<(), String> {
+        Err(format!("{} can’t be told to ask first", self.harness().word()))
     }
 
     /// Whether a session of `account` started at `place` in the checkout `folder` moves into a

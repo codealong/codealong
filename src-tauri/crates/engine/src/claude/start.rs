@@ -980,7 +980,12 @@ mod tests {
         assert!(claude(None, Place::Background).is_ok() && claude(None, Place::Codealong).is_ok());
         assert!(claude(Some("claude --dangerously-skip-permissions"), Place::Background).is_err_and(|why| why.contains("skips permission prompts")));
         assert!(claude(None, Place::ClaudeApp).is_err());
-        assert!(crate::codex::Codex.asks_first(&a(None), Place::Terminal).is_err() && crate::codex::Codex.asks_first(&a(None), Place::Codealong).is_ok());
+        let codex = |home: &str| AccountCfg { name: "codex".into(), harness: "codex".into(), home: home.into(), ..a(None) };
+        assert!(crate::codex::Codex.asks_first(&codex("/h"), Place::Terminal).is_err() && crate::codex::Codex.asks_first(&codex("/h"), Place::Codealong).is_ok());
+        let home = crate::fixtures::scratch("asks-first-codex");
+        std::fs::write(home.join("config.toml"), "approvals_reviewer = \"auto_review\"\n").unwrap();
+        assert!(crate::codex::Codex.asks_first(&codex(&home.to_string_lossy()), Place::Codealong).is_err_and(|why| why.contains("reviewer agent")));
+        assert!(crate::opencode::OpenCode.asks_first(&a(None), Place::Codealong).is_err());
     }
 
     /// A background job runs in a process the service started earlier, so the environment the

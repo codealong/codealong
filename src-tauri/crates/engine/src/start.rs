@@ -1230,7 +1230,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
 
 /// A bot set to ask before it changes anything starts and goes on only where its session can be told
 /// to (`Starting::asks_first`), never quietly in whatever mode its account starts one.
-fn asks_where_told(adapter: &dyn Adapter, account: &AccountCfg, place: Place, tools: Option<&crate::bots::tools::BotTools>) -> Result<()> {
+pub(crate) fn asks_where_told(adapter: &dyn Adapter, account: &AccountCfg, place: Place, tools: Option<&crate::bots::tools::BotTools>) -> Result<()> {
     if tools.is_some_and(|t| t.asks_first) {
         adapter.asks_first(account, place).map_err(|why| anyhow!("{why}, and this bot asks before it changes anything. Pick another account or place for it, or its account’s permissions, in its settings."))?;
     }
@@ -1769,6 +1769,13 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
         bail!("“{}” is in the middle of a turn. Stop it or let it finish, then move it.", s.title);
     }
     let adapter = crate::harness::adapter(s.harness);
+    let tools = crate::bots::tools::BotTools::of(s);
+    asks_where_told(adapter, target, place, tools.as_ref())?;
+    // A copy picked up in Codealong isn't the bot's until the move is noted, so nothing would put
+    // it in the mode that asks before its first turn.
+    if place == Place::Codealong && tools.is_some_and(|t| t.asks_first) {
+        bail!("This bot asks before it changes anything, which its session can’t be told as it’s moved into Codealong. Move it to the background or a terminal, or start it afresh.");
+    }
     let settings_env = crate::session_env::of(cfg, Some(&lane.project));
     let ctx = crate::harness::Ctx { account, env: &settings_env };
     // The move is noted as a fork from another account, which is how the windows tell a move
@@ -3749,6 +3756,21 @@ mod tests {
         assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Codealong)), Some(QueueAuthor::Codealong));
         assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Elsewhere)), None);
         assert_eq!(QueueAuthor::for_resume(false, None), None);
+    }
+
+    /// A bot that asks first isn't moved where it would act unasked: to an account whose command
+    /// skips permission prompts, or into Codealong before it's known to be the bot's.
+    #[test]
+    fn a_bot_that_asks_first_moves_only_where_it_still_asks() {
+        let mut skips = account("claude2", "claude", "/nonexistent/c2", None);
+        skips.command = Some("claude --dangerously-skip-permissions".into());
+        let cfg = Config { accounts: vec![account("claude", "claude", "/nonexistent/c1", None), skips, account("claude3", "claude", "/nonexistent/c3", None)], ..Config::default() };
+        let bot = crate::model::SessionBot { id: "b-1".into(), n: 1, current: true, asks_first: true, ..Default::default() };
+        let s = Session { status: crate::model::Status::Idle, live: false, cwd: "/work".into(), bot: Some(bot), ..Session::new(Harness::Claude, "claude", "s1") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Board::default() };
+        let moved = |to: &str, place| move_to_with(&board, &cfg, &s.key, to, place, "", None, None, false, true, None).unwrap_err().to_string();
+        assert!(moved("claude2", Place::Background).contains("skips permission prompts"));
+        assert!(moved("claude3", Place::Codealong).contains("moved into Codealong"));
     }
 
     #[test]
