@@ -179,10 +179,7 @@ impl Room {
         post.body = body;
         self.write(me, key, post, now)?;
         if let Some(id) = id { return Ok(id); }
-        let latest = if let Some(h) = &self.history {
-            h.logs.get(&h.grant(me)?.stream).and_then(|log| log.last()).map(|r| &r.message)
-        } else if me == self.host { self.log.last() } else { self.outbox.last() };
-        Ok(latest.ok_or_else(|| anyhow::anyhow!("Could not find the new todo."))?.id.clone())
+        self.latest_own(me)
     }
 }
 

@@ -421,8 +421,8 @@ export const BOT_PLACES: { id: StartPlace | ''; label: string }[] = [
 
 /** A bot as it's saved, from what the windows have of it. */
 export function botOfItem(b: BotItem): Bot {
-  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, createdAt, updatedAt, createdBy } = b;
-  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, createdAt, updatedAt, createdBy };
+  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, shared, own, createdAt, updatedAt, createdBy } = b;
+  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, shared, own, createdAt, updatedAt, createdBy };
 }
 
 /** Whether Bot settings on `b` hold something Save would change (BotDialog.tsx): its settings, but

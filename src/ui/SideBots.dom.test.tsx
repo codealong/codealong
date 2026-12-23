@@ -52,7 +52,7 @@ function side(rows: SessionItem[], over: { under?: Map<string, SessionItem[]>; s
   const host = render(
     <>
       <Watch />
-      <SideBots rows={rows} under={over.under ?? new Map()} selectedKey={over.selectedKey ?? null} now={NOW} rail={over.rail} onSelect={(r) => seen.selected.push(r.key)} onMenu={(r) => seen.menus.push(r.key)} onPlace={(k, i) => seen.placed.push([k, i])} />
+      <SideBots rows={rows} under={over.under ?? new Map()} selectedKey={over.selectedKey ?? null} project="All projects" bots={[]} now={NOW} rail={over.rail} onSelect={(r) => seen.selected.push(r.key)} onMenu={(r) => seen.menus.push(r.key)} onPlace={(k, i) => seen.placed.push([k, i])} />
     </>,
   );
   return { host, seen, open: () => on };

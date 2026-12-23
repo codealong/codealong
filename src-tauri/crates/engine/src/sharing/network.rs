@@ -4,6 +4,7 @@
 //! Transcripts and DMs always travel directly between participants.
 
 pub mod botasks;
+pub mod copies;
 pub mod links;
 mod mesh;
 mod people;
@@ -631,6 +632,7 @@ impl Service {
                     busy.lock().unwrap().remove(&room);
                 });
             }
+            self.keep_copies();
             self.bot_asks();
             self.team_asks();
             std::thread::park_timeout(Duration::from_secs(2));

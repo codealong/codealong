@@ -87,13 +87,16 @@ export function BotPageHost({ board, devices, now, back, setToast, onShowSchedul
   const on = useBotDialog();
   if (!isBotPage(on) || !board) return null;
   if (on === 'new') return <BotDialog key="new" page={{ back }} bot={null} board={board} devices={devices} now={now} />;
+  if ('adding' in on) return <BotDialog key={on.adding.id} page={{ back }} bot={null} adding={on.adding} onMade={() => setToast(`You have a copy of ${on.adding.name}.`)} board={board} devices={devices} now={now} />;
   if (!isBotThere(on)) {
     const { session, lane } = on.of;
     return <BotDialog key={session.key} page={{ back }} bot={null} from={on.of} onMade={() => onShowSession(lane.id, session.key)} board={board} devices={devices} now={now} />;
   }
   const page = { back, onConversation: () => onShowBot(on.id) };
   if (on.id.startsWith('@')) return <LinkedBotDialog key={on.id} page={page} bot={on} board={board} devices={devices} now={now} />;
-  return <BotDialog key={on.id} page={page} onMoved={setToast} onShowSchedule={onShowSchedule} bot={on} board={board} devices={devices} now={now} />;
+  // Shared, or its shared instructions settled, it's read again as it was saved.
+  const saved = `${on.id} ${on.shared?.version ?? ''} ${on.shared?.passed ?? ''}`;
+  return <BotDialog key={saved} page={page} onMoved={setToast} onShowSchedule={onShowSchedule} bot={on} board={board} devices={devices} now={now} />;
 }
 
 /** What's asked before a bot is archived or deleted, or a session goes under one (botDialog.ts). */

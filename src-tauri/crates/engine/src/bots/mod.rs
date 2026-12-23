@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{support_dir, Config};
 use crate::model::Board;
 use crate::schedules::{self, rule::Zone, Fired, Leaving, Runs, Schedule, To, Track, When};
-pub use codealong_model::bots::{Bot, Item, May, FRESH_AFTER};
+pub use codealong_model::bots::{Bot, CopyOf, Item, May, FRESH_AFTER};
 
 /// How much context, in tokens, a bot's session goes on with: once its harness says the latest call
 /// sent more (`Session::context`), the bot's next message starts another session from its notes
@@ -166,7 +166,7 @@ pub fn schedule(bot: &Bot) -> Schedule {
             model: bot.model.clone(),
             effort: bot.effort.clone(),
             place: bot.place,
-            prompt: bot.prompt.clone(),
+            prompt: prompt::standing(bot, &folder(&bot.id)),
             fresh_after: bot.fresh_after.clone(),
             ..schedules::Run::default()
         },
@@ -960,6 +960,22 @@ pub(crate) fn wont_save_in(support: &std::path::Path, bot: &Bot, cfg: &Config) -
 }
 
 pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
+    save_with(support, bot, by, cfg, now, false)
+}
+
+/// Saves a bot as your copy of one your team shares, or as no longer one, with the team's name,
+/// emoji and instructions (sharing/network/copies.rs), under the lock a move takes.
+pub(crate) fn save_copy_in(support: &std::path::Path, bot: Bot, cfg: &Config, now: i64) -> Result<Bot> {
+    let _guard = home::lock(support)?;
+    if !bot.id.is_empty() {
+        home::stationary(support, &bot.id)?;
+    }
+    save_with(support, bot, None, cfg, now, true)
+}
+
+/// `copies` for a save that may change what the team shares of the bot, which any other refuses: it
+/// would change your copy and nobody else's, or be lost to the team's next change.
+fn save_with(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg: &Config, now: i64, copies: bool) -> Result<Bot> {
     let mut bot = tidied(bot);
     // Only Archive changes this, never an edit from a stale window.
     bot.archived_at = None;
@@ -976,8 +992,17 @@ pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg
                 available(was)?;
                 bot.created_at = was.created_at;
                 bot.created_by = was.created_by.clone();
+                if !copies {
+                    bot.shared = was.shared.clone();
+                    if was.shared.is_some() && !same_definition(was, &bot) {
+                        bail!("{} is shared with your team: change its name, emoji or shared instructions in its Bot settings on the computer it runs on, for everyone.", was.name);
+                    }
+                }
             }
             None => {
+                if !copies {
+                    bot.shared = None;
+                }
                 if bot.id.is_empty() {
                     bot.id = new_id();
                 }
@@ -992,6 +1017,12 @@ pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg
         }
         Ok(bot.clone())
     })
+}
+
+/// Whether two of a bot's saves have the same of what a team shares of one: its name, emoji and
+/// instructions.
+pub(crate) fn same_definition(a: &Bot, b: &Bot) -> bool {
+    a.name.trim() == b.name.trim() && a.emoji.trim() == b.emoji.trim() && a.prompt.trim() == b.prompt.trim()
 }
 
 /// What's sent to a session as it's made a bot, so it's told (prompt.rs `adopted`, which asks for its

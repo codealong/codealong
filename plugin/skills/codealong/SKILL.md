@@ -551,6 +551,11 @@ teammate's request, not your user's. To have a bot do something, `codealong bot 
 bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at … --to-bot <bot>
 --prompt "<what this trigger wants of it>"`.
 
+Where your user's team shares the bot, each person has a copy of their own, and yours answers only
+your user. `codealong bot remember "<what>" [--ask q-…]` (the `remember` tool) adds to team memory,
+which the whole team and every copy reads: what another copy would otherwise find out again, never a
+secret nor what's only your user's.
+
 ## Schedules
 
 When your user asks for something done on a schedule or when something happens (every weekday

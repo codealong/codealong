@@ -151,12 +151,13 @@ export type BotFace = ReturnType<typeof useBotFace>;
 /** Its face, first on the name's line: a tile that shows it and opens the picker. A bot on another
  *  machine (`linked`) is drawn there: its picture shows as it is, and one wearing an emoji can
  *  take another here. */
-export function FaceButton({ draft, setDraft, bot, face, linked = false }: { draft: Bot; setDraft: Dispatch<SetStateAction<Bot>>; bot: BotItem | null; face: BotFace; linked?: boolean }) {
+export function FaceButton({ draft, setDraft, bot, face, linked = false, fixed }: { draft: Bot; setDraft: Dispatch<SetStateAction<Bot>>; bot: BotItem | null; face: BotFace; linked?: boolean; /** Why it can't be changed here, where it can't. */ fixed?: string }) {
   const [open, setOpen] = useState(false);
-  if (linked && draft.drawn != null) {
+  const why = fixed ?? (linked && draft.drawn != null ? 'Its picture, drawn on its home machine' : undefined);
+  if (why) {
     return (
       <span className="ca-botdlg-faceanchor">
-        <span className="ca-botdlg-face is-fixed" title="Its picture, drawn on its home machine">
+        <span className="ca-botdlg-face is-fixed" title={why}>
           <FaceShown draft={draft} picture={face.picture} picking={false} size={face.picture ? 40 : 30} />
         </span>
       </span>

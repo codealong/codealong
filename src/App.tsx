@@ -862,7 +862,7 @@ export function App() {
     now,
     loading,
   });
-  const sideBots = useSideBots({ view, selectedKey: selected?.key, now, board, lists, botOrder, picks, reveal, pressRow, unfoldSection, focusBox, onMenu: (r) => mainActs.sessionMenu(r.lane, r.session, 'session') });
+  const sideBots = useSideBots({ view, selectedKey: selected?.key, now, board, project: current, lists, botOrder, picks, reveal, pressRow, unfoldSection, focusBox, onMenu: (r) => mainActs.sessionMenu(r.lane, r.session, 'session') });
   const filterChips = <FilterChips filters={sidebar.listFilters} onClearAll={sidebar.clearListFilters} />;
 
   // PR links in conversations and descriptions (PrLink.tsx): a click shows the PR as its chip

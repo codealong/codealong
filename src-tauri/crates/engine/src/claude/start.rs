@@ -957,7 +957,7 @@ mod tests {
         let args = tools_args(Some(&tools));
         assert!(args.starts_with(" --mcp-config='{\"mcpServers\":{\"codealong-bot\":{"), "{args}");
         assert!(args.contains("\"args\":[\"bot\",\"mcp\",\"b-sec\",\"--n\",\"14\"]"), "{args}");
-        assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__ask,mcp__codealong-bot__asks,mcp__codealong-bot__dismiss_ask,mcp__codealong-bot__status,mcp__codealong-bot__reply'"), "{args}");
+        assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__ask,mcp__codealong-bot__asks,mcp__codealong-bot__dismiss_ask,mcp__codealong-bot__status,mcp__codealong-bot__reply,mcp__codealong-bot__remember'"), "{args}");
         assert_eq!(tools_args(None), "");
         assert_eq!(tools_args(Some(&crate::bots::tools::BotTools { asks_first: true, ..tools.clone() })), format!(" --permission-mode=default{args}"));
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };

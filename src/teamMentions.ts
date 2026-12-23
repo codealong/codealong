@@ -1,7 +1,8 @@
 // Resolve names only inside the selected project, once per person, never by
 // substring. Keep the original spelling in text and use member ids for delivery.
 import { mine, people, personId } from './team';
-import type { ProjectMember, TeamMessage, TeamView } from './types';
+import { yourCopy } from './teamBots';
+import type { ProjectMember, TeamBot, TeamMessage, TeamView } from './types';
 
 export function mentionPeople(view?: TeamView, direct?: string) {
   if (!view) return [];
@@ -18,8 +19,21 @@ export interface MentionBot {
   id: string;
   name: string;
   emoji?: string;
-  /** The computer it runs on, which answers. */
+  /** The computer it runs on, which answers; empty for a shared bot, whose copy of yours does. */
   computer: string;
+  /** The bot as your team shares it: your own copy answers you, once you have one. */
+  shared?: TeamBot;
+}
+
+/** The bots this room's team shares, as an @ names them: anyone can name one, and is answered by
+ *  their own copy, whichever computer is online. */
+export function sharedBots(view: TeamView | undefined, all: readonly TeamBot[]): MentionBot[] {
+  return all.filter((b) => b.room === view?.room).map((b) => ({ id: b.id.slice(0, 32), name: b.name, emoji: b.emoji, computer: '', shared: b }));
+}
+
+/** The shared bots among those a message asks that you have no copy of: nothing would answer it. */
+export function withoutCopy(asked: readonly MentionBot[]): TeamBot[] {
+  return asked.flatMap((b) => (b.shared && !yourCopy(b.shared) ? [b.shared] : []));
 }
 
 /** The bots that online computers `from` (every one, if none given) say the team may ask, in
@@ -127,18 +141,19 @@ export function botAnswer(m: TeamMessage): {id: string; name: string} | null {
 
 /** Each view's bots, worked out once: every message drawn asks (`MentionText`), and a view is
  *  read again as a whole, so one is never out of date. */
-const known = new WeakMap<TeamView, ProjectMember[]>();
+const known = new WeakMap<TeamView, { shared: readonly TeamBot[]; found: ProjectMember[] }>();
 
-/** Every bot a room's messages can name: those offered now, and those that have answered there. */
-export function knownBots(view: TeamView): ProjectMember[] {
+/** Every bot a room's messages can name: those offered now or shared, and those that have answered
+ *  there. */
+export function knownBots(view: TeamView, shared: readonly TeamBot[] = []): ProjectMember[] {
   const kept = known.get(view);
-  if (kept) return kept;
+  if (kept?.shared === shared) return kept.found;
   const answered = view.messages.flatMap((m) => {
     const b = botAnswer(m);
     return b ? [{id: b.id, name: b.name, computer: m.author}] : [];
   });
-  const all = [...teamBots(view), ...answered];
+  const all = [...sharedBots(view, shared), ...teamBots(view), ...answered];
   const found = asMembers(all.filter((b, i) => all.findIndex((x) => x.id === b.id) === i));
-  known.set(view, found);
+  known.set(view, { shared, found });
   return found;
 }

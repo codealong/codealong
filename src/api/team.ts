@@ -1,6 +1,6 @@
 // Collaboration is independent of personal links. These calls never go to a linked Mac.
-import type { PersonAction, PublishOptions, TeamChange, TeamPresence, VaultAction } from '../types';
-import { serverCall } from './core';
+import type { PersonAction, PublishOptions, TeamBotOp, TeamChange, TeamPresence, VaultAction } from '../types';
+import { inTauri, serverCall } from './core';
 
 export function personIdentity(action: PersonAction) {
   return serverCall('person_identity', { action });
@@ -45,4 +45,15 @@ export function teamPreview(project: string, options: PublishOptions) {
 
 export function teamPage(project: string, member: string, session: string, before: number | null) {
   return serverCall('team_page', { project, member, session, before });
+}
+
+/** Your teams and the bots they share (engine sharing/teambots.rs): who has a copy, and what they all know. */
+export async function teamBots() {
+  return inTauri ? serverCall('team_bots') : { teams: [], bots: [] };
+}
+
+/** A change to them (engine sharing/network/copies.rs `Op`): your bot as it's saved, where it
+ *  changed one. */
+export function teamBotOp(op: TeamBotOp) {
+  return serverCall('team_bot_op', { op });
 }

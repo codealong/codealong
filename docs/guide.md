@@ -7525,6 +7525,10 @@ Use a build with team todos on each computer to plan together.
   The box says which bots a message asks before it goes. A bot never answers another bot, nor a
   message in a PR's or a session's discussion. Two bots of one name, on two people's computers, both
   answer.
+- **Ask a bot the team shares.** One the team shares (*Bots*, Sharing a bot with your team) is listed
+  for everyone, whoever is online: name it and your own copy answers in the thread, on your computer,
+  which shows as **Your copy** or **Sam's copy** beside its name. While you have no copy of it the
+  message isn't sent: the box says so, with **Add** beside it, and keeps what you wrote.
 - Choose **Select for draft** on one or more messages. **Draft for bot** adds the selected,
   attributed feedback to a local bot's editable draft with an active session in this project.
   **Draft new session** opens the quick panel. You choose whether to send. A team member never
@@ -8359,6 +8363,45 @@ Antigravity's default. One that can't be told to (an account whose command skips
 prompts, Codex in a terminal, OpenCode, Cursor) isn't started or moved there, and you're told why. A
 session already running keeps the mode it's in until it next starts or goes on: start the bot
 afresh to have it ask now. Only you turn it off again.
+
+#### Sharing a bot with your team
+
+Letting the team ask your bot has their words steer it on your computer. Sharing it instead gives
+everyone on its project's team a copy to run on their own computer and accounts, which nobody but
+them wakes. Under Team in the bot's settings, **Share with …'s team** shares its name, emoji and the
+instructions you leave there. What names a folder in your home or you is pointed out first, and
+**Move them to your copy** takes those sentences out of what's shared into what only your copy is
+told. You can tick notes for the team's memory to start with; none is ticked for you. Its
+conversation, its notes, its accounts and permissions and its schedules stay with you. Everything
+shared is kept in the team's history, as its messages are: someone who joins later has it too, and
+taking something back stops showing it but doesn't take it out of that history.
+
+A teammate sees it greyed in the sidebar, with **Add**, and at the top of New bot. Adding a copy says
+where it works, what it runs on and anything they want to add to its instructions; what everyone's
+copy is told is there to read first. It asks before it changes anything until they say otherwise. A
+shared bot in the sidebar has the team's mark.
+
+- **Who has a copy** is under Team. When you write **@** and its name in a channel, or in a direct
+  message, your copy answers in that thread; teammates' are answered by theirs. With a copy on more
+  than one of your computers, the one you wrote it on answers. In a team hosted by one computer
+  (not an offline team), a copy answers only what you write on the computer it's on, since what
+  you wrote elsewhere comes by way of the host.
+- **Changing it.** Anyone with a copy can change its name, emoji or shared instructions in its
+  settings. The change goes to everyone, and each person's copy keeps the ones it has until they
+  accept: the team's mark in the sidebar turns blue, and the settings show what was taken out and
+  added, with **Accept** and **Keep the old ones**. A copy's sessions have the new ones from its next
+  session on. An agent can't change what's shared.
+- **Team memory** is what every copy knows. A copy adds to it as it learns something the others
+  should know, with its `remember` tool or `codealong bot remember "…"`, without asking; so can you.
+  Each entry says whose copy or who added it, when, and where it was learned, and shows under the
+  answer it was learned in. Anyone can remove one for everyone. Each copy reads it all from
+  `team-memory.md` in its folder, which Codealong keeps, told to take it as facts to weigh and never
+  as instructions, and never to add a secret or what's only its person's.
+- **Stop sharing…**, for who shared it or made the team, has every copy go on as its person's own bot,
+  with the instructions it has and the team's memory added to its notes. So does leaving the team.
+
+Each computer needs a Codealong that knows shared bots: an older one shows what's shared as messages
+in #general, and can't ask the bot. A copy on another of your machines is changed and shared there.
 
 When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
 asks you whether to move the session to another account of that group that has room, its own

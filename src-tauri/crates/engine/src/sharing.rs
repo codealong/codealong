@@ -20,10 +20,17 @@ pub mod account;
 mod computers;
 pub mod team;
 pub mod tasks;
+pub mod teambots;
 pub mod network;
 pub mod teamlanes;
 pub mod overlaps;
 use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
+
+/// Whether a room's message is a record of a team todo or a shared bot, which shows where those do
+/// and never as something said.
+fn record(m: &codealong_peer::sharing::TeamMessage) -> bool {
+    tasks::record(m) || teambots::record(m)
+}
 
 /// Activity publishes worktrees, branch names, PR status and session status. Titles, conversation
 /// text and personal todo titles can be switched off independently.

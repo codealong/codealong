@@ -460,6 +460,14 @@ impl Room {
         self.history.as_mut().unwrap().post(&self.id, key, m)
     }
 
+    /// The id of what this computer just wrote (`write`) in the public log.
+    pub(super) fn latest_own(&self, me: &str) -> Result<String> {
+        let latest = if let Some(h) = &self.history {
+            h.logs.get(&h.grant(me)?.stream).and_then(|log| log.last()).map(|r| &r.message)
+        } else if me == self.host { self.log.last() } else { self.outbox.last() };
+        Ok(latest.ok_or_else(|| anyhow::anyhow!("Could not find what was just written."))?.id.clone())
+    }
+
     pub fn validate_public(&self, from: &str, m: &TeamMessage) -> Result<()> {
         // A mention or session owner can have left since authorship. References
         // confer no read access. Validate against current membership at compose time.
@@ -510,7 +518,7 @@ impl Room {
     }
 
     fn unread(&self, me: &str, identity: Option<&super::identity::IdentityView>, message: &TeamMessage) -> bool {
-        if self.seen.contains(&message.id) || super::tasks::record(message) { return false; }
+        if self.seen.contains(&message.id) || super::record(message) { return false; }
         // Resolve once per roster, including the user's previous computers.
         // Never hash the directory again for every post on a badge refresh.
         let Some(view) = identity else { return message.author != me };
@@ -583,7 +591,7 @@ impl Room {
             m.author != me || !matches!(m.post.topic, TeamTopic::Direct { .. }) || sent.insert(&m.id)).cloned());
         let mut todos = super::tasks::collect(messages.iter());
         self.resolve_todos(&mut todos);
-        messages.retain(|m| !super::tasks::record(m));
+        messages.retain(|m| !super::record(m));
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
         let unread = messages.iter().filter(|m| self.unread(me, identity.as_ref(), m)).map(|m| m.id.clone()).collect();

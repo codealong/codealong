@@ -1,7 +1,8 @@
 //! `codealong bot mcp <id> --n <n>`: Codealong's own MCP server for a bot's session, over stdio,
 //! which the session's harness is handed as it starts or resumes (`harness::BotTools`). Its tools
 //! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), and `bot reply`,
-//! which answers a teammate in its team's thread (sharing/network/botasks.rs), spoken for the
+//! which answers a teammate in its team's thread (sharing/network/botasks.rs), and `bot remember`,
+//! which adds to what every copy of a shared bot knows (sharing/network/copies.rs), spoken for the
 //! bot by its session numbered `n` while that's the bot's session now: one taken over from can't
 //! speak for it. A session that's just started may not be on the board yet when it first speaks,
 //! so a call waits a moment for it.
@@ -185,6 +186,18 @@ fn tools() -> Value {
                 "required": ["ask", "text"],
             },
         },
+        {
+            "name": "remember",
+            "description": "For a bot your user's team shares: add something every copy of you should know to team memory, where the whole team and each copy reads it. What will still hold next week and cost another copy time to find out: how something here fails and what fixes it, a rule the team keeps, where a thing lives. Never a secret, nor what's only your user's. Your own notes are for the rest.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "What to know, in a sentence or two that stand on their own." },
+                    "ask": { "type": "string", "description": "The ask (`q-…`) you learned it in, if one: the entry says which channel it's from." },
+                },
+                "required": ["text"],
+            },
+        },
     ])
 }
 
@@ -201,6 +214,14 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply", json!({ "ask": ask, "text": text, "session": key })).map_err(crate::util::words)?;
         return Ok(format!("Posted in {} on the {} team.{}", answered.place, answered.project,
             if answered.left == 0 { " That was your last answer to that ask." } else { "" }));
+    }
+    if tool == "remember" {
+        let field = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+        let text = field("text").ok_or("Say what every copy should know with `text`.")?;
+        let (key, ..) = speaker(tools)?;
+        let c = Client::new(false, super::may_start_server(), false);
+        c.call_server_typed::<Option<bots::Bot>>("team_bot_op", json!({ "op": { "op": "remember", "text": text, "ask": field("ask"), "session": key } })).map_err(crate::util::words)?;
+        return Ok("Added to team memory: every copy of you has it.".into());
     }
     if tool == "asks" {
         let (key, _board, cfg, reader) = speaker(tools)?;

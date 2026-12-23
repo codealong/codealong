@@ -11,28 +11,33 @@
 // from Schedules. The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
 // The schedules that wake it are made in Schedules (Wakes a bot). A bot on another of your
 // machines gets this page too, with that machine's accounts, worktrees and schedules, saved
-// there (LinkedBot.tsx). Leaving it with something Save would change asks what becomes of it.
+// there (LinkedBot.tsx). One your team shares starts with what everyone's copy is told, and has
+// Team memory too (BotTeam.tsx); one of the team's you have no copy of opens here to add yours.
+// Leaving it with something Save would change asks what becomes of it.
 
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { botHome, botMoveStatus, botOp, cancelBotMove, teamBotOp } from '../api';
 import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botOfSession, botUnsaved } from '../bots';
-import { closeBotDialog, holdBotPage, leaveBotPage, stayOnBotPage, useLeavingBotPage, type BotOfSession } from '../botDialog';
+import { closeBotDialog, holdBotPage, leaveBotPage, openingTab, openTeamBot, stayOnBotPage, useLeavingBotPage, type BotOfSession, type BotTab } from '../botDialog';
 import { tildePath } from '../format';
 import { useLatest } from '../latest';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
+import { refreshTeamBots, sharedWords, teamBotOf, toAdd, useBotTeams, useTeamBots } from '../teamBots';
+import { ALL_PROJECTS } from '../quick';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
-import type { Board, Bot, BotHomePlan, BotItem, DevicesView, Lane, PendingMove, StartPlace } from '../types';
+import type { Board, Bot, BotHomePlan, BotItem, DevicesView, Lane, PendingMove, StartPlace, TeamBot } from '../types';
 import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork, type BotPause } from './BotFace';
 import { FaceButton, useBotFace } from './BotFacePicker';
+import { BotMemory, BotTeam, Part, People, SharedInstructions, StopSharing } from './BotTeam';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, Select, Tabs } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Select, SessionEmblem, Tabs } from './primitives';
 import { useBotWatch } from './useBotWatch';
 
 // Each says what it is, with no label beside it.
@@ -44,8 +49,17 @@ const FRESH: { id: string; label: string }[] = [
   { id: '7d', label: 'New session after a week' },
 ];
 
+/** What its sessions do without asking. */
+const ACCESS = [
+  { id: 'ask', label: 'Ask before it changes anything' },
+  { id: '', label: 'Its account’s permissions' },
+];
+
 /** What a bot never does, whatever it may: said with what it may. */
 const NEVER = 'Whatever it may do, a bot never reviews or approves a PR, removes a worktree or archives a session, and merges a PR only on your pick.';
+
+/** What its standing prompt is for, while it's empty. */
+const HINT = "Who it is, what it looks after and how: each of its sessions starts from this, before what's sent to it. What a schedule asks of it now goes in that schedule.";
 
 /** What a bot is, over a new one's settings. */
 const NEW_BOT_LEDE = "An agent with a name of its own that keeps one session going for you, woken by its schedules and by what's sent to it. Or just start a session and ask it to make the bot you want.";
@@ -111,6 +125,14 @@ function newBotOf({ session, lane }: BotOfSession['of'], lanes: readonly Lane[])
   return { ...newBot(''), ...botOfSession(session, lane, lanes) };
 }
 
+/** A copy of a team's bot to add: who it is comes from the team, and it asks before it changes
+ *  anything until you say otherwise. It starts in the project's main checkout, where it has one. */
+function newCopy(of: TeamBot, lanes: readonly Lane[]): Bot {
+  const here = lanes.filter((l) => l.project === of.project && l.origin === 'main' && !l.device && !!l.path);
+  const main = here.reduce<Lane | undefined>((a, l) => (a && a.lastActivity >= l.lastActivity ? a : l), undefined);
+  return { ...newBot(main?.path ?? ''), name: of.name, emoji: of.emoji, prompt: of.prompt, slug: slugOf(of.name), asksFirst: true };
+}
+
 /** Where the page's way back goes, by name, and showing its bot's conversation. */
 export interface BotPagePlace {
   back: string;
@@ -122,15 +144,15 @@ export function botPageOf({ back, onConversation }: BotPagePlace) {
   return { back, end: onConversation && <Button variant="ghost" size="sm" onClick={onConversation}>Open conversation</Button> };
 }
 
-type BotTab = 'settings' | 'work' | 'team';
-
 export interface BotDialogProps {
   page: BotPagePlace;
   /** The bot to change, or none for a new one. */
   bot: BotItem | null;
   /** The session of yours a new one is made of, which goes on as its first. */
   from?: BotOfSession['of'];
-  /** It was made of that session. */
+  /** The team's bot yours is to be a copy of. */
+  adding?: TeamBot;
+  /** It was made of that session, or added. */
   onMade?: () => void;
   devices?: DevicesView | null;
   board: Board;
@@ -145,9 +167,9 @@ export interface BotDialogProps {
   linked?: LinkedSettings;
 }
 
-export function BotDialog({ page, bot, from, onMade, board, devices, now, folder = '', onMoved, onShowSchedule, linked }: BotDialogProps) {
+export function BotDialog({ page, bot, from, adding, onMade, board, devices, now, folder = '', onMoved, onShowSchedule, linked }: BotDialogProps) {
   // As a new one starts out: what you write over it is yours to lose.
-  const [blank] = useState(() => (from ? newBotOf(from, board.lanes) : newBot(folder)));
+  const [blank] = useState(() => (adding ? newCopy(adding, board.lanes) : from ? newBotOf(from, board.lanes) : newBot(folder)));
   const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : blank));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
@@ -156,25 +178,27 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
   const { worktree } = choices;
   const nameRef = useRef<HTMLInputElement>(null);
   // A new one is named first; one there is takes the keyboard as a page does.
-  const isNew = !bot;
+  const isNew = !bot && !adding;
   useEffect(() => { if (isNew) nameRef.current?.focus(); }, [isNew]);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
-  const [tab, setTab] = useState<BotTab>('settings');
-  const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked);
+  const [tab, setTab] = useState<BotTab>(openingTab);
+  const team = teamBotOf(useTeamBots(), bot) ?? adding;
+  const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked || !!adding);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
-  // Delete bot… asks over them, these settings kept as they are to go back to.
-  const [deleting, setDeleting] = useState(false);
+  // Delete bot… and Stop sharing… ask over them, these settings kept as they are to go back to.
+  const [asking, setAsking] = useState<'delete' | 'stop' | null>(null);
   const [moving, setMoving] = useState('');
   const pending = usePendingMove(bot?.id, setError);
 
   // Saved here, a picture drawn here and picked is its face, while its face is a picture, and what
   // it keeps watch over follows the bot as it's saved, a new one by the id it was given.
   const saveHere = (b: Bot) => botOp(from ? { op: 'adopt', bot: b, session: from.session.key } : { op: 'save', bot: b }, b.drawn != null ? face.chosen : null).then((done) => watch.apply(done && 'slug' in done ? done.id : b.id));
+  const add = adding && ((b: Bot) => teamBotOp({ op: 'add', room: adding.room, id: adding.id, version: adding.version, bot: b }).then(() => refreshTeamBots()));
   const save = () => {
     setBusy(true);
     setError(null);
     const saved = { ...draft, name: draft.name.trim(), slug };
-    (linked?.save ?? saveHere)(saved).then(
+    (linked?.save ?? add ?? saveHere)(saved).then(
       () => {
         setBusy(false);
         closeBotDialog();
@@ -192,7 +216,7 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
   // waits here: closing would lose it.
   const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed, picture: face.chosen != null });
   // A new one holds something once you name it or tell it anything.
-  const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt));
+  const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt || !!draft.own));
   useEffect(() => holdBotPage(() => holds.current()), [holds]);
   const leaving = useLeavingBotPage();
   const savable = !!draft.name.trim() && !!draft.prompt.trim();
@@ -204,13 +228,14 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
   // Its schedules paused or not, under Woken by: saved with the rest.
   const pause = (b: BotItem): BotPause => ({ paused: draft.paused, saved: draft.paused === b.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) });
 
+  const words = pageWords({ bot, from, adding, linked });
   // What's asked over the page, which stays as it was left under it.
   const over = () => {
     if (linked?.over) return linked.over;
     if (pending && bot) return <PendingMoveDialog bot={bot} pending={pending} onMoved={onMoved} />;
     if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
-    if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} machine={linked?.machine} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
-    if (leaving) return <LeaveBotPage name={bot ? bot.name : draft.name.trim() || 'the new bot'} isNew={!bot} busy={busy} savable={savable} onSave={save} />;
+    if (asking && bot) return <AskedFirst what={asking} bot={bot} board={board} machine={linked?.machine} onBack={() => setAsking(null)} />;
+    if (leaving) return <LeaveBotPage bot={bot} draft={draft} make={words.make} busy={busy} savable={savable} onSave={save} />;
     return null;
   };
   return (
@@ -218,11 +243,8 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
     <Dialog
       page={botPageOf(page)}
       className="ca-scheddlg ca-botdlg"
-      title={bot ? 'Bot settings' : 'New bot'}
-      // What a bot is, said once and short, as one is made, with the way round all these settings:
-      // a session with Codealong's skill makes one from what you ask (`codealong bot add`). Where
-      // one on another machine lives.
-      lede={bot ? linked?.lede : from ? `Your session “${from.session.title}” goes on as its first, with its conversation, where it is. The ones after it start where you say here, from its notes.` : NEW_BOT_LEDE}
+      title={words.title}
+      lede={words.lede}
       busy={busy}
       onClose={leaveBotPage}
       onSubmit={save}
@@ -231,7 +253,7 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
           <span className="ca-form-error">{error}</span>
         ) : bot ? (
           // Asks first, saying what goes with it (BotDelete.tsx).
-          <Button variant="ghost" size="sm" onClick={() => setDeleting(true)}>
+          <Button variant="ghost" size="sm" onClick={() => setAsking('delete')}>
             Delete bot…
           </Button>
         ) : undefined
@@ -242,42 +264,47 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
             Cancel
           </Button>
           <Button variant="primary" size="sm" type="submit" disabled={busy || !savable}>
-            {bot ? 'Save' : 'Make bot'}
+            {words.make}
           </Button>
         </>
       }
     >
       <div className="ca-dialog-body ca-scheddlg-body">
+        {isNew && !from && <TeamOffers />}
         <div className="ca-botdlg-who">
-          <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} linked={!!linked} />
+          <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} linked={!!linked} fixed={adding && 'Its face, as the team shares it'} />
           <div className="ca-botdlg-names">
-            <input ref={nameRef} className="ca-botdlg-name" aria-label="Its name" title="Its name" value={draft.name} spellCheck={false} placeholder="Name it" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <label className="ca-botdlg-handle" title="What it's named by in a command or a message">
-              <code>{BOT_PREFIX}</code>
-              <input
-                aria-label="What it's named by in a command or a message"
-                readOnly={!!linked}
-                value={slug}
-                spellCheck={false}
-                placeholder="security"
-                onChange={(e) => {
+            <input ref={nameRef} className="ca-botdlg-name" aria-label="Its name" title="Its name" value={draft.name} readOnly={!!adding || (!!linked && !!draft.shared)} spellCheck={false} placeholder="Name it" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            {adding ? (
+              <span className="ca-botdlg-by">{sharedWords(adding)}</span>
+            ) : (
+              <Handle
+                slug={slug}
+                fixed={!!linked}
+                onSlug={(next) => {
                   setSlugTouched(true);
-                  setDraft({ ...draft, slug: e.target.value.toLowerCase() });
+                  setDraft({ ...draft, slug: next });
                 }}
               />
-            </label>
+            )}
           </div>
         </div>
-        {bot && <DialogTop bot={bot} tab={tab} onTab={setTab} />}
-        {tab === 'team' && bot ? (
-          <BotTeam draft={draft} setDraft={setDraft} project={worktree?.project} />
-        ) : tab === 'work' && bot ? (
-          <div className="ca-botface ca-botdlg-work">
-            {linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />}
-          </div>
-        ) : (
-          <BotSettings bot={bot} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} now={now} onMove={setMoving} />
-        )}
+        {(bot || adding) && <DialogTop bot={bot} team={team} tab={tab} onTab={setTab} />}
+        <BotPart
+          tab={tab}
+          bot={bot}
+          team={team}
+          adding={!!adding}
+          linked={!!linked}
+          unsaved={!!bot && unsaved(bot)}
+          now={now}
+          project={worktree?.project}
+          draft={draft}
+          setDraft={setDraft}
+          onStop={() => setAsking('stop')}
+          work={() => bot && (linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />)}
+          settings={<BotSettings bot={bot} shared={!!adding || !!bot?.shared} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} now={now} onMove={setMoving} />}
+        />
       </div>
     </Dialog>
     {over()}
@@ -285,8 +312,66 @@ export function BotDialog({ page, bot, from, onMade, board, devices, now, folder
   );
 }
 
+/** The page's title, what its button does, and what's said under it: what a bot is, said once and short, as one is made,
+ *  with the way round all these settings (a session with Codealong's skill makes one from what you
+ *  ask, `codealong bot add`); where one on another machine lives. */
+function pageWords({ bot, from, adding, linked }: Pick<BotDialogProps, 'bot' | 'from' | 'adding' | 'linked'>): { title: string; make: string; lede?: string } {
+  if (bot) return { title: 'Bot settings', make: 'Save', lede: linked?.lede };
+  if (adding) return { title: 'Add a team bot', make: 'Add your copy' };
+  return { title: 'New bot', make: 'Make bot', lede: from ? `Your session “${from.session.title}” goes on as its first, with its conversation, where it is. The ones after it start where you say here, from its notes.` : NEW_BOT_LEDE };
+}
+
+/** What it's named by in a command or a message. */
+function Handle({ slug, fixed, onSlug }: { slug: string; fixed: boolean; onSlug: (slug: string) => void }) {
+  const what = "What it's named by in a command or a message";
+  return (
+    <label className="ca-botdlg-handle" title={what}>
+      <code>{BOT_PREFIX}</code>
+      <input aria-label={what} readOnly={fixed} value={slug} spellCheck={false} placeholder="security" onChange={(e) => onSlug(e.target.value.toLowerCase())} />
+    </label>
+  );
+}
+
+interface BotPartProps {
+  tab: BotTab;
+  bot: BotItem | null;
+  /** The bot as its team shares it, for your copy of one or one being added. */
+  team?: TeamBot;
+  adding: boolean;
+  linked: boolean;
+  unsaved: boolean;
+  now: number;
+  project?: string;
+  draft: Bot;
+  setDraft: (b: Bot) => void;
+  onStop: () => void;
+  work: () => ReactNode;
+  settings: ReactNode;
+}
+
+/** What the page's tab shows: a bot being added has only what its team shares of it, to read. */
+function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, draft, setDraft, onStop, work, settings }: BotPartProps) {
+  const you = useBotTeams().find((t) => t.project === project)?.you;
+  if (tab === 'memory' && team) return <BotMemory team={team} now={now} readOnly={adding} />;
+  if (tab === 'team' && adding && team) return <div className="ca-teambot"><Part title="Who has a copy"><People team={team} now={now} /></Part></div>;
+  if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} you={linked ? undefined : you} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} />;
+  if (tab === 'work' && bot) return <div className="ca-botface ca-botdlg-work">{work()}</div>;
+  if (!adding && !bot?.shared) return settings;
+  return (
+    <>
+      <SharedInstructions bot={bot} draft={draft} setDraft={setDraft} team={team} locked={linked} />
+      <Part title="Your copy only"><p>{adding ? 'It runs on this computer and your accounts, and only you start it.' : 'Where it works, what it runs on, and anything you want to add to the instructions.'}</p></Part>
+      {settings}
+      {adding && <p className="ca-schedinsp-note">Its schedules stay with whoever made them. Yours starts with none.</p>}
+    </>
+  );
+}
+
 interface BotSettingsProps {
   bot: BotItem | null;
+  /** It's a copy of a bot the team shares: what's written here is what you add to the team's
+   *  instructions (BotTeam.tsx `SharedInstructions`), for it alone. */
+  shared: boolean;
   draft: Bot;
   setDraft: Dispatch<SetStateAction<Bot>>;
   choices: ReturnType<typeof useBotChoices>;
@@ -300,7 +385,7 @@ interface BotSettingsProps {
 
 /** Its Settings tab, all a new one has: where it starts, on what and with which standing prompt, how
  *  long a session goes on, what it keeps watch over and what it may do. */
-function BotSettings({ bot, draft, setDraft, choices, watch, linked, devices, now, onMove }: BotSettingsProps) {
+function BotSettings({ bot, shared, draft, setDraft, choices, watch, linked, devices, now, onMove }: BotSettingsProps) {
   const { worktree } = choices;
   return (
     <>
@@ -327,13 +412,13 @@ function BotSettings({ bot, draft, setDraft, choices, watch, linked, devices, no
         account={draft.account}
         model={draft.model ?? ''}
         effort={draft.effort ?? ''}
-        prompt={draft.prompt}
+        prompt={shared ? (draft.own ?? '') : draft.prompt}
         defaultPrompt=""
-        label="Its standing prompt"
-        hint="Who it is, what it looks after and how: each of its sessions starts from this, before what's sent to it. What a schedule asks of it now goes in that schedule."
+        label={shared ? 'What you add to its instructions' : 'Its standing prompt'}
+        hint={shared ? 'Your own additions to its instructions (optional)' : HINT}
         autoTitle="An account with room, picked again whenever a session of it starts."
         onAgent={(account, model, effort) => setDraft({ ...draft, account, model: model || null, effort: effort || null })}
-        onPrompt={(prompt) => setDraft({ ...draft, prompt })}
+        onPrompt={(text) => setDraft(shared ? { ...draft, own: text } : { ...draft, prompt: text })}
       />
       <div className="ca-botdlg-options">
         {!linked && <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />}
@@ -362,19 +447,37 @@ function BotSettings({ bot, draft, setDraft, choices, watch, linked, devices, no
             onPick={(helperDevice) => setDraft({ ...draft, helperDevice })}
           />
         )}
+        {/* A copy of the team's says it, as one that was told to ask does; its home's to change. */}
+        {(shared || draft.asksFirst) && !linked && (
+          <Select
+            label="Permissions"
+            title="Ask before it changes anything has every session of it ask first, whatever its account's settings start one in"
+            value={draft.asksFirst ? 'ask' : ''}
+            options={ACCESS}
+            onPick={(access) => setDraft({ ...draft, asksFirst: access === 'ask' })}
+          />
+        )}
         <BotMay draft={draft} setDraft={setDraft} />
-        {!bot && <TeamCanAsk draft={draft} setDraft={setDraft} project={worktree?.project} />}
+        {!bot && !shared && <TeamCanAsk draft={draft} setDraft={setDraft} project={worktree?.project} />}
       </div>
     </>
   );
 }
 
+/** Asked before it's deleted, or no longer shared. */
+function AskedFirst({ what, bot, board, machine, onBack }: { what: 'delete' | 'stop'; bot: BotItem; board: Board; machine?: string; onBack: () => void }) {
+  if (what === 'stop') return <StopSharing bot={bot} onBack={onBack} />;
+  return <BotDeleteDialog bot={bot} board={board} machine={machine} onBack={onBack} onDone={closeBotDialog} />;
+}
+
 /** Asked as you leave its settings with something Save would change. */
-function LeaveBotPage({ name, isNew, busy, savable, onSave }: { name: string; isNew: boolean; busy: boolean; savable: boolean; onSave: () => void }) {
+function LeaveBotPage({ bot, draft, make, busy, savable, onSave }: { bot: BotItem | null; draft: Bot; make: string; busy: boolean; savable: boolean; onSave: () => void }) {
+  const isNew = !bot;
+  const name = bot?.name ?? (draft.name.trim() || 'the new bot');
   return (
     <Dialog
-      title={isNew ? 'Make this bot?' : 'Save your changes?'}
-      lede={isNew ? `You haven’t made ${name} yet.` : `You changed the settings of ${name}.`}
+      title={isNew ? (make === 'Make bot' ? 'Make this bot?' : 'Add your copy?') : 'Save your changes?'}
+      lede={isNew ? make === 'Make bot' ? `You haven’t made ${name} yet.` : `You haven’t added ${name} yet.` : `You changed the settings of ${name}.`}
       busy={busy}
       onClose={stayOnBotPage}
       aside={<Button variant="ghost" size="sm" disabled={busy} onClick={closeBotDialog}>Discard</Button>}
@@ -384,7 +487,7 @@ function LeaveBotPage({ name, isNew, busy, savable, onSave }: { name: string; is
             Keep editing
           </Button>
           <Button variant="primary" size="sm" disabled={busy || !savable} onClick={onSave}>
-            {isNew ? 'Make bot' : 'Save'}
+            {make}
           </Button>
         </>
       }
@@ -441,8 +544,33 @@ function TeamCanAsk({ draft, setDraft, project }: TeamCanAskProps) {
   );
 }
 
-/** Its Team tab: what its project's team can do with it. */
-function BotTeam({ draft, setDraft, project }: TeamCanAskProps) {
+/** The team's bots you have no copy of, over a new one's settings. */
+function TeamOffers() {
+  const offers = toAdd(useTeamBots(), ALL_PROJECTS);
+  if (!offers.length) return null;
+  return (
+    <>
+      <Part title="Shared by your team">
+        <div role="list" aria-label="Shared by your team">
+          {offers.map((b) => (
+            <div key={b.id} role="listitem" className="ca-teambot-row">
+              <span className="ca-teambot-offer" aria-hidden="true">{b.emoji ? <SessionEmblem emblem={{ emoji: b.emoji, name: b.name }} of={b.id} size={20} /> : <Icon name="robot" size={18} />}</span>
+              <div>
+                <strong>{b.name}</strong>
+                <span>{sharedWords(b)}</span>
+              </div>
+              <Button size="sm" onClick={() => openTeamBot(b)}>Add your copy</Button>
+            </div>
+          ))}
+        </div>
+      </Part>
+      <h4 className="ca-label ca-teambot-head">Or make a new one</h4>
+    </>
+  );
+}
+
+/** What its project's team can do with your copy, in its Team tab. */
+function TeamAsks({ draft, setDraft, project }: TeamCanAskProps) {
   return (
     <section className="ca-botdlg-team">
       <TeamCanAsk draft={draft} setDraft={setDraft} project={project} />
@@ -456,7 +584,7 @@ function BotTeam({ draft, setDraft, project }: TeamCanAskProps) {
 }
 
 /** The page's tabs, for a bot there is. */
-function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: BotTab; onTab: (t: BotTab) => void }) {
+function DialogTop({ bot, team, tab, onTab }: { bot: BotItem | null; team?: TeamBot; tab: BotTab; onTab: (t: BotTab) => void }) {
   return (
     <div className="ca-botdlg-top">
       <Tabs
@@ -466,8 +594,9 @@ function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: BotTab; onTab: (t: 
         onPick={onTab}
         tabs={[
           { id: 'settings', label: 'Settings', title: 'Who it is, where it works and what it may do' },
-          { id: 'work', label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' },
-          { id: 'team', label: 'Team', title: 'Whether its project’s team can ask it' },
+          ...(bot ? [{ id: 'work' as const, label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' }] : []),
+          { id: 'team', label: 'Team', title: team ? 'Who has a copy' : 'Whether its project’s team can ask it, and sharing it with them' },
+          ...(team ? [{ id: 'memory' as const, label: 'Team memory', count: team.memory.length || null, title: 'What every copy knows' }] : []),
         ]}
       />
     </div>
