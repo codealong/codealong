@@ -1,14 +1,17 @@
 //! Session-scoped raw transcript export for Codex (`harness::Export`).
 //!
-//! Discovers both plain `.jsonl` and compressed `.jsonl.zst` rollouts in `sessions/` and
-//! `archived_sessions/`, plus child subagent/guardian rollouts whose `session_meta` links back
-//! to the parent thread (`source.subagent.thread_spawn.parent_thread_id` or `parent_thread_id`).
+//! Discovers both plain `.jsonl` and compressed `.jsonl.zst` main rollouts in `sessions/` and
+//! `archived_sessions/`, plus plain `.jsonl` child subagent/guardian rollouts whose `session_meta`
+//! links back to the parent thread (`source.subagent.thread_spawn.parent_thread_id` or
+//! `parent_thread_id`). Lineage headers are cached by `(path, mtime, size)` and directory scans
+//! are shared across sessions within a short TTL window so background passes stay lightweight.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -18,6 +21,22 @@ use crate::config::AccountCfg;
 use crate::harness::{files_fingerprint, read_file_blob, Export, ExportedBlob};
 use crate::model::Session;
 use crate::procs;
+use crate::util::mtime_ms;
+
+const INDEX_TTL: Duration = Duration::from_secs(15);
+
+struct AccountRolloutIndex {
+    scanned_at: Instant,
+    /// Plain `.jsonl` rollout `(path -> (mtime_ms, size, Option<(child_id, parent_id)>))`.
+    lineage_by_path: HashMap<PathBuf, (i64, u64, Option<(String, String)>)>,
+    /// Direct parent_thread_id -> Vec<(child_id, path)>.
+    children_by_parent: HashMap<String, Vec<(String, PathBuf)>>,
+}
+
+fn index_cache() -> &'static Mutex<HashMap<PathBuf, AccountRolloutIndex>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, AccountRolloutIndex>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 fn main_rollouts(account: &AccountCfg, id: &str) -> Vec<PathBuf> {
     let plain = format!("-{id}.jsonl");
@@ -56,32 +75,66 @@ fn rollout_lineage(path: &Path) -> Option<(String, String)> {
     Some((child.to_string(), parent.to_string()))
 }
 
-/// Discovers descendant Codex subagent rollouts whose `session_meta` ancestor chain leads to `root_id`.
-fn subagent_rollouts(account: &AccountCfg, root_id: &str) -> Vec<(String, PathBuf)> {
-    let mut nodes: Vec<(String, String, PathBuf)> = Vec::new();
+fn refresh_account_index(home: &Path, entry: &mut AccountRolloutIndex) {
+    let mut live_paths = HashSet::new();
+    let mut children_by_parent: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
     for root in ["sessions", "archived_sessions"] {
-        walk_files(&account.home_path().join(root), 4, &mut |p| {
-            if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl")) {
-                if let Some((child, parent)) = rollout_lineage(p) {
-                    nodes.push((child, parent, p.to_path_buf()));
+        walk_files(&home.join(root), 4, &mut |p| {
+            if !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl")) {
+                return;
+            }
+            let pb = p.to_path_buf();
+            let Ok(meta) = std::fs::metadata(&pb) else { return };
+            let mtime = mtime_ms(&pb).unwrap_or(0);
+            let len = meta.len();
+            live_paths.insert(pb.clone());
+            let lineage = match entry.lineage_by_path.get(&pb) {
+                Some((m, l, cached)) if *m == mtime && *l == len => cached.clone(),
+                _ => {
+                    let parsed = rollout_lineage(&pb);
+                    entry.lineage_by_path.insert(pb.clone(), (mtime, len, parsed.clone()));
+                    parsed
                 }
+            };
+            if let Some((child, parent)) = lineage {
+                children_by_parent.entry(parent).or_default().push((child, pb));
             }
         });
     }
-    let parent_of: HashMap<&str, &str> = nodes.iter().map(|(c, p, _)| (c.as_str(), p.as_str())).collect();
+    entry.lineage_by_path.retain(|p, _| live_paths.contains(p));
+    entry.children_by_parent = children_by_parent;
+    entry.scanned_at = Instant::now();
+}
+
+/// Discovers descendant plain `.jsonl` Codex subagent rollouts for `root_id` using the cached
+/// per-account lineage index.
+fn subagent_rollouts(account: &AccountCfg, root_id: &str) -> Vec<(String, PathBuf)> {
+    let home = account.home_path();
+    let Ok(mut cache) = index_cache().lock() else { return Vec::new() };
+    let entry = cache.entry(home.clone()).or_insert_with(|| AccountRolloutIndex {
+        scanned_at: Instant::now() - INDEX_TTL - Duration::from_secs(1),
+        lineage_by_path: HashMap::new(),
+        children_by_parent: HashMap::new(),
+    });
+    if entry.scanned_at.elapsed() >= INDEX_TTL {
+        refresh_account_index(&home, entry);
+    }
     let mut out = Vec::new();
-    for (child, _, path) in &nodes {
-        let mut cur = child.as_str();
-        let mut seen = HashSet::new();
-        while let Some(&p) = parent_of.get(cur) {
-            if p == root_id {
-                out.push((child.clone(), path.clone()));
-                break;
+    let mut queue = vec![root_id.to_string()];
+    let mut seen = HashSet::from([root_id.to_string()]);
+    let mut idx = 0usize;
+    while idx < queue.len() {
+        let cur = queue[idx].clone();
+        idx += 1;
+        if let Some(children) = entry.children_by_parent.get(&cur) {
+            for (child, path) in children {
+                if path.is_file() {
+                    out.push((child.clone(), path.clone()));
+                }
+                if seen.insert(child.clone()) {
+                    queue.push(child.clone());
+                }
             }
-            if !seen.insert(cur) {
-                break;
-            }
-            cur = p;
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -143,7 +196,6 @@ mod tests {
             "{\"type\":\"session_meta\",\"payload\":{\"id\":\"sub1\",\"source\":{\"subagent\":{\"thread_spawn\":{\"parent_thread_id\":\"t1\"}}}}}\n{\"type\":\"message\",\"text\":\"subagent work\"}\n",
         ).unwrap();
         std::fs::write(dir.join("rollout-2026-12-22T01-00-00-t2.jsonl"), "{\"type\":\"other\"}\n").unwrap();
-        // Compressed rollout discovery (not silently skipped).
         std::fs::write(dir.join("rollout-2026-09-30T10-00-00-t3.jsonl.zst"), b"not-valid-zst").unwrap();
 
         let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
@@ -157,8 +209,6 @@ mod tests {
         assert_eq!(blobs[1].logical_path, "raw/subagents/sub1.jsonl");
         assert!(String::from_utf8_lossy(&blobs[1].bytes).contains("subagent work"));
 
-        // `.jsonl.zst` rollout is discovered by fingerprint (never silently omitted) and fails
-        // cleanly if decompression fails rather than uploading unscrubbed binary bytes.
         let mut s3 = session("codex:codex:t3");
         s3.id = "t3".into();
         assert!(Codex.export_fingerprint(&account, &s3).is_some());

@@ -15,8 +15,9 @@ pub const DEFAULT_IDLE_MINUTES: u32 = 10;
 pub const DEFAULT_MAX_PATCH_BYTES: u64 = 2 * 1024 * 1024;
 /// Default prefix under a target bucket or folder.
 pub const DEFAULT_PREFIX: &str = "codealong/v1";
-/// Default gitignored env files scrubbed for exact secret values inside a project worktree.
-pub const DEFAULT_ENV_REDACT_FILES: [&str; 3] = [".env", ".env.local", ".env.*.local"];
+/// Default gitignored env file patterns scrubbed for exact secret values inside a project
+/// worktree (example/template files such as `.env.example` are skipped automatically).
+pub const DEFAULT_ENV_REDACT_FILES: [&str; 2] = [".env", ".env.*"];
 
 fn default_idle_minutes() -> u32 {
     DEFAULT_IDLE_MINUTES

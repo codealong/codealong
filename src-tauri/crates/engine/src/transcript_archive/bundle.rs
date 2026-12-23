@@ -5,7 +5,7 @@
 //!   `project=<slug>/snapshots/dt=YYYY-MM-DD/<session_uid>/rev-<0001>-<ts_ms>.manifest.json`
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::git_state::GitSnapshot;
 use super::redact::{scrub_plain_string, scrub_text, RedactOptions, RedactionReport, RULESET_VERSION};
-use super::select::project_slug;
+use super::select::{canonical_or_clean, project_slug};
 use super::store::StoredStartGit;
 use crate::boundary;
 use crate::config::{ArchiveTargetCfg, Config, ProjectArchiveCfg, ProjectCfg, RedactMode};
@@ -170,12 +170,24 @@ fn origin_uid_from_key(key: &str) -> Option<String> {
     Some(raw.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect())
 }
 
-/// True when `session` no longer owns `lane`'s current git checkout / PR: either marked `earlier`
-/// by reusable-worktree tracking (`board.rs`), or already `archived` on a reusable worktree / a
-/// worktree where a newer non-archived session has taken over.
+/// True when `session` no longer owns `lane`'s current git checkout / PR:
+/// - marked `earlier` by reusable-worktree tracking (`board.rs`),
+/// - already `archived` on a reusable worktree or a lane where a newer non-archived session exists,
+/// - its worktree was removed and it was folded under its repo's main checkout lane (`cwd` is
+///   outside `lane.path`, or `lane.path` exists on disk while `session.cwd` no longer exists).
 pub fn is_detached_from_lane(lane: &Lane, session: &Session) -> bool {
     if session.earlier {
         return true;
+    }
+    if !session.cwd.is_empty() && !lane.path.is_empty() {
+        if let (Some(cwd_c), Some(lane_c)) = (canonical_or_clean(&session.cwd), canonical_or_clean(&lane.path)) {
+            if !cwd_c.starts_with(&lane_c) {
+                return true;
+            }
+        }
+        if Path::new(&lane.path).exists() && !Path::new(&session.cwd).exists() {
+            return true;
+        }
     }
     if !session.archived {
         return false;
@@ -423,9 +435,11 @@ pub fn build(input: BuildInput<'_>) -> Result<PreparedBundle> {
         }
     }
 
-    let lane_branch = (!is_detached_from_lane(input.lane, input.session))
-        .then(|| input.lane.branch.as_deref().filter(|b| !b.is_empty()).map(String::from))
-        .flatten();
+    let lane_branch = if is_detached_from_lane(input.lane, input.session) {
+        input.reused_git.as_ref().and_then(|g| g.branch.clone())
+    } else {
+        input.lane.branch.as_deref().filter(|b| !b.is_empty()).map(String::from)
+    };
     let scrubbed_lane_branch = scrub_opt(lane_branch, input.redact_opts, &mut report)?;
 
     let git = if manifest_only {

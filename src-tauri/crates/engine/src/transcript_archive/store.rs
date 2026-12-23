@@ -358,6 +358,53 @@ impl Store {
             .map_err(Into::into)
     }
 
+    pub fn record_excluded(&self, session_key: &str, dest_key: &str, project: &str, source_fp: &str, scope_fp: &str, reason: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO session_archives (session_key, target, project, revision, source_fp, outcome_fp, status, last_error, attempts, retry_after)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, 'excluded', ?6, 0, 0)
+             ON CONFLICT(session_key, target) DO UPDATE SET
+               project = excluded.project,
+               source_fp = excluded.source_fp,
+               outcome_fp = excluded.outcome_fp,
+               status = 'excluded',
+               last_error = excluded.last_error",
+            params![session_key, dest_key, project, source_fp, scope_fp, reason],
+        )?;
+        Ok(())
+    }
+
+    /// Returns `(failed_count, quarantined_count, latest_error)` for a destination key directly
+    /// from the ledger, so notices persist across backoff windows and quarantined passes until
+    /// every issue for the target actually clears.
+    pub fn destination_issues(&self, dest_key: &str) -> Result<(u64, u64, Option<String>)> {
+        let mut failed = 0u64;
+        let mut quarantined = 0u64;
+        let mut stmt = self.conn.prepare(
+            "SELECT status, COUNT(*) FROM session_archives WHERE target = ?1 AND status IN ('failed', 'quarantined') GROUP BY status",
+        )?;
+        let rows = stmt.query_map([dest_key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        for row in rows.flatten() {
+            match row.0.as_str() {
+                "failed" => failed = row.1,
+                "quarantined" => quarantined = row.1,
+                _ => {}
+            }
+        }
+        let latest = if failed > 0 || quarantined > 0 {
+            self.conn
+                .query_row(
+                    "SELECT last_error FROM session_archives WHERE target = ?1 AND status IN ('failed', 'quarantined') AND last_error IS NOT NULL ORDER BY retry_after DESC LIMIT 1",
+                    [dest_key],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten()
+        } else {
+            None
+        };
+        Ok((failed, quarantined, latest))
+    }
+
     pub fn project_counts(&self, project: &str, dest_key: &str) -> Result<ProjectCounts> {
         let mut out = ProjectCounts::default();
         let mut stmt = self.conn.prepare(

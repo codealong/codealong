@@ -322,7 +322,12 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         <label className="ca-field">
           <span>Transcript archive</span>
           <ProfileSelect value={draft.archiveTarget} profiles={archiveTargetProfiles(archiveTargets, draft.archiveTarget)} onChange={(archiveTarget) => setDraft({ ...draft, archiveTarget })} />
-          <small>Archive scrubbed session transcripts and git diffs to a bucket or folder configured under <code className="ca-ic">[transcript_archive]</code> in config.toml. Boundary-group accounts stay local unless <code className="ca-ic">include_boundary = true</code> is set.</small>
+          <small>
+            Archive scrubbed session transcripts and git diffs to a bucket or folder configured under <code className="ca-ic">[transcript_archive]</code> in config.toml. Boundary-group accounts stay local unless <code className="ca-ic">include_boundary = true</code> is set.
+            {!draft.archiveTarget && draft.original && cfg.projects.find((p) => p.name === draft.original)?.archive && (
+              <> Saving with Off also removes this project’s archive filters and redaction overrides from config.toml.</>
+            )}
+          </small>
         </label>
       )}
       <div className="ca-acct-actions">
