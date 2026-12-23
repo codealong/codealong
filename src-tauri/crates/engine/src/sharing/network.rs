@@ -5,6 +5,7 @@
 
 pub mod botasks;
 pub mod copies;
+pub mod dashboards;
 pub mod links;
 mod mesh;
 mod people;
@@ -37,6 +38,8 @@ struct State {
     asks: Option<botasks::Asks>,
     /// The teammates' questions the board has shown on their PRs (requests.rs `answered_since`).
     shown: requests::Shown,
+    /// The dashboards shared with these teams, from here and by teammates (dashboards.rs).
+    dashboards: dashboards::Shares,
 }
 
 struct Service {
@@ -104,9 +107,10 @@ fn start_service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> 
     // Recover the admission ids of pre-identity teams without changing their
     // signed policy. The original host assigns ids to hosted teams at first sync.
     for r in local.rooms.values_mut() { r.grant_admissions(); }
+    let shares = dashboards::Shares::load(&path);
     let s = Arc::new(Service {
         engine: engine.clone(), path, secret: key.clone(), worker: OnceLock::new(), net: Iroh::for_projects(key)?,
-        state: Mutex::new(State { local, ..State::default() }),
+        state: Mutex::new(State { local, dashboards: shares, ..State::default() }),
     });
     let accept = s.clone();
     std::thread::Builder::new().name("project-listener".into()).spawn(move || accept.listen())?;
@@ -252,13 +256,19 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     result = Some(r.edit_todo(&me, &s.secret, id, edit, mention.unwrap_or_default(), now)?);
                 }
                 TeamChange::Seen { ids } => r.mark_seen(ids),
+                TeamChange::Dashboard { id, shared } => {
+                    if shared { r.share_dashboard(&cfg, project, crate::dashboards::get(&id)?)?; } else { r.dashboards.remove(&id); }
+                    // Read again by the next tick, which says what's shared from now on.
+                    state.dashboards.again();
+                }
                 TeamChange::Publish { options, scope } => {
                     if options.activity {
                         let p = r.publication.preview(&cfg, &engine.board(), options)?;
                         ensure!(p.scope() == scope, "The list of repos changed. Check the preview again.");
                         r.publication = p;
                     } else {
-                        r.publication.options = PublishOptions::default();
+                        r.share_nothing();
+                        state.dashboards.again();
                     }
                     // Invalidate the previous selection in the same durable write. A racing
                     // sync must not republish it after the user has withdrawn consent.
@@ -418,6 +428,9 @@ impl Service {
         if let ProjectRequest::Read { room, session, before } = request {
             return Ok(ProjectReply::Page(self.read(actor, &room, &session, before)?));
         }
+        if let ProjectRequest::Dashboard { room, id } = request {
+            return self.lock().dashboard_page(actor, &room, &id).map(ProjectReply::Dashboard);
+        }
         let mut state = self.lock();
         // Only an actual refusal can end membership. A retryable error (for instance,
         // failing to save a batch) must never revoke access or discard queued messages.
@@ -459,7 +472,7 @@ impl State {
         let id = match &request {
             ProjectRequest::Enroll { room, .. } | ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
                 | ProjectRequest::Deliver { room, .. } => room.clone(),
-            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } => bail!("Not a hosted request."),
+            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } | ProjectRequest::Dashboard { .. } => bail!("Not a hosted request."),
         };
         let mut next = self.local.clone();
         let me = &next.me;
@@ -635,6 +648,7 @@ impl Service {
             self.keep_copies();
             self.bot_asks();
             self.team_asks();
+            self.team_dashboards();
             std::thread::park_timeout(Duration::from_secs(2));
         }
     }

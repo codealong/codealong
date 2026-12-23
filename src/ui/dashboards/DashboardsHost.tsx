@@ -9,7 +9,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { sendToBot } from '../../bots';
 import { below, showContextMenu } from '../../contextMenu';
 import { sectionMenu } from '../../dashboards/menus';
-import { botMessage, isStale, keeperShown, startPrompt, type KeeperShown } from '../../dashboards/model';
+import { botMessage, copyTitle, isCopy, isStale, keeperShown, startPrompt, type KeeperShown } from '../../dashboards/model';
 import type { DashboardsView } from '../../dashboards/useDashboardsView';
 import { agoPhrase, count } from '../../format';
 import { ALL_PROJECTS } from '../../quick';
@@ -24,6 +24,7 @@ import { CustomBody, heardNow, MUTED_MS, pageVersion, type PageAsk } from './Cus
 import { ConfirmDialog, NameDialog } from './DashDialogs';
 import { ItemPanel } from './ItemPanel';
 import { LiveBody, liveOf, type LiveProps } from './LiveSection';
+import { ShareDialog } from './ShareDialog';
 import { FeedBody, ITEMS_SHOWN, ItemsBody, NoteBody, SectionCard, StatsBody } from './Sections';
 
 const PANEL_WIDTH_KEY = 'codealong.dashboardPanelWidth';
@@ -145,7 +146,8 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
           <span>{listed.name}</span>
           <Icon name="chevron-down" size={12} />
         </button>
-        {listed.id.startsWith('@') && <span className="ca-chip"><span>Read only</span></span>}
+        {isCopy(listed) && <Chip title={copyTitle(listed)}><span>Read only</span></Chip>}
+        {listed.team?.kind === 'shared' && <SharedChip trouble={listed.team.trouble} onOpen={() => v.share(listed)} />}
         {listed.project !== v.project && (
           <span className="ca-chip">
             <span>{listed.project}</span>
@@ -175,9 +177,20 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
             Refresh
           </Button>
         )}
-        <Button variant="ghost" size="sm" icon="dots" aria-label={`${listed.name}'s menu`} title={listed.id.startsWith('@') ? 'Choose dashboard' : 'Rename, move, delete'} onClick={() => v.menu(listed)} />
+        <Button variant="ghost" size="sm" icon="dots" aria-label={`${listed.name}'s menu`} title={isCopy(listed) ? 'Choose dashboard' : 'Rename, share, move, delete'} onClick={() => v.menu(listed)} />
       </div>
     </ListBar>
+  );
+}
+
+/** Says a dashboard is shared with its project's team, and when the team's copy isn't as it is now;
+ *  a click has who they are, and stops. */
+function SharedChip({ trouble, onOpen }: { trouble?: string; onOpen: () => void }) {
+  return (
+    <Chip className={trouble && 'ca-dash-tone is-warn'} title={trouble ? `The team has it as it was: ${trouble.replace(/[.]$/, '')}` : 'Your team has a copy to read, which follows this one'} act={onOpen} does="see who, or stop">
+      <Icon name="users" size={12} />
+      <span>{trouble ? 'Shared, behind' : 'Shared'}</span>
+    </Chip>
   );
 }
 
@@ -207,6 +220,13 @@ function Body({ v, listed, children }: { v: DashboardsView; listed: DashListed |
       </div>
     ) : (
       <Reading what={`Reading ${listed.name}…`} place="board" className="ca-board-loading" />
+    );
+  if (d.sections.length === 0 && isCopy(d))
+    return (
+      <div className="ca-dash-empty">
+        <h3>Nothing on it to read yet</h3>
+        <p>What’s written on it shows here as it comes. Live sections and custom pages stay on the computer it’s from.</p>
+      </div>
     );
   if (d.sections.length === 0)
     return (
@@ -245,6 +265,8 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
       return <NameDialog title="Rename dashboard" lede={`${a.d.name}, in ${a.d.project}.`} name={a.d.name} done="Rename" onClose={onClose} onSave={(name) => void v.apply({ op: 'rename', id: a.d.id, name })} />;
     case 'delete':
       return <ConfirmDialog title={`Delete ${a.d.name}?`} lede={`Its ${count(a.d.sections, 'section')} and their earlier versions go with it, and its writers can't write to it any more.`} done="Delete" onClose={onClose} onDo={() => void v.apply({ op: 'delete', id: a.d.id }, `Deleted ${a.d.name}.`)} />;
+    case 'share':
+      return <ShareDialog d={a.d} onChanged={v.dash.again} onSaid={v.toast} onClose={onClose} />;
     case 'remove':
       // The dashboard it was asked on, whichever shows when it's done.
       return <ConfirmDialog title={`Remove ${a.s.title}?`} lede={`It comes off ${d?.id === a.dashboard ? d.name : 'its dashboard'} with its earlier versions, until its writer writes it again.`} done="Remove" onClose={onClose} onDo={() => void v.apply({ op: 'remove', id: a.dashboard, section: a.s.id })} />;
@@ -306,7 +328,7 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
       </button>
     ) : null;
   const card = (body: ReactNode, extra: { count?: string; kind?: ReactNode; more?: ReactNode } = {}) => (
-    <SectionCard s={s} now={now} onMenu={ctx.d?.id.startsWith('@') ? undefined : () => ctx.menu(s)} count={extra.count} kind={extra.kind} more={extra.more}>
+    <SectionCard s={s} now={now} onMenu={ctx.d && isCopy(ctx.d) ? undefined : () => ctx.menu(s)} count={extra.count} kind={extra.kind} more={extra.more}>
       {body}
     </SectionCard>
   );

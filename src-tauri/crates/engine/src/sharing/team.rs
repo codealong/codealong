@@ -40,6 +40,9 @@ pub enum TeamChange {
     Channel { name: String },
     Post { post: TeamPost },
     Seen { ids: Vec<String> },
+    /// Shares a dashboard of the project's with the team, by its own id, or no longer does
+    /// (network/dashboards.rs).
+    Dashboard { id: String, shared: bool },
     Leave,
 }
 
@@ -160,6 +163,10 @@ pub(super) struct Room {
     /// message: apart from `seen`, as reading one isn't answering it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub answered: BTreeSet<String>,
+    /// The dashboards of the project you share with the team (network/dashboards.rs), by their own
+    /// ids. Here rather than in the dashboards: leaving the team ends it, and joining again shares none.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub dashboards: BTreeSet<String>,
     pub waiting: Option<(String, String)>,
     pub revoked: bool,
 }
@@ -189,6 +196,9 @@ pub(super) struct Live {
     pub desktop_names: BTreeMap<String, String>,
     /// This computer's bots the team may ask (network/botasks.rs `offered`), said in its presence.
     pub bots: Vec<SharedBot>,
+    /// The dashboards this computer shares with the team, said there too; none until they're read
+    /// (network/dashboards.rs `Service::publish_dashboards`).
+    pub dashboards: Option<Vec<SharedDashboard>>,
 }
 
 impl Live {
@@ -209,14 +219,14 @@ impl Live {
     }
 
     /// What this computer says of itself to the team: where a window of it is looking and whether
-    /// it's typing, while it is, and always the bots the team may ask here.
+    /// it's typing, while it is, and always the bots the team may ask here and the dashboards shared.
     pub fn presence(&self, now: i64) -> TeamPresence {
-        let bots = self.bots.clone();
-        let Some((at, focus)) = &self.focus else { return TeamPresence { bots, ..TeamPresence::default() } };
+        let always = TeamPresence { bots: self.bots.clone(), dashboards: self.dashboards.clone(), ..TeamPresence::default() };
+        let Some((at, focus)) = &self.focus else { return always };
         if !(0..6_000).contains(&(now - at)) || matches!(focus.looking, Some(TeamTopic::Direct { .. })) {
-            return TeamPresence { bots, ..TeamPresence::default() };
+            return always;
         }
-        TeamPresence { bots, ..focus.clone() }
+        TeamPresence { looking: focus.looking.clone(), typing: focus.typing, ..always }
     }
 
     pub fn activity(&self, now: i64) -> Vec<TeamActivity> {
@@ -293,7 +303,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), seen: BTreeSet::new(),
+            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), dashboards: BTreeSet::new(), seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }
@@ -392,6 +402,12 @@ impl Room {
             _ => bail!("Unknown project change."),
         }
         Ok(None)
+    }
+
+    /// Stop sharing my work: what this computer publishes, and its dashboards.
+    pub fn share_nothing(&mut self) {
+        self.publication.options = PublishOptions::default();
+        self.dashboards.clear();
     }
 
     pub fn mark_seen(&mut self, ids: Vec<String>) {

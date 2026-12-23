@@ -24,7 +24,7 @@ import { followPrLink } from '../ui/PrLink';
 import { useDashboards, type DashboardsHandle } from './useDashboards';
 
 /** A dialog the view asked for. */
-export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'remove'; dashboard: string; s: DashSection };
+export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'share'; d: DashListed } | { kind: 'remove'; dashboard: string; s: DashSection };
 
 /** The dashboards under the Dashboards view in the sidebar (model.ts `sideDashboardsOf`). */
 export interface SideDashboards {
@@ -75,6 +75,8 @@ export interface DashboardsView {
    *  pointer, or dropped from a button at `at`. */
   menu: (d: DashListed | null, at?: { x: number; y: number }) => void;
   refresh: (d: { id: string; keeper?: Dashboard['keeper']; name: string }) => void;
+  /** Asks who on the project's team would have a dashboard, to share it or stop. */
+  share: (d: DashListed) => void;
   /** Shows a dashboard in the view, in its project (`dashboardHome`); nothing while they're off. */
   show: (id: string, project: string) => void;
   /** Follows a link a dashboard wrote: a web page in the browser, a PR, session or todo here. */
@@ -141,7 +143,9 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
         rename: (x) => ask({ kind: 'rename', d: x }),
         // An unpinned one leaves the sidebar but while Dashboards shows, which the toast says.
         pin: (x, pinned) => void apply({ op: 'pin', id: x.id, pinned }, pinned ? undefined : `Unpinned ${x.name}: the sidebar lists it while Dashboards shows.`),
-        move: (x, project) => void apply({ op: 'project', id: x.id, project }, `Moved ${x.name} to ${project}.`),
+        share: (x) => ask({ kind: 'share', d: x }),
+        // A team has only its own project's, which the toast says of one that leaves it.
+        move: (x, project) => void apply({ op: 'project', id: x.id, project }, `Moved ${x.name} to ${project}.${x.team?.kind === 'shared' ? ` ${x.project}’s team no longer has it.` : ''}`),
         refresh: (x) => refresh(x),
         remove: (x) => ask({ kind: 'delete', d: x }),
       }),
@@ -193,6 +197,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     setAsking,
     menu,
     refresh,
+    share: (d) => ask({ kind: 'share', d }),
     show,
     showRef,
     start,

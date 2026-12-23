@@ -1577,12 +1577,15 @@ calls! {
     fn dashboards_list(c, project: String) -> Result<Vec<dashboards::Listed>, String> {
         let now = util::now_ms();
         let mut list = dashboards::list(&project, now);
+        // Teammates' are for a person to read: an agent is told only which of these a team has.
+        crate::sharing::network::dashboards::list(&project, &mut list, team_caller(c).is_ok(), now);
         list.extend(c.peers.remote_dashboard_list(&project, now));
         Ok(list)
     }
 
     /// One dashboard, whole.
     fn dashboard_get(c, id: String) -> Result<dashboards::Dashboard, String> {
+        if crate::sharing::network::dashboards::is_copy(&id) { return team_caller(c).and_then(|_| crate::sharing::network::dashboards::get(&id).map_err(words)); }
         if id.starts_with('@') {
             return c.peers.remote_dashboard(&id).ok_or_else(|| "This dashboard is no longer shared.".into());
         }
@@ -1592,10 +1595,17 @@ calls! {
     /// A change to a dashboard. Every window of its project reads it again (useDashboards.ts),
     /// but the one that made it (`window_label`), which has it.
     fn dashboard_op(c, op: dashboards::Op, window_label: Option<String>) -> Result<dashboards::Applied, String> {
-        let applied = dashboards::apply(op, util::now_ms()).map_err(words)?;
+        let mut applied = dashboards::apply(op, util::now_ms()).map_err(words)?;
+        crate::sharing::network::dashboards::settle(&mut applied);
         c.peers.dashboard_changed();
         dashboards::changed(&applied, window_label.as_deref());
         Ok(applied)
+    }
+
+    /// Who on its project's team would have a dashboard, and what of it: what you're shown before
+    /// you share it (`team_change`, `TeamChange::Dashboard`).
+    fn dashboard_sharing(c, id: String) -> Result<crate::sharing::network::dashboards::Sharing, String> {
+        team_caller(c).and_then(|_| crate::sharing::network::dashboards::sharing(&c.engine, &id).map_err(words))
     }
 
     /// A custom section's page as its writer gave it, for the app's `codealong-dash://` scheme.

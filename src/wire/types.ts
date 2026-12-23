@@ -2252,7 +2252,12 @@ group: string, };
 
 export type CutOff = "tailnet" | "internet";
 
-export type DashApplied = { dashboard?: Dashboard, id: string, project: string, left?: string, replaced?: DashWritten, };
+export type DashApplied = { dashboard?: Dashboard, id: string, project: string, left?: string, replaced?: DashWritten, 
+/**
+ * The project whose team has a copy of it, so what was written goes to them too: said by the
+ * server, for whoever wrote it (calls.rs `dashboard_op`).
+ */
+team?: string, };
 
 export type DashBody = { 
 /**
@@ -2277,6 +2282,8 @@ export type DashEntry = {
 at: number, text: string, tone?: DashTone, links: Array<string>, by?: DashWriter, };
 
 export type DashGroupBy = "none" | "due" | "severity" | "status" | "group";
+
+export type DashInTeam = { "kind": "yours" } | { "kind": "shared", trouble?: string, } | { "kind": "theirs", by: string, };
 
 export type DashItem = { 
 /**
@@ -2320,7 +2327,11 @@ flagged: number,
 /**
  * How many of its sections are stale.
  */
-stale: number, };
+stale: number, 
+/**
+ * How it stands with its project's team; none for a project with no team.
+ */
+team?: DashInTeam, };
 
 export type DashLogLine = { 
 /**
@@ -2360,6 +2371,21 @@ staleAfter?: string, content: DashContent, };
 
 export type DashSeverity = "critical" | "high" | "medium" | "low";
 
+export type DashSharing = { project: string, 
+/**
+ * The team as it is now, which the change then names (`team_change`): a team that's another
+ * one since is told nothing.
+ */
+room: string, 
+/**
+ * Your teammates, by name.
+ */
+people: Array<string>, shared: boolean, 
+/**
+ * The titles of the sections they get, in order, and what stays here.
+ */
+goes: Array<string>, stays: Array<DashStays>, };
+
 export type DashStat = { 
 /**
  * Made from its label when it's left out.
@@ -2380,6 +2406,10 @@ trend: Array<number>, };
 
 export type DashStatus = "open" | "inProgress" | "blocked" | "waiting" | "done";
 
+export type DashStays = { title: string, why: DashStaysWhy, some: boolean, };
+
+export type DashStaysWhy = "live" | "custom" | "boundary";
+
 export type DashTone = "good" | "info" | "warn" | "bad";
 
 export type DashVersion = { written: DashWritten, 
@@ -2398,7 +2428,7 @@ staleAfter?: string, content: DashContent, };
 
 export type DashWidth = "auto" | "full" | "half" | "third" | "twoThirds";
 
-export type DashWriter = { "kind": "session", key: string, title: string, bot: string | null, } | { "kind": "schedule", id: string, name: string, } | { "kind": "you" };
+export type DashWriter = { "kind": "session", key: string, title: string, bot: string | null, } | { "kind": "schedule", id: string, name: string, } | { "kind": "you" } | { "kind": "teammate", name: string, };
 
 export type DashWritten = { by: DashWriter, at: number, 
 /**
@@ -7360,6 +7390,8 @@ export type SharePreview = { scope: string, feed: ProjectFeed, };
 
 export type SharedBot = { id: string, name: string, emoji?: string, };
 
+export type SharedDashboard = { id: string, hash: string, };
+
 export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
 
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
@@ -8164,7 +8196,7 @@ reviewsFirst?: boolean | null,
  */
 suggests: RepoCfg, };
 
-export type TeamChange = { "kind": "todo", id: string | null, edit: TeamTodoEdit, mention?: Array<string>, } | { "kind": "create", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, sessions?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "invitePerson", comment: boolean, source: string, alias: string, } | { "kind": "directAll", person: string, recipients: { [key in string]: string }, post: TeamPost, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
+export type TeamChange = { "kind": "todo", id: string | null, edit: TeamTodoEdit, mention?: Array<string>, } | { "kind": "create", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, sessions?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "invitePerson", comment: boolean, source: string, alias: string, } | { "kind": "directAll", person: string, recipients: { [key in string]: string }, post: TeamPost, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "dashboard", id: string, shared: boolean, } | { "kind": "leave" };
 
 export type TeamContact = { project: string, name: string, source: string, alias: string, };
 
@@ -8223,7 +8255,14 @@ export type TeamPresence = { looking: TeamTopic | null, typing: boolean,
  * person's presence is: one is asked only while it can answer. A computer before 2026-12-21
  * says none, and drops these from what it passes on.
  */
-bots?: Array<SharedBot>, };
+bots?: Array<SharedBot>, 
+/**
+ * The dashboards this computer shares with the team (`SharedDashboard`), said as its bots are;
+ * each teammate's computer then asks this one for those it hasn't as they are now. None until it
+ * knows, and from a computer before 2026-12-23: a copy kept of one is let go only once its
+ * computer says it isn't among these.
+ */
+dashboards?: Array<SharedDashboard>, };
 
 export type TeamSessionSummary = { id: string, project: string, person: string, repo: string, branch: string | null, pr: number | null, title: string | null, status: Status, lastActivity: number, offline: boolean, };
 

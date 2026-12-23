@@ -2,7 +2,7 @@
 // to one, the event that says one changed, and where a custom section's page is served.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { DashApplied, Dashboard, DashListed, DashOp } from '../types';
+import type { DashApplied, Dashboard, DashListed, DashOp, DashSharing } from '../types';
 import { inTauri, onWindowEvent, serverCall } from './core';
 
 export async function dashboardsList(project: string): Promise<DashListed[]> {
@@ -20,6 +20,12 @@ export async function dashboardGet(id: string): Promise<Dashboard | null> {
 export async function dashboardOp(op: DashOp): Promise<DashApplied | null> {
   if (!inTauri) return null;
   return serverCall('dashboard_op', { op });
+}
+
+/** Who on its project's team would have a dashboard, and what of it (engine
+ *  sharing/network/dashboards.rs), for the dialog that shares it or stops (`teamChange`). */
+export function dashboardSharing(id: string): Promise<DashSharing> {
+  return serverCall('dashboard_sharing', { id });
 }
 
 /** Calls `cb` when a dashboard changed: from another window, the command, or this window (`from`

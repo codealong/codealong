@@ -8215,9 +8215,10 @@ Usage: codealong dashboard [OPTIONS] <COMMAND>
 
 Commands:
   list     A project's dashboards, each with its id, its name, its keeper, how many
-           sections it has, how many of its items are flagged for your user, and how
-           many sections are stale. With --project all, every project's after its own,
-           as the app lists them under All projects
+           sections it has, how many of its items are flagged for your user, how many
+           sections are stale, and whether your user shares it with the project's team
+           (only they can, in Codealong). With --project all, every project's after its
+           own, as the app lists them under All projects
   new      Make a dashboard in a project (the folder's, or --project; `all` for All
            projects), with no sections yet. Only `new` makes one: every other command
            turns down a name the project has no dashboard of. --bot or --schedule makes
@@ -8279,9 +8280,9 @@ Options:
 
 ```
 A project's dashboards, each with its id, its name, its keeper, how many sections it
-has, how many of its items are flagged for your user, and how many sections are stale.
-With --project all, every project's after its own, as the app lists them under All
-projects
+has, how many of its items are flagged for your user, how many sections are stale, and
+whether your user shares it with the project's team (only they can, in Codealong). With
+--project all, every project's after its own, as the app lists them under All projects
 
 Usage: codealong dashboard list [OPTIONS]
 
