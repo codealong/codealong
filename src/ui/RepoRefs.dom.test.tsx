@@ -48,6 +48,22 @@ describe('what a reply names in its repo', () => {
     expect(el.textContent).toBe(text.replace(/`/g, ''));
   });
 
+  it('takes the repo a number is of from the word before it, whatever marks are between', () => {
+    // Both repos have a PR of that number.
+    for (const text of ['**infra** #574', '`infra` #574', 'infra **#574**', '[infra](https://a.dev/x) *#574*', 'After **infra’s #574** landed']) {
+      expect(links(reply(text, HERE)).pop(), text).toEqual(['#574', 'https://github.com/acme/web-infra/pull/574']);
+      act(() => root?.unmount());
+    }
+    expect(links(reply('**Build** #574', HERE))).toEqual([['#574', 'https://github.com/acme/web/pull/574']]);
+  });
+
+  it('leaves what isn’t a PR’s number as it was typed', () => {
+    const text = 'Use #000000 and #000123, not #7.';
+    const el = reply(text, HERE, true);
+    expect(el.textContent).toBe(text);
+    expect(links(el)).toEqual([]);
+  });
+
   it('shows the state of a PR the board lists', () => {
     expect(reply('| PR |\n|---|\n| #1075 |', HERE).querySelector('td .ca-prlink-icon')?.className).toContain('ca-pr--merged');
   });
@@ -88,6 +104,11 @@ describe('a reply’s status line', () => {
     expect(el.querySelector('p')?.textContent).toBe('Landed: 732e96062 is in origin/main.');
     act(() => root?.unmount());
     expect(chip(reply('**Not committed:** edits in `web`.', HERE))?.textContent).toBe('Not committed');
+    // The rest of the line all in bold isn't a heading.
+    act(() => root?.unmount());
+    const bold = reply('Landed: **a1b2c3d**\n\nAll good.', HERE);
+    expect(chip(bold)?.textContent).toBe('Landed');
+    expect(bold.querySelector('p')?.textContent).toBe('Landed: a1b2c3d');
   });
 
   it('is only a reply’s first line, never a prompt’s', () => {
