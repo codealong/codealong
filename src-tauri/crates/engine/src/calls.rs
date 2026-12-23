@@ -881,6 +881,12 @@ calls! {
         c.engine.pr_card(&repo, number).map_err(words)
     }
 
+    /// A commit's page on GitHub, or why it has none yet (git.rs `commit_page`).
+    fn commit_page(c, folder: String, repo: String, sha: String) -> Result<String, String> {
+        let here = c.engine.board().lanes.iter().any(|l| l.device.is_none() && l.path == folder);
+        crate::git::commit_page(here.then(|| std::path::Path::new(&folder)), &repo, &sha)
+    }
+
     /// Which of a PR's comments ask for a change, by comment id, from the decision model that may
     /// read its project (prasks.rs). Empty while `[decisions] pull_requests` is off, while the
     /// project keeps its text from every model, or with no key for the model.

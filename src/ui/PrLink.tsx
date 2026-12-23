@@ -29,6 +29,7 @@ import { shortOf } from '../devices';
 import type { Placed } from '../lanes';
 import { cmd } from '../platform';
 import { prIndex, prRefOf, prTabOf, type PrRef } from '../prLinks';
+import { prNamed, reposOf, type KnownRepo } from '../repoRefs';
 import { nudgeWords, primaryHere, primaryWords, reviewersWords } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { nudgeAboutFor } from '../repoSettings';
@@ -81,6 +82,8 @@ const NO_DEVICES: readonly DeviceView[] = [];
 const host = {
   prs: undefined as readonly PrItem[] | undefined,
   index: new Map<string, PrItem>(),
+  /** The repos those PRs are in (repoRefs.ts), for a number written alone. */
+  repos: [] as readonly KnownRepo[],
   lanes: [] as readonly Lane[],
   /** The board's own live worktrees and todos, as the engine sent them, for the links to a
    *  session or a todo (SessionLink.tsx). Archived sessions live off `Board.lanes` in the engine's
@@ -531,6 +534,7 @@ export function usePrLinks(
   if (host.prs !== prs) {
     host.prs = prs;
     host.index = prIndex(prs ?? []);
+    host.repos = reposOf(prs ?? []);
   }
   const nextHasBoard = !!board;
   const nextRev = board?.archivedRev ?? 0;
@@ -677,6 +681,12 @@ export function PrLink({ url, pr: ref, plain, children }: { url: string; pr: PrR
       {c.card}
     </>
   );
+}
+
+/** The repo whose PR `#number` is, written after `before` in a conversation about the repo `here`
+ *  (repoRefs.ts `prNamed`); null where it isn't known to be a PR. */
+export function usePrNamed(number: number, before: string, here: string | null): string | null {
+  return useSyncExternalStore(subscribe, () => (here ? prNamed(number, before, here, host.repos, (key) => host.index.has(key)) : null));
 }
 
 /** A PR's chip whose card shows on hover, as a link to it does: its title and the rest are

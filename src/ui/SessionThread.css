@@ -213,6 +213,39 @@
   font: var(--type-reading);
   overflow-wrap: anywhere;
 }
+/* A reply of more than a line or two is something to read down: its headings stand apart from the
+   words in bold, which lead a paragraph as often, and its lines are cut to a length an eye can
+   follow back, while what's wider than words (a table, code, a card) has the panel's width. */
+.ca-thread-agent .ca-md-h {
+  margin-top: var(--space-5);
+  margin-bottom: 6px;
+  font: var(--type-heading-lg);
+}
+.ca-thread-agent .ca-md-h3 {
+  margin-top: var(--space-4);
+  font: var(--type-heading);
+}
+.ca-thread-agent:has(> :nth-child(2)) > :is(p, ul, ol, blockquote, .ca-md-h) {
+  max-width: 620px;
+}
+.ca-thread-agent li + li {
+  margin-top: 5px;
+}
+/* Its tables are rows of words with a rule under each, not a grid of boxes. */
+.ca-thread-agent :is(th, td) {
+  border-width: 0 0 1px;
+}
+.ca-thread-agent :is(th, td):first-child {
+  padding-left: 0;
+}
+.ca-thread-agent tr:last-child td {
+  border-bottom: 0;
+}
+.ca-thread-agent th {
+  background: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
 /* A message copied from its menu, marked for a moment (SessionThread.tsx), and the line under it
    when it couldn't be. */
 .ca-thread-said.is-copied {

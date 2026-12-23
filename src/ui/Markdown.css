@@ -51,6 +51,31 @@
 .ca-thread-out a.ca-md-a:hover {
   text-decoration-color: currentColor;
 }
+/* A commit by its hash (RepoRefs.tsx): a link, quieter than one an agent wrote as one, and kept
+   whole, where a long link breaks. */
+.ca-md a.ca-md-commit {
+  overflow-wrap: normal;
+  color: var(--ink-2);
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+.ca-md a.ca-md-commit:not(.ca-ic) {
+  font: var(--type-code);
+}
+.ca-md a.ca-md-commit:hover {
+  color: var(--ink);
+}
+/* A PR by its number, on the line its icon is on. */
+.ca-md-prnumber {
+  white-space: nowrap;
+}
+/* How far the work got, at the start of a reply's status line (Markdown.tsx StatusLine), no taller
+   than the line. */
+.ca-md .ca-md-landing {
+  height: 18px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
 /* An image a reply links to that isn't shown in place (Markdown.tsx `inline`): a photo, then its
    link. */
 .ca-md-imglink .ca-icon {
