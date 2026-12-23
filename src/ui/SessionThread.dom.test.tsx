@@ -119,6 +119,52 @@ describe('SessionThread orchestrator loading and pinned prompt', () => {
   });
 });
 
+describe('SessionThread brief', () => {
+  const REVIEW = 'Review pull request #7 in acme/web, “Add teams” (https://github.com/acme/web/pull/7), by gwen: it merges teams into main.\n\nIts whole diff is in [pr-7.diff](files/b/pr-7.diff).\n\nFocus on what blocks merge.';
+  const mount = async (key: string, more: Partial<Session>, opening: string) => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', opening), item(10, 'agent', 'Nothing blocks merge.'), item(20, 'you', 'And the docs?'), item(30, 'agent', 'Fine too.')], before: null, after: 40 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 40 }));
+    engine.answer('session_stream', () => null);
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: session({ key, status: 'idle', ...more }), now: 1_700_000_500_000, onOpen: () => {}, fallback: null }));
+    });
+    for (let i = 0; i < 4; i++) await settle();
+    return { host, close: () => (act(() => root.unmount()), host.remove()) };
+  };
+  const bubbles = (host: HTMLElement) => [...host.querySelectorAll('.ca-thread-you')].map((el) => el.textContent);
+
+  it('shows Codealong’s, for its review of a PR, as a card saying which, with the whole a click away', async () => {
+    const { host, close } = await mount('claude:claude:brief-review', { helper: { pr: 'acme/web#7' } }, REVIEW);
+    const card = host.querySelector<HTMLElement>('.ca-msgcard.is-brief')!;
+    expect(card.querySelector('.ca-msgcard-title')?.textContent).toBe('Codealong asked for a review');
+    expect(card.querySelector('.ca-msgcard-start')?.textContent).toContain('#7 Add teams');
+    expect(card.querySelector('.ca-msgcard-start')?.textContent).toContain('pr-7.diff');
+    expect(card.querySelector<HTMLElement>('.ca-msgcard-body')!.hidden).toBe(true);
+    // What you wrote after it is yours still, and the only prompt there is to go back to.
+    expect(bubbles(host)).toEqual(['And the docs?']);
+    expect(host.querySelectorAll('[data-prompt]').length).toBe(1);
+    act(() => card.querySelector<HTMLElement>('.ca-msgcard-head')!.click());
+    expect(card.querySelector<HTMLElement>('.ca-msgcard-body')!.hidden).toBe(false);
+    expect(card.querySelector('.ca-msgcard-start')).toBeNull();
+    expect(card.textContent).toContain('Focus on what blocks merge.');
+    close();
+  });
+
+  it('shows another session’s, by whose it is, and leaves a session of yours as it was', async () => {
+    const helper = await mount('claude:claude:brief-helper', { helper: { parent: 'claude:claude:gone' } }, 'Check the diff.');
+    expect(helper.host.querySelector('.ca-msgcard.is-brief .ca-msgcard-title')?.textContent).toBe('Brief from another session');
+    expect(helper.host.querySelector('.ca-msgcard.is-brief .ca-msgcard-body')?.textContent).toContain('Check the diff.');
+    expect(bubbles(helper.host)).toEqual(['And the docs?']);
+    helper.close();
+    const yours = await mount('claude:claude:brief-none', {}, REVIEW);
+    expect(yours.host.querySelector('.ca-msgcard')).toBeNull();
+    expect(bubbles(yours.host).length).toBe(2);
+    yours.close();
+  });
+});
+
 describe('SessionThread call left without a result', () => {
   // A conversation moved on (handoff.rs) while it waited on a call carries the call without its
   // result; with another call before it, the folded view's run must not count it as run.

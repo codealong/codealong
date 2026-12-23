@@ -9,18 +9,23 @@
 // - Another session's is its sender, FYI where it was sent as one, and as much of the message as
 //   fits, as it reads laid out (asked 2026-12-04). One that says all it does on that line has
 //   nothing to open.
+// The prompt a session was started with, where Codealong or another session's agent wrote it
+// (briefs.ts), is one too, though its harness records it as yours: who it's from, with the PR to
+// review and its files, or the brief's first lines.
 // While ⌘F finds something in the whole message it shows open, so the find can show it. Whether
 // it does goes by the words the message shows as the find reads them (ThreadFind.tsx `wordsIn`),
 // drawn since the card's first render (hidden or cut) and read in the render that brings the
 // find's pattern, so the card opens before the find looks, which passes over what's hidden or cut.
 
 import { Fragment, useContext, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import type { Brief } from '../briefs';
 import { absolute, ago } from '../format';
 import { prRefOf } from '../prLinks';
 import { showSide, showSides, sideForMessage, useKnownSides } from '../side';
 import { shownText } from '../threadFind';
 import type { Glance, GlanceAbout, GlanceNamed, GlancePart, GlancePr, TranscriptItem } from '../types';
 import { says } from '../windowFind';
+import { Markdown } from './Markdown';
 import { Button, cx, Icon } from './primitives';
 import { PrLink } from './PrLink';
 import { ScheduleLink, SessionLink } from './SessionLink';
@@ -34,9 +39,10 @@ type Closed = 'line' | 'start';
 /** The card: `title` after `icon` at its head, then when (`at`) or `side` in its place, then the
  *  button that opens it where there's more to show; `children`, the whole message as the
  *  conversation draws it, under it. A `whole` line says all the message does, so it opens only
- *  where the card's width cuts it. A right-click on its line is one on the message: its menu (Copy
+ *  where the card's width cuts it. `start` shows under the line while it's closed, in place of the
+ *  message's own first lines. A right-click on its line is one on the message: its menu (Copy
  *  message), but on a link, which has its own. */
-function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole = false, side, children }: { item: TranscriptItem; at: number; now: number; icon: string; says: string; title: ReactNode; closed: Closed; whole?: boolean; side?: ReactNode; children: ReactNode }) {
+function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole = false, start, className, side, children }: { item: TranscriptItem; at: number; now: number; icon: string; says: string; title: ReactNode; closed: Closed; whole?: boolean; start?: ReactNode; className?: string; side?: ReactNode; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
   const finding = useContext(FindContext);
   // Its first render, with nothing drawn yet, goes by its text.
@@ -80,7 +86,7 @@ function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole
     said.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }));
   };
   return (
-    <div className={cx('ca-msgcard', open && 'is-open')}>
+    <div className={cx('ca-msgcard', className, open && 'is-open')}>
       <div className={cx('ca-msgcard-head', opens && 'is-opens')} onClick={toggle} onContextMenu={menu}>
         <span className="ca-msgcard-icon" title={iconSays} role="img" aria-label={iconSays}>
           <Icon name={icon} size={13} />
@@ -109,6 +115,7 @@ function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole
           />
         )}
       </div>
+      {start && !open && <div className="ca-msgcard-start">{start}</div>}
       <div ref={body} className={cx('ca-msgcard-body', cut && 'is-cut', cut && long && 'is-long')} hidden={closed === 'line' && !open}>
         {children}
       </div>
@@ -124,6 +131,54 @@ const ICON: Record<GlanceAbout, string> = { pr: 'pr', helper: 'robot', schedule:
 export function CodealongCard({ item, at, glance: g, now, side, children }: { item: TranscriptItem; at: number; glance?: Glance; now: number; side?: ReactNode; children: ReactNode }) {
   return (
     <MessageCard item={item} at={at} now={now} icon={g ? (ICON[g.about] ?? ICON.other) : ICON.other} says="Codealong sent this by itself" title={g ? <GlanceLine glance={g} /> : 'Codealong'} closed={g ? 'line' : 'start'} side={side}>
+      {children}
+    </MessageCard>
+  );
+}
+
+/** The prompt a session was started with that isn't yours (briefs.ts): Codealong's by the PR to
+ *  review and the files it gave with it, another session's agent's by who it's from and its first
+ *  lines. */
+export function BriefCard({ item, brief, at, now, children }: { item: TranscriptItem; brief: Brief; at: number; now: number; children: ReactNode }) {
+  if (brief.by === 'session')
+    return (
+      <MessageCard
+        item={item}
+        at={at}
+        now={now}
+        icon={ICON.helper}
+        says="Another session started this one, and wrote this"
+        title={
+          <>
+            Brief from <SessionLink name={brief.key} unknown={<span className="ca-msgcard-named">another session</span>} />
+          </>
+        }
+        closed="start"
+        className="is-brief"
+      >
+        {children}
+      </MessageCard>
+    );
+  const { pr, files } = brief;
+  return (
+    <MessageCard
+      item={item}
+      at={at}
+      now={now}
+      icon={ICON.review}
+      says="Codealong started this session, and wrote this"
+      title="Codealong asked for a review"
+      closed="line"
+      className="is-brief"
+      start={
+        <>
+          <p>
+            {renderPrNode(pr, `#${pr.number}`)} {pr.title}
+          </p>
+          {files.length > 0 && <Markdown text={files.join(' ')} />}
+        </>
+      }
+    >
       {children}
     </MessageCard>
   );
@@ -389,6 +444,17 @@ const LINE_MAX = 400;
 export function peerLabel(it: TranscriptItem): string {
   return it.from ? `From “${it.from}”` : 'From another session';
 }
+
+/** Who sent a message that's neither yours nor its agent's; none for those, whose bubble or panel
+ *  says whose they are. */
+export function sentBy(it: TranscriptItem): string | undefined {
+  if (it.kind === 'codealong') return 'Codealong';
+  return it.kind === 'peer' ? peerLabel(it) : undefined;
+}
+
+/** Whether a message shows as a card: one of those, unless its session took it back, which shows
+ *  whole, saying so. */
+export const isCarded = (it: TranscriptItem): boolean => sentBy(it) !== undefined && !it.withdrawn;
 
 /** Who another session's message is from, by the name it goes by: a link to its session where the
  *  message said which one sent it (SessionLink.tsx), or to the session's side conversation where it

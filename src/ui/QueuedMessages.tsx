@@ -14,7 +14,7 @@ import { errorText } from '../report';
 import { useAside } from '../side';
 import type { QueuedMessage, Session } from '../types';
 import { Button } from './primitives';
-import { HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable } from './ThreadRows';
+import { SentCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable } from './ThreadRows';
 
 export interface UnheldError {
   key: string;
@@ -162,7 +162,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
         if (held)
           return (
             <Fragment key={queuedKey(m)}>
-              <HeldCard
+              <SentCard
                 item={held}
                 at={m.at}
                 now={now}

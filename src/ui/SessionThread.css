@@ -106,6 +106,9 @@
   min-width: 0;
   font: var(--type-reading);
 }
+.ca-thread-brief {
+  overflow-wrap: anywhere;
+}
 .ca-thread-codealong {
   color: var(--ink-2);
   font: var(--type-reading);

@@ -15,7 +15,8 @@
 // neither yours nor the agent's is a card (MessageCard.tsx): Codealong's says in a line what it
 // comes to, which opens to the whole; another session's says who it's from and shows its first
 // lines, a long one cut until it's opened; a file or an image it was sent with shows as in a
-// prompt of yours (Markdown.tsx). A right-click on
+// prompt of yours (Markdown.tsx). So is the prompt the session was started with where Codealong or
+// another session's agent wrote it (briefs.ts), though the record has it as yours. A right-click on
 // a message copies it as it was written, markdown and all, or what you'd selected in it; in a
 // card the session's own menu follows.
 //
@@ -73,6 +74,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { delivered, inRecord, startsNewTurn } from '../ahead';
+import { briefOf } from '../briefs';
 import { earlierWords, type Away } from '../away';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
@@ -104,12 +106,12 @@ import { held, keysIn } from '../platform';
 import { asCue, saysNothing, toldIn } from '../listening';
 import { foldQuietRuns, isScheduleStart } from '../orchestrators';
 import { Told } from './Listening';
-import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
+import { isCarded, sentBy } from './MessageCard';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { useToolDisplay } from '../toolDisplay';
 import { feetOf, foldTurns, hasAnswers, itemKey as keyOf, rowKey, rowsOf, type ThreadRow } from '../turnFolds';
 import type { ThreadNote } from '../sessionComments';
-import { flash, queuedKey, questionsLine, RowsAndNotes, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, WithWhen, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, queuedKey, questionsLine, RowsAndNotes, Said, SentCard, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, WithWhen, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -139,7 +141,7 @@ const newerReads = (key: string): NewerReads => ({ key, ready: false, asked: 0, 
  *  you ran with what they printed, the page a call made, and the files a call sent you, by what
  *  it said of them and their names. Of your answers to questions, what you answered: a question's
  *  header beside it would run into it. */
-const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-present-caption, .ca-present .ca-midcut, .ca-present .ca-fileline-name, .ca-foldercard-name';
+const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-brief, .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-present-caption, .ca-present .ca-midcut, .ca-present .ca-fileline-name, .ca-foldercard-name';
 
 /** Who spoke last, and when the last step was (0 when its record didn't say). */
 export interface Speaker {
@@ -497,7 +499,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   const [landed, setLanded] = useState(0);
   const current = landed === asked;
   const title = useLatest(s.title);
-  const orchestratingNow = useLatest(!!s.orchestrator);
+  // Whether the session's first prompt isn't one of yours to go back to: a schedule's that opened an
+  // orchestrator, or a brief (briefs.ts).
+  const openedFor = useLatest((it: TranscriptItem) => (!!s.orchestrator && isScheduleStart(it)) || briefOf(s, it) != null);
   // Every read of the record's end asked for, counted, and the count's latest to land: the reply
   // stays as its turn ends until a read asked since has landed.
   const readsAsked = useRef(0);
@@ -555,13 +559,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         if (!p || read !== reading.current) return;
         // Skip an orchestrator's opening schedule prompt: Codealong sent it and foldQuietRuns
         // folds it away when its run found nothing, so pinning it from an earlier page would leave
-        // a banner over a folded thread that clicking cannot reach.
-        const you = [...p.items].reverse().find((it, rev) => it.kind === 'you' && !(orchestratingNow.current && p.before == null && rev === p.items.length - 1 && isScheduleStart(it)));
+        // a banner over a folded thread that clicking cannot reach. A brief isn't yours either.
+        const you = [...p.items].reverse().find((it, rev) => it.kind === 'you' && !(p.before == null && rev === p.items.length - 1 && openedFor.current(it)));
         if (you) return setEarlier(you);
         at = p.before;
       }
     };
-  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, orchestratingNow, awayNow]);
+  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, openedFor, awayNow]);
 
   const loadOlder = useCallback(() => {
     if (loading.current || more == null || !current) return;
@@ -898,6 +902,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
   const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
   const first = fromStart ? items.find((it) => it.kind !== 'note') : undefined;
+  const { helper, origin } = s;
+  const brief = useMemo(() => briefOf({ helper, origin }, first), [helper, origin, first]);
   // A reply streaming in starts a run of its own after yours on their way or another speaker, and
   // otherwise goes on with the agent's, whose time it then says under it (`headingsOf` `open`).
   const startsRun = showing.length > 0 || heads(headings.last, 'agent', now);
@@ -910,11 +916,11 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     // A prompt that was only an image has no words of its own.
     const of = (text: string) => snippet(text, 1200) || 'Image';
     if (before != null && earlier) words.set(keyOf(earlier), pinText(earlier));
-    for (const it of folded) if (it.kind === 'you') words.set(keyOf(it), pinText(it));
+    for (const it of folded) if (it.kind === 'you' && !(brief && it === first)) words.set(keyOf(it), pinText(it));
     for (const a of showing) if (a.change.kind === 'send') words.set(`ahead:${a.id}`, of(a.change.text));
     for (const m of queued) words.set(queuedKey(m), of(m.text));
     return words;
-  }, [folded, before, earlier, showing, queued]);
+  }, [folded, before, earlier, showing, queued, brief, first]);
   useLayoutEffect(pin, [items, loaded, promptText, earlier, before]);
   useEffect(() => {
     for (const id of found) delivered(id);
@@ -998,7 +1004,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     const again = it.withdrawn && answeredBelow && !s.hostApp && !it.earlier ? () => putBack(s.key, keyOf(it), it.text, true) : undefined;
     // What Codealong or another session sent says who sent it. Yours and the agent's
     // say nothing: your bubble says it's yours, and the header names its account.
-    const label = it.kind === 'codealong' ? 'Codealong' : it.kind === 'peer' ? peerLabel(it) : undefined;
+    const label = sentBy(it);
     const head = headings.headed.get(keyOf(it));
     // What's neither yours nor the agent's is a card (MessageCard.tsx): Codealong's own
     // message a line saying what it comes to, which opens to the whole, and another
@@ -1006,18 +1012,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     // record without a time goes by the one before). One its session took back shows
     // whole, saying so, with a way to put it back.
     const at = head || it.at;
-    if (it.kind === 'codealong' && !it.withdrawn)
-      return (
-        <CodealongCard key={keyOf(it)} item={it} at={at} glance={it.glance ?? undefined} now={now}>
-          <Said item={shown} result={r.result} now={0} who="Codealong" onMenu={onMenu} />
-        </CodealongCard>
-      );
-    if (it.kind === 'peer' && !it.withdrawn)
-      return (
-        <PeerCard key={keyOf(it)} item={it} at={at} now={now} sessionKey={s.key}>
-          <Said item={shown} result={r.result} now={0} who={peerLabel(it)} onMenu={onMenu} />
-        </PeerCard>
-      );
+    const started = brief && it === first ? brief : undefined;
+    if (started || isCarded(it))
+      return <SentCard key={keyOf(it)} item={it} brief={started} at={at} now={now} sessionKey={s.key} onMenu={onMenu} action={started && messageFork(it, true, s, onFork)} />;
     // The clock only for one that ends a run, which says how long ago under it: the others
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
