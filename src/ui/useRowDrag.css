@@ -15,8 +15,6 @@
 }
 
 .ca-lane:hover > .ca-grip,
-.ca-sidebot:hover > .ca-grip,
-.ca-sidebot.is-drag-source > .ca-grip,
 .ca-lane.is-drag-source > .ca-grip {
   opacity: 1;
 }

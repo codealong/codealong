@@ -83,7 +83,7 @@
       });
     })
     .then(function () {
-      check('and it has a grip to say so', !!q('.ca-sidebot > .ca-grip'));
+      check('with no grip there', !q('.ca-sidebot > .ca-grip'));
       check('dragged in the sidebar, a bot moves in both', /Security obligations/.test(all('.ca-sidebot')[0].textContent) && saved().join(',') === 'b-sec,b-rel', JSON.stringify(saved()));
       done();
     }, stopped);
