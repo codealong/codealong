@@ -469,7 +469,7 @@ fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
     let project = dash_project(c, at)?.ok_or_else(|| anyhow!("Give --project (or `all`): this folder isn't in a worktree of a project."))?;
     say_unread(&dashboards::scan().unread);
     let mut listed = dashboards::list(&project, now_ms());
-    say_teams(c, &project, &mut listed);
+    let told = say_teams(c, &project, &mut listed);
     if json {
         return print_json(&listed);
     }
@@ -479,26 +479,32 @@ fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
     }
     let rows = listed
         .iter()
-        .map(|l| vec![l.id.clone(), l.name.clone(), l.project.clone(), keeper_words(l.keeper.as_ref()), l.sections.to_string(), l.flagged.to_string(), l.stale.to_string(), if shared(l) { "shared" } else { "-" }.into()])
+        .map(|l| vec![l.id.clone(), l.name.clone(), l.project.clone(), keeper_words(l.keeper.as_ref()), l.sections.to_string(), l.flagged.to_string(), l.stale.to_string(), team_column(l, told).into()])
         .collect();
     println!("{}", table_text(&["ID", "NAME", "PROJECT", "REFRESH", "SECTIONS", "FLAGGED", "STALE", "TEAM"], rows));
     Ok(())
 }
 
-fn shared(l: &dashboards::Listed) -> bool {
-    matches!(l.team, Some(dashboards::InTeam::Shared { .. }))
+/// Whether a team has it: `?` when the server didn't say (`told`), which isn't that none does.
+fn team_column(l: &dashboards::Listed, told: bool) -> &'static str {
+    match l.team {
+        Some(dashboards::InTeam::Shared { .. }) => "shared",
+        _ if !told => "?",
+        _ => "-",
+    }
 }
 
-/// Says of each dashboard how it stands with its project's team, which only the server knows; with
-/// none running, or an older one, nothing is said of it.
-fn say_teams(c: &mut Client, project: &str, listed: &mut [dashboards::Listed]) {
+/// Says of each dashboard how it stands with its project's team, which only the server knows.
+/// Whether it did: not with none running (an agent's sandbox), nor from an older one.
+fn say_teams(c: &mut Client, project: &str, listed: &mut [dashboards::Listed]) -> bool {
     if c.app.is_none() {
-        return;
+        return false;
     }
-    let Ok(there) = c.call_server_typed::<Vec<dashboards::Listed>>("dashboards_list", serde_json::json!({ "project": project })) else { return };
+    let Ok(there) = c.call_server_typed::<Vec<dashboards::Listed>>("dashboards_list", serde_json::json!({ "project": project })) else { return false };
     for l in listed {
         l.team = there.iter().find(|t| t.id == l.id).and_then(|t| t.team.clone());
     }
+    true
 }
 
 fn dash_show(d: &Dashboard, section: Option<&str>, json: bool) -> Result<()> {
@@ -703,6 +709,11 @@ mod tests {
     fn a_write_to_a_dashboard_a_team_has_says_who_reads_it() {
         assert_eq!(team_words(None), "");
         assert!(team_words(Some("Northwind")).contains("Northwind's team"));
+        // With no server to ask, that nothing is known of it isn't that no team has it.
+        let mut l = dash("d-1", "Security", "Northwind").listed(0);
+        assert_eq!((team_column(&l, true), team_column(&l, false)), ("-", "?"));
+        l.team = Some(dashboards::InTeam::Shared { trouble: None });
+        assert_eq!(team_column(&l, true), "shared");
     }
 
     fn put_args(kind: Option<KindArg>) -> PutArgs {
