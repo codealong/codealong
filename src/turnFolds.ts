@@ -53,12 +53,16 @@ const ACTION_PRIORITY: Record<ActionKind, number> = {
   other: 6,
 };
 
+/** Whether a tool, by its name, runs a subagent. Claude Code's TaskUpdate, TaskStop and TaskCreate
+ *  keep its task list and its background work, and ListAgents only lists: none of them runs one. */
+export const runsSubagent = (name: string) => /^(task|agent)$|sub_?agent|spawn_?agent/i.test(name);
+
 /** Classifies a tool call by the tool name at the start of its label (`Bash · ...`). */
 export function classifyTool(text: string): ActionKind {
   const name = text.split(' · ')[0].trim().toLowerCase();
   if (/edit|write|patch|notebook|replace|create_file/.test(name)) return 'edit';
   if (/bash|shell|exec|command|terminal|^run\b/.test(name)) return 'command';
-  if (/agent|task|subagent/.test(name)) return 'agent';
+  if (runsSubagent(name)) return 'agent';
   if (/skill/.test(name)) return 'skill';
   if (/grep|glob|search|find/.test(name)) return 'search';
   if (/read|view/.test(name)) return 'read';

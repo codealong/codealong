@@ -13,7 +13,7 @@ import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply, recordHas } from '../liveReply';
 import { placeNotes, type ThreadNote } from '../sessionComments';
 import { plainOf, shownText } from '../threadFind';
-import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
+import { itemKey as keyOf, runsSubagent, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
 import { errorText } from '../report';
 import { says } from '../windowFind';
@@ -44,7 +44,7 @@ function toolIcon(label: string): string {
   if (/edit|write|patch|notebook/.test(name)) return 'code';
   if (/read|view/.test(name)) return 'file';
   if (/grep|glob|search|find/.test(name)) return 'search';
-  if (/agent|task/.test(name)) return 'sparkles';
+  if (runsSubagent(name)) return 'sparkles';
   if (/artifact/.test(name)) return 'world';
   return 'bolt';
 }
