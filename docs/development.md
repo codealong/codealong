@@ -691,8 +691,10 @@ back after 15 s, and again after 45, has what the server's threads are doing wri
 On 2026-12-01 one sat in its exec for some 150 s, and on 12-03 one for over 8 minutes, launchd
 unable to end it, and holding the lock below kept out the servers the app started meanwhile; so
 the app waits out an exec however long it lasts (serve.rs `exec_waits`), as giving up on one
-only ends the new build, and all it was handed, as its exec gets through. Likewise, when a server
-is alive and holding `server.run.lock` but too busy to answer its socket, a starting app waits for
+only ends the new build, and all it was handed, as its exec gets through. The exec waits for each
+of the server's threads to end, which one in macOS's background class can take minutes to on a Mac
+full of such threads, so they're raised before it (os/procs/macos.rs `Raised`, since 2026-12-23).
+Likewise, when a server is alive and holding `server.run.lock` but too busy to answer its socket, a starting app waits for
 it and tells the window why (offering *Start fresh* after a minute, `src/ui/useServerWait.ts`), and
 a `codealong` command waits once before falling back to reading the files itself, instead of
 replacing a running server and ending what it runs. Codealong beside

@@ -193,12 +193,24 @@ its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/c
   either (launchd: "Service did not exit 9 seconds after SIGKILL", then "Abandoning service
   instance"); and the run lock and the socket stay held, so every server started meanwhile fails
   with "Another of Codealong's servers is running for these files" (eleven over three minutes,
-  until the exec ended). What the exec waits on wasn't found: spindump needs root, and
-  syspolicyd, which assessed the new app's own launch in 0.6 s just before it asked, logged
-  nothing about the server's binary during those 8 minutes. It isn't the new binary's first run
-  being assessed: a fresh copy's first `--version` took 0.9 s and the next 0.03 s at a load of
-  400, and the app, started from that binary, has had its first run seconds before it asks. So an
-  app waits for a server in its exec, its list of what it hands over written since the ask and
+  until the exec ended). It isn't the new binary's first run being assessed: a fresh copy's first
+  `--version` took 0.9 s and the next 0.03 s at a load of 400, and the app, started from that
+  binary, has had its first run seconds before it asks.
+- What such an exec waits on (found 2026-12-23): each other thread of the process, which has to run
+  far enough to end. One in macOS's background class (priority 4 in `ps -M`) runs only on the
+  efficiency cores, two of them on this Mac, behind every other such thread: 1,400 were waiting,
+  1,200 of them a booted iOS simulator's. The server starts none, but libdispatch's pool holds
+  some for macOS's frameworks, and one of the server's then got 15 turns in 45 s, waiting up to
+  8.3 s for one. A small program becoming itself the same way took 0.00 s with no
+  such thread, 0.7 to 3.6 s with one, and 0.00 to 0.03 s with it raised first; the stalls of
+  minutes weren't made to happen again. So `exec_keeping` raises every thread before its exec
+  (os/procs/macos.rs `Raised`), by kernel port, since `pthread_override_qos_class_start_np` can't
+  name a pool thread that hasn't had its first turn (0.5 to 0.9 s with it).
+- How long one was in the kernel is in macOS's own log, as the new build gets its first turn:
+  `log show --predicate 'eventMessage CONTAINS "caught waking the CPU"'` says "over ~272 seconds"
+  for a stuck one and "~0 seconds" for the rest. The count of wakes beside it is the pid's since it
+  started, carried through each exec, and says nothing.
+- An app waits for a server in its exec, its list of what it hands over written since the ask and
   the run lock held (serve.rs `exec_waits`, `still_in_exec`), however long that lasts, rather
   than replacing it, which lost every ACP agent mid-turn five times on 2026-12-02 and 03, and
   once more when the wait gave up at five minutes.

@@ -1118,11 +1118,142 @@ mod tests {
         drop(child);
         assert_eq!(child_commands(0), Some(Vec::new()));
     }
+
+    /// An exec in place waits for every other thread to end, and one left in the background class
+    /// held it up for minutes (2026-12-23): none is left there, the pool's among them.
+    #[test]
+    fn no_thread_is_left_in_the_background_class_for_an_exec_to_wait_on() {
+        extern "C" {
+            fn dispatch_get_global_queue(class: libc::intptr_t, flags: libc::uintptr_t) -> *mut libc::c_void;
+            fn dispatch_async_f(queue: *mut libc::c_void, context: *mut libc::c_void, work: extern "C" fn(*mut libc::c_void));
+            fn pthread_set_qos_class_self_np(class: libc::qos_class_t, relative: libc::c_int) -> libc::c_int;
+        }
+        extern "C" fn sit(_: *mut libc::c_void) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        let background = libc::qos_class_t::QOS_CLASS_BACKGROUND;
+        // Its priority as the scheduler has it now; None once it has ended.
+        let priority = |t: libc::mach_port_t| unsafe {
+            let mut info: libc::thread_extended_info = std::mem::zeroed();
+            let mut n = libc::THREAD_EXTENDED_INFO_COUNT;
+            (libc::thread_info(t, libc::THREAD_EXTENDED_INFO as u32, (&raw mut info).cast(), &mut n) == libc::KERN_SUCCESS).then_some(info.pth_curpri)
+        };
+
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let own = std::thread::spawn(move || {
+            unsafe { pthread_set_qos_class_self_np(background, 0) };
+            let _ = ready.send(unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) });
+            let _ = ended.recv();
+        });
+        let own_port = is_ready.recv().expect("the background thread started");
+        // One of the pool's, which may not have had its first turn when they're raised.
+        unsafe { dispatch_async_f(dispatch_get_global_queue(background as libc::intptr_t, 0), std::ptr::null_mut(), sit) };
+        let before = priority(own_port).expect("a thread that's running");
+        assert!(before < 20, "in the background class: {before}");
+
+        let raised = Raised::all();
+        assert!(raised.calls.is_some(), "libpthread's calls are there");
+        assert!(raised.threads.contains(&own_port));
+        let low: Vec<i32> = raised.threads.iter().filter_map(|t| priority(*t)).filter(|p| *p < 31).collect();
+        assert_eq!(low, Vec::<i32>::new(), "of {} threads", raised.threads.len());
+
+        // An exec that failed leaves the process as it was.
+        drop(raised);
+        assert_eq!(priority(own_port), Some(before));
+        drop(end);
+        own.join().expect("the background thread ended");
+    }
 }
 
 extern "C" {
     // In libSystem since macOS 10.15; the libc crate doesn't declare it.
     fn posix_spawn_file_actions_addinherit_np(actions: *mut libc::posix_spawn_file_actions_t, fd: libc::c_int) -> libc::c_int;
+    // This task's own port (`mach_task_self()` in C), and letting go of a port it was given.
+    static mach_task_self_: libc::mach_port_t;
+    fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::kern_return_t;
+}
+
+/// Every thread of this process, raised to macOS's user-interactive class until this is dropped.
+///
+/// An exec in place waits in the kernel, with no limit and deaf to signals, until each of the
+/// process's other threads has run far enough to end. One in the background class runs only on
+/// the efficiency cores, behind every other background thread there is, so on a Mac with a
+/// thousand of those waiting (a booted iOS simulator brings as many) it can wait minutes for its
+/// turn, and the exec with it: 159 and 274 s on 2026-12-23. The server starts no thread in that
+/// class, but macOS's frameworks do on its behalf, in the pool libdispatch keeps, where an idle one
+/// stays. At that day's loads an exec took 0.7 to 3.6 s with one such thread beside it, and 0.00
+/// to 0.03 s with none, or with it raised first.
+///
+/// They're raised by their kernel ports, which only libpthread's calls for libdispatch do: the
+/// public `pthread_override_qos_class_start_np` takes a `pthread_t`, which a pool thread that
+/// hasn't had its first turn yet doesn't have, and that's the thread an exec waits longest for.
+/// Looked up as it runs, so a macOS without them only leaves the threads as they are.
+struct Raised {
+    threads: Vec<libc::mach_port_t>,
+    calls: Option<OverrideCalls>,
+}
+
+#[derive(Clone, Copy)]
+struct OverrideCalls {
+    start: unsafe extern "C" fn(libc::mach_port_t, libc::c_ulong, *mut libc::c_void) -> libc::c_int,
+    end: unsafe extern "C" fn(libc::mach_port_t, *mut libc::c_void) -> libc::c_int,
+    encode: unsafe extern "C" fn(libc::qos_class_t, libc::c_int, libc::c_ulong) -> libc::c_ulong,
+}
+
+impl OverrideCalls {
+    fn find() -> Option<OverrideCalls> {
+        // SAFETY: each name is libpthread's, with the signature its private headers give it
+        // (pthread/qos_private.h), and is used only when it's there.
+        unsafe {
+            let find = |name: &std::ffi::CStr| Some(libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr())).filter(|f| !f.is_null());
+            Some(OverrideCalls {
+                start: std::mem::transmute(find(c"_pthread_qos_override_start_direct")?),
+                end: std::mem::transmute(find(c"_pthread_qos_override_end_direct")?),
+                encode: std::mem::transmute(find(c"_pthread_qos_class_encode")?),
+            })
+        }
+    }
+}
+
+impl Raised {
+    fn all() -> Raised {
+        let calls = OverrideCalls::find();
+        // SAFETY: task_threads gives this process's threads, a port each to let go of (`drop`), in
+        // memory it made for the list, which is freed once copied.
+        let threads = unsafe {
+            let mut list: libc::thread_act_array_t = std::ptr::null_mut();
+            let mut n: libc::mach_msg_type_number_t = 0;
+            if libc::task_threads(mach_task_self_, &mut list, &mut n) != libc::KERN_SUCCESS {
+                return Raised { threads: Vec::new(), calls };
+            }
+            let threads = std::slice::from_raw_parts(list, n as usize).to_vec();
+            libc::vm_deallocate(mach_task_self_, list as libc::vm_address_t, n as usize * std::mem::size_of::<libc::mach_port_t>());
+            threads
+        };
+        if let Some(c) = calls {
+            for t in &threads {
+                // SAFETY: a port held here; one whose thread has ended is refused, harmlessly.
+                unsafe { (c.start)(*t, (c.encode)(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0, 0), std::ptr::null_mut()) };
+            }
+        }
+        Raised { threads, calls }
+    }
+}
+
+/// For an exec that failed: the process goes on, its threads as they were.
+impl Drop for Raised {
+    fn drop(&mut self) {
+        for t in &self.threads {
+            // SAFETY: the ports `all` was given, each let go of once.
+            unsafe {
+                if let Some(c) = self.calls {
+                    (c.end)(*t, std::ptr::null_mut());
+                }
+                mach_port_deallocate(mach_task_self_, *t);
+            }
+        }
+    }
 }
 
 /// Becomes the program `exe` in place (this process, its pid and its children kept), passing on
@@ -1131,8 +1262,9 @@ extern "C" {
 /// passes only a descriptor not marked close-on-exec (one that is fails the exec with EBADF, as
 /// does a closed one named: checked 2026-11-04), so `keep`'s are unmarked just before; a process
 /// another thread starts in that moment would get them too, which is why the server hands over
-/// one socket this way rather than its terminals (serve.rs `hand_over`). Returns only when it
-/// couldn't: why.
+/// one socket this way rather than its terminals (serve.rs `hand_over`). Its threads are raised
+/// just before, or it can wait minutes on one of them (`Raised`). Returns only when it couldn't:
+/// why.
 pub fn exec_keeping(exe: &std::path::Path, args: &[std::ffi::OsString], env: &[(std::ffi::OsString, std::ffi::OsString)], keep: &[super::Fd]) -> std::io::Error {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -1177,6 +1309,7 @@ pub fn exec_keeping(exe: &std::path::Path, args: &[std::ffi::OsString], env: &[(
         }
         if r == 0 {
             let mut pid: libc::pid_t = 0;
+            let _raised = Raised::all();
             r = libc::posix_spawn(&mut pid, path.as_ptr(), &actions, &attr, argp.as_ptr(), envp.as_ptr());
         }
         libc::posix_spawn_file_actions_destroy(&mut actions);

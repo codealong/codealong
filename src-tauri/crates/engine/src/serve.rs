@@ -698,10 +698,11 @@ impl Exec {
 /// left it, for as long as the new build has to answer (`START_WAIT`), as one just started has.
 ///
 /// An exec in place takes 0.3 to 7 s; at loads of hundreds some took from 75 s to past 160 s
-/// (2026-12-01 to 03), and one over 8 minutes, in the kernel: what the process waited on wasn't
-/// found (`ps -M` lists no threads, or one with no time of its own, or doesn't come back, and
-/// `sample` waits until the exec is over). Nor was it the new binary's first run being assessed,
-/// which costs a second at most and which the app, started from that binary, has already had.
+/// (2026-12-01 to 03), and one over 8 minutes, in the kernel (`ps -M` lists no threads, or one with
+/// no time of its own, or doesn't come back, and `sample` waits until the exec is over): it waits
+/// for each of the server's threads to end, and one in macOS's background class gets a turn every
+/// few seconds while a thousand like it wait for the same two cores. They're raised first since
+/// 2026-12-23 (os/procs `exec_keeping`), but a server of a build from before that waits on its own.
 /// Meanwhile the process can't answer, a signal waits for the exec to end (launchd's SIGKILL
 /// didn't end it within 9 s either, and launchd abandoned it), and the run lock and the socket
 /// stay its own until the exec closes them, so no server can start in its place ("Another of
