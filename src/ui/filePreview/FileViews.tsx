@@ -1,21 +1,24 @@
 // Each kind of file in the preview, with its own controls along the foot: a picture (fitted or at its
 // own size, and the way to the next), a film or a recording in its player, a Markdown document as a
 // reply is drawn or its source, code and text with its lines numbered, an HTML page in a frame that
-// reaches nothing (filepage.rs) or its source, and a folder as pictures and lines.
+// reaches nothing (filepage.rs) or its source, and a folder as pictures and lines, under a filter.
 
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { fileText, pageUrl, sentFileUrl } from '../../api';
 import { shortOf } from '../../devices';
 import { isFullPath } from '../../filePaths';
-import { fileView, holdsWords, inside, sizeWords, spotId } from '../../filePreview';
+import { fileView, filterEntries, holdsWords, inside, sizeWords, spotId } from '../../filePreview';
 import { count } from '../../format';
+import { keysIn, typed } from '../../platform';
 import { errorText } from '../../report';
 import { useSyntax, type Run } from '../../syntax';
-import type { FileAt, FolderList } from '../../types';
+import type { FileAt, FileEntry, FolderList } from '../../types';
 import { CopyButton } from '../CopyButton';
 import { ImagesFrom } from '../DescriptionEditor';
+import { useDialogFind } from '../focusTrap';
 import { Markdown } from '../Markdown';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
+import { useEscape } from '../useDismiss';
 import { FileLine, MidCut, Thumb } from './FileBits';
 import { CantShow, factsOf, Foot, Note, type StageProps } from './FileStage';
 import { FilesHereContext, NamesAt, type FilesHere } from './filesHere';
@@ -298,23 +301,84 @@ const FOLDER = [
   { id: 'list', label: 'List', icon: 'list' },
 ] as const;
 
-export function FolderView({ list, at, from, asked, onOpenIn }: StageProps & { list: FolderList }) {
+interface FolderFilterProps {
+  value: string;
+  autoFocus: boolean;
+  onChange: (text: string) => void;
+  /** ↓ and ↑, through what it leaves. */
+  onMove: (by: 1 | -1) => void;
+  /** Return, which opens the one they're on. */
+  onPick: () => void;
+}
+
+/** The field over what's in a folder. ⌘F anywhere in the preview brings the keyboard to it. */
+function FolderFilter({ value, autoFocus, onChange, onMove, onPick }: FolderFilterProps) {
+  const input = useRef<HTMLInputElement>(null);
+  useDialogFind(input);
+  // Escape clears it wherever the keyboard is, and closes the preview the next time.
+  useEscape(() => onChange(''), value !== '');
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || !typed(e)) return;
+    const act = { ArrowDown: () => onMove(1), ArrowUp: () => onMove(-1), Enter: onPick }[e.key];
+    if (!act) return;
+    e.preventDefault();
+    act();
+  };
+  return (
+    <div className="ca-fileview-find" role="search">
+      <label className="ca-listfind-field" title={keysIn('Words a name holds, any order; -word leaves out the names that hold it (⌘F)')}>
+        <Icon name="search" size={12} />
+        <input ref={input} value={value} placeholder="Filter this folder" aria-label="Filter this folder" autoFocus={autoFocus} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} />
+        {value && <Button variant="ghost" size="sm" icon="x" aria-label="Clear the filter" title="Clear the filter (esc)" onMouseDown={(e) => e.preventDefault()} onClick={() => onChange('')} />}
+      </label>
+    </div>
+  );
+}
+
+const isPicture = (e: FileEntry) => e.kind === 'file' && fileView(e.name) === 'image';
+
+export function FolderView({ list, at, from, asked, filter, filterFirst, onFilter, onOpenIn }: StageProps & { list: FolderList }) {
   const [as, setAs] = useState<'grid' | 'list'>('grid');
-  const pictures = list.entries.filter((e) => e.kind === 'file' && fileView(e.name) === 'image');
-  const grid = as === 'grid' && pictures.length > 0;
-  const lines = grid ? list.entries.filter((e) => !pictures.includes(e)) : list.entries;
+  const filtering = filter.trim() !== '';
+  // The one Return opens, by its place among those shown; none until you type or move to one.
+  const [active, setActive] = useState(filtering ? 0 : -1);
+  const stage = useRef<HTMLDivElement>(null);
+  const { entries, more } = list;
+  const hits = useMemo(() => filterEntries(entries, filter), [entries, filter]);
+  const pictured = entries.some(isPicture);
+  const grid = as === 'grid' && pictured;
+  const pictures = grid ? hits.filter((h) => isPicture(h.entry)) : [];
+  const lines = grid ? hits.filter((h) => !isPicture(h.entry)) : hits;
+  const shown = [...pictures, ...lines];
+  const on = Math.min(active, shown.length - 1);
+  useEffect(() => {
+    if (on >= 0) stage.current?.querySelector('.is-at')?.scrollIntoView?.({ block: 'nearest' });
+  }, [on, filter]);
+  const type = (text: string) => {
+    onFilter(text);
+    setActive(text.trim() ? 0 : -1);
+  };
+  const pick = () => {
+    if (on < 0) return;
+    // The field goes as the folder does: the preview takes the keyboard back, for its arrows.
+    stage.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+    onOpenIn(shown[on].entry);
+  };
+  const listed = entries.length.toLocaleString('en-US');
   const holds = list.folder.holds;
+  const facts = filtering ? `${hits.length.toLocaleString('en-US')} of ${more ? `the first ${listed}` : listed}` : holds && [holdsWords(holds), holds.bytes > 0 && sizeWords(holds.bytes)].filter(Boolean).join(' · ');
   return (
     <>
-      <div className="ca-fileview-stage">
+      {entries.length > 1 && <FolderFilter value={filter} autoFocus={filterFirst} onChange={type} onMove={(by) => setActive(Math.max(0, Math.min(shown.length - 1, on + by)))} onPick={pick} />}
+      <div ref={stage} className="ca-fileview-stage">
         <div className="ca-fileview-folder">
-          {grid && (
+          {pictures.length > 0 && (
             <div className="ca-fileview-grid">
-              {pictures.map((e) => (
-                <button key={e.name} type="button" className="ca-fileview-tile" title={e.name} onClick={() => onOpenIn(e)}>
+              {pictures.map(({ entry: e, marks }, i) => (
+                <button key={e.name} type="button" className={cx('ca-fileview-tile', i === on && 'is-at')} title={e.name} onClick={() => onOpenIn(e)}>
                   <Thumb key={spotId(inside(at, e.name))} from={from} at={inside(at, e.name)} entry={e} asked={asked} icon={20} />
                   <span className="ca-fileview-tilename">
-                    <MidCut name={e.name} />
+                    <MidCut name={e.name} marks={marks} />
                     <span className="ca-fileview-size">{sizeWords(e.size)}</span>
                   </span>
                 </button>
@@ -322,19 +386,42 @@ export function FolderView({ list, at, from, asked, onOpenIn }: StageProps & { l
             </div>
           )}
           {lines.length > 0 && (
-            <ul className={cx('ca-filelines', !grid && 'is-list')}>
-              {lines.map((e) => (
+            <ul className={cx('ca-filelines', pictures.length === 0 && 'is-list')}>
+              {lines.map(({ entry: e, marks }, i) => (
                 <li key={e.name}>
-                  <FileLine name={e.name} entry={e} onOpen={() => onOpenIn(e)} />
+                  <FileLine name={e.name} entry={e} marks={marks} at={pictures.length + i === on} onOpen={() => onOpenIn(e)} />
                 </li>
               ))}
             </ul>
           )}
-          {list.entries.length === 0 && <p className="ca-fileview-unshown">There’s nothing in it.</p>}
-          {list.more && <p className="ca-fileview-more">It holds more than this: these are the first {list.entries.length.toLocaleString('en-US')}.</p>}
+          {entries.length === 0 && <p className="ca-fileview-unshown">There’s nothing in it.</p>}
+          {filtering && hits.length === 0 && (
+            <p className="ca-fileview-unshown">
+              Nothing in this folder has that in its name.{entries.some((e) => e.kind === 'folder') && ' The filter doesn’t look inside its folders.'}{' '}
+              <button type="button" className="ca-linkbtn" onClick={() => type('')}>
+                Clear the filter
+              </button>
+            </p>
+          )}
+          {more && <p className="ca-fileview-more">{filtering ? `It holds more than the filter looks through: the first ${listed}.` : `It holds more than this: these are the first ${listed}.`}</p>}
         </div>
       </div>
-      <Foot facts={holds && [holdsWords(holds), holds.bytes > 0 && sizeWords(holds.bytes)].filter(Boolean).join(' · ')}>{pictures.length > 0 && <Seg options={FOLDER} value={as} onPick={setAs} label="Shown as" look="icon" iconSize={13} />}</Foot>
+      <Foot facts={facts}>
+        {pictured && (
+          <Seg
+            options={FOLDER}
+            value={as}
+            onPick={(to) => {
+              setAs(to);
+              // The other look has them in an order of its own.
+              setActive(filtering ? 0 : -1);
+            }}
+            label="Shown as"
+            look="icon"
+            iconSize={13}
+          />
+        )}
+      </Foot>
     </>
   );
 }

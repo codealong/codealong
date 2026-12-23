@@ -178,6 +178,83 @@ describe('the file preview', () => {
   });
 });
 
+describe('a folder’s filter', () => {
+  const field = () => q('.ca-fileview-find input') as HTMLInputElement | null;
+  const names = () => [...dialog().querySelectorAll('.ca-fileview-tile .ca-midcut, .ca-fileline-name')].map((n) => n.textContent);
+  const at = () => q('.is-at .ca-midcut, .is-at .ca-fileline-name')?.textContent;
+  const type = async (text: string) => {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text);
+      field()!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settled();
+  };
+
+  it('narrows what’s in it to the names that hold what’s typed, and says how many of them', async () => {
+    await panel(null, <Markdown text="See `eye-level/`." />);
+    await click(el.querySelector('.ca-ic-path'));
+    expect(names()).toEqual(['01-entry.png', '02-desks.png', 'cameras.json']);
+    // With no list beside it for the arrows, the filter has the keyboard.
+    expect(document.activeElement).toBe(field());
+    // Return opens nothing before one's typed for, or moved to.
+    await press('Enter', field()!);
+    expect(title()).toBe('eye-level/');
+    await type('DESK png');
+    expect(names()).toEqual(['02-desks.png']);
+    expect([...dialog().querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['desk', 'png']);
+    expect(foot()).toBe('1 of 3');
+    await type('nowhere');
+    expect(names()).toEqual([]);
+    expect(q('.ca-fileview-unshown')?.textContent).toBe('Nothing in this folder has that in its name. Clear the filter');
+    // Escape clears it before it closes the preview.
+    await press('Escape', field()!);
+    expect([field()?.value, names().length]).toEqual(['', 3]);
+    await press('Escape', field()!);
+    expect(document.querySelector('.ca-fileview')).toBeNull();
+  });
+
+  it('opens the one ↓ and ↑ are on with Return, and is as it was on the way back', async () => {
+    await panel(null, <Markdown text="See `eye-level/`." />);
+    await click(el.querySelector('.ca-ic-path'));
+    await type('e');
+    expect(at()).toBe('01-entry.png');
+    await press('ArrowDown', field()!);
+    await press('ArrowDown', field()!);
+    await press('ArrowDown', field()!);
+    expect(at()).toBe('cameras.json');
+    await press('ArrowUp', field()!);
+    expect(at()).toBe('02-desks.png');
+    await press('Enter', field()!);
+    expect(title()).toBe('02-desks.png');
+    // The preview has the keyboard back, for its own arrows.
+    expect(document.activeElement).toBe(dialog());
+    await click(q('.ca-fileview-up'));
+    expect([title(), field()?.value]).toEqual(['eye-level/', 'e']);
+  });
+
+  it('leaves the arrows to the list beside it until ⌘F', async () => {
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('eye-level/'));
+    expect(document.activeElement).not.toBe(field());
+    act(() => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(field());
+    await press('ArrowDown', field()!);
+    expect([title(), at()]).toEqual(['eye-level/', '01-entry.png']);
+  });
+
+  it('says so where the folder holds more than it looks through, or folders it doesn’t look in', async () => {
+    const light = file(`${DIR}/eye-level/light`, { kind: 'folder' });
+    engine.answer('file_folder', () => ({ ...folder(), entries: [...INSIDE, light], more: true }));
+    await panel(null, <Markdown text="See `eye-level/`." />);
+    await click(el.querySelector('.ca-ic-path'));
+    await type('zzz');
+    expect(foot()).toBe('0 of the first 4');
+    expect(q('.ca-fileview-unshown')?.textContent).toContain('The filter doesn’t look inside its folders.');
+    expect(q('.ca-fileview-more')?.textContent).toBe('It holds more than the filter looks through: the first 4.');
+  });
+});
+
 describe('a file on another machine', () => {
   const said = (path: string) => ({ cursor: 120, n: 2, path });
 

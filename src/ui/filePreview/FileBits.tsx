@@ -7,23 +7,33 @@ import { bringFile } from '../../fileLooks';
 import { fileView, holdsWords, iconOf, sizeWords, spotId, typeWord } from '../../filePreview';
 import type { FileAt, FileEntry } from '../../types';
 import { inTurn } from '../awayPictures';
-import { cx, Icon } from '../primitives';
+import { cx, Icon, Marked } from '../primitives';
+
+/** Where a filter's words fall in a name (filePreview.ts `EntryHit`); none for no filter. */
+type Marks = [number, number][];
+const NO_MARKS: Marks = [];
 
 /** The end of a name that always shows: with its start, that's what tells files apart. */
 const TAIL = 9;
 
 /** A file's name, which loses its middle where it's too long for its place. */
-export function MidCut({ name }: { name: string }) {
+export function MidCut({ name, marks = NO_MARKS }: { name: string; marks?: Marks }) {
   const cut = name.length - TAIL;
   return (
     <span className="ca-midcut" title={name}>
       {cut > TAIL ? (
         <>
-          <span className="ca-midcut-head">{name.slice(0, cut)}</span>
-          <span>{name.slice(cut)}</span>
+          <span className="ca-midcut-head">
+            <Marked text={name} marks={marks} to={cut} />
+          </span>
+          <span>
+            <Marked text={name} marks={marks} from={cut} />
+          </span>
         </>
       ) : (
-        <span>{name}</span>
+        <span>
+          <Marked text={name} marks={marks} />
+        </span>
       )}
     </span>
   );
@@ -107,17 +117,27 @@ export function whatWords(entry: FileEntry | null | undefined): string {
 /** `3D model (glTF binary)` is long for a line: it goes without what's in brackets. */
 const cantShowWord = (name: string) => typeWord(name).replace(/ \(.*\)$/, '');
 
+interface FileLineProps {
+  name: string;
+  dir?: string;
+  entry: FileEntry | null | undefined;
+  marks?: Marks;
+  /** The one Return opens from the filter over it. */
+  at?: boolean;
+  onOpen: () => void;
+  onMenu?: (e: MouseEvent) => void;
+}
+
 /** A file on a line of its own: what kind, its name after the folder it was named in, and what it
  *  is. */
-export function FileLine({ name, dir, entry, onOpen, onMenu }: { name: string; dir?: string; entry: FileEntry | null | undefined; onOpen: () => void; onMenu?: (e: MouseEvent) => void }) {
+export function FileLine({ name, dir, entry, marks = NO_MARKS, at = false, onOpen, onMenu }: FileLineProps) {
   const folder = entry?.kind === 'folder';
   return (
-    <button type="button" className={cx('ca-fileline', entry?.kind === 'gone' && 'is-gone')} title={entry?.shown ?? name} onClick={onOpen} onContextMenu={onMenu}>
+    <button type="button" className={cx('ca-fileline', entry?.kind === 'gone' && 'is-gone', at && 'is-at')} title={entry?.shown ?? name} onClick={onOpen} onContextMenu={onMenu}>
       <Icon name={iconOf(entry ?? { name, kind: 'file' })} size={15} />
       <span className="ca-fileline-name">
         {dir && <span className="ca-fileline-dir">{dir}</span>}
-        {name}
-        {folder && '/'}
+        <Marked text={folder ? `${name}/` : name} marks={marks} />
       </span>
       <span className="ca-fileline-what">{whatWords(entry)}</span>
     </button>

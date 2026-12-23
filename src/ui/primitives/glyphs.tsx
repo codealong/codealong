@@ -1,6 +1,6 @@
 // Icons, marks, status glyphs, emblems, formatted text snippets, and keycaps.
 
-import type { AriaRole, CSSProperties, ReactNode } from 'react';
+import type { AriaRole, CSSProperties } from 'react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { imageUrl } from '../../api';
 import { shortOf } from '../../devices';
@@ -9,6 +9,7 @@ import { archivedShows, laneWaits, listedStatus, setAside, waitingHelpersWords, 
 import { hearingShows } from '../../listening';
 import { LOGO_LABEL } from '../../logo';
 import { capsSaid } from '../../platform';
+import { pieces } from '../../prFiles';
 import type { Waits } from '../../queue';
 import type { SaidLine } from '../../quick';
 import type { Bay, Emblem, Lane, LogoStatus, PrState, Session, Status, Surface } from '../../types';
@@ -76,18 +77,10 @@ export function Rich({ text, now }: { text: string; now: number }) {
   );
 }
 
-/** Text with the words a search found in it marked, `marks` being [start, end) pairs in order. */
-export function Marked({ text, marks }: { text: string; marks: [number, number][] }) {
-  if (marks.length === 0) return <>{text}</>;
-  const out: ReactNode[] = [];
-  let at = 0;
-  marks.forEach(([a, b], i) => {
-    if (a > at) out.push(text.slice(at, a));
-    out.push(<mark key={i}>{text.slice(a, b)}</mark>);
-    at = b;
-  });
-  if (at < text.length) out.push(text.slice(at));
-  return <>{out}</>;
+/** Text with the words a search found in it marked, `marks` being [start, end) pairs in order; or
+ *  the part of it `from` one place `to` another, with what of them falls there. */
+export function Marked({ text, marks, from, to }: { text: string; marks: [number, number][]; from?: number; to?: number }) {
+  return <>{pieces(text, marks, from, to).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text))}</>;
 }
 
 /** The line of what was said that a search found a session by (quick.ts `saidLine`), the words

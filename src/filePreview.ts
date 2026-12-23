@@ -4,6 +4,7 @@
 // A file is known by where its session names it (`FileAt`): on whichever machine, the same way.
 
 import { count } from './format';
+import { fileQuery, marks } from './prFiles';
 import { mediaKind } from './sentFiles';
 import type { FileAt, FileBundle, FileEntry, FolderHolds, FolderList } from './types';
 
@@ -139,6 +140,25 @@ export function presentedWords(bundles: FileBundle[]): string | null {
   const folders = [...named.values()].filter(Boolean).length;
   const files = named.size - folders;
   return [files > 0 && count(files, 'file'), folders > 0 && count(folders, 'folder')].filter(Boolean).join(', ') || null;
+}
+
+/** One of a folder's own that its filter leaves, with where the words fall in its name (a folder's
+ *  with its slash, as it shows). */
+export interface EntryHit {
+  entry: FileEntry;
+  marks: [number, number][];
+}
+
+/** What a folder's filter leaves of `entries`, in their order: those whose names hold every word
+ *  typed, less those that hold one after a `-`, as a PR's files are filtered (prFiles.ts). A
+ *  folder goes by its own name, not by what's in it. */
+export function filterEntries(entries: FileEntry[], text: string): EntryHit[] {
+  const { want, skip } = fileQuery(text);
+  return entries.flatMap((entry) => {
+    const shown = entry.kind === 'folder' ? `${entry.name}/` : entry.name;
+    const name = shown.toLowerCase();
+    return want.every((w) => name.includes(w)) && !skip.some((w) => name.includes(w)) ? [{ entry, marks: marks(shown, want) }] : [];
+  });
 }
 
 // ---- Where a file is ----

@@ -3,7 +3,8 @@
 // session presented; the stage, the file itself, with its kind's own controls under it
 // (FileViews.tsx). A file inside a folder says the way to it from there, and no further up: the
 // folder is all the session showed. On another machine it's brought here to be shown, and a copy
-// is what opens or is saved. ← and → turn the pictures, ↑ and ↓ go through the list.
+// is what opens or is saved. ← and → turn the pictures, ↑ and ↓ go through the list, and ⌘F filters
+// the folder shown.
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { copyImage, editFile, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
@@ -63,6 +64,8 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   // The folders open in the list, and those macOS protects that you've said to show.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState<ReadonlySet<string>>(new Set());
+  // What's typed in each folder's filter, kept while you go into what it found and back.
+  const [filters, setFilters] = useState<ReadonlyMap<string, string>>(new Map());
   const { lists, keep } = useFolderLists(from, bundles, open, said);
   const file = useShownFile(from, device, shown.at, shown.entry, said.has(namedId(shown.at)));
   const list = file.stage.kind === 'folder' ? file.stage.list : null;
@@ -153,6 +156,9 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
             nth={pictures.findIndex((r) => spotId(r.at) === id)}
             of={pictures.length}
             acts={acts}
+            filter={filters.get(id) ?? ''}
+            filterFirst={!(side && hasSide)}
+            onFilter={(text) => setFilters((was) => new Map(was).set(id, text))}
             onTurn={turn}
             onAsk={() => setSaid((was) => new Set([...was, namedId(shown.at)]))}
             onOpenIn={(entry) => show(inside(shown.at, entry.name), entry)}
