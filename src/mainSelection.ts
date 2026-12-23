@@ -142,26 +142,29 @@ export interface UseSelectedRowInput {
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
   visible: readonly ListRow[];
   has: Omit<SelectionHas, 'followedBotId'>;
-  archiveFolded: boolean;
+  showArchived: boolean;
   drill: Drill | null;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
   setBoxFocus: Dispatch<SetStateAction<string | null>>;
-  /** Notifies callers that pin UI to `selectedKey` (such as an open New session panel) when a
-   *  bot's session key advances automatically, so they stay open instead of closing on the swap. */
-  onFollowKey?: { readonly current: (fromKey: string, toKey: string) => void };
+  /** Keep an open New session panel over the row that automatically takes the old one's place,
+   *  even when the last session leaves and there's no row left. */
+  onFollowKey?: { readonly current: (fromKey: string, toKey: string | null) => void };
 }
 
 /** Keep the first row shown on opening the list, and the replacement shown when a session
  *  leaves it for Done & Archived. A bot between sessions keeps its own selection instead. */
 function useListSelection(input: UseSelectedRowInput, followedBotId: string | null) {
-  const { view, selectedKey, setSelectedKey, visible, has, archiveFolded } = input;
-  // Done hides the row before the archive confirms it. Until then the old key still names it.
-  // Only let an archived copy take the panel if it was picked as such, including on relaunch.
-  const activePick = useRef<string | null>(null);
-  const departed = archiveFolded && has.archivedSelected && activePick.current === selectedKey && !followedBotId;
-  const row = selectedRow(view, selectedKey, visible, { ...has, followedBotId, archivedSelected: departed ? undefined : has.archivedSelected });
-  const key = row?.key ?? null;
+  const { view, selectedKey, setSelectedKey, visible, has, showArchived, onFollowKey } = input;
   const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
+  // Done hides the row before the archive confirms it. Remember that it was picked while
+  // active so an archived session opened on purpose (or restored on launch) still shows.
+  const activePick = useRef<string | null>(null);
+  const departed = !showArchived && has.archivedSelected && activePick.current === selectedKey && !followedBotId;
+  // A search can list the Done row even with the archive closed. Leave it out of this one
+  // selection, just like the copy fetched by key, so neither takes the replacement's place.
+  const rows = departed ? visible.filter((r) => r.kind !== 'agent' || !r.session.archived || r.session.key !== selectedSessionKey) : visible;
+  const row = selectedRow(view, selectedKey, rows, { ...has, followedBotId, archivedSelected: departed ? undefined : has.archivedSelected });
+  const key = row?.key ?? null;
   const sameSession = row?.kind === 'agent' && row.session.key === selectedSessionKey;
   const archived = sameSession && row.session.archived;
   useEffect(() => {
@@ -169,9 +172,10 @@ function useListSelection(input: UseSelectedRowInput, followedBotId: string | nu
     if (view === 'sessions' && sameSession) activePick.current = archived ? null : selectedKey;
     // A click in the meantime takes precedence over either default.
     if ((selectedKey === null && key !== null) || (departed && !sameSession)) {
+      if (selectedKey !== null) onFollowKey?.current(selectedKey, key);
       setSelectedKey((k) => (k === selectedKey ? key : k));
     }
-  }, [view, selectedKey, sameSession, archived, departed, key, setSelectedKey]);
+  }, [view, selectedKey, sameSession, archived, departed, key, setSelectedKey, onFollowKey]);
   return { selected: row, selectedSessionKey, sameSession };
 }
 

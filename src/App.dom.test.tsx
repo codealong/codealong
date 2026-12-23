@@ -91,6 +91,45 @@ async function withApp(check: (container: HTMLElement) => void | Promise<void>):
   }
 }
 
+// The board listener remembers the latest revision across mounts.
+let revSeq = 10;
+const nextRev = () => ++revSeq;
+const pushBoard = async (next: ReturnType<typeof makeBoard>) => {
+  await act(async () => {
+    engine.emit('board', { rev: next.rev, full: next });
+  });
+  await settle();
+  await settle();
+};
+
+const writeBox = (el: HTMLTextAreaElement, text: string) => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+async function openNewDraft(c: HTMLElement, laneId: string) {
+  await act(async () => {
+    engine.emit('reveal', {
+      kind: 'new',
+      draft: {
+        spec: { laneId, account: 'claude', place: 'background', prompt: '', worktree: false },
+        does: 'Starts in the background.',
+        placeLabel: 'Background',
+        harness: 'claude',
+      },
+    });
+  });
+  await settle();
+  const newBox = c.querySelector<HTMLTextAreaElement>('.ca-newsess textarea')!;
+  expect(newBox).not.toBeNull();
+  act(() => {
+    newBox.focus();
+    writeBox(newBox, 'first prompt for new session');
+  });
+  expect(document.activeElement).toBe(newBox);
+  return newBox;
+}
+
 describe('App root smoke', () => {
   it('mounts against the stand-in engine and renders sessions from the board', async () => {
     const now = Date.now();
@@ -170,34 +209,61 @@ describe('the row selected, across a relaunch', () => {
     });
   });
 
-  it('keeps the replacement row selected when Done moves an idle session into the archive', async () => {
-    const idle = { ...below, status: 'idle' as const };
+  it.each([false, true])('keeps the replacement selected after Done archives an idle session (searching %s)', async (searching) => {
+    const idle = { ...at('claude:claude:northwind-idle', 'Waiting less', 10_000), status: 'idle' as const };
     const initial = boardOf([idle, top]);
-    const archived = { lane: { ...initial.lanes[0], sessions: [] }, session: { ...idle, archived: true } };
+    const archived = { lane: { ...initial.lanes[0], sessions: [] }, session: { ...idle, archived: true, done: { at: now + 1, until: now + 86_400_000 } } };
     window.localStorage.setItem('codealong.view', 'sessions');
     window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey(idle) }));
     stubEngine(initial);
+    engine.answer('search_text', { hits: [], building: false, off: false });
     engine.answer('session_done', { done: true, message: 'Archived.', at: now + 1 });
     engine.answer('archived_sessions', { items: [archived], total: 1, nextCursor: null });
     await withApp(async (c) => {
       const shown = () => c.querySelector('.ca-sessinsp')?.getAttribute('data-shows-session');
+      if (searching) {
+        press('Alt+Cmd+F');
+        const find = c.querySelector<HTMLInputElement>('.ca-listfind input')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(find, 'Waiting');
+          find.dispatchEvent(new Event('input', { bubbles: true }));
+          find.blur();
+        });
+      }
       expect(shown()).toBe(idle.key);
       await act(async () => { press('Shift+Cmd+E'); });
       expect(engine.sent('session_done')).toMatchObject([{ key: idle.key }]);
       expect(shown()).toBe(top.key);
       // Once the engine drops it from the live board it can be fetched by key, even with the fold shut.
-      const full = { ...boardOf([top]), rev: 2, generatedAt: now + 2, archivedRev: 1, archivedCounts: { Northwind: 1 } };
-      await act(async () => { engine.emit('board', { rev: full.rev, full }); });
-      await settle();
+      await pushBoard({ ...boardOf([top]), rev: nextRev(), generatedAt: now + 2, archivedRev: 1, archivedCounts: { Northwind: 1 } });
       expect(shown()).toBe(top.key);
       expect(kept().sessions).toBe(rowKey(top));
       // Opening the fold can't pull it back either. Picking its archived row still opens it.
-      await act(async () => { c.querySelector<HTMLButtonElement>('.ca-archived .ca-bay button')!.click(); });
+      if (!searching) await act(async () => { c.querySelector<HTMLButtonElement>('.ca-archived .ca-bay button')!.click(); });
       await settle();
       expect(shown()).toBe(top.key);
       const saved = document.getElementById('row-' + rowKey(idle))!;
       await act(async () => { saved.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
       expect(shown()).toBe(idle.key);
+    });
+  });
+
+  it.each([true, false])('keeps the New session draft focused when the session behind it is archived (replacement %s)', async (replacement) => {
+    const remaining = replacement ? [top] : [];
+    const initial = boardOf([below, ...remaining]);
+    window.localStorage.setItem('codealong.view', 'sessions');
+    const archived = { lane: { ...initial.lanes[0], sessions: [] }, session: { ...below, archived: true } };
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey(below) }));
+    stubEngine(initial);
+    engine.answer('archived_sessions', { items: [archived], total: 1, nextCursor: null });
+    await withApp(async (c) => {
+      expect(read()).toContain(below.key);
+      const newBox = await openNewDraft(c, '/r/northwind');
+      await pushBoard({ ...boardOf(remaining), rev: nextRev(), generatedAt: now + 2, archivedRev: 1, archivedCounts: { Northwind: 1 } });
+      expect(engine.sent('archived_sessions')).toMatchObject([{ query: { keys: [below.key] } }]);
+      expect(c.querySelector('.ca-newsess textarea')).toBe(newBox);
+      expect(document.activeElement).toBe(newBox);
+      expect(newBox.value).toBe('first prompt for new session');
     });
   });
 
@@ -262,8 +328,6 @@ describe('a bot whose session rotates while selected', () => {
   const secBot = makeBot({ id: 'b-sec', slug: 'sec', name: 'Northwind Security', n: 18, session: sec.key, project: 'Northwind', worktree: '/r/infra' });
   const personalBot = makeBot({ id: 'b-personal', slug: 'personal', name: 'Personal', n: 2, session: personal.key, project: 'Personal', worktree: '/r/personal' });
 
-  let revSeq = 10;
-  const nextRev = () => ++revSeq;
   const makeState = (rev: number, infraSessions: ReturnType<typeof makeSession>[], devops: ReturnType<typeof makeBot>, archivedCounts: Record<string, number> = {}) =>
     makeBoard({
       generatedAt: now + rev * 1000,
@@ -278,19 +342,6 @@ describe('a bot whose session rotates while selected', () => {
       archivedCounts,
       archivedRev: rev,
     });
-
-  const pushBoard = async (next: ReturnType<typeof makeBoard>) => {
-    await act(async () => {
-      engine.emit('board', { rev: next.rev, full: next });
-    });
-    await settle();
-    await settle();
-  };
-
-  const writeBox = (el: HTMLTextAreaElement, text: string) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  };
 
   it('stays on the bot across a stand-in gap to the new session, keeping draft and composer focus', async () => {
     const initial = makeState(nextRev(), [s23, sec], devopsBot({ n: 23, session: s23.key }));
@@ -365,25 +416,7 @@ describe('a bot whose session rotates while selected', () => {
     engine.answer('archived_sessions', { items: [], total: 0, nextCursor: null });
 
     await withApp(async (c) => {
-      await act(async () => {
-        engine.emit('reveal', {
-          kind: 'new',
-          draft: {
-            spec: { laneId: '/r/infra', account: 'claude', place: 'background', prompt: '', worktree: false },
-            does: 'Starts in the background.',
-            placeLabel: 'Background',
-            harness: 'claude',
-          },
-        });
-      });
-      await settle();
-      const newBox = c.querySelector<HTMLTextAreaElement>('.ca-newsess textarea')!;
-      expect(newBox).not.toBeNull();
-      act(() => {
-        newBox.focus();
-        writeBox(newBox, 'first prompt for new session');
-      });
-      expect(document.activeElement).toBe(newBox);
+      const newBox = await openNewDraft(c, '/r/infra');
 
       // Rotation behind the New session panel neither closes it nor steals focus.
       await pushBoard(gap);

@@ -364,10 +364,10 @@ export function App() {
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
-  const followNew = useRef<(from: string, to: string) => void>(() => {});
+  const followNew = useRef<(from: string, to: string | null) => void>(() => {});
   const { selected, botFollowed, shownDrill } = useSelectedRow({
     view, loading, selectedKey, setSelectedKey, visible, drill, setDrill, setBoxFocus, onFollowKey: followNew,
-    archiveFolded: sectionFolds.isFolded('archived'),
+    showArchived: sectionFolds.showArchived,
     has: { todoItems: lists.todoItems, prRows: lists.prRows, held, activeSessions, archivedSelected, chosenLane, preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id },
   });
   useKeepSelection(view, selected?.key);
