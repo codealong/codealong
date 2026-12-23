@@ -428,9 +428,44 @@ impl Engine {
         out
     }
 
+    /// When FSEvents drops or coalesces events on `config::support_dir()` (as `on_dropped` hands
+    /// back on macOS stream overflow), re-check the files watched directly inside it so edits to
+    /// `config.toml`, `todos.json`, `reviews.json`, or a mended `state.json` aren't silently
+    /// missed. Each check short-circuits when unchanged so steady-state drops cost nothing.
+    fn recheck_support_dir(&mut self, reload_config: &mut bool) {
+        if config::read_text().ok().flatten() != self.config_text {
+            *reload_config = true;
+        }
+        self.reload_todos();
+        self.reload_reviews_if_changed();
+        if self.state_unreadable {
+            self.recover_state_file();
+        }
+    }
+
+    fn recover_state_file(&mut self) {
+        if crate::state::path().exists() {
+            self.load_state();
+        } else {
+            // Deleted: what's in memory is the state from here on.
+            self.state_unreadable = false;
+            self.set_trouble(Trouble::State, None);
+        }
+        if !self.state_unreadable {
+            self.remember_accounts();
+            self.save_state();
+            // What's archived and pinned decides what the harnesses' readers keep.
+            self.scan_sessions();
+            self.scan_pr_marks(false);
+        }
+        self.mark_dirty("state.json");
+    }
+
     pub(super) fn apply_fs(&mut self, mut paths: Vec<PathBuf>) {
         paths.sort();
         paths.dedup();
+        let support_dir = config::support_dir();
+        let bots_dir = crate::bots::folders_in(&support_dir);
         let config_path = config::config_path();
         let todos_path = todos::path();
         let state_path = crate::state::path();
@@ -445,6 +480,18 @@ impl Engine {
         let mut batch = FsBatch::new(&self.seeds);
         let mut ref_changes: BTreeMap<PathBuf, Vec<RefChange>> = BTreeMap::new();
         'paths: for p in paths {
+            if p == support_dir {
+                self.recheck_support_dir(&mut reload_config);
+                continue;
+            }
+            if p == bots_dir {
+                let before = self.bot_asks.clone();
+                self.load_bot_asks();
+                if self.bot_asks != before {
+                    self.mark_dirty("a bot's conversation");
+                }
+                continue;
+            }
             if p == config_path {
                 reload_config = true;
                 continue;
@@ -457,21 +504,7 @@ impl Engine {
                 // The engine's own writes come back here; only a file that didn't read is read
                 // again, now that it's been fixed or deleted.
                 if self.state_unreadable {
-                    if state_path.exists() {
-                        self.load_state();
-                    } else {
-                        // Deleted: what's in memory is the state from here on.
-                        self.state_unreadable = false;
-                        self.set_trouble(Trouble::State, None);
-                    }
-                    if !self.state_unreadable {
-                        self.remember_accounts();
-                        self.save_state();
-                        // What's archived and pinned decides what the harnesses' readers keep.
-                        self.scan_sessions();
-                        self.scan_pr_marks(false);
-                    }
-                    self.mark_dirty("state.json");
+                    self.recover_state_file();
                 }
                 continue;
             }
@@ -899,6 +932,61 @@ mod tests {
         assert_eq!(rest, vec![gone.clone()]);
         let mut batch = FsBatch::new(&engine.seeds);
         assert!(matches!(engine.classify_repo_path(&gone, &mut batch), RepoEvent::Worktrees));
+    }
+
+    /// Dropping FSEvents on `config::support_dir()` hands the folder path (not individual file
+    /// paths) to `apply_fs`. An edit made to `config.toml` while events were dropped must still
+    /// reload, while a drop with no change must leave `dirty` untouched.
+    #[test]
+    fn dropped_events_on_support_dir_reload_changed_config_without_spurious_dirty() {
+        use super::*;
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-drop-support-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::watch::tests::dropped_events_on_support_dir_reload_changed_config_without_spurious_dirty", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("APPDATA", home.join("AppData"))
+                .env_remove("XDG_CONFIG_HOME")
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(
+                run.status.success() && ran,
+                "{}{}",
+                String::from_utf8_lossy(&run.stdout),
+                String::from_utf8_lossy(&run.stderr)
+            );
+            return;
+        };
+        assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
+        let support = config::support_dir();
+        std::fs::create_dir_all(&support).unwrap();
+        std::fs::write(config::config_path(), "[appearance]\nzoom = 100\n").unwrap();
+
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.load_config();
+        assert_eq!(engine.cfg.appearance.zoom, 100);
+        engine.dirty = false;
+
+        // Steady-state dropped event on support_dir when nothing changed must not dirty the board.
+        let rest = engine.on_dropped(vec![support.clone()]);
+        assert_eq!(rest, vec![support.clone()]);
+        engine.apply_fs(rest);
+        assert!(!engine.dirty, "unchanged config.toml should not mark engine dirty on dropped events");
+
+        // Edit config.toml while FSEvents drops events -> handing support_dir to apply_fs reloads it.
+        std::fs::write(config::config_path(), "[appearance]\nzoom = 125\n").unwrap();
+        let rest = engine.on_dropped(vec![support.clone()]);
+        engine.apply_fs(rest);
+        assert_eq!(engine.cfg.appearance.zoom, 125);
+        assert!(engine.dirty);
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 
     #[test]
