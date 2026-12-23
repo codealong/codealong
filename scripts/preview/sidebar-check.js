@@ -1,14 +1,16 @@
 // Checks the sidebar and what narrows a view (Sidebar.tsx, ViewFilters.tsx, ListBar.tsx `ViewMenu`,
-// sideLists.ts, App.tsx): the sidebar never scrolls sideways and holds no filters; in the View
-// menu statuses and devices toggle, several at once, and Clear unpicks them; the view saves under
-// a name there and comes back when picked; what's on shows as chips beside View; ⌃⌘S folds the
-// sidebar to a rail of the views with no filter button, and ⌃⇧⌘S folds and opens it too; and a
-// saved view's menu deletes it.
+// sideLists.ts, App.tsx): the sidebar never scrolls sideways and holds no filters, but says which of
+// your machines are online (SideMachines.tsx), each with its card beside it; in the View menu
+// statuses and devices toggle, several at once, and Clear unpicks them; the view saves under a name
+// there and comes back when picked; what's on shows as chips beside View; ⌃⌘S folds the sidebar to a
+// rail of the views and your other machines with no filter button, and ⌃⇧⌘S folds and opens it too;
+// and a saved view's menu deletes it.
 // @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/sidebar-check.js
 (function () {
   var inSide = function (label) {
     return Array.prototype.filter.call(document.querySelectorAll('.ca-side .ca-nav'), function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === label; })[0];
   };
+  var machines = function (where) { return Array.prototype.slice.call(document.querySelectorAll(where + ' .ca-sidemachine')); };
   var menu = function () { return document.querySelector('.ca-viewmenu-pop'); };
   var saved = function (label) {
     return Array.prototype.filter.call(document.querySelectorAll('.ca-viewfilters .ca-nav'), function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === label; })[0];
@@ -39,8 +41,18 @@
       var body = document.querySelector('.ca-win-body').getBoundingClientRect();
       check('and reaches the bottom of the window', Math.abs(side.bottom - body.bottom) < 1 && Math.abs(side.top - body.top) < 1, side.top + ' to ' + side.bottom + ' in ' + body.top + ' to ' + body.bottom);
       check('it holds no filters: no statuses, devices, ages or saved views', !document.querySelector('.ca-side .ca-side-chip, .ca-side .ca-viewfilters, .ca-side-scroll .ca-segctl'));
-      return openMenu();
+      var on = machines('.ca-side').map(function (b) { return b.getAttribute('aria-label') + (b.querySelector('.ca-sidemachine-dot.is-online') ? ' +' : ' -'); }).join(' | ');
+      check('it says which of your machines are online', /, this machine, online \+ \| Mac mini, online \+ \| Studio, offline -$/.test(on), on);
+      var mini = machines('.ca-side')[1];
+      mini.click();
+      return until(function () { return document.querySelector('.ca-machinecard'); }, 2000, 'the machine’s card').then(function (c) {
+        var r = c.getBoundingClientRect();
+        check('a click shows its card beside it, narrowing nothing', r.left >= mini.getBoundingClientRect().right && r.bottom <= innerHeight && /Connected on your tailnet/.test(c.textContent) && !document.querySelector('.ca-listfilters .ca-listfilter'), c.textContent);
+        mini.click();
+        return until(function () { return !document.querySelector('.ca-machinecard'); }, 2000, 'the card to go');
+      });
     })
+    .then(openMenu)
     .then(function () {
       check('the View menu has them, under its settings', !!menu().querySelector('.ca-viewmenu-filters.is-under .ca-viewfilters'));
       chip('Your turn').click();
@@ -109,7 +121,9 @@
     .then(function () {
       check('⌃⌘S folds the sidebar to a rail', !!document.querySelector('.ca-rail') && !document.querySelector('.ca-side'));
       check('and it stays folded', localStorage.getItem('codealong.sidebarCollapsed') === '1');
-      check('the rail has no filter or device buttons', !document.querySelector('.ca-rail-btn[aria-label^="Filter"], .ca-rail-btn[aria-label*="this machine"]'));
+      check('the rail has no filter button', !document.querySelector('.ca-rail-btn[aria-label^="Filter"]'));
+      var railed = machines('.ca-rail').map(function (b) { return b.getAttribute('aria-label'); }).join(' | ');
+      check('and your other machines, without this one', railed === 'Mac mini, online | Studio, offline', railed);
       check('and the filter on still shows beside View', onTheStrip('Your turn'));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', metaKey: true, ctrlKey: true, bubbles: true }));
       return wait(50);

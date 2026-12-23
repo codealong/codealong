@@ -4,8 +4,9 @@
 // it's connected, how busy it is, and a button for its screen in macOS's Screen Sharing, which
 // brings up the window already open on it, else opens one (screens.rs). What went wrong is said on
 // the card, since not every window that shows a session has toasts (report.ts `WindowReport`).
+// The sidebar's machines (SideMachines.tsx) open the same card (`MachineButton`, `MachineDetails`).
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { openScreen } from '../api';
 import { connectionWords, screenUnavailable } from '../devices';
 import { platform } from '../platform';
@@ -19,6 +20,30 @@ import { Button, cx } from './primitives';
 export const screenTitle = (name: string): string => `Shows ${name}’s screen in Screen Sharing: the window already open on it, or a new one`;
 
 export function MachineChip({ device: d, now }: { device: DeviceView; now: number }) {
+  return (
+    <MachineButton name={d.name} label={`On ${d.name}`} className={cx('ca-devbadge is-button', !d.online && 'is-away')} details={(focus, close) => <MachineDetails device={d} now={now} focus={focus} onShown={close} />}>
+      <i className={`ca-labeldot is-${d.color}`} aria-hidden="true" />
+      <span className="ca-devbadge-name">{d.name}</span>
+    </MachineButton>
+  );
+}
+
+interface MachineButtonProps {
+  /** The machine's, which its card is called by. */
+  name: string;
+  /** What a reader hears of the button. */
+  label: string;
+  className: string;
+  /** The card goes to its right, not under it: the sidebar's, whose next rows it would cover. */
+  beside?: boolean;
+  /** What the card says: `focus` when it was opened from the keyboard, `close` to put it away. */
+  details: (focus: boolean, close: () => void) => ReactNode;
+  children: ReactNode;
+}
+
+/** A machine as a button with its card, which resting the pointer on it or a click shows, and
+ *  another click puts away. */
+export function MachineButton({ name, label, className, beside, details, children }: MachineButtonProps) {
   const card = useHoverCard();
   // Opened from the keyboard, its button takes the focus: a key on the chip would close it.
   const [byKey, setByKey] = useState(false);
@@ -27,10 +52,10 @@ export function MachineChip({ device: d, now }: { device: DeviceView; now: numbe
       <button
         type="button"
         ref={(el) => void (card.anchor.current = el)}
-        className={cx('ca-devbadge is-button', !d.online && 'is-away', card.open && 'is-open')}
+        className={cx(className, card.open && 'is-open')}
         aria-haspopup="dialog"
         aria-expanded={card.open}
-        aria-label={`On ${d.name}`}
+        aria-label={label}
         onMouseEnter={card.show}
         onMouseLeave={card.hide}
         onClick={(e) => {
@@ -39,19 +64,19 @@ export function MachineChip({ device: d, now }: { device: DeviceView; now: numbe
           else card.pin();
         }}
       >
-        <i className={`ca-labeldot is-${d.color}`} aria-hidden="true" />
-        <span className="ca-devbadge-name">{d.name}</span>
+        {children}
       </button>
       {card.open && (
-        <HoverCard card={card} label={d.name} className="ca-machinecard">
-          <MachineDetails device={d} now={now} focus={byKey} onShown={card.close} />
+        <HoverCard card={card} label={name} className="ca-machinecard" beside={beside}>
+          {details(byKey, card.close)}
         </HoverCard>
       )}
     </>
   );
 }
 
-function MachineDetails({ device: d, now, focus, onShown }: { device: DeviceView; now: number; focus: boolean; onShown: () => void }) {
+/** What a linked machine's card says: whether it's connected, how busy it is, and its screen. */
+export function MachineDetails({ device: d, now, focus, onShown }: { device: DeviceView; now: number; focus: boolean; onShown: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const unavailable = screenUnavailable(d);

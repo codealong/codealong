@@ -155,7 +155,7 @@
 # for Settings › Accounts: the snapshot reads none, since that asks each provider
 # (`codealong --snapshot --mcp` does).
 # PREVIEW_DEVICES=<file> shows your other devices from it (scripts/preview/devices-sample.json
-# has some): Settings › Devices, the sidebar's Devices, and a few of the board's own worktrees
+# has some): Settings › Devices, the sidebar's Machines, and a few of the board's own worktrees
 # shown as if they were on those devices.
 # PREVIEW_FOUND=<file> lists the accounts in it under Settings › Accounts › Found on this machine
 # (scripts/preview/found-sample.json has some) in place of the ones this Mac has but config.toml

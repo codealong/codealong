@@ -1,18 +1,20 @@
 // The sidebar: the places the window shows. The views, with the boards and dashboards pinned
-// under Board and Dashboards (all of them while that view shows), the bots, and Team's channels and people,
-// above Settings, Analytics, the link to Codealong on GitHub and the theme switch at its foot.
+// under Board and Dashboards (all of them while that view shows), the bots, and Team's channels and
+// people, then your machines and whether each is online (SideMachines.tsx), above Settings,
+// Analytics, the link to Codealong on GitHub and the theme switch at its foot.
 // What narrows a view (its devices, how recent, statuses, agents, repos, labels, people) and the
 // views you saved are in its View menu (ListBar.tsx `ViewMenu`, ViewFilters.tsx), with the
-// filters on as chips beside it (`FilterChips`). Collapsed, it's a rail of the views' icons and
-// the bots' and people's faces. Going anywhere from it leaves a bot's settings, the page in the
-// view's place (botDialog.ts). The
-// project stays in the switcher at top left.
+// filters on as chips beside it (`FilterChips`). Collapsed, it's a rail of the views' icons, the
+// bots' and people's faces, and your other machines. Going anywhere from it leaves a bot's
+// settings, the page in the view's place (botDialog.ts). The project stays in the switcher at top
+// left.
 
 import { Fragment, type ReactNode } from 'react';
 import type { SideDashboards } from '../dashboards/useDashboardsView';
 import { cx, Icon, NavItem } from './primitives';
 import { isBotPage, leaveBotPage, useBotDialog } from '../botDialog';
 import { SideBots, type SideBotsProps } from './SideBots';
+import { SideMachines, type SideMachinesProps } from './SideMachines';
 import { TeamNav, useTeamBadge, useTeamFaces, useTeamOverview, useTeamRowLit, useTeamTodosShown } from './ProjectTeam';
 import { viewLit } from '../sideLists';
 import { SidebarUpdate } from './Updates';
@@ -135,6 +137,8 @@ interface SidebarProps {
   dashboards?: SideDashboards | null;
   /** Every bot, and what's done to one (SideBots.tsx). */
   bots: SideBotsProps;
+  /** This machine and the ones linked with it. */
+  machines: SideMachinesProps;
   /** How many sessions need you, for the Sessions icon on the rail. */
   needs: number;
   onSettings: () => void;
@@ -195,6 +199,7 @@ function Open(p: SidebarProps) {
         )}
         <SideBots {...p.bots} />
         <TeamNav />
+        <SideMachines {...p.machines} now={p.now} />
       </div>
       <SidebarUpdate />
       {p.foot}
@@ -218,6 +223,7 @@ function Rail(p: SidebarProps) {
       {faces.map((f) => (
         <RailButton key={f.key} lead={f.face} label={f.label} active={f.lit} badge={f.unread} onClick={f.open} />
       ))}
+      <SideMachines {...p.machines} now={p.now} rail />
       <span className="ca-rail-fill" />
       <SidebarUpdate compact />
       <RailButton icon="chart-bar" label={analyticsTitle()} onClick={p.onAnalytics} />

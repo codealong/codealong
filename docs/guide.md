@@ -3476,6 +3476,13 @@ sidebar open. In full screen, where macOS hides the traffic lights, that button 
 over the rail. Its foot has Settings, Analytics, a button that opens Codealong's repo on GitHub and
 the theme switch; folded, the rail keeps the first three.
 
+Once another computer of yours is linked ([Your other devices](#your-other-devices)), **Machines**
+comes last: this one, then the others, each with its color. A green dot says it's online; an empty
+one, beside *Offline*, that it isn't. Rest the pointer on one, or click it, for a card that says how
+it's connected or when it was last seen, how busy it is and, for another Mac, **Open screen
+sharing**. They narrow nothing: a view's View menu does that. The folded rail has the others alone,
+each a computer with its color and its dot at the corners.
+
 ### What narrows a view
 
 Each list's View menu (the button at the start of the bar over it) has, under its settings, what
