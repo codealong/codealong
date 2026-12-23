@@ -527,3 +527,28 @@ describe('LaTeX math', () => {
     expect(safe).toContain('<p class="ca-md-math-raw">$$\n\\sum_{i=1}</p>');
   });
 });
+
+describe('a review an agent wrote', () => {
+  const html = (text: string, written = false) => renderToStaticMarkup(createElement(Markdown, { text, written }));
+  const REVIEW = 'Two problems.\n\n```review-comments\n[{"path":"src/ui/a.css","line":12,"body":"The title covers the link. Give `TitleField` one line."},{"path":"b.rs","line":3,"body":"This panics."}]\n```\n\nVerdict: request changes';
+
+  it('is a card: its verdict, then each comment under the line it’s about', () => {
+    const page = html(REVIEW);
+    expect(page).toContain('<p>Two problems.</p>');
+    expect(page).toMatch(/ca-md-verdict is-changes">.*?Request changes<\/span><span>2 comments<\/span>/);
+    expect(page.replace(/<[^>]+>/g, '')).toContain('src/ui/a.css:12The title covers the link. Give TitleField one line.b.rs:3This panics.');
+    expect(page).toContain('<strong>The title covers the link.</strong> Give <code class="ca-ic">TitleField</code> one line.');
+    expect(page).not.toContain('Verdict:');
+    expect(page).not.toContain('&quot;path&quot;');
+  });
+
+  it('says its verdict with no comments on lines', () => {
+    expect(html('Nothing blocks merge.\n\nVerdict: approve')).toMatch(/^<div class="ca-md"><p>Nothing blocks merge\.<\/p>.*ca-md-verdict is-approve.*Approve<\/span><span>No comments<\/span>/);
+  });
+
+  it('shows as written while it’s being written, where it doesn’t read, and in a prompt of yours', () => {
+    expect(html('```review-comments\n[{"path":"a.rs"')).toContain('<pre');
+    expect(html('```review-comments\n[{"path":"a.rs"}]\n```')).toContain('&quot;path&quot;');
+    expect(html('End with a line:\nVerdict: approve', true)).toContain('Verdict: approve');
+  });
+});

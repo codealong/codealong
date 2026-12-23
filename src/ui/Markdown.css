@@ -204,6 +204,55 @@
   margin-bottom: 0;
 }
 
+/* A review an agent wrote (Markdown.tsx Review): its verdict along the top, then each comment under
+   the line it's about, a rule between them. */
+.ca-md-review-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-md-verdict.is-approve {
+  background: var(--pr-open-tint);
+  color: var(--pr-open);
+}
+.ca-md-verdict.is-changes {
+  background: var(--alert-tint);
+  color: var(--alert);
+}
+.ca-md-review-comment {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3) 10px;
+  border-top: 1px solid var(--line);
+}
+.ca-md .ca-md-review-where > .ca-ic {
+  padding: 0;
+  background: none;
+  font: var(--type-code);
+}
+/* Its own box, so the underline that says the path opens is the file's name's alone. */
+.ca-md-review-dir {
+  display: inline-block;
+  color: var(--ink-3);
+}
+.ca-md-review-body {
+  min-width: 0;
+  color: var(--ink-2);
+}
+.ca-md-review-body strong {
+  color: var(--ink);
+}
+.ca-md-review-body > * {
+  margin: 0 0 8px;
+}
+.ca-md-review-body > :last-child {
+  margin-bottom: 0;
+}
+
 /* A follow-up Codex offers (Markdown.tsx FollowUp): a button that puts its prompt in the session's
    box, or its words where there's no box. */
 .ca-md-followup.is-live {
