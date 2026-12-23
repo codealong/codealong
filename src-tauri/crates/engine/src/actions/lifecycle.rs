@@ -75,13 +75,24 @@ pub(super) fn fork(engine: &Handle, c: &Call) -> Result<Value, String> {
         if p.side.is_some() || first != has_prompt {
             return Err("Only a fork at the first message starts on a prompt.".into());
         }
-        return forked(engine, &board, key, crate::start::fork_from(&board, &*cfg()?, key, point, &p.prompt).map_err(words)?);
+        let started = crate::start::fork_from(&board, &*cfg()?, key, point, &p.prompt).map_err(words)?;
+        if let Some(copy) = started.key.as_deref().filter(|_| opens_on_yours(point, c.from)) {
+            crate::origins::began_afresh(copy);
+        }
+        return forked(engine, &board, key, started);
     }
     let prompt = match p.side.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => crate::side::fork_prompt(key, id, &p.prompt).map_err(words)?,
         None => p.prompt,
     };
     forked(engine, &board, key, crate::start::fork_background(&board, &*cfg()?, key, &prompt).map_err(words)?)
+}
+
+/// Whether a fork opens on words of yours, with nothing copied before them: one at the first
+/// message, asked for where what's sent is yours (`sender_of`), not by the command or a device,
+/// where an agent may have written it.
+fn opens_on_yours(point: api::ForkPoint, from: &From) -> bool {
+    matches!(point, api::ForkPoint::First { .. }) && sender_of(from) == crate::send::Sender::You
 }
 
 /// What a fork started, its copy wearing the session's labels, when its harness said which
@@ -164,4 +175,23 @@ pub(crate) fn archive_moved(engine: &Handle, key: &str) {
 pub(super) fn close(engine: &Handle, c: &Call) -> Result<Value, String> {
     let (board, archived) = engine.snapshot();
     crate::idle::close_one_in(&board, &archived, &*cfg()?, c.session()?).map(Value::String).map_err(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fork opens on your words only where it copied nothing and you wrote its first message
+    /// yourself, at a window or on your phone.
+    #[test]
+    fn a_fork_opens_on_yours_only_at_a_first_message_you_wrote() {
+        let first = api::ForkPoint::First { cursor: 4 };
+        assert!(opens_on_yours(first, &From::Here) && opens_on_yours(first, &From::Phone));
+        for from in [From::Device, From::Command(None), From::Command(Some("claude:claude:boss".into()))] {
+            assert!(!opens_on_yours(first, &from), "{from:?}");
+        }
+        for copies in [api::ForkPoint::Latest, api::ForkPoint::Before { cursor: 4 }, api::ForkPoint::Through { cursor: 4 }] {
+            assert!(!opens_on_yours(copies, &From::Here), "{copies:?}");
+        }
+    }
 }

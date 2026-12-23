@@ -107,7 +107,8 @@ pub fn from_record(cames: &[Came], started_by_another: bool, since: i64) -> Vec<
 /// helper, an automatic review, which is one, or `codealong start` run from one) or a schedule,
 /// which starts a session with no origin and notes it with its runs (`schedules::started`). A copy
 /// has the first prompt of the session it copies, so it goes by what started that one: a schedule's
-/// later run can go on as a copy, and the session it copies be gone from the board.
+/// later run can go on as a copy, and the session it copies be gone from the board. One that began
+/// on a first message of yours instead copied none (`origins::Store::afresh`).
 fn started_by_another(board: &Board, runs: &Runs, origins: &crate::origins::Store, s: &Session) -> bool {
     if s.helper.is_some() {
         return true;
@@ -115,7 +116,7 @@ fn started_by_another(board: &Board, runs: &Runs, origins: &crate::origins::Stor
     let mut at = s.key.clone();
     let mut origin = s.origin.clone();
     let mut seen = std::collections::HashSet::new();
-    while seen.insert(at.clone()) {
+    while !origins.afresh.contains(&at) && seen.insert(at.clone()) {
         if crate::schedules::started(runs, &at) {
             return true;
         }
@@ -336,6 +337,8 @@ mod tests {
         origins.sessions.insert("claude:claude:agents".into(), entry("claude:claude:boss", OriginHow::Started));
         // A copy of itself by way of another, which ends all the same.
         origins.sessions.insert("claude:claude:round".into(), entry("claude:claude:loop", OriginHow::Fork));
+        origins.sessions.insert("claude:claude:edited".into(), entry("claude:claude:sched", OriginHow::Fork));
+        origins.afresh.insert("claude:claude:edited".into());
         let runs = Runs { started: [("claude:claude:sched".to_string(), 1)].into(), ..Runs::default() };
         let board = Board { lanes: vec![lane("/r/app", vec![copy_of("claude:claude:again", "claude:claude:copy"), session("claude:claude:mine")])], ..Board::default() };
         let by_another = |s: &Session| started_by_another(&board, &runs, &origins, s);
@@ -344,6 +347,9 @@ mod tests {
         assert!(by_another(&copy_of("claude:claude:c3", "claude:claude:agents")));
         assert!(!by_another(&copy_of("claude:claude:c4", "claude:claude:mine")));
         assert!(!by_another(&copy_of("claude:claude:loop", "claude:claude:round")));
+        // Forks that began on a first message of yours in place of the schedule's, and a copy of one.
+        assert!(!by_another(&copy_of("claude:claude:edited", "claude:claude:sched")));
+        assert!(!by_another(&copy_of("claude:claude:c5", "claude:claude:edited")));
     }
 
     /// The helper is told whose words they are, when they were written and to whom, quoted.
