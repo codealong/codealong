@@ -1210,9 +1210,10 @@ shows by its name, with its title or summary under it. Where it answers a passag
 leaves a small mark, "Annotation 1".
 A review an agent wrote for Codealong (*Agent reviews*) is a card in the reviewer's conversation, not
 the block of JSON it's written in: its verdict (Approve, Comment, Request changes) and how many
-comments it has along the top, then each comment under the file and line it's about, which opens
-there while the file is there, with its first sentence in bold. ⌘F finds its words as they show. A
-block that doesn't read as comments shows as it was written.
+comments it has along the top, then each comment under the file and line it's about, with its first
+sentence in bold. The file opens at the line on a click, for a session on this machine and while
+the file is there. ⌘F finds its words as they show. A block that doesn't read as comments shows as
+it was written, and so does a review quoted in a prompt.
 A card the pointer brings up (a PR's, a session's helpers) goes away on a key, which still does
 what it does, but not on ⌘, ⇧, ⌥ or ⌃ alone, nor on ⌘C, which copies what you selected on it, nor
 on keys typed into a field on it. Once you press something on it, it stays up as the pointer

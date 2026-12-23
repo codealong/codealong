@@ -130,10 +130,10 @@ calls_for() {
       echo code
       ;;
     # What the engine's tests read of the windows': the fixtures it writes for them
-    # (wiretypes.rs, board.rs, windowfeed.rs), the tokens (geometry.rs, quick.rs) and Settings
-    # (emblems.rs). The rest of src/testing/ is the unit tests' own (their stand-in for the
+    # (wiretypes.rs, board.rs, windowfeed.rs), the reviews both read (autoreview.rs), the tokens
+    # (geometry.rs, quick.rs) and Settings (emblems.rs). The rest of src/testing/ is the unit tests' own (their stand-in for the
     # engine, their page), which no engine test reads.
-    src/wire/* | src/testing/ruleCases.json | src/testing/boardPushes.json | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx | design/*)
+    src/wire/* | src/testing/ruleCases.json | src/testing/boardPushes.json | src/testing/reviewReplies.json | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx | design/*)
       echo engine
       echo ui
       echo checks

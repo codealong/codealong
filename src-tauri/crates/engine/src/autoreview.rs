@@ -2634,6 +2634,24 @@ mod tests {
         assert!(!first.contains("whose review it waits on") && !first.contains("draft"), "{first}");
     }
 
+    /// The windows draw a reviewer's reply as the review it is (src/reviewReply.ts), whose test reads
+    /// the same replies: what's shown is what the engine acts on.
+    #[test]
+    fn the_windows_read_a_review_as_the_engine_does() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(crate::fixtures::manifest_dir().join("../../../src/testing/reviewReplies.json")).unwrap()).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let reply = case["reply"].as_str().unwrap();
+            let verdict = verdict_of(reply).map(|v| match v {
+                Verdict::Approve => "approve",
+                Verdict::RequestChanges => "request changes",
+                Verdict::Comment => "comment",
+            });
+            assert_eq!(verdict, case["verdict"].as_str(), "{reply}");
+            assert_eq!(serde_json::to_value(parse_reply(reply).1).unwrap(), case["comments"], "{reply}");
+        }
+    }
+
     #[test]
     fn a_review_ends_on_what_its_agent_would_do_which_isnt_posted() {
         assert_eq!(verdict_of("Two problems.\n\nVerdict: request changes"), Some(Verdict::RequestChanges));

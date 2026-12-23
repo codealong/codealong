@@ -23,19 +23,34 @@ export function commentsIn(json: string): LineComment[] | null {
   const comments: LineComment[] = [];
   for (const it of items as Record<string, unknown>[]) {
     const text = (k: string) => (typeof it?.[k] === 'string' ? (it[k] as string).trim() : '');
-    const line = typeof it?.line === 'number' ? it.line : Number(text('line') || NaN);
-    if (!text('path') || !text('body') || !Number.isInteger(line)) return null;
+    const line = typeof it?.line === 'number' ? it.line : /^\d+$/.test(text('line')) ? Number(text('line')) : NaN;
+    if (!text('path') || !text('body') || !Number.isInteger(line) || line < 0) return null;
     comments.push({ path: text('path').replace(/^(?:b\/)+/, ''), line, body: text('body') });
   }
   return comments;
 }
 
-const VERDICT = /(?:^|\n)[ \t]*Verdict: (approve|comment|request changes)\.?\s*$/i;
+/** A line that says a verdict, Markdown's emphasis and all, as the engine reads one (autoreview.rs
+ *  `verdict_line`); null for any other. */
+function verdictLine(line: string): Verdict | null {
+  const says = /^verdict:(.*)$/i.exec(line.trim().replace(/^[*_`]+|[*_`]+$/g, '').trim())?.[1];
+  const verdict = says
+    ?.trim()
+    .replace(/^[*_`.]+|[*_`.]+$/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, ' ');
+  return verdict === 'approve' || verdict === 'comment' || verdict === 'request changes' ? verdict : null;
+}
 
-/** A reply's words and the verdict it ends on. None when its last line isn't one. */
+/** A reply's words and the verdict it ends on. The engine takes the last such line wherever it is;
+ *  here only a reply's last line is one, since any agent's reply is drawn this way: a line in the
+ *  middle of one stays where it was written, and reads as it did. */
 export function verdictOf(reply: string): { words: string; verdict: Verdict | null } {
-  const m = VERDICT.exec(reply);
-  return m ? { words: reply.slice(0, m.index), verdict: m[1].toLowerCase() as Verdict } : { words: reply, verdict: null };
+  const said = reply.trimEnd();
+  const at = said.lastIndexOf('\n') + 1;
+  const verdict = verdictLine(said.slice(at));
+  return verdict ? { words: said.slice(0, at), verdict } : { words: reply, verdict: null };
 }
 
 /** What a verdict says of the PR, and how many comments it came with. */
@@ -69,5 +84,5 @@ export function plainReview(reply: string): string {
     return comments.map((c) => `${c.path}:${c.line}\n${c.body}`).join('\n\n');
   });
   if (!review && !verdict) return reply;
-  return verdict ? `${read}\n${VERDICTS[verdict].says}` : read;
+  return verdict ? `${read.trimEnd()}\n\n${VERDICTS[verdict].says}` : read;
 }
