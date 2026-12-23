@@ -40,9 +40,10 @@ use crate::util::{home, now_ms};
 
 use self::backend::{sanitize_diagnostic, Backend};
 use self::bundle::{build, env_roots, gzip_bytes, is_detached_from_lane, outcome_fingerprint, BuildInput, Manifest, ManifestBlob, ManifestGit, ManifestPr, ManifestRedaction, PreparedBundle};
-use self::redact::{load_env_secrets, policy_hash, scrub_text, RedactOptions};
+use self::redact::{load_env_secrets, policy_hash, scrub_text, start_patch_policy_hash, RedactOptions};
 use self::select::{evaluate, exported_blobs_contained, Decision};
 use self::store::{destination_key, SessionRecord, Store, StoredStartGit};
+use sha2::{Digest, Sha256};
 
 pub use codealong_model::transcript_archive::{
     ArchiveAction, ArchiveOverview, ArchiveProjectStatus, ArchiveRunSummary, ArchiveSessionResult, ArchiveTargetStatus,
@@ -172,6 +173,89 @@ pub fn overview(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>) -
 fn effective_policy_hash(cfg: &Config, archive: &ProjectArchiveCfg, opts: &RedactOptions) -> String {
     let include_git = archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
     policy_hash(opts, &archive.effective_env_redact_files(), include_git, cfg.transcript_archive.max_patch_bytes, archive.prefix.as_deref())
+}
+
+fn effective_start_policy_hash(cfg: &Config, archive: &ProjectArchiveCfg, opts: &RedactOptions) -> String {
+    let include_git = archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
+    start_patch_policy_hash(opts, &archive.effective_env_redact_files(), include_git, cfg.transcript_archive.max_patch_bytes, archive.prefix.as_deref())
+}
+
+/// Fingerprint of the board's project/lane boundaries and repo filters, used to cache
+/// `OutsideProject` refusals until either the transcript grows or project scope changes.
+fn scope_fingerprint(cfg: &Config, board: &Board, archive: &ProjectArchiveCfg) -> String {
+    let mut h = Sha256::new();
+    let mut lane_entries: Vec<(&str, &str, &str)> = board
+        .lanes
+        .iter()
+        .filter(|l| l.device.is_none() && !l.path.is_empty())
+        .map(|l| (l.path.as_str(), l.project.as_str(), l.repo_slug.as_deref().unwrap_or("")))
+        .collect();
+    lane_entries.sort();
+    for (p, proj, slug) in lane_entries {
+        h.update(p.as_bytes());
+        h.update(b"|");
+        h.update(proj.as_bytes());
+        h.update(b"|");
+        h.update(slug.as_bytes());
+        h.update(b"\n");
+    }
+    for proj in &cfg.projects {
+        h.update(proj.name.as_bytes());
+        for f in &proj.folders {
+            h.update(b":");
+            h.update(f.as_bytes());
+        }
+        h.update(b"\n");
+    }
+    for r in archive.only_repos.iter().chain(&archive.exclude_repos) {
+        h.update(r.as_bytes());
+        h.update(b"\0");
+    }
+    data_encoding::HEXLOWER.encode(&h.finalize()[..16])
+}
+
+/// True only when capturing the worktree's current git diff accurately reflects this session's
+/// ending state: not detached from the lane, close enough to `last_activity` (so turning on
+/// archiving doesn't stamp today's checkout onto historical idle sessions), and no other session
+/// in this checkout has had newer activity since.
+fn can_capture_end_git(cfg: &Config, lane: &Lane, session: &Session, now: i64) -> bool {
+    if is_detached_from_lane(lane, session) {
+        return false;
+    }
+    let max_age_ms = i64::from(cfg.transcript_archive.idle_minutes).max(1) * 60_000 + 30 * 60_000;
+    if session.last_activity <= 0 || now.saturating_sub(session.last_activity) > max_age_ms {
+        return false;
+    }
+    !lane.sessions.iter().any(|other| other.key != session.key && other.last_activity > session.last_activity)
+}
+
+/// Computes active per-target board notice messages directly from the ledger so failure and
+/// quarantine notices persist across retry backoffs and subsequent passes until resolved.
+pub fn compute_target_notices(cfg: &Config, store: &Store) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut checked = HashSet::new();
+    for p in &cfg.projects {
+        let Some(arch) = &p.archive else { continue };
+        let Some(target) = cfg.transcript_archive.target(&arch.target) else { continue };
+        if !checked.insert(target.name.clone()) {
+            continue;
+        }
+        let dest_key = destination_key(target);
+        if let Ok((failed, quarantined, latest)) = store.destination_issues(&dest_key) {
+            if failed > 0 || quarantined > 0 {
+                let mut parts = Vec::new();
+                if failed > 0 {
+                    parts.push(format!("{failed} failed"));
+                }
+                if quarantined > 0 {
+                    parts.push(format!("{quarantined} quarantined"));
+                }
+                let detail = latest.map(|e| format!(": {e}")).unwrap_or_default();
+                out.insert(target.name.clone(), format!("Transcript archive to {} has {} session(s){detail}", target.name, parts.join(", ")));
+            }
+        }
+    }
+    out
 }
 
 fn needs_upload(cfg: &Config, lane: &Lane, s: &Session, archive: &ProjectArchiveCfg, dest_key: &str, store: Option<&Store>) -> bool {
@@ -343,6 +427,7 @@ fn plan_session(
     lane: &Lane,
     session: &Session,
     raw_fp: Option<String>,
+    scope_fp: &str,
     prev: Option<&SessionRecord>,
     opts: &RunOptions,
     now: i64,
@@ -388,6 +473,9 @@ fn plan_session(
     let source_fp = format!("{raw_fp}{policy_tag}");
 
     if let Some(rec) = prev {
+        if !opts.force && !opts.dry_run && rec.status == "excluded" && rec.source_fp == source_fp && rec.outcome_fp == scope_fp {
+            return Plan::Skip(ArchiveAction::Unchanged);
+        }
         if !opts.force && !opts.dry_run && rec.status == "quarantined" && mode == RedactMode::Quarantine && rec.source_fp == source_fp {
             return Plan::Skip(ArchiveAction::Unchanged);
         }
@@ -425,8 +513,9 @@ fn archive_eligible(
     let dest_key = destination_key(target);
     let prev = store.get_session(&session.key, &dest_key).ok().flatten();
     let raw_fp = harness::adapter(session.harness).export_fingerprint(account, session);
+    let scope_fp = scope_fingerprint(cfg, board, archive);
 
-    let (source_fp, outcome_fp, next_rev, reuse, prior_pr) = match plan_session(cfg, archive, lane, session, raw_fp, prev.as_ref(), opts, now) {
+    let (source_fp, outcome_fp, next_rev, reuse, prior_pr) = match plan_session(cfg, archive, lane, session, raw_fp, &scope_fp, prev.as_ref(), opts, now) {
         Plan::Skip(action) => return simple_result(session, &project.name, &target.name, action, None),
         Plan::Build { source_fp, outcome_fp, next_rev, reuse, prior_pr } => (source_fp, outcome_fp, next_rev, reuse, prior_pr),
     };
@@ -434,7 +523,12 @@ fn archive_eligible(
     let prepared = match prepare_session(cfg, board, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now) {
         Ok(PrepareOutcome::Ready(p)) => p,
         Ok(PrepareOutcome::NoRecords) => return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedNoRecords, None),
-        Ok(PrepareOutcome::OutsideProject) => return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedFilter, Some("records span outside project".into())),
+        Ok(PrepareOutcome::OutsideProject) => {
+            if !opts.dry_run {
+                let _ = store.record_excluded(&session.key, &dest_key, &project.name, &source_fp, &scope_fp, "records span outside project");
+            }
+            return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedFilter, Some("records span outside project".into()));
+        }
         Err(e) => {
             let err = sanitize_diagnostic(&format!("{e:#}"));
             if !opts.dry_run {
@@ -544,19 +638,21 @@ fn prepare_session(
         }
         // Whole-session containment check across every exported record (catches visits dropped
         // from `session.work`'s 12-entry cap and cross-project subagent descendants).
-        if !exported_blobs_contained(board, lane, &blobs, project.name.trim(), archive) {
+        if !exported_blobs_contained(cfg, board, &blobs, project.name.trim(), archive) {
             return Ok(PrepareOutcome::OutsideProject);
         }
         blobs
     };
     let redact_opts = build_redact_options(cfg, archive, lane, session);
-    let current_policy = effective_policy_hash(cfg, archive, &redact_opts);
-    // Do not read current worktree git state when the session is detached from the lane
-    // (`earlier`, or already `archived` on a reusable worktree / after a newer session took over).
-    let include_git = !manifest_only && !is_detached_from_lane(lane, session) && archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
-    let start_git = if include_git { store.get_start(&session.key).ok().flatten() } else { None };
+    let current_start_policy = effective_start_policy_hash(cfg, archive, &redact_opts);
+    let want_git = !manifest_only && archive.include_git_diff.unwrap_or(cfg.transcript_archive.include_git_diff);
+    let start_git = if want_git { store.get_start(&session.key).ok().flatten() } else { None };
     let preferred_anchor = start_git.as_ref().and_then(|s| s.remote_anchor_sha.as_deref());
-    let end_git = include_git.then(|| git_state::capture(Path::new(&session.cwd), cfg.transcript_archive.max_patch_bytes, preferred_anchor)).flatten();
+    // Capture end_git only when the session still owns the checkout and its activity is recent
+    // (avoiding stamping today's checkout onto historical idle sessions or shared worktrees).
+    let end_git = (want_git && can_capture_end_git(cfg, lane, session, now))
+        .then(|| git_state::capture(Path::new(&session.cwd), cfg.transcript_archive.max_patch_bytes, preferred_anchor))
+        .flatten();
 
     let (reused_blobs, reused_git, reused_redaction, effective_prior_pr) = match reuse {
         Some(r) => (Some(r.blobs), r.git, r.redaction, r.prior_pr.or(prior_pr)),
@@ -579,7 +675,7 @@ fn prepare_session(
         start_git: start_git.as_ref(),
         end_git: end_git.as_ref(),
         redact_opts: &redact_opts,
-        current_policy_hash: &current_policy,
+        current_policy_hash: &current_start_policy,
     })?;
     Ok(PrepareOutcome::Ready(prepared))
 }
@@ -646,7 +742,7 @@ pub fn capture_start_if_needed(cfg: &Config, board: &Board, lane: &Lane, session
         return;
     };
     let opts = build_redact_options(cfg, archive, lane, session);
-    let p_hash = effective_policy_hash(cfg, archive, &opts);
+    let p_hash = effective_start_policy_hash(cfg, archive, &opts);
     let (patch_gz, patch_raw_bytes, redactions_json) = match &snap.patch_bytes {
         Some(raw) => match scrub_text(raw, false, &opts) {
             Ok((scrubbed, report)) => (gzip_bytes(&scrubbed).ok(), scrubbed.len() as u64, serde_json::to_string(&report).ok()),
@@ -744,6 +840,7 @@ const AUTO_INTERVAL_MS: i64 = 60_000;
 struct WorkerOutcome {
     newly_seen: Vec<String>,
     failed_targets: HashMap<String, String>,
+    worker_error: Option<String>,
 }
 
 impl Automation for TranscriptArchiveAutomation {
@@ -780,24 +877,27 @@ impl Automation for TranscriptArchiveAutomation {
                 let (board, archived) = engine_work.snapshot();
                 let mut newly_seen = Vec::new();
                 let mut failed_targets: HashMap<String, String> = HashMap::new();
-                if let Ok(store) = Store::open_default() {
-                    for (lane, s) in all_local_sessions(&board, Some(&archived)) {
-                        if !seen_snapshot.contains(&s.key) {
-                            capture_start_if_needed(&cfg, &board, lane, s, &store, now);
-                            newly_seen.push(s.key.clone());
-                        }
-                    }
-                    if let Ok(summary) = run_with_store(&cfg, &board, Some(&archived), &RunOptions::default(), &store, now) {
-                        for s in &summary.sessions {
-                            if matches!(s.action, ArchiveAction::Failed | ArchiveAction::Quarantined) {
-                                if let Some(err) = &s.error {
-                                    failed_targets.entry(s.target.clone()).or_insert_with(|| err.clone());
-                                }
+                let mut worker_error = None;
+                match Store::open_default() {
+                    Ok(store) => {
+                        for (lane, s) in all_local_sessions(&board, Some(&archived)) {
+                            if !seen_snapshot.contains(&s.key) {
+                                capture_start_if_needed(&cfg, &board, lane, s, &store, now);
+                                newly_seen.push(s.key.clone());
                             }
                         }
+                        if let Err(e) = run_with_store(&cfg, &board, Some(&archived), &RunOptions::default(), &store, now) {
+                            worker_error = Some(format!("Transcript archive pass failed: {}", sanitize_diagnostic(&format!("{e:#}"))));
+                        }
+                        // Derive notices directly from the ledger so failures and quarantines stay
+                        // visible across retry backoffs and subsequent ticks until resolved.
+                        failed_targets = compute_target_notices(&cfg, &store);
+                    }
+                    Err(e) => {
+                        worker_error = Some(format!("Could not open transcript archive ledger: {}", sanitize_diagnostic(&format!("{e:#}"))));
                     }
                 }
-                WorkerOutcome { newly_seen, failed_targets }
+                WorkerOutcome { newly_seen, failed_targets, worker_error }
             },
             move |outcome| {
                 let Ok(mut g) = state_done.lock() else { return };
@@ -806,7 +906,7 @@ impl Automation for TranscriptArchiveAutomation {
                     engine_done.automation_fault("archive-worker", Some("Transcript archive background pass stopped unexpectedly.".into()));
                     return;
                 };
-                engine_done.automation_fault("archive-worker", None);
+                engine_done.automation_fault("archive-worker", outcome.worker_error);
                 g.seen_starts.extend(outcome.newly_seen);
                 let prev_noticed = g.noticed_errors.clone();
                 for target in prev_noticed {
@@ -816,7 +916,7 @@ impl Automation for TranscriptArchiveAutomation {
                     }
                 }
                 for (target, err) in outcome.failed_targets {
-                    engine_done.automation_fault(&format!("archive-{target}"), Some(format!("Transcript archive to {target} failed: {err}")));
+                    engine_done.automation_fault(&format!("archive-{target}"), Some(err));
                     g.noticed_errors.insert(target);
                 }
             },
@@ -941,7 +1041,9 @@ mod tests {
         assert!(plain.contains("[REDACTED:GITHUB_TOKEN]") && plain.contains("[REDACTED:LOCAL_ENV:VENDOR_SECRET]"));
         assert!(!plain.contains("ghp_1234567890") && !plain.contains("super-unique-vendor-token-9999"));
 
-        // Pass 2 (unchanged): zero uploads.
+        // Pass 2 (unchanged, even AFTER deleting `.env.local`!): deleting or rotating `.env`
+        // must NEVER trigger a less-redacted re-upload of an already-archived transcript.
+        std::fs::remove_file(work.join(".env.local")).unwrap();
         let r2 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 60_000).unwrap();
         assert_eq!((r2.uploaded, r2.manifest_only, r2.unchanged), (0, 0, 1));
 
@@ -1081,5 +1183,62 @@ mod tests {
         let store = Store::open(&root.join("archive.sqlite")).unwrap();
         capture_start_if_needed(&cfg, &board, &l, &s, &store, 1_000 + 60 * 60_000);
         assert!(!store.has_start(&s.key).unwrap());
+        // Old idle session (past idle + 30m window) also does not capture today's checkout as end_git.
+        assert!(!can_capture_end_git(&cfg, &l, &s, 1_000 + 60 * 60_000));
+        // Fresh idle session DOES capture end_git, unless another session worked in the lane later.
+        assert!(can_capture_end_git(&cfg, &l, &s, 1_000 + 10 * 60_000));
+        let mut newer = session("claude:claude:newer");
+        newer.last_activity = 2_000;
+        let mut shared = l.clone();
+        shared.sessions.push(newer);
+        assert!(!can_capture_end_git(&cfg, &shared, &s, 1_000 + 10 * 60_000));
+    }
+
+    #[test]
+    fn removed_nested_worktree_preserves_merged_pr_and_backoff_preserves_notice() {
+        let root = crate::fixtures::scratch("archive-removed-wt-and-notices");
+        let claude_home = root.join("claude");
+        let dest = root.join("bucket");
+        let main_checkout = root.join("repo");
+        let nested_wt = main_checkout.join(".claude/worktrees/feat-1");
+        let proj_dir = claude_home.join("projects/-repo");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&nested_wt).unwrap();
+        std::fs::write(proj_dir.join("s1.jsonl"), "{\"type\":\"user\",\"text\":\"ship it\"}\n").unwrap();
+
+        let cfg = base_cfg(&claude_home, &root.join("cw"), &dest);
+        let mut s1 = session("claude:claude:s1");
+        s1.id = "s1".into();
+        s1.account = "claude".into();
+        s1.cwd = nested_wt.to_string_lossy().into_owned();
+        s1.status = Status::Idle;
+        s1.last_activity = 1_000;
+        let mut l = lane(&nested_wt.to_string_lossy(), vec![s1]);
+        l.project = "Demo".into();
+        l.branch = Some("feat-1".into());
+        l.pr = Some(demo_pr(77, PrState::Merged, 2_000));
+        let mut board = Board { lanes: vec![l], ..Board::default() };
+
+        let store = Store::open(&root.join("archive.sqlite")).unwrap();
+        let now = 1_000 + 10 * 60_000;
+        let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
+
+        let r1 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now).unwrap();
+        assert_eq!(r1.uploaded, 1);
+
+        // Now remove the nested worktree and fold the session onto the main checkout lane (`main`, no PR).
+        std::fs::remove_dir_all(&nested_wt).unwrap();
+        board.lanes[0].path = main_checkout.to_string_lossy().into_owned();
+        board.lanes[0].branch = Some("main".into());
+        board.lanes[0].pr = None;
+        let r2 = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, now + 60_000).unwrap();
+        assert_eq!((r2.uploaded, r2.manifest_only, r2.unchanged), (0, 0, 1), "removing worktree must not drop merged PR #77 or stamp main branch");
+
+        // Ledger-driven target notices stay visible during retry backoff and clear only on recovery.
+        store.record_failure("claude:claude:s2", &dest_key, "Demo", "boom", now).unwrap();
+        let notices_during_backoff = compute_target_notices(&cfg, &store);
+        assert!(notices_during_backoff.get("local").is_some_and(|m| m.contains("1 failed") && m.contains("boom")));
+        store.record_success("claude:claude:s2", &dest_key, "Demo", 1, "fp", "out", "m", "[]", None, None, None, now + 10_000).unwrap();
+        assert!(compute_target_notices(&cfg, &store).is_empty());
     }
 }

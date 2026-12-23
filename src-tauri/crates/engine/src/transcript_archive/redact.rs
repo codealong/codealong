@@ -69,8 +69,10 @@ pub struct RedactOptions {
     pub custom_patterns: Vec<String>,
 }
 
-/// Stable hash of the effective export & redaction policy, used to invalidate cached start
-/// patches and reused ledger blobs whenever redaction/inclusion rules change.
+/// Stable hash of the effective config-level export & redaction policy, used to invalidate
+/// reused ledger blobs whenever redaction/inclusion rules change. Intentionally excludes transient
+/// local `.env` values so deleting or rotating a `.env` file NEVER triggers a less-redacted
+/// re-upload of an already-archived transcript.
 pub fn policy_hash(
     opts: &RedactOptions,
     env_files: &[String],
@@ -92,6 +94,26 @@ pub fn policy_hash(
         h.update(f.as_bytes());
         h.update(b"\0");
     }
+    h.update(b"|custom:");
+    for pat in &opts.custom_patterns {
+        h.update(pat.as_bytes());
+        h.update(b"\0");
+    }
+    data_encoding::HEXLOWER.encode(&h.finalize()[..16])
+}
+
+/// Policy hash for a cached `start_patch` that ALSO includes a digest of the currently loaded
+/// local `.env` secrets, so newly added `.env` secrets re-scrub cached start patches before first
+/// upload without ever invalidating already-archived transcripts when `.env` files are deleted.
+pub fn start_patch_policy_hash(
+    opts: &RedactOptions,
+    env_files: &[String],
+    include_git_diff: bool,
+    max_patch_bytes: u64,
+    project_prefix: Option<&str>,
+) -> String {
+    let mut h = Sha256::new();
+    h.update(policy_hash(opts, env_files, include_git_diff, max_patch_bytes, project_prefix).as_bytes());
     h.update(b"|env_vals:");
     let mut secret_digests: Vec<(&str, [u8; 32])> = opts
         .env_secrets
@@ -103,11 +125,6 @@ pub fn policy_hash(
         h.update(k.as_bytes());
         h.update(b"=");
         h.update(d);
-    }
-    h.update(b"|custom:");
-    for pat in &opts.custom_patterns {
-        h.update(pat.as_bytes());
-        h.update(b"\0");
     }
     data_encoding::HEXLOWER.encode(&h.finalize()[..16])
 }
@@ -134,6 +151,8 @@ fn builtin_rules() -> &'static [BuiltinRule] {
         vec![
             compile("pem_private_key", "[REDACTED:PRIVATE_KEY]", true, false, r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
             compile("aws_access_key", "[REDACTED:AWS_ACCESS_KEY]", true, false, r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+            compile("aws_secret_key", "[REDACTED:AWS_SECRET_KEY]", true, true, r"(?i)((?:aws_secret_access_key|secret_access_key|secretaccesskey)\\?\x22?\s*[:=]\s*\\?\x22?)([A-Za-z0-9/+=]{30,})()"),
+            compile("aws_session_token", "[REDACTED:AWS_SESSION_TOKEN]", true, true, r"(?i)((?:aws_session_token|session_token|sessiontoken)\\?\x22?\s*[:=]\s*\\?\x22?)([A-Za-z0-9/+=_-]{24,})()"),
             compile("github_token", "[REDACTED:GITHUB_TOKEN]", true, false, r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,})\b"),
             compile("anthropic_key", "[REDACTED:ANTHROPIC_KEY]", true, false, r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
             compile("openai_key", "[REDACTED:OPENAI_KEY]", true, false, r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{24,}\b"),
@@ -259,9 +278,19 @@ impl CompiledRedactor {
                     }
                 }
                 for (key, val) in map.iter_mut() {
-                    if opts.mode != RedactMode::Off && is_auth_header_name(key) {
+                    if opts.mode != RedactMode::Off {
                         if let Value::String(s) = val {
-                            scrub_auth_header_value(s, report);
+                            if is_auth_header_name(key) {
+                                scrub_auth_header_value(s, report);
+                            } else if is_aws_secret_key_name(key) && s.trim().len() >= 30 {
+                                *s = "[REDACTED:AWS_SECRET_KEY]".to_string();
+                                report.record("aws_secret_key", 1, true);
+                                continue;
+                            } else if is_aws_session_token_name(key) && s.trim().len() >= 24 {
+                                *s = "[REDACTED:AWS_SESSION_TOKEN]".to_string();
+                                report.record("aws_session_token", 1, true);
+                                continue;
+                            }
                         }
                     }
                     self.scrub_value(val, opts, report);
@@ -394,6 +423,21 @@ fn is_auth_header_name(key: &str) -> bool {
     key.eq_ignore_ascii_case("authorization") || key.eq_ignore_ascii_case("proxy-authorization")
 }
 
+fn is_aws_secret_key_name(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    matches!(k.as_str(), "aws_secret_access_key" | "secret_access_key" | "secretaccesskey")
+}
+
+fn is_aws_session_token_name(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    matches!(k.as_str(), "aws_session_token" | "session_token" | "sessiontoken")
+}
+
+fn is_env_example_file(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    [".example", ".sample", ".template", ".dist", ".defaults"].iter().any(|suf| low.ends_with(suf))
+}
+
 fn auth_value_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^(\s*(?:bearer|basic)\s+)([A-Za-z0-9._~+/=-]{12,})").expect("valid auth value regex"))
@@ -447,7 +491,7 @@ pub fn load_env_secrets(roots: &[PathBuf], globs: &[String]) -> Vec<(String, Str
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !globs.iter().any(|g| glob_match(g.trim(), &name)) {
+            if is_env_example_file(&name) || !globs.iter().any(|g| glob_match(g.trim(), &name)) {
                 continue;
             }
             if let Ok(content) = std::fs::read_to_string(entry.path()) {
@@ -556,14 +600,34 @@ mod tests {
         assert_eq!(report.images_stripped, 2);
         assert!(report.high_severity_hits >= 7);
 
-        // Adding a new `.env` secret value must change `policy_hash` so cached start patches re-scrub.
+        // Adding a new `.env` secret value must change `start_patch_policy_hash` (re-scrubbing
+        // cached start patches) while leaving `policy_hash` stable (so deleting/rotating `.env`
+        // never triggers a less-redacted re-upload of already-archived sessions).
         let opts1 = default_opts();
         let mut opts2 = default_opts();
         opts2.env_secrets.push(("NEW_KEY".into(), "new-secret-value-999999".into()));
-        assert_ne!(
+        assert_eq!(
             policy_hash(&opts1, &[".env".into()], true, 1024, None),
             policy_hash(&opts2, &[".env".into()], true, 1024, None),
         );
+        assert_ne!(
+            start_patch_policy_hash(&opts1, &[".env".into()], true, 1024, None),
+            start_patch_policy_hash(&opts2, &[".env".into()], true, 1024, None),
+        );
+
+        // AWS secret access keys and session tokens are scrubbed in both INI text and JSON output.
+        let aws_ini = "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\naws_session_token = FwoGZXIvYXdzEBYaDExampleSessionToken1234567890\n";
+        let (ini_out, _) = scrub_text(aws_ini.as_bytes(), false, &opts1).unwrap();
+        let ini_s = String::from_utf8(ini_out).unwrap();
+        assert!(ini_s.contains("[REDACTED:AWS_ACCESS_KEY]"), "{ini_s}");
+        assert!(ini_s.contains("[REDACTED:AWS_SECRET_KEY]") && !ini_s.contains("wJalrXUtnFEMI"), "{ini_s}");
+        assert!(ini_s.contains("[REDACTED:AWS_SESSION_TOKEN]") && !ini_s.contains("FwoGZXIvYXdzEBY"), "{ini_s}");
+
+        let aws_json = r#"{"AccessKeyId":"ASIAIOSFODNN7EXAMPLE","SecretAccessKey":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","SessionToken":"FwoGZXIvYXdzEBYaDExampleSessionToken1234567890"}"#;
+        let (json_out, _) = scrub_text(aws_json.as_bytes(), true, &opts1).unwrap();
+        let parsed_aws: Value = serde_json::from_slice(&json_out).unwrap();
+        assert_eq!(parsed_aws["SecretAccessKey"], "[REDACTED:AWS_SECRET_KEY]");
+        assert_eq!(parsed_aws["SessionToken"], "[REDACTED:AWS_SESSION_TOKEN]");
     }
 
     #[test]
@@ -575,13 +639,15 @@ mod tests {
     }
 
     #[test]
-    fn loads_local_env_secrets_while_skipping_trivial_values() {
+    fn loads_local_env_secrets_while_skipping_trivial_and_example_files() {
         let dir = crate::fixtures::scratch("archive-env-redact");
         std::fs::write(
-            dir.join(".env.development.local"),
+            dir.join(".env.production"),
             "# comment\nPORT=3000\nLOCAL_URL=http://localhost:3000\nVENDOR_CLIENT_SECRET=\"very-secret-vendor-value-999\"\nPUBLIC_SITE=https://example.com/docs\n",
         ).unwrap();
-        let secrets = load_env_secrets(&[dir.to_path_buf()], &[".env.*.local".into()]);
+        std::fs::write(dir.join(".env.example"), "EXAMPLE_API_KEY=\"not-a-real-secret-placeholder-123\"\n").unwrap();
+        let globs: Vec<String> = codealong_model::transcript_archive::DEFAULT_ENV_REDACT_FILES.iter().map(|s| (*s).to_string()).collect();
+        let secrets = load_env_secrets(&[dir.to_path_buf()], &globs);
         assert_eq!(secrets, vec![("VENDOR_CLIENT_SECRET".into(), "very-secret-vendor-value-999".into())]);
     }
 }

@@ -5,8 +5,10 @@
 //! companion subagent logs under `<project>/<session>/subagents/agent-*.jsonl`, `.meta.json`
 //! sidecars, and `custom-title.json` when present.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -14,6 +16,32 @@ use super::{reader::{subagent_logs_under, transcripts_named}, ClaudeCode};
 use crate::config::AccountCfg;
 use crate::harness::{files_fingerprint, read_file_blob, Export, ExportedBlob};
 use crate::model::Session;
+
+const SUBAGENT_CACHE_TTL: Duration = Duration::from_secs(15);
+
+struct SubagentCache {
+    scanned_at: Instant,
+    by_owner: HashMap<String, Vec<PathBuf>>,
+}
+
+fn subagents_for_owner(projects: &std::path::Path, sid: &str) -> Vec<PathBuf> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, SubagentCache>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut map) = cache.lock() else { return Vec::new() };
+    let key = projects.to_path_buf();
+    let stale = map.get(&key).is_none_or(|c| c.scanned_at.elapsed() >= SUBAGENT_CACHE_TTL);
+    if stale {
+        let mut by_owner: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for (owner, path) in subagent_logs_under(projects) {
+            by_owner.entry(owner).or_default().push(path);
+        }
+        map.insert(key.clone(), SubagentCache { scanned_at: Instant::now(), by_owner });
+    }
+    map.get(&key)
+        .and_then(|c| c.by_owner.get(sid))
+        .map(|paths| paths.iter().filter(|p| p.is_file()).cloned().collect())
+        .unwrap_or_default()
+}
 
 fn session_files(account: &AccountCfg, s: &Session) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let sid = s.continues.as_deref().unwrap_or(&s.id);
@@ -32,10 +60,8 @@ fn session_files(account: &AccountCfg, s: &Session) -> (Vec<PathBuf>, Vec<PathBu
     let mut subagents: BTreeSet<PathBuf> = BTreeSet::new();
     if crate::util::is_file_name(sid) {
         let projects = account.home_path().join("projects");
-        for (owner, path) in subagent_logs_under(&projects) {
-            if owner == sid {
-                subagents.insert(path);
-            }
+        for path in subagents_for_owner(&projects, sid) {
+            subagents.insert(path);
         }
     }
     let subagents: Vec<PathBuf> = subagents.into_iter().collect();
