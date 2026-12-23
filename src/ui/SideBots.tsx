@@ -65,7 +65,6 @@ export function SideBots({ rows, under, selectedKey, now, onSelect, onMenu, onPl
             key={r.key}
             row={r}
             rail={rail}
-            moves={rows.length > 1}
             helpers={under.get(r.session.key) ?? []}
             shared={sharedOf(r)}
             active={page ? r.session.bot?.id === page : r.key === selectedKey}
@@ -102,8 +101,6 @@ const BADGE_WORD: Record<BotBadge, string> = { needs: 'needs you', error: 'stopp
 interface SideBotProps {
   row: SessionItem;
   rail: boolean;
-  /** There are others to drag it among. */
-  moves: boolean;
   helpers: readonly SessionItem[];
   /** The bot as its team shares it, and whether a change to it waits for you. */
   shared?: { of: TeamBot; changed: boolean };
@@ -116,7 +113,7 @@ interface SideBotProps {
   onMenu: (row: SessionItem) => void;
 }
 
-function SideBot({ row, rail, moves, helpers, shared, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
+function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect, onMenu }: SideBotProps) {
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
@@ -154,12 +151,6 @@ function SideBot({ row, rail, moves, helpers, shared, active, drop, now, drag, o
         onMouseEnter={card.show}
         onMouseLeave={card.hide}
       >
-        {/* As a list's row shows it can be dragged, while there's another to drag it past. */}
-        {!rail && moves && (
-          <span className="ca-grip" aria-hidden="true">
-            <Icon name="grip-vertical" size={10} />
-          </span>
-        )}
         <span className="ca-sidebot-face">
           {s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={rail ? 20 : 16} /> : <Icon name="robot" size={rail ? 18 : 14} />}
           {device && (

@@ -70,10 +70,10 @@ describe('the bots in the sidebar', () => {
     expect(rows(host).map((r) => r.textContent)).toEqual(['Bot quiet', 'Bot busy', 'Bot asking']);
   });
 
-  it('shows a grip only where there’s another to drag it past', () => {
-    expect(side([bot('one'), bot('two')]).host.querySelectorAll('.ca-sidebot > .ca-grip').length).toBe(2);
-    cleanup?.();
-    expect(side([bot('one')]).host.querySelector('.ca-grip')).toBeNull();
+  it('shows no grip, though a bot can be dragged among the others', () => {
+    const { host } = side([bot('one'), bot('two')]);
+    expect(host.querySelector('.ca-grip')).toBeNull();
+    expect(rows(host).every((r) => r.dataset.dragOf)).toBe(true);
   });
 
   it('marks one that lives on another machine on its face, its name left whole', () => {
