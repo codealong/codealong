@@ -1,0 +1,18 @@
+/* Your machines in the sidebar (SideMachines.tsx): rows as the views' are, each with its color where
+   they have an icon, and at its end whether it's online; on the rail, a computer with its color at
+   its lower left and that at its lower right, as a bot's face has its machine and where it stands. */
+.ca-sidemachine-lead { margin: 0 3px; }
+.ca-sidemachine.is-open { background: var(--nav-hover); }
+.ca-nav.ca-sidemachine.is-offline { color: var(--ink-3); }
+.ca-sidemachine-word { flex: none; font: var(--type-meta); color: var(--ink-3); }
+/* As a teammate's presence is on their face (ProjectTeam.css): filled while online, a ring while not. */
+.ca-sidemachine-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border: 1px solid var(--ink-3); border-radius: var(--radius-pill); }
+.ca-sidemachine-dot.is-online { border-color: transparent; background: var(--label-green); }
+.ca-nav > .ca-sidemachine-dot { margin: 0 3px; }
+
+.ca-sidemachine-icon { position: relative; display: grid; place-items: center; }
+.ca-sidemachine-icon > :is(.ca-sidemachine-color, .ca-sidemachine-dot) { position: absolute; bottom: -3px; box-shadow: 0 0 0 1.5px var(--ground); }
+.ca-sidemachine-icon > .ca-sidemachine-color { left: -3px; width: 7px; height: 7px; }
+.ca-sidemachine-icon > .ca-sidemachine-dot { right: -3px; background: var(--ground); }
+.ca-sidemachine-icon > .ca-sidemachine-dot.is-online { background: var(--label-green); }
+.ca-rail-btn.is-offline { color: var(--ink-3); }

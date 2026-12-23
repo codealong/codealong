@@ -947,6 +947,7 @@ export function App() {
           onNewBoard={() => boardEdits.setBoardEdit({ board: null })}
           dashboards={board?.experimental?.dashboards ? dashView.side : null}
           bots={sideBots}
+          machines={{ devices, load: board?.load }}
           needs={sidebar.sideStatuses.find((x) => x.id === 'needs')?.count ?? 0}
           onSettings={() => openSettings()}
           onAnalytics={() => setUsageOf({ account: null })}
