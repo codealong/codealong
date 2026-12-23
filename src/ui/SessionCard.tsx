@@ -61,7 +61,7 @@ const NO_TERMINALS: TerminalGlance[] = [];
  *  the board gives its worktrees, for Move to worktree. */
 export type WindowCan = Pick<menus.SessionCan, 'report' | 'open' | 'reveal' | 'reply' | 'rename' | 'left' | 'failed' | 'moving' | 'worktrees'>;
 
-interface SessionCardProps extends Pick<SessionPanelProps, 'zoom' | 'queue' | 'notice' | 'find' | 'hotkeys' | 'autoFocus' | 'keys' | 'renaming' | 'onRename' | 'onKeep' | 'keepTitle' | 'onClose' | 'closeTitle' | 'onSending' | 'onSent' | 'onFailed' | 'onAnswered' | 'onDone' | 'onLoaded' | 'device'> {
+interface SessionCardProps extends Pick<SessionPanelProps, 'zoom' | 'queue' | 'notice' | 'find' | 'hotkeys' | 'autoFocus' | 'reconnecting' | 'keys' | 'renaming' | 'onRename' | 'onKeep' | 'keepTitle' | 'onClose' | 'closeTitle' | 'onSending' | 'onSent' | 'onFailed' | 'onAnswered' | 'onDone' | 'onLoaded' | 'device'> {
   lane: Lane;
   session: Session;
   /** The terminal's name and the editors installed, for the ways to open it. */
@@ -166,7 +166,7 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
   const latest = useRef(actions);
   latest.current = actions;
   const leaving = useRef(outgoing);
-  leaving.current = outgoing;
+  leaving.current = outgoing || !!panel.reconnecting;
   const reportNow = useLatest(report);
   useEffect(() => {
     if (renaming || shownStarting) return;
@@ -223,6 +223,17 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
     );
   }
 
+  // A reconnecting bot still takes answers by bot id. Keep message copying available too,
+  // but leave out every action that would go to the session it has left.
+  const controls: Pick<SessionPanelProps, 'actions' | 'onOpen' | 'onMenu' | 'onThreadMenu'> = panel.reconnecting
+    ? { onOpen: () => {}, onThreadMenu: (items) => show(items) }
+    : {
+        actions,
+        onOpen: (target) => can.open(lane, target),
+        onMenu: (at) => show(menus.sessionMenu(lane, session, mine), at),
+        onThreadMenu: (items) => show([...items, 'separator', ...menus.sessionMenu(lane, session, mine, 'message')]),
+      };
+
   return (
     <SessionPanel
       key={session.key}
@@ -233,11 +244,8 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
       now={now}
       {...panel}
       renaming={renaming}
-      onOpen={(target) => can.open(lane, target)}
-      actions={actions}
+      {...controls}
       accountLimit={accountLimit}
-      onMenu={(at) => show(menus.sessionMenu(lane, session, mine), at)}
-      onThreadMenu={(items) => show([...items, 'separator', ...menus.sessionMenu(lane, session, mine, 'message')])}
       onShowLane={onShowLane}
       prs={context.prs}
       onShowPr={follow && showPr}
