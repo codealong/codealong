@@ -20,6 +20,7 @@
     if (!q('.ca-viewmenu-pop')) q('.ca-viewmenu-btn').click();
     return waitFor('.ca-viewmenu-pop select').then(function (el) { el.value = name; el.dispatchEvent(new Event('change', {bubbles: true})); return closeView(); });
   }
+  function badge() { var b = button('Team').querySelector('.ca-nav-badge'); return b ? Number(b.textContent) : 0; }
   function unread() { return all('.ca-team-main .ca-whose button').find(function (b) { return /^Unread/.test(b.textContent); }); }
   await results(8);
   check('project teams grouped below Team', all('.ca-team-fold').length === 2 && !!q('.ca-win-bar-end .ca-barplace'));
@@ -97,7 +98,19 @@
   enter(query, 'setup flow');
   await waitFor(function () {return all('.ca-team-picker .ca-teamrow').length === 1;});
   check('search reaches older messages', q('.ca-team-picker .ca-teamrow').textContent.includes('setup flow'));
-  button('Close', '.ca-team-picker').click();
+  // The field keeps the keyboard: the arrows light a result and Enter opens it.
+  enter(query, 'the');
+  await waitFor(function () {return all('.ca-team-picker .ca-teamrow').length > 1 && q('.ca-team-picker .ca-teamrow').classList.contains('is-selected');});
+  key(query, {key: 'ArrowDown'});
+  var second = await waitFor(function () {return all('.ca-team-picker .ca-teamrow')[1].classList.contains('is-selected') && all('.ca-team-picker .ca-teamrow')[1];});
+  check('↓ lights the next result', query.getAttribute('aria-activedescendant') === second.id);
+  var words = second.querySelector('.ca-lane-detail').textContent.replace(/^[^:]*: /, '');
+  key(query, {key: 'Enter'});
+  await waitFor(function () {return !q('.ca-team-picker') && q('.ca-team-main .ca-team-messages');});
+  check('Enter opens it', q('.ca-team-layout').textContent.includes(words));
+  button('Back to list').click();
+  (await waitFor(function () { return button('Threads', '.ca-team-tabs'); })).click();
+  await results(1);
   button('Kestrel team settings').click();
   await waitFor('.ca-team-settings');
   button('Computers', '.ca-team-settings').click();
@@ -117,7 +130,7 @@
   button('Inbox', '.ca-team-tabs').click(); await results(2);
   check('leaving the dialog clears the error', !q('.ca-team [role="alert"]'));
   button('All', '.ca-team-main .ca-whose').click(); await results(8);
-  var previousBadge = Number(button('Team').querySelector('.ca-nav-badge').textContent);
+  var previousBadge = badge();
   window.addTeamWithoutCheckout();
   button('Start or join a team').click();
   await waitFor('.ca-team-picker');
@@ -133,7 +146,7 @@
   button('Close', '.ca-team-settings').click();
   await results(9);
   check('an unchecked-out project still has a team', !!button('Orchard team settings') && row('Ready before checkout').querySelector('.ca-team-project').title === 'Orchard');
-  check('its unread messages count in the Team badge', Number(button('Team').querySelector('.ca-nav-badge').textContent) === previousBadge + 1);
+  check('its unread messages count in the Team badge', badge() === previousBadge + 1);
   q('.ca-side-config').click();
   (await waitFor(function () {return button('Projects');})).click();
   var card = await waitFor(function () {return all('.ca-ucard').find(function (c) {return c.querySelector('.ca-ucard-name')?.textContent === 'Northwind';});});

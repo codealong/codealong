@@ -364,12 +364,14 @@ function conversationRows(v: TeamView, messages: TeamMessage[], byId: Map<string
     if (filter === 'Direct' && m.post.topic.kind !== 'direct') continue;
     const topic = topicOf(m);
     const fresh = freshTopics.has(topic);
+    // The channel's own row, while it has something unread of its own or is the one that shows.
+    const own = fresh || keep === 'topic:' + topic;
     if (apart(m)) {
       const g = byId.get(m.id)!;
       add(row(m, threadKey(g), true, waiting.has(g)));
       // Its thread was the last thing said there, so that row speaks for the channel too.
-      if (!fresh) seen.add(topic);
-    } else if (!seen.has(topic) && !(fresh && inside(m))) {
+      if (!own) seen.add(topic);
+    } else if (!seen.has(topic) && !(own && inside(m))) {
       seen.add(topic);
       const thread = m !== byId.get(m.id)!.root && inside(m);
       add(row(m, thread ? threadKey(byId.get(m.id)!) : 'topic:' + topic, thread, fresh));

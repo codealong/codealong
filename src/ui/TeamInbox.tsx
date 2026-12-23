@@ -1,6 +1,6 @@
 // Merging happens only in the list. Every button keeps the source room's
 // callbacks, even if the same person or channel appears in another project.
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { inboxRows, mine, pending, people, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
 import { typed } from '../platform';
@@ -104,7 +104,7 @@ function OverviewPage(props: Overview) {
         {rows.length ? <Conversations rows={rows} shown={shown} threads={threads} away={beside && (() => beside.peek())} /> : <p className="ca-team-empty">{empty}</p>}
       </div>
     </div>
-    {beside && <TeamPane room={beside} others={waiting.filter((r) => rowKey(r) !== shown).length} next={nextUnread(rows, shown)} show={show} />}
+    {beside && <TeamPane key={beside.view.room} room={beside} others={waiting.filter((r) => rowKey(r) !== shown).length} next={nextUnread(rows, shown)} show={show} />}
   </div>;
 }
 
@@ -178,11 +178,16 @@ function nextUnread(rows: TeamRow[], shown: string | undefined): TeamRow | undef
   return [...rows.slice(at + 1), ...rows.slice(0, Math.max(0, at))].find((r) => r.fresh);
 }
 
-function Found({rooms, search}: {rooms: RoomProps[]; search: string}) {
+const found = (rooms: RoomProps[], search: string): TeamRow[] =>
+  rooms.flatMap((room) => inboxRows(room.view, 'All', room.saved, false, search).map((r) => ({...r, room}))).sort((a, b) => b.m.at - a.m.at);
+
+const FOUND = 'ca-team-found';
+
+/** What the search finds, the one Enter opens lit: the field keeps the keyboard. */
+function Found({rows, at}: {rows: TeamRow[]; at: number}) {
   const now = Date.now();
-  const rows = rooms.flatMap((room) => inboxRows(room.view, 'All', room.saved, false, search).map((r) => ({...r, room}))).sort((a, b) => b.m.at - a.m.at);
   if (!rows.length) return <p className="ca-team-empty">No matching messages.</p>;
-  return <div className="ca-teamrows" role="listbox" aria-label="Messages found">{rows.map((r) => <MessageRow key={rowKey(r)} row={r} now={now} onOpen={() => openRow(r)} />)}</div>;
+  return <div className="ca-teamrows" role="listbox" id={FOUND} aria-label="Messages found">{rows.map((r, i) => <MessageRow key={rowKey(r)} row={r} now={now} selected={i === at} onOpen={() => openRow(r)} />)}</div>;
 }
 
 const label = {channel: 'New channel', compose: 'New message', direct: 'New direct message', search: 'Search messages'};
@@ -211,15 +216,30 @@ export function TeamPicker({picker, close, rooms, error}: {
   const {busy, change, open, project} = rooms[0];
   const channel = picker === 'channel';
   const search = picker === 'search';
+  const [lit, setLit] = useState(0);
+  const rows = search ? found(rooms, query) : [];
+  const at = Math.min(lit, rows.length - 1);
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (!typed(e) || e.shiftKey || e.nativeEvent.isComposing || at < 0) return;
+    const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!by && e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!by) return openRow(rows[at]);
+    const next = Math.min(rows.length - 1, Math.max(0, at + by));
+    setLit(next);
+    document.getElementById(rowId(rows[next]))?.scrollIntoView({block: 'nearest'});
+  };
   async function create() {
     if (!busy && query.trim() && await change({ kind: 'channel', name: query }) !== false)
       open({kind: 'channel', name: query.trim().replace(/^#+/, '').toLowerCase()});
   }
   return <Dialog lifted title={label[picker] + (rooms.length === 1 ? ' · ' + project : '')} onClose={close} className="ca-team ca-team-picker" onSubmit={channel ? create : undefined}
     foot={channel ? <Button variant="primary" type="submit" disabled={busy || !query.trim()}>Create channel</Button> : null}>
-    <input type={channel ? 'text' : 'search'} autoFocus aria-label={label[picker]} placeholder={channel ? 'Channel name' : search ? 'Search team messages' : 'Find a conversation'} value={query} onChange={(e) => setQuery(e.target.value)} />
+    <input type={channel ? 'text' : 'search'} autoFocus aria-label={label[picker]} placeholder={channel ? 'Channel name' : search ? 'Search team messages' : 'Find a conversation'} value={query}
+      {...search && {role: 'combobox', 'aria-expanded': rows.length > 0, 'aria-controls': FOUND, 'aria-activedescendant': at >= 0 ? rowId(rows[at]) : undefined, onKeyDown: onSearchKey}}
+      onChange={(e) => { setQuery(e.target.value); setLit(0); }} />
     {error && <p role="alert">{error}</p>}
-    {search && <Found rooms={rooms} search={query} />}
+    {search && <Found rows={rows} at={at} />}
     {!search && !channel && rooms.map((room) => <Destinations key={room.view.room} room={room} compose={picker === 'compose'} query={query} />)}
   </Dialog>;
 }
