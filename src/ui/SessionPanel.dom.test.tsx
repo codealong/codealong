@@ -417,22 +417,28 @@ describe('SessionPanel yellow approval cards and side conversations', () => {
     const session = fx.session({ key: 'claude:claude:ask-run', account: 'claude', cwd: '/r/app', status: 'needs', asks: false, live: true });
     const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [session] });
 
-    // 1. Pending question yellow card.
+    // 1. Pending question yellow card (shell block in question gets Run; held peer messages under
+    // it haven't been delivered yet so their shell blocks keep Copy alone).
     const elQ = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
       engine.answer('session_pending', () => ({
         id: 'q-1',
         label: 'Asks you',
         input: '',
         questions: [{ question: 'Try running:\n\n```zsh\nnpm test\n```', options: [{ label: 'Passed' }, { label: 'Failed' }] }],
+        held: [{ id: 'held-1', from: 'Other', text: 'Run later:\n\n```bash\necho held\n```', at: fx.NOW - 10_000 }],
       }));
       engine.answer('run_command', 'Running');
     });
     await settle();
-    const qRun = elQ.querySelector<HTMLButtonElement>('.ca-composer.is-questions .ca-codeblock button[aria-label^="Run "]');
+    const qRun = elQ.querySelector<HTMLButtonElement>('.ca-composer.is-questions .ca-question .ca-codeblock button[aria-label^="Run "]');
     expect(qRun).not.toBeNull();
     act(() => qRun!.click());
     await settle();
     expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: session.key, folder: '/r/app', text: 'npm test', block: true })]);
+    const heldBlock = elQ.querySelector('.ca-held .ca-codeblock');
+    expect(heldBlock).not.toBeNull();
+    expect(heldBlock!.querySelector('button[aria-label="Copy"]')).not.toBeNull();
+    expect(heldBlock!.querySelector('button[aria-label^="Run "]')).toBeNull();
     unmount();
 
     // 2. Pending plan yellow card.
@@ -453,7 +459,34 @@ describe('SessionPanel yellow approval cards and side conversations', () => {
     expect(engine.sent('run_command')[1]).toEqual(expect.objectContaining({ key: session.key, folder: '/r/app', text: 'cargo test', block: true }));
     unmount();
 
-    // 3. Pending Bash tool-call approval keeps Copy alone (Allow runs it), and SideStrip keeps
+    // 3. Unapproved peer message (Deliver) and boundary-crossing message (Send) keep Copy alone.
+    const elMsg = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', () => ({
+        id: 'msg-1',
+        label: 'Message from “Helper”',
+        input: 'Please run:\n\n```bash\necho peer\n```',
+        message: true,
+      }));
+    });
+    await settle();
+    expect(elMsg.querySelector('.ca-approval-plan .ca-codeblock button[aria-label="Copy"]')).not.toBeNull();
+    expect(elMsg.querySelector('.ca-approval-plan .ca-codeblock button[aria-label^="Run "]')).toBeNull();
+    unmount();
+
+    const elLeaves = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', () => ({
+        id: 'leaves-1',
+        label: 'Send message to “Outside”',
+        input: 'Try this:\n\n```bash\necho outside\n```',
+        leaves: { key: 'claude:claude:outside', group: 'prod' },
+      }));
+    });
+    await settle();
+    expect(elLeaves.querySelector('.ca-approval-plan .ca-codeblock button[aria-label="Copy"]')).not.toBeNull();
+    expect(elLeaves.querySelector('.ca-approval-plan .ca-codeblock button[aria-label^="Run "]')).toBeNull();
+    unmount();
+
+    // 4. Pending Bash tool-call approval keeps Copy alone (Allow runs it), and SideStrip keeps
     // Copy alone (side conversations stay invisible to the session).
     const elTool = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
       engine.answer('session_pending', () => ({ id: 'bash-1', label: 'Bash', input: 'rm -rf dist' }));

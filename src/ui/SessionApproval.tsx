@@ -22,6 +22,7 @@ import { HeldMessages, useHeldMessages } from './HeldMessages';
 import { Markdown, MarkdownLine } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
+import { RunContext } from './RunButton';
 import { boundedSet } from './replyWays';
 import { SessionLink } from './SessionLink';
 import { SuggestedPicks, SuggestionNote, useNoteOpen } from './SuggestedReplies';
@@ -693,7 +694,7 @@ function ApprovalRequest({ pending, session, icon, head, prose }: {
         )}
       </div>
       {input && (prose ? (
-        <Plan session={session} text={input} />
+        <Plan session={session} text={input} runnable={!!pending.plan} />
       ) : (
         <CodeBlock key={raw ? 'raw' : 'input'} text={call && !raw ? call.code : input} className="ca-approval-input" />
       ))}
@@ -727,13 +728,15 @@ function PendingLabel({ pending, session }: { pending: Pending; session: Session
 
 /** A plan or a held message to read before answering, as the session's conversation shows its
  *  replies: the files it names are on the session's device (`ImagesFrom`), so one on another
- *  device's doesn't open here. */
-function Plan({ session, text }: { session: Session; text: string }) {
-  return (
+ *  device's doesn't open here. Only the session's own plan or form prose (`runnable`) inherits
+ *  `RunContext`: unapproved peer messages, wakes, and boundary-crossing drafts keep Copy alone. */
+function Plan({ session, text, runnable = false }: { session: Session; text: string; runnable?: boolean }) {
+  const md = (
     <ImagesFrom.Provider value={shortOf(session.key)}>
       <Markdown text={text} className="ca-approval-plan" />
     </ImagesFrom.Provider>
   );
+  return runnable ? md : <RunContext.Provider value={null}>{md}</RunContext.Provider>;
 }
 
 /** A box of questions minimized: the question showing, on one line, which shows the box again
@@ -840,7 +843,7 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
   // The foot is its buttons, and what's happening or went wrong: what Decline does is on it.
   return (
     <div className="ca-composer is-approval is-questions">
-      {form?.says && <Plan session={form.session} text={form.says} />}
+      {form?.says && <Plan session={form.session} text={form.says} runnable />}
       {/* A question's words are Markdown: the files they name are on the session's device. */}
       <ImagesFrom.Provider value={shortOf(session.key)}>
         <QuestionSteps

@@ -11,6 +11,7 @@ import type { HeldMessage, Pending, Session } from '../types';
 import { ImagesFrom } from './DescriptionEditor';
 import { Markdown } from './Markdown';
 import { Button, Icon } from './primitives';
+import { RunContext } from './RunButton';
 import { SessionLink } from './SessionLink';
 
 /** Manages the held outbox messages shown on a pending card: optimistic discard and resetting
@@ -79,9 +80,12 @@ export function HeldMessages({ session, held, busy, onUseAsAnswer, onDiscard }: 
             </span>
           </div>
           <div className="ca-held-body">
-            <ImagesFrom.Provider value={device}>
-              <Markdown text={m.text} className="ca-held-text" />
-            </ImagesFrom.Provider>
+            {/* Messages held before delivery aren't in this session yet, so shell blocks keep Copy alone. */}
+            <RunContext.Provider value={null}>
+              <ImagesFrom.Provider value={device}>
+                <Markdown text={m.text} className="ca-held-text" />
+              </ImagesFrom.Provider>
+            </RunContext.Provider>
           </div>
         </div>
       ))}
