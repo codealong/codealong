@@ -274,14 +274,15 @@ export interface ReviewLineWords {
 }
 
 /** The line over a PR's box (PrBox.tsx): where its review stands. Once you've reviewed it, your
- *  last review leads (prStatus.ts `yourReview`): of the commit the PR's at, it says so, and of an
- *  earlier one, `since` is that commit, whose changes since the line offers. The agent's round is
+ *  last review leads (prStatus.ts `yourReview`): of the commit the PR's at, it says so (shortened
+ *  when your review was asked for again, so the re-request tag beside it fits on one line), and of
+ *  an earlier one, `since` is that commit, whose changes since the line offers. The agent's round is
  *  then `agent`, for the line's title, and your draft review on GitHub follows yours. Without one,
  *  it's an agent's round and your draft together, or your draft alone. With none of them there's
  *  no line, rather than one saying there's no review (its Reviews tab says what's there). `busy`
  *  while an agent reviews. `approved` is the commit the agent approved before the round the line
  *  is of (the round's own suggestion says the rest), where your review doesn't lead. */
-export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastReview' | 'headOid'>, draft: Draft | null): ReviewLineWords | null {
+export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastReview' | 'headOid'> & Partial<Pick<PrItem, 'state' | 'reviewRequested'>>, draft: Draft | null): ReviewLineWords | null {
   const r = pr.autoReview;
   const yours = draft ? `your draft review${draft.count > 0 ? `, ${commentsWord(draft.count)}` : ''}` : null;
   const agent = r ? autoReviewWords(r, draft ? { draft: true, submitted: null } : undefined) : null;
@@ -289,7 +290,8 @@ export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastRe
   const mine = yourReview(pr);
   if (mine) {
     const { icon, says } = yourReviewSaid(mine.review);
-    const at = mine.current ? `${says}, its latest commit` : says;
+    const reAsked = mine.current && !!pr.reviewRequested && pr.state !== 'merged' && pr.state !== 'closed';
+    const at = mine.current && !reAsked ? `${says}, its latest commit` : says;
     return { icon, says: yours ? `${at} · ${yours}` : at, busy, approved: null, agent: agent?.says ?? null, since: reviewedBefore(pr) };
   }
   if (r && agent) {
@@ -300,10 +302,42 @@ export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastRe
   return null;
 }
 
+/** Why a PR you already reviewed at its latest commit asks for your review again (`reAskedWords`). */
+export interface ReAskedWords {
+  icon: string;
+  text: string;
+}
+
+/** Why a PR you already reviewed at its latest commit asks for your review again, in a few words
+ *  for the tag on the line over its box (PrBox.tsx): who asked (or assigned you, or replied) and
+ *  when. Null when it isn't asking, is closed, or you haven't reviewed the commit it's at. */
+export function reAskedWords(pr: Pick<PrItem, 'state' | 'mine' | 'reviewRequested' | 'requestedBy' | 'requestedAt' | 'lastReview' | 'headOid' | 'turn'>, now: number): ReAskedWords | null {
+  if (!pr.reviewRequested || pr.state === 'merged' || pr.state === 'closed') return null;
+  const mine = yourReview(pr);
+  if (!mine?.current) return null;
+  const t = pr.turn;
+  if (t?.kind === 'authorReplied') {
+    const at = t.since ?? pr.requestedAt;
+    return { icon: 'message-circle', text: at != null ? `${t.who} replied ${agoPhrase(at, now)}` : `${t.who} replied` };
+  }
+  if (t?.kind === 'assigned') {
+    const at = t.since ?? pr.requestedAt;
+    return { icon: 'eye', text: at != null ? `${t.who} assigned you ${agoPhrase(at, now)}` : `${t.who} assigned you` };
+  }
+  const at = pr.requestedAt;
+  const when = at != null ? ` ${agoPhrase(at, now)}` : '';
+  const newer = at == null || mine.review.at == null || at >= mine.review.at;
+  if (pr.requestedBy) return { icon: 'repeat', text: newer ? `${pr.requestedBy} asked again${when}` : `${pr.requestedBy} asked${when}` };
+  return { icon: 'repeat', text: newer ? `Review requested again${when}` : `Review requested${when}` };
+}
+
 /** What Approve says on hover where you approved the commit the PR's at (prStatus.ts
- *  `yourApproval`): when, and that another press is another approval. */
-export function approvedWords(r: LastReview, now: number): string {
-  return `You approved ${r.commit?.slice(0, 7) ?? 'it'}, the commit it’s at${r.at != null ? `, ${agoPhrase(r.at, now)}` : ''}. Approving again adds another approval`;
+ *  `yourApproval`): when, and that another press is another approval — or, when your review was
+ *  asked for again (`reAsked`), why it's waiting and that approving again clears the request. */
+export function approvedWords(r: LastReview, now: number, reAsked?: string | null, withDraft = ''): string {
+  const base = `You approved ${r.commit?.slice(0, 7) ?? 'it'}, the commit it’s at${r.at != null ? `, ${agoPhrase(r.at, now)}` : ''}`;
+  if (reAsked) return `${base}. ${reAsked}. Approving again${withDraft} clears the review request`;
+  return `${base}. Approving again adds another approval${withDraft}`;
 }
 
 /** What the pill beside the line over a PR's box says of the changes since your review of an

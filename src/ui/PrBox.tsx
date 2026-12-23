@@ -10,8 +10,10 @@
 // per PR while the window goes from one PR to the next. Once you've reviewed the PR, the line
 // leads with your last review (`PrItem.lastReview`, shown as you give it): of the commit it's at,
 // it says so, Approve reads Approved (another press is another approval) and the agent's
-// suggestion goes; of an earlier one, a pill beside the line says how many commits came since and
-// shows what they changed under Changes (since.ts).
+// suggestion goes — unless your review was asked for again on that commit, when a tag on the line
+// says who asked and when and Approve stays filled as Approve again; of an earlier one, a pill
+// beside the line says how many commits came since and shows what they changed under Changes
+// (since.ts).
 // Review's verdicts are Request changes,
 // Comment and Approve, the one the agent suggests (`AutoReview.suggests`) marked so; a comment or
 // a request for changes needs something to say, which your draft review on GitHub can hold, and a
@@ -45,7 +47,7 @@ import { commentsWord, notReviewedWords, readAgain, reviewedWords, saysSomething
 import { mayApprove, yourApproval, yourReview, yourVerdictStands } from '../prStatus';
 import { reloadWindow } from '../reload';
 import { errorText, type Report } from '../report';
-import { againFor, againTitle, approvedWords, askAccounts, askOn, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
+import { againFor, againTitle, approvedWords, askAccounts, askOn, reAskedWords, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
 import { showSince, useSince } from '../since';
 import { beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
 import { useStartAccounts, useStartGroups } from '../startAccounts';
@@ -328,12 +330,19 @@ function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: 
   const again = againFor(pr);
   const why = again ? pr.autoReview?.note : null;
   const pill = since ? sinceWords(since, changed?.since ?? null) : null;
+  const reAsked = reAskedWords(pr, now);
   return (
     <div className="ca-prbox-standing">
-      <button type="button" className={cx('ca-prbox-line', busy && 'is-busy', yours?.current && `is-${yours.review.state}`)} title={[when && `${says}, ${when}`, agent, why, 'Show its Reviews tab'].filter(Boolean).join('\n\n')} onClick={() => onShow('review')}>
+      <button type="button" className={cx('ca-prbox-line', busy && 'is-busy', yours?.current && `is-${yours.review.state}`)} title={[when && `${says}, ${when}`, reAsked?.text, agent, why, 'Show its Reviews tab'].filter(Boolean).join('\n\n')} onClick={() => onShow('review')}>
         <Icon name={icon} size={12} />
         <span className="ca-prbox-line-says">{says}</span>
         {when && yours?.current && <span className="ca-prbox-line-when">{when}</span>}
+        {reAsked && (
+          <span className="ca-prbox-reasked">
+            <Icon name={reAsked.icon} size={12} />
+            <span>{reAsked.text}</span>
+          </span>
+        )}
         {agent && busy && <span className="ca-prbox-suggests">Agent reviewing</span>}
         {suggests && <span className={cx('ca-prbox-suggests', `is-${suggests}`)}>{agent ? `Agent ${suggestWords(suggests).toLowerCase()}` : suggestWords(suggests)}</span>}
         {approved && !suggests && (
@@ -435,8 +444,11 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   const text = asking ? b.askText : b.reviewText;
   const setText = asking ? b.setAskText : b.setReviewText;
   const suggests = pr.autoReview && !pr.autoReview.submitted && !yourVerdictStands(pr) ? pr.autoReview.suggests : null;
-  // You approved the commit it's at: Approve says so, and another press is another approval.
+  // You approved the commit it's at: Approve steps back as Approved unless your review was asked
+  // for again on it, when Approve stays filled as Approve again to clear the request.
   const approvedNow = reviewable ? yourApproval(pr) : null;
+  const reAsked = approvedNow ? reAskedWords(pr, b.now) : null;
+  const alreadyDone = !!approvedNow && !pr.reviewRequested;
   // The button the agent's suggestion is, marked as such.
   const suggested = (v: Verdict) => (suggests === v ? { icon: 'sparkles', why: `The agent suggests this. ` } : null);
   const notReviewable = pr.mine ? 'GitHub doesn’t let you approve your own PR' : 'It’s closed';
@@ -469,7 +481,10 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   };
   const changes = button('request-changes', 'Request changes', 'Ask for changes, with what’s written');
   const comment = button('comment', 'Comment', 'Comment with what’s written');
-  const approve = approvedNow && sending !== 'approve' ? { ...button('approve', 'Approved', 'Approve'), title: `${approvedWords(approvedNow, b.now)}${withDraft}` } : button('approve', 'Approve', 'Approve');
+  const approve =
+    approvedNow && sending !== 'approve'
+      ? { ...button('approve', pr.reviewRequested ? 'Approve again' : 'Approved', 'Approve'), title: approvedWords(approvedNow, b.now, reAsked?.text, withDraft) }
+      : button('approve', 'Approve', 'Approve');
   return (
     <>
       {asking && <SideStrip key={`side:${pr.key}`} sideKey={pr.key} words={prSides(pr, answerer)} />}
@@ -570,7 +585,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
                 {comment.label}
               </Button>
               {reviewable && (
-                <Button variant={lead !== 'approve' || approvedNow ? 'secondary' : 'primary'} size="sm" icon={approve.icon ?? 'check'} disabled={!!sending} title={`${approve.title} (${keys.approve})`} onClick={() => b.review('approve')}>
+                <Button variant={lead !== 'approve' || alreadyDone ? 'secondary' : 'primary'} size="sm" icon={approve.icon ?? 'check'} disabled={!!sending} title={`${approve.title} (${keys.approve})`} onClick={() => b.review('approve')}>
                   {approve.label}
                 </Button>
               )}
