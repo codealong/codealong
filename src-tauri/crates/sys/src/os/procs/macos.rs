@@ -1130,8 +1130,11 @@ mod tests {
         extern "C" fn sit(_: *mut libc::c_void) {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
+        const UTILITY: i32 = 20;
         let background = libc::qos_class_t::QOS_CLASS_BACKGROUND;
-        // Its priority as the scheduler has it now; None once it has ended.
+        // Its priority as the scheduler has it now; None once it has ended. The background class is
+        // 4, and the one above it 20, which is as high as any thread goes where the whole process
+        // is held to that class, as CI's are.
         let priority = |t: libc::mach_port_t| unsafe {
             let mut info: libc::thread_extended_info = std::mem::zeroed();
             let mut n = libc::THREAD_EXTENDED_INFO_COUNT;
@@ -1150,7 +1153,7 @@ mod tests {
         unsafe { dispatch_async_f(dispatch_get_global_queue(background as libc::intptr_t, 0), std::ptr::null_mut(), sit) };
         // Seen from here, as it goes into the class: nothing here waits for it to have a turn once
         // it's there, which took this test 40 s on a busy Mac.
-        let in_background = || priority(own_port).expect("a thread that's running") < 20;
+        let in_background = || priority(own_port).expect("a thread that's running") < UTILITY;
         while !in_background() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -1158,7 +1161,7 @@ mod tests {
         let raised = Raised::all();
         assert!(raised.calls.is_some(), "libpthread's calls are there");
         assert!(raised.threads.contains(&own_port));
-        let low: Vec<i32> = raised.threads.iter().filter_map(|t| priority(*t)).filter(|p| *p < 31).collect();
+        let low: Vec<i32> = raised.threads.iter().filter_map(|t| priority(*t)).filter(|p| *p < UTILITY).collect();
         assert_eq!(low, Vec::<i32>::new(), "of {} threads", raised.threads.len());
 
         // An exec that failed leaves the process as it was.
