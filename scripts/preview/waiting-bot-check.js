@@ -1,6 +1,6 @@
 // A bot resumes in a new session when you answer one of its asks. The old session leaves the
 // board before the new one arrives, while another session waits behind the bot.
-// @fixture-run: scripts/preview.sh waiting '' scripts/preview/waiting-bot-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh waiting '' scripts/preview/waiting-bot-check.js
 (async function () {
   window.__BOTS__ = { asking: true };
   var original = 'claude:claude:api-openapi';
@@ -19,22 +19,41 @@
   await waitFor(function () { return ask() === 'Sweep decisions'; });
   check('answered the first ask alone', sent('bot_op').length === 1 && last('bot_op').op.ask_id === 'ask-pin-v4');
   var box = function () { return q('.ca-composer-field textarea'); };
-  type(box(), 'Check the release notes too.');
+  box().focus();
+  type(box(), 'Check the release');
+  var paused = function () { return q('.ca-composer-footrow[inert]'); };
+  var replacement = Object.assign({}, first, { key: 'claude:claude:resumed', status: 'working', asks: false });
+  bot.kept = replacement.key;
   bot.asks.shift();
   bot.session = undefined;
   board.lanes.forEach(function (l) { l.sessions = l.sessions.filter(function (s) { return s.key !== original; }); });
   push();
-  await waitFor(function () { return q('.ca-waiting[inert]') || showing() !== original; });
-  check('keeps the next ask visible without acting on the old session', q('.ca-waiting[inert]') && ask() === 'Sweep decisions', showing());
-  var replacement = Object.assign({}, first, { key: 'claude:claude:resumed', status: 'working', asks: false });
+  await waitFor(function () { return paused() || showing() !== original; });
+  check('the next ask and navigation stay live', ask() === 'Sweep decisions' && q('.ca-botask-tray .ca-question-choice:enabled') && q('.ca-hotkey[title^="Next that waits"]:enabled') && !q('.ca-waiting[inert]'), showing());
+  check('the reply box keeps focus and old session actions stop', document.activeElement === box() && paused() && !q('.ca-hotkey.is-foldable:enabled'));
+  type(box(), box().value + ' notes too.');
+  press(box(), 'Enter');
+  check('typing continues without sending to the old session', box().value === 'Check the release notes too.' && sent('send_to_session').length === 0);
   mockInvoke({ session_page: function (a, next) { return a.key === replacement.key ? botRecord(Date.now()) : next(); } });
   lane.sessions.push(replacement);
   bot.session = replacement.key;
   push();
   await waitFor(function () { return showing() === replacement.key; }, 5000, 'the bot’s resumed session');
-  check('the next ask stays open on its working session', !q('.ca-waiting[inert]') && ask() === 'Sweep decisions' && !q('.ca-botask-qrow'), ask());
+  check('the next ask stays open on its working session', !paused() && ask() === 'Sweep decisions' && !q('.ca-botask-qrow'), ask());
   await waitFor(function () { return box()?.value === 'Check the release notes too.'; }, 5000, 'the unsent draft on the new session');
   check('moves the draft without sending it', sent('send_to_session').length === 0);
+  // Marking this session done elsewhere leaves the bot's questions, but no copy to follow.
+  lane.sessions.pop();
+  bot.session = undefined;
+  push();
+  await waitFor(paused);
+  await waitFor(function () { return showing() && showing() !== replacement.key; }, 15000, 'leaving a session with no successor');
+  check('moves on when the bot keeps the old key and no replacement arrives', !q('.ca-botask-tray'), showing());
+  lane.sessions.push(replacement);
+  bot.session = replacement.key;
+  push();
+  window.__emit('waiting-open', { key: replacement.key });
+  await waitFor(function () { return showing() === replacement.key && ask() === 'Sweep decisions'; });
   bot.asks = [];
   lane.sessions.pop();
   bot.session = undefined;

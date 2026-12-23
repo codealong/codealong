@@ -129,6 +129,8 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** The bot whose session it is, where a card shows it (the notch, the waiting window, the peek):
    *  its question to you, while it's open, goes over the box (BotAsk.tsx). */
   botAsk?: BotItem;
+  /** The bot still takes answers, but the session taking over its conversation hasn't arrived. */
+  reconnecting?: boolean;
   report?: Report;
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
@@ -583,7 +585,7 @@ function boxInstead(device: SessionPanelProps['device'], comments: ReactNode): R
   ) : null;
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, report, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, reconnecting, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -605,7 +607,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const drawerFolder = localFolder ?? (shownTerminals ? '' : null);
   const run = useMemo(
     () =>
-      folder === null || runFolderNow === null
+      reconnecting || folder === null || runFolderNow === null
         ? undefined
         : {
             folder: runFolderNow,
@@ -620,7 +622,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
                 return said;
               }),
           },
-    [folder, runFolderNow, runsOwn, reusing, remoteMachine, terminal, key],
+    [reconnecting, folder, runFolderNow, runsOwn, reusing, remoteMachine, terminal, key],
   );
   // Moving or handing off to another account asks first in a quick confirmation modal
   // (MoveAccount.tsx), from the account/model selector or from Move… on a turn-blocker card.
@@ -706,6 +708,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               onOpen={openIt}
               autoFocus={autoFocus && !renaming}
               keys={keys}
+              draftOnly={reconnecting}
               onSending={onSending}
               onSent={onSent}
               onFailed={onFailed}

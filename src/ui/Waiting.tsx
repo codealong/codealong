@@ -76,6 +76,9 @@ import { useToolDisplaySync } from '../toolDisplay';
  *  windows'. */
 const LOOKED_KEY = 'codealong.sessionHistory:waiting';
 const BOARD_NOTICE = 'waiting-board';
+// The session can disappear a push before the bot's runs name its copy. If they never do,
+// the session may simply have been marked done elsewhere, with its questions still open.
+const BOT_RESUME_GRACE_MS = 5_000;
 
 /** Answering one ask can resume a bot as a copy. The old session can leave the board a push
  *  or two before the new one arrives. Keep the card in place while the bot still has asks,
@@ -96,6 +99,7 @@ function useWaitingSession(board: Board | null, key: string | null, setKey: Reac
   const current = following && board && bot.session !== key ? homeOf(board.lanes, bot.session) : null;
   const copy = current?.session.bot?.current && current.session.bot.id === bot?.id && !current.session.archived ? current : null;
   const holding = following && !direct && !copy;
+  const wait = bot?.kept && bot.kept !== key ? MOVE_FOLLOW_WAIT_MS : BOT_RESUME_GRACE_MS;
 
   useEffect(() => {
     if (!holding) setLast(direct?.session.bot?.current ? direct : null);
@@ -108,9 +112,9 @@ function useWaitingSession(board: Board | null, key: string | null, setKey: Reac
   }, [key, to, setKey]);
   useEffect(() => {
     if (!holding) return;
-    const timer = window.setTimeout(() => setLast(null), MOVE_FOLLOW_WAIT_MS);
+    const timer = window.setTimeout(() => setLast(null), wait);
     return () => window.clearTimeout(timer);
-  }, [holding, key]);
+  }, [holding, key, wait]);
   return { replying: copy ?? direct ?? (holding ? previous : null), holding };
 }
 
@@ -461,7 +465,7 @@ export function Waiting() {
   const apps = board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' };
 
   const page = (
-    <div className="ca-waiting" inert={holding} data-tauri-drag-region={replying || reviewing || todoing ? undefined : 'deep'}>
+    <div className="ca-waiting" data-tauri-drag-region={replying || reviewing || todoing ? undefined : 'deep'}>
       {replying ? (
         <SessionCard
           lane={replying.lane}
@@ -486,7 +490,7 @@ export function Waiting() {
           }}
           autoFocus
           keys={!holding}
-          outgoing={holding}
+          reconnecting={holding}
           queue={way.queue}
           notice={way.notice}
           hotkeys={{ onBack: back, titleBar: true }}
