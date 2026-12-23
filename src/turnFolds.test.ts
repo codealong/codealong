@@ -25,6 +25,12 @@ describe('summarizeTools', () => {
     ).toBe('Edited 2 files, ran 1 command and 2 other actions');
   });
 
+  it('counts as subagents only the calls that run one, not the ones that keep a task list or stop background work', () => {
+    expect(summarizeTools([tc('Agent · Scope the build paths'), tc('Task · Read the docs'), tc('Subagent · Look around'), tc('Bash · `ls`')])).toBe('Ran 3 subagents and ran 1 command');
+    expect(summarizeTools([tc('Bash · `ls`'), tc('Bash · `pwd`'), tc('TaskStop')])).toBe('Ran 2 commands and 1 tool call');
+    expect(summarizeTools([tc('TaskCreate'), tc('TaskUpdate'), tc('ListAgents')])).toBe('3 tool calls');
+  });
+
   it('notes failed calls at the end', () => {
     expect(summarizeTools([tc('Bash · `npm test`', {}, { failed: true }), tc('Bash · `git status`')])).toBe('Ran 2 commands · 1 failed');
   });
