@@ -166,7 +166,11 @@ pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Res
 
 /// Text of Codealong's sending after the line that says whose words it carries (`Sender::OutLoud`).
 fn headed(text: &str, sender: &Sender) -> String {
-    if *sender == Sender::OutLoud { crate::glance::out_loud(text) } else { by_codealong(text) }
+    match sender {
+        Sender::OutLoud => crate::glance::out_loud(text),
+        Sender::Given(to) => crate::glance::given(to, text),
+        _ => by_codealong(text),
+    }
 }
 
 /// What a session resumed to be told `text` starts on.
@@ -339,7 +343,7 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
             let b = Byline { intro: side_byline(side.as_deref()), name: SIDE_NAME.into() };
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
-        Sender::Codealong | Sender::OutLoud => {
+        Sender::Codealong | Sender::OutLoud | Sender::Given(_) => {
             let text = headed(text, sender);
             let b = Byline { intro: text.lines().next().unwrap_or_default().to_string(), name: "Codealong".into() };
             (Cow::Owned(text), Some(b))
@@ -362,7 +366,7 @@ impl<'a> Message<'a> {
                     .as_deref()
                     .and_then(|k| crate::harness::find(board, cfg, k).ok())
                     .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx::of(&account), s)),
-                Sender::Side(_) | Sender::Codealong | Sender::OutLoud | Sender::You => true,
+                Sender::Side(_) | Sender::Codealong | Sender::OutLoud | Sender::Given(_) | Sender::You => true,
                 Sender::LinkedHelper { .. } | Sender::Elsewhere => false,
             };
         Message { text, sender, now, byline, bypasses, from_bot }
@@ -741,7 +745,7 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
         return Ok((key.to_string(), None));
     };
     let forward = match sender {
-        Sender::Codealong | Sender::OutLoud | Sender::Side(_) => true,
+        Sender::Codealong | Sender::OutLoud | Sender::Given(_) | Sender::Side(_) => true,
         _ => sender.agent_key().is_some_and(|from| {
             board.session(from).is_some_and(|(_, s)| {
                 s.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| p == copy || p == key)

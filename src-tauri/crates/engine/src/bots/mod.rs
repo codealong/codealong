@@ -341,6 +341,11 @@ pub enum Op {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         merge: Option<codealong_peer::bots::AskMerge>,
+        /// Its helpers it asks for (`bot ask --for`), by key: a question a helper's turn ended on.
+        /// Your answer goes to each as yours (actions/bots.rs `pass_on_answer`).
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        helpers: Vec<String>,
     },
     /// You answer an open ask of bot `id` (named by `ask_id`, or `at` for legacy asks): your picks
     /// go to it as yours, the ask quoted ahead of them.
@@ -458,12 +463,46 @@ fn matches_ask(a: &voice::OpenAsk, ask_id: Option<&str>, at: i64) -> bool {
     at > 0 && a.at == at
 }
 
+/// What an ask is about, besides its questions (`Op::Ask`): what it links to, the PR one of its
+/// choices merges, and the helpers it asks for.
+struct Asked {
+    about: Vec<String>,
+    merge: Option<codealong_peer::bots::AskMerge>,
+    helpers: Vec<String>,
+}
+
+/// Whether the session `key` on `board` is a helper of the bot `bot_id`'s, or a helper of one of
+/// its helpers: its parent, or theirs, as far up as the board has them, is one of the bot's
+/// sessions, its current one or an earlier one, which may be off the board (archived).
+pub(crate) fn helps_bot(board: &Board, bot_id: &str, key: &str) -> bool {
+    let Some(item) = board.bots.iter().find(|b| b.bot.id == bot_id) else { return false };
+    let mine: HashSet<&str> = item.session.iter().chain(item.kept.iter()).map(String::as_str).chain(item.past.iter().map(|p| p.key.as_str())).collect();
+    let mut at = key.to_string();
+    let mut seen = HashSet::new();
+    while seen.insert(at.clone()) {
+        let Some((_, s)) = board.session(&at) else { return false };
+        let Some(parent) = s.helper.as_ref().and_then(|h| h.parent.clone()) else { return false };
+        let ours = mine.contains(parent.as_str()) || board.session(&parent).is_some_and(|(_, p)| p.bot.as_ref().is_some_and(|b| b.id == bot_id));
+        if ours {
+            return true;
+        }
+        at = parent;
+    }
+    false
+}
+
 /// What the session `by` asks you for its bot (`Op::Ask`), with one or more structured questions,
 /// one of whose choices may merge a PR (`merge`, as GitHub has it once `merge::resolved`): that
-/// choice says what it does in Codealong's words.
+/// choice says what it does in Codealong's words. One it asks for its helpers names them
+/// (`helpers`), each one of its own (`helps_bot`), and links to them as what it's about too.
 #[allow(clippy::too_many_arguments)]
-fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, about: Vec<String>, merge: Option<codealong_peer::bots::AskMerge>, now: i64) -> Result<voice::Entry> {
+fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, asked: Asked, now: i64) -> Result<voice::Entry> {
+    let Asked { about, merge, helpers } = asked;
     let (s, bot) = speaking(by, board)?;
+    let helpers = helpers_asked_for(board, &bot.id, helpers)?;
+    if merge.is_some() && !helpers.is_empty() {
+        bail!("An ask for helpers can't merge a PR: ask about the merge on its own.");
+    }
     let title = title.trim().to_string();
     let text = text.trim().to_string();
     let mut questions = normalize_ask_questions(&title, question, choices, questions)?;
@@ -473,10 +512,48 @@ fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, ti
             o.description = Some(merge::described(m));
         }
     }
-    let about = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
-    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, ..voice::Entry::default() };
+    let mut about: Vec<String> = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+    for h in &helpers {
+        if !about.contains(h) {
+            about.push(h.clone());
+        }
+    }
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, helpers, ..voice::Entry::default() };
     voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
     Ok(asked)
+}
+
+/// The helpers an ask names (`bot ask --for`), each once, by its key on `board`: each must be a
+/// helper of the bot's (`helps_bot`), since your answer goes to it as yours.
+fn helpers_asked_for(board: Option<&Board>, bot_id: &str, helpers: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for h in helpers.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
+        let Some(board) = board else { bail!("Codealong can't tell whether {h} is a helper of yours just now: ask again in a moment.") };
+        let Some((_, s)) = board.session(h) else { bail!("Codealong doesn't know the session {h}: name a helper of yours by its key.") };
+        if !helps_bot(board, bot_id, &s.key) {
+            bail!("{h} isn't a helper of yours: an ask goes only to the helpers you started (`codealong start --helper`), since your user's answer goes to each as theirs.");
+        }
+        if !out.contains(&s.key) {
+            out.push(s.key.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The open ask of bot `id` that an answer names (`ask_id`, or `at` for a legacy ask), if it's
+/// still open: what actions/bots.rs reads ahead of answering it, for the helpers it was for.
+pub(crate) fn open_ask_in(support: &std::path::Path, id: &str, ask_id: Option<&str>, at: i64) -> Option<voice::OpenAsk> {
+    voice::open_asks(&voice::read_in(support, id)).into_iter().find(|a| matches_ask(a, ask_id, at))
+}
+
+/// Your answer to `asked`, as its helpers get it (actions/bots.rs `pass_on_answer`): your picks,
+/// cleaned as the bot gets them (`normalize_answers`), under the question they answer.
+pub(crate) fn answer_for_helpers(asked: &voice::OpenAsk, handle: &str, answers: BTreeMap<String, Vec<String>>, text: &str) -> Result<String> {
+    let answers = normalize_answers(asked, answers, text)?;
+    let (_, body) = format_answer(asked, &answers);
+    let id_part = if asked.id.is_empty() { String::new() } else { format!(" ({})", asked.id) };
+    let what = if asked.questions.len() == 1 { asked.questions[0].question.trim().to_string() } else { asked.headline().to_string() };
+    Ok(format!("Your user answered “{what}”{id_part}, which {handle} asked them for you:\n\n{body}"))
 }
 
 /// Cleans structured `answers`, falling back to plain `text` for single-question asks when
@@ -567,7 +644,11 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
     if cross::is_question(&asked.id) {
         return Ok(OpResult::Said(cross::answer_in(support, &bot, &asked, answers, now)?));
     }
-    let (prompt, body) = format_answer(&asked, &answers);
+    let (mut prompt, body) = format_answer(&asked, &answers);
+    if !asked.helpers.is_empty() {
+        let links = asked.helpers.iter().map(|h| format!("[{h}](codealong://session/{h})")).collect::<Vec<_>>().join(", ");
+        prompt.push_str(&format!("\n\nCodealong passes this answer on to {links} as your user's own words: don't send it to them again."));
+    }
     let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
     post_locked(support, fired.clone())?;
     voice::answered_in(support, &bot.id, asked.target_key(), &body, answers, now)?;
@@ -778,7 +859,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         Op::Send { id, text } => OpResult::Sent(send_locked(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
-        Op::Ask { title, text, question, choices, questions, about, merge } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, merge, now)?),
+        Op::Ask { title, text, question, choices, questions, about, merge, helpers } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, Asked { about, merge, helpers }, now)?),
         Op::Answer { id, ask_id, at, answers, text } => answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?,
         Op::DismissAsk { id, ask_id, at, reason } => OpResult::Said(dismiss_ask_in(support, by, board, &id, ask_id.as_deref(), at, &reason, now)?),
     };

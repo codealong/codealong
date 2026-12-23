@@ -14,7 +14,7 @@ pub use codealong_peer::glance::{About, Glance, Named, Part, Pr};
 /// The line itself, and reading what it led (`from_codealong`), are codealong-core's (marks.rs),
 /// beside the other lines that say who a message is from; what the line says the message is about
 /// is read here (`of`), from the modules that wrote it.
-pub use codealong_core::marks::{from_codealong, header, OUT_LOUD};
+pub use codealong_core::marks::{from_codealong, given_header, header, GIVEN_OPENS, OUT_LOUD};
 
 /// Text Codealong sends by itself as a session gets it: after the line that says so (`header`),
 /// which names what the text is about as the text's own card reads it, so the two agree. For what
@@ -28,6 +28,12 @@ pub fn by_codealong(text: &str) -> String {
 /// that says the words are theirs. For `Sender::OutLoud` alone.
 pub(crate) fn out_loud(text: &str) -> String {
     format!("{OUT_LOUD}\n{}", text.trim())
+}
+
+/// Your user's own words that Codealong passes on to a session, given to `to`, as it gets them:
+/// after the line that says they're theirs and who they gave them to. For `Sender::Given` alone.
+pub(crate) fn given(to: &str, text: &str) -> String {
+    format!("{}\n{}", given_header(to), text.trim())
 }
 
 /// Says of a message its session holds (`Session::queued`) that it's Codealong's own, with what its

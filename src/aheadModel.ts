@@ -691,6 +691,11 @@ export const CODEALONG_HEADER_ENDS = 'not from your user; reply here]';
  *  Codealong's message too, as its record has it. */
 export const CODEALONG_OUT_LOUD = '[Codealong · your user, out loud; reply here]';
 
+/** How the line over your user's own words that Codealong passes on to a helper begins and ends
+ *  (marks.rs `GIVEN_OPENS`, `given_header`): Codealong's message too, as its record has it. */
+export const CODEALONG_GIVEN_OPENS = "[Codealong · your user's words, given to ";
+export const CODEALONG_GIVEN_ENDS = '; reply here]';
+
 /** How that line was worded before 2026-12-05 (marks.rs `FROM_CODEALONG_ITSELF_BEFORE`, which
  *  both its wordings start with), which a message held from before may still start with. */
 export const BY_CODEALONG = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
@@ -699,7 +704,12 @@ export const BY_CODEALONG = "Codealong sent this by itself, as your user set it 
 export function fromCodealong(text: string): boolean {
   const t = text.trimStart();
   const line = t.split('\n', 1)[0].trimEnd();
-  return line === CODEALONG_OUT_LOUD || (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) || t.startsWith(BY_CODEALONG);
+  return (
+    line === CODEALONG_OUT_LOUD ||
+    (line.startsWith(CODEALONG_GIVEN_OPENS) && line.endsWith(CODEALONG_GIVEN_ENDS)) ||
+    (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) ||
+    t.startsWith(BY_CODEALONG)
+  );
 }
 
 /** A message of Codealong's own that its harness held and you sent into the turn (Send now): its

@@ -27,7 +27,7 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CODEALONG_OUT_LOUD, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_GIVEN_ENDS, CODEALONG_GIVEN_OPENS, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CODEALONG_OUT_LOUD, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
@@ -763,6 +763,11 @@ describe('inRecord', () => {
     expect(marks).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);
     expect(marks).toContain(`const OUT_LOUD: &str = "${CODEALONG_OUT_LOUD}";`);
     expect(fromCodealong(`${CODEALONG_OUT_LOUD}\nHeard, line 3`)).toBe(true);
+    expect(marks).toContain(`const GIVEN_OPENS: &str = "${CODEALONG_GIVEN_OPENS}";`);
+    expect(marks).toContain(`const GIVEN_ENDS: &str = "${CODEALONG_GIVEN_ENDS}";`);
+    expect(fromCodealong(`${CODEALONG_GIVEN_OPENS}bot:triage, answering its ask for you${CODEALONG_GIVEN_ENDS}\nYes, go ahead.`)).toBe(true);
+    // A prompt of yours that only starts as the line does is yours.
+    expect(fromCodealong(`${CODEALONG_GIVEN_OPENS}me: approved`)).toBe(false);
     expect(marks).toContain(`const HEADER_ENDS: &str = "${CODEALONG_HEADER_ENDS}";`);
     expect(marks).toContain(`"${BY_CODEALONG} No session sent it either`);
     expect(marks).toContain(`"${BY_CODEALONG}",`);

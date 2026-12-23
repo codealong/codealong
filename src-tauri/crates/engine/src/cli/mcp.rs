@@ -93,7 +93,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "say",
-            "description": "Say something to your user, in your conversation with them: what finished, failed or changed the plan, or a question none of your helpers is already asking. Never pass on a helper's question (your user sees it on the helper), nor say you're still at work. Your last words in a turn your user started are your reply already: don't say them again.",
+            "description": "Say something to your user, in your conversation with them: what finished, failed or changed the plan, or a question none of your helpers is already asking. Never pass on a question a helper is asking them itself (your user sees it on the helper): one a helper's turn ended on goes in `ask` with `for`. Nor say you're still at work. Your last words in a turn your user started are your reply already: don't say them again.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -105,7 +105,7 @@ fn tools() -> Value {
         },
         {
             "name": "ask",
-            "description": "Ask your user one or more questions none of your helpers is already asking, with choices to pick from; they can write their own answer too. It doesn't stop you, and several asks can stay open concurrently without clobbering one another. Give either `question` (+ optional `choices`) for a single question, or `title` + `questions` for a multi-question ask (optionally with `text` context and `about` links). Returns the ask's id; their answer arrives as a message from them.",
+            "description": "Ask your user one or more questions none of your helpers is already asking, with choices to pick from; they can write their own answer too. It doesn't stop you, and several asks can stay open concurrently without clobbering one another. Give either `question` (+ optional `choices`) for a single question, or `title` + `questions` for a multi-question ask (optionally with `text` context and `about` links). Returns the ask's id; their answer arrives as a message from them. For a question a helper of yours ended its turn on (a go-ahead, a choice only they make), name it in `for`: their answer goes to it as theirs too.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -140,6 +140,7 @@ fn tools() -> Value {
                         },
                     },
                     "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions (a teammate's by its id in `sessions team`), todos, PRs or schedules this ask concerns, shown as link chips." },
+                    "for": { "type": "array", "items": { "type": "string" }, "description": "Helpers of yours, by key, whose turn ended on this question: your user's answer goes to each as their own words, as well as to you." },
                 },
             },
         },
@@ -234,6 +235,7 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
     let question = str_field("question");
     let choices = str_vec("choices");
     let about = str_vec("about");
+    let helpers = str_vec("for");
     let mut questions = Vec::new();
     if let Some(arr) = args.get("questions").and_then(Value::as_array) {
         for q in arr {
@@ -274,7 +276,7 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
         return Err("Give a multi-question ask a short `title`.".into());
     }
     let merge = merge_of(args)?;
-    Ok(Op::Ask { title, text, question, choices, questions, about, merge })
+    Ok(Op::Ask { title, text, question, choices, questions, about, merge, helpers })
 }
 
 /// The merge one choice of an ask carries (bots/merge.rs): `merge` on one of `questions[].options`,
@@ -414,7 +416,7 @@ mod tests {
         assert!(op_of("status", &json!({})).is_err());
         assert_eq!(
             op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(),
-            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![], merge: None }
+            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] }
         );
         let multi = op_of(
             "ask",

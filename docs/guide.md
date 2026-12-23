@@ -6511,6 +6511,20 @@ so its agent isn't left waiting on it unseen: its worktree goes to Needs you, it
 in the queues, and in Sessions it takes the session it works for into Needs you with it, its row
 under that session's. The session's chip turns amber while one waits on you.
 
+A question a helper ends its turn on isn't one it waits on you for: its turn goes to the agent that
+started it, as every turn of a helper's does, so nothing here shows it to you, and the helper looks
+like it's still at work. So agents are told to have a helper that may need your go-ahead (to spend
+money, say) ask you with its question tool, which waits on you here, and to ask you themselves when
+one ends its turn on a question for you: a bot with an ask made for the helper (*Bots*), whose
+answer goes to it as yours. When you tell the agent that started a helper that it may go ahead, the
+agent passes your words on with `codealong session send <helper> --yours`. Codealong looks for them,
+whole, in what you wrote that session in the last two days (a bot's conversation, or the session's
+record, leaving out what another session or Codealong sent it and the prompt another session started
+it with), and sends them to the helper headed `[Codealong · your user's words, given to <where>;
+reply here]`, with when you wrote them and nothing of the agent's, so the helper can take them as
+yours; a message the agent writes the helper itself never says that. Only a helper of that
+session's, or of one of its helpers, is sent them, resumed if it has stopped.
+
 The agent that started it reads its reply with `codealong session wait <key>`, which waits for
 its turn to end, or comes back as soon as it waits on you so the agent can say so (`--until-done`
 waits through that, for after it has), and ends it with `codealong session done <key>` once it
@@ -8194,9 +8208,11 @@ another of its sessions took over. A turn you didn't start (a schedule's run, a 
 another session's message) says nothing to you unless its session runs `codealong bot say "<what>"`
 (`--about` a session, todo, PR or schedule it's about), which its sessions are told to keep for what
 finished, failed or changed the plan, or a question none of its helpers is already asking; never to
-pass on a helper's question, nor to say it's still at work. So its session is quiet after a turn
+pass on a question a helper is asking you itself, nor to say it's still at work. So its session is quiet after a turn
 that said nothing to you, and Your turn after a reply, something it said, or a turn that failed. A
-helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row.
+helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row. A
+helper whose turn ended on a question for you isn't waiting on you anywhere you'd see, so the bot
+asks it for the helper (below).
 `codealong bot status "<line>"` keeps its one-line status beside its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
 
@@ -8215,6 +8231,15 @@ settled asks folded on the left like tool-line rows (the same unified card style
 regular chat message to the bot (such as a clarifying question) never closes open asks; your answer
 to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
 with a quiet note to the bot.
+
+An ask can be for the bot's helpers (`bot ask --for <helper>`, or `for` on its MCP `ask` tool): one
+whose helper's turn ended on a question for you (a go-ahead to spend money, a choice only you make),
+which nothing else would show you, since a helper's turns go to the bot. Each must be a helper of one
+of the bot's sessions, or of one of their helpers, and the ask links to it. Your answer goes to the
+bot as any answer does, saying it went to them too, and to each helper as your own words, headed
+`[Codealong · your user's words, given to bot:<slug>, answering its ask for you; reply here]`, with
+the question it answers, resuming one that has stopped; what you answered says if one couldn't be
+reached. Such an ask can't carry a merge.
 
 A bot normally asks whether to merge a PR with plain choices like *Merge now* and *Wait*.
 You can answer on your phone or any linked computer with remote control on. The question

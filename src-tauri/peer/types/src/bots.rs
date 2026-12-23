@@ -126,6 +126,12 @@ pub struct BotEntry {
     /// The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<AskMerge>,
+    /// The bot's helpers an `Ask` entry asks for (`bot ask --for`), by key: a question a helper's
+    /// turn ended on, which nothing else shows you. Your answer goes to each as your own words
+    /// (the engine's actions/bots.rs `pass_on_answer`), as well as to the bot.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub helpers: Vec<String>,
     /// The command a `You` entry tells its session you ran in a terminal, read back from its
     /// words as a page is cut (the engine's voice.rs `page_of`), never kept in the log. A device
     /// without it shows the words.
@@ -261,6 +267,11 @@ pub struct BotAsk {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub merge: Option<AskMerge>,
+    /// The bot's helpers it asks for (`BotEntry::helpers`), by key: your answer goes to each as
+    /// yours.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub helpers: Vec<String>,
 }
 
 /// Synthetic `reply_to` key for a legacy ask that has no `id`.
@@ -300,6 +311,7 @@ impl BotAsk {
             choices,
             session: e.session.clone(),
             merge: e.merge.clone(),
+            helpers: e.helpers.clone(),
         })
     }
 

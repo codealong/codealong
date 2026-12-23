@@ -912,12 +912,31 @@ pub(crate) fn dispatch_side_or_send<T>(
 /// from, before anything takes it out of the archive (`to_bot_gone_on`).
 pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Send = c.read()?;
+    if p.yours {
+        return pass_on_yours(engine, c, &p);
+    }
     let key = c.session()?;
     let sender = match sender_for(c.from, || crate::side::sent_by_copy(key, &p.side)) {
         send::Sender::Agent(from) if p.fyi => send::Sender::AgentFyi(from),
         other => other,
     };
     send_prompt_as(engine, c, p, sender)
+}
+
+/// `session send --yours`: your own words to the session running the command, passed on to a
+/// helper it started as yours (passon.rs), once Codealong finds you wrote them to it, resuming the
+/// helper where it has stopped, as Codealong's own messages do (send.rs `tell_waking_as`).
+fn pass_on_yours(engine: &Handle, c: &Call, p: &params::Send) -> Result<Value, String> {
+    let key = c.session()?;
+    let From::Command(Some(from)) = c.from else {
+        return Err("--yours passes on your user's words from the session they wrote them to, to a helper it started: run it in that session.".into());
+    };
+    let given = crate::passon::given(&engine.board(), &*cfg()?, &crate::config::support_dir(), from, key, &p.text, crate::util::now_ms()).map_err(words)?;
+    match send::tell_waking_as(engine, key, &given.text, send::Sender::Given(given.to)) {
+        Ok(Some(resumed)) => to_value(resumed.sent),
+        Ok(None) => Err(format!("{key} can't go on without someone at this Mac, so your user's words weren't passed on: tell them it waits there.")),
+        Err(e) => Err(words(e)),
+    }
 }
 
 pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {

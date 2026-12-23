@@ -80,6 +80,11 @@ pub struct Send {
     /// without follow-up work (Send and mark done).
     #[serde(rename = "doneAfter", alias = "done_after", default, skip_serializing_if = "std::ops::Not::not")]
     pub done_after: bool,
+    /// `session send --yours`: `text` is your user's own words to the session sending it, which
+    /// Codealong passes on to a helper of that session's as theirs once it finds them in what they
+    /// wrote it (the engine's passon.rs); empty for their latest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub yours: bool,
 }
 
 /// `session-steer` and `session-unqueue`: the queued message, by its id in

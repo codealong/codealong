@@ -700,7 +700,7 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     let ask = |question: &str, by: &str| {
         apply_op_in(
             &dir,
-            Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()], questions: vec![], about: vec![], merge: None },
+            Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] },
             Some(by),
             Some(&board),
             &cfg,
@@ -760,12 +760,12 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
         },
     ];
     // Multi-question ask without a title is rejected.
-    assert!(apply_op_in(&dir, Op::Ask { title: "".into(), text: "".into(), question: "".into(), choices: vec![], questions: q_multi.clone(), about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 40).is_err());
-    let ask_a = match apply_op_in(&dir, Op::Ask { title: "Low disk".into(), text: "".into(), question: "Clear Nx cache?".into(), choices: vec!["Clear".into()], questions: vec![], about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 40).unwrap() {
+    assert!(apply_op_in(&dir, Op::Ask { title: "".into(), text: "".into(), question: "".into(), choices: vec![], questions: q_multi.clone(), about: vec![], merge: None, helpers: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).is_err());
+    let ask_a = match apply_op_in(&dir, Op::Ask { title: "Low disk".into(), text: "".into(), question: "Clear Nx cache?".into(), choices: vec!["Clear".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
-    let ask_b = match apply_op_in(&dir, Op::Ask { title: "Log triage".into(), text: "From morning run.".into(), question: "".into(), choices: vec![], questions: q_multi, about: vec!["claude:claude:h1".into()], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 41).unwrap() {
+    let ask_b = match apply_op_in(&dir, Op::Ask { title: "Log triage".into(), text: "From morning run.".into(), question: "".into(), choices: vec![], questions: q_multi, about: vec!["claude:claude:h1".into()], merge: None, helpers: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 41).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
@@ -801,7 +801,7 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
 
     // A bot can withdraw its own open ask (both unnamed and naming itself) without queueing a
     // self-wake; another session naming the bot is rejected and cannot spoof a user dismissal.
-    let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
+    let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
@@ -1044,4 +1044,61 @@ fn archive_blocks_wakes_and_restore_keeps_the_thread_and_skips_missed_runs() {
     apply(archive(true), 70).unwrap();
     apply(archive(false), 80).unwrap();
     assert!(load_in(&dir).unwrap().find("atlas").unwrap().paused);
+}
+
+/// An ask can be for the bot's helpers, its earlier sessions' and their helpers' too, never another
+/// session's: it links to them, the bot is told its answer goes to them, and what they get is your
+/// answer under the question it answers. It can't also merge a PR.
+#[test]
+fn a_bots_ask_for_its_helpers_names_only_its_own_and_tells_it_they_get_your_answer() {
+    let dir = support("ask-for-helpers");
+    let cfg = atlas();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "review"));
+        Ok(())
+    })
+    .unwrap();
+    let of = |n: u32| crate::model::SessionBot { id: "b-1".into(), slug: "review".into(), name: "Review".into(), n, current: true, ..Default::default() };
+    let helper = |key: &str, parent: &str| Session { helper: Some(crate::model::Helper { parent: Some(parent.into()), report: true, ..Default::default() }), ..session(key) };
+    let board = Board {
+        lanes: vec![lane(
+            "/r",
+            vec![
+                Session { bot: Some(of(26)), ..session("claude:claude:now") },
+                // Started by an earlier session of the bot's, archived and off the board.
+                helper("claude:claude:paid", "claude:claude:old"),
+                helper("claude:claude:nested", "claude:claude:paid"),
+                helper("claude:claude:theirs", "claude:claude:plain"),
+                session("claude:claude:plain"),
+            ],
+        )],
+        bots: vec![crate::bots::Item { bot: bot("b-1", "review"), session: Some("claude:claude:now".into()), past: vec![crate::schedules::PastSession { key: "claude:claude:old".into(), ..Default::default() }], ..Default::default() }],
+        ..Board::default()
+    };
+    assert!(helps_bot(&board, "b-1", "claude:claude:paid") && helps_bot(&board, "b-1", "claude:claude:nested"));
+    assert!(!helps_bot(&board, "b-1", "claude:claude:theirs") && !helps_bot(&board, "b-1", "claude:claude:plain"));
+    let ask = |helpers: &[&str], merge: Option<codealong_peer::bots::AskMerge>| {
+        let op = Op::Ask { title: String::new(), text: String::new(), question: "Finish the paid test within $3?".into(), choices: vec!["Finish it".into(), "Stop".into()], questions: vec![], about: vec![], merge, helpers: helpers.iter().map(|h| h.to_string()).collect() };
+        apply_op_in(&dir, op, Some("claude:claude:now"), Some(&board), &cfg, 20)
+    };
+    assert!(ask(&["claude:claude:theirs"], None).is_err(), "another session's helper");
+    assert!(ask(&["claude:claude:gone"], None).is_err(), "a session Codealong doesn't know");
+    let merging = codealong_peer::bots::AskMerge { option: "Finish it".into(), repo: "o/r".into(), number: 1, head: "abc".into(), ..Default::default() };
+    assert!(ask(&["claude:claude:paid"], Some(merging)).is_err(), "an ask for helpers merges nothing");
+    let asked = match ask(&["claude:claude:paid", " claude:claude:paid ", "claude:claude:nested"], None).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(asked.helpers, ["claude:claude:paid", "claude:claude:nested"]);
+    assert_eq!(asked.about, ["claude:claude:paid", "claude:claude:nested"], "it links to them");
+    let open = open_ask_in(&dir, "b-1", Some(&asked.id), 0).unwrap();
+    assert_eq!(open.helpers, asked.helpers);
+    let words = answer_for_helpers(&open, "bot:review", BTreeMap::new(), " Finish it ").unwrap();
+    assert_eq!(words, format!("Your user answered “Finish the paid test within $3?” ({}), which bot:review asked them for you:\n\nFinish it", asked.id));
+    let sent = match apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: Some(asked.id.clone()), at: 0, answers: BTreeMap::new(), text: "Finish it".into() }, None, Some(&board), &cfg, 30).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert!(sent.text.ends_with("Codealong passes this answer on to [claude:claude:paid](codealong://session/claude:claude:paid), [claude:claude:nested](codealong://session/claude:claude:nested) as your user's own words: don't send it to them again."), "{}", sent.text);
+    assert!(open_ask_in(&dir, "b-1", Some(&asked.id), 0).is_none(), "answered");
 }
