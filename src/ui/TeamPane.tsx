@@ -15,7 +15,7 @@ import { TopicMark, type TeamRow } from './TeamRows';
 import { TeamThread } from './TeamThread';
 import { useEscape } from './useDismiss';
 
-const OPEN: Record<TeamTopic['kind'], string> = { channel: 'Open channel', direct: 'Open', pull: 'Open', session: 'Open session' };
+const OPEN: Record<TeamTopic['kind'], string> = { channel: 'Open channel', direct: 'Open', pull: 'Open PR', session: 'Open session' };
 
 /** What a pane beside a list or a conversation shows, in words. */
 export const paneTitle = (v: TeamView, topic: TeamTopic, thread?: Discussion) =>
@@ -49,7 +49,7 @@ export const saveButton = ({ saved, save }: RoomProps, id: string) => saved.incl
 
 export function TeamPane({ room, others, next, show }: { room: RoomProps; others: number; next: TeamRow | undefined; show: (r: TeamRow) => void }) {
   const { view: v, place, open, peek } = room;
-  const { to, message, detail } = place;
+  const { to, message } = place;
   const step = useLatest(next && !room.covered ? () => show(next) : undefined);
   useEffect(() => {
     // Ahead of the window's own keys, whose Next is for the sessions and PRs waiting on you.
@@ -68,33 +68,19 @@ export function TeamPane({ room, others, next, show }: { room: RoomProps; others
   const groups = threadsOf(v);
   const group = message ? groups.byId.get(message) : undefined;
   const thread = place.thread ? group : undefined;
-  // A thread of the linked PR's, over it.
-  const child = detail && place.sideReply ? groups.byId.get(place.sideReply) : undefined;
-  // Replying shows the thread here too, in the discussion the message is in: the linked one's
-  // stays in it, as on a conversation's own page (TeamRoom.tsx).
-  const reply = (m: TeamMessage) => {
-    const topic = locationOf(v, m);
-    if (detail && topicKey(topic) === topicKey(detail)) room.detail(detail, m.id);
-    else peek({ key: place.peek!, topic, message: m.id, thread: true });
-  };
+  // Replying shows the thread here too.
+  const reply = (m: TeamMessage) => peek({ key: place.peek!, topic: locationOf(v, m), message: m.id, thread: true });
   // A row that stands for one message (Saved, Mentions) shows it; a conversation's follows the latest.
   const single = place.peek?.startsWith('message:') ? message : undefined;
   const props: Room = { ...room, groups, reply };
-  const label = topicLabel(v, to);
-  const about = detail ?? to;
-  const threaded = detail ? child : thread;
-  const title = paneTitle(v, about, threaded);
   return (
-    <aside className="ca-team-detail ca-teampane" aria-label={title}>
+    <aside className="ca-team-detail ca-teampane" aria-label={paneTitle(v, to, thread)}>
       <QueueStrip of="this conversation" say={others ? `${others} more unread` : 'Nothing else unread'}
-        back={detail && (child ? { label: topicLabel(v, detail), onBack: () => room.detail(detail) } : { label: thread ? 'Thread' : label, onBack: () => room.detail() })}
-        buttons={[...message ? [saveButton(room, message)] : [], { label: OPEN[about.kind], inHead: 'main', title: 'Show it on a page of its own', run: () => (detail ? open(detail, child?.root.id, !!child) : open(to, message, !!thread)) }]}
+        buttons={[...message ? [saveButton(room, message)] : [], { label: OPEN[to.kind], inHead: 'main', title: 'Show it on a page of its own', run: () => open(to, message, !!thread) }]}
         queue={next && { next: { title: topicLabel(next.room.view, next.topic) }, onNext: () => show(next) }}
-        hotkeys={{ onClose: () => peek(), nowhere: 'Nothing else is unread' }} head={paneHead(room, about, threaded)} />
-      <PaneMeta room={room} thread={threaded} />
-      {detail && child ? <TeamThread key={`thread${child.root.id}`} {...props} topic={detail} thread={child} /> :
-        detail ? <TeamThread key={`work${topicKey(detail)}`} {...props} topic={detail} /> :
-        thread ? <TeamThread key={`thread${thread.root.id}`} {...props} topic={to} thread={thread} focus={message} /> :
+        hotkeys={{ onClose: () => peek(), nowhere: 'Nothing else is unread' }} head={paneHead(room, to, thread)} />
+      <PaneMeta room={room} thread={thread} />
+      {thread ? <TeamThread key={`thread${thread.root.id}`} {...props} topic={to} thread={thread} focus={message} /> :
         <TeamThread key={topicKey(to) + (single ?? '')} {...props} topic={to} focus={single} />}
     </aside>
   );

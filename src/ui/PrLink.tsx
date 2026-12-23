@@ -513,6 +513,19 @@ function fetchCard(ref: PrRef) {
     .catch((e: unknown) => done({ item: hit?.item, error: errorText(e) }));
 }
 
+/** A PR's title where the window knows it already, from the board or a card it read. */
+export function usePrTitle(key: string): string | undefined {
+  return useSyncExternalStore(subscribe, () => (host.index.get(key) ?? fetched.get(key)?.item)?.title);
+}
+
+/** A PR the board doesn't list, as GitHub says it is: asked as it's first shown, and kept as a
+ *  link's card is. Nothing before it's asked; `error` where GitHub wouldn't say. */
+export function usePrFromGitHub(slug: string, number: number): Pick<Fetched, 'item' | 'error'> | undefined {
+  const key = `${slug}#${number}`.toLowerCase();
+  useEffect(() => fetchCard({ slug, number, key, part: null }), [slug, number, key]);
+  return useSyncExternalStore(subscribe, () => fetched.get(key));
+}
+
 /** What says what a PR's nudge tells of: the board's, each part as it was pushed. */
 type NudgeSettings = Partial<Pick<Board, 'nudgeAbout' | 'prStopped' | 'repos' | 'teamFiles' | 'sessions'>>;
 

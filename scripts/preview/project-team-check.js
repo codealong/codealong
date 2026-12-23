@@ -226,25 +226,24 @@
   check('linked on original computer', window.teamFixture.identity.owners.three === 'two');
   button('Close').click();
   (await waitFor(function () { return button('PRs'); })).click();
-  (await waitFor(function () { return all('.ca-whose button').find(function (b) { return b.textContent.trim() === 'Team'; }); })).click();
-  await waitFor('.ca-team-picker .ca-team-row');
-  var prs = all('.ca-team-picker .ca-team-row');
-  check('one shared PR with both owners and checks in PRs', prs.length === 1 &&
-    ['#84', 'Alex', 'Sam', '4 passed'].every(function (s) { return prs[0].textContent.includes(s); }));
-  prs[0].querySelector('button').click();
-  await waitFor(function () { return q('.ca-team-main .ca-team-heading')?.textContent.includes('#84'); });
-  check('its box is a reply box, with no native menus', !!q('.ca-team-main .ca-team-box .ca-composer-field') &&
+  await waitFor('#ca-prtabs-all-tab');
+  check('PRs has no list of the team’s: it’s GitHub’s', !all('.ca-whose button').some(function (t) { return t.textContent.trim() === 'Team'; }));
+  button('general').click();
+  (await waitFor('#ca-team-msg-hello .ca-team-attachment')).click();
+  await waitFor(function () { return q('.ca-prpanel .ca-insp-call') && q('.ca-prpanel .ca-insp-call').textContent === '#84' && q('.ca-prpanel .ca-prreview-box'); });
+  check('a linked PR opens in the panel every PR has', !q('.ca-team-main'));
+  button('general').click();
+  await waitFor('#ca-team-msg-yes');
+  check('the box is a reply box, with no native menus', !!q('.ca-team-main .ca-team-box .ca-composer-field') &&
     !q('.ca-team-main .ca-team-box select') && !!q('.ca-team-main .ca-team-box .ca-composer-send'));
-  await choose('Comment', 'Looks good');
   await choose('Link work', 'Sam · Handle duplicate payments');
-  check('what a PR’s message is and the work it links, as chips', !!chip('Looks good') && !!chip('Handle duplicate payments'));
   var pr = q('.ca-team-main textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(pr, 'Ship it');
   pr.dispatchEvent(new Event('input', {bubbles: true}));
   await waitFor(function () { return !q('.ca-team-main [aria-label="Send"]').disabled; });
   q('.ca-team-main [aria-label="Send"]').click();
   var review = await waitFor(function () { var m = window.teamFixture.messages.at(-1); return m.post.body === 'Ship it' && m; });
-  check('it goes as that, linking that', review.post.action === 'approve' && review.post.link && review.post.link.kind === 'session' && review.post.link.id === 'session-two');
+  check('it goes linking what’s picked', review.post.link && review.post.link.kind === 'session' && review.post.link.id === 'session-two');
   var said = await waitFor(function () { return all('.ca-team-main article').find(function (a) { return a.textContent.includes('Ship it'); }); });
   said.querySelector('[aria-label="React"]').click();
   (await waitFor(function () { return said.querySelector('.ca-team-reactions button'); })).click();
@@ -252,7 +251,7 @@
   check('a reaction from its menu answers the message', reacted.post.body === '👍' && !said.querySelector('.ca-team-reactions'));
   // A bot's settings take Team's place without putting it away: what comes in meanwhile isn't read.
   button('general').click();
-  await waitFor(function () { return q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-main .ca-team-messages article'); });
+  await waitFor(function () { return q('.ca-team-main h2') && q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-main .ca-team-messages article'); });
   q('.ca-side-newbot').click();
   await waitFor('.ca-botdlg.is-page');
   var sample = window.teamFixture.messages.find(function (m) { return m.post.topic.kind === 'channel' && !m.post.reply; });

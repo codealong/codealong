@@ -11,16 +11,18 @@ import { useLatest } from '../latest';
 import { agoPhrase } from '../format';
 import { audience, canPost, checksSaid, computers, contact, dayLabel, draftFrom, messagesFor, mine, person, personId, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
 import type { BotItem, PostAction, TeamBot, TeamMemory, TeamMessage, TeamTopic, TeamView } from '../types';
+import { pullKey } from '../teamPrs';
 import { BotMark, Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
 import { BoxMenu } from './ModelMenu';
+import { usePrTitle } from './PrLink';
 import type { PickerSection } from './Picker';
 import { BoxText, Button, cx, Icon, PR_ICON, PR_WORD, Select, StatusGlyph } from './primitives';
 import { useDismiss } from './useDismiss';
 
 type Props = Room & { topic: TeamTopic; focus?: string; thread?: Discussion };
 const ACTION = { discuss: 'Message', resolve: 'Resolved', suggest: 'Suggestion', handoff: 'Handoff', approve: 'Looks good', changes: 'Changes requested' };
-/** What a message on a PR can be, as its box's chip offers them. */
+/** What a comment on a session can be, as its box's chip offers them. */
 const KINDS: { id: PostAction; label: string }[] = [
   { id: 'discuss', label: 'Comment' }, { id: 'suggest', label: 'Suggestion' }, { id: 'handoff', label: 'Handoff' },
   { id: 'approve', label: 'Looks good' }, { id: 'changes', label: 'Request changes' },
@@ -149,7 +151,7 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
   // A shared bot answers you by your own copy: with none, there's nobody to send it to.
   const missingCopy = withoutCopy(mentions.asked);
   const missing = topic.kind === 'direct' && !together && !destinations.some((d) => d.id === recipient);
-  const review = topic.kind === 'session' || topic.kind === 'pull';
+  const review = topic.kind === 'session';
   const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
     a.presence.looking && topicKey(a.presence.looking) === topicKey(topic)).map((a) => person(v, a.member)));
   if (!canPost(v, topic)) return <p className="ca-team-callout">Read only. {review && 'Ask the host for comment access.'}</p>;
@@ -237,19 +239,19 @@ function jump(id: string, side = false) {
 }
 
 function Attachment({room, link}: {room: Props; link: TeamTopic}) {
-  if (link.kind === 'direct') return null;
-  const {view: v, open, detail} = room;
+  const {view: v, open} = room;
   const { trees, pulls } = workOf(v);
+  const title = usePrTitle(link.kind === 'pull' ? pullKey(link.repo, link.number) : '');
   const session = link.kind === 'session' ? sessionOf(v, link) : null;
   const pr = pulls.get(topicKey(link))?.pr;
   const tree = trees.find((w) => link.kind === 'session' ? w.owner === link.owner && w.tree.sessions.some((s) => s.id === link.id) :
     link.kind === 'pull' && w.tree.repo === link.repo && w.tree.pr?.number === link.number);
   const branch = tree?.tree.branch;
+  if (link.kind === 'direct') return null;
   const more = link.kind === 'session' ? [person(v, link.owner), branch] : link.kind === 'pull' ? [link.repo, pr && (checksSaid(pr) ?? PR_WORD[pr.state])] : [];
-  return <button className="ca-team-attachment" type="button" onClick={() =>
-    link.kind !== 'pull' || topicKey(room.place.to) === topicKey(link) ? open(link) : detail(link)}>
+  return <button className="ca-team-attachment" type="button" onClick={() => open(link)}>
     {session ? <StatusGlyph status={session.status} /> : <Icon name={pr ? pr.failed ? 'pr-failing' : PR_ICON[pr.state] : 'link'} size={14} />}
-    <strong>{session?.title || (link.kind === 'pull' ? `#${link.number}` : topicLabel(v, link))}</strong>
+    <strong>{session?.title || (link.kind === 'pull' ? [`#${link.number}`, title].filter(Boolean).join(' ') : topicLabel(v, link))}</strong>
     {more.some(Boolean) && <span>{more.filter(Boolean).join(' · ')}</span>}
   </button>;
 }
@@ -371,7 +373,6 @@ export function TeamThread(props: Props) {
   const day = (m: TeamMessage) => dayLabel(m.at, now);
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
-    {!thread && topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
     <div className="ca-team-messages" ref={feed} onScroll={(e) => {
       const el = e.currentTarget;
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;

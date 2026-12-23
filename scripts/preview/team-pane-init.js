@@ -1,5 +1,5 @@
 // Two teams with a #general each and the same people in both, so their conversations differ only by
-// team. Northwind's has old messages saved, and links a PR with a comment on it.
+// team. Northwind's has old messages saved, and links a PR.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.team-saved.north', JSON.stringify(['old-one', 'old-two']));
@@ -23,7 +23,7 @@
   }
   var talk = [post('old-one', general, 'Older note one', 900), post('old-two', general, 'Older note two', 880)];
   for (var i = 0; i < 24; i++) talk.push(post('said-' + i, general, 'Something said since, number ' + i, 800 - i * 20));
-  talk.push(post('pr-comment', pull, 'Does the retry need a test?', 30), post('linked', general, 'The retry change is up', 5, pull));
+  talk.push(post('linked', general, 'The retry change is up', 5, pull));
   var views = {
     Northwind: team('north', [{id: 'w', repo: 'northwind/shop', branch: 'retry', sessions: [],
       pr: {number: 84, state: 'open', passed: 4, failed: 0, pending: 0}}], talk),

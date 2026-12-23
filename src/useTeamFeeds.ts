@@ -14,8 +14,6 @@ export interface Place {
   to: Destination;
   message?: string;
   thread?: boolean;
-  detail?: TeamTopic;
-  sideReply?: string;
   /** The row of Inbox or Threads it shows beside (team.ts `InboxRow.key`), the list staying up. */
   peek?: string;
 }
@@ -62,7 +60,7 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
   const key = JSON.stringify([...wanted].sort());
   const single = feeds.get(scope)?.view;
   const place = chosen === undefined && single && !all
-    ? { project: scope, room: single.room, to: { kind: 'channel', name: 'general' }, detail: undefined } as Place : chosen;
+    ? { project: scope, room: single.room, to: { kind: 'channel', name: 'general' } } as Place : chosen;
   const active = shown && !covered ? place?.project : undefined;
   const refresh = useLatest(async (project: string) => {
     const generation = (serial.current.get(project) ?? 0) + 1;
@@ -70,7 +68,7 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
     const last = typing.current;
     const recent = last && last.room === place?.room && Date.now() - last.at < 4000 ? last.key : null;
     const presence = active === project && !document.hidden && place?.project === project
-      ? teamPresence(place.to, place.detail, recent) : null;
+      ? teamPresence(place.to, undefined, recent) : null;
     let next: Feed;
     try { next = { view: await teamView(project, presence ? place!.room : null, presence) }; }
     catch (e) { next = { error: String(e) }; }

@@ -214,6 +214,8 @@ describe('one team in a project', () => {
     expect(canPost(v, {kind: 'direct', to: 'unknown'})).toBe(false);
     v.members[0].comment = true;
     expect(canPost(v, topic)).toBe(true);
+    // A PR is discussed on GitHub, whoever may comment here.
+    expect(canPost(v, {kind: 'pull', repo: 'example/web', number: 9})).toBe(false);
   });
 
   it('groups people without changing which computer owns a session or has comment access', () => {

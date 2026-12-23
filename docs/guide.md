@@ -7275,7 +7275,7 @@ dialog keeps the conversation and any open thread in place.
 2. In **Team settings › Members**, pick **Invite person**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
    viewer can see shared work, edit team todos and chat in channels and direct messages. Tick **Also allow
-   session and PR comments** for someone who will review work with you.
+   session comments** for someone who will review work with you.
 3. The other person chooses their local project, opens **Team**, picks **Join with a
    code**, gives their name and pastes the code. Compare the start of their identity with the
    one on your request before approving it. A name alone doesn't identify a person. The host
@@ -7638,7 +7638,7 @@ dashboards; an older one shows none.
 
 - Type **@** to choose a teammate: the box lists the teammates whose names start with what
   follows, as **/** lists skills in a session's box. **↑** and **↓** choose, **Tab** completes a
-  name. A unique first name or full name works regardless of capitalization. Channels, replies, session and PR discussions
+  name. A unique first name or full name works regardless of capitalization. Channels, replies and session discussions
   deliver mentions to Team's Inbox, under **View › Mentions**. A direct message can only mention its recipient.
   A new mention in a team todo title or description also posts that field to **#general**.
   Assignment is separate.
@@ -7655,10 +7655,10 @@ dashboards; an older one shows none.
   messages on this computer across the selected teams. **↑** and **↓** go
   through what it finds and **Enter** opens it. The global search and window controls stay in the title bar.
 - The box is a session's reply box. **Link work**, at its foot, attaches a shared session, pull
-  request or channel. In a PR's discussion the chip beside it says what a message is: a comment,
+  request or channel. In a session's discussion the chip beside it says what a message is: a comment,
   a suggestion, a handoff, **Looks good** or **Request changes**. A direct message to someone with
   several computers says there which one it goes to, or all of them; a reply goes to the computer
-  the message came from. Opening a session or pull request alongside the chat keeps your message
+  the message came from. Opening a session or pull request keeps your message
   in place. On narrow windows, close
   the panel to return to the conversation.
 - Open **Sessions** and choose a teammate to see their sessions. Under **Team settings →
@@ -7666,20 +7666,21 @@ dashboards; an older one shows none.
   Preview and approve sharing on each publishing computer. New teams that share sessions
   include helpers. Existing settings are preserved. Each ancestor must be eligible and
   unarchived. Forks and sessions outside the approved project stay private.
-- Open **PRs → Team** (after All, Yours and Others) to search shared pull requests, including ones without a
-  session. A single PR lists everyone who shared it. In a direct conversation **Follow**
+- A PR has one view, its panel in **PRs**, and is discussed on GitHub, where everyone reviewing it
+  reads it: comment from the box at the panel's foot, and read everyone's under **Reviews**. A PR
+  linked in a message shows there: one PRs doesn't list is read
+  from GitHub, and one GitHub won't show you says so. In a direct conversation **Follow**
   opens the public topic that teammate is viewing. Private conversations never announce
   their topic or typing.
 - A session's discussion is its comments, in its own panel in **Sessions** (*See a teammate’s
-  sessions*). Open a PR to discuss it: reply, resolve a comment, suggest a change, request
-  changes or leave a handoff. Review decisions stay in Codealong. Only the person running an
+  sessions*). Comments never reach its agent. Only the person running an
   agent can give it instructions or answer an approval.
 - **Ask a bot in a thread.** A bot its owner lets the team ask (*Bots*, Team can ask it) is listed
   with the teammates when you type **@** in a channel, or in a direct message with its owner, while
   its computer is online. Name it in a message and it's sent the thread so far; it answers in that
   thread, under its name, as its owner's bot, naming you, so its answer shows in your **Mentions**.
   The box says which bots a message asks before it goes. A bot never answers another bot, nor a
-  message in a PR's or a session's discussion. Two bots of one name, on two people's computers, both
+  message in a session's discussion. Two bots of one name, on two people's computers, both
   answer.
 - **Ask a bot the team shares.** One the team shares (*Bots*, Sharing a bot with your team) is listed
   for everyone, whoever is online: name it and your own copy answers in the thread, on your computer,
@@ -7689,8 +7690,8 @@ dashboards; an older one shows none.
   attributed feedback to a local bot's editable draft with an active session in this project.
   **Draft new session** opens the quick panel. You choose whether to send. A team member never
   gets access to your shell or a way to start an agent on your Mac.
-- The host can add channels. Messages, linked work and mentions in them and in session and
-  PR discussions are visible to the whole team, including people who join later. Choose a
+- The host can add channels. Messages, linked work and mentions in them and in session
+  discussions are visible to the whole team, including people who join later. Choose a
   person's name under **Direct messages** for a private exchange. Read state is yours.
 
 ### Offline and leaving

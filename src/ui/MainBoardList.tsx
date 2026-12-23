@@ -42,7 +42,7 @@ import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter } from './TeamSessions';
-import { TeamPullsChoice, TodoScope } from './ProjectTeam';
+import { TodoScope } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTitle, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
@@ -410,7 +410,6 @@ export function MainBoardList(p: MainBoardListProps) {
                 value={prTab}
                 onPick={setPrTab}
               />
-              <TeamPullsChoice />
             </Whose>
           )}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}

@@ -138,7 +138,7 @@ function Invitations({ view: v, change, busy }: Props) {
       ]} />
     </label>}
     {selected && <p>Only {selected.name} can redeem this code from {selected.project}. You’ll still approve the request here.</p>}
-    <label><CheckBox checked={comment} onChange={(on) => { setComment(on); setCode(''); }} />Also allow session and PR comments</label>
+    <label><CheckBox checked={comment} onChange={(on) => { setComment(on); setCode(''); }} />Also allow session comments</label>
     <div className="ca-team-line">
       <Button variant="primary" size="sm" disabled={busy || !!contact && !selected} onClick={async () => {
         const data = await change(selected ? {kind: 'invitePerson', comment, source: selected.source, alias: selected.alias} : {kind: 'invite', comment});

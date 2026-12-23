@@ -1,6 +1,6 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/team-bots-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions Kestrel scripts/preview/team-bots-check.js
 // A bot its owner lets the team ask is named with an @ as a teammate is, in a channel or a direct
-// message with its owner's computer, never in a PR's discussion; the box says it answers in the
+// message with its owner's computer; the box says it answers in the
 // thread, the post mentions only people, and its answer shows as the bot's.
 (async function () {
   function button(word) {
@@ -55,13 +55,5 @@
   check('its answer is in your Mentions, under the bot’s name', all('.ca-teamrow').some(function (b) {
     return b.textContent.includes('checkout_test') && b.querySelector('.ca-lane-detail').textContent.indexOf('Triage: ') === 0;
   }));
-  button('All').click();
-  var row = await waitFor(function () { return all('.ca-teamrow').find(function (b) { return b.textContent.includes('Ready for a look'); }); });
-  row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
-  await waitFor(function () { return q('.ca-team-main .ca-team-heading') && q('.ca-team-main .ca-team-heading').textContent.includes('#84'); });
-  box = q('.ca-team-main textarea');
-  type(box, 'Ask @');
-  await waitFor(function () { return listed().length > 0; });
-  check('a PR’s discussion asks no bot', !listed().some(function (t) { return t.includes('bot'); }));
   done();
 })().catch(stopped);
