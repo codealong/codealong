@@ -659,9 +659,7 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
 /// that your answer to its ask for its helpers didn't reach one (actions/bots.rs `pass_on`).
 pub(crate) fn tell_in(support: &std::path::Path, id: &str, title: &str, text: String, now: i64) -> Result<()> {
     let fired = Fired { id: schedules::fired_id(), schedule: id.to_string(), at: now, title: title.into(), text, by_hand: false, codealong: true, ..Fired::default() };
-    post_locked(support, fired)?;
-    schedules::runner::poke();
-    Ok(())
+    post_in(support, fired)
 }
 
 /// Dismisses an open ask: from you (closing it in the conversation and sending the bot a quiet FYI

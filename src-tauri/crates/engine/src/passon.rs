@@ -102,10 +102,11 @@ pub fn from_record(cames: &[Came], started_by_another: bool, since: i64) -> Vec<
         .collect()
 }
 
-/// Whether another session started `s` (a helper, `codealong start` run from one): its first
-/// prompt is that session's.
-fn started_by_another(s: &Session) -> bool {
-    s.helper.is_some() || s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started)
+/// Whether something else started `s`, whose first prompt is its, not yours: another session (a
+/// helper, an automatic review, which is one, or `codealong start` run from one) or a schedule
+/// (one of its runs on the board names it), which starts a session with no origin.
+fn started_by_another(board: &Board, s: &Session) -> bool {
+    s.helper.is_some() || s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started) || board.schedules.iter().any(|sch| sch.runs.iter().any(|r| r.session.as_deref() == Some(s.key.as_str())))
 }
 
 /// What came in to session `s` since `since`, from its harness's records: the files its reader
@@ -151,7 +152,7 @@ pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str,
     let since = now - WITHIN_MS;
     let (yours, to) = match s.bot.as_ref() {
         Some(bot) => (from_bot(&crate::bots::voice::read_in(support, &bot.id), since), format!("{}{}", crate::bots::PREFIX, bot.slug)),
-        None => (from_record(&came_in(board, cfg, s, since)?, started_by_another(s), since), format!("{} ({})", crate::send::quoted(&s.title), s.key)),
+        None => (from_record(&came_in(board, cfg, s, since)?, started_by_another(board, s), since), format!("{} ({})", crate::send::quoted(&s.title), s.key)),
     };
     let Some(y) = pick(&yours, wanted) else {
         if wanted.trim().is_empty() {
@@ -238,6 +239,26 @@ mod tests {
         assert!(!helper_of(&board, "claude:claude:boss", "claude:claude:h3"));
         assert!(!helper_of(&board, "claude:claude:h1", "claude:claude:boss"));
         assert!(!helper_of(&board, "claude:claude:boss", "claude:claude:other"));
+    }
+
+    /// A session another session, a review or a schedule started has its first prompt from it, not
+    /// from you; one you started has its own.
+    #[test]
+    fn what_started_a_session_tells_whose_its_first_prompt_is() {
+        let mut helper = session("claude:claude:h1");
+        helper.helper = Some(crate::model::Helper { parent: Some("claude:claude:boss".into()), ..Default::default() });
+        let mut review = session("claude:claude:rev");
+        review.helper = Some(crate::model::Helper { pr: Some("o/r#7".into()), ..Default::default() });
+        let mut started = session("claude:claude:st");
+        started.origin = Some(crate::model::SessionOrigin { key: "claude:claude:boss".into(), how: OriginHow::Started });
+        let scheduled = session("claude:claude:sched");
+        let yours = session("claude:claude:mine");
+        let run = crate::schedules::RunRecord { session: Some("claude:claude:sched".into()), ..Default::default() };
+        let board = Board { schedules: vec![crate::schedules::Item { runs: vec![run], ..Default::default() }], ..Board::default() };
+        for s in [&helper, &review, &started, &scheduled] {
+            assert!(started_by_another(&board, s), "{}", s.key);
+        }
+        assert!(!started_by_another(&board, &yours));
     }
 
     /// The helper is told whose words they are, when they were written and to whom, quoted.
