@@ -112,6 +112,11 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   it: `claude/start.rs` (`MODELS`, `default_model`); it takes a full name too (`claude/mod.rs`
   `offers_model`). Quote it when typing it: zsh reads `fable[1m]` as a file pattern ("no matches
   found").
+- Which version an alias stands for is written nowhere Codealong can read: `~/.claude.json`'s
+  `additionalModelCostsCache` lists the prices of models an alias may not be on yet. An account
+  can set it, `ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL` in its `settings.json` `env`
+  (2.1.357); else Codealong names it by the newest its sessions ran on (`claude/start.rs`
+  `name_versions`).
 - `--effort`'s levels and what a model that doesn't take one gets (2.1.284): `claude/start.rs`
   (`EFFORTS`). Without it a session starts on `settings.json`'s
   `modelSettings.<model>.effortLevel`, else its `effortLevel`, else the model's own default (the
@@ -135,7 +140,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   with as the highest-ranked settings file's `env` replaces it, empty or another word saying
   nothing: `claude/start.rs` (`isolates_in_background`, `bg_isolation`),
   which the quick panel starts such a job by in a main checkout holding other work (start.rs
-  `note_isolation`, src/quick.ts `startLaneIn`). Not there: a conversation moved to the
+  `note_board`, src/quick.ts `startLaneIn`). Not there: a conversation moved to the
   background with `/background` is a job with `bgIsolation: "none"` in its `state.json`, and a
   subagent of an unisolated job is refused too, told to re-spawn with `isolation: "worktree"`.
 - `--bg` (2.1.283): the job ID it prints, the session ID the roster has as soon as it returns,

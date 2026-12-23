@@ -8,7 +8,7 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { scaleOf } from '../zoom';
 import { Picker, type PickerSection } from './Picker';
-import { Icon } from './primitives';
+import { cx, Icon } from './primitives';
 
 /** The menu is never shorter than this, and keeps this far from the window's top. */
 const MENU_MIN = 160;
@@ -45,6 +45,8 @@ interface BoxMenuProps {
   placeholder: string;
   foot?: MenuFoot;
   onStep?: (delta: -1 | 1) => void;
+  /** How what's typed finds its lines, where that isn't the menu's own (Picker.tsx). */
+  find?: (sections: PickerSection[], filter: string) => PickerSection[];
   onPick: (id: string) => void;
   onDone: () => void;
   /** Opens under the box rather than over it: a box near the top of what scrolls (Settings),
@@ -54,7 +56,7 @@ interface BoxMenuProps {
 
 /** A quiet chip beside Send that opens its menu above the box, against the box's right edge, or
  *  under it (`down`). */
-export function BoxMenu({ kind, sections, value, icon, iconSize = 14, label, detail, title, disabled, placeholder, foot, onStep, onPick, onDone, down }: BoxMenuProps) {
+export function BoxMenu({ kind, sections, value, icon, iconSize = 14, label, detail, title, disabled, placeholder, foot, onStep, find, onPick, onDone, down }: BoxMenuProps) {
   const [open, setOpen] = useState(false);
   // The room above the box, as the menu opens: a window sized to what it shows (the peek) has no
   // more than its conversation's height to open the menu into.
@@ -82,7 +84,7 @@ export function BoxMenu({ kind, sections, value, icon, iconSize = 14, label, det
       </button>
       {open && (
         <Picker
-          className={down ? 'is-down' : 'is-up'}
+          className={cx(down ? 'is-down' : 'is-up', kind === 'model' && 'is-agents')}
           sections={sections}
           value={value}
           placeholder={placeholder}
@@ -93,6 +95,7 @@ export function BoxMenu({ kind, sections, value, icon, iconSize = 14, label, det
           onClose={close}
           foot={typeof foot === 'function' ? foot(close) : foot}
           onStep={onStep}
+          find={find}
         />
       )}
     </div>

@@ -577,8 +577,8 @@ describe('what the quick panel says of a start', () => {
 
   it('writes the agent menu’s lines', () => {
     const accounts = [fx.startAccount({ name: 'claude', places: [ghostty], defaultModel: 'opus' }), fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty] })];
-    expect(autoOptionWords({ account: 'claude', reason: 'room', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto claude Claude Code opus', detail: 'claude · Opus · most room' });
-    expect(autoOptionWords({ account: 'codex', reason: 'first', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto codex Codex ', detail: 'codex · preferred accounts are near their limits' });
+    expect(autoOptionWords({ account: 'claude', reason: 'room', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto', also: 'claude Claude Code opus Opus', detail: 'claude · Opus', why: 'most room' });
+    expect(autoOptionWords({ account: 'codex', reason: 'first', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto', also: 'codex Codex', detail: 'codex', why: 'preferred accounts are near their limits' });
 
     expect(accountHeadWords(accounts[0], fx.usage({ account: 'claude', plan: 'Max' }), 'No usage yet')).toEqual({ detail: 'Claude Code · Max', note: 'No usage yet' });
     expect(accountHeadWords(fx.startAccount({ name: 'off', harness: 'codex' }), undefined, 'No usage yet')).toEqual({ detail: 'Codex', note: 'Can’t start from here' });
@@ -586,7 +586,7 @@ describe('what the quick panel says of a start', () => {
     const claude = accounts[0];
     expect(agentOptionWords({ model: 'opus' }, claude, models)).toEqual({ text: 'claude Claude Code opus Opus', label: 'Opus', detail: 'the most capable' });
     expect(agentOptionWords({ model: 'opus[1m]' }, claude, models)).toEqual({ text: 'claude Claude Code opus[1m] opus 1M', label: 'opus 1M', detail: null });
-    expect(agentOptionWords({ model: null }, claude, models)).toEqual({ text: 'claude Claude Code default', label: 'Default · Opus', detail: 'From its settings.json' });
+    expect(agentOptionWords({ model: null }, claude, models)).toEqual({ text: 'claude Claude Code default Opus', label: 'Opus', detail: 'Default' });
     expect(agentOptionWords({ model: null }, fx.startAccount({ name: 'c2', places: [ghostty] }), models).label).toBe('Default');
     const codexCli = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt', label: 'GPT' }] });
     expect(agentOptionWords({ model: null }, codexCli, models)).toEqual({ text: 'codex Codex default', label: 'Default', detail: 'The one Codex starts on' });
@@ -1163,8 +1163,10 @@ describe('usageCap and routing groups', () => {
       { id: 'reviewers', choice: 'reviewers', model: null },
     ]);
     expect(groupOptionWords(groups[0], pick!, accounts, [], models, NOW)).toEqual({
-      text: 'reviewers claude Claude Code opus',
-      detail: 'claude · Opus · alternates harnesses',
+      text: 'reviewers',
+      also: 'claude Claude Code opus Opus',
+      detail: 'claude · Opus',
+      why: 'alternates harnesses',
     });
     const c = startChoice(accounts, models, [], [], pick, opts, 'reviewers', { agent: agentId('reviewers', null, groups), effort: null, place: null, newWorktree: false }, () => undefined, groups, NOW);
     expect([c.choice, c.account, c.placeNow, c.modelNow, c.startsOn, c.modelShown]).toEqual(['reviewers', 'claude', 'terminal', 'opus', 'opus', 'Opus']);
@@ -1297,11 +1299,11 @@ describe('usageCap and routing groups', () => {
     // `avoid` keeps off the author's harness.
     expect(pickFromGroup(group, accounts, expiring, NOW, null, 'claude')?.account).toBe('codex');
 
-    // Menu wording describes pace with its reset time, even on a non-first harness via Auto.
+    // The menu's lines say pace with its reset time on hover, even on a non-first harness via Auto.
     const picked = pickFromGroup(group, accounts, aligned, NOW)!;
-    expect(groupOptionWords(group, picked, accounts, aligned, [], NOW).detail).toContain('paced · resets');
+    expect(groupOptionWords(group, picked, accounts, aligned, [], NOW).why).toContain('paced · resets');
     const codexPick = pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)!;
-    expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).detail).toContain('paced · resets');
+    expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).why).toContain('paced · resets');
   });
 
   // start.rs's a_member_with_no_model_counts_its_default_models_limits tests the same cases.

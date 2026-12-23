@@ -42,7 +42,7 @@ pub trait Starting: Base {
     /// Whether a session of `account` started at `place` in the checkout `folder` moves into a
     /// worktree of its own before it changes anything there (Claude Code's background jobs), so
     /// it can start in a checkout that holds other work without joining that work
-    /// (`start::note_isolation`).
+    /// (`start::note_board`).
     fn isolates(&self, _account: &AccountCfg, _place: crate::start::Place, _folder: &Path) -> bool {
         false
     }

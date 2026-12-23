@@ -272,6 +272,10 @@ impl crate::harness::Models for ClaudeCode {
         MODELS.iter().map(|(id, label)| crate::start::ModelOption::new(*id, *label)).collect()
     }
 
+    fn name_versions(&self, account: &AccountCfg, models: &mut [crate::start::ModelOption], ran: &[&str]) {
+        start::name_versions(account, models, ran);
+    }
+
     fn takes_model(&self) -> bool {
         true
     }

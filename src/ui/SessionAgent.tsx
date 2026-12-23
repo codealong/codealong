@@ -18,16 +18,17 @@
 //   works before moving or handing off.
 // With none of that, the chip only says the account, model and effort.
 
+import { findIn } from '../find';
 import { HARNESS_WORD } from '../harness';
 import type { AccountMoves } from '../menus';
-import { agentId, agentOptions, agentOptionWords, effortsForModel, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
+import { agentId, agentOptionWords, effortsForModel, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
 import { moveNowNote, switchPlaceNote } from '../switchPlace';
 import type { Session, StartAccount, StartPlace } from '../types';
-import { AgentFoot, type PlaceRow } from './AgentMenu';
+import { AgentFoot, levelFoot, type PlaceRow } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import type { PickerOption, PickerSection } from './Picker';
 import { Icon } from './primitives';
-import { AccountHead, agentLine } from './StartControls';
+import { AccountHead, accountOptions } from './StartControls';
 
 /** A running session's switches: what Codealong can switch, and how. */
 export interface LiveSwitch {
@@ -104,45 +105,28 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   let value: string | null = null;
   if (resume && a && resume.chosen.takesAModel) {
     value = resume.chosen.agentNow ?? agentId(a.name, null);
-    own.push(...agentOptions([a], models, null).map((o) => agentLine(o, a, models, value)));
+    own.push(...accountOptions(a, models, value));
   } else if (live?.switches && a) {
-    // Only a model by its name: the account's own isn't one `/model` takes.
-    own.push(
-      ...agentOptions([a], models, null)
-        .filter((o) => o.model)
-        .map((o) => ({ ...agentLine(o, a, models, null), disabled: !!live.busy, title: live.busy ? sentence(live.busy) : undefined })),
-    );
+    // Only a model by its name: the account's own isn't one `/model` takes. The one it's on is
+    // checked where the account lists it by the name its replies have.
+    value = models.some((m) => m.id === s.model) ? agentId(a.name, s.model ?? null) : null;
+    const busy = live.busy ? { disabled: true, title: sentence(live.busy) } : {};
+    own.push(...accountOptions(a, models, value, 'none').map((o) => ({ ...o, ...busy, finer: o.finer?.map((f) => ({ ...f, ...busy })) })));
   }
 
   const sections: PickerSection[] = [];
   if (own.length > 0) sections.push({ key: s.account, head: <AccountHead name={s.account} detail={HARNESS_WORD[s.harness]} meters={null} note="Its account" now={0} />, options: own });
   for (const t of moves && onMove ? moves.targets : []) {
     const ta = accounts.find((x) => x.name === t.account && x.harness === t.harness);
-    const tModels = ta && takesModel(ta) ? (ta.models ?? []) : [];
+    const idOf = (model: string | null) => `${MOVE}${t.account}|${model ?? ''}`;
     const opts: PickerOption[] = [];
-    if (ta && tModels.length > 0) {
-      const def = agentOptionWords({ model: null }, ta, tModels);
-      opts.push({
-        id: `${MOVE}${t.account}|`,
-        text: `${def.text} move handoff`,
-        label: def.label,
-        detail: def.detail ?? undefined,
-        lead: <span className="ca-picker-check" />,
-      });
-      for (const m of tModels) {
-        const said = agentOptionWords({ model: m.id }, ta, tModels);
-        opts.push({
-          id: `${MOVE}${t.account}|${m.id}`,
-          text: `${said.text} move handoff`,
-          label: said.label,
-          detail: said.detail ?? undefined,
-          lead: <span className="ca-picker-check" />,
-        });
-      }
+    if (ta && takesModel(ta) && (ta.models ?? []).length > 0) {
+      const line = (o: PickerOption): PickerOption => ({ ...o, text: `${o.text} move handoff`, disabled: false, finer: o.finer?.map(line) });
+      opts.push(...accountOptions(ta, ta.models ?? [], null, 'default', idOf).map(line));
     } else {
       const said = ta ? agentOptionWords({ model: null }, ta, []) : null;
       opts.push({
-        id: `${MOVE}${t.account}|`,
+        id: idOf(null),
         text: `${t.account} ${HARNESS_WORD[t.harness]} move handoff`,
         label: said?.label ?? (t.native ? 'Move it here' : t.account),
         detail: said?.detail ?? (t.native ? 'Move to this account' : 'Move with handoff brief'),
@@ -158,32 +142,38 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   }
 
   // The rows under the lines: a running one's level, its own not among them, a pick switching it
-  // and done with the menu; one that isn't running, the effort and where it goes on.
+  // and done with the menu; one that isn't running, the effort and where it goes on. A level that's
+  // part of the model's name (`levelFoot`) is picked as the model is.
   const pickPlace = (place: StartPlace) => resume?.onPicks(withResumePlace(resume.picks, place));
+  const resumeOn = (id: string) => {
+    if (!resume) return;
+    // A model is asked for on the command line or of Codealong's adapter, so a place that takes
+    // none gives way to the default place that does.
+    const place = parseAgent(id).model && resume.chosen.placeNow && !placeTakesModel(resume.chosen.placeNow, true) ? null : resume.picks.place;
+    resume.onPicks({ ...resume.picks, agent: id, place });
+  };
+  const resumeLevels = resume && a && resume.chosen.takesAModel ? levelFoot(a, resume.chosen.effortModel, (m) => resumeOn(agentId(a.name, m))) : null;
+  const liveFoot = (close: () => void) => {
+    if (!live || live.busy || !a) return null;
+    const levels = live.switches ? levelFoot(a, s.model ?? null, live.onSwitch) : null;
+    const own = levels?.effort ?? (live.switchesEffort ? { efforts: efforts.map((e) => ({ id: e.id, label: e.id })), value: effort, running: true, harness: a.harness, model: s.model ?? null, onPick: (level: string | null) => void (level && level !== effort && live.onEffort(level)) } : null);
+    if (!own) return null;
+    const pick = (level: string | null) => {
+      own.onPick(level);
+      close();
+    };
+    return <AgentFoot effort={{ ...own, onPick: pick }} />;
+  };
   const foot = resume ? (
     <AgentFoot
       // The levels as the chip says them (`xhigh`).
-      effort={efforts.length > 0 && a ? { efforts: efforts.map((e) => ({ id: e.id, label: e.id })), value: resume.chosen.effortShown, onPick: (e) => resume.onPicks({ ...resume.picks, effort: e }), harness: a.harness, model: resume.chosen.effortModel } : null}
+      effort={resumeLevels?.effort ?? (efforts.length > 0 && a ? { efforts: efforts.map((e) => ({ id: e.id, label: e.id })), value: resume.chosen.effortShown, onPick: (e) => resume.onPicks({ ...resume.picks, effort: e }), harness: a.harness, model: resume.chosen.effortModel } : null)}
       place={{ places: resume.chosen.places, value: resume.chosen.placeNow, onPick: pickPlace, resuming: true }}
     />
-  ) : live?.switchesEffort && !live.busy && a ? (
-    (close: () => void) => (
-      <AgentFoot
-        effort={{
-          efforts: efforts.map((e) => ({ id: e.id, label: e.id })),
-          value: effort,
-          running: true,
-          harness: a.harness,
-          model: s.model ?? null,
-          onPick: (level) => {
-            if (level && level !== effort) live.onEffort(level);
-            close();
-          },
-        }}
-      />
-    )
+  ) : liveFoot(() => {}) ? (
+    liveFoot
   ) : null;
-  const hasFoot = resume ? efforts.length > 0 || resume.chosen.places.length > 1 : !!foot;
+  const hasFoot = resume ? efforts.length > 0 || !!resumeLevels || resume.chosen.places.length > 1 : !!foot;
 
   if (sections.length === 0 && !hasFoot) {
     return (
@@ -205,7 +195,8 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
       title={`${title}. ${what}`}
       placeholder="Account or model"
       foot={foot}
-      onStep={resume && efforts.length > 0 ? (delta) => resume.onPicks({ ...resume.picks, effort: effortStep(efforts, resume.picks.effort, delta) }) : undefined}
+      onStep={resumeLevels?.step ?? (resume && efforts.length > 0 ? (delta) => resume.onPicks({ ...resume.picks, effort: effortStep(efforts, resume.picks.effort, delta) }) : undefined)}
+      find={findIn}
       onPick={(id) => {
         const mv = parseMovePick(id);
         if (mv !== null) {
@@ -215,12 +206,8 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
           return;
         }
         const { model: picked } = parseAgent(id);
-        if (resume) {
-          // A model is asked for on the command line or of Codealong's adapter, so a place that
-          // takes none gives way to the default place that does.
-          const place = picked && resume.chosen.placeNow && !placeTakesModel(resume.chosen.placeNow, true) ? null : resume.picks.place;
-          resume.onPicks({ ...resume.picks, agent: id, place });
-        } else if (picked) live?.onSwitch(picked);
+        if (resume) resumeOn(id);
+        else if (picked) live?.onSwitch(picked);
       }}
       onDone={onDone}
     />

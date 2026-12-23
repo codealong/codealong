@@ -419,7 +419,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(destination()).toBe('Background');
     await key('Right');
     expect([destination(), atlasOption()?.getAttribute('aria-checked')]).toEqual(['Atlas Desktop', 'true']);
-    expect(document.querySelector('.ca-picker-foot-note, .ca-picker-foot-check')).toBeNull();
+    expect(document.querySelector('.ca-picker-foot-note, .ca-picker-foot-show')).toBeNull();
     await key('Left');
     expect(destination()).toBe('Background');
     await key('Right');

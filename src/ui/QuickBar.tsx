@@ -5,6 +5,7 @@ import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction 
 import type { AppStartChoice } from './startInApp';
 import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
+import { findIn } from '../find';
 import { tildePath } from '../format';
 import { repoOnMachine } from '../machineLoad';
 import { keysIn } from '../platform';
@@ -12,10 +13,10 @@ import { GENERAL_CHAT, folderChoices, folderStart, repoKey, repoWorktrees, start
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
 import { REUSE_STATE } from '../reusable';
-import { autoGroupIn, keepPlaceFor, keptAt, newWorktreeDetail, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
+import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeDetail, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
 import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
 import { useFolderLook } from '../useFolderLook';
-import { AgentFoot } from './AgentMenu';
+import { AgentFoot, levelFoot } from './AgentMenu';
 import { Picker, filterWords, matches, type PickerSection } from './Picker';
 import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, repoOption, repoSections, worktreeMenu } from './pickerOptions';
 import { Icon } from './primitives';
@@ -287,20 +288,26 @@ export function QuickBar(props: QuickBarProps) {
     if (p === 'app') appStart?.pick();
     else if (p) pickPlace(p);
   };
+  // Auto and a group say whom they start on what: a level there is their member's.
+  const levels = autoFor ? null : levelFoot(accountInfo, effortModel, (model) => accountInfo && pickAgentLine(agentId(accountInfo.name, model)));
+  const takesEffort = (accountInfo?.efforts?.length ?? 0) > 0;
+  const step = levels?.step ?? (efforts.length > 0 && !effortNote(harness, effortModel, takesEffort) ? stepEffort : undefined);
   const agentFoot = (
     <AgentFoot
-      effort={{
-        efforts,
-        allEfforts: accountInfo?.efforts,
-        value: effortShown,
-        onPick: pickEffort,
-        harness,
-        model: effortModel,
-        defaultEffort: accountInfo?.defaultEffort,
-        defaultEffortFrom: accountInfo?.defaultEffortFrom,
-        accountName: accountInfo?.name,
-        takesEffort: (accountInfo?.efforts?.length ?? 0) > 0,
-      }}
+      effort={
+        levels?.effort ?? {
+          efforts,
+          allEfforts: accountInfo?.efforts,
+          value: effortShown,
+          onPick: pickEffort,
+          harness,
+          model: effortModel,
+          defaultEffort: accountInfo?.defaultEffort,
+          defaultEffortFrom: accountInfo?.defaultEffortFrom,
+          accountName: accountInfo?.name,
+          takesEffort,
+        }
+      }
       place={{
         places,
         app: appStart,
@@ -414,7 +421,7 @@ export function QuickBar(props: QuickBarProps) {
         </button>
         {picker === 'agent' && (
           <Picker
-            className="is-wide"
+            className="is-agents"
             sections={agentSections}
             value={agentNow}
             placeholder="Account or model"
@@ -424,7 +431,8 @@ export function QuickBar(props: QuickBarProps) {
               refocus();
             }}
             foot={agentFoot}
-            onStep={stepsPlace && destinations.length > 1 ? stepPlace : efforts.length > 0 ? stepEffort : undefined}
+            onStep={stepsPlace && destinations.length > 1 ? stepPlace : step}
+            find={findIn}
           />
         )}
       </div>

@@ -4235,15 +4235,14 @@ worktrees: the main checkout (*main*) first, then *New worktree* (where the acco
 makes one, below), the reusable ones ready for new work and the ones you pinned; the reusable ones with
 work under way and the rest, each kept for the one piece of work it was made for, fold away
 under *N more*, which opens on a click or ⏎ and while what you type matches one of them. Then
-pick the account and model in one menu (⌘L, every account on every model it can start on, with its limits, and the effort under them: Default — showing what it resolves to, such as Default (High), with its source on hover — Low, Medium, High, Extra or Max, for Codex
-Extra high, Ultra and Persistent too where the chosen model supports them, ← → to change it), and where it runs, a row under the effort (⌘O opens
-the same menu where there's more than one place to run; the chip says the place after the account and model, and each place says what it
-is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
+pick the account and model in one menu (⌘L; *The agent menu*, below), and where it runs, a row under
+the effort (⌘O opens the same menu where there's more than one place to run; the chip says the place
+after the account and model, and each place says what it is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
 › Accounts, *New sessions start in*; with none set, In Codealong for Claude Code, Codex, OpenCode
 and Antigravity, or the next place where the account's adapter isn't installed, and a terminal for
 Cursor), which the quick
 panel and `codealong start` without `--in` go by. Another place picked runs that start alone, and
-the next opens where the account says; *Make default* beside the places keeps the one picked as
+the next opens where the account says; *Make default*, beside the places once another is picked, keeps it as
 the account's `start` (with Auto or a routing group, of every account it picks among). With other Macs linked, ⌘D picks
 the Mac too: its worktrees and accounts are listed, and the session starts there (it needs remote
 control on over there). The repo you were in comes along where that Mac has it, as ⇧⌘D's calmer
@@ -4251,6 +4250,27 @@ machine finds it: a checkout of the same GitHub repo, whatever that Mac calls it
 without one a folder of its name in the project (Codealong's own source is found among worktrees
 that are Codealong's, so Improve Codealong keeps it). So it does coming back. Where that Mac
 hasn't got it, the start goes to that Mac's first repo in the project (Improve Codealong to none).
+
+#### The agent menu
+
+*⌘L in the quick panel, and the chip that says an account and model wherever one is picked*
+
+Auto and the routing groups first, each with the account and model it would start on now (why is on
+hover), then every account under its name and limits, with the models it can start on a line each.
+The one it starts on when none is asked for is first, marked *Default*. Claude Code's are named by
+the version they stand for (Opus 5.6) where the account's settings set one
+(`ANTHROPIC_DEFAULT_OPUS_MODEL`) or its sessions have run on it. Models that differ only in the
+level their names end in (Antigravity's Gemini Neon (High), (Low)…) are one line, their levels in
+the effort row. Accounts that can't start here come last, with why.
+
+Type what you'd call a model to find it: `claude 5.6`, `gpt6.3`, `astra`, `neon low`. Words go in
+any order, a version is found with or without its harness's name for it, and the best match is on
+top for ⏎. When nothing has the words as typed, a slip or letters left out still find it (`sonet`).
+
+Under the lines, the effort: Default, filling the steps up to the level it comes to (its source is
+on hover), then a step for each level the model takes: Low, Medium, High, Extra and Max, for Codex
+Extra high, Ultra and Persistent too. Click one, or press ← → while nothing is typed; the level's
+name is after them. A model that takes none says so.
 
 #### Each place
 
@@ -4369,11 +4389,11 @@ is kept for the worktree, so the next new session started there with nothing typ
 
 #### Showing it as it starts
 
-*Show it as it starts, under Runs in in the agent menu (⌘L, or ⌘O where there's more than one place to run), or Settings › General*
+*The eye at the end of Runs in in the agent menu (⌘L, or ⌘O where there's more than one place to run), or Settings › General*
 
 A session started on a prompt in the background or In Codealong only joins the list: nothing of its
 own comes forward, as a terminal or an app does, and the main window stays on what you were reading.
-With **Show it as it starts** checked (it's under Runs in while one of those two is picked), the
+With **Show it as it starts** on (the eye beside Runs in, while one of those two is picked), the
 main window comes forward on Sessions instead, its panel saying the new session is starting, as
 above, and the session takes its place once the board lists it, selected, with the cursor in its
 box. Picking another row meanwhile leaves the session in the list, so it never takes the panel from

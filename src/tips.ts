@@ -142,7 +142,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'pr-links', places: ['session', 'pr', 'working'], says: says`Point at a PR linked in a conversation to see where it stands: its review, checks and the sessions that worked on it.` },
   { id: 'quick-tab', places: QUICK_PANEL, says: says`${key('Tab')} on a session answers it in the waiting window; ${key('Alt+Enter')} opens it where it runs.` },
   { id: 'quick-start', places: QUICK_PANEL, says: says`${key('Cmd+Enter')} always starts a new session, with what you typed as its prompt.` },
-  { id: 'show-started', places: QUICK_PANEL, says: says`${key('Cmd+L')} opens the agent menu, where Show it as it starts brings Codealong's window up on a session you start in the background or in Codealong.` },
+  { id: 'show-started', places: QUICK_PANEL, says: says`${key('Cmd+L')} opens the agent menu, where the eye beside Runs in brings Codealong's window up on a session as it starts in the background or in Codealong.` },
   { id: 'quick-repo', places: QUICK_PANEL, says: says`${key('Cmd+T')} picks the repo a new session starts in, and ${key('Cmd+B')} the worktree in it: New worktree makes one for it.` },
   { id: 'quick-recall', places: QUICK_PANEL, says: says`${key('Up')} brings back what you typed before closing, then the prompts you sent before that.` },
   { id: 'quick-rows', places: QUICK_PANEL, says: says`${key('Cmd+1')} to ${key('Cmd+9')} do a row without going to it, and ${key('Cmd+P')} narrows the panel to one project.` },

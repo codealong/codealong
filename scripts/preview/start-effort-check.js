@@ -85,7 +85,7 @@
       return until(function () { return !!filter(); }, 2000);
     })
     .then(function () {
-      var note = document.querySelector('.ca-picker-foot-note');
+      var note = document.querySelector('.ca-picker-foot .ca-effort-said');
       check('and the menu says so', !!note && note.textContent === 'Haiku takes none', note && note.textContent);
       type(filter(), 'auto');
       return wait(100);

@@ -100,7 +100,7 @@
       return until(function () { return effort() === 'xhigh'; }, 3000, 'no effort to start from')
         .then(function () {
           chip().click();
-          return until(function () { return !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-segctl'); }, 3000, 'no effort row under the models');
+          return until(function () { return !!q('.ca-peek .ca-modelmenu .ca-picker-foot .ca-effort'); }, 3000, 'no effort row under the models');
         })
         .then(function () {
           var foot = q('.ca-peek .ca-modelmenu .ca-picker-foot');
@@ -110,7 +110,7 @@
           check('the effort row has the account’s levels, as the chip says them, and not its own', words.join() === ids.join(), words.join(', '));
           var on = levels.filter(function (b) { return b.getAttribute('aria-checked') === 'true'; }).map(function (b) { return b.textContent.trim(); });
           check('the level it’s on is checked', on.join() === 'xhigh', on.join(', '));
-          check('the row says a pick is for this session only', /This session only/.test(foot.textContent), foot.textContent);
+          check('the row says a pick is for this session only', /For this session only/.test(q('.ca-effort', foot).title), q('.ca-effort', foot).title);
           levels.filter(function (b) { return b.textContent.trim() === 'high'; })[0].click();
           return until(function () { return calls('switch_session_effort').length === 1; }, 5000, 'no effort switch asked for');
         })
@@ -138,11 +138,11 @@
       var lines = all('.ca-picker-opt', ownSection(menu));
       if (!acct.switchesMidTurn) {
         check('mid-turn its models wait for the turn to end', lines.length > 0 && lines.every(function (b) { return b.disabled && /once its turn ends/i.test(b.title); }), lines.map(function (b) { return b.disabled + ' ' + b.title; }).join(', '));
-        check('and there’s no effort row to switch', !q('.ca-picker-foot .ca-segctl', menu), 'an effort row');
+        check('and there’s no effort row to switch', !q('.ca-picker-foot .ca-effort', menu), 'an effort row');
         return;
       }
       check('mid-turn its models still switch it', lines.length > 0 && lines.every(function (b) { return !b.disabled; }), lines.map(function (b) { return b.disabled ? 'off' : 'on'; }).join());
-      check('and so do its levels', !acct.switchesEffort || !!q('.ca-picker-foot .ca-segctl', menu), 'no effort row');
+      check('and so do its levels', !acct.switchesEffort || !!q('.ca-picker-foot .ca-effort', menu), 'no effort row');
       chip().click();
       // It waits on you: a command typed now would answer what it asks.
       window.__emit('board', withSession(function (s) { s.status = 'needs'; s.need = 'approval'; }));
