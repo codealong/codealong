@@ -99,22 +99,28 @@ function useWaitingSession(board: Board | null, key: string | null, setKey: Reac
   const current = following && board && bot.session !== key ? homeOf(board.lanes, bot.session) : null;
   const copy = current?.session.bot?.current && current.session.bot.id === bot?.id && !current.session.archived ? current : null;
   const holding = following && !direct && !copy;
-  const wait = bot?.kept && bot.kept !== key ? MOVE_FOLLOW_WAIT_MS : BOT_RESUME_GRACE_MS;
+  const successor = bot?.kept && bot.kept !== key && bot.archivedAt == null ? bot.kept : null;
 
   useEffect(() => {
     if (!holding) setLast(direct?.session.bot?.current ? direct : null);
   }, [direct, holding]);
   const to = copy?.session.key;
   useEffect(() => {
-    if (!to || !key) return;
-    moveDraft(key, to);
-    setKey((was) => (was === key ? to : was));
-  }, [key, to, setKey]);
+    if (!key || holding) return;
+    // The last ask can close before the new session arrives. Its key alone is enough to
+    // carry the draft over, even when there's no question left to keep the window here.
+    const destination = to ?? (!direct ? successor : null);
+    if (destination) moveDraft(key, destination);
+    if (to) setKey((was) => (was === key ? to : was));
+  }, [key, to, direct, holding, successor, setKey]);
   useEffect(() => {
-    if (!holding) return;
-    const timer = window.setTimeout(() => setLast(null), wait);
+    if (!holding || !key) return;
+    const timer = window.setTimeout(() => {
+      if (successor) moveDraft(key, successor);
+      setLast(null);
+    }, successor ? MOVE_FOLLOW_WAIT_MS : BOT_RESUME_GRACE_MS);
     return () => window.clearTimeout(timer);
-  }, [holding, key, wait]);
+  }, [holding, key, successor]);
   return { replying: copy ?? direct ?? (holding ? previous : null), holding };
 }
 
@@ -489,7 +495,7 @@ export function Waiting() {
             return { session: on ? { ...on, open: () => openSession(on.lane, on.session) } : undefined };
           }}
           autoFocus
-          keys={!holding}
+          keys
           reconnecting={holding}
           queue={way.queue}
           notice={way.notice}
