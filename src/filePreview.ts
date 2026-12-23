@@ -206,6 +206,13 @@ export const namedId = (at: FileAt): string => spotId({ ...at, entry: undefined 
 /** `name` in the folder at `at`. */
 export const inside = (at: FileAt, name: string): FileAt => ({ ...at, entry: at.entry ? `${at.entry.replace(/\/$/, '')}/${name}` : name });
 
+/** The folder one inside a folder is in; null for one its session named by itself. */
+export function folderOf(at: FileAt): FileAt | null {
+  if (!at.entry) return null;
+  const cut = at.entry.lastIndexOf('/');
+  return { ...at, entry: cut > 0 ? at.entry.slice(0, cut) : undefined };
+}
+
 const lastOf = (path: string) => {
   const p = path.replace(/[\\/]+$/, '');
   return p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1) || p;
@@ -272,9 +279,8 @@ export function picturesFrom(at: FileAt, bundles: FileBundle[], lists: ReadonlyM
   })).filter(isImage);
   const here = (rows: FileRow[]) => rows.some((r) => spotId(r.at) === spotId(at));
   if (here(all)) return all;
-  if (!at.entry) return [];
-  const cut = at.entry.lastIndexOf('/');
-  const beside = rowsIn({ ...at, entry: cut > 0 ? at.entry.slice(0, cut) : undefined }, lists, new Set(), 1).filter(isImage);
+  const folder = folderOf(at);
+  const beside = folder ? rowsIn(folder, lists, new Set(), 1).filter(isImage) : [];
   return here(beside) ? beside : [];
 }
 

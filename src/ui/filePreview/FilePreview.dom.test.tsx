@@ -281,6 +281,32 @@ describe('a folder’s filter', () => {
     expect(engine.sent('file_folder_tree')).toHaveLength(1);
   });
 
+  it('turns through the pictures beside one it found, in a folder nothing had listed', async () => {
+    const inLight = ['1.png', '2.png'].map((name) => file(`${DIR}/eye-level/light/${name}`));
+    const asks = (at: FileAt) => at.entry === 'light';
+    for (const held of [false, true]) {
+      engine.answer('session_files', () => ({ bundles: [] }));
+      engine.answer('file_folder_tree', () => ({ folders: [{ way: '', files: [] }, { way: 'light', files: inLight.map((f) => ({ name: f.name, size: f.size })) }] }));
+      engine.answer('file_look', (a: Record<string, unknown>) => (a.files as FileAt[]).map((at) => (at.entry ? { ...inLight.find((f) => f.name === nameOf(at))!, protected: held } : VIEWS)));
+      await withFolders();
+      engine.answer('file_folder', (a: Record<string, unknown>) => (asks(a.at as FileAt) ? { folder: light, entries: inLight } : { ...folder(), entries: [...INSIDE, light] }));
+      await type('light 1');
+      const before = engine.sent('file_folder').length;
+      await press('Enter', field()!);
+      expect(title()).toBe('1.png');
+      if (held) {
+        // macOS asks about it: its folder isn't listed either until you say to show it.
+        expect(engine.sent('file_folder')).toHaveLength(before);
+        await click(q('.ca-fileview-acts button'));
+      }
+      expect(q('.ca-fileview-nth')?.textContent).toBe('1 / 2');
+      expect(engine.sent('file_folder').slice(before).map((a) => (a as { asked: boolean }).asked)).toEqual([held]);
+      await press('ArrowRight');
+      expect([title(), q('.ca-fileview-nth')?.textContent]).toEqual(['2.png', '2 / 2']);
+      await click(tool('Close'));
+    }
+  });
+
   it('shows what’s right in it meanwhile, and says what it couldn’t look through', async () => {
     let come: (tree: FolderTree) => void = () => {};
     engine.answer('file_folder_tree', () => new Promise<FolderTree>((resolve) => (come = resolve)));
