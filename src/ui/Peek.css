@@ -41,7 +41,7 @@ html.is-peek body {
   bottom: 5px;
   box-shadow: 1px 1px 0 var(--line);
 }
-.ca-peek-root.is-from-face .ca-sessinsp-top > .ca-emblem {
+.ca-peek-root.is-from-face .ca-sessinsp-top > .ca-botmark {
   display: none;
 }
 /* A size of its own: dragged by an edge, or kept on the desktop (kept.rs). The card fills the

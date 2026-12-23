@@ -2,7 +2,8 @@
 // dashboards/keepers.rs): the bar names the bot that keeps it with the unified BotChip wearing its
 // face, whose tooltip says what Refresh does and that the bot is asked to write a section again
 // once it's out of date; a click on it shows the bot's session in Sessions (or its stand-in panel
-// when it has none yet); clicking the session header's BotChip opens the bot's settings, whose Its
+// when it has none yet); that session's header has a chip for the dashboard, which asks the main
+// window to show it; clicking the bot's face over the session opens its settings, whose Its
 // work lists the dashboards it keeps (BotFace.tsx `BotWork`); a click on one there puts the
 // settings away and asks the main window to show it, which shows it in the Dashboards view
 // (useMainReveal.ts); and a dashboard a schedule keeps names the schedule, a click showing it in
@@ -24,19 +25,21 @@
       check('the bar names the bot that keeps it with BotChip and its face or icon', chip.tagName === 'BUTTON' && chip.classList.contains('ca-botchip') && !!(chip.querySelector('.ca-emblem') || chip.querySelector('svg')), chip.outerHTML.slice(0, 240));
       check('whose tooltip says what Refresh does, that the bot is asked once a section is out of date, and that a click shows its session', /Refresh wakes it/.test(chip.title) && /asked to write a section again once it's out of date/.test(chip.title) && /Click to show its session/.test(chip.title), chip.title);
       chip.click();
-      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent); })[0]; }, 5000, 'the bot’s live session in Sessions');
+      return until(function () { return all('.ca-panelhead .ca-botmark').filter(function (c) { return /bot:security/.test(c.title); })[0]; }, 5000, 'the bot’s live session in Sessions');
     })
-    .then(function (sessionChip) {
+    .then(function (face) {
       check('a click shows the bot’s session in Sessions', /Security obligations/.test((q('.ca-sessinsp-title') || {}).textContent || '') && !q('.ca-botdlg'), (q('.ca-sessinsp-title') || {}).textContent);
-      // Its conversation header already shows its emblem next to the title, so BotChip omits the robot icon.
-      var hasHeaderEmblem = !!q('.ca-sessinsp-top .ca-emblem');
-      check('its session header BotChip omits the robot icon when the header already wears its face', !hasHeaderEmblem || (!sessionChip.querySelector('svg') && sessionChip.classList.contains('is-plain')), sessionChip.outerHTML.slice(0, 200));
-      sessionChip.click();
-      return until(function () { return q('.ca-botdlg'); }, 5000, 'the bot’s settings from its session chip');
+      var kept = all('.ca-sessinsp-head .ca-keptchip');
+      check('its session header has a chip for the dashboard it keeps, first of its chips', kept.length === 1 && kept[0].textContent === 'Security dashboard' && !kept[0].previousElementSibling, kept.map(function (c) { return c.outerHTML; }).join(' | ').slice(0, 300));
+      kept[0].click();
+      var asked = (last('show_main') || {}).reveal;
+      check('a click on it asks the main window to show that dashboard', !!asked && asked.kind === 'dashboard' && asked.id === 'd-security' && asked.project === 'Northwind', JSON.stringify(asked));
+      face.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'the bot’s settings from its face');
     })
     .then(function (dlg) {
       var name = q('.ca-botdlg-name');
-      check('clicking the session chip opens the bot’s settings', /Bot settings/.test(dlg.textContent) && !!name && name.value === 'Security obligations', name ? name.value : dlg.textContent.slice(0, 200));
+      check('clicking its face opens the bot’s settings', /Bot settings/.test(dlg.textContent) && !!name && name.value === 'Security obligations', name ? name.value : dlg.textContent.slice(0, 200));
       var work = all('.ca-botdlg [role="tab"]').filter(function (t) { return /Its work/.test(t.textContent); })[0];
       work.click();
       return until(keeps, 5000, 'Keeps, under Its work');

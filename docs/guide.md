@@ -3449,8 +3449,8 @@ dashboard a bot keeps, Ask bot:… sends the bot what you write, with the item q
 A dashboard can have a keeper, a bot or a schedule, named on its bar and set from the command
 (`codealong dashboard keeper <dashboard> --bot <bot>` or `--schedule <schedule>`, or `new` with
 either): Refresh on its bar wakes the bot, or runs the schedule now, and a click on the keeper's chip
-shows the bot's session in Sessions (or its panel when it has none yet; its settings' Its work lists
-the dashboards it keeps, *Bots*) or shows the schedule in Schedules. A bot that keeps a dashboard owns keeping it current: once a section of it
+shows the bot's session in Sessions (or its panel when it has none yet; its header has a chip back
+to each dashboard it keeps, and its settings' Its work lists them, *Bots*) or shows the schedule in Schedules. A bot that keeps a dashboard owns keeping it current: once a section of it
 is out of date, Codealong sends the bot one message, as Codealong's rather than yours, naming the
 dashboard and the section by their ids and asking it to write the section again (sections that went
 out of date together go in one message). It's asked once each time a section goes out of date, as
@@ -7714,8 +7714,8 @@ either machine to read the same conversation and status, send a message or answe
 Writing needs remote control on the home machine. When the home machine goes away, its last
 card stays visible. The bot resumes there when it comes back.
 
-**Moving a bot.** On the machine where it runs now, open its bot chip, then choose another
-machine under **Home machine** in Bot settings. Both computers need a build with bot moves and a
+**Moving a bot.** On the machine where it runs now, click its face over its
+conversation, then choose another machine under **Home machine** in Bot settings. Both computers need a build with bot moves and a
 connection to one another. Turn on remote control on the destination. Save any edits to the bot
 before moving it. Check the proposed account, checkout and branch, then choose **Move bot**.
 To preview the same move from your own terminal on the current home, use
@@ -7759,7 +7759,8 @@ destination has gone offline. After that, cancellation waits for the two machine
 If the destination has already started installing the bot, it finishes the move. You can then
 move the bot back.
 
-**Changing a bot from another machine.** Open a linked bot’s chip and you get Bot settings, as
+**Changing a bot from another machine.** Click a linked bot’s face over its
+conversation and you get Bot settings, as
 on its home machine, read from there. With remote control on at home, change its name, emoji,
 standing prompt, account, model and effort, where it starts (one of that machine’s worktrees, or
 a chat of its own) and runs, how long a session goes on, Quiet, what it may do, where its helpers
@@ -8050,7 +8051,7 @@ What it does is the codealong skill's `references/orchestrate.md`.
 A project's orchestrator is called `<Project> orchestrator` (for example `Northwind orchestrator`)
 in Sessions, Schedules, Archived and `codealong schedule`, while the All-projects orchestrator is
 called `Orchestrator`; a name you give it yourself stays for that session. Which
-project it keeps watch over is also in its bot chip's tooltip, in its place in the quick panel and
+project it keeps watch over is also in the tooltip of its face over its session, in its place in the quick panel and
 in Send to's suggestion, and, where several are listed, on its row's chip, where Elsewhere's chats
 would be; the quick panel's search finds it by the project's name. Its session leads
 the Sessions of what it keeps watch over, above the pinned ones, under Bots, with your other bots: under a project, that project's; under All projects, every one that
@@ -8061,7 +8062,7 @@ see already (agents in each other's way, a decision across sessions, what a stre
 to), and keeps its status line (`bot status`) as its row's headline. What other sessions want of you
 waits on you on its own, so nothing it says makes it wait on you (Jev doesn't read it); it waits on
 you only for a question it asks (`bot ask`), or what its harness holds it on, a call to allow. An
-older run that ended with a dash, as it was once asked to, says Nothing new on its row. Its header's bot chip says so (its tooltip: what it keeps watch over, and when it
+older run that ended with a dash, as it was once asked to, says Nothing new on its row. Its face over its session says so (its tooltip: what it keeps watch over, and when it
 last looked, or paused), a click away from its bot's settings, whose Its work has its watch. Its menu has Look now, Start afresh (its session is marked
 done, and a new one takes over now from its notes), Edit bot… and Stop keeping watch, which
 removes its watch, as Keeps watch over no project in its settings does; what it kept watch over
@@ -8257,8 +8258,8 @@ its face is put back; `bot show` says them. An agent gives a bot its face with t
 emblem` takes, on `codealong bot edit <slug>` or `bot add`: `--emoji` any one emoji (empty for none),
 `--picture <file>` a picture, `--draw "<words>"` one drawn there and then, waited for, `--drawn` one
 drawn in the background, `--drawn=no` its emoji alone, and `--reset-face` the emoji the decision
-model picks for it, as the settings do. A bot's settings are a page in place of the list and the panel, from the bot's chip in its panel's
-header or Edit bot… in its menu, with the way back at its top left (or Escape) and **Open
+model picks for it, as the settings do. A bot's settings are a page in place of the list and the panel, from the bot's face over its
+panel or Edit bot… in its menu, with the way back at its top left (or Escape) and **Open
 conversation** at its right. Going anywhere else from the sidebar leaves them too; with something
 changed, they ask first whether to save it, discard it or keep editing. They
 label none of their fields: each says what it is in its tooltip, and only a new bot's say what a bot
@@ -8267,12 +8268,14 @@ ones last, each a click from its panel in Schedules (once what you changed in th
 or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
-what was sent to it lately. A bot's session's panel is a session's, with the bot's status inline
-beside its title and a chip first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says
-which of the bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens
-the bot's settings; in the main window, the bot's conversation (below) is in place of the session's
-record. A bot with no session opens as its session would: its face, its name, where it works and its chip
-(which opens its settings) over its conversation, or until there is one, an empty one that says what wakes it next, under a head
+what was sent to it lately. A bot's session's panel is a session's, headed by the bot's face
+on a round tile, larger than a session's emblem, with how it stands at its corner, and the bot's
+status under its name (an earlier session of the bot's says it's one). Its face's tooltip has its
+handle (`bot:<slug>`), which of the bot's sessions it is, and for an orchestrator's what it keeps
+watch over; a click on it opens the bot's settings. First among its header's chips is one for each
+dashboard it keeps (`Obligations dashboard`), which shows it in Dashboards. In the main window, the bot's conversation (below) is in place of the session's
+record. A bot with no session opens as its session would: its face (which opens its
+settings), its name, where it works and its dashboards over its conversation, or until there is one, an empty one that says what wakes it next, under a head
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
 starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`
@@ -8325,7 +8328,7 @@ that said nothing to you, and Your turn after a reply, something it said, or a t
 helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row. A
 helper whose turn ended on a question for you isn't waiting on you anywhere you'd see, so the bot
 asks it for the helper (below).
-`codealong bot status "<line>"` keeps its one-line status beside its conversation;
+`codealong bot status "<line>"` keeps its one-line status, over its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
 
 A bot asks you one or more questions with `codealong bot ask "<question>" --choice <a> --choice <b>`

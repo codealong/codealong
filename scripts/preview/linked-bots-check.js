@@ -42,7 +42,7 @@
       q('.ca-sidebot[aria-label*="Builder"]').click();
       await until(shows, 5000, 'its conversation, from Todo');
       check('a click from another view shows its conversation', shows());
-      all('.ca-sessinsp-links button').find(function (b) { return /bot:builder/.test(b.textContent); }).click();
+      all('.ca-panelhead .ca-botmark').find(function (b) { return /bot:builder/.test(b.title); }).click();
       var page = await until(function () { return q('.ca-botdlg.is-page'); }, 5000, 'its settings');
       q('.ca-dialog-head .ca-btn', page).click();
       await until(shows, 5000, 'its conversation, from its settings');

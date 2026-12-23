@@ -1,5 +1,5 @@
 // Checks a bot that keeps watch (orchestrate.rs `bot`; orchestrators.ts `leadRows`,
-// `orchestratorActions`): under its project its session leads Sessions once, its header's bot chip
+// `orchestratorActions`): under its project its session leads Sessions once, its face over it
 // says whose bot's session it is and what it keeps watch over, with no lines over its title, and
 // its menu looks now, starts it afresh once, and stops it keeping watch beside them, which removes
 // its watch and leaves the session where it is, its bot's; Mark as done and Archive are there, as
@@ -18,12 +18,12 @@
       var listed = all('[id^="row-"]').filter(function (r) { return keyOf(r) === key; });
       check('its session is listed once', listed.length === 1, listed.map(function (r) { return r.id; }).join(' '));
       press(row);
-      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its header’s bot chip').then(function (chip) { return { row: row, chip: chip }; });
+      return until(function () { return all('.ca-panelhead .ca-botmark').filter(function (c) { return /Session/.test(c.title); })[0]; }, 5000, 'its face over its session').then(function (face) { return { row: row, face: face }; });
     })
     .then(function (it) {
       var row = it.row;
-      check('its chip says whose bot’s session it is', /bot:/.test(it.chip.textContent), it.chip.textContent);
-      check('and what it keeps watch over', /keeps watch over/.test(it.chip.getAttribute('title') || ''), it.chip.getAttribute('title'));
+      check('its face says whose bot’s session it is', /^bot:/.test(it.face.title), it.face.title);
+      check('and what it keeps watch over', /keeps watch over/.test(it.face.title), it.face.title);
       check('with no lines over its title', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot') && !q('.ca-sessinsp-head .ca-sessinsp-kin.is-orchestrator'));
       rightClick(row);
       return wait(100);

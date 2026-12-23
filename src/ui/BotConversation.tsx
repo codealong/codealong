@@ -413,7 +413,7 @@ export function BotSessionBar({ bot, now }: { bot: BotItem; now: number }) {
   );
 }
 
-/** A bot's one-line status, as its session last set it (`codealong bot status`), beside its name. */
+/** A bot's one-line status, as its session last set it (`codealong bot status`), under its name. */
 export function BotStatus({ status, now }: { status: BotStatusLine; now: number }) {
   return (
     <span className="ca-botconv-status" title={`${status.line}\nIts status, as it set it ${agoPhrase(status.at, now)}`}>

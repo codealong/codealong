@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { act } from '../testing/dom';
+import { act, engine } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
 import { ALL_PROJECTS } from './ProjectSwitcher';
@@ -82,52 +82,63 @@ describe('the session header’s place', () => {
     el.remove();
   });
 
-  it('omits the robot icon in the header’s bot chip when the header already shows the bot’s emblem, and shows the avatar on a standalone chip', () => {
+  it('heads a bot’s session with its face, how it stands at its corner, in place of a session’s status and emblem', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
     const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
     const bot = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
+    const emblem = { emoji: '🛡️', name: 'Security' };
+    const header = (over: Parameters<typeof fx.session>[0], more = {}) => <SessionHeader lane={lane} session={fx.session(over)} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} {...more} />;
+    const mark = () => el.querySelector<HTMLElement>('.ca-sessinsp-top > .ca-botmark')!;
 
-    // Header with a bot emblem: the title wears the emblem, so BotChip omits the redundant robot icon.
-    act(() =>
-      root.render(
-        <SessionHeader lane={lane} session={fx.session({ bot, emblem: { emoji: '🛡️', name: 'Security' } })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
-      ),
-    );
-    const chipWithEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
-    expect(chipWithEmblem.classList.contains('is-plain')).toBe(true);
-    expect(chipWithEmblem.querySelector('svg.ca-icon')).toBeNull();
-    expect(chipWithEmblem.querySelector('.ca-emblem')).toBeNull();
-    expect(chipWithEmblem.textContent).toBe('bot:security');
+    act(() => root.render(header({ bot, emblem })));
+    expect(mark().querySelector('.ca-emblem')?.textContent).toBe('🛡️');
+    expect(mark().querySelector('.ca-botmark-badge > svg.ca-glyph')).not.toBeNull();
+    expect(el.querySelector('.ca-sessinsp-top > :is(.ca-emblem, .ca-glyph)')).toBeNull();
+    // Its handle and which of its sessions this is are its tooltip's: no chip says them.
+    expect(mark().title).toBe('bot:security\nSession 2 of the bot Security.');
+    expect(el.querySelector('.ca-botchip')).toBeNull();
+    // Nothing to open where the window doesn't have its settings.
+    expect(mark().tagName).toBe('SPAN');
 
-    // Header without an emblem: BotChip falls back to the robot icon.
-    act(() =>
-      root.render(
-        <SessionHeader lane={lane} session={fx.session({ bot, emblem: undefined })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
-      ),
-    );
-    const chipWithoutEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
-    expect(chipWithoutEmblem.classList.contains('is-plain')).toBe(false);
-    expect(chipWithoutEmblem.querySelector('svg.ca-icon')).not.toBeNull();
+    // A robot for one with no face of its own; an orchestrator's says what it keeps watch over.
+    act(() => root.render(header({ bot, emblem: undefined, orchestrator: { schedule: 's-1', project: 'Northwind' } })));
+    expect(mark().querySelector('.ca-emblem')).toBeNull();
+    expect(mark().querySelector('svg.ca-icon')).not.toBeNull();
+    expect(mark().title).toContain('Session 2 of the bot Security, which keeps watch over ');
 
-    // Standalone BotChip (as on a dashboard bar): wears the bot's face when present, else the robot icon.
-    act(() => root.render(<BotChip bot={bot} face={{ emoji: '🛡️', name: 'Security' }} title="Kept by bot:security" does="show its session" onOpen={() => {}} />));
-    const dashWithFace = el.querySelector('button.ca-botchip')!;
-    expect(dashWithFace.querySelector('.ca-emblem')?.textContent).toBe('🛡️');
-    expect(dashWithFace.querySelector('svg.ca-icon')).toBeNull();
-    expect(dashWithFace.getAttribute('title')).toBe('Kept by bot:security. Click to show its session.');
+    // Where the window has its settings, a click opens them.
+    let opened = 0;
+    act(() => root.render(header({ bot, emblem }, { bot: { id: 'b-sec' } as BotItem, onBot: () => opened++ })));
+    expect(mark().title).toContain('Click to open its settings.');
+    act(() => mark().click());
+    expect(opened).toBe(1);
 
-    act(() => root.render(<BotChip bot={bot} title="Kept by bot:security" does="show it in Sessions" onOpen={() => {}} />));
-    const dashNoFace = el.querySelector('button.ca-botchip')!;
-    expect(dashNoFace.querySelector('.ca-emblem')).toBeNull();
-    expect(dashNoFace.querySelector('svg.ca-icon')).not.toBeNull();
+    // Any other session keeps its status and its small emblem.
+    act(() => root.render(header({ emblem })));
+    expect(mark()).toBeNull();
+    expect(el.querySelectorAll('.ca-sessinsp-top > :is(.ca-emblem, .ca-glyph)')).toHaveLength(2);
 
     act(() => root.unmount());
     el.remove();
   });
-});
 
-describe('the session header’s browser tab chips', () => {
+  it('names the bot that keeps a dashboard by its face, or a robot, and its handle', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const bot = { id: 'b-sec', slug: 'security' };
+    const chip = () => el.querySelector('button.ca-botchip')!;
+    act(() => root.render(<BotChip bot={bot} face={{ emoji: '🛡️', name: 'Security' }} title="Kept by bot:security" does="show its session" onOpen={() => {}} />));
+    expect(chip().querySelector('.ca-emblem')?.textContent).toBe('🛡️');
+    expect(chip().querySelector('svg.ca-icon')).toBeNull();
+    expect(chip().getAttribute('title')).toBe('Kept by bot:security. Click to show its session.');
+    act(() => root.render(<BotChip bot={bot} title="Kept by bot:security" does="show it in Sessions" onOpen={() => {}} />));
+    expect(chip().querySelector('.ca-emblem')).toBeNull();
+    expect(chip().querySelector('svg.ca-icon')).not.toBeNull();
+    act(() => root.unmount());
+    el.remove();
+  });
+
   it('renders open and closed browser tab chips, expands overflow, and opens stable tab targets', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
@@ -211,50 +222,6 @@ describe('the session header’s browser tab chips', () => {
     el.remove();
   });
 
-  it('omits the robot icon in the header’s bot chip when the header already shows the bot’s emblem, and shows the avatar on a standalone chip', () => {
-    const el = document.body.appendChild(document.createElement('div'));
-    const root = createRoot(el);
-    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
-    const bot = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
-
-    // Header with a bot emblem: the title wears the emblem, so BotChip omits the redundant robot icon.
-    act(() =>
-      root.render(
-        <SessionHeader lane={lane} session={fx.session({ bot, emblem: { emoji: '🛡️', name: 'Security' } })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
-      ),
-    );
-    const chipWithEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
-    expect(chipWithEmblem.classList.contains('is-plain')).toBe(true);
-    expect(chipWithEmblem.querySelector('svg.ca-icon')).toBeNull();
-    expect(chipWithEmblem.querySelector('.ca-emblem')).toBeNull();
-    expect(chipWithEmblem.textContent).toBe('bot:security');
-
-    // Header without an emblem: BotChip falls back to the robot icon.
-    act(() =>
-      root.render(
-        <SessionHeader lane={lane} session={fx.session({ bot, emblem: undefined })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
-      ),
-    );
-    const chipWithoutEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
-    expect(chipWithoutEmblem.classList.contains('is-plain')).toBe(false);
-    expect(chipWithoutEmblem.querySelector('svg.ca-icon')).not.toBeNull();
-
-    // Standalone BotChip (as on a dashboard bar): wears the bot's face when present, else the robot icon.
-    act(() => root.render(<BotChip bot={bot} face={{ emoji: '🛡️', name: 'Security' }} title="Kept by bot:security" does="show its session" onOpen={() => {}} />));
-    const dashWithFace = el.querySelector('button.ca-botchip')!;
-    expect(dashWithFace.querySelector('.ca-emblem')?.textContent).toBe('🛡️');
-    expect(dashWithFace.querySelector('svg.ca-icon')).toBeNull();
-    expect(dashWithFace.getAttribute('title')).toBe('Kept by bot:security. Click to show its session.');
-
-    act(() => root.render(<BotChip bot={bot} title="Kept by bot:security" does="show it in Sessions" onOpen={() => {}} />));
-    const dashNoFace = el.querySelector('button.ca-botchip')!;
-    expect(dashNoFace.querySelector('.ca-emblem')).toBeNull();
-    expect(dashNoFace.querySelector('svg.ca-icon')).not.toBeNull();
-
-    act(() => root.unmount());
-    el.remove();
-  });
-
   it('shows waiting-on-helpers status in the header meta line when an idle session waits on reporting helpers', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
@@ -272,7 +239,7 @@ describe('the session header’s browser tab chips', () => {
     el.remove();
   });
 
-  it('places a bot’s status beside the title on the top row in both SessionHeader and BotPanel', () => {
+  it('places a bot’s status under its name in both SessionHeader and BotPanel', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
     const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
@@ -299,19 +266,19 @@ describe('the session header’s browser tab chips', () => {
       status: { line: '2 at work · 1 asks you', at: fx.NOW - 60_000, session: 'claude:claude:sec' },
     };
 
-    // SessionHeader: status sits inside .ca-sessinsp-top right after .ca-sessinsp-title.
+    // SessionHeader: beside its face, its name and right under it its status.
     act(() =>
       root.render(
         <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: botRef })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
       ),
     );
-    const title = el.querySelector('.ca-sessinsp-top > .ca-sessinsp-title');
-    const status = el.querySelector('.ca-sessinsp-top > .ca-botconv-status');
+    const title = el.querySelector('.ca-botmark + .ca-sessinsp-who > .ca-sessinsp-title');
+    const status = el.querySelector('.ca-sessinsp-who > .ca-botconv-status');
     expect(status?.textContent).toBe('2 at work · 1 asks you');
     expect(title?.nextElementSibling).toBe(status);
     expect(status?.getAttribute('title')).toContain('2 at work · 1 asks you');
 
-    // While renaming, the inline status yields to the name field.
+    // While renaming, the status leaves the name field alone.
     act(() =>
       root.render(
         <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: botRef })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} renaming onRename={() => {}} />,
@@ -319,24 +286,64 @@ describe('the session header’s browser tab chips', () => {
     );
     expect(el.querySelector('.ca-botconv-status')).toBeNull();
 
-    // Non-current bot session does not show the bot's current status.
+    // A session another took over from says so, rather than what the bot is at now.
     act(() =>
       root.render(
         <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
       ),
     );
-    expect(el.querySelector('.ca-botconv-status')).toBeNull();
+    expect(el.querySelector('.ca-botconv-status')?.textContent).toBe('An earlier session (2)');
+    expect(el.querySelector<HTMLElement>('.ca-botmark')?.title).toContain('which another has taken over from');
 
-    // BotPanel (bot with no session): its panel's head has the status right after its name.
+    // BotPanel (bot with no session): its panel's head has them the same way, and its face opens its settings.
     act(() =>
       root.render(
         <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
       ),
     );
-    const panelTitle = el.querySelector('.ca-panelhead-name > .ca-sessinsp-title');
-    const panelStatus = el.querySelector('.ca-panelhead-name > .ca-botconv-status');
-    expect(panelStatus?.textContent).toBe('2 at work · 1 asks you');
-    expect(panelTitle?.nextElementSibling).toBe(panelStatus);
+    expect(el.querySelector('.ca-panelhead-name + .ca-panelhead-under > .ca-botconv-status')?.textContent).toBe('2 at work · 1 asks you');
+    expect(el.querySelector<HTMLElement>('.ca-panelhead-mark > button.ca-botmark')?.title).toBe('bot:security\nThe bot Security, with no session now. Click to open its settings.');
+    // What wakes it, which goes under its name while it has no status, is on the line under the head.
+    expect(el.querySelector('.ca-sessinsp-meta')?.textContent).toContain('No session · writing to it starts one');
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('has a chip for each dashboard its bot keeps, a click showing it in Dashboards', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const botRef = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
+    const kept = [
+      { id: 'd-1', name: 'Obligations', project: 'Northwind' },
+      { id: 'd-2', name: 'Release dashboard', project: ALL_PROJECTS },
+    ];
+    const bot: BotItem = { id: 'b-sec', slug: 'security', name: 'Security', prompt: '', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '', dashboards: kept };
+    const header = (current: boolean, b: BotItem) => <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: { ...botRef, current } })} bot={b} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />;
+    const chips = () => [...el.querySelectorAll<HTMLButtonElement>('.ca-sessinsp-links > .ca-keptchip')];
+
+    act(() => root.render(header(true, bot)));
+    // Named for what it is, unless its name says so, first of the header's chips.
+    expect(chips().map((c) => c.textContent)).toEqual(['Obligations dashboard', 'Release dashboard']);
+    expect(chips()[0].previousElementSibling).toBeNull();
+    act(() => chips()[0].click());
+    act(() => chips()[1].click());
+    expect(engine.sent('show_main').map((a) => a.reveal)).toEqual(kept.map((d) => ({ kind: 'dashboard', id: d.id, project: d.project })));
+
+    // An earlier session of the bot's keeps nothing now, and a bot that keeps none has no chip.
+    act(() => root.render(header(false, bot)));
+    expect(chips()).toEqual([]);
+    act(() => root.render(header(true, { ...bot, dashboards: undefined })));
+    expect(chips()).toEqual([]);
+
+    // The panel of the bot while it has no session has them too.
+    act(() =>
+      root.render(
+        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
+      ),
+    );
+    expect(chips().map((c) => c.textContent)).toEqual(['Obligations dashboard', 'Release dashboard']);
 
     act(() => root.unmount());
     el.remove();

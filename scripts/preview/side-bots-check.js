@@ -59,8 +59,8 @@
       side()[1].click();
       await until(function () { return nav('Sessions').classList.contains('is-active') && /Security obligations/.test(title()); }, 5000, 'Sessions, on the bot');
 
-      // Its settings, from its chip.
-      all('.ca-sessinsp-links button').find(function (b) { return /bot:security/.test(b.textContent); }).click();
+      // Its settings, from its face.
+      all('.ca-panelhead .ca-botmark').find(function (b) { return /bot:security/.test(b.title); }).click();
       var page = await until(function () { return q('.ca-botdlg.is-page'); }, 5000, 'its settings');
       var body = q('.ca-win-body').getBoundingClientRect(), at = page.getBoundingClientRect();
       check('its settings take the place of the list and the panel, beside the sidebar', at.left >= q('.ca-side').getBoundingClientRect().right - 1 && Math.abs(at.height - body.height) < 2 && at.right > body.right - 20, JSON.stringify([at.left, at.right, at.height, body.height]));
@@ -73,7 +73,7 @@
       await until(function () { return !q('.ca-botdlg') && nav('PRs').classList.contains('is-active'); }, 3000, 'PRs, the settings left');
       side()[1].click();
       await until(function () { return /Security obligations/.test(title()); }, 5000, 'the bot again');
-      all('.ca-sessinsp-links button').find(function (b) { return /bot:security/.test(b.textContent); }).click();
+      all('.ca-panelhead .ca-botmark').find(function (b) { return /bot:security/.test(b.title); }).click();
       await until(function () { return q('.ca-botdlg'); }, 5000, 'its settings again');
       all('.ca-botdlg .ca-check input').find(function (i) { return /Quiet/.test(i.closest('label').textContent); }).click();
       side()[0].click();
@@ -89,7 +89,7 @@
       var expand = function () { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', code: 'KeyF', shiftKey: true, metaKey: true, bubbles: true, cancelable: true })); };
       expand();
       await until(function () { return q('.ca-win-body.is-panel-max'); }, 3000, 'the panel expanded');
-      all('.ca-sessinsp-links button').find(function (b) { return /bot:security/.test(b.textContent); }).click();
+      all('.ca-panelhead .ca-botmark').find(function (b) { return /bot:security/.test(b.title); }).click();
       var wide = await until(function () { return q('.ca-botdlg.is-page'); }, 5000, 'its settings, from the expanded panel');
       check('from an expanded panel its settings take the window', wide.getBoundingClientRect().width > q('.ca-win-body').getBoundingClientRect().width - 40, wide.getBoundingClientRect().width);
       button(wide, 'Delete bot…').click();

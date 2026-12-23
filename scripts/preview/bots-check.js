@@ -1,10 +1,10 @@
 // Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list under Bots (BotRows.tsx), a bot's session
 // with its helpers at work on its chip, which lists them under it, and a bot with no session as a
 // stand-in, which is no session; the
-// stand-in's panel is a session's with nothing said yet (its face, its name, its bot chip, which
+// stand-in's panel is a session's with nothing said yet (its name, and its face, which
 // opens its settings, whose Its work has what wakes it, its notes and its earlier sessions; an
 // empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
-// asking nothing of a session; a bot's session's header has a chip that says whose it is, with no
+// asking nothing of a session; a bot's session is headed by its face, which says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
 // work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, and
 // opens the bot's settings, where May wake sessions is off until you turn it on, and only while
@@ -43,14 +43,14 @@
       });
     })
     .then(function (panel) {
-      var chip = q('.ca-sessinsp-head .ca-botchip', panel);
+      var face = q('.ca-panelhead .ca-botmark', panel);
       check('its panel is a session’s, its title the bot’s name', /Release captain/.test((q('.ca-sessinsp-title', panel) || {}).textContent || ''));
-      check('its chip says what it’s named by', !!chip && /bot:release/.test(chip.textContent), panel.textContent.slice(0, 200));
+      check('its face says what it’s named by, and that it has no session', !!face && /^bot:release\nThe bot Release captain, with no session now/.test(face.title), face && face.title);
       check('its conversation says what starts one', /No session yet: what you write below starts one/.test((q('.ca-botinsp-empty', panel) || {}).textContent || ''));
       check('and its standing prompt is in its settings, not here', !q('.ca-schedinsp-prompt', panel) && !/release captain\. When/.test(panel.textContent));
       check('no session’s conversation is asked for', sent('session_page').every(function (a) { return !/^bot:/.test(a.key); }), JSON.stringify(sent('session_page').map(function (a) { return a.key; })));
-      chip.click();
-      return until(function () { return q('.ca-botdlg'); }, 5000, 'its settings, from its chip').then(function (dlg) {
+      face.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'its settings, from its face').then(function (dlg) {
         all('[role="tab"]', dlg).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
         return until(function () { return all('.ca-botdlg-work .ca-botface-notes')[0]; }, 5000, 'its work, with its notes');
       });
@@ -103,14 +103,14 @@
     })
     .then(function () {
       press(rowOf('claude:claude:api-openapi'));
-      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent) && /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its session’s bot chip');
+      return until(function () { return all('.ca-panelhead .ca-botmark').filter(function (c) { return /bot:security/.test(c.title); })[0]; }, 5000, 'its face over its session');
     })
-    .then(function (chip) {
-      check('its session’s chip says whose it is', /bot:security/.test(chip.textContent) && /Session 14/.test(chip.getAttribute('title') || ''), chip.textContent + ' / ' + chip.getAttribute('title'));
+    .then(function (face) {
+      check('its face says whose session it is, with how it stands at its corner', /^bot:security\nSession 14 of the bot/.test(face.title) && !!q('.ca-botmark-badge .ca-glyph', face), face.outerHTML.slice(0, 300));
       check('no line over its title says so', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot'));
       check('nor does it switch from its conversation to its bot', !q('.ca-botface-seg') && !q('.ca-botface-wrap'));
-      chip.click();
-      return until(function () { return q('.ca-botdlg'); }, 5000, 'its bot’s settings, from its chip');
+      face.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'its bot’s settings, from its face');
     })
     .then(function (dlg) {
       var work = all('[role="tab"]', dlg).filter(function (t) { return /Its work/.test(t.textContent); })[0];

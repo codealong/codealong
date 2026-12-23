@@ -5,10 +5,10 @@ import { botHandle, setBotArchived, triggersOf } from '../bots';
 import { agoPhrase } from '../format';
 import { WindowReport, errorText } from '../report';
 import type { Board, BotItem } from '../types';
-import type { BotPanelProps } from './BotFace';
+import { BotMark, type BotPanelProps } from './BotFace';
 import { BotConversation } from './BotConversation';
 import { QueueStrip } from './SessionPanel';
-import { Button, Dialog, Icon, SessionEmblem, headerMenu } from './primitives';
+import { Button, Dialog, Icon, headerMenu } from './primitives';
 
 export function BotArchiveDialog({ bot, board, machine, onClose }: { machine?: string; bot: BotItem; board: Board; onClose: () => void }) {
   const report = useContext(WindowReport);
@@ -66,7 +66,7 @@ export function ArchivedBotPanel({ bot, archivedAt, schedules, now, onMenu, repo
       <QueueStrip queue={queue} hotkeys={hotkeys} of="this bot" say="Messages and schedules are off"
         buttons={[{ label: 'Restore', inHead: 'main', title: `Restore ${bot.name}`, run: busy ? undefined : restore }]}
         head={{
-          mark: <SessionEmblem emblem={bot.face} of={bot.id} size={20} />,
+          mark: <BotMark bot={bot} face={bot.face} of={bot.id} none now={now} />,
           name: <h3 className="ca-sessinsp-title">{bot.name}</h3>,
           onMenu,
         }} />

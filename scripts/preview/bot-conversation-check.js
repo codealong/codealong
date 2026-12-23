@@ -27,40 +27,25 @@
       var log = q('.ca-botconv', panel);
       check('its conversation shows in place of its session’s record', !!log && !q('.ca-thread:not(.ca-botconv)', panel));
       var titleEl = q('.ca-panelhead-name > .ca-sessinsp-title', panel);
-      var statusEl = q('.ca-panelhead-name > .ca-botconv-status', panel);
-      var titleRect = titleEl && titleEl.getBoundingClientRect();
-      var statusRect = statusEl && statusEl.getBoundingClientRect();
-      check(
-        'its status is beside its name on the same row at the default panel width',
-        !!statusEl &&
-          /2 at work · 1 asks you/.test(statusEl.textContent || '') &&
-          titleEl.nextElementSibling === statusEl &&
-          statusRect.width >= 56 &&
-          statusRect.left >= titleRect.right &&
-          Math.abs(statusRect.top - titleRect.top) < 8,
-        JSON.stringify({ text: statusEl && statusEl.textContent, titleRect, statusRect }),
-      );
-      var buttons = q('.ca-panelhead .ca-hotkeys', panel).getBoundingClientRect();
-      var origStatus = statusEl && statusEl.textContent;
-      if (titleEl && statusEl) {
-        statusEl.textContent = '2 at work · 1 asks you · a PR to review · next sweep 9:00 · nothing else until the morning';
-        check('a long status gives way to its name, and to the head’s buttons', titleEl.scrollWidth <= titleEl.clientWidth && titleEl.getBoundingClientRect().width > 20 && statusEl.getBoundingClientRect().right <= buttons.left, JSON.stringify({ title: titleEl.getBoundingClientRect(), status: statusEl.getBoundingClientRect(), buttons }));
-        statusEl.textContent = origStatus;
-      }
-      var origTitle = titleEl && titleEl.textContent;
-      if (titleEl && statusEl) {
-        titleEl.textContent = 'Very long bot title that would otherwise consume the entire header row';
-        var longTitleRect = titleEl.getBoundingClientRect();
-        var longStatusRect = statusEl.getBoundingClientRect();
-        check(
-          'its status stays visible beside a long bot title',
-          longStatusRect.width >= 56 &&
-            longStatusRect.left >= longTitleRect.right &&
-            Math.abs(longStatusRect.top - longTitleRect.top) < 8,
-          JSON.stringify({ longTitleRect, longStatusRect }),
-        );
-        titleEl.textContent = origTitle;
-      }
+      var statusEl = q('.ca-panelhead-under > .ca-botconv-status', panel);
+      var face = q('.ca-panelhead .ca-botmark', panel);
+      var at = function (el) { return el.getBoundingClientRect(); };
+      // Under its name, starting where it does, on one line that stops short of the head's buttons.
+      var under = function () {
+        var name = at(titleEl), status = at(statusEl), buttons = at(q('.ca-panelhead .ca-hotkeys', panel));
+        return status.top >= name.bottom - 1 && Math.abs(status.left - name.left) < 1 && status.height < 20 && status.right <= buttons.left && name.right <= buttons.left;
+      };
+      var said = function () { return JSON.stringify({ name: at(titleEl), status: at(statusEl), face: at(face) }); };
+      check('its face is ahead of its name, larger than a session’s emblem', !!face && at(face).width >= 36 && at(face).right <= at(titleEl).left && Math.abs(at(face).top + at(face).bottom - at(titleEl).top - at(titleEl).bottom) < 3, said());
+      check('its status is under its name', !!statusEl && /2 at work · 1 asks you/.test(statusEl.textContent) && under(), said());
+      check('and clear of what’s under the head', at(statusEl).bottom <= at(q('.ca-sessinsp-head', panel).firstElementChild).top, said());
+      var origStatus = statusEl.textContent, origTitle = titleEl.textContent;
+      statusEl.textContent = '2 at work · 1 asks you · a PR to review · next sweep 9:00 · nothing else until the morning';
+      check('a long status takes no room of its name’s, nor of the head’s buttons', titleEl.scrollWidth <= titleEl.clientWidth && under(), said());
+      statusEl.textContent = origStatus;
+      titleEl.textContent = 'Very long bot title that would otherwise consume the entire header row';
+      check('a long name is cut short on its line, its status still under it', at(titleEl).height < 30 && under(), said());
+      titleEl.textContent = origTitle;
       // As narrow as a panel gets, and as it opens: its tools (PanelHead.css, SessionHeader.css) are
       // each in their own place.
       var crowded = [300, 380, 460].map(function (width) {
