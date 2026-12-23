@@ -51,7 +51,9 @@ impl Peers {
     }
 
     /// Adds what came after `after` of the session `own` to the page kept of it, when it goes on
-    /// from where that page ends. One that doesn't is left: it's still what was said until then.
+    /// from there. A window can have two reads out at once, both asked from where its page ended
+    /// then, so one that starts before the page's end and goes past it is taken too. One past a gap,
+    /// or an older answer that ends before it, is left: the page is still what was said until then.
     pub fn grow_page(&self, short: &str, own: &str, after: u64, newer: &Value) {
         let talk = Talk::Session(own);
         let _files = self.0.kept_files();
@@ -62,7 +64,8 @@ impl Peers {
             return;
         }
         let Some(mut page) = crate::store::read_or_default::<Option<Value>>(&path) else { return };
-        if may_keep(newer) && page["after"].as_u64() != Some(after) {
+        let ends = page["after"].as_u64();
+        if may_keep(newer) && (ends.is_none_or(|end| after > end) || newer["after"].as_u64() < ends) {
             return;
         }
         append(&mut page, newer);
@@ -173,9 +176,14 @@ fn items(page: &Value) -> &[Value] {
     page["items"].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// Adds `newer`'s items to `page` and takes on where it ends and whether it may be kept.
+/// Adds `newer`'s items to `page` and takes on where it ends and whether it may be kept. What the
+/// page has of the same places goes, as in the window (SessionThread.tsx `askNewer`): a harness
+/// reads a prompt that has no reply yet, or a reply still being written, again with what follows.
+/// The places of what an earlier session said are in that one's record, so those stay.
 fn append(page: &mut Value, newer: &Value) {
-    let mut all = items(page).to_vec();
+    let again: HashSet<u64> = items(newer).iter().filter_map(|i| i["cursor"].as_u64()).collect();
+    let stays = |i: &&Value| i["earlier"] == true || i["cursor"].as_u64().is_none_or(|c| !again.contains(&c));
+    let mut all: Vec<Value> = items(page).iter().filter(stays).cloned().collect();
     all.extend(items(newer).iter().cloned());
     if all.len() > MOST_ITEMS {
         // Cut where a line of its own record starts, which is where a page back can end
@@ -304,6 +312,42 @@ mod tests {
         leaves(&book, &mini);
         let kept = book.peers.kept_page(&short, s1).unwrap();
         assert_eq!((texts(&kept), &kept["before"], &kept["after"]), (vec!["One".to_string(), "Two".into()], &json!(7), &json!(20)));
+    }
+
+    /// What a read says again takes the place of what the page has of it: a prompt read again until
+    /// it has a reply (Claude Code), a reply read again as it's written (OpenCode).
+    #[test]
+    fn what_is_read_again_is_kept_once_as_it_was_last_read() {
+        let (mini, book, short) = linked_pair();
+        let (own, s1) = ("claude:claude:s1", Talk::Session("claude:claude:s1"));
+        let of = |said: &[(u64, &str)], after: u64| json!({ "items": said.iter().map(|(cursor, text)| json!({ "at": 1, "kind": "agent", "text": text, "cursor": cursor, "n": 0 })).collect::<Vec<_>>(), "before": null, "after": after, "mayKeep": true });
+        let mut first = of(&[(3, "Before it was copied"), (9, "Fix the retry")], 10);
+        first["items"][0]["earlier"] = json!(true);
+        book.peers.keep_page(&short, s1, &first);
+        book.peers.grow_page(&short, own, 10, &of(&[(9, "Fix the retry"), (10, "The lock")], 10));
+        book.peers.grow_page(&short, own, 10, &of(&[(9, "Fix the retry"), (10, "The lock is taken")], 10));
+        book.peers.grow_page(&short, own, 10, &of(&[(10, "The lock is taken twice."), (3, "Its own third line")], 20));
+        leaves(&book, &mini);
+        assert_eq!(texts(&book.peers.kept_page(&short, s1).unwrap()), ["Before it was copied", "Fix the retry", "The lock is taken twice.", "Its own third line"]);
+    }
+
+    /// Two reads out at once from the same place each land, as the window takes them, and the page
+    /// goes on from the later.
+    #[test]
+    fn a_kept_page_goes_on_through_reads_that_overlap() {
+        let (mini, book, short) = linked_pair();
+        let (own, s1) = ("claude:claude:s1", Talk::Session("claude:claude:s1"));
+        let of = |ends: &[u64]| json!({ "items": ends.iter().map(|e| page(&e.to_string(), *e)["items"][0].clone()).collect::<Vec<_>>(), "after": ends.last(), "mayKeep": true });
+        book.peers.keep_page(&short, s1, &page("10", 10));
+        book.peers.grow_page(&short, own, 10, &of(&[20]));
+        book.peers.grow_page(&short, own, 10, &of(&[20, 30]));
+        book.peers.grow_page(&short, own, 30, &of(&[40]));
+        // An answer that took longer, with less, and one past a gap.
+        book.peers.grow_page(&short, own, 10, &of(&[20, 30]));
+        book.peers.grow_page(&short, own, 50, &of(&[60]));
+        leaves(&book, &mini);
+        let kept = book.peers.kept_page(&short, s1).unwrap();
+        assert_eq!((texts(&kept), &kept["after"]), (["10", "20", "30", "40"].map(String::from).to_vec(), &json!(40)));
     }
 
     #[test]

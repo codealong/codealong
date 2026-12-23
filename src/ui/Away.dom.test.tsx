@@ -195,7 +195,7 @@ describe('the box of a session on a Mac that’s away', () => {
     // Nor does ⏎ send it.
     act(() => void same.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })));
     await settle();
-    expect(engine.sent('send_message')).toEqual([]);
+    expect(engine.sent('send_to_session')).toEqual([]);
     expect(box().value).toBe('Then try it under load');
     write('Then try it under load, twice');
     expect(readDraft(s.key)).toBe('Then try it under load, twice');
@@ -205,6 +205,26 @@ describe('the box of a session on a Mac that’s away', () => {
     expect(box().value).toBe('Then try it under load, twice');
     expect(send().disabled).toBe(false);
     writeDraft(s.key, '');
+  });
+
+  it('sends a skill written meanwhile as its harness names it, once the Mac has said which it has', async () => {
+    let there = false;
+    engine.answer('session_skills', () => {
+      if (!there) return unread();
+      return { folders: [], accounts: [{ account: 'codex', skills: [{ name: 'ship', description: 'Ships it', typed: true, byModel: true, written: { claude: '/ship', codex: '$ship' }, uses: 0, lastUsed: 0 }] }] };
+    });
+    engine.answer('send_to_session', () => ({ via: 'typed', note: '' }));
+    const s = remote({ key: '@mini:codex:codex:away-skill', harness: 'codex', account: 'codex' });
+    show(s, mini(GONE));
+    await settle();
+    write('/ship the retry');
+    await settle();
+    there = true;
+    show(s, mini(HERE));
+    await settle();
+    act(() => send().click());
+    await settle();
+    expect(engine.sent('send_to_session').map((a) => a.text)).toEqual(['$ship the retry']);
   });
 
   it('says you can write ahead, an answer to one that asks, and until when', async () => {
