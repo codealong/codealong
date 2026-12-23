@@ -8806,7 +8806,12 @@ about?: string | null, output?: string | null,
  * fetches the full output on demand when the call is expanded (`SESSION_TOOL_OUTPUT`). Macs
  * before 2026-12-10 sent none.
  */
-outputClipped?: boolean, failed: boolean, 
+outputClipped?: boolean, 
+/**
+ * A call that failed, or on a reply of the agent's, the error that ended its turn, which its
+ * harness writes as one.
+ */
+failed: boolean, 
 /**
  * This reply can only be copied through the end of its turn.
  */

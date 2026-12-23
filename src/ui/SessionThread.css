@@ -249,6 +249,24 @@
   color: var(--ink-3);
   font: var(--type-meta);
 }
+/* What ended a turn, which its harness writes as the agent's reply (Claude Code's API errors). */
+.ca-thread-error {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  justify-self: start;
+  padding: var(--space-1) 10px;
+  border-radius: var(--radius-md);
+  background: var(--alert-tint);
+  color: var(--alert);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.ca-thread-error > .ca-icon {
+  flex: none;
+  align-self: start;
+  margin-top: 1.5px;
+}
 /* A message copied from its menu, marked for a moment (SessionThread.tsx), and the line under it
    when it couldn't be. */
 .ca-thread-said.is-copied {

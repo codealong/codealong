@@ -123,6 +123,12 @@ describe('foldTurns', () => {
     expect(stopped.map((r) => r.kind)).toEqual(['item', 'item']);
   });
 
+  it('keeps an agent’s last words in view over the error that ended its turn', () => {
+    const items = [step('you', { at: MIN }), call('a'), step('agent', { at: 2 * MIN, text: 'Sizing is done.' }), call('b'), step('agent', { at: 3 * MIN, text: 'API Error: 529 Overloaded.', failed: true })];
+    const rows = foldTurns(rowsOf(items, 'folded'), { mode: 'folded', active: false });
+    expect(rows.map((r) => (r.kind === 'item' ? r.item.text : r.kind))).toEqual(['you', 'turn', 'Sizing is done.', 'Bash · `ls`', 'API Error: 529 Overloaded.']);
+  });
+
   it('says when under the calls that follow an agent’s last words, not between the two', () => {
     const items = [step('you', { at: MIN }), step('agent', { at: 2 * MIN }), call('a'), call('b'), step('you', { at: 3 * MIN }), step('agent', { at: 4 * MIN })];
     const rows = rowsOf(items, 'folded');

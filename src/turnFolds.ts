@@ -302,11 +302,11 @@ export function foldTurns(
       out.push(...seg);
       return;
     }
-    // Find the final drawn assistant reply in this segment.
+    // Find the final drawn assistant reply in this segment: its last words, not the error that ended it.
     let finalIdx = -1;
     for (let i = seg.length - 1; i >= 0; i--) {
       const r = seg[i];
-      if (r.kind === 'item' && r.item.kind === 'agent' && !undrawn(r.item)) {
+      if (r.kind === 'item' && r.item.kind === 'agent' && !r.item.failed && !undrawn(r.item)) {
         finalIdx = i;
         break;
       }

@@ -626,6 +626,8 @@ pub struct Item {
     /// before 2026-12-10 sent none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub output_clipped: bool,
+    /// A call that failed, or on a reply of the agent's, the error that ended its turn, which its
+    /// harness writes as one.
     #[serde(default)]
     pub failed: bool,
     /// This reply can only be copied through the end of its turn.

@@ -141,7 +141,7 @@ const newerReads = (key: string): NewerReads => ({ key, ready: false, asked: 0, 
  *  you ran with what they printed, the page a call made, and the files a call sent you, by what
  *  it said of them and their names. Of your answers to questions, what you answered: a question's
  *  header beside it would run into it. */
-const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-brief, .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-present-caption, .ca-present .ca-midcut, .ca-present .ca-fileline-name, .ca-foldercard-name';
+const FIND_IN = '.ca-thread-you:not(.ca-thread-answers), .ca-thread-brief, .ca-thread-error, .ca-thread-answer, .ca-thread-agent, .ca-thread-codealong, .ca-thread-note, .ca-thread-toollabel, .ca-thread-tooldetail, .ca-thread-ran, .ca-thread-madetitle, .ca-present-caption, .ca-present .ca-midcut, .ca-present .ca-fileline-name, .ca-foldercard-name';
 
 /** Who spoke last, and when the last step was (0 when its record didn't say). */
 export interface Speaker {

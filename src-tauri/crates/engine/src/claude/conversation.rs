@@ -93,7 +93,9 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                     Some("text") => {
                         let t = p.get("text").and_then(Value::as_str).unwrap_or("").trim();
                         if !t.is_empty() {
-                            out.push(item(at, "agent", t));
+                            // What ended its turn, which Claude Code writes as a reply of the agent's.
+                            let failed = v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
+                            out.push(Item { failed, ..item(at, "agent", t) });
                         }
                     }
                     Some("tool_use") => {
@@ -1246,6 +1248,19 @@ mod tests {
 
     /// A call that reads or changes a file names it on its line, as a full path, for the panel to
     /// open: a relative one is from the folder the line ran in. Other calls name none.
+    #[test]
+    fn an_error_that_ended_a_turn_isnt_the_agents_words() {
+        let said = |error: Option<bool>| {
+            let mut v = serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "API Error: 529 Overloaded." }] } });
+            if let Some(e) = error {
+                v["isApiErrorMessage"] = e.into();
+            }
+            let items = conversation_items(&v, 0);
+            (items[0].kind, items[0].failed)
+        };
+        assert_eq!((said(Some(true)), said(Some(false)), said(None)), (("agent", true), ("agent", false), ("agent", false)));
+    }
+
     #[test]
     fn a_command_says_what_it_is_for_as_its_call_did() {
         let about = |input: Value| {
