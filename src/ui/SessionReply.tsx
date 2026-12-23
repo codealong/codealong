@@ -446,9 +446,9 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const team = usePromptMentions(aside ? undefined : project, s.key, text, setText);
   const mention = typedAt(text, Math.min(caret, text.length));
   // The session's skills, read once a slash is typed (its worktree's and its account's, on the
-  // device it runs on).
+  // device it runs on, once that can be asked: one typed while it's away is sent after).
   const slash = !!mention || mentionsIn(text).length > 0;
-  const skills = sessionSkills(useSessionSkills(s.key, slash), s.harness);
+  const skills = sessionSkills(useSessionSkills(s.key, slash && !away), s.harness);
 
   const canSendDone = doneCommandRefused(s, { aside, waiting: !!waiting, hasPrompt: true }) === null;
 
