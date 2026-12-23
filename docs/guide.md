@@ -8437,16 +8437,20 @@ Archiving is off by default for every project. Define one or more named destinat
 `archive = { target = "<name>" }` on `[[projects]]` (or in **Settings › Projects**).
 
 - **Safety & isolation:** Sessions on boundary-group accounts are excluded unless
-  `include_boundary = true` is set on the project. Strict project containment refuses sessions whose
-  `cwd` or `work` folders cross outside the project or into `exclude_repos`. Shared harness SQLite
-  databases (`opencode.db`, Cursor `state.vscdb`, Antigravity `conversation_summaries.db`) are never
-  uploaded whole—only the target session's own rows/transcripts are extracted.
+  `include_boundary = true` is set on the project. Project isolation refuses sessions whose `cwd`,
+  `work` folders, or exported transcript paths cross into another project's folders or lanes,
+  hidden or chat lanes, or a repository excluded by `only_repos`/`exclude_repos` (paths belonging
+  to no project, such as `/tmp`, and removed worktrees of the same project remain eligible). Shared
+  harness SQLite databases (`opencode.db`, Cursor `state.vscdb`, Antigravity
+  `conversation_summaries.db`) are never uploaded whole—only the target session's own
+  rows/transcripts are extracted.
 - **Client-side redaction:** Before compression or upload, Codealong scrubs built-in high-precision
   secret patterns (cloud keys, GitHub/Anthropic/OpenAI/Slack/Stripe tokens, PEM private keys, JWTs,
-  URL credentials), exact literal secret values from gitignored `.env*` files in the worktree, and
-  optional per-project regexes, replaces inline base64 images with placeholders (unless
-  `include_images = true`), and normalizes the local home path to `~`. Setting `redact = "quarantine"`
-  refuses upload when a high-severity secret matches.
+  URL credentials), exact literal secret values from gitignored `.env*` files in the worktree
+  (remembering seen values per project in the OS secret store so later rebuilds still scrub rotated
+  or deleted `.env` secrets), and optional per-project regexes, replaces inline base64 images with
+  placeholders (unless `include_images = true`), and normalizes the local home path to `~`. Setting
+  `redact = "quarantine"` refuses upload when a high-severity secret matches.
 - **Immutable write-only layout:** Content-addressed blobs go to
   `<prefix>/project=<slug>/blobs/<sha256>.<ext>.gz` and each revision writes a new manifest at
   `<prefix>/project=<slug>/snapshots/dt=YYYY-MM-DD/<session_uid>/rev-<nnnn>-<ts>.manifest.json`
