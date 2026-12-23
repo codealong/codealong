@@ -9,7 +9,7 @@
 
 use codealong_peer::sharing::{SharedPage, SharedSession, SharedWorktree};
 use serde::Serialize;
-use crate::model::{Checks, Helper, Lane, Merge, Pr, Session, Status, TeammateTag};
+use crate::model::{Checks, Emblem, Helper, Lane, Merge, Pr, Session, Status, TeammateTag};
 use crate::transcript::{WireItem, WirePage};
 use super::team::TeamSessions;
 
@@ -158,10 +158,19 @@ fn session(f: &TeamSessions, w: &SharedWorktree, s: &SharedSession) -> Session {
         status_since: Some(s.at),
         excerpt: if f.offline { Some(match said { Some(said) => format!("{said} · offline"), None => format!("{} is offline", f.name) }) } else { said },
         branch: w.branch.clone(),
+        emblem: s.emblem.as_ref().and_then(emblem),
         helper: s.parent.as_ref().map(|p| Helper { parent: Some(Key::of(&f.room, &f.owner, p)), ..Helper::default() }),
         // The key isn't a harness's (`Session::key_for`), so nothing that acts on a session finds it.
         ..Session::shared(&key, &s.id)
     }
+}
+
+/// What of an emblem from another person's computer is one: an emoji, a picture by a name Codealong
+/// keeps pictures under, and a few words for its tooltip.
+fn emblem(e: &Emblem) -> Option<Emblem> {
+    let emoji = e.emoji.as_deref().and_then(|e| crate::emblems::one_emoji(e).ok());
+    let picture = e.picture.clone().filter(|p| crate::attachments::valid_image(p));
+    (emoji.is_some() || picture.is_some()).then(|| Emblem { emoji, picture, name: crate::util::clip(&e.name, 60) })
 }
 
 /// A teammate's shared turns as a page of a conversation, their prompts and their agent's
@@ -188,7 +197,7 @@ mod tests {
     use codealong_peer::sharing::{SharedPull, SharedTurn};
 
     fn shared(id: &str, status: Status, at: i64) -> SharedSession {
-        SharedSession { id: id.into(), title: Some(format!("Work {id}")), status, at, parent: None, conversation: true }
+        SharedSession { id: id.into(), title: Some(format!("Work {id}")), status, at, parent: None, conversation: true, emblem: None }
     }
 
     fn feed(owner: &str, person: &str, name: &str, sessions: Vec<SharedSession>) -> TeamSessions {
@@ -254,6 +263,16 @@ mod tests {
         assert_eq!(s[1].helper.as_ref().and_then(|h| h.parent.as_deref()), Some("team:r1:m:a"));
         assert_eq!(s[0].excerpt.as_deref(), Some("Maya is offline"));
         assert_eq!(s[1].excerpt.as_deref(), Some("Waiting on Maya · offline"));
+    }
+
+    #[test]
+    fn a_session_shows_the_emblem_its_owner_sees_and_nothing_that_isnt_one() {
+        let emblem = |emoji: Option<&str>, picture: Option<&str>| Some(Emblem { emoji: emoji.map(String::from), picture: picture.map(String::from), name: "t rex".into() });
+        let whole = emblem(Some("🦖"), Some("0123456789abcdef.png"));
+        let given = [whole.clone(), emblem(Some("🦖"), Some("../config.toml")), emblem(Some("Not an emoji"), Some("0123456789abcdef.png")), emblem(Some("Not an emoji"), None), None];
+        let got = lanes(&[feed("m", "maya", "Maya", given.iter().enumerate().map(|(n, e)| SharedSession { emblem: e.clone(), ..shared(&format!("s{n}"), Status::Idle, 1) }).collect())]);
+        let shown: Vec<_> = got.lanes[0].sessions.iter().map(|s| s.emblem.clone()).collect();
+        assert_eq!(shown, [whole, emblem(Some("🦖"), None), emblem(None, Some("0123456789abcdef.png")), None, None]);
     }
 
     #[test]

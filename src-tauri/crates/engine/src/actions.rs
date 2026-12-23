@@ -44,7 +44,7 @@ use lifecycle::*;
 use prompts::*;
 use session::*;
 
-pub use device::{image_from, picture_from};
+pub use device::{fetched_image, image_from, kept_picture, picture_from};
 pub use files::{pull, Present, Pulled, PRESENT};
 #[cfg(test)]
 pub(crate) use files::pull_to;
@@ -1642,6 +1642,24 @@ mod tests {
         assert_eq!(big.unwrap_err(), "poster.png is over 20 MB, too big to show here.");
         let away = whole_picture("/tmp/kestrel/after.png", |_| Err("Atlas mini isn't connected.".to_string()));
         assert_eq!(away.unwrap_err(), "Atlas mini isn't connected.");
+    }
+
+    /// One of your machines' or a teammate's: whoever has it is asked once.
+    #[test]
+    fn an_image_from_another_machine_is_asked_for_once_and_kept() {
+        let images = crate::fixtures::scratch("fetched-i");
+        let bytes = b"\x89PNG\r\n\x1a\nspool";
+        // Its name is its bytes', wherever it's kept.
+        let path = crate::attachments::keep_image_in(&crate::fixtures::scratch("fetched-there"), bytes).unwrap();
+        let mut asked = 0;
+        for _ in 0..2 {
+            fetched_into(&images, "maya", &path, || { asked += 1; Ok(api::Image { data: data_encoding::BASE64.encode(bytes), mime: "image/png".into() }) }).unwrap();
+        }
+        assert_eq!((asked, std::fs::read(images.join(path.trim_start_matches("images/"))).unwrap()), (1, bytes.to_vec()));
+        let away = fetched_into(&images, "maya", "images/0123456789abcdef.png", || Err("Their computer is offline.".into()));
+        assert_eq!(away.unwrap_err(), "Their computer is offline.");
+        let words = fetched_into(&images, "maya", "images/0123456789abcdef.png", || Ok(api::Image { data: data_encoding::BASE64.encode(b"words"), mime: "image/png".into() }));
+        assert_eq!(words.unwrap_err(), "That isn't an image a window can show.");
     }
 
     #[test]

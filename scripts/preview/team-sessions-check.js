@@ -1,4 +1,4 @@
-// @fixture-run: PREVIEW_INIT=scripts/preview/team-sessions-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/team-sessions-check.js
+// @fixture-run: PREVIEW_EMBLEMS=drawn PREVIEW_INIT=scripts/preview/team-sessions-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/team-sessions-check.js
 // Teammates' sessions are rows like yours with their name on a badge, listed only once picked
 // (Mine is where it starts), and open in the session's own panel, read only, its box writing a
 // comment for the team. Comments show in the conversation, yours on your own sessions too.
@@ -36,6 +36,11 @@
   pick('All');
   await waitFor(function () { return badges().length === 2 && own() > 0; });
   check('All lists yours and every teammate’s', badges().sort().join() === 'Maya,Sam');
+  function emblem(title) {
+    return all('.ca-lane.is-agent').find(function (r) { return r.textContent.includes(title); }).querySelector('.ca-emblem');
+  }
+  await waitFor(function () { return emblem('Review account setup').naturalWidth === 64; }, null, 'the picture beside Sam’s session');
+  check('theirs show their emblems, a picture or an emoji, as yours do', /spool\.png$/.test(emblem('Review account setup').getAttribute('src')) && emblem('Verify invoice totals').textContent === '🧾');
   check('listing them reads the conversation of none but one shown', window.teamReads.every(function (r) { return !q('.ca-lane.is-selected') || r.key !== 'team:Kestrel:laptop:helper'; }));
 
   function seenMaya() { return window.teamPosts.some(function (w) { return w.change.kind === 'seen' && w.change.ids.indexOf('mc1') >= 0; }); }
@@ -51,6 +56,7 @@
   check('its conversation is read by its team key', !!read);
   await waitFor(function () { return q('.ca-sessinsp .ca-thread') && q('.ca-sessinsp .ca-thread').textContent.includes('account flow is wired up'); });
   check('the panel is the session’s own, with their name where Open in goes', !!q('.ca-sessinsp-tools .ca-devbadge.is-teammate') && !all('.ca-sessinsp-tools button').some(function (b) { return /^Open/.test(b.textContent); }));
+  check('and their emblem beside its title', q('.ca-sessinsp-top > .ca-emblem')?.title === 'spool');
   check('their prompt says whose it is', q('.ca-sessinsp .ca-thread').textContent.includes('Sam'));
   check('a comment shows in the conversation', !!q('.ca-sessinsp .ca-comment') && q('.ca-sessinsp .ca-comment').textContent.includes('invite step'));
   check('nothing to send its agent', !all('.ca-sessinsp textarea').some(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }));

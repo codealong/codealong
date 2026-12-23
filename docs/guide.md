@@ -437,7 +437,8 @@ that starts sessions has an emblem of its own, and its sessions show that instea
 shows wherever the session's title does: its rows, its header, the floating bar's and the notch's
 pills, cards on the canvas and the desktop, the list of what waits on you, and the quick panel's
 rows and Jev's suggestions to send to it there, with what it is as its tooltip. Emblems are kept in `emblems.json`, the pictures with the kept images, and your other
-devices show the ones each Mac gave its sessions.
+devices show the ones each Mac gave its sessions. So do your teammates, for the sessions whose
+titles you share with them (*What others can see*).
 
 An agent can give a session one of its own, itself (`me`) or another, on any of your Macs, as it
 can rename one: `codealong session emblem <session> --emoji 🦜` any one emoji, not only those
@@ -7393,8 +7394,9 @@ delivery, Codealong cancels the queued message when it learns of the change.
 ### What others can see
 
 By default, starting or joining a team shares repositories, branches, PR numbers and checks,
-session status, activity times, titles and conversation text from this computer. Sharing
-begins on admission. You can choose activity, titles and text separately in **Sharing**.
+session status, activity times, titles, emblems and conversation text from this computer. Sharing
+begins on admission. You can choose activity, titles and text separately in **Sharing**;
+an emblem goes with its session’s title, since it's picked from the title and first prompt.
 Agents on teammates’ computers can read shared session summaries, including branch names
 and any titles you share. Agents may send those details to their model providers. The
 team command doesn’t give them access to your conversation text.
@@ -7402,7 +7404,7 @@ To let teammates tell when they're on the same work as your bots, choose **List 
 sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
 It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary group's accounts
 (*Boundary groups*), each with its title, repository, branch, PR, status and activity time. Their
-conversations never open, and a bot's own conversation, reviews of pull requests and headless runs
+conversations never open, their emblems aren't shown, and a bot's own conversation, reviews of pull requests and headless runs
 stay off the list. For you to see a teammate's, they choose it on their computer.
 Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
@@ -7424,8 +7426,10 @@ sessions beside yours, or pick **Mine** again to leave yours out and see only th
 lists yours and every teammate's. Picking the one name that's left keeps it. The choice is
 remembered on this computer, and the same person's linked computers are one name.
 
-A teammate's session is a row like yours, under the same headings, with their name on a badge
-where another of your machines would show its name. None of theirs is ever **Needs you** or
+A teammate's session is a row like yours, under the same headings, with its emblem if it has one
+and their name on a badge where another of your machines would show its name. A drawn emblem's
+picture comes from their computer once and is kept here; until it's come, while they're offline
+say, the row shows its emoji or none. None of theirs is ever **Needs you** or
 **Your turn**: theirs waits on them, not you. Their agent at work is **Working**, and the rest
 are **Idle**, saying what they wait on (*Waiting on Sam*, *Finished, for Sam to look at*). A
 helper waits under its session, on its helpers chip, as yours do. Rows from a computer that's

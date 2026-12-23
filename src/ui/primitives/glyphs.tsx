@@ -3,7 +3,7 @@
 import type { AriaRole, CSSProperties } from 'react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { imageUrl } from '../../api';
-import { shortOf } from '../../devices';
+import { pictureFrom } from '../../teammates';
 import { withTimes } from '../../format';
 import { archivedShows, laneWaits, listedStatus, setAside, waitingHelpersWords, waitingOnHelpers, waitsInBackground } from '../../lanes';
 import { hearingShows } from '../../listening';
@@ -130,16 +130,16 @@ export function Mark({ size = 16, status = 'idle' }: { size?: number; status?: L
   );
 }
 
-/** How long a picture on another Mac that didn't load waits before it's asked for again, the
- *  last again and again: that Mac may have been away. */
+/** How long a picture on another machine that didn't load waits before it's asked for again, the
+ *  last again and again: that machine may have been away. */
 const EMBLEM_AGAIN_MS = [15_000, 60_000, 300_000];
 
 /** A session's or a schedule's emblem (emblems.rs): the emoji Jev picked, or the picture an account
- *  drew, which loads from the Mac the session is on (`of`, its key). Its name is its tooltip; it says
+ *  drew, which loads from the machine the session is on (`of`, its key), a teammate's too. Its name is its tooltip; it says
  *  nothing a row doesn't, so a reader passes over it. Nothing when it has none, and a picture
  *  that doesn't load gives way to its emoji, when it has one, until it's asked for again. */
 export function SessionEmblem({ emblem, of, size = 16 }: { emblem?: Emblem; of: string; size?: number }) {
-  const from = shortOf(of);
+  const from = pictureFrom(of);
   // The picture that didn't load, so a new one is tried, and how many times it was asked again.
   const [failed, setFailed] = useState<string | null>(null);
   const [again, setAgain] = useState(0);

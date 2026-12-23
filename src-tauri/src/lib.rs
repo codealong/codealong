@@ -136,12 +136,13 @@ impl Floating {
 }
 
 /// Serves kept images to the windows at `codealong-image://localhost/<name>`, and those a session
-/// on another device refers to at `…/<name>?from=<its short id>`: kept here once that device has
-/// sent them (`actions::image_from`). Only names Codealong made are read, so nothing outside the
+/// on another device refers to at `…/<name>?from=<its short id>`, or the picture beside a
+/// teammate's at `…/<name>?from=<its key>`: kept here once that machine has sent them
+/// (`actions::fetched_image`). Only names Codealong made are read, so nothing outside the
 /// images folder can be.
 fn serve_image( request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     let name = request.uri().path().trim_start_matches('/').to_string();
-    let from = request.uri().query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("from="))).map(String::from);
+    let from = image_whose(request.uri().query());
     std::thread::spawn(move || {
         let path = format!("{}{name}", attachments::IMAGES);
         let here = attachments::locate(&path).and_then(|p| std::fs::read(p).ok());
@@ -165,6 +166,13 @@ fn serve_image( request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSch
             r
         }));
     });
+}
+
+/// Whose image a window asks for (`from`), as api/todos.ts `imageUrl` writes it: a teammate's
+/// session's key has colons, which come escaped.
+fn image_whose(query: Option<&str>) -> Option<String> {
+    let from = query?.split('&').find_map(|p| p.strip_prefix("from="))?;
+    urlencoding::decode(from).ok().map(|v| v.into_owned())
 }
 
 /// The app's own appearance for a theme: `None` lets macOS decide. Window chrome, native menus
@@ -960,6 +968,14 @@ mod tests {
         assert_eq!(find_moved_copy(&board, from, None, &before).as_deref(), Some("codex:b:carried"));
         lane.sessions[1] = model::Session { archived: true, ..carried };
         assert_eq!(find_moved_copy(&model::Board { lanes: vec![lane], ..model::Board::default() }, from, None, &before), None);
+    }
+
+    #[test]
+    fn an_image_is_asked_of_the_machine_or_the_teammates_session_the_page_names() {
+        // As api/todos.ts `imageUrl` writes them: `encodeURIComponent` escapes a key's colons.
+        assert_eq!(image_whose(Some("from=a1b2c3d4e5")).as_deref(), Some("a1b2c3d4e5"));
+        assert_eq!(image_whose(Some("from=team%3Ar1%3Alaptop%3As1&again=2")).as_deref(), Some("team:r1:laptop:s1"));
+        assert_eq!((image_whose(None), image_whose(Some("again=1"))), (None, None));
     }
 
     #[test]

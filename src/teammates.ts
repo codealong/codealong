@@ -9,6 +9,7 @@
 // picked). These are its rules.
 
 import type { Reveal } from './api';
+import { shortOf } from './devices';
 import { ALL_PROJECTS } from './quick';
 import type { Lane } from './types';
 
@@ -32,6 +33,13 @@ export function teamKeyOf(key: string): { room: string; owner: string; id: strin
   if (!isTeammateKey(key)) return null;
   const parts = key.slice(TEAM_PREFIX.length).split(':');
   return parts.length === 3 && parts.every(Boolean) ? { room: parts[0], owner: parts[1], id: parts[2] } : null;
+}
+
+/** Where the picture beside a session is asked for when it isn't here (api `imageUrl`): the short id
+ *  of the machine of yours it's on, or a teammate's session's own key, by which their computer
+ *  finds it. None for one here. */
+export function pictureFrom(key: string): string | null {
+  return isTeammateKey(key) ? key : shortOf(key);
 }
 
 /** The key a teammate's session is listed by (teamlanes.rs `Key::of`). */

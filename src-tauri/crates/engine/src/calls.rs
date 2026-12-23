@@ -1910,10 +1910,15 @@ calls! {
         c.engine.zoom(step).map_err(words)
     }
 
-    /// Fetches an image a session on another device refers to, and keeps it here for the windows
-    /// to show (actions.rs `image_from`, lib.rs `serve_image`).
+    /// Fetches an image a session on another device refers to, or the picture beside a teammate's
+    /// (`device`, its key), and keeps it here for the windows to show (actions.rs `fetched_image`,
+    /// lib.rs `serve_image`).
     fn image_from(c, device: String, path: String) -> Result<(), String> {
-        actions::image_from(&c.engine, &c.peers, &device, &path).map(|_| ())
+        if let Some(k) = crate::sharing::teamlanes::Key::parse(&device) {
+            team_caller(c)?;
+            return actions::fetched_image(&k.owner, &path, || crate::sharing::network::picture(&c.engine, &k).map_err(words));
+        }
+        actions::image_from(&c.engine, &c.peers, &device, &path)
     }
 
     /// Fetches a picture a session on another device shows in the item at `(cursor, n)`, by the
@@ -1998,7 +2003,7 @@ mod tests {
         let running = || vec![crate::sharing::team::TeamSessions {
             project: "P".into(), room: "r".into(), owner: "o".into(), person: "p".into(), name: "Sam".into(), offline: false,
             worktrees: vec![SharedWorktree { id: "w".into(), repo: "northwind/shop".into(), branch: None, pr: None,
-                sessions: vec![SharedSession { id: "s".into(), title: Some("Checkout retry".into()), status: model::Status::Working, at: 1, parent: None, conversation: false }] }],
+                sessions: vec![SharedSession { id: "s".into(), title: Some("Checkout retry".into()), status: model::Status::Working, at: 1, parent: None, conversation: false, emblem: None }] }],
         }];
         assert_eq!(teammates_for(&c, running)[0].sessions[0].key, "team:r:o:s");
         // An agent, a process that can't be told, and one that's no window of Codealong's: nobody.
