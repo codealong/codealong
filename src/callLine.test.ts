@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { callLine, commandOf, phrasesOf, whyFailed } from './callLine';
-import { shownText } from './threadFind';
-import type { ToolCall } from './turnFolds';
+import { pageHits, shownText } from './threadFind';
+import { rowsOf, turnMatchesFind, type ToolCall } from './turnFolds';
 import type { TranscriptItem } from './types';
 
 const tool = (text: string, more: Partial<TranscriptItem> = {}): TranscriptItem => ({ at: 0, kind: 'tool', text, failed: false, cursor: 0, n: 0, ...more });
@@ -24,15 +24,41 @@ describe('a command on its line', () => {
     expect(commandOf('CI=1 npm test')).toBe('CI=1 npm test');
     expect(commandOf('cd ~/projects/web')).toBe('cd ~/projects/web');
     expect(commandOf('cd web || exit 1')).toBe('cd web || exit 1');
+    // The words a script goes over, and a folder that isn't the next line.
+    expect(commandOf('set -- a b\nfor f; do echo $f; done')).toBe('set -- a b for f; do echo $f; done');
+    expect(commandOf('cd\nls; pwd')).toBe('cd ls; pwd');
   });
 
   it('says what it is for ahead of it, as its agent said it', () => {
-    expect(callLine(ran('cd web && npm test', 'Run the tests'))).toEqual({ words: 'Run the tests', command: 'npm test', about: true });
-    expect(callLine(ran('cd web && npm test'))).toEqual({ words: 'Bash · ', command: 'npm test', about: false });
-    expect(callLine(tool('ToolSearch'))).toEqual({ words: 'ToolSearch', command: null, about: false });
+    expect(callLine(ran('cd web && npm test', 'Run the tests'))).toEqual({ words: 'Run the tests', command: 'npm test', wrong: null, code: null, about: true });
+    expect(callLine(ran('cd web && npm test'))).toEqual({ words: 'Bash · ', command: 'npm test', wrong: null, code: null, about: false });
+    expect(callLine(tool('ToolSearch'))).toEqual({ words: 'ToolSearch', command: null, wrong: null, code: null, about: false });
     // ⌘F reads it as it shows.
     expect(shownText(ran('cd web && npm test', 'Run the tests'))).toBe('Run the tests npm test');
     expect(shownText(ran('cd web && npm test'))).toBe('Bash · npm test');
+  });
+});
+
+describe('a command that failed', () => {
+  const git = { ...ran('git log -n 5', 'Read the latest commits'), id: 'g' };
+  const result: TranscriptItem = { ...tool(''), kind: 'result', id: 'g', failed: true, output: 'Exit code 128\nfatal: not a git repository' };
+
+  it('says what went wrong in its command’s place, where its output does', () => {
+    expect(callLine(git, result)).toEqual({ words: 'Read the latest commits', command: null, wrong: 'fatal: not a git repository', code: '128', about: true });
+    // Nothing in its output says: its command stays, with the code. So does one's with no words.
+    expect(callLine(git, { ...result, output: 'Exit code 1\n12 files' })).toEqual({ words: 'Read the latest commits', command: 'git log -n 5', wrong: null, code: '1', about: true });
+    expect(callLine(ran('git log -n 5'), result)).toMatchObject({ command: 'git log -n 5', wrong: null, code: '128' });
+    // A harness that has the output on the call itself.
+    expect(callLine({ ...git, failed: true, output: 'fatal: not a git repository' })).toMatchObject({ wrong: 'fatal: not a git repository', code: null });
+  });
+
+  it('is found by ⌘F as it shows, in a fold and on a page further back', () => {
+    const [said, command] = [/not a git repository/, /git log/];
+    expect(shownText(git, result)).toBe('Read the latest commits fatal: not a git repository');
+    expect([said, command].map((p) => pageHits(new RegExp(p, 'g'), [git, result]))).toEqual([1, 0]);
+    const fold = rowsOf([git, result, ran('ls', 'List the folder')], 'folded');
+    expect(fold.map((r) => r.kind)).toEqual(['tools']);
+    expect([said, command].map((p) => turnMatchesFind(fold, p))).toEqual([true, false]);
   });
 });
 

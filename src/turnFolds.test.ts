@@ -65,6 +65,10 @@ describe('rowsOf in compact vs detailed modes', () => {
     expect(kinds(items.slice(0, 4))).toEqual(['tools', 'item']);
     expect(kinds([...items.slice(0, 4), step('you')])).toEqual(['tools', 'item', 'item']);
     expect(kinds([...items.slice(0, 4), step('agent')])).toEqual(['tools', 'item']);
+    // Of two run together, the first that failed isn't gone on from by the second.
+    const together = [call('a'), call('b'), step('result', { id: 'a', failed: true }), step('result', { id: 'b' })];
+    expect(kinds(together)).toEqual(['item', 'item']);
+    expect(kinds([...together, step('agent')])).toEqual(['tools', 'item']);
     // Zen shows no other call, so it shows each one that failed.
     expect(rowsOf(items, 'zen').map((r) => r.kind)).toEqual(['tools', 'item', 'item']);
 

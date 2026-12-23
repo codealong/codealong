@@ -9,7 +9,7 @@ import type { TranscriptItem } from './types';
 
 /** What a command only sets up: the folder it goes to, its shell's options, a name it gives
  *  something. A value that runs a command of its own (`$(…)`) is work, and stays. */
-const SETUP = /^(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)|set\s+[-+][^\n;&|]*|(?:export\s+)?[A-Za-z_]\w*=(?:"(?:[^"$`]|\$(?!\())*"|'[^']*'|(?:[^\s;&|"'`$()]|\$(?!\())*))[ \t]*(?:&&|;|\n)\s*/;
+const SETUP = /^(?:cd[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|]+)|set[ \t]+[-+][A-Za-z][^\n;&|]*|(?:export\s+)?[A-Za-z_]\w*=(?:"(?:[^"$`]|\$(?!\())*"|'[^']*'|(?:[^\s;&|"'`$()]|\$(?!\())*))[ \t]*(?:&&|;|\n)\s*/;
 
 /** As much of a command as a line can show. */
 const COMMAND_MAX = 240;
@@ -25,18 +25,24 @@ export function commandOf(input: string): string {
 }
 
 /** The parts of a call's line: `words` as Markdown's inline code reads, then the `command` it
- *  ran, when it's one. `about` when the words are the agent's own for what the command is for. */
+ *  ran, when it's one, or in its place what went `wrong`, for one that says what it's for
+ *  (`about`: the words are its agent's own for it). `code`: what a failed one exited with. */
 export interface CallLine {
   words: string;
   command: string | null;
+  wrong: string | null;
+  code: string | null;
   about: boolean;
 }
 
-export function callLine(it: TranscriptItem): CallLine {
+/** What a call's line shows, and what ⌘F finds in it (threadFind.ts), from the call and its
+ *  `result`: worked out here for both, so the find opens a fold for what's in view once it's open. */
+export function callLine(it: TranscriptItem, result?: TranscriptItem): CallLine {
+  const { code, line } = it.failed || result?.failed ? whyFailed(it.output ?? result?.output) : { code: null, line: null };
   const command = it.input?.trim() ? commandOf(it.input) : null;
-  if (it.about) return { words: it.about, command, about: true };
-  if (it.shell && command) return { words: `${it.text.split(' · ')[0]} · `, command, about: false };
-  return { words: it.text, command: null, about: false };
+  if (it.about) return { words: it.about, command: line ? null : command, wrong: line, code, about: true };
+  if (it.shell && command) return { words: `${it.text.split(' · ')[0]} · `, command, wrong: null, code, about: false };
+  return { words: it.text, command: null, wrong: null, code, about: false };
 }
 
 /** A line that names a file, around its name (filePaths.ts `fileInLine`), as words read: "Read
