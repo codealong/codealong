@@ -7,7 +7,7 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { sendToBot } from '../../bots';
-import { showContextMenu } from '../../contextMenu';
+import { below, showContextMenu } from '../../contextMenu';
 import { sectionMenu } from '../../dashboards/menus';
 import { botMessage, isStale, keeperShown, startPrompt, type KeeperShown } from '../../dashboards/model';
 import type { DashboardsView } from '../../dashboards/useDashboardsView';
@@ -125,9 +125,10 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
   );
 }
 
-/** A dashboard's bar: its name, its project when it's another's, its keeper (a click shows the
- *  bot's session or stand-in panel in Sessions, or the schedule in Schedules), when it was written,
- *  Refresh, and its menu. */
+/** A dashboard's bar: its name, which drops the dashboards to show another (the way to one while
+ *  the sidebar is folded, as a board's name is in BoardBar.tsx), its project when it's another's,
+ *  its keeper (a click shows the bot's session or stand-in panel in Sessions, or the schedule in
+ *  Schedules), when it was written, Refresh, and its menu. */
 function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed; d: Dashboard | null; kept: KeeperShown | null }) {
   const stale = d ? d.sections.filter((s) => isStale(s, v.now)).length : 0;
   return (
@@ -139,10 +140,11 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
           v.menu(listed);
         }}
       >
-        <span className="ca-dash-title">
+        <button type="button" className="ca-dash-title" title="Show another dashboard, or make one" aria-haspopup="menu" onClick={(e) => v.menu(null, below(e.currentTarget))}>
           <Icon name="layout-dashboard" size={16} />
-          {listed.name}
-        </span>
+          <span>{listed.name}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
         {listed.id.startsWith('@') && <span className="ca-chip"><span>Read only</span></span>}
         {listed.project !== v.project && (
           <span className="ca-chip">

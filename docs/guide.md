@@ -3368,9 +3368,10 @@ dashboard new` doesn't; Pin to sidebar or Unpin from sidebar in its right-click,
 dashboard pin` and `unpin`), and the items flagged in the ones it leaves out count on Dashboards
 itself. A pin is this Mac's: another computer's copy of a dashboard isn't pinned there. Flagged
 items count there and nowhere else: a dashboard never puts anything in what waits on you. New dashboard… (in the sidebar while the view shows, in a
-dashboard's menu, or `codealong dashboard new`) makes one, and a dashboard's menu (right-click it
-in the sidebar, or ⋯ on its bar) shows another, refreshes it, renames it, moves it to another
-project or deletes it.
+dashboard's menu, or `codealong dashboard new`) makes one. A dashboard's name on its
+bar drops the list of them, to show another with the sidebar folded or open, and a dashboard's menu
+(right-click it in the sidebar or its bar, or ⋯ on its bar) shows another too, refreshes it, renames
+it, moves it to another project or deletes it.
 
 A dashboard is a list of sections, each of one kind, drawn the same way on every dashboard:
 

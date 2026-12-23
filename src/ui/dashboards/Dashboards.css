@@ -6,7 +6,11 @@
 .ca-board.ca-dash-host.has-panel { grid-template-columns: minmax(360px, 1fr) 0 minmax(300px, var(--dash-panel-w, 400px)); }
 .ca-dash-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ca-dash-head { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; }
-.ca-dash-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-heading-lg); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The name is a button that drops the dashboards. Its padding goes out past the bar's, so its icon
+   stays in line with what's under it. */
+.ca-dash-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; font: var(--type-heading-lg); color: var(--ink); cursor: pointer; }
+.ca-dash-title > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ca-dash-title:hover { background: var(--surface-hover); }
 .ca-dash-title .ca-icon { color: var(--ink-3); flex: none; }
 .ca-dash-headmeta { margin-left: auto; font: var(--type-meta); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

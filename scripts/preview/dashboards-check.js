@@ -8,7 +8,8 @@
 // sight until it's hovered; the cards of a row as tall as each other; an item's web link as its
 // icon; an item picked opening its panel,
 // whose Start a session on this puts the item in the quick panel quoted as what the dashboard says;
-// and a dashboard with nothing on it yet saying how it's written.
+// a dashboard with nothing on it yet saying how it's written; and its name on the bar dropping the
+// dashboards, to show another.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DASHBOARDS=scripts/preview/dashboards-sample.json PREVIEW_BOARDS=scripts/preview/dashboards-boards.json scripts/preview.sh dashboards '' scripts/preview/dashboards-check.js
 (function () {
   localStorage.setItem('codealong.view', 'dashboards');
@@ -126,6 +127,17 @@
     })
     .then(function (empty) {
       check('a dashboard with nothing on it says how it’s written', /Nothing on Release health yet/.test(empty.textContent) && /codealong dashboard put/.test(empty.textContent), empty.textContent);
+      var before = menus();
+      q('button.ca-dash-title').click();
+      return until(function () { return menus() > before; }, 3000, 'the menu of the bar’s name');
+    })
+    .then(function () {
+      check('its name on the bar drops the dashboards, the one shown checked', menuLabels().join(' | ') === 'Security | Release health ✓ | New dashboard…', menuLabels().join(' | '));
+      menuItem('Security')();
+      return until(function () { return section('vulnerabilities'); }, 5000, 'Security, picked from it');
+    })
+    .then(function () {
+      check('and a pick shows that one', /Security/.test(q('.ca-dash-title').textContent), q('.ca-dash-title').textContent);
       done();
     })
     .catch(stopped);

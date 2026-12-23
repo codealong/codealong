@@ -71,7 +71,9 @@ export interface DashboardsView {
   schedules: readonly ScheduleItem[];
   asking: DashAsking | null;
   setAsking: (a: DashAsking | null) => void;
-  menu: (d: DashListed | null) => void;
+  /** A dashboard's menu, or with none the view's (the dashboards to show, a new one): at the
+   *  pointer, or dropped from a button at `at`. */
+  menu: (d: DashListed | null, at?: { x: number; y: number }) => void;
   refresh: (d: { id: string; keeper?: Dashboard['keeper']; name: string }) => void;
   /** Shows a dashboard in the view, in its project (`dashboardHome`); nothing while they're off. */
   show: (id: string, project: string) => void;
@@ -124,11 +126,12 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   useEffect(() => {
     if (i.view !== 'dashboards') setAsking(null);
   }, [i.view]);
-  const menu = (d: DashListed | null) =>
+  const menu = (d: DashListed | null, at?: { x: number; y: number }) =>
     void showContextMenu(
       dashboardMenu(d, {
         listed: dash.listed,
         showing: i.view === 'dashboards' ? dash.shownId : null,
+        current: i.current,
         projects: [...projects, ALL_PROJECTS],
         show: (id) => {
           dash.pick(id);
@@ -142,6 +145,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
         refresh: (x) => refresh(x),
         remove: (x) => ask({ kind: 'delete', d: x }),
       }),
+      at,
     ).catch(failed);
   const reveal = (r: Reveal) => i.reveal.current(r);
   const showRef = (ref: string) => {
