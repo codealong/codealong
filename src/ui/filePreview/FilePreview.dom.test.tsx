@@ -262,7 +262,7 @@ describe('a file on another machine', () => {
   it('never looks up full-path images in a remote Markdown preview on this Mac, even without an outer ImagesFrom provider', async () => {
     const doc = file(`${DIR}/notes.md`, { size: 200 });
     engine.answer('session_files', () => ({ bundles: [{ cursor: 11, n: 0, at: 0, files: [doc] }] }));
-    engine.answer('file_text', () => ({ kind: 'text', text: '# Notes\n\n![Result](/tmp/result.png)', clipped: false }));
+    engine.answer('file_text', () => ({ kind: 'text', text: `# Notes\n\n![Confirmed](${HERO.path})\n\n![Unconfirmed](/tmp/result.png)`, clipped: false }));
     act(() =>
       root.render(
         <SessionFilesHost sessionKey="@9f8e7d6c5b:claude:claude:northwind-5" device={MINI} folder={DIR} worktree={DIR} moved={1}>
@@ -273,7 +273,8 @@ describe('a file on another machine', () => {
     await settled();
     await click(el.querySelector('.ca-fileschip'));
     expect(engine.sent('sent_files')).toEqual([]);
-    expect(q('.ca-fileview-doc .ca-desc-noimg')?.textContent).toContain('on the session’s machine');
+    expect(q('.ca-fileview-doc .ca-desc-img img')?.getAttribute('src')).toContain(encodeURIComponent('/fetched/hero.png'));
+    expect(q('.ca-fileview-doc .ca-desc-noimg')?.textContent).toContain('Unconfirmed · on the session’s machine');
   });
 });
 

@@ -148,9 +148,10 @@ function BroughtImage({ file, alt }: { file: NamedFile; alt: string }) {
 function AwayImage({ path, alt, label }: { path: string; alt: string; label: string }) {
   const { picture, again } = useAwayPicture(path);
   const root = useGrowsThread();
-  const file = useNamedFile(picture.kind === 'here' ? path : null);
+  const file = useNamedFile(picture.kind === 'here' || picture.kind === 'none' ? path : null);
   const src = picture.kind === 'here' ? imageUrl(picture.name) : null;
   const f = useNamedFileActions(file, null, { poster: src ?? undefined });
+  if (picture.kind === 'none' && file) return <BroughtImage file={file} alt={alt} />;
   const why = picture.kind === 'failed' ? picture.why : null;
   return (
     <div className="ca-md-img" ref={root}>
