@@ -60,23 +60,53 @@ fn memory_file(r: &Room, project: &str, bot: &Shared) -> String {
 }
 
 /// Your copy as a bot of your own again: the instructions it went by with what you added, and what
-/// the team knew kept in its notes, since its file goes with the sharing.
-fn parted(support: &Path, bot: &Bot, cfg: &Config, now: i64) -> Result<Bot> {
-    let own = Bot { prompt: [bot.prompt.trim(), bot.own.trim()].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n\n"), own: String::new(), shared: None, ..bot.clone() };
-    let saved = bots::save_copy_in(support, own, cfg, now)?;
+/// the team `knew` kept in its notes (as its file has it where the room is gone), since the file
+/// goes with the sharing. The notes first: one whose notes can't be written is still a copy, and
+/// tried again.
+fn parted(support: &Path, bot: &Bot, knew: Option<String>, cfg: &Config, now: i64) -> Result<Bot> {
     let dir = bots::folder_in(support, &bot.id);
     let memory = dir.join(bots::prompt::TEAM_MEMORY);
-    if let Ok(knew) = std::fs::read_to_string(&memory) {
+    if let Some(knew) = knew.or_else(|| std::fs::read_to_string(&memory).ok()) {
         let notes = dir.join("notes.md");
         let had = match std::fs::read_to_string(&notes) {
             Ok(had) => had,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e.into()),
         };
-        store::write(&notes, format!("{}\n\nFrom when your team shared you:\n\n{knew}", had.trim_end()).trim_start().as_bytes())?;
-        std::fs::remove_file(&memory)?;
+        let kept = format!("From when your team shared you:\n\n{knew}");
+        // Written by a try that then couldn't save the bot.
+        if !had.contains(&kept) {
+            std::fs::create_dir_all(&dir)?;
+            store::write(&notes, format!("{}\n\n{kept}", had.trim_end()).trim_start().as_bytes())?;
+        }
     }
-    Ok(saved)
+    let own = Bot { prompt: [bot.prompt.trim(), bot.own.trim()].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n\n"), own: String::new(), shared: None, ..bot.clone() };
+    let saved = bots::save_copy_in(support, own, cfg, now)?;
+    match std::fs::remove_file(&memory) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(saved),
+    }
+}
+
+/// The change draft `bot` of your copy `was` makes to what the team shares of it, over `latest`, its
+/// version now. Refused for a draft made before your copy was as it is (a window behind, saving
+/// something else of the bot): it would put back for everyone what was taken out since, and what's
+/// published can't be taken back.
+fn change_of(was: &Bot, bot: &Bot, latest: &str, by: impl FnOnce() -> String) -> Result<Edit> {
+    let c = copy_of(was)?;
+    ensure!(bot.shared.as_ref().is_some_and(|d| (&d.room, &d.id, &d.version) == (&c.room, &c.id, &c.version)), "{} was shared or changed since this was opened. Open it again, then make your change.", was.name);
+    ensure!(c.version == latest, "{} changed the shared instructions. Accept theirs before you change them.", by());
+    let to = Definition::of(bot);
+    to.check()?;
+    Ok(Edit::Change { bot: c.id.clone(), after: c.version.clone(), to })
+}
+
+/// Whether what a session on `account` says may go to the team: not from inside a boundary group,
+/// which keeps it (requests.rs `asker`).
+fn may_tell(cfg: &Config, account: Option<&str>) -> Result<()> {
+    let account = account.ok_or_else(|| anyhow!("Codealong can't tell which account this session is on."))?;
+    ensure!(crate::boundary::group_of(cfg, account).is_none(), "{account} is in a boundary group, which keeps what its sessions say from the team. Tell your user what's worth adding: they can add it under Team memory in your settings.");
+    Ok(())
 }
 
 /// A change to the bots your teams share, as a window or `codealong bot remember` asks for it.
@@ -120,7 +150,7 @@ pub fn apply(engine: &Handle, op: Op, caller: Option<&str>) -> Result<Option<Bot
         Op::Stop { bot } => stop(engine, &cfg, &bot).map(Some),
         Op::Know { room, id, text } => started(engine)?.write_bot(&room, Edit::Know { bot: id, text, from: String::new(), by_hand: true, thread: String::new() }).map(|_| None),
         Op::Forget { room, id, entry } => started(engine)?.write_bot(&room, Edit::Forget { bot: id, entry }).map(|_| None),
-        Op::Remember { text, ask, session } => remember(engine, caller, session.as_deref(), &text, ask.as_deref()).map(|_| None),
+        Op::Remember { text, ask, session } => remember(engine, &cfg, caller, session.as_deref(), &text, ask.as_deref()).map(|_| None),
     }
 }
 
@@ -153,8 +183,7 @@ impl Service {
                     match shared.iter().find(|s| s.id == *id) {
                         Some(s) => files.push((b.id.clone(), memory_file(r, project, s))),
                         // One this computer hasn't been told of yet, its history still coming, waits.
-                        None if r.stopped_sharing(id) => over.push(b.clone()),
-                        None => {}
+                        None => if let Some(was) = r.stopped_sharing(id) { over.push((b.clone(), Some(memory_file(r, project, &was)))); },
                     }
                 }
                 let edits = owed(r, &me, &shared, &here.bots);
@@ -162,7 +191,7 @@ impl Service {
             }
             // A team you've left shares nothing with you.
             let known: BTreeSet<&str> = state.local.rooms.values().filter(|r| !r.revoked).map(|r| r.id.as_str()).collect();
-            over.extend(here.bots.iter().filter(|b| b.shared.as_ref().is_some_and(|c| !known.contains(c.room.as_str()))).cloned());
+            over.extend(here.bots.iter().filter(|b| b.shared.as_ref().is_some_and(|c| !known.contains(c.room.as_str()))).map(|b| (b.clone(), None)));
             // Copied only when there's something to write: a room holds its whole history.
             if !tell.is_empty() {
                 let mut next = state.local.clone();
@@ -187,8 +216,8 @@ impl Service {
         }
         if over.is_empty() { return; }
         let Ok(cfg) = config::current() else { return };
-        for b in over {
-            if let Err(e) = parted(&support, &b, &cfg, now_ms()) { eprintln!("Shared bots: {e:#}"); }
+        for (b, knew) in over {
+            if let Err(e) = parted(&support, &b, knew, &cfg, now_ms()) { eprintln!("Shared bots: {e:#}"); }
         }
     }
 
@@ -316,14 +345,12 @@ pub fn saved(engine: &Handle, cfg: &Config, bot: &Bot) -> Option<Result<Bot>> {
     if bots::same_definition(&was, bot) { return None; }
     let save = || {
         let to = Bot { archived_at: was.archived_at, ..bot.clone() };
-        let what = Definition::of(&to);
-        what.check()?;
         ensure!(was.archived_at.is_none(), "{} is archived. Restore it first.", was.name);
-        if let Some(why) = bots::wont_save(&to, cfg) { bail!(why); }
         let s = started(engine)?;
         let shared = s.shared(&c.room, &c.id)?;
-        ensure!(shared.version == c.version, "{} changed the shared instructions. Accept theirs before you change them.", s.lock().name_of(&c.room, &shared.changed_by));
-        let version = s.write_bot(&c.room, Edit::Change { bot: c.id.clone(), after: c.version.clone(), to: what })?;
+        let change = change_of(&was, &to, &shared.version, || s.lock().name_of(&c.room, &shared.changed_by))?;
+        if let Some(why) = bots::wont_save(&to, cfg) { bail!(why); }
+        let version = s.write_bot(&c.room, change)?;
         let saved = bots::save_copy_in(&config::support_dir(), Bot { shared: Some(CopyOf { version: version.clone(), passed: None, ..c.clone() }), ..to }, cfg, now_ms())?;
         s.write_bot(&c.room, Edit::Copy { bot: c.id.clone(), on: version })?;
         Ok(saved)
@@ -335,19 +362,23 @@ pub fn saved(engine: &Handle, cfg: &Config, bot: &Bot) -> Option<Result<Bot>> {
 fn stop(engine: &Handle, cfg: &Config, bot: &str) -> Result<Bot> {
     let b = mine(bot)?;
     let c = copy_of(&b)?;
-    started(engine)?.write_bot(&c.room, Edit::Stop { bot: c.id.clone() })?;
-    parted(&config::support_dir(), &b, cfg, now_ms())
+    let s = started(engine)?;
+    s.write_bot(&c.room, Edit::Stop { bot: c.id.clone() })?;
+    let knew = s.lock().local.rooms.iter().find(|(_, r)| r.id == c.room).and_then(|(project, r)| Some(memory_file(r, project, &r.stopped_sharing(&c.id)?)));
+    parted(&config::support_dir(), &b, knew, cfg, now_ms())
 }
 
 /// Adds what a copy learned, from its session now (`caller`, or the one its own tools were started
 /// for, as botasks.rs `answering` takes them). `ask` is the ask it learned it in, whose thread the
 /// entry says it's from.
-fn remember(engine: &Handle, caller: Option<&str>, claimed: Option<&str>, text: &str, ask: Option<&str>) -> Result<String> {
+fn remember(engine: &Handle, cfg: &Config, caller: Option<&str>, claimed: Option<&str>, text: &str, ask: Option<&str>) -> Result<String> {
     ensure!(caller.is_none() || claimed.is_none_or(|k| Some(k) == caller), "A session speaks only for itself.");
     let owned = bots::sessions(&bots::load()?, &crate::schedules::load_runs()?);
-    let speaks = caller.or(claimed).and_then(|k| owned.get(k)).filter(|b| b.current).ok_or_else(|| anyhow!("Only a shared bot’s session now adds to its team’s memory: write in it yourself in the bot’s settings in Codealong."))?;
+    let key = caller.or(claimed);
+    let speaks = key.and_then(|k| owned.get(k)).filter(|b| b.current).ok_or_else(|| anyhow!("Only a shared bot’s session now adds to its team’s memory: write in it yourself in the bot’s settings in Codealong."))?;
     let b = mine(&speaks.id)?;
     let c = copy_of(&b)?;
+    may_tell(cfg, key.and_then(crate::boundary::account_of_key))?;
     let s = started(engine)?;
     let (from, thread) = match ask {
         Some(ask) => s.asked_where(ask, &b.id)?,
@@ -437,11 +468,59 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.md"), "Mine.\n").unwrap();
         std::fs::write(dir.join(bots::prompt::TEAM_MEMORY), "- Run migrate first.\n").unwrap();
-        let own = parted(&support, &saved, &cfg, 2).unwrap();
+        let own = parted(&support, &saved, None, &cfg, 2).unwrap();
         assert_eq!((own.prompt.as_str(), own.own.as_str(), &own.shared), ("Look after deploys.\n\nKeep it short.", "", &None));
         let notes = std::fs::read_to_string(dir.join("notes.md")).unwrap();
         assert!(notes.starts_with("Mine.\n\n") && notes.contains("Run migrate first."), "{notes}");
         assert!(!dir.join(bots::prompt::TEAM_MEMORY).exists());
+    }
+
+    #[test]
+    fn one_whose_notes_cant_be_written_stays_a_copy_and_is_tried_again() {
+        let support = crate::fixtures::scratch("parted-again");
+        let cfg = Config::default();
+        let saved = bots::save_copy_in(&support, Bot { id: String::new(), ..copy("r", "i", "v") }, &cfg, 1).unwrap();
+        let notes = bots::folder_in(&support, &saved.id).join("notes.md");
+        std::fs::create_dir_all(&notes).unwrap();
+        assert!(parted(&support, &saved, Some("- Known.\n".into()), &cfg, 2).is_err());
+        assert!(bots::load_in(&support).unwrap().bots[0].shared.is_some());
+        std::fs::remove_dir(&notes).unwrap();
+        for _ in 0..2 { parted(&support, &saved, Some("- Known.\n".into()), &cfg, 3).unwrap(); }
+        assert_eq!(std::fs::read_to_string(&notes).unwrap().matches("- Known.").count(), 1);
+    }
+
+    #[test]
+    fn what_came_with_the_stop_is_in_what_a_copy_is_left_with() {
+        let (mut r, key, me) = room();
+        let mut write = |edit| r.write_bot(&me, &key, edit, 1).unwrap();
+        let know = |bot: &str, text: &str| Edit::Know { bot: bot.into(), text: text.into(), from: String::new(), by_hand: true, thread: String::new() };
+        let id = write(Edit::Share(definition()));
+        let gone = write(know(&id, "No longer so."));
+        write(know(&id, "Added while it slept."));
+        write(Edit::Forget { bot: id.clone(), entry: gone });
+        write(Edit::Stop { bot: id.clone() });
+        let text = memory_file(&r, "Northwind", &r.stopped_sharing(&id).unwrap());
+        assert!(r.shared_bots().is_empty() && text.contains("Added while it slept.") && !text.contains("No longer so."), "{text}");
+    }
+
+    #[test]
+    fn a_draft_from_before_your_copy_was_as_it_is_changes_nothing_for_the_team() {
+        let was = copy("r", "i", "v2");
+        let change = |draft: Bot, latest: &str| change_of(&was, &draft, latest, || "Sam".into());
+        let edited = Bot { prompt: "Look after staging.".into(), ..was.clone() };
+        assert!(matches!(change(edited.clone(), "v2"), Ok(Edit::Change { after, to, .. }) if after == "v2" && to.prompt == "Look after staging."));
+        assert!(change(Bot { shared: None, prompt: "Mine: ~/keys. Look after deploys.".into(), ..was.clone() }, "v2").is_err(), "opened before it was shared");
+        assert!(change(Bot { shared: copy("r", "i", "v1").shared, ..edited.clone() }, "v2").is_err(), "opened before a change was accepted");
+        assert!(change(edited, "v3").unwrap_err().to_string().starts_with("Sam changed"));
+    }
+
+    #[test]
+    fn a_session_inside_a_boundary_group_adds_nothing_to_team_memory() {
+        let account = |name: &str| format!("[[accounts]]\nname = \"{name}\"\nharness = \"claude\"\nhome = \"~/.{name}\"\n\n");
+        let cfg = crate::config::load_text(&format!("{}{}[[routing.groups]]\nname = \"kept\"\nboundary = true\nmembers = [{{ account = \"kept-claude\" }}]\n", account("kept-claude"), account("open-claude"))).unwrap();
+        assert!(may_tell(&cfg, Some("kept-claude")).unwrap_err().to_string().contains("boundary group"));
+        assert!(may_tell(&cfg, Some("open-claude")).is_ok() && may_tell(&cfg, Some("other")).is_ok());
+        assert!(may_tell(&cfg, None).is_err());
     }
 
     #[test]

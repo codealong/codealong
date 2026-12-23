@@ -993,6 +993,10 @@ fn save_with(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg: &Config
                 bot.created_at = was.created_at;
                 bot.created_by = was.created_by.clone();
                 if !copies {
+                    // From a window behind what it's now a copy of, which has none of what you add.
+                    if was.shared.is_some() && bot.shared.as_ref().map(|c| &c.version) != was.shared.as_ref().map(|c| &c.version) {
+                        bot.own = was.own.clone();
+                    }
                     bot.shared = was.shared.clone();
                     if was.shared.is_some() && !same_definition(was, &bot) {
                         bail!("{} is shared with your team: change its name, emoji or shared instructions in its Bot settings on the computer it runs on, for everyone.", was.name);
