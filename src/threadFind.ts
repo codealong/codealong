@@ -8,6 +8,7 @@ import { plainDirectives } from './directives';
 import { BOLD, BOLD_UNDER, ITALIC } from './emphasis';
 import { fileInLine } from './filePaths';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN } from './math';
+import { plainReview } from './reviewReply';
 import type { TranscriptItem } from './types';
 import { countIn, findPattern, says } from './windowFind';
 
@@ -110,7 +111,7 @@ export function shownText(it: TranscriptItem): string {
       return it.input != null ? `! ${it.input}` : plainOf(plainDirectives(it.text));
     case 'agent':
     case 'peer':
-      return plainOf(plainDirectives(it.text));
+      return plainOf(plainDirectives(plainReview(it.text)));
     case 'codealong':
       return plainOf(it.text);
     // A call that presented files shows them in its line's place, by what it said of them and

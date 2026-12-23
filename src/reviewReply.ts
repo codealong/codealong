@@ -1,0 +1,73 @@
+// A review as an agent writes one for Codealong (autoreview/format.rs `LAYOUT`): what it makes of
+// the PR, its comments on lines in a `review-comments` block of JSON, and its verdict on the last
+// line. The engine reads it to post the review or hand it back; in the reviewer's own conversation
+// it's drawn as the review it is (ui/Markdown.tsx `Review`), not as the JSON it was asked for.
+
+import type { LineComment } from './types';
+
+/** The language its block of comments names on its fence. */
+export const REVIEW_FENCE = 'review-comments';
+
+export type Verdict = 'approve' | 'comment' | 'request changes';
+
+/** The comments in a `review-comments` block; null when it doesn't read as the engine reads it
+ *  (format.rs `parse_reply`), so the block shows as written and nothing in it is lost. */
+export function commentsIn(json: string): LineComment[] | null {
+  let items: unknown;
+  try {
+    items = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(items)) return null;
+  const comments: LineComment[] = [];
+  for (const it of items as Record<string, unknown>[]) {
+    const text = (k: string) => (typeof it?.[k] === 'string' ? (it[k] as string).trim() : '');
+    const line = typeof it?.line === 'number' ? it.line : Number(text('line') || NaN);
+    if (!text('path') || !text('body') || !Number.isInteger(line)) return null;
+    comments.push({ path: text('path').replace(/^(?:b\/)+/, ''), line, body: text('body') });
+  }
+  return comments;
+}
+
+const VERDICT = /(?:^|\n)[ \t]*Verdict: (approve|comment|request changes)\.?\s*$/i;
+
+/** A reply's words and the verdict it ends on. None when its last line isn't one. */
+export function verdictOf(reply: string): { words: string; verdict: Verdict | null } {
+  const m = VERDICT.exec(reply);
+  return m ? { words: reply.slice(0, m.index), verdict: m[1].toLowerCase() as Verdict } : { words: reply, verdict: null };
+}
+
+/** What a verdict says of the PR, and how many comments it came with. */
+export const VERDICTS: Record<Verdict, { says: string; icon: string; tone: string }> = {
+  approve: { says: 'Approve', icon: 'check', tone: 'is-approve' },
+  comment: { says: 'Comment', icon: 'message', tone: 'is-comment' },
+  'request changes': { says: 'Request changes', icon: 'file-diff', tone: 'is-changes' },
+};
+export const commentsSaid = (n: number) => (n === 0 ? 'No comments' : n === 1 ? '1 comment' : `${n} comments`);
+
+/** A comment with its first sentence, which says what's wrong, in bold, so a review can be read
+ *  down its findings. As it's written where its first line isn't words, has marks of its own, or
+ *  is one long sentence. */
+export function withLead(body: string): string {
+  const [first] = body.split('\n', 1);
+  if (/^\s*(?:[-*+>#|]|\d+[.)]\s|`{3})/.test(first) || /[*_]{2}|\]\(/.test(first)) return body;
+  // To the first full stop that ends a sentence, passing over code, whose dots don't.
+  const lead = /^(?:`[^`]*`|[^`.]|\.(?!\s))+\.(?=\s|$)/.exec(first)?.[0];
+  return lead && lead.length <= 220 ? `**${lead}**${body.slice(lead.length)}` : body;
+}
+
+/** A reply as its review reads, for ⌘F (threadFind.ts): each comment by where it is and what it
+ *  says, and the verdict as its chip has it. A reply with neither is as it was. */
+export function plainReview(reply: string): string {
+  const { words, verdict } = verdictOf(reply);
+  let review = false;
+  const read = words.replace(/^```review-comments[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm, (block, json: string) => {
+    const comments = commentsIn(json);
+    if (!comments) return block;
+    review = true;
+    return comments.map((c) => `${c.path}:${c.line}\n${c.body}`).join('\n\n');
+  });
+  if (!review && !verdict) return reply;
+  return verdict ? `${read}\n${VERDICTS[verdict].says}` : read;
+}

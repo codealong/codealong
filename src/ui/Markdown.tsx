@@ -26,6 +26,8 @@
 // (`Leaves`): its steps in git as one row naming the branch and the PR, an automation run's inbox
 // item, a chat it started as a link to it, what it did in the browser, and one it isn't known to
 // write by its name; other directives stay as they're written.
+// A review an agent wrote for Codealong is a card of its verdict and its comments (reviewReply.ts,
+// `Review`), not the JSON it was asked for.
 
 import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import { openUrl } from '../api';
@@ -36,9 +38,12 @@ import { annotationWords, ATTRS, attrsOf, cardAt, cardFields, cardKind, leafShow
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
 import { tildePath } from '../format';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
+import { splitPath } from '../prFiles';
 import { prLabel, prRefOf } from '../prLinks';
+import { commentsIn, commentsSaid, REVIEW_FENCE, VERDICTS, verdictOf, withLead, type Verdict } from '../reviewReply';
 import { fenceNamesLanguage, useSyntax, type Run, type Syntax } from '../syntax';
 import { isKeptFile, keptImageOf } from '../todos';
+import type { LineComment } from '../types';
 import { CodeBlock, CopyButton } from './CopyButton';
 import { FileChip, ImagesFrom, KeptImage } from './DescriptionEditor';
 import { FileWhy, useNamedFileActions } from './fileActions';
@@ -179,6 +184,9 @@ type Block =
   | { kind: 'leaves'; leaves: Leaf[] }
   /** A slide carousel (````carousel … <!-- slide --> … ````), as Antigravity artifacts write one. */
   | { kind: 'carousel'; slides: string[] }
+  /** A review an agent wrote for Codealong (reviewReply.ts): its comments on lines, and the
+   *  verdict it ends on, once it's written. */
+  | { kind: 'review'; comments: LineComment[]; verdict: Verdict | null }
   /** A standalone display math block (`$$ … $$` or `\[ … \]`, math.ts). */
   | ({ kind: 'math' } & MathBlock);
 
@@ -267,6 +275,11 @@ export function blocks(src: string, written = false): Block[] {
           out.push({ kind: 'carousel', slides });
           continue;
         }
+      }
+      const comments = closed && lang === REVIEW_FENCE ? commentsIn(text) : null;
+      if (comments) {
+        out.push({ kind: 'review', comments, verdict: null });
+        continue;
       }
       const session = closed && (lang === '' || SHELLS.has(lang)) && text.trimStart().startsWith('!');
       out.push({ kind: 'code', text, lang, closed, shell: (closed && SHELLS.has(lang)) || session, session, bare: closed && lang === '' && !session });
@@ -547,7 +560,7 @@ function FileHref({ at, words, children }: { at: PathAt; words: ReactNode; child
 /** A path written as code (`/…`, `~/…` or one from the folder its session works in, filePaths.ts
  *  `pathIn`, `relativeIn`), as it's written, which opens in the file preview once its machine has
  *  said something is there (`useNamedFile`); until then it's plain code. */
-function PathCode({ code, at }: { code: string; at: PathAt }) {
+function PathCode({ code, at }: { code: ReactNode; at: PathAt }) {
   const file = useNamedFile(at.path);
   const f = useNamedFileActions(file, at.line);
   if (!file) return <code className="ca-ic">{code}</code>;
@@ -678,6 +691,61 @@ function CodeComment({ attrs }: { attrs: Record<string, string> }) {
           <p>{inline(body)}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** A reply's blocks, with the verdict it ends on (reviewReply.ts) on its review's card, or on one of
+ *  its own when it has no comments on lines. */
+function replyBlocks(text: string): Block[] {
+  const { words, verdict } = verdictOf(text);
+  const out = blocks(words);
+  if (!verdict) return out;
+  const review = out.find((b) => b.kind === 'review');
+  if (review?.kind === 'review') review.verdict = verdict;
+  else out.push({ kind: 'review', comments: [], verdict });
+  return out;
+}
+
+/** A review an agent wrote (reviewReply.ts) as a card: its verdict and how many comments it has,
+ *  then each comment under the line it's about, which opens there as a path in a reply does. */
+function Review({ comments, verdict }: { comments: LineComment[]; verdict: Verdict | null }) {
+  const says = verdict && VERDICTS[verdict];
+  return (
+    <div className="ca-md-card is-review">
+      <div className="ca-md-review-head">
+        {says && (
+          <span className={cx('ca-tag', 'ca-md-verdict', says.tone)}>
+            <Icon name={says.icon} size={12} stroke={2.25} />
+            {says.says}
+          </span>
+        )}
+        <span>{commentsSaid(comments.length)}</span>
+      </div>
+      {comments.map((c, i) => (
+        <ReviewComment key={i} comment={c} />
+      ))}
+    </div>
+  );
+}
+
+function ReviewComment({ comment: c }: { comment: LineComment }) {
+  const { dir, name } = splitPath(c.path);
+  const at = useMemo(() => ({ path: c.path, line: c.line }), [c.path, c.line]);
+  return (
+    <div className="ca-md-review-comment">
+      <div className="ca-md-review-where">
+        <PathCode
+          code={
+            <>
+              {dir && <span className="ca-md-review-dir">{dir}/</span>}
+              {`${name}:${c.line}`}
+            </>
+          }
+          at={at}
+        />
+      </div>
+      <div className="ca-md-review-body">{blocks(withLead(c.body)).map(drawBlock)}</div>
     </div>
   );
 }
@@ -945,6 +1013,8 @@ function drawBlock(b: Block, i: number): ReactNode {
       return <Leaves key={i} leaves={b.leaves} />;
     case 'carousel':
       return <Carousel key={i} slides={b.slides} />;
+    case 'review':
+      return <Review key={i} comments={b.comments} verdict={b.verdict} />;
     case 'math':
       return <MathDisplay key={i} block={b} />;
   }
@@ -955,5 +1025,5 @@ function drawBlock(b: Block, i: number): ReactNode {
  *  and indentation stay, and a blank line between paragraphs is a line's height, as it was before
  *  prompts were drawn as Markdown, rather than a reply's narrower gap. */
 export const Markdown = memo(function Markdown({ text, className, written = false }: { text: string; className?: string; written?: boolean }) {
-  return <div className={cx('ca-md', written && 'is-written', className)}>{blocks(text, written).map(drawBlock)}</div>;
+  return <div className={cx('ca-md', written && 'is-written', className)}>{(written ? blocks(text, true) : replyBlocks(text)).map(drawBlock)}</div>;
 });
