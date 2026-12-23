@@ -9,15 +9,23 @@ pub(super) fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Page = c.read()?;
     let (board, archived) = engine.snapshot();
     let cfg = cfg()?;
-    let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
-    to_value(transcript::page_with(&board, &archived, &cfg, c.session()?, p.before, 60, may_read).map_err(words)?)
+    // Whether every session it's read from could be from outside the groups (`MAY_KEEP`).
+    let outside = std::cell::Cell::new(true);
+    let may_read = |key: &str| {
+        outside.set(outside.get() && boundary_may_read_in(&cfg, &board, &archived, &From::Device, key).is_ok());
+        boundary_may_read_in(&cfg, &board, &archived, c.from, key)
+    };
+    let page = to_value(transcript::page_with(&board, &archived, &cfg, c.session()?, p.before, 60, may_read).map_err(words)?)?;
+    Ok(say_may_keep(page, c.from, outside.get()))
 }
 
 /// What it said and did after `after`, as it goes on.
 pub(super) fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Newer = c.read()?;
     let (board, archived) = engine.snapshot();
-    to_value(transcript::newer_with(&board, &archived, &*cfg()?, c.session()?, p.after).map_err(words)?)
+    let cfg = cfg()?;
+    let page = to_value(transcript::newer_with(&board, &archived, &cfg, c.session()?, p.after).map_err(words)?)?;
+    Ok(say_may_keep(page, c.from, boundary_may_read_in(&cfg, &board, &archived, &From::Device, c.session()?).is_ok()))
 }
 
 /// Full output of a single clipped tool call at `(cursor, n)`, loaded on demand when expanded.

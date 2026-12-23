@@ -36,6 +36,11 @@
 .ca-thread.is-fallback {
   justify-content: flex-start;
 }
+/* Cut off by its device going away (AwayLine.tsx), it ends where it was left, on the message box,
+   however little of it there is. */
+.ca-thread.is-away > :first-child {
+  margin-top: auto;
+}
 .ca-thread-start,
 .ca-thread-note {
   align-self: center;

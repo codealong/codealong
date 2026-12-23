@@ -179,8 +179,9 @@ export function WaitsGlyph({ waits }: { waits: Waits }) {
 }
 
 /** A status's glyph. `waiting` draws a working one as a clock that stands still: its turn is
- *  over and it waits on a command it left running in the background (`waitsInBackground`). */
-export function StatusGlyph({ status, size = 12, title, waiting = false }: { status: GlyphStatus; size?: number; title?: string; waiting?: boolean }) {
+ *  over and it waits on a command it left running in the background (`waitsInBackground`).
+ *  `still` draws a working one half full, as reduced motion does: it was when last heard of. */
+export function StatusGlyph({ status, size = 12, title, waiting = false, still = false }: { status: GlyphStatus; size?: number; title?: string; waiting?: boolean; still?: boolean }) {
   if (waiting && status === 'working') {
     return (
       <svg className="ca-glyph ca-glyph--waiting" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? 'Waiting on a command in the background'}>
@@ -190,7 +191,7 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
     );
   }
   return (
-    <svg className={cx('ca-glyph', `ca-glyph--${status}`)} width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? STATUS_WORD[status]}>
+    <svg className={cx('ca-glyph', `ca-glyph--${status}`, still && 'is-still')} width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? STATUS_WORD[status]}>
       {status === 'listening' && (
         <>
           <circle className="ca-g-hearing-ring" cx="6" cy="6" r="4.5" />
@@ -222,8 +223,9 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
  *  or on its side conversation (set aside, lanes.ts `setAside`), a recording light while it's
  *  hearing a meeting (`Session.listening`, listening.ts `hearingShows`), and a box once it's
  *  archived (`archivedShows`), wherever the session shows; a check for the box where its row says
- *  it's Done rather than Archived (`done`, lanes.ts `isDone`). */
-export function SessionGlyph({ s, size = 12, title, done = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived' | 'waitingHelpers' | 'snoozedUntil'>>; size?: number; title?: string; done?: boolean }) {
+ *  it's Done rather than Archived (`done`, lanes.ts `isDone`). `still` where its device can't be
+ *  reached (away.ts). */
+export function SessionGlyph({ s, size = 12, title, done = false, still = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived' | 'waitingHelpers' | 'snoozedUntil'>>; size?: number; title?: string; done?: boolean; still?: boolean }) {
   if (s.listening && hearingShows(s.status)) return <StatusGlyph status="listening" size={size} title={title === '' ? '' : undefined} />;
   if (archivedShows(s) && done) {
     // Done, not yet Archived (lanes.ts `isDone`), where a row in Done & Archived says so: Tabler's
@@ -246,7 +248,7 @@ export function SessionGlyph({ s, size = 12, title, done = false }: { s: Pick<Se
   const aside = setAside(s);
   const helpers = waitingOnHelpers(s);
   const label = title ?? (aside ? 'Waiting on its side conversation' : helpers ? waitingHelpersWords(s.waitingHelpers!) : undefined);
-  return <StatusGlyph status={listedStatus(s)} size={size} title={label} waiting={waitsInBackground(s) || aside || helpers} />;
+  return <StatusGlyph status={listedStatus(s)} size={size} title={label} waiting={waitsInBackground(s) || aside || helpers} still={still} />;
 }
 
 /** A lane's status box: its status glyph, or its PR icon in review and merged bays. */

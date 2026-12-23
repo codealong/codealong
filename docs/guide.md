@@ -7624,9 +7624,9 @@ away leaves them until it's back. Settings › Devices' *Show their sessions in 
 notch* (`[devices] in_bar`) turns that off, for each Mac's bar to be its own. A session or a
 worktree on another device can be pinned to the desktop or kept there as this Mac's are; while its
 device is away, its card shows it faded, as it was when last seen. A session on another device shows its
-whole conversation in its panel, read from that device as it shows: when the device is away for a moment, what the panel
-already shows stays (a notice says it isn't updating), one opened meanwhile says the device isn't
-connected, and either is read again once the device is back. You can mark it seen or snooze it
+whole conversation in its panel, read from that device as it shows. When the device goes away, what the panel
+shows stays, with a line at its end that says so and when it went (*A session on a device that's
+away*). You can mark it seen or snooze it
 from here, and when that device lets its linked devices act on its sessions (remote control, off
 by default) send it a message, ask it on the side, answer an approval or mark it done, or start a
 session there (an approval only its own terminal or app can answer says where, naming the device,
@@ -7743,6 +7743,28 @@ helper, and only once it has stopped working and needs nothing from you. A helpe
 running if the parent disconnects. For `--report`, the home machine checks the helper's latest
 turn when they reconnect and remembers what it reported. A bot's reports follow it to its next
 session. A question for you stays on the helper.
+
+**A session on a device that's away.** Its panel, and a bot's, goes on showing what it can:
+
+- A conversation you've read on this Mac opens at its last page, which Codealong keeps here as you
+  read it, and says that the earlier messages are on that device. One you never opened here shows
+  the session's last words, and the rest as soon as the device is back. A line at the end says when
+  the device went away, or that this Mac is the one that's off your tailnet or the internet, or that
+  the device doesn't have this Mac linked any more, with a link to Settings › Devices for those two.
+  Once it's back, the conversation reads on from there, and what comes in above doesn't move what
+  you're reading.
+- The reply box stays, with what you'd written in it, and takes more: it's kept as a draft until
+  the device is back, and never sent by itself. Send is off till then, and so are the strip's
+  buttons (Seen, Done, Snooze, Close, Archive), since the device keeps its own sessions. **Next**
+  goes on, and leaves out sessions on a device that's away, as the bar and the notch do.
+- The device's square in the header is hollow, with *away* after its name. A session that was at
+  work says *Working when last seen*, and its time doesn't count up. Labels can't be changed.
+
+Those last pages are in `~/Library/Application Support/Codealong/device-pages/`, one for each
+conversation you've opened, for Codealong's windows alone: the `codealong` command says the device
+isn't connected. A page goes when its session or bot leaves that device's list, and all of a
+device's when you unlink it. A conversation a boundary group keeps from agents is never kept here,
+nor one on a device whose Codealong is from before it said which those are.
 
 The images you paste into a message or a start for another device go there with it, and
 the images in another device's conversations come from it as they show; any other file you attach

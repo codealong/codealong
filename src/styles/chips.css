@@ -178,15 +178,17 @@
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--label-gray);
+  /* Filled with its color, so what's drawn hollow (DeviceBadge.css) is drawn in it too. */
+  color: var(--label-gray);
+  background: currentColor;
 }
-.ca-labeldot.is-red { background: var(--label-red); }
-.ca-labeldot.is-pink { background: var(--label-pink); }
-.ca-labeldot.is-purple { background: var(--label-purple); }
-.ca-labeldot.is-indigo { background: var(--label-indigo); }
-.ca-labeldot.is-blue { background: var(--label-blue); }
-.ca-labeldot.is-teal { background: var(--label-teal); }
-.ca-labeldot.is-green { background: var(--label-green); }
+.ca-labeldot.is-red { color: var(--label-red); }
+.ca-labeldot.is-pink { color: var(--label-pink); }
+.ca-labeldot.is-purple { color: var(--label-purple); }
+.ca-labeldot.is-indigo { color: var(--label-indigo); }
+.ca-labeldot.is-blue { color: var(--label-blue); }
+.ca-labeldot.is-teal { color: var(--label-teal); }
+.ca-labeldot.is-green { color: var(--label-green); }
 
 /* A session's emblem (primitives.tsx SessionEmblem): an emoji, or a picture drawn on a clear
    background, each in its own colors on whatever is behind (the notch's black too), as it is. */

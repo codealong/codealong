@@ -74,6 +74,21 @@ fn by_app(c: &Ctx) -> bool {
     app_only(c, "").is_ok()
 }
 
+/// The newest page of a conversation on the device `short`, as that device answered a window:
+/// kept here once it's shown, and while the device can't be asked, the one kept before
+/// (peers/kept.rs). Codealong's own windows alone are handed that one, or have one kept.
+pub(crate) fn newest_there(c: &Ctx, short: &str, talk: peers::Talk, answer: Result<Value, String>) -> Result<Value, String> {
+    match answer {
+        Ok(page) => {
+            if by_app(c) {
+                c.peers.keep_page(short, talk, &page);
+            }
+            Ok(page)
+        }
+        Err(why) => c.peers.kept_page(short, talk).filter(|_| by_app(c)).ok_or(why),
+    }
+}
+
 fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
     match &c.caller {
         Caller::User => Ok(None),
@@ -622,7 +637,11 @@ calls! {
             team_caller(c)?;
             return crate::sharing::network::page_by_key(&c.engine, &k, before).map(|p| crate::sharing::teamlanes::page(p, None)).map_err(words);
         }
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() })?)
+        let page = actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() });
+        actions::typed(match crate::peerfeed::split_remote(&key) {
+            Some((device, own)) if before.is_none() => newest_there(c, device, peers::Talk::Session(own), page)?,
+            _ => page?,
+        })
     }
 
     /// Full output of a single clipped tool item at `(cursor, n)`, read on demand when expanded.
@@ -694,7 +713,11 @@ calls! {
             team_caller(c)?;
             return crate::sharing::network::page_by_key(&c.engine, &k, None).map(|p| crate::sharing::teamlanes::page(p, Some(after))).map_err(words);
         }
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_NEWER, &key, actions::params::Newer { after, ..Default::default() })?)
+        let newer = actions::run(&c.engine, &c.peers, api::SESSION_NEWER, &key, actions::params::Newer { after, ..Default::default() })?;
+        if let Some((device, own)) = crate::peerfeed::split_remote(&key) {
+            c.peers.grow_page(device, own, after, &newer);
+        }
+        actions::typed(newer)
     }
 
     /// The reply a session is writing that its record doesn't have yet (actions.rs `stream`), for
@@ -1873,7 +1896,9 @@ calls! {
     fn bot_conversation(c, bot: String, before: Option<u32>, limit: u32) -> Result<crate::bots::voice::Conversation, String> {
         if let Some((device, id)) = crate::peerfeed::split_remote(&bot) {
             let ask = actions::params::BotPage { bot: id.into(), before, limit };
-            let mut page: crate::bots::voice::Conversation = actions::typed(actions::run_on(&c.engine, &c.peers, api::BOT_CONVERSATION, Some(device), ask)?)?;
+            let page = actions::run_on(&c.engine, &c.peers, api::BOT_CONVERSATION, Some(device), ask);
+            let page = if before.is_none() { newest_there(c, device, peers::Talk::Bot(id), page)? } else { page? };
+            let mut page: crate::bots::voice::Conversation = actions::typed(page)?;
             let me = c.peers.view().me.short;
             for entry in &mut page.entries {
                 entry.session = crate::bots::home::relative(&entry.session, device, &me);

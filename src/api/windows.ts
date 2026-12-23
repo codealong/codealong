@@ -6,6 +6,7 @@ import type { PrTab } from '../agentReview';
 import type { AgentTask } from '../agentTasks';
 import type { NewSession } from '../newSession';
 import type { AppStart, Attachment, BarFeed, BarNote, Board, DesktopFeed, DesktopPinned, Lane, LineageFeed, MeetingAhead, PeekOpen, PeekShown, PrAt, Session, ShortcutStatus, Started, StartSpec } from '../types';
+import type { SettingsSection } from '../ui/SettingsDialog';
 import type { JsonValue } from '../wire/types';
 import { pageZoom } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent, windowLabel } from './core';
@@ -61,8 +62,9 @@ export function onSessionWindows(cb: (keys: string[]) => void, listening?: () =>
  *  a start the quick panel left for its first prompt (newSession.ts). `link` says macOS asked
  *  Codealong to open a link, which the window takes (`takeOpenedLink`) and shows. A `bot` shows
  *  its session in Sessions, or its stand-in panel when it has none. A `dashboard` is one a bot
- *  keeps, from its settings, shown in the Dashboards view in its project. */
-export type Reveal = { kind: 'fork'; key: string } | { kind: 'session'; laneId: string; key: string; find?: string } | { kind: 'bot'; id: string } | { kind: 'teammate'; key: string; project: string; message?: string } | { kind: 'new'; draft: NewSession } | { kind: 'worktree'; laneId: string } | { kind: 'pr'; key: string; tab?: PrTab } | { kind: 'todo'; id: string } | { kind: 'schedule'; id: string } | { kind: 'dashboard'; id: string; project: string } | { kind: 'board'; board: string; project: string; layout: 'kanban' | 'canvas'; focus?: string[] } | { kind: 'view'; view: string } | { kind: 'snooze'; keys: string[]; reviews: boolean } | { kind: 'terminal'; id: string; wait?: boolean } | { kind: 'link' };
+ *  keeps, from its settings, shown in the Dashboards view in its project. `settings` opens
+ *  Settings over what's shown, which stays. */
+export type Reveal = { kind: 'fork'; key: string } | { kind: 'session'; laneId: string; key: string; find?: string } | { kind: 'bot'; id: string } | { kind: 'teammate'; key: string; project: string; message?: string } | { kind: 'new'; draft: NewSession } | { kind: 'worktree'; laneId: string } | { kind: 'pr'; key: string; tab?: PrTab } | { kind: 'todo'; id: string } | { kind: 'schedule'; id: string } | { kind: 'dashboard'; id: string; project: string } | { kind: 'board'; board: string; project: string; layout: 'kanban' | 'canvas'; focus?: string[] } | { kind: 'view'; view: string } | { kind: 'snooze'; keys: string[]; reviews: boolean } | { kind: 'terminal'; id: string; wait?: boolean } | { kind: 'settings'; section: SettingsSection } | { kind: 'link' };
 
 /** The link macOS asked Codealong to open, a click on one of Codealong's own in another app
  *  (front.rs `open_links`): given once, and to the main window alone, null when there's none. The

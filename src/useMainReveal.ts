@@ -25,6 +25,7 @@ import type { TodoItem, useTodoStore } from './todos';
 import type { ArchivedEntry, Board, DevicesView, Lane } from './types';
 import type { Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
+import type { SettingsSection } from './ui/SettingsDialog';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import { inPrTab, reviewSnoozed, type PrRowItem } from './ui/PrsView';
 import { hasServerArchived } from './useArchivedSessions';
@@ -86,6 +87,7 @@ export interface MainRevealDeps {
   setBoxFocus: (key: string) => void;
   openNew: ReturnType<typeof useNewSession>['openNew'];
   showTerminal: (id: string, wait: boolean) => void;
+  openSettings: (section?: SettingsSection) => void;
   focusLane: (lane: Lane, row?: { key: string; select: () => void }, moved?: boolean) => void;
   setToast: (message: string) => void;
   takeLink: () => void;
@@ -166,6 +168,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       unfoldSessionRow,
       openNew,
       showTerminal,
+      openSettings,
       focusLane,
       takeLink,
     } = deps;
@@ -197,6 +200,10 @@ export function useMainReveal(deps: MainRevealDeps) {
     // Pick a time… in a Snooze menu: the window it was in is left as it is, and this one asks.
     if (r.kind === 'snooze') {
       setSnoozing({ keys: r.keys, reviews: r.reviews });
+      return;
+    }
+    if (r.kind === 'settings') {
+      openSettings(r.section);
       return;
     }
     // A board `codealong board open` asked for, or the canvas `board arrange --show` laid out,

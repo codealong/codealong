@@ -716,7 +716,7 @@ export function App() {
     focusCanvasIds,
     unfoldSessionRow,
     openNew, setBoxFocus,
-    showTerminal,
+    showTerminal, openSettings,
     focusLane: mainActs.focusLane,
     setToast,
     takeLink,

@@ -29,6 +29,21 @@
 .ca-devbadge.is-away {
   color: var(--ink-3);
 }
+/* Away, its square is hollow: still its own color, which says which device it is. */
+.ca-devbadge.is-away .ca-labeldot {
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  background: transparent;
+}
+.ca-devbadge-away {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-devbadge-away::before {
+  content: '·';
+  margin-right: 4px;
+}
 /* In a session's header it's a button, for the machine's card (MachineChip.tsx). */
 .ca-devbadge.is-button {
   border: 0;

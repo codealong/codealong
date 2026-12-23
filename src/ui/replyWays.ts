@@ -3,12 +3,14 @@
 
 import { useEffect, useState } from 'react';
 import { sessionShellWay, sessionWay } from '../api';
+import { awayHint, type Away } from '../away';
 import { HARNESS_WORD, sessionPlace } from '../harness';
 import { needOf, stuckMidTurn, waitsInBackground, waitsOnYou } from '../lanes';
 import { keysIn } from '../platform';
 import { resumeWords } from '../start';
 import type { Session, StartPlace, Way } from '../types';
 import { placeIcon } from './StartControls';
+import { asideHint } from './SendButton';
 import type { Denies } from './SuggestedReplies';
 
 /** Maximum entries kept in per-session module caches so long-running windows don't grow without bound. */
@@ -235,6 +237,17 @@ export function subscribeLanded(key: string, hear: (note: Note) => void): () => 
     boxes.delete(hear);
     if (boxes.size === 0) hearing.delete(key);
   };
+}
+
+/** What the empty box says: where what's written goes (`to`, a session's own `replyPlaceholder`), or
+ *  what it does to what the session waits on (`denies`); on the side, that it's asked there; and
+ *  while nothing reaches its device, that it's written now and sent later. `stops` where a turn can
+ *  be stopped from it and keys show all the time. */
+export function boxHint(s: Session, to: string, { away, side, denies, stops }: { away: Away | null; side: { running: boolean; keys: boolean } | null; denies?: Denies; stops: boolean }): string {
+  if (away) return awayHint(away, s.status === 'needs' && !side);
+  if (side) return asideHint(side.running, side.keys);
+  if (denies) return denies === 'question' ? `Or decline it, and write to ${s.account} instead` : `Or deny it, and tell ${s.account} what to do instead`;
+  return to + (stops ? keysIn(' · esc twice or ⌘. stops its turn') : '');
 }
 
 /** What the box has to say when nothing's happened: only the keys that aren't a chat box's usual

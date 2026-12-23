@@ -2250,6 +2250,8 @@ title: string,
  */
 group: string, };
 
+export type CutOff = "tailnet" | "internet";
+
 export type DashApplied = { dashboard?: Dashboard, id: string, project: string, left?: string, replaced?: DashWritten, };
 
 export type DashBody = { 
@@ -2581,6 +2583,10 @@ since: number | null, lastSeen: number | null, remoteControl: boolean, app: stri
  * is false only when the other device forgot this one.
  */
 linkedBack: boolean, delegation?: boolean, 
+/**
+ * While it's away, that this machine is the one that can't reach any other now, and why.
+ */
+cutOff?: CutOff, 
 /**
  * Its sessions' terminals of Codealong's own show and take typing here, as on your phone
  * (`proto::MAC_TERMINALS`, remote_terminals.rs).

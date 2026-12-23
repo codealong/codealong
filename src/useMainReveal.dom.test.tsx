@@ -76,6 +76,7 @@ function depsFor(over: Partial<MainRevealDeps> = {}): MainRevealDeps {
     setBoxFocus: vi.fn(),
     showTerminal: vi.fn(),
     focusLane: vi.fn(),
+    openSettings: vi.fn(),
     setToast: vi.fn(),
     takeLink: vi.fn(),
     ...over,
@@ -102,6 +103,23 @@ describe('a fork requested from a window without its own panel', () => {
     act(() => root?.render(<Host />));
     expect(deps.setSelectedKey).toHaveBeenCalledWith('atlas::claude:atlas:copy');
     expect(deps.setBoxFocus).toHaveBeenCalledWith('atlas::claude:atlas:copy');
+  });
+});
+
+describe('Settings asked for from another window', () => {
+  it('opens on the section named, and selects nothing', () => {
+    const deps = depsFor();
+    let show!: (r: Reveal) => void;
+    function Host() {
+      const { reveal } = useMainReveal(deps);
+      show = (r) => reveal.current(r);
+      return null;
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Host />));
+    act(() => show({ kind: 'settings', section: 'devices' }));
+    expect(deps.openSettings).toHaveBeenCalledWith('devices');
+    expect(deps.setSelectedKey).not.toHaveBeenCalled();
   });
 });
 

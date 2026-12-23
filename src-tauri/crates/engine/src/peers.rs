@@ -13,7 +13,8 @@
 //! its ask on the device it asks (both show the same six-digit code), or with a link code made on
 //! one and entered on the other. A device sends its feed only to devices it has linked and answers
 //! only them. What each linked device last said is kept in `device-feeds.json`, so a device that's
-//! asleep still shows as it was when last seen.
+//! asleep still shows as it was when last seen; and the last page of each of its conversations a
+//! window here has shown, beside it (peers/kept.rs).
 //!
 //! Everything here is threads and channels, like the engine: a thread per connection reading,
 //! one writing, and a feeder that turns board changes into feeds at most once a second and
@@ -44,11 +45,13 @@ use crate::util::now_ms;
 
 mod answer;
 mod dashboards;
+mod kept;
 mod personal;
 mod replication;
 mod terms;
 mod view;
-pub use view::{AskView, DeviceFound, DeviceView, DevicesView, FoundView, MeView, DeviceScreen, ProjectThere, COLORS};
+pub use kept::Talk;
+pub use view::{AskView, CutOff, DeviceFound, DeviceView, DevicesView, FoundView, MeView, DeviceScreen, ProjectThere, COLORS};
 use view::{caught_up, color_of, project_here, repos_here, short_of};
 #[cfg(test)]
 use view::{projects_there, screen_of};
@@ -434,6 +437,8 @@ struct Inner {
     gen: AtomicU64,
     ids: AtomicU64,
     iroh: Mutex<Option<Arc<Iroh>>>,
+    /// Held while the pages kept of other devices' conversations change (kept.rs).
+    kept: Mutex<()>,
     /// Request threads started, for tests.
     #[cfg(test)]
     requests: AtomicU64,
@@ -459,6 +464,7 @@ impl Peers {
             gen: AtomicU64::new(0),
             ids: AtomicU64::new(1),
             iroh: Mutex::new(None),
+            kept: Mutex::new(()),
             #[cfg(test)]
             requests: AtomicU64::new(0),
             #[cfg(test)]
@@ -488,6 +494,7 @@ impl Peers {
             gen: AtomicU64::new(0),
             ids: AtomicU64::new(1),
             iroh: Mutex::new(None),
+            kept: Mutex::new(()),
             requests: AtomicU64::new(0),
             test_config: Mutex::new(None),
         }))
@@ -701,6 +708,7 @@ impl Peers {
             conn.outbox.restart();
         }
         drop(st);
+        inner.prune_pages();
         inner.wake.notify_all();
         Ok(())
     }
@@ -1234,6 +1242,7 @@ fn feed_loop(inner: Arc<Inner>) {
             let cache: HashMap<String, Cached> = st.replicas.iter().filter(|(k, _)| Inner::is_linked(&st, k)).map(|(k, v)| (k.clone(), v.clone())).collect();
             drop(st);
             save_cache(&inner.dir, &cache);
+            inner.prune_pages();
             st = inner.lock();
         }
 
@@ -1645,6 +1654,8 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
                 c.linked_there = false;
                 c.outbox.restart();
             }
+            drop(st);
+            inner.prune_pages();
         }
         Msg::Ping => {
             let _ = tx.send(Msg::Pong);
@@ -2020,22 +2031,22 @@ mod tests {
         assert_eq!((open_for(Duration::from_secs(12)), open_for(Duration::from_secs(184)), open_for(Duration::from_secs(7_500))), ("12 s".into(), "3 min 4 s".into(), "2 h 5 min".into()));
     }
 
-    fn session(key: &str, status: Status) -> Session {
+    pub(super) fn session(key: &str, status: Status) -> Session {
         Session { status, pid: Some(7), status_since: Some(1), last_activity: 1, last_prompt_at: 1, open_target: String::new(), ..crate::fixtures::session(key) }
     }
 
-    fn lane(id: &str, sessions: Vec<Session>) -> Lane {
+    pub(super) fn lane(id: &str, sessions: Vec<Session>) -> Lane {
         Lane { callsign: "c".into(), ..crate::fixtures::lane(id, sessions) }
     }
 
-    struct Device {
-        peers: Peers,
-        board: Arc<Mutex<Board>>,
+    pub(super) struct Device {
+        pub(super) peers: Peers,
+        pub(super) board: Arc<Mutex<Board>>,
         views: Arc<Mutex<Vec<DevicesView>>>,
         asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// The side conversations of other devices' sessions its windows were handed.
         sides: Arc<Mutex<Vec<Side>>>,
-        dir: PathBuf,
+        pub(super) dir: PathBuf,
     }
 
     /// What a device said last is shown before it connects again, so a copy kept by a build from
@@ -2053,7 +2064,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn device(name: &str, lanes: Vec<Lane>) -> Device {
+    pub(super) fn device(name: &str, lanes: Vec<Lane>) -> Device {
         device_where(name, lanes, |_| {})
     }
 
@@ -2145,7 +2156,7 @@ mod tests {
     }
 
     /// Joins two devices over a loopback TCP connection, as the tailnet would, both machines Sam's.
-    fn join(a: &Device, b: &Device) {
+    pub(super) fn join(a: &Device, b: &Device) {
         join_as(a, "sam@example.com", b, "sam@example.com");
     }
 
@@ -2160,7 +2171,7 @@ mod tests {
         b.peers.attach(Wire::tcp(accepted).unwrap(), Via::Test, false, None, Some(a_user.into()), None);
     }
 
-    fn until(what: &str, f: impl Fn() -> bool) {
+    pub(super) fn until(what: &str, f: impl Fn() -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             if f() {
@@ -2171,11 +2182,11 @@ mod tests {
         panic!("timed out waiting for {what}");
     }
 
-    fn key_of(m: &Device) -> String {
+    pub(super) fn key_of(m: &Device) -> String {
         m.peers.0.me.get().unwrap().hex.clone()
     }
 
-    fn link(a: &Device, b: &Device) {
+    pub(super) fn link(a: &Device, b: &Device) {
         until("b to be found", || a.peers.view().found.iter().any(|f| f.key == key_of(b)));
         let code = a.peers.link(&key_of(b)).unwrap();
         until("b to be asked", || b.peers.view().asks.iter().any(|x| x.key == key_of(a)));
@@ -3598,6 +3609,46 @@ mod tests {
         assert!(!caught_up(Some(3_000), 2_000), "connected, its last feed from before");
         assert!(caught_up(Some(3_000), 3_000));
         assert!(caught_up(Some(3_000), 4_000));
+    }
+
+    #[test]
+    fn a_device_is_out_of_reach_from_here_only_where_what_reaches_it_says_so() {
+        use view::cut_off;
+        let cfg = |tailscale: bool, iroh: bool| DevicesCfg { enabled: true, tailscale, iroh, ..DevicesCfg::default() };
+        let tailnet_only = cfg(true, false);
+        assert_eq!(cut_off(&tailnet_only, "stopped", true, "off", false), Some(CutOff::Tailnet));
+        assert_eq!(cut_off(&tailnet_only, "missing", false, "off", false), Some(CutOff::Tailnet));
+        assert_eq!(cut_off(&tailnet_only, "stopped", false, "off", false), None, "Tailscale hasn't said yet");
+        assert_eq!(cut_off(&tailnet_only, "running", true, "off", false), None, "it's the other that's away");
+        assert_eq!(cut_off(&tailnet_only, "stopped", true, "off", true), None, "another device is connected");
+        // iroh goes past the tailnet, so only its own word counts, whatever Tailscale says.
+        let both = cfg(true, true);
+        assert_eq!(cut_off(&both, "stopped", true, "online", false), None);
+        assert_eq!(cut_off(&both, "running", true, "offline", false), Some(CutOff::Internet));
+        assert_eq!(cut_off(&both, "stopped", true, "starting", false), None);
+        assert_eq!(cut_off(&both, "stopped", true, "it couldn't bind", false), Some(CutOff::Tailnet), "iroh didn't start");
+        assert_eq!(cut_off(&cfg(false, false), "off", false, "off", false), None);
+        assert_eq!(cut_off(&DevicesCfg { enabled: false, ..tailnet_only }, "stopped", true, "off", false), None);
+    }
+
+    /// One that has just connected hasn't said yet whether it has this machine linked, which its
+    /// panels would say it doesn't for that moment.
+    #[test]
+    fn a_device_is_said_to_have_unlinked_this_one_only_once_it_has_said_so() {
+        let (a, b) = (device("Book", vec![]), device("Mini", vec![]));
+        join(&a, &b);
+        link(&a, &b);
+        let key = key_of(&b);
+        until("both links", || a.peers.0.lock().conns.get(&key).is_some_and(|c| c.heard && c.linked_there));
+        let says = |heard: bool, linked_there: bool| {
+            let mut st = a.peers.0.lock();
+            let c = st.conns.get_mut(&key).unwrap();
+            (c.heard, c.linked_there) = (heard, linked_there);
+            a.peers.0.view(&st).devices[0].linked_back
+        };
+        assert!(says(false, false));
+        assert!(!says(true, false));
+        assert!(says(true, true));
     }
 
     /// Its address on the tailnet is kept, in devices.json too, once it's connected another way or

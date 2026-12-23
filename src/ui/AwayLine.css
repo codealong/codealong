@@ -1,0 +1,38 @@
+/* A conversation on another of your devices while nothing reaches it (AwayLine.tsx). */
+
+/* What became of the device, in the line another session taking over is said in, with a hairline
+   either side. */
+.ca-thread-away {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  text-align: center;
+}
+.ca-thread-away-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-caption-strong);
+}
+.ca-thread-away-line::before,
+.ca-thread-away-line::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.ca-thread-away-line > span {
+  min-width: 0;
+}
+.ca-thread-away > p {
+  margin: 0;
+  text-wrap: balance;
+}
+.ca-thread-away .ca-linkbtn {
+  color: var(--ink-2);
+  font: var(--type-caption-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
