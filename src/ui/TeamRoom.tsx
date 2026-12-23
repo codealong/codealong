@@ -10,6 +10,7 @@ import { QueueStrip } from './SessionPanel';
 import { PaneHead, paneTitle, saveButton } from './TeamPane';
 import { TopicMark } from './TeamRows';
 import { TeamThread } from './TeamThread';
+import { useEscape } from './useDismiss';
 
 export type Room = RoomProps & {
   groups: ReturnType<typeof threadsOf>;
@@ -25,15 +26,18 @@ export function TeamRoom(props: RoomProps) {
     if (detail && topicKey(topic) === topicKey(detail)) props.detail(detail, m.id);
     else open(topic, m.id, true);
   };
-  if (typeof to === 'string') return null;
-  const room: Room = { ...props, groups, reply };
   const group = message ? groups.byId.get(message) : undefined;
-  const thread = group && topicKey(locationOf(v, group.root)) === topicKey(to) &&
+  const thread = typeof to !== 'string' && group && topicKey(locationOf(v, group.root)) === topicKey(to) &&
     (props.place.thread || message !== group.root.id) ? group : undefined;
   const side = detail || thread;
   const close = () => detail ? props.detail() : open(to);
+  useEscape(close, !!side && !props.covered);
+  if (typeof to === 'string') return null;
+  const room: Room = { ...props, groups, reply };
   const shown = detail ?? to;
-  const threaded = child || (detail ? undefined : thread);
+  const threaded = child || (!detail && thread || undefined);
+  // The message the panel was opened at, a reply in the thread as well as its first.
+  const at = child ? child.root.id : threaded && message;
   return <div className="ca-team-layout">
     <div className="ca-team-main">
       <Heading {...room} />
@@ -41,7 +45,7 @@ export function TeamRoom(props: RoomProps) {
     </div>
     {side && <aside className="ca-team-detail" aria-label={paneTitle(v, shown, threaded)}>
       <QueueStrip of="this conversation" back={child ? { label: topicLabel(v, shown), onBack: () => props.detail(detail) } : undefined}
-        buttons={threaded ? [saveButton(props, threaded.root.id)] : []} hotkeys={{ onClose: close, next: false }} />
+        buttons={at ? [saveButton(props, at)] : []} hotkeys={{ onClose: close, next: false }} />
       <PaneHead room={props} topic={shown} thread={threaded} />
       {detail ? <>
           <div className="ca-team-context" hidden={!!child}><TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /></div>

@@ -44,5 +44,10 @@
     var feed = q('.ca-teampane .ca-team-messages').getBoundingClientRect(), at = lit.getBoundingClientRect();
     check('a saved message is lit and in view: ' + words, at.top >= feed.top - 1 && at.bottom <= feed.bottom + 1);
   }
+  var typing = q('.ca-teampane textarea');
+  typing.focus();
+  typing.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  await waitFor(function () { return !q('.ca-teampane'); }, 5000, 'Esc from its reply box closing it');
+  check('Esc from its reply box closes it, as its strip says', !!q('.ca-team-inbox'));
   done();
 })().catch(stopped);
