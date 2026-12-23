@@ -30,8 +30,9 @@ impl Scope<'_> {
 
 fn in_bot_folder(parent: &Path, support: &Path) -> bool {
     // The common folder must still be inside a single bot's folder, never above it.
-    let bots = crate::bots::folders_in(support);
-    parent.strip_prefix(bots).is_ok_and(|rest| rest.components().next().is_some())
+    // The page's real path has already resolved a link in the home or support path.
+    let Ok(bots) = dunce::canonicalize(crate::bots::folders_in(support)) else { return false };
+    !super::folder::holds_home(&bots) && parent.strip_prefix(bots).is_ok_and(|rest| rest.components().next().is_some())
 }
 
 /// Where the file the page at `page` loads as `name` is, when the page names it and it stays
@@ -263,12 +264,20 @@ mod tests {
     #[test]
     fn a_bot_report_can_use_a_sibling_inside_the_same_bot_folder() {
         let support = crate::fixtures::scratch("gallery-bots");
+        let home = crate::fixtures::scratch("gallery-bots-home");
         let bots = crate::bots::folders_in(&support);
+        std::fs::create_dir_all(bots.join("b-atlas/reports")).unwrap();
+        let bots = dunce::canonicalize(&bots).unwrap();
         let bot = bots.join("b-atlas");
         assert!(in_bot_folder(&bot.join("reports"), &support));
         assert!(in_bot_folder(&bot, &support));
         assert!(!in_bot_folder(&bots, &support));
         assert!(!in_bot_folder(&support.join("files"), &support));
+        let link = home.join("support");
+        if crate::os::files::symlink(&*support, &link).is_ok() {
+            assert!(in_bot_folder(&bot.join("reports"), &link));
+            assert!(!in_bot_folder(&bots, &link));
+        }
     }
 
     #[test]
