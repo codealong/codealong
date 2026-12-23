@@ -1320,6 +1320,10 @@ impl crate::harness::Acp for Antigravity {
     fn resumed_model(&self, home: &Path, id: &str) -> Option<String> {
         acp::resumed_model(home, id)
     }
+
+    fn waits_for_models(&self) -> Option<std::time::Duration> {
+        Some(acp::MODELS_WAIT)
+    }
 }
 
 /// The `mcp_config.json` Antigravity reads: `~/.gemini/config/mcp_config.json` whenever the
