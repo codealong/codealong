@@ -14,7 +14,7 @@
 // you (`can.left`), and the window goes on to the next at once, as it does from a session's
 // message on its way: the review goes to GitHub behind it. One GitHub refuses comes back round
 // (`can.failed`): the PR is back in what waits on you with what you wrote, and the strip says
-// why. A merge from the merge box under its title (MergeBox.tsx `goesOn`) leaves the same way.
+// why. A merge from the merge box in its header (MergeBox.tsx `goesOn`) leaves the same way.
 // What you wrote stays with the PR until it goes, so skipping to the next and coming back loses
 // nothing. The box is the PR panel's too (PrBox.tsx), with the line over it saying where the PR's
 // review stands, which shows its Reviews tab; a verdict's keys work from either of its sides.

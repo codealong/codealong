@@ -28,11 +28,12 @@ export function rowMenu(show: (() => void) | undefined): ((e: Pick<ReactMouseEve
  *  its row has it in the list. Anything inside with a menu of its own keeps it (it prevents the
  *  default), as does a text field you're typing in. One you weren't typing in, such as a todo's
  *  title, is part of the header, and lets go of any keyboard the right-click gave it, so the next
- *  key doesn't type over a word it selected. */
-export function headerMenu(show: (() => void) | undefined): ((e: Pick<ReactMouseEvent, 'defaultPrevented' | 'preventDefault' | 'target'>) => void) | undefined {
+ *  key doesn't type over a word it selected. A dialog opened from the header (a merge's commit) is
+ *  over the window, not on the header, though React tells the header of a right-click in it. */
+export function headerMenu(show: (() => void) | undefined): ((e: Pick<ReactMouseEvent, 'defaultPrevented' | 'preventDefault' | 'target' | 'currentTarget'>) => void) | undefined {
   if (!show) return undefined;
   return (e) => {
-    if (e.defaultPrevented || typingIn(e.target)) return;
+    if (e.defaultPrevented || typingIn(e.target) || !e.currentTarget.contains(e.target as Node)) return;
     e.preventDefault();
     const field = fieldAt(e.target);
     if (field && document.activeElement === field) field.blur();

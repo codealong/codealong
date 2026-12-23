@@ -62,19 +62,15 @@
   scroll-margin-top: calc(var(--prtabs-inset) + var(--prtabs-h));
 }
 
-.ca-prinsp .ca-insp-actions {
-  flex-wrap: wrap;
-  margin-right: 0;
-}
-
-/* Its header, kept to a few lines so the tabs are near the top: the number and title with the
-   panel's buttons beside them, as a session's header has them (SessionHeader.css); a line of
-   where it comes from; a lane of where it stands on GitHub; and
+/* Its header, kept to a few lines so the tabs are near the top: the number and title with what
+   merges it and the panel's buttons beside them, as a session's header has them
+   (SessionHeader.css); a line of where it comes from; a lane of where it stands on GitHub; and
    the sessions on it, a line each (PanelSession.css). With its details open the title is whole, and
-   the rest is under the merge box. */
+   the rest is under the header. */
 .ca-prinsp-head {
   display: grid;
   gap: 6px;
+  container: prhead / inline-size;
 }
 .ca-prinsp-top {
   display: flex;
@@ -108,6 +104,44 @@
   display: block;
   overflow: visible;
 }
+/* What merges it (MergeBox.tsx), before the panel's buttons, as a session's Open button is before
+   its own. */
+.ca-merge-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin: -2px 0;
+}
+.ca-merge-acts:empty {
+  display: none;
+}
+.ca-merge-acts .ca-split-caret.ca-btn--sm {
+  width: 22px;
+}
+/* Where the title would have no room beside it, it takes a line of its own under the title: two of
+   its buttons in a panel as wide as it opens, one in a panel narrower than that. */
+@container prhead (max-width: 680px) {
+  .ca-prinsp-top:has(> .ca-merge-acts > :nth-child(2)) {
+    flex-wrap: wrap;
+  }
+  .ca-merge-acts:has(> :nth-child(2)) {
+    order: 1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    margin: 2px 0;
+  }
+}
+@container prhead (max-width: 440px) {
+  .ca-prinsp-top {
+    flex-wrap: wrap;
+  }
+  .ca-merge-acts {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 2px 0;
+  }
+}
 .ca-prinsp-tools {
   display: flex;
   flex: none;
@@ -140,8 +174,8 @@
   font: var(--type-code);
   color: var(--ink-2);
 }
-/* Where it stands: its review, its pills, the checks that fail, its size and its labels, a
-   chip's gap apart and wrapping as one lane. The failing checks and the labels keep their own
+/* Where it stands: its review, its pills, the checks that fail, its size and its labels, then what
+   holds back its merge, a chip's gap apart and wrapping as one lane. The failing checks and the labels keep their own
    look (Inspector.css, PrLabels.css) but not a line of their own. */
 .ca-prinsp-status {
   display: flex;
@@ -152,8 +186,26 @@
 }
 .ca-prinsp-status .ca-prpills,
 .ca-prinsp-status .ca-prcard-failing,
+.ca-prinsp-status .ca-prinsp-standing,
 .ca-prinsp-status .ca-prlabels {
   display: contents;
+}
+/* What the merge box says (MergeBox.css), on the lane's line and at its size: what holds the merge
+   back and then why. */
+.ca-prinsp-status .ca-merge-standing {
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.ca-prinsp-status .ca-merge-standing > .ca-icon {
+  margin-top: 0;
+}
+.ca-prinsp-status .ca-merge-standing > div {
+  display: block;
+}
+.ca-prinsp-status .ca-merge-standing strong {
+  margin-right: var(--space-1);
+  font: var(--type-meta-strong);
 }
 .ca-prinsp-status .ca-tag {
   margin-left: 0;

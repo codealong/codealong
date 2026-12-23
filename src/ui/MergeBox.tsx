@@ -1,12 +1,14 @@
-// A PR's merge box, under its title wherever its details show (PrInspector.tsx `PrDetails`: the
+// A PR's merge box, in its header wherever its details show (PrInspector.tsx `PrDetails`: the
 // PR panel, and a PR's card in the notch and the waiting window, whose strip has what else is
-// done to the PR, PrStrip.tsx). Its buttons share one row with the window's own for the PR after
-// them, where it has any (`trail`: the card a PR's link shows on hover). It's GitHub's merge box: what you may do about the PR now
-// (merge.ts says which), and under the row where it stands for merging, unless that's plainly
-// ready. The main button merges with the method beside it, picked from its caret and kept per
-// repo, or turns on auto-merge, or adds it to the merge queue; a box under the row merges past
-// the rules for one who may. Merging, like GitHub's, takes a second press, in a dialog as Merge
-// and done… has (`MergeDialog`): the commit's title and message as GitHub would write them for
+// done to the PR, PrStrip.tsx): its buttons at the end of the title's line, where a session's
+// header has the way to open it, and where it stands in the header's lane of that (`standingIn`,
+// asked 2026-12-23: a block of its own pushed the PR's tabs down). In the card a PR's link shows on
+// hover it's a block, its buttons in a row with the card's own after them (`trail`) and where it
+// stands under the row. It's GitHub's merge box: what you may do about the PR now (merge.ts says
+// which), and where it stands for merging, unless that's plainly ready. The main button merges with
+// the method beside it, picked from its caret and kept per repo, or turns on auto-merge, or adds it
+// to the merge queue; a box beside where it stands merges past the rules for one who may. Merging,
+// like GitHub's, takes a second press, in a dialog as Merge and done… has (`MergeDialog`): the commit's title and message as GitHub would write them for
 // that method, to change, the method itself, the email it goes under, and whether the branch goes
 // with it. ⌘⏎ or Return in its title confirms and Escape puts it away. It's lifted out of the box
 // (primitives.tsx `DialogHost`): over the window, or over the card it's on in a floating window,
@@ -20,9 +22,11 @@
 //
 // The box is read when it shows (prmerge.rs `merge_box`), kept for the PR as long as it isn't
 // updated, read again a few times while GitHub works out whether it can merge, again after each
-// thing done here, and as the window reloads (reload.ts). What was done, or why it wasn't, shows under the row.
+// thing done here, and as the window reloads (reload.ts). What was done, or why it wasn't, shows
+// after where it stands.
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { mergeAhead } from '../ahead';
 import { mergeBox, openUrl } from '../api';
 import { below, showContextMenu, type MenuSpec } from '../contextMenu';
@@ -64,6 +68,9 @@ interface Row {
   /** How the window says why GitHub refused a merge once the box has gone (another PR shown, the
    *  card put away); while it's up, the box says it. */
   report?: Report;
+  /** In a PR's header: where in it the box says where the PR stands, null until that's there. The
+   *  box is then its buttons alone where it's put. Without it, it's a block with both. */
+  standingIn?: HTMLElement | null;
 }
 
 export interface MergeGoesOn {
@@ -71,13 +78,26 @@ export interface MergeGoesOn {
   failed: (why: string) => void;
 }
 
-/** The row: the merge's buttons and then the window's, when there's any. */
-function Actions({ trail, children }: Row & { children?: ReactNode }) {
-  if (!trail && !children) return null;
+/** The box's two parts, where they go: its buttons, and what it says of where the PR stands. */
+function Parts({ trail, standingIn, buttons, says }: Pick<Row, 'trail' | 'standingIn'> & { buttons?: ReactNode; says?: ReactNode }) {
+  if (standingIn !== undefined) {
+    return (
+      <>
+        {buttons && <div className="ca-merge-acts">{buttons}</div>}
+        {standingIn && createPortal(says, standingIn)}
+      </>
+    );
+  }
+  if (!buttons && !trail && !says) return null;
   return (
-    <div className="ca-insp-actions">
-      {children}
-      {trail}
+    <div className="ca-merge">
+      {(buttons || trail) && (
+        <div className="ca-insp-actions">
+          {buttons}
+          {trail}
+        </div>
+      )}
+      {says}
     </div>
   );
 }
@@ -87,7 +107,7 @@ function Actions({ trail, children }: Row & { children?: ReactNode }) {
 type Failed = (why: string | undefined) => void;
 
 /** One PR's box: its details give each PR one of its own (`key`). */
-export function MergeBox({ pr, trail, goesOn, report, onFailed }: { pr: PrItem; onFailed?: Failed } & Row) {
+export function MergeBox({ pr, onFailed, ...where }: { pr: PrItem; onFailed?: Failed } & Row) {
   // Read again as the board's word on where the PR stands changes, as when its checks finish,
   // which doesn't update the PR: else it said blocked while its pills said ready to merge.
   const key = boxKey(pr);
@@ -139,20 +159,13 @@ export function MergeBox({ pr, trail, goesOn, report, onFailed }: { pr: PrItem; 
 
   // A merged or closed PR has nothing left to do here but delete its branch.
   if (!box || (box.state !== 'OPEN' && !offers(box).deleteBranch && !note)) {
-    const row = <Actions trail={trail} />;
-    return error && !box && !(onFailed && githubDidntAnswer(error)) ? (
-      <div className="ca-merge">
-        {row}
-        <p className="ca-form-error">Couldn’t read how it merges: {error}</p>
-      </div>
-    ) : (
-      row
-    );
+    const says = error && !box && !(onFailed && githubDidntAnswer(error)) && <p className="ca-form-error">Couldn’t read how it merges: {error}</p>;
+    return <Parts trail={where.trail} standingIn={where.standingIn} says={says} />;
   }
-  return <Loaded pr={pr} box={box} note={note} setNote={setNote} reread={() => setAgain((n) => n + 1)} trail={trail} goesOn={goesOn} report={report} />;
+  return <Loaded pr={pr} box={box} note={note} setNote={setNote} reread={() => setAgain((n) => n + 1)} {...where} />;
 }
 
-function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr: PrItem; box: Box; note: Note; setNote: (n: Note) => void; reread: () => void } & Row) {
+function Loaded({ pr, box, note, setNote, reread, trail, standingIn, goesOn, report }: { pr: PrItem; box: Box; note: Note; setNote: (n: Note) => void; reread: () => void } & Row) {
   const [doing, setDoing] = useState<Doing>(null);
   // The box as it was read when GitHub said it merged the PR, until it's read again.
   const [mergedOver, setMergedOver] = useState<Box | null>(null);
@@ -277,6 +290,10 @@ function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr:
   const busyWord = doing === 'auto' ? 'Turning on…' : doing === 'enqueue' ? 'Queuing…' : null;
   const tone = shown.state === 'MERGED' ? 'merged' : said.tone;
   const plain = plainlyReady(shown, pr);
+  // In a PR's header its buttons are the size of the header's own, and what names the branch or
+  // says a rule at length says it on hover, as the header has the branch and why it's held back.
+  const inHead = standingIn !== undefined;
+  const size = inHead ? 'sm' : 'md';
 
   const buttons = (
     <>
@@ -284,65 +301,62 @@ function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr:
         <div className="ca-split ca-merge-main">
           <button
             type="button"
-            className={cx('ca-btn', ready ? 'ca-btn--primary' : 'ca-btn--secondary', 'ca-btn--md', mode !== 'queue' && 'ca-split-main', mode === 'bypass' && 'is-bypass')}
+            className={cx('ca-btn', ready ? 'ca-btn--primary' : 'ca-btn--secondary', `ca-btn--${size}`, mode !== 'queue' && 'ca-split-main', mode === 'bypass' && 'is-bypass')}
             disabled={!!doing}
             title={mode === 'queue' ? 'The queue merges it once it’s ready, with the method its rules say' : METHOD[method].what}
             onClick={start}
           >
-            <Icon name="merge" size={16} />
+            <Icon name="merge" size={inHead ? 14 : 16} />
             <span>{busyWord ?? modeLabel(mode, method)}</span>
           </button>
           {mode !== 'queue' && (
-            <button type="button" className={cx('ca-btn', ready ? 'ca-btn--primary' : 'ca-btn--secondary', 'ca-btn--md', 'ca-split-caret')} aria-haspopup="menu" aria-label="How it merges" title="How it merges" disabled={!!doing} onClick={(e) => methodMenu(e.currentTarget)}>
+            <button type="button" className={cx('ca-btn', ready ? 'ca-btn--primary' : 'ca-btn--secondary', `ca-btn--${size}`, 'ca-split-caret')} aria-haspopup="menu" aria-label="How it merges" title="How it merges" disabled={!!doing} onClick={(e) => methodMenu(e.currentTarget)}>
               <Icon name="chevron-down" size={14} />
             </button>
           )}
         </div>
       )}
       {can.stopAuto && (
-        <Button disabled={!!doing} onClick={() => act({ op: 'stop-auto' })}>
+        <Button size={size} disabled={!!doing} onClick={() => act({ op: 'stop-auto' })}>
           {doing === 'stop-auto' ? 'Turning off…' : 'Disable auto-merge'}
         </Button>
       )}
       {can.dequeue && (
-        <Button disabled={!!doing} onClick={() => act({ op: 'dequeue' })}>
+        <Button size={size} disabled={!!doing} onClick={() => act({ op: 'dequeue' })}>
           {doing === 'dequeue' ? 'Removing…' : 'Remove from queue'}
         </Button>
       )}
       {can.ready && (
-        <Button disabled={!!doing} onClick={() => act({ op: 'ready' })}>
+        <Button size={size} disabled={!!doing} onClick={() => act({ op: 'ready' })}>
           {doing === 'ready' ? 'Marking…' : 'Ready for review'}
         </Button>
       )}
       {can.update && (
         <div className="ca-split">
-          <Button icon="refresh" className="ca-split-main" disabled={!!doing} title="Merge the latest changes from its base into the branch" onClick={() => act({ op: 'update-branch', rebase: false, head: box.head })}>
+          <Button size={size} icon="refresh" className="ca-split-main" disabled={!!doing} title="Merge the latest changes from its base into the branch" onClick={() => act({ op: 'update-branch', rebase: false, head: box.head })}>
             {doing === 'update-branch' ? 'Updating…' : 'Update branch'}
           </Button>
-          <Button className="ca-split-caret" icon="chevron-down" aria-haspopup="menu" aria-label="How to update it" title="Update with a merge commit or a rebase" disabled={!!doing} onClick={(e) => updateMenu(e.currentTarget)} />
+          <Button size={size} className="ca-split-caret" icon="chevron-down" aria-haspopup="menu" aria-label="How to update it" title="Update with a merge commit or a rebase" disabled={!!doing} onClick={(e) => updateMenu(e.currentTarget)} />
         </div>
       )}
       {can.conflicts && (
-        <Button icon="external" title="GitHub’s editor for conflicts" onClick={() => void openUrl(`${pr.url}/conflicts`).catch((e: unknown) => setNote({ text: errorText(e), error: true }))}>
+        <Button size={size} icon="external" title="GitHub’s editor for conflicts" onClick={() => void openUrl(`${pr.url}/conflicts`).catch((e: unknown) => setNote({ text: errorText(e), error: true }))}>
           Resolve on GitHub
         </Button>
       )}
       {can.deleteBranch && box.branchRef && (
-        <Button icon="trash" disabled={!!doing} title="GitHub’s page for the PR can restore it" onClick={() => box.branchRef && act({ op: 'delete-branch', branchRef: box.branchRef })}>
-          {doing === 'delete-branch' ? 'Deleting…' : `Delete ${box.branch}`}
+        <Button size={size} icon="trash" disabled={!!doing} title={`${inHead ? `Delete ${box.branch}: ` : ''}GitHub’s page for the PR can restore it`} onClick={() => box.branchRef && act({ op: 'delete-branch', branchRef: box.branchRef })}>
+          {doing === 'delete-branch' ? 'Deleting…' : `Delete ${inHead ? 'branch' : box.branch}`}
         </Button>
       )}
     </>
   );
 
-  return (
-    <div className="ca-merge">
-      <Actions trail={trail}>
-        {buttons}
-      </Actions>
+  const says = (
+    <>
       {!plain && (
         <div className={cx('ca-merge-standing', `is-${tone}`)}>
-          <Icon name={shown.state === 'CLOSED' ? 'pr-closed' : TONE_ICON[said.tone]} size={16} stroke={2} />
+          <Icon name={shown.state === 'CLOSED' ? 'pr-closed' : TONE_ICON[said.tone]} size={inHead ? 14 : 16} stroke={2} />
           <div>
             <strong>{said.says}</strong>
             {said.more && <span>{said.more}</span>}
@@ -352,7 +366,7 @@ function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr:
       {can.bypass && (
         <label className={cx('ca-check', 'ca-merge-bypass', doing && 'is-disabled')} title="You may merge it before its requirements are met: GitHub lets it past the repo’s rules">
           <CheckBox checked={bypassing} disabled={!!doing} onChange={setBypassing} />
-          Merge without waiting for its requirements (bypass rules)
+          {inHead ? 'Bypass the rules' : 'Merge without waiting for its requirements (bypass rules)'}
         </label>
       )}
       {/* While the dialog is up, what went wrong is said in it. */}
@@ -361,6 +375,12 @@ function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr:
           {note.text}
         </p>
       )}
+    </>
+  );
+
+  return (
+    <>
+      <Parts trail={trail} standingIn={standingIn} buttons={buttons} says={says} />
       {writing && mode && method && (
         <MergeDialog
           pr={pr}
@@ -379,7 +399,7 @@ function Loaded({ pr, box, note, setNote, reread, trail, goesOn, report }: { pr:
           onClose={() => setWriting(false)}
         />
       )}
-    </div>
+    </>
   );
 }
 

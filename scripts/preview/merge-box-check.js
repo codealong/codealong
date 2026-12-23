@@ -1,7 +1,8 @@
-// Checks a PR's merge box (MergeBox.tsx, merge.ts) in its panel in the PRs view, whose row of
-// buttons is right under the PR's title. A PR plainly ready to merge says so in
-// its filled button, GitHub's pick for you, with a caret for the other ways and no line under the
-// row; pressing it opens a dialog over the window with the commit GitHub would write for that
+// Checks a PR's merge box (MergeBox.tsx, merge.ts) in its panel in the PRs view, whose buttons are
+// at the end of the line with the PR's title and which says where the PR stands in the header's
+// lane of that. A PR plainly ready to merge says so in
+// its filled button, GitHub's pick for you, with a caret for the other ways and nothing more in
+// the lane; pressing it opens a dialog over the window with the commit GitHub would write for that
 // way, which the caret's menu and the dialog's own chip switch (a rebase writes none), the email
 // it goes under, and whether the branch goes too. ⌘⏎ in the fields confirms, and approves
 // nothing; it sends the head the box saw with what was written, and the way picked is kept for
@@ -67,11 +68,11 @@
     });
   };
 
-  var box = function () { return q('.ca-merge'); };
+  var lane = function () { return q('.ca-prinsp-status'); };
   var says = function () { var s = q('.ca-merge-standing strong'); return s ? s.textContent : null; };
   var main = function () { return q('.ca-merge-main > .ca-btn'); };
   var caret = function () { return q('.ca-merge-main .ca-split-caret'); };
-  var button = function (text) { return all('.ca-merge .ca-btn').filter(function (b) { return b.textContent === text; })[0]; };
+  var button = function (text) { return all('.ca-prinsp-top .ca-merge-acts .ca-btn').filter(function (b) { return b.textContent === text; })[0]; };
   var dialog = function () { return q('.ca-mergedlg'); };
   var title = function () { return q('.ca-mergedlg .ca-field input'); };
   var message = function () { return q('.ca-mergedlg textarea'); };
@@ -114,8 +115,9 @@
       return until(function () { return !!main(); }, 5000, 'the merge box');
     })
     .then(function () {
-      check('a PR plainly ready says so in its filled button, with no line under the row', !says() && main().classList.contains('ca-btn--primary'), says());
-      check('the merge buttons sit in the row under the PR’s title', !!q('.ca-prinsp > .ca-merge > .ca-insp-actions .ca-merge-main') && q('.ca-prinsp > .ca-merge').previousElementSibling === q('.ca-prinsp > header'));
+      check('a PR plainly ready says so in its filled button, with nothing more in the lane', !says() && main().classList.contains('ca-btn--primary'), says());
+      check('the merge buttons are on the title’s line, before the panel’s own', !!q('.ca-prinsp-title + .ca-merge-acts > .ca-merge-main') && !!q('.ca-merge-acts + .ca-prinsp-tools'));
+      check('and beside the title, where there’s one of them', Math.abs(main().getBoundingClientRect().top - q('.ca-prinsp-tools').getBoundingClientRect().top) < 4 && main().getBoundingClientRect().left >= q('.ca-prinsp-title').getBoundingClientRect().right, main().getBoundingClientRect().top + ' / ' + q('.ca-prinsp-tools').getBoundingClientRect().top);
       check('its button is GitHub’s pick for you, with a caret for the others', main().textContent === 'Squash and merge' && !!caret(), main().textContent);
       check('the box is read for the PR the panel shows', sent('merge_box').some(function (a) { return a.repo === pr.repoSlug && a.number === pr.number; }), JSON.stringify(sent('merge_box')));
       main().click();
@@ -254,7 +256,8 @@
       check('and the branch to delete', m.op.deleteBranch === 'REF_' + pr.number, m.op.deleteBranch);
       check('it says what was done', note() === 'Squashed and merged #' + pr.number + ' and deleted ' + pr.head + '.', note());
       check('the choice to delete is kept', localStorage.getItem('codealong.merge.deleteBranch') === '1');
-      check('a blocked PR says why', /needs an approving review/.test(q('.ca-merge-standing span').textContent), q('.ca-merge-standing span').textContent);
+      check('a blocked PR says so in the header’s lane of where it stands', q('.ca-merge-standing').closest('.ca-prinsp-status') === lane() && !!lane());
+      check('and says why', /needs an approving review/.test(q('.ca-merge-standing span').textContent), q('.ca-merge-standing span').textContent);
       check('and offers auto-merge', main().textContent === 'Enable auto-merge', main().textContent);
       var bypass = q('.ca-merge-bypass input');
       check('and merging past the rules, unticked', !!bypass && !bypass.checked);
@@ -291,18 +294,18 @@
     })
     .then(function () {
       check('ready for review asks for it', merges()[3].op.op === 'ready');
-      var del = button('Delete ' + pr.head);
-      check('a merged PR offers deleting its branch', !!del);
+      var del = button('Delete branch');
+      check('a merged PR offers deleting its branch, which it names on hover', !!del && del.title.indexOf('Delete ' + pr.head) === 0, del && del.title);
       del.click();
       return until(function () { return merges().length === 5 && note() === 'Deleted ' + pr.head + '.'; }, 3000, 'the branch deleted');
     })
     .then(function () {
       check('deleting it names its ref', JSON.stringify(merges()[4].op) === JSON.stringify({ op: 'delete-branch', branchRef: 'REF_' + pr.number }), JSON.stringify(merges()[4].op));
       // The box is read again once GitHub has deleted it: the button goes then.
-      return until(function () { return !button('Delete ' + pr.head); }, 3000, 'the box read again');
+      return until(function () { return !button('Delete branch'); }, 3000, 'the box read again');
     })
     .then(function () {
-      check('what was done stays said once there’s nothing left to do', !!box() && note() === 'Deleted ' + pr.head + '.', note());
+      check('what was done stays said once there’s nothing left to do', !!lane() && note() === 'Deleted ' + pr.head + '.', note());
     })
     .then(done, stopped);
 

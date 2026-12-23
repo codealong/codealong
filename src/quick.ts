@@ -104,7 +104,7 @@ export function saidLine(hit: TextHit, words: string[]): SaidLine {
 /** A PR waiting on your review, or one of yours waiting on you to merge it
  *  (`PrItem.waitsToMerge`), in the empty panel's list among the sessions, keyed by the PR's key
  *  (`owner/name#12`), which no session's key looks like. ⏎ on it shows it in the waiting window,
- *  its box to review it and its merge box under its title. A review whose repo puts reviews first
+ *  its box to review it and its merge box in its header. A review whose repo puts reviews first
  *  (`PrItem.reviewFirst`, `firstReview`) is in a group of its own, ahead of the sessions that need
  *  you, as `top` is for the ones moved to the top. */
 export interface ReviewRow {
