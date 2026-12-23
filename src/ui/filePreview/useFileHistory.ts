@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { spotId } from '../../filePreview';
 import { back, DWELL_MS, forward, NO_HISTORY, visit, type History } from '../../history';
+import { useLatest } from '../../latest';
 import type { PreviewAsk } from './filesHere';
 
 export type FileStop = Omit<PreviewAsk, 'side'>;
@@ -29,6 +30,8 @@ export interface FileHistory {
   /** Shows a file: one you opened, or one the arrows are `passing`. */
   show: (stop: FileStop, passing?: boolean) => void;
   travel: (dir: 'back' | 'forward') => void;
+  /** The one shown has been looked at (`useLookedAt`). */
+  looked: () => void;
 }
 
 const ANY = () => true;
@@ -40,15 +43,6 @@ export function useFileHistory(first: () => FileStop): FileHistory {
   });
   const { history, stops } = trail;
   const id = stopId(trail.shown);
-  useEffect(() => {
-    const looked = () =>
-      setTrail((t) => {
-        const history = visit(t.history, id);
-        return history === t.history ? t : { ...t, history };
-      });
-    const timer = window.setTimeout(looked, DWELL_MS);
-    return () => window.clearTimeout(timer);
-  }, [id]);
   const ways = { back: back(history, id, ANY), forward: forward(history, id, ANY) };
   const stopAt = (to: History | null) => (to && stops.get(to.keys[to.at])) ?? null;
   return {
@@ -67,5 +61,22 @@ export function useFileHistory(first: () => FileStop): FileHistory {
       const shown = stopAt(to);
       if (to && shown) setTrail((t) => ({ ...t, shown, history: to }));
     },
+    looked: () =>
+      setTrail((t) => {
+        const history = visit(t.history, stopId(t.shown));
+        return history === t.history ? t : { ...t, history };
+      }),
   };
+}
+
+/** Makes the file shown a stop once it has been `there` to look at for a moment: one still on its
+ *  way from another machine, or that macOS protects, hasn't shown yet. */
+export function useLookedAt({ shown, looked }: FileHistory, there: boolean): void {
+  const id = stopId(shown);
+  const now = useLatest(looked);
+  useEffect(() => {
+    if (!there) return;
+    const timer = window.setTimeout(() => now.current(), DWELL_MS);
+    return () => window.clearTimeout(timer);
+  }, [id, there, now]);
 }

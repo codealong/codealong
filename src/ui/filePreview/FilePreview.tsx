@@ -22,7 +22,7 @@ import { Button, cx, Dialog, Icon } from '../primitives';
 import type { FilesDevice, PreviewAsk } from './filesHere';
 import { FileStage } from './FileStage';
 import { PreviewSide } from './PreviewSide';
-import { stopId, useFileHistory, type FileHistory, type FileStop } from './useFileHistory';
+import { stopId, useFileHistory, useLookedAt, type FileHistory, type FileStop } from './useFileHistory';
 import { useShownFile, type ShownFile } from './useShownFile';
 
 const NONE: SessionFiles['bundles'] = [];
@@ -78,6 +78,7 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   // What's under each folder that was filtered, kept for the way back to it too.
   const trees = useRef(new Map<string, Promise<FolderTree>>());
   const file = useShownFile(from, device, shown.at, shown.entry, said.has(namedId(shown.at)));
+  useLookedAt(way, file.stage.kind === 'file' || file.stage.kind === 'folder');
   // Where macOS protects a picture its folder is too, and waits for you to say so as it does.
   const turns = !!file.entry && fileView(file.entry.name) === 'image' && (!file.entry.protected || said.has(namedId(shown.at)));
   const around = useMemo(() => (turns ? folderOf(shown.at) : null), [turns, shown.at]);
@@ -132,10 +133,10 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   const stop = stopId(shown);
   const mid = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // A link in the file before may have had the keyboard, and went with it: the preview takes it
-    // back, for its own keys.
+    // What had the keyboard can go as what's shown changes: a link in the file before, Show file
+    // once it's pressed. The preview takes it back, for its own keys.
     if (document.activeElement === document.body) mid.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
-  }, [stop]);
+  });
   const tried = (work: Promise<unknown>) => {
     setWhy(null);
     work.catch((err: unknown) => {
