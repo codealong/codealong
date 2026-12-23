@@ -13,6 +13,7 @@ import { QueueStrip } from './SessionPanel';
 import type { Room } from './TeamRoom';
 import { TopicMark, type TeamRow } from './TeamRows';
 import { TeamThread } from './TeamThread';
+import { useEscape } from './useDismiss';
 
 const OPEN: Record<TeamTopic['kind'], string> = { channel: 'Open channel', direct: 'Open', pull: 'Open', session: 'Open session' };
 
@@ -60,6 +61,8 @@ export function TeamPane({ room, others, next, show }: { room: RoomProps; others
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [step]);
+  // From its reply box too: the list's own Esc is only for a keyboard on its rows.
+  useEscape(() => peek(), !room.covered);
   if (typeof to === 'string') return null;
   const groups = threadsOf(v);
   const group = message ? groups.byId.get(message) : undefined;
