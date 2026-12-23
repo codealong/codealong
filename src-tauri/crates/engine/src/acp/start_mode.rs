@@ -81,6 +81,9 @@ pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value,
     let Some(config_id) = offered_option(&options, "mode", &mode) else { return Ok((answer, None)) };
     match set_config_for(ag, key, id, options, &config_id, &mode, gate, SwitchSlotKind::ModeRefresh)? {
         ConfigApply::Applied(options, seq) => {
+            if asks_first && current_option(&options, "mode").as_deref() != Some(mode.as_str()) {
+                anyhow::bail!("{}'s agent didn't go into the mode that asks first, and this bot asks before it changes anything.", harness.word());
+            }
             if let Some(o) = answer.as_object_mut() {
                 o.insert("configOptions".into(), options);
             }
