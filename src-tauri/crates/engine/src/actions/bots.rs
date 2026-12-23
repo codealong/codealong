@@ -194,11 +194,7 @@ pub(crate) fn pass_on(engine: &Handle, support: &std::path::Path, passing: Optio
     let passing = passing?;
     let bot = passing.bot.clone();
     let (said, missed) = pass_on_answer(passing, |key, words, sender| crate::send::tell_waking_as(engine, key, words, sender).map(|r| r.is_some()));
-    if !missed.is_empty() {
-        let text = format!(
-            "Codealong couldn't pass your user's answer on to {}. Pass it on yourself, as theirs: `codealong session send <its key> --yours \"<their answer, as they wrote it>\"`.",
-            missed.join("; ")
-        );
+    if let Some(text) = missed_words(&missed) {
         if let Err(e) = bots::tell_in(support, &bot, "Answer not passed on", text, now) {
             eprintln!("codealong: couldn't tell bot {bot} that its helpers didn't get your answer: {e:#}");
         }
@@ -206,18 +202,45 @@ pub(crate) fn pass_on(engine: &Handle, support: &std::path::Path, passing: Optio
     Some(said)
 }
 
+/// A helper your answer didn't reach, and why: outside the bot's boundary group (`boundary`), where
+/// passing it on with --yours is turned down too, or for a reason that may pass.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Missed {
+    what: String,
+    boundary: bool,
+}
+
+/// What the bot is told of the helpers your answer didn't reach (`pass_on`): to pass it on itself
+/// where it can, and where a boundary group keeps it in, that only you can.
+fn missed_words(missed: &[Missed]) -> Option<String> {
+    let list = |boundary: bool| missed.iter().filter(|m| m.boundary == boundary).map(|m| m.what.as_str()).collect::<Vec<_>>().join("; ");
+    let mut said = Vec::new();
+    let retry = list(false);
+    if !retry.is_empty() {
+        said.push(format!("Codealong couldn't pass your user's answer on to {retry}. Pass it on yourself, as theirs: `codealong session send <its key> --yours \"<their answer, as they wrote it>\"`."));
+    }
+    let kept = list(true);
+    if !kept.is_empty() {
+        said.push(format!("Your user's answer can't go to {kept} from you, with --yours or otherwise: your boundary group keeps it in. Tell your user that it still waits on their answer, which they give it themselves in Codealong."));
+    }
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// Passes your answer on to each helper its ask was for, as your own words (`Sender::Given`),
 /// resuming one that has stopped, through `tell` (Ok(false) where it can't go on without someone
 /// at this Mac). What came of it, and the helpers it didn't reach, each with why.
-pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &str, crate::send::Sender) -> anyhow::Result<bool>) -> (String, Vec<String>) {
+pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &str, crate::send::Sender) -> anyhow::Result<bool>) -> (String, Vec<Missed>) {
     let to = format!("{}, answering its ask for you", passing.handle);
     let mut went = 0;
     let mut missed = Vec::new();
     for h in &passing.helpers {
         match tell(h, &passing.words, crate::send::Sender::Given { to: to.clone(), from: passing.from.clone() }) {
             Ok(true) => went += 1,
-            Ok(false) => missed.push(format!("{h} (it can't go on without someone at this Mac)")),
-            Err(e) => missed.push(format!("{h} ({})", words(e).trim_end_matches('.'))),
+            Ok(false) => missed.push(Missed { what: format!("{h} (it can't go on without someone at this Mac)"), boundary: false }),
+            Err(e) => {
+                let boundary = e.downcast_ref::<crate::letout::LeavesBoundary>().is_some();
+                missed.push(Missed { what: format!("{h} ({})", words(e).trim_end_matches('.')), boundary });
+            }
         }
     }
     let said = match went {
@@ -228,7 +251,8 @@ pub(crate) fn pass_on_answer(passing: ForHelpers, mut tell: impl FnMut(&str, &st
     if missed.is_empty() {
         return (said, missed);
     }
-    let said = format!("{said} It couldn't reach {}, so {} was told to pass it on.", missed.join("; "), passing.handle).trim().to_string();
+    let list = missed.iter().map(|m| m.what.as_str()).collect::<Vec<_>>().join("; ");
+    let said = format!("{said} It couldn't reach {list}, and {} was told.", passing.handle).trim().to_string();
     (said, missed)
 }
 
@@ -654,8 +678,16 @@ mod tests {
         assert_eq!(told.len(), 3);
         let given = crate::send::Sender::Given { to: "bot:review, answering its ask for you".into(), from: "claude:work:asker".into() };
         assert_eq!(told[0], ("claude:c:a".to_string(), "Your user answered “Finish it?”".to_string(), given));
-        assert_eq!(said, "Your answer went to the helper it was for, as yours. It couldn't reach claude:c:b (it can't go on without someone at this Mac); claude:c:c (It's archived), so bot:review was told to pass it on.");
-        assert_eq!(missed.len(), 2);
+        assert_eq!(said, "Your answer went to the helper it was for, as yours. It couldn't reach claude:c:b (it can't go on without someone at this Mac); claude:c:c (It's archived), and bot:review was told.");
+        assert_eq!(missed.iter().map(|m| m.boundary).collect::<Vec<_>>(), [false, false]);
+        let told = missed_words(&missed).unwrap();
+        assert!(told.contains("claude:c:b (it can't go on without someone at this Mac); claude:c:c (It's archived). Pass it on yourself") && told.contains("--yours"), "{told}");
+        // One outside the bot's boundary group: --yours would be turned down too, so only you can.
+        let (_, kept) = pass_on_answer(passing(&["claude:c:out"]), |key, _, _| Err(crate::letout::LeavesBoundary { to: key.into(), title: "Outside".into(), group: "Work".into() }.into()));
+        assert!(kept[0].boundary);
+        let told = missed_words(&kept).unwrap();
+        assert!(told.starts_with("Your user's answer can't go to claude:c:out (") && told.contains("in Codealong") && !told.contains("`codealong session send"), "{told}");
+        assert_eq!(missed_words(&[]), None);
         let (all, none) = pass_on_answer(passing(&["claude:c:a", "claude:c:d"]), |_, _, _| Ok(true));
         assert_eq!((all.as_str(), none.len()), ("Your answer went to the 2 helpers it was for, as yours.", 0));
     }
