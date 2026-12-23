@@ -129,7 +129,8 @@
             var bar = q('.ca-listbar');
             var edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
             var whose = q('.ca-listbar > .ca-whose').getBoundingClientRect();
-            check('with Find open, whose PRs still end the strip, after Find', Math.abs(edge - whose.right) < 1 && q('.ca-listfind').getBoundingClientRect().right <= whose.left, edge + ' vs ' + whose.right);
+            var view = q('.ca-listbar .ca-viewmenu-btn').getBoundingClientRect();
+            check('Find opens in the title’s place, whose PRs and View still after it', !q('.ca-listtitle').getClientRects().length && q('.ca-listfind').getBoundingClientRect().right <= whose.left && whose.right <= view.left && Math.abs(edge - view.right) < 1, edge + ' vs ' + view.right);
           });
         });
       });

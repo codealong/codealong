@@ -78,9 +78,9 @@
   var keyDown = function (init) { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, init))); };
   var pickPanel = function () { return q('.ca-pick'); };
   var head = function () { var h = q('.ca-pick-head'); return h ? h.textContent : ''; };
-  var hotkeys = function () { return all('.ca-pick .ca-hotkey').map(function (b) { return b.textContent; }); };
+  var hotkeys = function () { return all('.ca-pick-keys .ca-hotkey').map(function (b) { return b.textContent; }); };
   var hotkey = function (label) {
-    return all('.ca-pick .ca-hotkey').filter(function (b) { return b.textContent.indexOf(label) === 0; })[0];
+    return all('.ca-pick-keys .ca-hotkey').filter(function (b) { return b.textContent.indexOf(label) === 0; })[0];
   };
   var toast = function () { var t = q('.ca-toast:not(.is-busy)'); return t ? t.textContent : ''; };
   var title = function () { var t = q('.ca-sessinsp-title'); return t ? t.textContent : null; };

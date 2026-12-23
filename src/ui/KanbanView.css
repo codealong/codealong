@@ -2,7 +2,9 @@
    a folded column is, Add column after them, and where a dragged card would land. A card's face is
    card/CardFace.css's. */
 
+/* Its columns are a faint shade of the sheet they're on. */
 .ca-kanban {
+  --kb-ground: color-mix(in srgb, var(--ink) 4%, transparent);
   flex: 1;
   min-height: 0;
   display: flex;
@@ -21,8 +23,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  border-radius: var(--radius-lg);
+  background: var(--kb-ground);
   transition: box-shadow var(--dur-fast);
 }
 /* A card dragged over a column it would move to. */
@@ -143,8 +145,8 @@
   gap: var(--space-2);
   padding: var(--space-3) 0;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  border-radius: var(--radius-lg);
+  background: var(--kb-ground);
   color: var(--ink-3);
   cursor: pointer;
 }

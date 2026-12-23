@@ -1,7 +1,9 @@
-// The strip over the main window's list, sitting above the scrolling body: the view's
-// tools (`ListTools`: its View menu, `ViewMenu`, with how it's sorted and grouped and how much a
-// row says, and the filters narrowing it as chips, `FilterChips`), in any view the list's find
-// while it's open, and at its end what the strip does (Sessions' Orchestrator). ⌥⌘F or / from anywhere in the
+// The head of the main window's list, above the scrolling body and level with the head of the panel
+// beside it (PanelHead.tsx): what the page is and how many it lists (`ListTitle`), whose (`Whose`),
+// how it shows (`ListTools`: its View menu, `ViewMenu`, with how it's sorted and grouped and how
+// much a row says), and what adds to it. The filters narrowing it go under that as chips
+// (`FilterChips`), and the list's find takes the title's place while it's open. ⌥⌘F or / from
+// anywhere in the
 // window (mainKeys.ts) open it, as ⌥⌘F filters a PR's files where they show (findKeys.ts): ⌘F finds
 // in the whole window without narrowing anything (WindowFind.tsx). What's typed in it narrows the
 // view's list to what matches (boardLists.ts), and the canvas fades the
@@ -19,9 +21,19 @@ export function ListBar({ children }: { children: ReactNode }) {
   return <div className="ca-listbar">{children}</div>;
 }
 
-/** Whose rows a list shows, at the strip's end across from View, alike over every list: Sessions'
- *  people, PRs' authors and the team's. Each choice a word, the one picked shaded, with no icon
- *  before them (ListBar.css `.ca-whose`): buttons that say they're pressed, or tabs. */
+/** What the page is, and how many it lists, as the sidebar counts them. */
+export function ListTitle({ children, count }: { children: ReactNode; count?: number | string }) {
+  return (
+    <h2 className="ca-listtitle">
+      <span>{children}</span>
+      {!!count && <small>{typeof count === 'number' ? count.toLocaleString('en-US') : count}</small>}
+    </h2>
+  );
+}
+
+/** Whose rows a list shows, beside View, alike over every list: Sessions' people, PRs' authors and
+ *  the team's. Each choice a word on one track, the one picked raised off it, with no icon before
+ *  them (ListBar.css `.ca-whose`): buttons that say they're pressed, or tabs. */
 export function Whose({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
     <div className={cx('ca-whose', className)} role="group" aria-label={label}>
@@ -30,8 +42,7 @@ export function Whose({ label, className, children }: { label: string; className
   );
 }
 
-/** A view's tools at the strip's start, outside the list's listbox: groups of icon buttons, each
- *  named by its tooltip. */
+/** A view's tools in the list's head, outside the list's listbox: its View menu. */
 export function ListTools({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="ca-listtools" role="toolbar" aria-label={label}>
@@ -94,11 +105,11 @@ export function rowsSetting(options: RowsOption[], value: RowLines, onPick: (lin
   return viewSetting('Rows', options, value, 'one', onPick, (label) => label);
 }
 
-/** A view's settings behind one button at the strip's start: how its list is sorted and grouped
- *  and how much a row says, and under them what narrows it (ViewFilters.tsx), which the chips
- *  after the button say while any is on (`FilterChips`). The button names whatever setting isn't
- *  at its default, so the list's look reads from the strip without opening it; the popover stays
- *  up while you change several, and a press outside it or Escape puts it away. */
+/** A view's settings behind one round button: how its list is sorted and grouped and how much a row
+ *  says, and under them what narrows it (ViewFilters.tsx), which the chips under the head say while
+ *  any is on (`FilterChips`). The button names whatever setting isn't at its default, so the list's
+ *  look reads without opening it; the popover stays up while you change several, and a press outside
+ *  it or Escape puts it away. */
 export function ViewMenu({ label, settings, filters }: { label: string; settings: ViewSetting[]; filters?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -111,13 +122,12 @@ export function ViewMenu({ label, settings, filters }: { label: string; settings
         className={cx('ca-viewmenu-btn', said.length > 0 && 'is-changed')}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label={['View', ...said].join(' · ')}
         title={said.length ? `${label}: ${said.join(', ')}` : `${label}: ${settings.length ? (filters ? 'sort, groups, rows and filters' : 'sort, groups and rows') : 'filters'}`}
         onClick={() => setOpen((o) => !o)}
       >
-        <Icon name="adjustments-horizontal" size={15} />
-        <span>View</span>
+        <Icon name="adjustments-horizontal" size={17} />
         {said.length > 0 && <span className="ca-viewmenu-said">{said.join(' · ')}</span>}
-        <Icon name="chevron-down" size={12} />
       </button>
       {open && (
         <div className="ca-menu ca-viewmenu-pop" role="dialog" aria-label={label}>
@@ -134,7 +144,7 @@ export function ViewMenu({ label, settings, filters }: { label: string; settings
   );
 }
 
-/** A filter narrowing the list, as a chip on the strip: its name, and how to take it off. */
+/** A filter narrowing the list, as a chip under the list's head: its name, and how to take it off. */
 export interface ListFilter {
   key: string;
   label: string;
@@ -145,7 +155,7 @@ export interface ListFilter {
   clear: () => void;
 }
 
-/** The filters that narrow the view's list now, its View menu's, as chips after the View button:
+/** The filters that narrow the view's list now, its View menu's, as chips under the list's head:
  *  each one's × takes it off, and with several, Clear takes them all. Nothing shows while none
  *  is on. */
 export function FilterChips({ filters, onClearAll }: { filters: ListFilter[]; onClearAll: () => void }) {

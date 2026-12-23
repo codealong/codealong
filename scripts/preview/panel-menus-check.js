@@ -55,7 +55,7 @@
   until(function () { return q('.ca-grouphead.is-worktree-head'); }, 20000, 'a worktree’s heading')
     .then(function (row) {
       press(row);
-      return same('worktree', row, function () { return q('.ca-insp:not(.ca-sessinsp) header .ca-insp-call'); });
+      return same('worktree', row, function () { return q('.ca-laneinsp .ca-panelhead .ca-insp-call'); });
     })
     .then(function () {
       return menuAt(q('.ca-insp header .ca-insp-path')).then(function (got) {
@@ -67,7 +67,7 @@
       var row = q('.ca-prrow');
       if (!row) return void note('a PR’s header skipped: no PR');
       press(row);
-      return same('PR', row, function () { return q('.ca-prinsp header .ca-prinsp-title'); });
+      return same('PR', row, function () { return q('.ca-prpanel .ca-panelhead .ca-prinsp-title'); });
     })
     .then(function () { return view('Todo'); })
     .then(function () { return until(function () { return q('.ca-todorow-title'); }, 5000, 'a todo'); })
@@ -77,7 +77,7 @@
     })
     .then(function () {
       var want = labels();
-      var title = q('.ca-todoinsp header textarea');
+      var title = q('.ca-todoinsp .ca-panelhead textarea');
       if (!title) throw new Error('no title field');
       var n = menus();
       // WebKit gives the field the keyboard, and a word selected, before the menu's event.

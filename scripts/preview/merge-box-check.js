@@ -1,5 +1,5 @@
 // Checks a PR's merge box (MergeBox.tsx, merge.ts) in its panel in the PRs view, whose buttons are
-// at the end of the line with the PR's title and which says where the PR stands in the header's
+// at the end of the first line under the PR's title and which says where the PR stands in the header's
 // lane of that. A PR plainly ready to merge says so in
 // its filled button, GitHub's pick for you, with a caret for the other ways and nothing more in
 // the lane; pressing it opens a dialog over the window with the commit GitHub would write for that
@@ -72,7 +72,7 @@
   var says = function () { var s = q('.ca-merge-standing strong'); return s ? s.textContent : null; };
   var main = function () { return q('.ca-merge-main > .ca-btn'); };
   var caret = function () { return q('.ca-merge-main .ca-split-caret'); };
-  var button = function (text) { return all('.ca-prinsp-top .ca-merge-acts .ca-btn').filter(function (b) { return b.textContent === text; })[0]; };
+  var button = function (text) { return all('.ca-prpanel .ca-merge-acts .ca-btn').filter(function (b) { return b.textContent === text; })[0]; };
   var dialog = function () { return q('.ca-mergedlg'); };
   var title = function () { return q('.ca-mergedlg .ca-field input'); };
   var message = function () { return q('.ca-mergedlg textarea'); };
@@ -92,7 +92,7 @@
     var merged = r.textContent.indexOf('Merged') >= 0;
     return (head ? head.textContent : '?') + (merged ? ' · Merged' : '');
   };
-  var shown = function () { var n = q('.ca-prinsp .ca-insp-call'); return n ? n.textContent : null; };
+  var shown = function () { var n = q('.ca-prpanel .ca-insp-call'); return n ? n.textContent : null; };
   /** Unfolds Merged & closed, when it's there and folded. */
   var unfoldDone = function () {
     var done = all('.ca-bayblock').filter(function (b) { var h = q('.ca-bay-toggle > span', b); return h && h.textContent === 'Merged & closed'; })[0];
@@ -116,8 +116,8 @@
     })
     .then(function () {
       check('a PR plainly ready says so in its filled button, with nothing more in the lane', !says() && main().classList.contains('ca-btn--primary'), says());
-      check('the merge buttons are on the title’s line, before the panel’s own', !!q('.ca-prinsp-title + .ca-merge-acts > .ca-merge-main') && !!q('.ca-merge-acts + .ca-prinsp-tools'));
-      check('and beside the title, where there’s one of them', Math.abs(main().getBoundingClientRect().top - q('.ca-prinsp-tools').getBoundingClientRect().top) < 4 && main().getBoundingClientRect().left >= q('.ca-prinsp-title').getBoundingClientRect().right, main().getBoundingClientRect().top + ' / ' + q('.ca-prinsp-tools').getBoundingClientRect().top);
+      check('the merge buttons are first under the title, before the panel’s own', !!q('.ca-prpanel .is-named > .ca-prinsp-tools > .ca-merge-acts:first-child > .ca-merge-main') && !!q('.ca-merge-acts ~ .ca-detailsbtn') && !q('.ca-prpanel .ca-merge'), (q('.ca-prinsp-tools') || {}).textContent);
+      check('beside where the PR comes from, where there’s one of them', Math.abs(main().getBoundingClientRect().top - q('.ca-prinsp-meta').getBoundingClientRect().top) < 6 && main().getBoundingClientRect().left >= q('.ca-prinsp-meta').getBoundingClientRect().right, main().getBoundingClientRect().top + ' / ' + q('.ca-prinsp-meta').getBoundingClientRect().top);
       check('its button is GitHub’s pick for you, with a caret for the others', main().textContent === 'Squash and merge' && !!caret(), main().textContent);
       check('the box is read for the PR the panel shows', sent('merge_box').some(function (a) { return a.repo === pr.repoSlug && a.number === pr.number; }), JSON.stringify(sent('merge_box')));
       main().click();

@@ -3,7 +3,8 @@
 // a card's press selecting it with its panel beside the board (a todo's, or a session's), the
 // arrows going up a column and across, R marking a todo ready for review, and dragging: a todo
 // to In review marks it so, one to Validating does nothing (its PR's to say), a session to Done
-// marks it done, and a session dropped on a todo's card joins it.
+// marks it done, and a session dropped on a todo's card joins it; and Find open on a narrow board,
+// over none of what its head has.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh kanban '' scripts/preview/kanban-check.js
 // It needs a session card on the board, one running or waiting on you on no todo; the sample
 // todos give it its todos, and the board that takes in everything shows them.
@@ -122,6 +123,25 @@
             var op = opsSince()[0];
             check('a session dropped on a todo’s card joins it', op && op.op === 'link' && op.linked && op.session === face(other).slice('session:'.length), JSON.stringify(op));
           });
+        })
+        .then(function () {
+          // The board's head as narrow as a board gets, and a little wider: Find goes under what it
+          // hasn't room beside (ListBar.css).
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'Slash', bubbles: true, cancelable: true }));
+          return until(function () { return q('.ca-listfind input'); }, 3000, 'Find open');
+        })
+        .then(async function () {
+          var wrong = null;
+          for (var width of [452, 600, 700, 800]) {
+            q('.ca-board').style.flex = '0 0 ' + width + 'px';
+            q('.ca-board').style.width = width + 'px';
+            await wait(120);
+            var bar = q('.ca-listbar');
+            wrong = wrong || overlap([q('.ca-boardbar-name'), q('.ca-boardbar-layout'), q('.ca-listfind'), q('.ca-viewmenu-btn'), q('.ca-boardbar-panel')]) || (bar.scrollWidth > bar.clientWidth ? 'past the head' : null);
+            if (wrong) wrong = 'at ' + width + 'px: ' + wrong;
+            if (wrong) break;
+          }
+          check('Find is over none of the board’s name, layouts, View or panel button', !wrong, wrong);
         });
     })
     .then(done)

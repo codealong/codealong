@@ -641,10 +641,12 @@ export function scheduleMenu(s: Pick<Schedule, 'id' | 'name' | 'paused'>, can: S
   );
 }
 
-/** The todo panel's ⋯ menu: what the panel has no control for. */
-export function todoPanelMenu(t: Todo, can: Pick<TodoCan, 'report' | 'edit' | 'archive' | 'remove'>): MenuSpec {
+/** The todo panel's ⋯ menu: what the panel has no control for, and `snooze`, which a narrow panel's
+ *  head hasn't room for (PanelHead.css). */
+export function todoPanelMenu(t: Todo, can: Pick<TodoCan, 'report' | 'edit' | 'archive' | 'remove'> & { snooze?: MenuGroup }): MenuSpec {
   const { report, edit } = can;
   return sections(
+    some(can.snooze),
     [...(edit ? projectItems(t, edit) : []), copyPromptItem([t], report), ...some(copyItem('Copy todo ID', t.id, 'todo ID', report))],
     [...archiveItems([t], edit, can.archive), ...(can.remove ? [{ label: 'Delete todo', run: can.remove }] : [])],
   );

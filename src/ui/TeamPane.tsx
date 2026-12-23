@@ -1,14 +1,14 @@
-// The conversation a row of Team's Inbox or Threads opens, beside the list: a strip as over every
-// panel (Save, Next, away), what it is and who's in it, then the conversation with its own box
+// The conversation a row of Team's Inbox or Threads opens, beside the list: a head as over every
+// panel (what it is, then Save, Open, Next, away), who's in it, then the conversation with its own box
 // (TeamThread.tsx). It's read once it shows here, as on its own page, which Open goes to.
-import { useEffect, type ReactNode } from 'react';
+import { useEffect } from 'react';
 import { useLatest } from '../latest';
 import { queueKey } from '../queue';
 import { locationOf, mine, person, threadsOf, topicKey, topicLabel, type Discussion } from '../team';
 import { botAnswer } from '../teamMentions';
 import type { TeamMessage, TeamTopic, TeamView } from '../types';
 import { ProjectTag, type RoomProps } from './ProjectTeam';
-import { Button } from './primitives';
+import type { PanelHeadOf } from './PanelHead';
 import { QueueStrip } from './SessionPanel';
 import type { Room } from './TeamRoom';
 import { TopicMark, type TeamRow } from './TeamRows';
@@ -21,17 +21,18 @@ const OPEN: Record<TeamTopic['kind'], string> = { channel: 'Open channel', direc
 export const paneTitle = (v: TeamView, topic: TeamTopic, thread?: Discussion) =>
   thread ? `Thread ${topic.kind === 'direct' ? 'with' : 'in'} ${topicLabel(v, topic)}` : topicLabel(v, topic);
 
-/** Under a pane's strip: what it is, then its project and, for a thread, how long it is and who's in it. */
-export function PaneHead({ room, topic, thread, children }: { room: RoomProps; topic: TeamTopic; thread?: Discussion; children?: ReactNode }) {
+/** What a pane's head names (PanelHead.tsx): what it shows, by its mark and its words. */
+export const paneHead = (room: Pick<RoomProps, 'view'>, topic: TeamTopic, thread?: Discussion): PanelHeadOf => {
+  const title = paneTitle(room.view, topic, thread);
+  return { mark: <span className="ca-teamrow-mark"><TopicMark room={room} topic={topic} /></span>, name: <h2 title={title}>{title.replace(/^#/, '')}</h2> };
+};
+
+/** Under a pane's head: its project and, for a thread, how long it is and who's in it. */
+export function PaneMeta({ room, thread }: { room: RoomProps; thread?: Discussion }) {
   const { view: v, project } = room;
   const who = thread && [...new Set([thread.root, ...thread.replies].map((m) => botAnswer(m)?.name ?? (mine(v, m.author) ? 'You' : person(v, m.author))))];
   return (
     <header className="ca-teampane-head">
-      <div className="ca-teampane-title">
-        <span className="ca-teamrow-mark"><TopicMark room={room} topic={topic} /></span>
-        <h2>{paneTitle(v, topic, thread).replace(/^#/, '')}</h2>
-        {children}
-      </div>
       <div className="ca-teampane-meta">
         <ProjectTag project={project} />
         {thread && <span>{thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}</span>}
@@ -41,10 +42,10 @@ export function PaneHead({ room, topic, thread, children }: { room: RoomProps; t
   );
 }
 
-/** The strip's Save, for the message a pane was opened at. */
+/** The head's Save, for the message a pane was opened at. */
 export const saveButton = ({ saved, save }: RoomProps, id: string) => saved.includes(id)
-  ? { label: 'Unsave', title: 'Take it out of Saved', run: () => save(id) }
-  : { label: 'Save', title: 'Keep it under Saved, in View', run: () => save(id) };
+  ? { label: 'Unsave', headIcon: 'pinned', title: 'Take it out of Saved', run: () => save(id) }
+  : { label: 'Save', headIcon: 'pin', title: 'Keep it under Saved, in View', run: () => save(id) };
 
 export function TeamPane({ room, others, next, show }: { room: RoomProps; others: number; next: TeamRow | undefined; show: (r: TeamRow) => void }) {
   const { view: v, place, open, peek } = room;
@@ -87,12 +88,10 @@ export function TeamPane({ room, others, next, show }: { room: RoomProps; others
     <aside className="ca-team-detail ca-teampane" aria-label={title}>
       <QueueStrip of="this conversation" say={others ? `${others} more unread` : 'Nothing else unread'}
         back={detail && (child ? { label: topicLabel(v, detail), onBack: () => room.detail(detail) } : { label: thread ? 'Thread' : label, onBack: () => room.detail() })}
-        buttons={message ? [saveButton(room, message)] : []}
+        buttons={[...message ? [saveButton(room, message)] : [], { label: OPEN[about.kind], inHead: 'main', title: 'Show it on a page of its own', run: () => (detail ? open(detail, child?.root.id, !!child) : open(to, message, !!thread)) }]}
         queue={next && { next: { title: topicLabel(next.room.view, next.topic) }, onNext: () => show(next) }}
-        hotkeys={{ onClose: () => peek(), nowhere: 'Nothing else is unread' }} />
-      <PaneHead room={room} topic={about} thread={threaded}>
-        <Button size="sm" onClick={() => (detail ? open(detail, child?.root.id, !!child) : open(to, message, !!thread))}>{OPEN[about.kind]}</Button>
-      </PaneHead>
+        hotkeys={{ onClose: () => peek(), nowhere: 'Nothing else is unread' }} head={paneHead(room, about, threaded)} />
+      <PaneMeta room={room} thread={threaded} />
       {detail && child ? <TeamThread key={`thread${child.root.id}`} {...props} topic={detail} thread={child} /> :
         detail ? <TeamThread key={`work${topicKey(detail)}`} {...props} topic={detail} /> :
         thread ? <TeamThread key={`thread${thread.root.id}`} {...props} topic={to} thread={thread} focus={message} /> :

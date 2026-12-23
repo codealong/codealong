@@ -2,7 +2,6 @@
 // lives on: no other is told of an archived one.
 import { useContext, useState } from 'react';
 import { botHandle, setBotArchived, triggersOf } from '../bots';
-import { below } from '../contextMenu';
 import { agoPhrase } from '../format';
 import { WindowReport, errorText } from '../report';
 import type { Board, BotItem } from '../types';
@@ -64,16 +63,14 @@ export function ArchivedBotPanel({ bot, archivedAt, schedules, now, onMenu, repo
   };
   return (
     <aside className="ca-insp ca-sessinsp ca-botinsp" aria-label={`Archived bot ${bot.name}`}>
-      <QueueStrip queue={queue} hotkeys={hotkeys} of="this bot" say="Messages and schedules are off" buttons={[]} />
+      <QueueStrip queue={queue} hotkeys={hotkeys} of="this bot" say="Messages and schedules are off"
+        buttons={[{ label: 'Restore', inHead: 'main', title: `Restore ${bot.name}`, run: busy ? undefined : restore }]}
+        head={{
+          mark: <SessionEmblem emblem={bot.face} of={bot.id} size={20} />,
+          name: <h3 className="ca-sessinsp-title">{bot.name}</h3>,
+          onMenu,
+        }} />
       <header className="ca-sessinsp-head ca-archived-bot-head" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
-        <div className="ca-sessinsp-top">
-          <SessionEmblem emblem={bot.face} of={bot.id} size={20} />
-          <h3 className="ca-sessinsp-title">{bot.name}</h3>
-          <div className="ca-sessinsp-tools">
-            <Button size="sm" disabled={busy} onClick={restore} aria-label={`Restore ${bot.name}`}>Restore</Button>
-            {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" onClick={(e) => onMenu(below(e.currentTarget))} />}
-          </div>
-        </div>
         <div className="ca-sessinsp-meta">
           <Icon name="archive" size={14} />
           <span>Archived {agoPhrase(archivedAt, now)}</span>

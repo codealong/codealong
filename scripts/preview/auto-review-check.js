@@ -283,7 +283,7 @@
       check('Save gives the draft its text on GitHub', calls('edit_draft')[0][1].text === 'Hold it for the first one.' && calls('edit_draft')[0][1].number === draftedNumber, JSON.stringify(calls('edit_draft')[0][1]));
       // Submitted from the box at the panel's foot.
       var verdict = q('.ca-prpanel > .ca-prreview-box');
-      check('the panel has the box at its foot, out of what scrolls', !!verdict && !verdict.closest('.ca-prpanel-body') && !!q('.ca-prpanel-body .ca-prinsp-title, .ca-prpanel-body .ca-insp-call'), '');
+      check('the panel has the box at its foot, out of what scrolls', !!verdict && !verdict.closest('.ca-prpanel-body') && !!q('.ca-prpanel-body .ca-prinsp-meta'), '');
       var line = q('.ca-prbox-line', verdict);
       check('over it, where the review stands, with your draft and what the agent suggests', !!line && /^Agent drafted a review of 309811a: your draft review, 1 comment/.test(q('.ca-prbox-line-says', line).textContent) && (q('.ca-prbox-suggests', line) || {}).textContent === 'Suggests changes', line ? line.textContent : 'no line');
       check('a review that got done has nothing to try again', !q('.ca-prbox-again', verdict), '');
@@ -329,7 +329,7 @@
       check('Description shows its description', shownTab() === 'Description' && !hidden(q('.ca-prinsp [aria-label="Description"]')), shownTab());
       if (failed && row(failed)) {
         press(row(failed));
-        await until(function () { return !!tab('Reviews') && q('.ca-prinsp .ca-insp-call').textContent === failed; }, 5000, 'the second PR never showed');
+        await until(function () { return !!tab('Reviews') && q('.ca-prpanel .ca-insp-call').textContent === failed; }, 5000, 'the second PR never showed');
         check('a PR whose review didn’t get done opens on Description too', shownTab() === 'Description', shownTab());
         press(tab('Reviews'));
         await until(function () { return auto() && /didn’t start/.test(auto().textContent); }, 5000, 'the second PR shows no review that didn’t start');
@@ -356,7 +356,7 @@
         var pills = all('.ca-prpill-text', row(held)).map(function (p) { return p.textContent.trim(); });
         check('a PR the agent is still on says so on its row', pills.some(function (t) { return t === 'Agent reviewing'; }), pills.join(', '));
         press(row(held));
-        await until(function () { return !!tab('Reviews') && q('.ca-prinsp .ca-insp-call').textContent === held; }, 5000, 'the third PR never showed');
+        await until(function () { return !!tab('Reviews') && q('.ca-prpanel .ca-insp-call').textContent === held; }, 5000, 'the third PR never showed');
         check('its Reviews tab has a dot while the agent reviews it', !!q('.ca-tab-busy', tab('Reviews')), '');
         press(tab('Reviews'));
         await until(function () { return auto() && /Agent reviewing 5555555/.test(auto().textContent); }, 5000, 'the held PR shows no review under way');
@@ -367,7 +367,7 @@
       }
       if (yours && row(yours)) {
         press(row(yours));
-        await until(function () { return !!tab('Reviews') && q('.ca-prinsp .ca-insp-call').textContent === yours; }, 5000, 'your PR never showed');
+        await until(function () { return !!tab('Reviews') && q('.ca-prpanel .ca-insp-call').textContent === yours; }, 5000, 'your PR never showed');
         check('a PR of yours an agent reviewed opens on Description too', shownTab() === 'Description', shownTab());
         press(tab('Reviews'));
         await until(function () { return auto() && /Agent reviewed 6666666/.test(auto().textContent); }, 5000, 'your PR shows no agent review');

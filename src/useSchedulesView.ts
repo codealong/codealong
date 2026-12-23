@@ -59,6 +59,8 @@ export function useSchedulesView(input: SchedulesViewInput) {
   // The Schedules view's schedules (the project's, as the find narrows them), the one selected (the
   // first it lists, until one is picked), and the session selected under it while it's still listed there.
   const projectSchedules = useMemo(() => schedulesIn(board?.schedules ?? [], board?.lanes ?? [], board?.bots, current, ''), [board?.schedules, board?.lanes, board?.bots, current]);
+  // The project's schedules that aren't paused or finished, as the sidebar and the list's title count them.
+  const activeCount = projectSchedules.filter((x) => !x.paused && x.finished == null).length;
   const shownSchedules = useMemo(() => schedulesIn(projectSchedules, board?.lanes ?? [], board?.bots, ALL_PROJECTS, query), [projectSchedules, board?.lanes, board?.bots, query]);
   const shownHarnessSchedules = useMemo(() => harnessSchedulesIn(harnessItems, allHomes, board?.lanes ?? [], current, query), [harnessItems, allHomes, board?.lanes, current, query]);
   // A harness's schedule selected, by its key, which no schedule of Codealong's has.
@@ -173,6 +175,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
     scheduleEdit,
     setScheduleEdit,
     projectSchedules,
+    activeCount,
     shownSchedules,
     shownHarnessSchedules,
     shownUnread,

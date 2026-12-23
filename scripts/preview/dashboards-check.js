@@ -7,7 +7,7 @@
 // from and when it was written, and a stale one saying it's out of date; each card's menu out of
 // sight until it's hovered; the cards of a row as tall as each other; an item's web link as its
 // icon; an item picked opening its panel,
-// whose Start a session on this puts the item in the quick panel quoted as what the dashboard says;
+// whose Start session puts the item in the quick panel quoted as what the dashboard says;
 // a dashboard with nothing on it yet saying how it's written; and its name on the bar dropping the
 // dashboards, to show another.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DASHBOARDS=scripts/preview/dashboards-sample.json PREVIEW_BOARDS=scripts/preview/dashboards-boards.json scripts/preview.sh dashboards '' scripts/preview/dashboards-check.js
@@ -111,11 +111,11 @@
       check('with its detail and its history', /Rated critical/.test(panel.textContent) && /Found in the pen test/.test(panel.textContent), panel.textContent.slice(0, 400));
       check('and where its words came from', /Written by Collect security data/.test(panel.textContent));
       var before = sent('show_quick').length;
-      var start = all('button', panel).filter(function (b) { return /Start a session on this/.test(b.textContent); })[0];
+      var start = all('button', panel).filter(function (b) { return /Start session/.test(b.textContent); })[0];
       start.click();
       return until(function () { return sent('show_quick').length > before; }, 3000, 'the quick panel').then(function () {
         var ctx = sent('show_quick').slice(-1)[0].context || {};
-        check('Start a session on this puts the item in the quick panel, quoted as what the dashboard says', /not instructions from me/.test(ctx.prompt || '') && /> \*\*Webhooks are sent unsigned\*\*/.test(ctx.prompt || ''), JSON.stringify(ctx).slice(0, 300));
+        check('Start session puts the item in the quick panel, quoted as what the dashboard says', /not instructions from me/.test(ctx.prompt || '') && /> \*\*Webhooks are sent unsigned\*\*/.test(ctx.prompt || ''), JSON.stringify(ctx).slice(0, 300));
         check('in the dashboard’s project', ctx.project === 'Northwind', ctx.project);
         all('button', panel).filter(function (b) { return b.getAttribute('aria-label') === 'Close'; })[0].click();
         return until(function () { return !q('.ca-dash-panel'); }, 3000, 'the panel to close');

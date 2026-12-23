@@ -1,8 +1,8 @@
 // Checks snoozing a review in the PRs view (PrsView.tsx, PrInspector.tsx, snooze.ts): rows have
-// no Approve button (it's on the PR's panel's strip and in its menu); a review asked of you has
+// no Approve button (it's in the PR's panel's box and in its menu); a review asked of you has
 // Snooze review in its menu, which snoozes it and moves its row to Snoozed at once (ahead.ts); a
 // snoozed review waits under Snoozed with a chip that says when it's back; and its panel says until
-// when, keeps Approve on its strip (PrStrip.tsx), and the strip's Snooze wakes it, as ⌃⌘1 to ⌃⌘7
+// when, keeps Approve in its box (PrBox.tsx), and its head's Snooze (PrStrip.tsx) wakes it, as ⌃⌘1 to ⌃⌘7
 // snooze it from anywhere in the window. Each project's two latest open PRs are made reviews
 // asked of you, the second snoozed for three hours, since a snapshot seldom has a snoozed one;
 // others may wait on your review already.
@@ -109,12 +109,13 @@
         var panel = q('.ca-prinsp');
         var tag = all('.ca-prinsp-status .ca-tag', panel).map(function (t) { return t.textContent; });
         check('its panel says until when its review is snoozed', tag.some(function (t) { return /^Review snoozed until /.test(t); }) && tag.indexOf('Your review requested') < 0, tag.join(' | '));
-        var hotkey = function (name) { return all('.ca-prpanel > .ca-reply-queue .ca-hotkey').filter(function (b) { var s = q(':scope > span', b); return s && s.textContent === name; })[0]; };
+        var hotkey = function (name) { return actionIn(q('.ca-prpanel > .ca-panelhead'), name); };
+        var approve = all('.ca-prpanel .ca-composer button').filter(function (b) { return /^Approve/.test(b.textContent); });
         var snoozeMore = function () {
           var b = hotkey('Snooze');
           return b && b.closest('.ca-hotkey-split') ? q('.is-split-more', b.closest('.ca-hotkey-split')) : null;
         };
-        check('and keeps Approve on its strip, and Snooze', !!hotkey('Approve') && !hotkey('Approve').disabled && !!hotkey('Snooze') && !hotkey('Snooze').disabled && !!snoozeMore() && !snoozeMore().disabled, hotkey('Snooze') ? hotkey('Snooze').title : 'no Snooze');
+        check('and keeps one Approve, in its box, and Snooze in its head', approve.length === 1 && !approve[0].disabled && !hotkey('Approve') && !!hotkey('Snooze') && !hotkey('Snooze').disabled && !!snoozeMore() && !snoozeMore().disabled, hotkey('Snooze') ? hotkey('Snooze').title : 'no Snooze');
         var made = menus();
         snoozeMore().click();
         return until(function () { return menus() > made; }, 3000, 'no menu from Snooze').then(function () {

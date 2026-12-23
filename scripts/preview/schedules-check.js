@@ -119,10 +119,10 @@
       check('what its panel says can be selected', fixed.length === 0, 'not: ' + fixed.join(', '));
       var pressed = ['.ca-schedinsp-switch', '.ca-label', '.ca-schedlog-line', ':scope > .ca-reply-queue .ca-hotkey'].filter(function (s) { var el = panel.querySelector(s); return !el || selectable(el); });
       check('its switch, labels and buttons can’t be', pressed.length === 0, 'can: ' + pressed.join(', '));
-      // Whether it runs is a switch at the end of its header's first line, not a button on the strip.
-      var on = panel.querySelector('.ca-insp-title [role="switch"]');
+      // Whether it runs is a switch after its name, not one of the head's buttons.
+      var on = panel.querySelector('.ca-panelhead-name [role="switch"]');
       var strip = all(':scope > .ca-reply-queue .ca-hotkey', panel).map(function (b) { return b.textContent; });
-      check('a switch at its header’s end says it’s on', !!on && on.getAttribute('aria-checked') === 'true' && on.textContent === 'Active' && !!on.querySelector('.ca-switch.is-lg.is-on'), on ? on.outerHTML.slice(0, 200) : 'no switch');
+      check('a switch after its name says it’s on', !!on && on.getAttribute('aria-checked') === 'true' && on.textContent === 'Active' && !!on.querySelector('.ca-switch.is-lg.is-on'), on ? on.outerHTML.slice(0, 200) : 'no switch');
       check('and the strip has no Pause beside it', strip.indexOf('Pause') < 0 && strip.indexOf('Resume') < 0, strip.join(' | '));
       var n = sent('schedule_op').length;
       on.click();

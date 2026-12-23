@@ -26,7 +26,7 @@
   }
   await rows(8);
   var list = q('.ca-joint-list');
-  var bar = list.querySelector('.ca-joint-bar');
+  var bar = list.querySelector('.ca-listbar');
   var bounds = function (selector) {return bar.querySelector(selector).getBoundingClientRect();};
   function filtersFit(wrapped) {
     var assignee = bounds('[aria-label="Filter by assignee"]');
@@ -38,8 +38,8 @@
   }
   check('the team’s todos are Todo’s: Todo lit, and no Todos or Planning under Team', lit() === 'Todo' &&
     !all('.ca-side .ca-team-sub').some(function (b) {return /Todos|Planning/.test(b.textContent);}));
-  // One line of tools under one line drawn, as the strip over every list and panel is (ListBar.css).
-  check('the team’s bar is as tall as every list’s', bar.getBoundingClientRect().height === 31, String(bar.getBoundingClientRect().height));
+  // One row, as the head of every list and panel is (ListBar.css, PanelHead.css).
+  check('the team’s bar is as tall as every list’s', bar.getBoundingClientRect().height === 60, String(bar.getBoundingClientRect().height));
   check('wide Team toolbar keeps both filters beside the switch, on the right', filtersFit(false));
   for (var width of [500, 450]) {
     list.style.flex = '0 0 ' + width + 'px';
@@ -91,7 +91,7 @@
   check('assignment uses membership in the selected room', window.todoWrites[0].room === 'north' && window.todoWrites[0].change.edit.assignee === 'north-alex');
   check('matching task in another room unchanged', window.todoRooms.Kestrel.todos[0].assignee === 'bird-sam');
   row('onboarding').click();
-  await waitFor(function () {return q('.ca-joint-details .is-title')?.textContent.includes('onboarding');});
+  await waitFor(function () {return q('.ca-joint-details .ca-panelhead h3')?.textContent.includes('onboarding');});
   (await waitFor('[aria-label="Team todo status"] button:last-child')).click();
   await waitFor(function () {return row('onboarding')?.closest('.ca-joint-item')?.querySelector('input:checked:enabled');});
   await write(2);
@@ -111,7 +111,7 @@
     document.activeElement === q('[aria-label="New team todo"]'));
   check('assignment on create uses the chosen room', window.todoWrites[3].change.edit.assignee === 'bird-sam');
   check('new todo belongs to one team', window.todoWrites[3].project === 'Kestrel' && !window.todoWrites[3].change.id);
-  await waitFor(function () {return q('.ca-joint-details .is-title')?.textContent.includes('Review the demo');});
+  await waitFor(function () {return q('.ca-joint-details .ca-panelhead h3')?.textContent.includes('Review the demo');});
   all('.ca-joint-details button').find(function (b) {return b.textContent === 'Assign to me';}).click();
   await waitFor(function () {return q('[aria-label="Assign team todo"]').value === 'bird-alex';});
   await write(5);
@@ -132,7 +132,7 @@
   enter(q('[aria-label="New team todo"]'), 'Plan the next release');
   (await waitFor('.ca-joint-add button:enabled')).click();
   await rows(6);
-  check('a todo added under a project filter opens there, editable', q('.ca-joint-details .is-title').textContent.includes('Plan the next release') &&
+  check('a todo added under a project filter opens there, editable', q('.ca-joint-details .ca-panelhead h3').textContent.includes('Plan the next release') &&
     q('[aria-label="Filter team todos by project"]').value === 'Northwind');
   choose('Filter by assignee', 'b');
   await waitFor(function () {return q('[aria-label="Assign new todo"]')?.value === 'north-sam';});
@@ -142,29 +142,32 @@
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
   var personal = q('.ca-listbar');
   check('Mine has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
-  check('its bar is as tall as every list’s', personal.getBoundingClientRect().height === 31, String(personal.getBoundingClientRect().height));
+  check('its bar is as tall as every list’s', personal.getBoundingClientRect().height === 60, String(personal.getBoundingClientRect().height));
   var gap = personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().left - personal.querySelector('.ca-listbar-add').getBoundingClientRect().right;
   check('New todo is right before the switch', gap >= 0 && gap <= 16, gap + 'px between');
   check('Mine is the one picked', q('[aria-label="Whose todos"] [aria-pressed="true"]').textContent === 'Mine');
-  // Nothing narrowing the list, at the narrowest the board gets: the switch wraps under Find.
-  personal.style.width = '452px';
+  // Nothing narrowing the list, at the narrowest the board gets: Find opens in the title's place.
+  var board = q('.ca-board');
+  board.style.flex = '0 0 452px';
+  board.style.width = '452px';
   press(document.body, '/', {code: 'Slash'});
   var find = await waitFor('.ca-listfind input');
-  check('wrapped under Find, the switch keeps the right end', atRight(personal) && personal.scrollWidth <= personal.clientWidth);
+  check('beside Find, the switch keeps the right end', atRight(personal) && personal.scrollWidth <= personal.clientWidth);
   press(find, 'Escape', {code: 'Escape'});
   await waitFor(function () {return !q('.ca-listfind');});
-  // Make the tools too wide to fit beside Find in one line, even on a wide screen.
-  personal.style.width = '430px';
   // Three of the View menu's filters on (prelude.js `viewFilters`), then the menu put away.
   var chips = all('.ca-side-chip', await waitFor(viewFilters));
   for (var chip of chips.slice(0, 3)) chip.click();
   await waitFor('.ca-listfilters');
+  var pop = q('.ca-viewmenu-pop').getBoundingClientRect();
+  var room = board.getBoundingClientRect();
+  check('View’s menu is whole inside the board, New todo and the switch after it', pop.left >= room.left && pop.right <= room.right && q('.ca-viewmenu-pop').scrollWidth <= q('.ca-viewmenu-pop').clientWidth + 1, JSON.stringify({pop: [pop.left, pop.right], room: [room.left, room.right], scroll: [q('.ca-viewmenu-pop').scrollWidth, q('.ca-viewmenu-pop').clientWidth]}));
   q('.ca-viewmenu-btn').click();
   await waitFor(function () {return !q('.ca-viewmenu-pop');});
   press(document.body, '/', {code: 'Slash'});
   await waitFor('.ca-listfind input');
-  check('filters and Find wrap without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
-    personal.querySelector('.ca-listfind').getBoundingClientRect().top >= personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().bottom &&
+  check('Find and the filters take lines of their own without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
+    personal.querySelector('.ca-listfilters').getBoundingClientRect().top >= personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().bottom &&
     personal.scrollWidth <= personal.clientWidth);
   // Team's own row is the way back to its own pages: from the team's todos, and after Mine.
   function teamRow() {return all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Team';});}

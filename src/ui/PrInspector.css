@@ -14,7 +14,7 @@
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
-  padding: var(--space-4);
+  padding: 0 var(--space-4) var(--space-4);
   overflow: auto;
 }
 
@@ -31,7 +31,7 @@
    reaches up over it, its ground hiding what scrolls there. */
 .ca-prinsp {
   --prtabs-h: 33px;
-  --prtabs-inset: var(--space-4);
+  --prtabs-inset: 0px;
 }
 .ca-prreview-body.ca-prinsp {
   --prtabs-inset: 10px;
@@ -148,6 +148,44 @@
   align-items: center;
   gap: 2px;
   margin: -2px 0 -2px auto;
+}
+/* Under a head that names it (PanelHead.css), its first line has them at its end. */
+.is-named > .ca-prinsp-tools {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: start;
+  margin: 0;
+}
+.is-named > .ca-prinsp-tools + * {
+  grid-row: 1;
+  grid-column: 1;
+}
+.ca-prinsp-tools > .ca-merge-acts {
+  order: 0;
+  flex: 0 1 auto;
+  margin: 0 var(--space-1) 0 0;
+}
+/* Two of the merge box's buttons leave that line no room in a panel as wide as it opens, nor one in
+   a panel narrower than that: they go over it, on one of their own. */
+@container prhead (max-width: 680px) {
+  .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > :nth-child(2)),
+  .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > :nth-child(2)) + * {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+  .ca-prinsp-tools:has(> .ca-merge-acts > :nth-child(2)) > .ca-merge-acts {
+    margin-right: auto;
+  }
+}
+@container prhead (max-width: 440px) {
+  .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > *),
+  .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > *) + * {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+  .is-named > .ca-prinsp-tools > .ca-merge-acts {
+    margin-right: auto;
+  }
 }
 .ca-prinsp-tools > .ca-detailsbtn.is-on {
   background: var(--surface-selected);

@@ -1,17 +1,18 @@
-// Checks the strip over a session's panel (SessionPanel.tsx `QueueStrip`, `fitFor`) from wide to
+// Checks the strip over a session's card (SessionPanel.tsx `QueueStrip`, `fitFor`) from wide to
 // narrow: its buttons keep to one line and inside it, and the actions it hasn't room for are in
 // its ⋯ menu instead, the last first, ⋯ there only then, and none of them there that would have
 // fit. ⋯ drops a menu of just those, each with its key, a submenu's on its first choice, which
 // the key runs (Review with's ⌃⌘R), and picking one does what its button does. What it says keeps
 // room for a word and its ellipsis throughout. The third run has a PR's card in the waiting
-// window (PrCard.tsx), whose strip is its own five.
-// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
-// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
+// window (PrCard.tsx), whose strip is its own five. A panel's head in the main window folds its own
+// way: heads-check.js.
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/strip-fold-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux scripts/preview.sh waiting '' scripts/preview/strip-fold-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/strip-fold-check.js
 (function () {
   localStorage.removeItem('codealong.sessionPanelMax');
 
-  var strip = function () { return q('.ca-sessinsp .ca-reply-queue.has-keys, .ca-waiting .ca-reply-queue.has-keys'); };
+  var strip = function () { return q('.ca-waiting .ca-reply-queue.has-keys'); };
   var shows = function (el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   var label = function (b) { return (q('span:not(.ca-hotkey-hint)', b) || q(':scope > span', b) || {}).textContent || ''; };
   var wide = function (el) { return el.getBoundingClientRect().width; };
@@ -44,7 +45,7 @@
     return null;
   };
 
-  say('strip fold check: waiting for a session’s panel');
+  say('strip fold check: waiting for a card');
   until(function () { return strip() && q('.ca-hotkey.is-more', strip()); }, 20000, 'no strip with ⋯ over a session or a PR')
     .then(function () { return wait(300); })
     .then(async function () {

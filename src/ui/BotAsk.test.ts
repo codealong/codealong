@@ -11,6 +11,15 @@ import { BotAskOver } from './BotAsk';
 import { BotPanel } from './BotFace';
 import { Reply } from './SessionReply';
 
+// A panel's head (PanelHead.tsx) measures its line with ResizeObserver, which jsdom omits.
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 // A bot's open-asks tray over its composer (BotAsk.tsx `BotAskOver`): multi-question stepping,
 // several concurrent asks queued below oldest-first, draft preservation across switches,
 // answering/dismissing, and minimizing.

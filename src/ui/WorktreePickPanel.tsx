@@ -7,7 +7,7 @@ import { worktreeName, type LaneItem } from '../lanes';
 import { CHORDS, chordSigns, type LanesActions } from '../menus';
 import { PickKeys, PickList, PickPanel, PickRow } from './PickPanel';
 import { LaneGlyph } from './primitives';
-import { Hotkey } from './SessionPanel';
+import { Hotkey } from './Hotkey';
 
 interface WorktreePickPanelProps {
   /** The worktrees picked, in the list's order. */

@@ -61,6 +61,38 @@
     display: none;
   }
 }
+/* Under a head that names it (PanelHead.css), its first line has the tools at its end: where the
+   panel's narrow, the open button is its icon and caret, its words still said to a screen reader. */
+.ca-sessinsp-head.is-named {
+  container: sessionhead / inline-size;
+}
+.is-named > .ca-sessinsp-tools {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: start;
+  margin: 0;
+}
+.is-named > .ca-sessinsp-tools + * {
+  grid-row: 1;
+  grid-column: 1;
+}
+@container sessionhead (max-width: 540px) {
+  .is-named .ca-sessinsp-tools .ca-split-main > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+/* In a panel narrower than any opens, half a line hasn't room for them all: they have one of their
+   own, over the rest. */
+@container sessionhead (max-width: 360px) {
+  .is-named > .ca-sessinsp-tools,
+  .is-named > .ca-sessinsp-tools + * {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+}
 /* The Open menu opens under its button toward the panel, not past the window's edge, and keeps
    to a width that fits the narrowest panel: a long title or folder under an item is cut short. */
 .ca-sessinsp-tools .ca-openin > .ca-menu {

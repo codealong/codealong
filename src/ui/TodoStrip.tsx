@@ -1,6 +1,6 @@
-// The strip over a todo, wherever a window shows one: its card in the notch (TodoCard.tsx) and its
-// panel in the main window's Todo and Kanban views (MainPanel.tsx). It's the strip a session's
-// card and panel have (SessionPanel.tsx `QueueStrip`), with what's commonly done to a todo in
+// The strip over a todo, wherever a window shows one: its card in the notch (TodoCard.tsx), and in
+// the main window's Todo and Kanban views (MainPanel.tsx) the head of its panel (PanelHead.tsx),
+// with its title. It's the one a session's card and panel have (SessionPanel.tsx `QueueStrip`), with what's commonly done to a todo in
 // place of a session's: Start, Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, out of what waits until then, its
 // due date as it is) and Due…, each a button that says its key. Done and the snooze times are the
 // strip's keys while it shows, as a PR's are its strip's (PrStrip.tsx); Start's is the window's:
@@ -21,7 +21,9 @@ import { snoozeChorded } from '../snooze';
 import type { Lane, Todo } from '../types';
 import { dialogUp } from './focusTrap';
 import type { PanelBackTo } from './primitives';
-import { QueueStrip, snoozeKeys, snoozeRange, type Hotkeys, type Notice, type Queue, type StripAction } from './SessionPanel';
+import type { StripAction } from './Hotkey';
+import type { PanelHeadOf } from './PanelHead';
+import { QueueStrip, snoozeKeys, snoozeRange, type Hotkeys, type Notice, type Queue } from './SessionPanel';
 
 /** What's commonly done to a todo shown, by name: what its strip and its keys run. */
 export interface TodoActions {
@@ -43,15 +45,17 @@ interface TodoStripProps {
   queue?: Queue;
   notice?: Notice | null;
   hotkeys: Hotkeys;
-  /** Over its panel in the main window, where the strip's keys go ahead of the list's. */
-  panel?: boolean;
+  /** Its panel in the main window, whose head it is (PanelHead.tsx), and whose keys go ahead of the
+   *  list's: what names it there. */
+  head?: PanelHeadOf;
   /** In the main window, ⌘N (the window's key) starts a session for the todo selected in the list,
    *  which is this one: the strip says it. Not on the canvas, whose todo isn't the list's. */
   startKey?: boolean;
   back?: PanelBackTo;
 }
 
-export function TodoStrip({ todo, lane, actions, sending = false, queue, notice, hotkeys, panel = false, startKey = false, back }: TodoStripProps) {
+export function TodoStrip({ todo, lane, actions, sending = false, queue, notice, hotkeys, head, startKey = false, back }: TodoStripProps) {
+  const panel = !!head;
   const latest = useLatest(actions);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,13 +81,15 @@ export function TodoStrip({ todo, lane, actions, sending = false, queue, notice,
   const buttons: StripAction[] = [
     {
       label: 'Start',
+      headIcon: 'player-play',
+      inHead: 'main',
       keys: startKeys,
       title: sending ? 'A session is starting on it' : panel ? `Start a session on it${startKeys ? ` (${startKeys})` : ''}` : lane ? `Start a session on it in ${lane.callsign}, with what’s written in the box at its foot` : 'It’s linked to no worktree: the quick panel asks where to start it',
       run: sending ? undefined : start,
     },
-    { label: 'Done', chord: menus.CHORDS.done, title: sending ? 'A session is starting on it: mark it done once it has' : todo.status === 'done' ? 'It’s done already' : 'Mark it done: it leaves what waits on you', run: done },
-    { label: 'Snooze', keys: snoozeRange(), title: `Snooze it: it waits apart until its time comes, its due date as it is. ${snoozeKeys(snooze)}`, menu: snooze.items },
-    { label: 'Due…', title: 'When it’s due', menu: due.items },
+    { label: 'Done', headIcon: 'circle-check', chord: menus.CHORDS.done, title: sending ? 'A session is starting on it: mark it done once it has' : todo.status === 'done' ? 'It’s done already' : 'Mark it done: it leaves what waits on you', run: done },
+    { label: 'Snooze', headIcon: 'moon', keys: snoozeRange(), title: `Snooze it: it waits apart until its time comes, its due date as it is. ${snoozeKeys(snooze)}`, menu: snooze.items },
+    { label: 'Due…', headIcon: 'calendar-due', title: 'When it’s due', menu: due.items },
   ];
-  return <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} buttons={buttons} of="this todo" back={back} />;
+  return <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} buttons={buttons} of="this todo" back={back} head={head} />;
 }

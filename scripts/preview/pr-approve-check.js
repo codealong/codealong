@@ -1,14 +1,15 @@
-// Checks the strip over a PR's panel in the PRs view (PrStrip.tsx, PrInspector.tsx): it has what a
-// PR's card has on its strip (Approve, Comment, Snooze, Review with and GitHub, each saying its key)
-// and Next, through the PRs waiting on your review (useViewQueues.ts); Approve is there for an open PR that isn't yours though your
+// Checks a PR's panel in the PRs view (PrInspector.tsx): its head has what's commonly done to a PR
+// that isn't its box's (PrStrip.tsx: Snooze, Review with and GitHub, each saying its key) and Next,
+// through the PRs waiting on your review (useViewQueues.ts); Approve is in the box at its foot
+// (PrBox.tsx), and there alone, for an open PR that isn't yours though your
 // review wasn't asked for, and approves it; Snooze is dimmed with no review asked; the merge box's
-// button is on the line of the PR's title (MergeBox.tsx), the strip having the rest; the PR's
+// button is on the first line under its title (MergeBox.tsx); the PR's
 // menu has Approve too. An approval GitHub is slow to answer takes what's written out of the box as
 // it goes, and is still on its way after another PR was shown and this one again: Approve is
 // dimmed, and ⌘⏎ in the box sends no second one; refused while another PR shows, the window says
 // why, and what was written is back in the box before what was written since. One that goes
-// leaves what was written since alone. Your own PR's Approve is dimmed and says why, and its menu
-// has none (GitHub doesn't let you approve your own). In each project shown, the latest open PR is
+// leaves what was written since alone. Your own PR has no Approve, its box saying why, nor has its menu
+// (GitHub doesn't let you approve your own). In each project shown, the latest open PR is
 // made someone else's that doesn't ask for your review, and the next your own.
 //   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-approve-check.js
 (function () {
@@ -50,14 +51,13 @@
   };
   var number = function (row) { return (q('.ca-prrow-num', row) || {}).textContent; };
   var row = function (n) { return all('.ca-prrow').filter(function (r) { return number(r) === n; })[0]; };
-  var strip = function () { return q('.ca-prpanel > .ca-reply-queue'); };
-  var label = function (b) { var s = q(':scope > span', b); return s ? s.textContent : ''; };
-  // Every button the strip has, those its ⋯ holds for want of room too.
-  var hotkeys = function () { return strip() ? all('.ca-hotkey', strip()).filter(label) : []; };
-  var hotkey = function (name) { return hotkeys().filter(function (b) { return label(b) === name; })[0]; };
-  var shown = function () { return q('.ca-prinsp .ca-insp-call') && q('.ca-prinsp .ca-insp-call').textContent; };
-  var buttons = function () { return all('.ca-prinsp-top .ca-merge-acts > .ca-btn, .ca-prinsp-top .ca-merge-acts > .ca-split > .ca-btn:first-child'); };
-  var merge = function () { return q('.ca-prinsp-top .ca-merge-acts .ca-merge-main'); };
+  var head = function () { return q('.ca-prpanel > .ca-panelhead'); };
+  // The box's: Approve, or Approved once you have, another press being another approval, and
+  // Sending… while one is on its way.
+  var approve = function () { return all('.ca-prpanel .ca-composer button').filter(function (b) { return /^(Approv|Sending)/.test(b.textContent); })[0]; };
+  var shown = function () { return q('.ca-prpanel .ca-insp-call') && q('.ca-prpanel .ca-insp-call').textContent; };
+  var buttons = function () { return all('.ca-prpanel .ca-merge-acts > .ca-btn, .ca-prpanel .ca-merge-acts > .ca-split > .ca-btn:first-child'); };
+  var merge = function () { return q('.ca-prpanel .ca-merge-acts .ca-merge-main'); };
   var toast = function () { var t = q('.ca-toast:not(.is-busy)'); return t ? t.textContent : ''; };
   var box = function () { return q('.ca-prpanel .ca-prreview-box textarea'); };
   // Writes in the box as typing does, which React hears.
@@ -67,7 +67,7 @@
   };
   var showPr = function (n) {
     press(row(n));
-    return until(function () { return shown() === n && !!hotkey('Approve') && !!box(); }, 3000, n + '’s panel');
+    return until(function () { return shown() === n && !!box(); }, 3000, n + '’s panel');
   };
   var theirs, mineN;
 
@@ -78,17 +78,16 @@
       mineN = yours.filter(row)[0];
       if (!theirs) throw new Error('the project shown has no open PR');
       press(row(theirs));
-      return until(function () { return shown() === theirs && !!merge() && !!hotkey('Approve'); }, 5000, 'the strip over its panel');
+      return until(function () { return shown() === theirs && !!merge() && !!approve(); }, 5000, 'its panel');
     })
     .then(function () {
-      var names = hotkeys().map(label);
-      check('the strip has the PR’s actions, as its card’s has, and Next', names.join('|') === 'Approve|Comment|Snooze|Review with|GitHub|Next', names.join(' | '));
-      check('each saying its key', hotkeys().every(function (b) { return !!q('kbd', b); }), hotkeys().map(function (b) { return b.textContent; }).join(' | '));
-      check('an open PR that isn’t yours has Approve, though your review wasn’t asked for', !hotkey('Approve').disabled, hotkey('Approve').title);
-      check('Approve says ⌘⏎ is the box’s', /from the box\)$/.test(hotkey('Approve').title), hotkey('Approve').title);
-      check('Snooze is dimmed with no review asked', hotkey('Snooze').disabled && /isn’t asked for/.test(hotkey('Snooze').title), hotkey('Snooze').title);
-      check('the merge button is on the title’s line, with nothing of the panel’s beside it', buttons()[0] === q('.ca-merge-main > .ca-btn') && !buttons().some(function (b) { return /^(Approve|GitHub|Review with…|Snooze…)$/.test(b.textContent); }), buttons().map(function (b) { return b.textContent; }).join(' | '));
-      hotkey('Approve').click();
+      var names = actionsIn(head()).map(actionWords);
+      check('its head has the PR’s actions but the box’s, and Next', names.join('|') === 'Snooze|Review with|GitHub|Next', names.join(' | '));
+      check('each saying its key', actionsIn(head()).every(function (b) { return !!q('kbd', b); }), actionsIn(head()).map(function (b) { return b.textContent; }).join(' | '));
+      check('an open PR that isn’t yours has Approve in its box, though your review wasn’t asked for', !approve().disabled, approve().title);
+      check('Snooze is dimmed with no review asked', actionIn(head(), 'Snooze').disabled && /nothing to snooze/.test(actionIn(head(), 'Snooze').title), actionIn(head(), 'Snooze').title);
+      check('the merge button is under the title, with nothing of the head’s beside it', buttons()[0] === q('.ca-merge-main > .ca-btn') && !buttons().some(function (b) { return /^(Approve|GitHub|Review with…|Snooze…)$/.test(b.textContent); }), buttons().map(function (b) { return b.textContent; }).join(' | '));
+      approve().click();
       return until(function () { return sent('review_pr').length === 1; }, 3000, 'the approval');
     })
     .then(function () {
@@ -102,10 +101,10 @@
       var away = mineN || all('.ca-prrow').map(number).filter(function (n) { return n !== theirs; })[0];
       if (!away) return note('one PR listed: no other to show while an approval is on its way');
       slow = true;
-      return until(function () { return !hotkey('Approve').disabled; }, 3000, 'Approve after the first approval')
+      return until(function () { return !approve().disabled; }, 3000, 'Approve after the first approval')
         .then(function () {
           write('Looks good');
-          hotkey('Approve').click();
+          approve().click();
           return until(function () { return asked === 1 && box().value === ''; }, 2000, 'the approval going, out of the box');
         })
         .then(function () {
@@ -114,7 +113,7 @@
         })
         .then(function () { return showPr(theirs); })
         .then(function () {
-          check('back on it before GitHub answers, Approve is dimmed: one is on its way', hotkey('Approve').disabled && /^Sending/.test(hotkey('Approve').title), hotkey('Approve').title);
+          check('back on it before GitHub answers, Approve is dimmed: one is on its way', approve().disabled, approve().title);
           box().focus();
           box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
           check('and ⌘⏎ in its box sends no second one', asked === 1, String(asked));
@@ -131,15 +130,15 @@
         })
         .then(function () {
           check('and what was written is back, before what was written since', box().value === 'Looks good\n\nAnd one more thing', JSON.stringify(box().value));
-          check('Approve is there again', !hotkey('Approve').disabled, hotkey('Approve').title);
-          hotkey('Approve').click();
+          check('Approve is there again', !approve().disabled, approve().title);
+          approve().click();
           return showPr(away);
         })
         .then(function () { return showPr(theirs); })
         .then(function () {
           write('Later');
           answer.yes();
-          return until(function () { return !hotkey('Approve').disabled; }, 3000, 'the approval answered');
+          return until(function () { return !approve().disabled; }, 3000, 'the approval answered');
         })
         .then(function () {
           check('one that goes leaves what was written since alone', box().value === 'Later' && asked === 2, JSON.stringify(box().value) + ' / ' + asked);
@@ -153,9 +152,10 @@
         return null;
       }
       press(row(mineN));
-      return until(function () { return shown() === mineN && !!merge() && !!hotkey('Approve'); }, 5000, 'your PR’s panel').then(function () {
-        check('your own PR’s Approve is dimmed, and says why', hotkey('Approve').disabled && /approve your own/.test(hotkey('Approve').title), hotkey('Approve').title);
-        check('its merge button is on the title’s line', buttons()[0] === q('.ca-merge-main > .ca-btn'), buttons().map(function (b) { return b.textContent; }).join(' | '));
+      return until(function () { return shown() === mineN && !!merge() && !!box(); }, 5000, 'your PR’s panel').then(function () {
+        var says = q('.ca-prpanel .ca-composer').textContent;
+        check('your own PR has no Approve, and its box says why', !approve() && /doesn’t let you approve your own/.test(says), says);
+        check('its merge button is under its title too', buttons()[0] === q('.ca-merge-main > .ca-btn'), buttons().map(function (b) { return b.textContent; }).join(' | '));
         return menuOf(row(mineN));
       });
     })

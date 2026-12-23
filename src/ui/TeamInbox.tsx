@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, 
 import { inboxRows, mine, pending, people, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
 import { typed } from '../platform';
-import { ListBar, ListTools, ViewMenu, viewSetting, Whose, type ListOption } from './ListBar';
+import { ListBar, ListTitle, ListTools, ViewMenu, viewSetting, Whose, type ListOption } from './ListBar';
 import { Button, cx, Dialog, SectionHeader, Select } from './primitives';
 import { TeamPane } from './TeamPane';
 import { byDay, MessageRow, rowId, rowKey, type TeamRow } from './TeamRows';
@@ -108,8 +108,8 @@ function OverviewPage(props: Overview) {
   </div>;
 }
 
-/** The bar over Inbox and Threads, as over every list: which of the two, how it shows, what it does,
- *  and all of it or what's unread. */
+/** The head of Inbox and Threads, as every list's: which of the two, all of it or what's unread, and
+ *  how it shows and what it does. */
 function OverviewBar({rooms, visible, all, threads, list, browse, filter, setFilter, mask, setMask, pick, unread}: Overview & {visible: RoomProps[]; threads: boolean; unread: number}) {
   const first = visible[0];
   const open = (kind: Picker) => pick(kind, visible.map((r) => r.view.room));
@@ -123,18 +123,19 @@ function OverviewBar({rooms, visible, all, threads, list, browse, filter, setFil
     for (const r of visible) if (r.view.unread.length) void r.change({kind: 'seen', ids: r.view.unread});
   };
   return <ListBar>
+    <ListTitle count={unread ? `${unread} unread` : undefined}>Team</ListTitle>
     <div className="ca-whose ca-team-tabs" role="tablist" aria-label="Team">
       {TEAM_TABS.map((t) => <button key={t.id} type="button" role="tab" id={`ca-teamtabs-${t.id}-tab`} aria-controls={`ca-teamtabs-${t.id}`} aria-selected={t.id === list} title={t.title} onClick={() => browse(t.id)}>{t.label}</button>)}
     </div>
-    {settings.length > 0 && <ListTools label="Team’s list"><ViewMenu label={threads ? 'How Threads shows' : 'How Inbox shows'} settings={settings} /></ListTools>}
-    <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
-    {!threads && unread > 0 && <Button size="sm" variant="ghost" icon="check" title="Mark all read" aria-label="Mark all read" onClick={readAll} />}
-    {visible.length === 1 && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
-    <Button className="ca-listbar-add" size="sm" variant="ghost" icon="plus" aria-label="New message" title="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
     {!threads && <Whose label="Which messages">
       <button type="button" aria-pressed={filter === 'All'} onClick={() => setFilter('All')}>All</button>
       <button type="button" aria-pressed={filter === 'Unread'} onClick={() => setFilter('Unread')}>Unread{unread > 0 && ` ${unread}`}</button>
     </Whose>}
+    <Button className="ca-team-search" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
+    {!threads && unread > 0 && <Button size="sm" variant="ghost" icon="check" title="Mark all read" aria-label="Mark all read" onClick={readAll} />}
+    {settings.length > 0 && <ListTools label="Team’s list"><ViewMenu label={threads ? 'How Threads shows' : 'How Inbox shows'} settings={settings} /></ListTools>}
+    {visible.length === 1 && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
+    <Button className="ca-listbar-add" size="sm" variant="ghost" icon="plus" aria-label="New message" title="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
   </ListBar>;
 }
 

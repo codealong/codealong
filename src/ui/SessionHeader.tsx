@@ -6,7 +6,9 @@
 // lists every project: ProjectSaid.tsx), and one of the PRs it worked on
 // (each one's card on hover), the latest page on the web it made (ArtifactBits.tsx) and the todo
 // it's on. The rest is in Details and the ⋯ menu. Merge and done… for a PR's primary session is
-// on the strip over it where there's one (SessionPanel.tsx `QueueStrip`), and in its menu.
+// on the strip over it where there's one (SessionPanel.tsx `QueueStrip`), and in its menu. In the
+// main window's panel its title and that ⋯ are in the head over it (`named`, PanelHead.tsx), and
+// the ways to open it are at the end of its first line.
 //
 // Its account (the harness's name alone didn't say which of its accounts) is in the reply box's
 // foot, beside where you write to it (SessionReply.tsx); where there's no box, as for a session on a
@@ -142,9 +144,12 @@ export interface SessionHeaderProps {
   /** The session's actions (menus.ts), as its menu has them: the check marks it seen with them
    *  where the window doesn't say how. */
   actions?: SessionActions;
-  /** The strip above has Seen (SessionPanel.tsx `QueueStrip`), so the header leaves out its check:
+  /** The strip or head above has Seen (SessionPanel.tsx `QueueStrip`), so the header leaves out its check:
    *  where there's no strip (the peek, a kept session, the canvas) the check is the one button. */
   seenAbove?: boolean;
+  /** The head over the panel names it, with its menu (PanelHead.tsx, `SessionName`): the header
+   *  starts with where it came from and stands, and its tools beside that. */
+  named?: boolean;
   /** Keeps the session on the desktop, from the bar's peek or the notch (kept.rs); `keepTitle`
    *  says how, where it isn't the peek's way. */
   onKeep?: () => void;
@@ -221,6 +226,37 @@ function NameField({ title, onDone }: { title: string; onDone: (name: string | n
       }}
       onBlur={keep}
     />
+  );
+}
+
+/** A session's status and emblem, ahead of its name; `away`, on a device that can't be reached, whose
+ *  status is only what was last seen. */
+export function SessionMark({ session: s, away }: { session: Session; away?: boolean }) {
+  return (
+    <>
+      <SessionGlyph s={s} size={14} still={away} />
+      <SessionEmblem emblem={s.emblem} of={s.key} size={20} />
+    </>
+  );
+}
+
+/** A session's name, a bot's with its one-line status after it: at the start of its header, or of
+ *  the head over its panel in the main window (PanelHead.tsx). A double-click on the name renames it as the window's Rename does (`actions.rename`, there only where its
+ *  harness keeps names). */
+export function SessionName({ session: s, bot, now, renaming, onRename, actions }: Pick<SessionHeaderProps, 'session' | 'bot' | 'now' | 'renaming' | 'onRename' | 'actions'>) {
+  const naming = renaming && onRename;
+  const rename = naming ? undefined : actions?.rename;
+  return (
+    <>
+      {naming ? (
+        <NameField title={s.title} onDone={naming} />
+      ) : (
+        <h3 className="ca-sessinsp-title" title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
+          {s.title}
+        </h3>
+      )}
+      {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
+    </>
   );
 }
 
@@ -556,7 +592,7 @@ function sinceWords(s: Session, away: boolean, now: number): string {
   return agoPhrase(s.statusSince || s.lastActivity, now);
 }
 
-export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
+export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, named, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
@@ -606,9 +642,6 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const said = s.aside != null && setAside(s) ? `On the side · ${agoPhrase(s.aside, now)}` : waitingOnHelpers(s) ? `${waitingHelpersWords(s.waitingHelpers!)}${waitingSinceText}` : glyphSays ? since.charAt(0).toUpperCase() + since.slice(1) : `${s.asks ? 'Asks you' : STATUS_WORD[s.status]} · ${since}`;
   const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen + doneAfter;
   const naming = !!renaming && !!onRename;
-  // A double-click on the name renames it as the window's Rename does (`actions.rename`, there
-  // only where its harness keeps names).
-  const rename = naming ? undefined : actions?.rename;
   // Seen where the window says how, else by the session's own action, when it has a turn to see.
   const seen = seenAbove ? undefined : onSeen ? (seenable(s) ? onSeen : undefined) : actions?.seen?.run;
   const branch = s.branch ?? lane.branch;
@@ -616,8 +649,51 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // here, whose Open button goes there already. One on another device has no Open button.
   const toMain = !inMain && !(s.hosted && !device) ? actions?.reveal : undefined;
 
+  // The ways to open it and what this window does with it.
+  const tools = (
+    <div className="ca-sessinsp-tools">
+      <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} compact={compact} onOpen={onOpen} />
+      {besideOpen}
+      {toMain && (
+        <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={`${toMain.label}: Codealong’s window comes forward on this session`} className="ca-sessinsp-tomain" onClick={toMain.run}>
+          Main window
+        </Button>
+      )}
+      {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" disabled={!!away} title={away ? awayActs(away) : keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}
+      {onKeep && <Button variant="ghost" size="sm" icon="pin" aria-label="Keep on the desktop" title={keepTitle ?? 'Keep on the desktop: it stays up, here, until you close it. Dragging it by its header, or its edge to make it bigger, keeps it too.'} onClick={onKeep} />}
+      {onPopOut && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="picture-in-picture-on"
+          aria-label={poppedOut ? 'Show its window' : 'Pop out'}
+          aria-pressed={poppedOut}
+          title={poppedOut ? 'Show its window: it’s open in a window of its own' : 'Pop out into a window of its own, which floats over your other apps until you close it'}
+          className={poppedOut ? 'ca-sessinsp-popout is-on' : 'ca-sessinsp-popout'}
+          onClick={onPopOut}
+        />
+      )}
+      {onMaximize && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={maximized ? 'minimize' : 'maximize'}
+          aria-label={maximized ? 'Show the list' : 'Expand to the window'}
+          aria-pressed={maximized}
+          title={keysIn(maximized ? 'Show the list again (⇧⌘F)' : 'Expand to the whole window (⇧⌘F)')}
+          className="ca-sessinsp-max"
+          onClick={onMaximize}
+        />
+      )}
+      {!compact && !lane.teammate && <Button variant="ghost" size="sm" icon="info-circle" aria-label="Details" aria-expanded={details} title={details ? 'Hide the details' : 'Details: its account, ID, folder, times and what it cost'} className={details ? 'ca-sessinsp-detailsbtn is-on' : 'ca-sessinsp-detailsbtn'} onClick={() => setDetails(!details)} />}
+      {onMenu && !named && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Snooze, archive, pin, rename, fork, copy and more" onClick={(e) => onMenu(below(e.currentTarget))} />}
+      {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
+    </div>
+  );
+
   return (
-    <header className="ca-sessinsp-head" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+    <header className={cx('ca-sessinsp-head', named && 'is-named')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+      {named && tools}
       {back && <PanelBack back={back} />}
       {lineage?.from && <KinRow kin={lineage.from} now={now} parent onShow={onShowSession} onMenu={onSessionMenu} />}
       {!lineage?.from && s.helper?.pr && <ReviewOf pr={s.helper.pr} yours={!!s.helper.yours} prs={prs} onOpenPr={onOpenPr} />}
@@ -625,56 +701,13 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       {/* A bot's session, an orchestrator's among them, says so in its chip (`BotChip`). */}
       {s.orchestrator && !s.bot && <OrchestratorOf o={s.orchestrator} now={now} onShow={device ? undefined : onShowSchedule} />}
       {!s.orchestrator && !s.bot && !lineage?.from && !s.helper?.pr && schedule && <FromSchedule schedule={schedule} onShow={onShowSchedule} />}
-      <div className="ca-sessinsp-top">
-        <SessionGlyph s={s} size={14} still={!!away} />
-        <SessionEmblem emblem={s.emblem} of={s.key} size={20} />
-        {naming ? (
-          <NameField title={s.title} onDone={onRename} />
-        ) : (
-          <h3 className="ca-sessinsp-title" title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
-            {s.title}
-          </h3>
-        )}
-        {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
-        <div className="ca-sessinsp-tools">
-          <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} compact={compact} onOpen={onOpen} />
-          {besideOpen}
-          {toMain && (
-            <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={`${toMain.label}: Codealong’s window comes forward on this session`} className="ca-sessinsp-tomain" onClick={toMain.run}>
-              Main window
-            </Button>
-          )}
-          {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" disabled={!!away} title={away ? awayActs(away) : keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}
-          {onKeep && <Button variant="ghost" size="sm" icon="pin" aria-label="Keep on the desktop" title={keepTitle ?? 'Keep on the desktop: it stays up, here, until you close it. Dragging it by its header, or its edge to make it bigger, keeps it too.'} onClick={onKeep} />}
-          {onPopOut && (
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="picture-in-picture-on"
-              aria-label={poppedOut ? 'Show its window' : 'Pop out'}
-              aria-pressed={poppedOut}
-              title={poppedOut ? 'Show its window: it’s open in a window of its own' : 'Pop out into a window of its own, which floats over your other apps until you close it'}
-              className={poppedOut ? 'ca-sessinsp-popout is-on' : 'ca-sessinsp-popout'}
-              onClick={onPopOut}
-            />
-          )}
-          {onMaximize && (
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={maximized ? 'minimize' : 'maximize'}
-              aria-label={maximized ? 'Show the list' : 'Expand to the window'}
-              aria-pressed={maximized}
-              title={keysIn(maximized ? 'Show the list again (⇧⌘F)' : 'Expand to the whole window (⇧⌘F)')}
-              className="ca-sessinsp-max"
-              onClick={onMaximize}
-            />
-          )}
-          {!compact && !lane.teammate && <Button variant="ghost" size="sm" icon="info-circle" aria-label="Details" aria-expanded={details} title={details ? 'Hide the details' : 'Details: its account, ID, folder, times and what it cost'} className={details ? 'ca-sessinsp-detailsbtn is-on' : 'ca-sessinsp-detailsbtn'} onClick={() => setDetails(!details)} />}
-          {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Snooze, archive, pin, rename, fork, copy and more" onClick={(e) => onMenu(below(e.currentTarget))} />}
-          {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
+      {!named && (
+        <div className="ca-sessinsp-top">
+          <SessionMark session={s} away={!!away} />
+          <SessionName session={s} bot={bot} now={now} renaming={renaming} onRename={onRename} actions={actions} />
+          {tools}
         </div>
-      </div>
+      )}
       {tree.shown.length + tree.folded.length > 0 && (
         <CameTree
           sessionKey={s.key}

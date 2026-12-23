@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ListRow } from './boardLists';
-import { showContextMenu, type MenuSpec } from './contextMenu';
+import { showContextMenu, type MenuGroup, type MenuSpec } from './contextMenu';
 import { useLatest } from './latest';
 import * as menus from './menus';
 import { nextAfter, usePicks } from './picks';
@@ -295,9 +295,9 @@ export function useTodoView(input: TodoViewInput) {
   const pickMenu = (rows: TodoItem[], at?: { x: number; y: number }) => void showContextMenu(pickMenuSpec(rows), at).catch((e: unknown) => setToast(String(e)));
 
   /** The panel's ⋯ menu. */
-  const todoMoreMenu = (r: TodoItem, at: { x: number; y: number }) => {
+  const todoMoreMenu = (r: TodoItem, at: { x: number; y: number }, snooze?: MenuGroup) => {
     const t = r.todo;
-    void showContextMenu(menus.todoPanelMenu(t, { report, edit: todoEdit, archive: (archived) => archiveTodos([t], archived), remove: () => deleteTodos([t]) }), at).catch((e: unknown) => setToast(String(e)));
+    void showContextMenu(menus.todoPanelMenu(t, { report, snooze, edit: todoEdit, archive: (archived) => archiveTodos([t], archived), remove: () => deleteTodos([t]) }), at).catch((e: unknown) => setToast(String(e)));
   };
 
   /** Link…: the project's worktrees (pinned first) and recent sessions a todo isn't linked to. */

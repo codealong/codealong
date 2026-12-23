@@ -1,0 +1,150 @@
+// The head of a panel in the main window, level with the head of the list beside it (ListBar.tsx):
+// what the panel shows, by its mark and title, and what's commonly done to it, in one row. It's
+// the strip a card has over it (SessionPanel.tsx `QueueStrip`), with the same actions and keys
+// (`StripAction`): each its icon, with its key beside it where there's room, then ⋯ with what's
+// shown's own menu, what the work is for with its words (Start, Merge and done…), and Next with how
+// many wait after this one, as quiet as the rest: it's there to go on by, seldom what you came for
+// (asked 2026-12-23).
+//
+// The title is on the one line every page's title is, at its size, so the two read across; what
+// goes under it takes no room of the title's. The title has the room first. As the panel narrows, the keys go under their icons, then the icons
+// go (PanelHead.css): their keys work as ever, and ⋯ has what they do. Under the title goes how the last one went, or
+// what there is to know at a glance (when a schedule runs next). What waits next, which a card's
+// strip says there, is on Next's tooltip, and read out as it changes.
+
+import type { ReactNode } from 'react';
+import { below, type MenuSpec } from '../contextMenu';
+import { chordSigns } from '../menus';
+import { keysSaid } from '../platform';
+import { drop, type StripAction } from './Hotkey';
+import { cx, headerMenu, Icon, OneLine, PanelBack, type PanelBackTo } from './primitives';
+
+/** What a panel's head says it shows. */
+export interface PanelHeadOf {
+  /** Its status and emblem, ahead of its title. */
+  mark?: ReactNode;
+  /** Its title (a heading, or the field it's changed in) and what goes right after it: a bot's
+   *  status, a schedule's switch. */
+  name: ReactNode;
+  /** The menu of what's shown, as its row has it: below the ⋯ button, or at the pointer for a
+   *  right-click on the head. Without it there's no ⋯. */
+  onMenu?: (at?: { x: number; y: number }) => void;
+  /** What ⋯ says it has. */
+  menuTitle?: string;
+}
+
+/** The way on to what waits next. */
+export interface HeadNext {
+  /** How many wait after this one. */
+  left?: number;
+  keys: string;
+  title: string;
+  run?: () => void;
+}
+
+interface PanelHeadProps extends PanelHeadOf {
+  actions?: StripAction[];
+  /** Its icons keep their places while none can be done, saying why: its device is away. */
+  keepsPlace?: boolean;
+  /** What the thing shown is, for the actions' name: `this PR`. */
+  of: string;
+  back?: PanelBackTo;
+  /** Under the title: how the last one went, or what's to know of this one. */
+  note?: { text: string; error?: boolean; live?: boolean };
+  /** What waits next, in words, for a screen reader. */
+  waits?: string;
+  next?: HeadNext;
+  /** Puts away what's shown, and what the × says it does. */
+  onClose?: () => void;
+  closeTitle?: string;
+}
+
+const signsOf = (a: StripAction) => a.keys ?? (a.chord && chordSigns(a.chord));
+
+/** A button in the head: an icon and its key, or with `words`, its label too. */
+function HeadButton({ action: a, words = false, className }: { action: Pick<StripAction, 'label' | 'title' | 'menu' | 'run' | 'keys' | 'chord' | 'headIcon' | 'hint'>; words?: boolean; className?: string }) {
+  const keys = signsOf(a);
+  // Its key is in its tooltip too, where the row hasn't room to say it.
+  const title = keys && !a.title.includes(keysSaid(keys)) ? `${a.title} (${keysSaid(keys)})` : a.title;
+  const run = a.run ?? (a.menu && drop(a.menu));
+  return (
+    <button type="button" className={cx('ca-hotkey', words ? 'is-pill' : 'is-act', className)} title={title} disabled={!run} onClick={(e) => run?.(e.currentTarget)}>
+      {a.headIcon && <Icon name={a.headIcon} size={words ? 15 : 17} stroke={words ? 2 : 1.7} />}
+      <span className={words ? undefined : 'ca-sr'}>{a.hint ? `${a.label} · ${a.hint}` : a.label}</span>
+      {keys && <kbd>{keysSaid(keys)}</kbd>}
+    </button>
+  );
+}
+
+/** One that does its usual at a click and has the rest of its choices beside it: Snooze's times. */
+function HeadSplit({ action: a, menu }: { action: StripAction; menu: MenuSpec }) {
+  const more = a.menuTitle ?? `More ${a.label.toLowerCase()} options`;
+  return (
+    <span className="ca-hotkey-split is-act">
+      <HeadButton action={a} className="is-split-main" />
+      <button type="button" className="ca-hotkey is-split-more" title={more} aria-label={more} aria-haspopup="menu" onClick={(e) => drop(menu)(e.currentTarget)}>
+        <Icon name="chevron-down" size={10} stroke={2.25} />
+      </button>
+    </span>
+  );
+}
+
+function HeadAction({ action: a }: { action: StripAction }) {
+  // One with no icon of its own says its words, quietly.
+  if (a.inHead === 'main' || a.inHead === 'go' || !a.headIcon) return <HeadButton action={a} words className={cx(a.inHead === 'go' ? 'is-go' : 'is-plain')} />;
+  return a.run && a.menu ? <HeadSplit action={a} menu={a.menu} /> : <HeadButton action={a} />;
+}
+
+export function PanelHead({ mark, name, onMenu, menuTitle = 'More', actions = [], keepsPlace, of, back, note, waits, next, onClose, closeTitle = 'Close' }: PanelHeadProps) {
+  const inRow = actions.filter((a) => a.inHead !== 'menu');
+  const worded = (a: StripAction) => a.inHead === 'main' || a.inHead === 'go';
+  // With none of them its to do (a teammate's session), they'd only be dimmed.
+  const icons = inRow.filter((a) => !worded(a));
+  const can = keepsPlace || icons.some((a) => a.run || a.menu);
+  return (
+    <div className="ca-reply-queue has-keys ca-panelhead" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+      {back && <PanelBack back={back} strip />}
+      {mark && <span className="ca-panelhead-mark">{mark}</span>}
+      <div className="ca-panelhead-who">
+        <div className="ca-panelhead-name">{name}</div>
+        {note?.text && <OneLine className={cx('ca-reply-queue-note', note.error && 'is-error')} role={note.live ? 'status' : undefined} down text={note.text} />}
+      </div>
+      {!note?.text && waits && (
+        <span className="ca-reply-queue-note ca-sr" role="status">
+          {waits}
+        </span>
+      )}
+      <div className="ca-hotkeys" role="toolbar" aria-label={`What’s commonly done to ${of}`}>
+        {can && (
+          <span className="ca-panelhead-acts">
+            {icons.map((a) => (
+              <HeadAction key={a.label} action={a} />
+            ))}
+          </span>
+        )}
+        {onMenu && (
+          <button type="button" className="ca-hotkey is-act is-more" aria-label="More" aria-haspopup="menu" title={menuTitle} onClick={(e) => onMenu(below(e.currentTarget))}>
+            <Icon name="dots" size={17} />
+          </button>
+        )}
+        {inRow.filter(worded).map((a) => (
+          <HeadAction key={a.label} action={a} />
+        ))}
+        {next && (
+          <button type="button" className="ca-hotkey is-act is-next" title={next.title} disabled={!next.run} onClick={next.run}>
+            <span>
+              Next
+              {!!next.left && <b>{next.left}</b>}
+            </span>
+            <kbd>{keysSaid(next.keys)}</kbd>
+          </button>
+        )}
+        {onClose && (
+          <button type="button" className="ca-hotkey is-act" aria-label="Close" title={closeTitle} onClick={onClose}>
+            <Icon name="x" size={17} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

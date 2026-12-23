@@ -1,16 +1,14 @@
 // Checks glass (`[appearance] glass`, src/glass.ts) as the pages draw it. In the main window the
 // root says is-glass and draws no ground of its own, the window a see-through tint that the title
-// bar, the sidebar and the usage bar draw nothing over (one pane of glass), and the board's ground
-// is frosted, not clear;
-// what sits on the glass (the title bar, the usage bar, the sidebar, the strip over the list, the
-// group headers) draws its wells, hovers, selections and lines see-through, so they take the
-// glass's tint (styles/glass.css). Controls on live window glass (title bar buttons, the luminous
+// bar, the sidebar and the usage bar draw nothing over (one pane of glass), and the list and its
+// panel are one opaque sheet on it, their heads with no ground or line of their own; what sits on
+// the glass (the title bar, the usage bar, the sidebar) draws its wells, hovers, selections and
+// lines see-through, so they take the glass's tint (styles/glass.css). Controls on live window glass (title bar buttons, the luminous
 // frosted search pill, segmented controls, sidebar active items, quick panel chips, and usage chips
 // on hover) draw as translucent glass pills with no opaque white boxes or palette-tinted borders,
-// while a dragged usage chip keeps its opaque ground so chips underneath don't bleed through; the
-// strip over the list hides the rows that scroll under it, the strip over a session's panel has
-// its ground and line, and nothing draws a blur of its own (WebKit's, stacked on the glass,
-// flickers as the window moves). In the quick panel the card draws no ground of its own, which
+// while a dragged usage chip keeps its opaque ground so chips underneath don't bleed through; and
+// nothing draws a blur of its own (WebKit's, stacked on the glass, flickers as the window moves).
+// A dashboard has no sheet: its cards lie on the glass, each opaque. In the quick panel the card draws no ground of its own, which
 // would cover the glass under it, its parts above the bar draw it, the bar is see-through, its
 // chips are translucent glass pills, and in Send to, which has no bar, the part at the foot has
 // the card's corners. On Linux there's no glass to let through, so neither page is see-through
@@ -138,9 +136,8 @@
     check('the page draws no ground of its own, the window only a see-through tint', alpha(bg(document.body)) === 0 && alpha(bg(q('.ca-win'))) < 0.5, bg(document.body) + ' | ' + bg(q('.ca-win')));
     var over = ['.ca-win-bar', '.ca-statusbar', '.ca-side'].filter(function (sel) { return alpha(bg(q(sel))) !== 0; });
     check('the title bar, the status bar and the sidebar are one pane: none draws over the window’s tint', over.length === 0, over.map(function (sel) { return sel + ' ' + bg(q(sel)); }).join(', '));
-    var frost = alpha(bg(board));
-    check('the board’s ground is frosted: mostly opaque, not clear', frost > 0.6 && frost < 1, bg(board));
-    ['.ca-win-bar', '.ca-statusbar', '.ca-side', '.ca-listbar', '.ca-bay'].forEach(function (sel) {
+    check('the list is on a sheet of its own: opaque', alpha(bg(board)) === 1, bg(board));
+    ['.ca-win-bar', '.ca-statusbar', '.ca-side'].forEach(function (sel) {
       var el = q(sel);
       var see = ['--surface-sunken', '--surface-hover', '--surface-selected', '--line', '--line-strong', '--neutral-tint', '--ink-2', '--ink-3'].filter(function (t) { return !(alpha(token(el, t)) < 1); });
       check(sel + ' draws its wells, hovers, selections, lines, keycaps and muted ink see-through', see.length === 0, see.map(function (t) { return t + ' ' + token(el, t); }).join(', '));
@@ -149,15 +146,12 @@
     check('secondary and muted ink on the glass keep strong contrast alpha', alpha(token(statusBar, '--ink-2')) >= 0.7 && alpha(token(statusBar, '--ink-3')) >= 0.6, token(statusBar, '--ink-2') + ' | ' + token(statusBar, '--ink-3'));
     check('meter tracks on the glass stay visible', alpha(token(statusBar, '--neutral-tint')) >= 0.1, token(statusBar, '--neutral-tint'));
     check('the status bar has the title bar’s glass', bg(statusBar) === bg(q('.ca-win-bar')), bg(statusBar) + ' | ' + bg(q('.ca-win-bar')));
-    var strip = q('.ca-listbar');
-    check('the strip over the list hides the rows that scroll under it: opaque', alpha(bg(strip)) === 1, bg(strip));
-    // The strip over a session's panel is the list's strip carried on across the window: its shade,
-    // and the same see-through shades on it.
-    var panelStrip = q('.ca-sessinsp .ca-reply-queue');
-    if (panelStrip) {
-      check('the strip over a session’s panel has the list strip’s ground', bg(panelStrip) === bg(strip), bg(panelStrip) + ' | ' + bg(strip));
-      check('and its line', getComputedStyle(panelStrip).borderBottomColor === getComputedStyle(strip).borderBottomColor, getComputedStyle(panelStrip).borderBottomColor + ' | ' + getComputedStyle(strip).borderBottomColor);
-    } else note('no session’s panel to look at');
+    // The head of the list and of the panel beside it: the sheet's own, with nothing between them
+    // and what they head.
+    var headed = [q('.ca-listbar'), q('.ca-sessinsp .ca-panelhead')].filter(Boolean);
+    check('the heads draw no ground of their own, nor a line', headed.length === 2 && headed.every(function (h) { return alpha(bg(h)) === 0 && getComputedStyle(h).borderBottomWidth === '0px'; }), headed.map(function (h) { return h.className + ' ' + bg(h) + ' ' + getComputedStyle(h).borderBottomWidth; }).join(', '));
+    var panel = q('.ca-sessinsp');
+    check('and the panel is the list’s sheet carried on', !!panel && bg(panel) === bg(board), (panel && bg(panel)) + ' | ' + bg(board));
     // A page's own blur, stacked on the glass behind the window, flickers as the window moves.
     var blurred = all('body *').filter(function (el) { var cs = getComputedStyle(el); return (cs.backdropFilter || cs.webkitBackdropFilter || 'none') !== 'none'; });
     check('nothing on the page draws a blur of its own over the glass', blurred.length === 0, blurred.slice(0, 3).map(function (el) { return el.className; }).join(', '));

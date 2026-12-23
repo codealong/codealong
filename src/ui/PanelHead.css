@@ -1,0 +1,273 @@
+/* The head of a panel in the main window (PanelHead.tsx), as tall as the head of the list beside it
+   (ListBar.css), on the same sheet with nothing drawn between it and what's under it: its mark and
+   title, then what's commonly done to it as icons that say their keys, its menu, and the way on. */
+.ca-reply-queue.ca-panelhead {
+  container: panelhead / inline-size;
+  height: var(--head-h);
+  box-sizing: border-box;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border-bottom: 0;
+  background: transparent;
+}
+.ca-panelhead-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ca-panelhead-who {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ca-panelhead-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-panelhead-name > :is(h2, h3) {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-heading-xl);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-panelhead-name > :not(h2, h3, input, textarea, .ca-botconv-status) {
+  flex: none;
+}
+/* A bot's status takes what its name leaves, and gives way before it (BotConversation.css). */
+.ca-panelhead-name > .ca-botconv-status {
+  margin: 0;
+}
+/* A PR's number, before its title. */
+.ca-panelhead-name > .ca-insp-call {
+  color: var(--ink-3);
+  font: var(--type-heading-xl-quiet);
+  font-variant-numeric: tabular-nums;
+}
+.ca-panelhead-name > h3.ca-insp-call {
+  color: var(--ink);
+  font: var(--type-heading-xl);
+}
+/* Under the title, in what the head has left there, so the title stays on its line: how the last one
+   went, or what's to know at a glance. */
+.ca-panelhead-who > .ca-reply-queue-note {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  --oneline-room: calc(100% + 12px);
+}
+/* The way back, a round button: where it goes is its tooltip, and its words where there's room. */
+.ca-panelhead > .ca-panelback.is-strip {
+  height: 32px;
+  max-width: 30%;
+  margin-left: calc(-1 * var(--space-2));
+  padding: 0 10px 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+  font: var(--type-meta-strong);
+  text-decoration: none;
+}
+.ca-panelhead > .ca-panelback.is-strip:hover {
+  color: var(--ink);
+}
+
+/* Its actions: icons with their keys as plain words, no box round either until it's pointed at. */
+.ca-panelhead > .ca-hotkeys {
+  flex: none;
+  gap: var(--space-1);
+  margin: 0;
+}
+.ca-panelhead-acts {
+  display: inline-flex;
+  align-items: center;
+}
+.ca-panelhead .ca-hotkey {
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+.ca-panelhead .ca-hotkey.is-act {
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  padding: 0 7px;
+}
+.ca-panelhead .ca-hotkey kbd {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+.ca-panelhead .ca-hotkey.is-pill > kbd {
+  font: var(--type-caption-strong);
+}
+@container panelhead (min-width: 780.1px) {
+  .ca-panelhead .ca-hotkey.is-act > kbd { font: var(--type-caption-strong); }
+}
+/* What it can't do now stays in its place, faint, so the row holds still from one to the next. */
+.ca-panelhead .ca-hotkey.is-act:disabled {
+  opacity: 0.32;
+}
+.ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-main {
+  border-radius: var(--radius-pill);
+  padding-right: 3px;
+}
+.ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-more {
+  min-width: 14px;
+  padding: 0 2px;
+  border-radius: var(--radius-pill);
+  color: var(--ink-3);
+}
+/* The ones with words: what the work is for, green where it's done and only to merge. */
+.ca-panelhead .ca-hotkey.is-pill {
+  gap: 7px;
+  padding: 0 13px;
+  background: var(--neutral-tint);
+  color: var(--ink);
+  font: var(--type-body-strong);
+}
+.ca-panelhead .ca-hotkey.is-pill > .ca-icon {
+  margin-left: -2px;
+}
+.ca-panelhead .ca-hotkey.is-pill > kbd {
+  color: inherit;
+  opacity: 0.62;
+}
+.ca-panelhead .ca-hotkey.is-pill:hover:not(:disabled) {
+  background: var(--surface-selected);
+  color: var(--ink);
+}
+.ca-panelhead .ca-hotkey.is-go {
+  background: var(--pr-open-tint);
+  color: var(--pr-open);
+}
+.ca-panelhead .ca-hotkey.is-go:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pr-open) 12%, var(--pr-open-tint));
+  color: var(--pr-open);
+}
+/* Next, a word as quiet as the icons, and how many wait. */
+.ca-panelhead .ca-hotkey.is-next {
+  font: var(--type-body-strong);
+}
+.ca-panelhead .ca-hotkey.is-next > span > b {
+  margin-left: 5px;
+  color: var(--ink-3);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrower, the title keeps its room. First the icons' keys go under them, small, and the ones with
+   no key keep level with the rest while keys show (keysShown.ts)... */
+@container panelhead (max-width: 780px) {
+  .ca-panelhead .ca-hotkey.is-act {
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 3px;
+  }
+  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkey.is-act:not(:has(> kbd)),
+  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .is-split-more {
+    padding-bottom: var(--space-3);
+  }
+  /* Beside a button with words, Next stays on its line. */
+  .ca-panelhead .ca-hotkeys:has(> .is-pill) > .is-next {
+    flex-direction: row;
+    gap: 5px;
+  }
+}
+/* ...then the icons beside a way on with words, all but ⋯, whose menu has them... */
+@container panelhead (max-width: 740px) {
+  .ca-hotkeys:has(> .is-go):has(> .is-more) > .ca-panelhead-acts { display: none; }
+  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkeys:has(> .is-go) > .ca-hotkey.is-more { padding-bottom: 0; }
+}
+/* ...then the last icon goes... */
+@container panelhead (max-width: 560px) {
+  .ca-panelhead-acts > :last-child:not(:first-child) { display: none; }
+  .ca-panelhead > .ca-panelback.is-strip { padding: 0 9px; }
+  .ca-panelhead > .ca-panelback.is-strip > span { display: none; }
+}
+/* ...then the words' keys, and at the narrowest, every icon but ⋯, and the way on is its icon. */
+@container panelhead (max-width: 440px) {
+  .ca-panelhead .ca-hotkeys:has(> .is-pill) > :is(.is-pill, .is-next) > kbd { display: none; }
+}
+@container panelhead (max-width: 400px) {
+  .ca-hotkeys:has(> .is-more) > .ca-panelhead-acts { display: none; }
+  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkeys > .ca-hotkey.is-more { padding-bottom: 0; }
+}
+@container panelhead (max-width: 340px) {
+  .ca-panelhead .ca-hotkey.is-pill:has(> .ca-icon) { padding: 0 10px; }
+  .ca-panelhead .ca-hotkey.is-pill:has(> .ca-icon) > span { display: none; }
+  .ca-panelhead .ca-hotkey.is-pill > .ca-icon { margin: 0; }
+}
+/* Linux and Windows say their keys in words (platform.ts), so there only the widest say them, and
+   the rest in their tooltips. */
+@container panelhead (max-width: 1100px) {
+  .is-linux .ca-panelhead .ca-hotkey.is-act > kbd,
+  .is-windows .ca-panelhead .ca-hotkey.is-act > kbd { display: none; }
+  :is(.is-linux, .is-windows)[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkey:is(.is-act, .is-split-more) { padding-bottom: 0; }
+}
+@container panelhead (max-width: 700px) {
+  .is-linux .ca-panelhead .ca-hotkey.is-pill > kbd,
+  .is-windows .ca-panelhead .ca-hotkey.is-pill > kbd { display: none; }
+}
+
+/* A todo's title is the field it's typed in, which can't cut a long one short with an ellipsis: its
+   words show in its place until it's pointed at or typed in, and then all of it does, laid over
+   what's under the head. Until then it's no taller than that line, so what's under is reached. */
+.ca-panelhead-name:has(> .ca-todoinsp-title) {
+  position: relative;
+}
+.ca-panelhead-name > .ca-todoinsp-title {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: calc(100% + 14px);
+  max-height: 32px;
+  margin: 0 0 0 -7px;
+  opacity: 0;
+  font: var(--type-heading-xl);
+}
+.ca-panelhead-name:is(:hover, :focus-within) > .ca-todoinsp-title {
+  z-index: var(--z-popover);
+  max-height: none;
+  opacity: 1;
+}
+.ca-panelhead-name:is(:hover, :focus-within) > :is(h2, h3):has(+ .ca-todoinsp-title) {
+  visibility: hidden;
+}
+.ca-panelhead-name:is(:hover, :focus-within) > .ca-todoinsp-title[data-long] {
+  border-color: transparent;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+}
+.ca-panelhead-name > :is(h2, h3):has(+ .ca-todoinsp-title) {
+  flex: 1 1 auto;
+}
+
+/* What's under a head that names the thing shown (SessionHeader.css, PrInspector.css): the first line
+   of it has the ways to open it at its end, which come first in it, so whatever that line is (where
+   a session came from, what came of it, where it stands), it gives them their room, short of half
+   of its own, and the rest has the whole width. */
+/* The head has the room over it, and nothing parts what it heads from what's under that. */
+.ca-panelhead + .ca-sessinsp-head {
+  padding-top: 0;
+  border-bottom: 0;
+}
+.ca-panelhead + .ca-insp-body {
+  padding-top: 0;
+}
+.is-named {
+  grid-template-columns: minmax(50%, 1fr) minmax(0, auto);
+  column-gap: var(--space-3);
+}
+.is-named > * {
+  grid-column: 1 / -1;
+}

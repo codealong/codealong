@@ -8,7 +8,8 @@ import { branchLabel } from '../lanes';
 import { REUSE_WORDS } from '../reusable';
 import type { Board, Lane, Origin, Session, Target, Todo } from '../types';
 import { BranchLabel, Button, cx, driftWords, headerMenu, Icon, Kbd, LaneGlyph, PrChip, type PanelBackTo } from './primitives';
-import { QueueStrip, type Queue, type StripAction } from './SessionPanel';
+import type { StripAction } from './Hotkey';
+import { QueueStrip, type Queue } from './SessionPanel';
 import { PLACE_CHORDS } from '../mainKeys';
 import { PanelSessions, type PlaceActs } from './PanelSession';
 import { useDismiss } from './useDismiss';
@@ -133,18 +134,18 @@ interface InspectorProps {
   /** Opens the sheet that sets where its app opens; this device's worktrees only. */
   onSetPreview?: () => void;
   /** Shown in another panel's place (a session's, a PR's, a todo's): the way back to it, at the
-   *  start of its strip. */
+   *  start of its head. */
   back?: PanelBackTo;
-  /** Its view's way through what waits on you, which its strip's Next (⌘]) goes on with; or why
+  /** Its view's way through what waits on you, which its head's Next (⌘]) goes on with; or why
    *  Next does nothing there (the canvas). */
   queue?: Queue;
   nowhere?: string;
   /** It's the worktree of the row selected, so the window's keys for it (⌘N, ⌘1, ⌘2, ⌘O) are
-   *  this one's, and its strip says them. */
+   *  this one's, and its head says them. */
   keys?: boolean;
 }
 
-/** What's commonly done to a worktree, on the strip over its panel: a new session in it, a
+/** What's commonly done to a worktree, at the head of its panel: a new session in it, a
  *  terminal and the editor there, and its PR on GitHub, each with the window's key for it where
  *  that's the worktree's (`keys`). */
 function laneButtons(lane: Lane, apps: Board['apps'], onOpen: (id: string) => void, onNewSession: () => void, keys: boolean): StripAction[] {
@@ -153,10 +154,10 @@ function laneButtons(lane: Lane, apps: Board['apps'], onOpen: (id: string) => vo
   const here = lane.device ? `: ${lane.callsign} is on another device` : '';
   return [
     // On another device's worktree, the quick panel asks which of this Mac's to start in.
-    { label: 'New session', chord: key(PLACE_CHORDS.newSession), title: lane.device ? `New session: ${lane.callsign} is on another device, so the quick panel asks where here` : 'New session here', run: onNewSession },
-    { label: 'Terminal', chord: key(PLACE_CHORDS.terminal), title: `New ${apps.terminal} terminal here${here}`, run: lane.device ? undefined : () => onOpen('l|terminal') },
-    { label: 'Editor', chord: key(PLACE_CHORDS.editor), title: `Open in ${apps.editor}${here}`, run: lane.device ? undefined : () => onOpen('l|editor') },
-    { label: 'GitHub', chord: key(PLACE_CHORDS.github), title: pr ? `Open #${pr.number} on GitHub` : 'It has no PR', run: pr ? () => onOpen('p|github') : undefined },
+    { label: 'New session', headIcon: 'plus', inHead: 'main', chord: key(PLACE_CHORDS.newSession), title: lane.device ? `New session: ${lane.callsign} is on another device, so the quick panel asks where here` : 'New session here', run: onNewSession },
+    { label: 'Terminal', headIcon: 'terminal', chord: key(PLACE_CHORDS.terminal), title: `New ${apps.terminal} terminal here${here}`, run: lane.device ? undefined : () => onOpen('l|terminal') },
+    { label: 'Editor', headIcon: 'code', chord: key(PLACE_CHORDS.editor), title: `Open in ${apps.editor}${here}`, run: lane.device ? undefined : () => onOpen('l|editor') },
+    { label: 'GitHub', headIcon: 'brand-github', chord: key(PLACE_CHORDS.github), title: pr ? `Open #${pr.number} on GitHub` : 'It has no PR', run: pr ? () => onOpen('p|github') : undefined },
   ];
 }
 
@@ -174,14 +175,19 @@ export function Inspector({ lane, apps, now, onOpen, onNewSession, todos, onShow
   const branch = branchLabel(lane);
   return (
     <aside className="ca-insp ca-laneinsp" aria-label={`${lane.callsign} details`}>
-      <QueueStrip queue={queue} hotkeys={{ nowhere }} buttons={laneButtons(lane, apps, onOpen, onNewSession, keys)} of="this worktree" back={back} />
+      <QueueStrip queue={queue} hotkeys={{ nowhere }} buttons={laneButtons(lane, apps, onOpen, onNewSession, keys)} of="this worktree" back={back} head={{
+        mark: <LaneGlyph lane={lane} />,
+        name: (
+          <h3 className="ca-insp-call" title={lane.callsign}>
+            {lane.callsign}
+          </h3>
+        ),
+        onMenu: onMenu && (() => onMenu()),
+        menuTitle: 'Its menu, as its heading has it',
+      }} />
       <div className="ca-insp-body">
       <header onContextMenu={headerMenu(onMenu)}>
         <div className="ca-insp-title">
-          <LaneGlyph lane={lane} />
-          <span className="ca-insp-call" title={lane.callsign}>
-            {lane.callsign}
-          </span>
           <span className="ca-tag">{ORIGIN_WORD[lane.origin]}</span>
           {lane.reuse && (
             <span className={cx('ca-tag', 'ca-insp-reuse', lane.reuse === 'free' && 'is-ready')} title={REUSE_WORDS[lane.reuse]}>
@@ -206,7 +212,7 @@ export function Inspector({ lane, apps, now, onOpen, onNewSession, todos, onShow
         )}
       </header>
       <div className="ca-insp-actions">
-        {/* A new session, a terminal, the editor and GitHub are the strip's. */}
+        {/* A new session, a terminal, the editor and GitHub are the head's. */}
         <OpenInMenu targets={withOtherEditors(lane.targets, apps, icons)} defaultId={lane.defaultTarget} onOpen={onOpen} />
         {!lane.preview && onSetPreview && !lane.device && <Button icon="world" title="Set preview URL…" aria-label="Set preview URL" onClick={onSetPreview} />}
       </div>

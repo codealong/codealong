@@ -59,10 +59,8 @@
   };
   var selected = function () { var r = q('[role="option"][aria-selected="true"]'); return r ? r.id : null; };
   var strip = function (panel) { return q(panel + ' > .ca-reply-queue'); };
-  var buttons = function (s) { return all('.ca-hotkeys > .ca-hotkey:not(.is-more)', s); };
-  // A button's words, without its keys (SessionPanel.tsx `Hotkey`: its words are its plain span).
-  var words = function (s) { return buttons(s).map(function (b) { var w = b.querySelector(':scope > span:not([class])'); return w ? w.textContent.trim() : ''; }).filter(Boolean).join('|'); };
-  var nextButton = function (s) { return buttons(s).filter(function (b) { var w = b.querySelector(':scope > span'); return w && w.textContent === 'Next'; })[0]; };
+  var words = function (s) { return actionsIn(s).map(actionWords).join('|'); };
+  var nextButton = function (s) { return actionIn(s, 'Next'); };
   var sessionTitle = '';
   // The sample todos due (todos-sample.json), and the one ready to start.
   var TITLES = { 't-sample1': 'Keep the sidebar', 't-sample2': 'Show how long', 't-sample4': 'Write up the config' };
@@ -100,10 +98,10 @@
   until(function () { return strip('.ca-todoinsp'); }, 20000, 'the strip over a todo’s panel')
     .then(function (s) {
       var bar = q('.ca-hotkeys', s);
-      check('a todo’s strip has its actions and Next', words(s) === 'Start|Done|Snooze|Due…|Next', words(s));
+      check('a todo’s strip has its actions and Next', words(s) === 'Done|Snooze|Due…|Start|Next', words(s));
       check('it says what it’s for', bar.getAttribute('aria-label') === 'What’s commonly done to this todo', bar.getAttribute('aria-label'));
       flush('.ca-todoinsp', 'a todo');
-      check('Start and Done say their keys', /⌘N|Ctrl\+N/.test(buttons(s)[0].textContent) && /⇧⌘E|Ctrl\+Shift\+E/.test(buttons(s)[1].textContent), buttons(s).map(function (b) { return b.textContent; }).join(' / '));
+      check('Start and Done say their keys', /⌘N|Ctrl\+N/.test(actionIn(s, 'Start').textContent) && /⇧⌘E|Ctrl\+Shift\+E/.test(actionIn(s, 'Done').textContent), actionsIn(s).map(function (b) { return b.textContent; }).join(' / '));
       // The two unassigned due todos are listed first under In progress (`t-sample1` is overdue,
       // `t-sample2` is due today); the other and the one ready to start wait after it.
       first = (selected() || '').replace('row-todo:', '');
@@ -149,7 +147,7 @@
       return until(function () { return strip('.ca-schedinsp'); }, 5000, 'the strip over a schedule’s panel');
     })
     .then(function (s) {
-      check('a schedule’s strip has Run now, Edit and Next', /^Run now\|Edit\|Next$/.test(words(s)), words(s));
+      check('a schedule’s strip has Edit, Run now and Next', words(s) === 'Edit|Run now|Next', words(s));
       var n = nextButton(s);
       check('its Next is dimmed, saying why', n.disabled && /Schedules don’t wait on you/.test(n.title), n.title);
       check('and its start says when the schedule runs next', /^(Next run |Next look |Due now|Looks now|Paused|Finished|Can’t run|Runs when)/.test(said(s)), said(s));
@@ -166,7 +164,7 @@
       return until(function () { return strip('.ca-laneinsp'); }, 3000, 'the worktree’s panel in the session’s place');
     })
     .then(function (s) {
-      check('a worktree’s strip has its actions and Next', words(s) === 'New session|Terminal|Editor|GitHub|Next', words(s));
+      check('a worktree’s strip has its actions and Next', words(s) === 'Terminal|Editor|GitHub|New session|Next', words(s));
       flush('.ca-laneinsp', 'a worktree');
       var back = q('.ca-panelback.is-strip', s);
       check('the way back to the session is at the strip’s start, not over the header', !!back && !q('.ca-laneinsp header .ca-panelback') && s.firstElementChild === back && back.textContent.indexOf(sessionTitle.slice(0, 12)) >= 0, back ? back.textContent : 'none');

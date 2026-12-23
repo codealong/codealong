@@ -123,11 +123,11 @@ describe('a PR’s merge box in its header', () => {
     el.remove();
   }
 
-  it('says what holds the merge back in the lane of where the PR stands, its buttons on the title’s line', async () => {
+  it('says what holds the merge back in the lane of where the PR stands, its buttons at the end of its first line', async () => {
     await header(fx.prItem({ number: 1781 }), { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAuto: true, canBypass: true }, (el) => {
       expect(el.querySelector('.ca-prinsp-status .ca-merge-standing')?.textContent).toBe('Merging is blockedIt needs an approving review.');
       expect(el.querySelector('.ca-prinsp-status .ca-merge-bypass')?.textContent).toBe('Bypass the rules');
-      expect(el.querySelector('.ca-prinsp-top .ca-merge-main')?.textContent).toBe('Enable auto-merge');
+      expect(el.querySelector('.ca-prinsp-head > .ca-prinsp-tools .ca-merge-main')?.textContent).toBe('Enable auto-merge');
       // Nothing of it is left between the header and the tabs.
       expect(el.querySelector('.ca-prinsp > .ca-merge')).toBeNull();
       expect(el.querySelector('.ca-prinsp-head')?.nextElementSibling?.className).toBe('ca-prtabs');
@@ -139,7 +139,7 @@ describe('a PR’s merge box in its header', () => {
   it('leaves a right-click in its dialog alone, though the header has the PR’s menu', async () => {
     await header(fx.prItem({ number: 1782 }), {}, async (el, menus) => {
       const rightClick = (at: Element | null) => act(() => void at?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-      act(() => el.querySelector<HTMLButtonElement>('.ca-prinsp-top .ca-merge-main > .ca-btn')?.click());
+      act(() => el.querySelector<HTMLButtonElement>('.ca-prinsp-head .ca-merge-main > .ca-btn')?.click());
       const dialog = document.querySelector('.ca-mergedlg');
       expect(dialog?.querySelector('h2')?.textContent).toBe('Merge #1782');
       rightClick(dialog?.querySelector('textarea') ?? null);

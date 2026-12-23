@@ -48,11 +48,10 @@
     // The header of the session shown: its emblem beside its title, larger.
     await until(function () { return !!q('.ca-sessinsp-title'); }, 10000, 'a session header');
     var heading = q('.ca-sessinsp-title').textContent;
-    var top = q('.ca-sessinsp-top');
-    var big = top && top.querySelector(':scope > .ca-emblem');
+    var big = q('.ca-sessinsp .ca-panelhead-mark > .ca-emblem');
     var row = shown.filter(function (x) { return x.title === heading; })[0];
     if (row && row.emblem) {
-      check('the header shows the session’s emblem before its title', !!big && big.nextElementSibling === q('.ca-sessinsp-title'), heading);
+      check('its panel’s head shows the session’s emblem before its title', !!big && big.getBoundingClientRect().right <= q('.ca-sessinsp-title').getBoundingClientRect().left, heading);
       check('larger than the row’s', !!big && big.getBoundingClientRect().width === 20 && row.emblem.getBoundingClientRect().width === 16, big && big.getBoundingClientRect().width + ' over ' + row.emblem.getBoundingClientRect().width);
       check('the same emblem', !!big && big.tagName === row.emblem.tagName && (big.getAttribute('src') || big.textContent) === (row.emblem.getAttribute('src') || row.emblem.textContent));
     } else {

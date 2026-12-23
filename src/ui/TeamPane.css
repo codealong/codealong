@@ -1,16 +1,10 @@
-/* A conversation beside Team's Inbox or Threads (TeamPane.tsx): under its strip, what it is, then
-   who's in it on a quieter line. */
+/* A conversation beside Team's Inbox or Threads (TeamPane.tsx): under its head, whose it is and
+   who's in it, on a quiet line. */
 .ca-teampane-head {
   flex: none;
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
+  padding: 0 var(--space-4) var(--space-2);
 }
-.ca-teampane-title,
-.ca-teampane-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.ca-teampane-title > h2 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ca-team .ca-teampane-title > h2 { font: var(--type-heading-lg); }
-.ca-teampane-title > .ca-btn { flex: none; }
-.ca-teampane-meta { margin-top: var(--space-1); color: var(--ink-3); font: var(--type-meta); }
+.ca-teampane-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-3); font: var(--type-meta); }
 .ca-teampane-meta > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ca-teampane-meta > * + *::before { content: '·'; margin-right: var(--space-2); }
 .ca-teampane-meta strong { font: inherit; color: inherit; }

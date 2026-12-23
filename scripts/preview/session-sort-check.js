@@ -74,7 +74,7 @@
       }
       if (body) body.scrollTop = 0;
       var view = document.querySelector('.ca-listtools .ca-viewmenu-btn');
-      check('the bar starts with View, saying nothing more while all is as it starts', !!view && view.textContent.trim() === 'View' && !!view.title, view ? view.textContent : 'no View');
+      check('the bar names the page and has View, saying nothing while all is as it starts', bar.querySelector('.ca-listtitle > span').textContent === 'Sessions' && !!view && view.getAttribute('aria-label') === 'View' && view.textContent === '' && !!view.title, view ? view.getAttribute('aria-label') + ' ' + view.textContent : 'no View');
       check('headings by status, Pinned first, as the other views head them', headings()[0] === 'Pinned' && inOrderOf(headings(), STATUS_HEADS), headings().join(' | '));
       var counts = Array.prototype.map.call(document.querySelectorAll('.ca-sessionlist .ca-bayblock'), function (b) { return Number(b.querySelector('.ca-bay-count').textContent) === b.querySelectorAll('.ca-lane').length; });
       check('each heading counts the rows under it', counts.length > 1 && counts.every(Boolean));

@@ -91,7 +91,7 @@
   var line = function () { var l = q('.ca-sessinsp .ca-thread-away'); return l ? l.textContent : ''; };
   var box = function () { return q('.ca-sessinsp .ca-composer-field textarea'); };
   var send = function () { return q('.ca-sessinsp .ca-composer-send'); };
-  var strip = function () { return [].slice.call(document.querySelectorAll('.ca-sessinsp .ca-hotkeys .is-foldable')); };
+  var strip = function () { return [].slice.call(document.querySelectorAll('.ca-sessinsp .ca-panelhead-acts .ca-hotkey')); };
   var written = function (text) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box(), text);
     box().dispatchEvent(new Event('input', { bubbles: true }));
@@ -118,7 +118,7 @@
       var dot = tag && getComputedStyle(tag.querySelector('.ca-labeldot'));
       check('its header’s square is hollow, and it says away', !!dot && dot.backgroundColor === 'rgba(0, 0, 0, 0)' && dot.borderTopWidth !== '0px' && !!tag.querySelector('.ca-devbadge-away'), tag ? tag.outerHTML : 'no badge');
       check('no label is offered', !q('.ca-sessinsp header .ca-labelchip-x') && !/\+ Label/.test(q('.ca-sessinsp header').textContent));
-      check('the strip’s buttons are there, off, saying why', strip().length >= 4 && strip().every(function (b) { return b.disabled && /Mac mini is away/.test(b.title); }), strip().map(function (b) { return b.textContent + ':' + b.disabled; }).join(' '));
+      check('the head’s buttons are there, off, saying why', strip().length >= 4 && strip().every(function (b) { return b.disabled && /Mac mini is away/.test(b.title); }), strip().map(function (b) { return b.textContent + ':' + b.disabled; }).join(' '));
       check('the box says you can write ahead', /once it’s back/.test(q('.ca-sessinsp .ca-composer-field').textContent + box().placeholder), box().placeholder);
       box().focus();
       return written('Then try it under load');

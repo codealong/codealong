@@ -20,7 +20,8 @@ import { cardZoom } from '../zoom';
 import { CopyButton } from './CopyButton';
 import { dialogUp } from './focusTrap';
 import { Button, cx, Icon, PanelBack, SessionGlyph, type PanelBackTo } from './primitives';
-import { QueueStrip, type Hotkeys, type Notice, type Queue, type StripAction } from './SessionPanel';
+import type { StripAction } from './Hotkey';
+import { QueueStrip, type Hotkeys, type Notice, type Queue } from './SessionPanel';
 
 export interface StartingPanelProps {
   starting: Starting;
@@ -129,7 +130,7 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
   }, [doneNow, panel]);
 
   const stripButtons: StripAction[] = [
-    { label: 'Done', chord: menus.CHORDS.done, title: doneHelp, run: busy ? undefined : runDone },
+    { label: 'Done', headIcon: 'circle-check', chord: menus.CHORDS.done, title: doneHelp, run: busy ? undefined : runDone },
   ];
 
   const said = s.stuck
@@ -138,6 +139,10 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
       : `${who} hasn’t made its session ${duration(s.at, now)} after it was started ${where}. Its terminal, which may be behind your windows, may be waiting on a prompt of its own or may have closed before starting.`
     : `${who} is starting ${where}. Its conversation will appear once ${s.harness} creates a session.`;
 
+  const mark = <SessionGlyph s={{ status: s.stuck ? 'needs' : 'working' }} size={12} />;
+  const name = <h2 className="ca-sessinsp-title">{startingTitle(s)}</h2>;
+  // In the main window the strip is the panel's head (PanelHead.tsx), which names it.
+  const named = panel && !!hotkeys;
   const body = (
     <>
       <QueueStrip
@@ -147,6 +152,7 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
         buttons={stripButtons}
         of={s.helper ? 'this helper' : 'this start'}
         back={hotkeys ? back : undefined}
+        head={named ? { mark, name } : undefined}
       />
       <div className="ca-sessinsp-head">
         {!hotkeys && <PanelBack back={back} />}
@@ -161,8 +167,8 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
           <span className="ca-sessinsp-kin-title">{parent.session.title}</span>
         </button>
         <div className="ca-sessinsp-top">
-          <SessionGlyph s={{ status: s.stuck ? 'needs' : 'working' }} size={12} />
-          <h2 className="ca-sessinsp-title">{startingTitle(s)}</h2>
+          {!named && mark}
+          {!named && name}
           <div className="ca-sessinsp-tools">
             {showTab ? (
               <Button size="sm" variant="secondary" icon="terminal" disabled={busy} title={`Shows its tab in ${terminal}, to answer it there.`} onClick={showTab}>

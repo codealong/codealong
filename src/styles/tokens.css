@@ -14,8 +14,6 @@
   --surface-sunken: #e8eae6;
   --surface-raised: #ffffff;
   --glass-sunken: rgba(0, 0, 0, 0.03);
-  --glass-ground: rgba(245, 245, 245, 0.82);
-  --glass-cover: #eeeeef;
   --glass-well: rgba(0, 0, 0, 0.09);
   --glass-hover: rgba(0, 0, 0, 0.06);
   --glass-selected: rgba(0, 0, 0, 0.11);
@@ -146,10 +144,12 @@
   --radius-sm: 5px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-sheet: 14px;
   --radius-pill: 999px;
   --lane-h: 52px;
   --row-h: 30px;
   --titlebar-h: 52px;
+  --head-h: 60px;
   --sidebar-w: 264px;
   --inspector-w: 340px;
   --dur-fast: 120ms;
@@ -178,6 +178,8 @@
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
   --type-title: 600 22px/26px var(--font-display);
   --type-label: 600 11px/14px var(--font-display);
+  --type-heading-xl: 600 16px/24px var(--font-sans);
+  --type-heading-xl-quiet: 400 16px/24px var(--font-sans);
   --type-heading-lg: 600 15px/20px var(--font-sans);
   --type-heading: 600 14px/18px var(--font-sans);
   --type-heading-sm: 600 13px/18px var(--font-sans);
@@ -209,8 +211,6 @@
     --surface-sunken: #0a0c0d;
     --surface-raised: #1c2022;
     --glass-sunken: rgba(0, 0, 0, 0.15);
-    --glass-ground: rgba(14, 14, 15, 0.82);
-    --glass-cover: #0c0c0d;
     --glass-well: rgba(0, 0, 0, 0.5);
     --glass-hover: rgba(255, 255, 255, 0.065);
     --glass-selected: rgba(255, 255, 255, 0.075);
@@ -340,8 +340,6 @@
   --surface-sunken: #0a0c0d;
   --surface-raised: #1c2022;
   --glass-sunken: rgba(0, 0, 0, 0.15);
-  --glass-ground: rgba(14, 14, 15, 0.82);
-  --glass-cover: #0c0c0d;
   --glass-well: rgba(0, 0, 0, 0.5);
   --glass-hover: rgba(255, 255, 255, 0.065);
   --glass-selected: rgba(255, 255, 255, 0.075);

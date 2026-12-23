@@ -16,6 +16,7 @@ import { ALL_PROJECTS } from '../../quick';
 import { errorText } from '../../report';
 import type { Dashboard, DashItem, DashListed, DashSection } from '../../types';
 import { BotChip } from '../BotFace';
+import { ListBar } from '../ListBar';
 import { Button, Chip, cx, Dialog, Icon } from '../primitives';
 import { Resizer, usePanelWidth } from '../Resizer';
 import { Reading } from '../Tip';
@@ -132,7 +133,7 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
 function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed; d: Dashboard | null; kept: KeeperShown | null }) {
   const stale = d ? d.sections.filter((s) => isStale(s, v.now)).length : 0;
   return (
-    <div className="ca-listbar">
+    <ListBar>
       <div
         className="ca-dash-head"
         onContextMenu={(e) => {
@@ -140,8 +141,7 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
           v.menu(listed);
         }}
       >
-        <button type="button" className="ca-dash-title" title="Show another dashboard, or make one" aria-haspopup="menu" onClick={(e) => v.menu(null, below(e.currentTarget))}>
-          <Icon name="layout-dashboard" size={16} />
+        <button type="button" className="ca-boardbar-name ca-dash-title" title="Show another dashboard, or make one" aria-haspopup="menu" onClick={(e) => v.menu(null, below(e.currentTarget))}>
           <span>{listed.name}</span>
           <Icon name="chevron-down" size={12} />
         </button>
@@ -177,7 +177,7 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
         )}
         <Button variant="ghost" size="sm" icon="dots" aria-label={`${listed.name}'s menu`} title={listed.id.startsWith('@') ? 'Choose dashboard' : 'Rename, move, delete'} onClick={() => v.menu(listed)} />
       </div>
-    </div>
+    </ListBar>
   );
 }
 

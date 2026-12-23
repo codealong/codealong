@@ -1,8 +1,9 @@
 // The strip over a PR's header, wherever a window shows one PR with the box that reviews it: its
-// card in the notch and the waiting window (PrCard.tsx) and its panel in the main window
-// (PrInspector.tsx). It's the strip a session's card and panel have (SessionPanel.tsx
-// `QueueStrip`), with what's commonly done to the PR in place of the session's: Approve and
-// Comment, with what's written on Review as the review's text, Snooze, Review with and GitHub,
+// card in the notch and the waiting window (PrCard.tsx), and in the main window the head of its
+// panel (PrInspector.tsx, PanelHead.tsx). It's the one a session's card and panel have
+// (SessionPanel.tsx `QueueStrip`), with what's commonly done to the PR in place of the session's:
+// Approve and Comment, with what's written on Review as the review's text, which a panel leaves to
+// its box, the one place for them there (asked 2026-12-22); Snooze, Review with and GitHub,
 // each a button that says its key, the ones its menu runs (menus.ts `PrActions`). Its keys run
 // them while it shows (`PR_CHORDS`): ⌘⏎ approves, ⌥⌘⏎ comments, ⌃⌘1 to ⌃⌘7 snooze the review,
 // ⌃⌘R starts a review on Review with's first choice and ⌃⌘G opens it on GitHub. One that doesn't
@@ -12,7 +13,7 @@
 // takes the PR off it goes on to what waits next (`after`). The main window's panel stays where it
 // is, and its list keeps ⌘⏎ for opening the row selected (mainKeys.ts): there ⌘⏎ and ⌥⌘⏎ give a
 // verdict from the box (PrBox.tsx `ownKeys`), and the rest are the PR's from anywhere in the
-// window while its panel shows it (`panel`), ahead of the keys of the row selected in the list,
+// window while its panel shows it (`head`), ahead of the keys of the row selected in the list,
 // which may be the session the PR was shown from.
 
 import { useEffect } from 'react';
@@ -29,7 +30,9 @@ import type { Lane, PrItem, ReviewsCfg, Usage, Verdict } from '../types';
 import { dialogUp } from './focusTrap';
 import type { PrBox } from './PrBox';
 import type { PanelBackTo } from './primitives';
-import { QueueStrip, snoozeKeys, type Hotkeys, type Notice, type Queue, type StripAction } from './SessionPanel';
+import type { StripAction } from './Hotkey';
+import type { PanelHeadOf } from './PanelHead';
+import { QueueStrip, snoozeKeys, type Hotkeys, type Notice, type Queue } from './SessionPanel';
 
 /** What a PR's actions need of the window that shows it. */
 export interface PrActionsHost {
@@ -87,9 +90,10 @@ interface PrStripProps {
   queue?: Queue;
   notice?: Notice | null;
   hotkeys: Hotkeys;
-  /** Over the PR's panel in the main window, whose list has ⌘⏎ for itself: ⌘⏎ and ⌥⌘⏎ give a
-   *  verdict from the box alone (PrBox.tsx `ownKeys`), and the rest go ahead of the list's. */
-  panel?: boolean;
+  /** The PR's panel in the main window, whose head it is (PanelHead.tsx): what names it there. The
+   *  list beside it has ⌘⏎ for itself, so ⌘⏎ and ⌥⌘⏎ give a verdict from the box alone (PrBox.tsx
+   *  `ownKeys`), whose buttons are the ones for it, and the rest go ahead of the list's. */
+  head?: PanelHeadOf;
   /** The PR shown is on its way out: the window asked for another, which hasn't come yet. Its
    *  keys do nothing until then. */
   outgoing?: boolean;
@@ -98,7 +102,8 @@ interface PrStripProps {
   back?: PanelBackTo;
 }
 
-export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, panel = false, outgoing = false, back }: PrStripProps) {
+export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, head, outgoing = false, back }: PrStripProps) {
+  const panel = !!head;
   const latest = useLatest(actions);
   const leaving = useLatest(outgoing);
   useEffect(() => {
@@ -140,10 +145,11 @@ export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, panel
   const first = review?.items[0];
   const sending = box.sending ? 'Sending a review to GitHub' : null;
   const buttons: StripAction[] = [
-    { label: 'Approve', chord: menus.PR_CHORDS.approve, title: sending ?? (approve ? `${says('approve', 'Approve it, with what’s written on Review as the review’s text')}${then}${fromBox('approve')}` : notReviewable), run: approve && !sending ? () => approve.run() : undefined },
-    { label: 'Comment', chord: menus.PR_CHORDS.comment, title: sending ?? `${box.stillOpen ? '' : 'It’s closed, and a comment still goes to it. '}${says('comment', 'Comment on it with what’s written on Review')}${then}${fromBox('comment')}`, run: comment && !sending ? () => comment.run() : undefined },
+    { label: 'Approve', inHead: 'menu', chord: menus.PR_CHORDS.approve, title: sending ?? (approve ? `${says('approve', 'Approve it, with what’s written on Review as the review’s text')}${then}${fromBox('approve')}` : notReviewable), run: approve && !sending ? () => approve.run() : undefined },
+    { label: 'Comment', inHead: 'menu', chord: menus.PR_CHORDS.comment, title: sending ?? `${box.stillOpen ? '' : 'It’s closed, and a comment still goes to it. '}${says('comment', 'Comment on it with what’s written on Review')}${then}${fromBox('comment')}`, run: comment && !sending ? () => comment.run() : undefined },
     {
       label: 'Snooze',
+      headIcon: 'moon',
       hint: prAuto?.short,
       chord: AUTO_SNOOZE_CHORD,
       title:
@@ -158,8 +164,8 @@ export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, panel
       run: autoSnoozeAction ? () => autoSnoozeAction.run() : undefined,
       menu: snooze?.items,
     },
-    { label: 'Review with', chord: menus.PR_CHORDS.review, title: review ? `Start Codealong’s review of it on an account${first && first !== 'separator' && !('items' in first) ? `; the key starts it: ${first.label}` : ''}` : 'No account can start a review here', menu: review?.items },
-    { label: 'GitHub', chord: menus.PR_CHORDS.github, title: 'Open it on GitHub', run: () => github.run() },
+    { label: 'Review with', headIcon: 'user-check', chord: menus.PR_CHORDS.review, title: review ? `Start Codealong’s review of it on an account${first && first !== 'separator' && !('items' in first) ? `; the key starts it: ${first.label}` : ''}` : 'No account can start a review here', menu: review?.items },
+    { label: 'GitHub', headIcon: 'brand-github', chord: menus.PR_CHORDS.github, title: 'Open it on GitHub', run: () => github.run() },
   ];
-  return <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} buttons={buttons} of="this PR" back={back} />;
+  return <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} buttons={buttons} of="this PR" back={back} head={head} />;
 }

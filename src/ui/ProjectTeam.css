@@ -12,8 +12,6 @@
 .ca-team-main, .ca-team-detail { flex-direction: column; }
 .ca-team-context:not([hidden]) { display: flex; flex: 1; min-height: 0; }
 .ca-team-detail { flex: 0 0 clamp(338px, 35%, 510px); border-left: 1px solid var(--line); }
-/* As tall as the bar beside it, whichever buttons it has, so the two lines meet. */
-.ca-team-detail > .ca-reply-queue { box-sizing: border-box; min-height: 31px; }
 .ca-team-layout { overflow: hidden; }
 .ca-team-end { margin-left: auto; }
 .ca-team-label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }

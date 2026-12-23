@@ -51,7 +51,7 @@
     var lane = q('.ca-chips', row()).getBoundingClientRect();
     check('the badge stays visible beside a long status', chip.right <= lane.right + 1 && chip.top >= lane.top && chip.bottom <= lane.bottom + 1 && chip.left >= lane.left - 1);
     row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-    var restore = await until(function () { return q('.ca-archived-bot-head button[aria-label^="Restore"]'); }, 5000, 'Restore in the conversation header');
+    var restore = await until(function () { return q('.ca-botinsp .ca-panelhead') && actionIn(q('.ca-botinsp .ca-panelhead'), 'Restore'); }, 5000, 'Restore in the head over its conversation');
     await until(function () { return q('.ca-botinsp .ca-botconv-quiet'); }, 5000, 'saved conversation');
     check('read-only', !q('.ca-botinsp textarea, .ca-botinsp [contenteditable="true"]'));
     restore.click();

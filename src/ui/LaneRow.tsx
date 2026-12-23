@@ -496,7 +496,7 @@ export function SnoozeChip({ until, now, away = 'off the floating bar', forRoom 
   const title = forRoom ? `Snoozed until its account has room: ${away} until then, ${untilWords(until, now)} at the latest, then back` : `Snoozed until ${untilWords(until, now)}: ${away} until then, then back`;
   return (
     <Chip className="ca-snoozechip" title={title}>
-      <Icon name="zzz" size={12} />
+      <Icon name="moon" size={12} />
       {forRoom ? 'Room' : untilShort(until, now)}
     </Chip>
   );

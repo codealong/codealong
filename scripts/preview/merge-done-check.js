@@ -1,7 +1,7 @@
 // Checks Merge and done… (ui/MergeDone.tsx, menus.ts `mergeDone`): a session that's the
 // primary of a PR ready to merge has it in its menu after Mark as done, with its key (⇧⌘M), and
-// where the session has the strip over it (Sessions), first on the strip, before Seen, saying the
-// key, the strip no taller for it; never in its header. It opens a dialog that says what it does, with the commit GitHub
+// where the session's panel has a head (Sessions), a green button there with its words, between ⋯
+// and Next, saying the key, the head no taller for it; never in its header. It opens a dialog that says what it does, with the commit GitHub
 // would write for the way kept for the repo (squash, GitHub's pick here) and the keyboard on its
 // button. Cancel merges nothing. ⇧⌘M opens it too, in both windows. While GitHub is still working
 // out whether it can merge, the dialog says so and reads it again, waiting for a read slower than
@@ -10,14 +10,15 @@
 // GitHub refuses brings the dialog back with the commit as it was written and why, its button
 // not taking the keyboard, and the session as it was, the bar saying why too from the peek.
 // Merged, the dialog stays gone, and the request that merged it had the engine mark the session
-// done, work under way ended too, rather than the window. Once the PR isn't ready (merged, say), neither the strip's button
-// nor the item is there, the strip's other buttons where they were, and ⇧⌘M opens nothing. A real
+// done, work under way ended too, rather than the window. Once the PR isn't ready (merged, say), neither the head's button
+// nor the item is there, Next where it was, and ⇧⌘M opens nothing. A real
 // session is made the primary of a real PR, made ready; the peek's card holds the dialog
 // (SessionCard.tsx), the main window's Sessions App.tsx. In Sessions ⇧⌘M works from the session's
 // box too, as ⇧⌘E does. Its keys are the platform's (PREVIEW_PLATFORM=linux: Ctrl+Shift+M).
-// On the strip it says its words, then its key, wherever they fit, from a strip 420 to 1100px
-// wide, the buttons on one line and inside it, the rest going into ⋯ only once it says no more
-// than its icon (strip-fold-check.js has ⋯); in the notch only that is checked.
+// In the head it keeps its words from 420 to 1100px, the title always with room. On a card's strip
+// it says its words, then its key, wherever they fit, over the same widths, the buttons on one
+// line and inside it, the rest going into ⋯ only once it says no more than its icon
+// (strip-fold-check.js has ⋯); in the notch only that is checked.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/merge-done-check.js
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/merge-done-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/merge-done-check.js
@@ -112,7 +113,7 @@
   var peek = function () { return !!q('.ca-peek'); };
   var header = function () { return q('.ca-sessinsp-head'); };
   var strip = function () { return q('.ca-hotkeys'); };
-  var stripButton = function (label) { return all('.ca-hotkeys .ca-hotkey').filter(function (b) { return b.textContent.indexOf(label) === 0; })[0]; };
+  var stripButton = function (label) { return actionIn(document, label); };
   var mergeButton = function () { return stripButton('Merge and done'); };
   var inHeader = function () { return all('.ca-sessinsp-head button').some(function (b) { return /Merge and done/.test(b.textContent); }); };
   // The session's menu once it has, or hasn't, its item: right-clicked again until it does.
@@ -184,6 +185,34 @@
     await wait(120);
   };
 
+  // In a panel's head (PanelHead.css) its words show at every width a panel has by default or wider,
+  // on one line with the rest, inside the head, the title with room beside them.
+  var headSweep = async function (head) {
+    var wrong = null;
+    var widths = [420, 480, 540, 600, 660, 720, 780, 860, 960, 1100];
+    for (var i = 0; i < widths.length && !wrong; i++) {
+      head.style.width = widths[i] + 'px';
+      await wait(120);
+      var shown = actionsIn(head).filter(function (b) { return b.getClientRects().length > 0; }).map(function (b) { return b.getBoundingClientRect(); });
+      var middle = head.getBoundingClientRect().top + 30;
+      var words = q('span', mergeButton()).getBoundingClientRect();
+      var name = q('.ca-sessinsp-title', head).getBoundingClientRect();
+      wrong = shown.some(function (r) { return Math.abs(r.top + r.height / 2 - middle) > 1; })
+        ? 'the buttons aren’t on one line'
+        : shown[shown.length - 1].right > head.getBoundingClientRect().right
+          ? 'the buttons ran past the head'
+          : words.width < 40
+            ? 'its words don’t show'
+            : name.width < 80
+              ? 'the title has ' + Math.round(name.width) + 'px'
+              : null;
+      if (wrong) check('at ' + widths[i] + 'px it says its words, the title with room', false, wrong);
+    }
+    if (!wrong) check('from ' + widths[0] + ' to ' + widths[widths.length - 1] + 'px it says its words, on one line, the title with room', true);
+    head.style.width = '';
+    await wait(120);
+  };
+
   // In the notch only the strip is checked: the rest is the same
   // card's as the peek's. Its one pill is the session's, so the notch is as narrow as it gets.
   if (notched) {
@@ -233,17 +262,14 @@
       var stripBox = null;
       if (stripped) {
         var button = await until(mergeButton, 5000, 'no Merge and done on the strip over “' + picked.title + '”');
-        check('the strip has it first, before Seen, saying its key', all('.ca-hotkeys .ca-hotkey')[0] === button && stripButton('Seen') && !!(button.compareDocumentPosition(stripButton('Seen')) & Node.DOCUMENT_POSITION_FOLLOWING) && (q('kbd', button) || {}).textContent === (linux ? 'Ctrl+Shift+M' : '⇧⌘M'), button.textContent);
-        await sweep(button);
-        // Check that Merge and done's coming and going moves no other button at a width that fits
-        // the strip without folding (SessionPanel.tsx `fitFor`), rather than straddling the narrow
-        // band where Merge and done's icon tips Archive into ⋯ depending on time-of-day snooze hints.
+        check('its head has it, after what’s done to any session and before Next, saying its key', actionsIn(q('.ca-panelhead')).map(actionWords).slice(-3).join('|') === 'Archive|Merge and done|Next' && button.classList.contains('is-go') && (q('kbd', button) || {}).textContent === (linux ? 'Ctrl+Shift+M' : '⇧⌘M'), actionsIn(q('.ca-panelhead')).map(actionWords).join('|'));
+        await headSweep(button.closest('.ca-panelhead'));
         stripBox = button.closest('.ca-reply-queue.has-keys');
         if (stripBox) {
           stripBox.style.width = '900px';
           await wait(120);
         }
-        doneAt = stripButton('Done').getBoundingClientRect().left;
+        doneAt = stripButton('Next').getBoundingClientRect().left;
         stripHeight = q('.ca-hotkeys').getBoundingClientRect().height;
       } else {
         note('no strip over the session here: the strip’s button not tried');
@@ -256,8 +282,8 @@
       check('Merge and done… goes from the menu once the PR has merged', labels.indexOf(item) < 0, labels.join(' | '));
       if (stripped) {
         var gone = await until(function () { return !mergeButton(); }, 5000).then(function () { return true; }, function () { return false; });
-        check('and from the strip, its other buttons where they were', gone && stripButton('Done').getBoundingClientRect().left === doneAt, stripButton('Done').getBoundingClientRect().left + ' vs ' + doneAt);
-        check('it took no line of the strip’s own', q('.ca-hotkeys').getBoundingClientRect().height === stripHeight, stripHeight + ' with it, ' + q('.ca-hotkeys').getBoundingClientRect().height + ' without');
+        check('and from the head, Next where it was', gone && stripButton('Next').getBoundingClientRect().left === doneAt, stripButton('Next').getBoundingClientRect().left + ' vs ' + doneAt);
+        check('it took no line of its own', q('.ca-hotkeys').getBoundingClientRect().height === stripHeight, stripHeight + ' with it, ' + q('.ca-hotkeys').getBoundingClientRect().height + ' without');
         if (stripBox) {
           stripBox.style.width = '';
           await wait(120);

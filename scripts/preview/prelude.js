@@ -236,6 +236,29 @@
   // checked), and one label's pick().
   window.menuLabels = function () { return window.__menu().map(function (x) { return x[0]; }); };
   window.menuItem = function (label) { return (window.__menu().filter(function (x) { return x[0] === label; })[0] || [])[1]; };
+  // What can be done from the head of a panel (PanelHead.tsx) or the strip over a card
+  // (SessionPanel.tsx `QueueStrip`), in order, but for ⋯ and a split's chevron; and one's words,
+  // an icon's too, which only a screen reader is given, without its key, a count or a hint.
+  window.actionsIn = function (over) { return window.all('.ca-hotkeys .ca-hotkey:not(.is-more):not(.is-split-more)', over); };
+  window.actionWords = function (button) {
+    var words = window.q(':scope > span', button);
+    return words && words.firstChild ? words.firstChild.textContent.split(' · ')[0].trim() : '';
+  };
+  window.actionIn = function (over, words) { return window.actionsIn(over).filter(function (b) { return window.actionWords(b) === words; })[0]; };
+  // The first two of some elements drawn over one another, in words, or null: buttons on a line that
+  // hasn't room for them all.
+  window.overlap = function (els) {
+    var shown = els.filter(function (el) { return el.getClientRects().length > 0; });
+    var name = function (el) { return el.getAttribute('aria-label') || el.textContent.trim() || el.className; };
+    for (var i = 0; i < shown.length; i++) {
+      for (var j = i + 1; j < shown.length; j++) {
+        var a = shown[i].getBoundingClientRect();
+        var b = shown[j].getBoundingClientRect();
+        if (a.right > b.left + 0.5 && b.right > a.left + 0.5 && a.bottom > b.top + 0.5 && b.bottom > a.top + 0.5) return name(shown[i]) + ' over ' + name(shown[j]);
+      }
+    }
+    return null;
+  };
   // Right-clicks and waits for the menu that asks for: resolves with its labels.
   window.menuOf = function (el, init) {
     var before = window.menus();

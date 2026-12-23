@@ -154,6 +154,9 @@ export interface PrDetailsProps {
   apps?: Board['apps'];
   /** The repos' team files, for the Reviews tab (AgentReview.tsx). */
   teamFiles?: TeamFile[];
+  /** The head over the panel names it, with its menu (PanelHead.tsx, `PrName`): the header starts
+   *  with where it comes from, and its tools beside that. */
+  named?: boolean;
   /** Told whether GitHub didn't answer its reads, which the box says (PrBox.tsx `Unanswered`). */
   onUnanswered?: (unanswered: boolean) => void;
 }
@@ -195,10 +198,10 @@ interface PrInspectorProps extends Omit<PrDetailsProps, 'tabs'> {
   /** How the box says a verdict went. */
   report: Report;
   /** Shown in place of another panel (a session's, a worktree's, a todo's), from its PR chip:
-   *  the way back to it, at the start of its strip. */
+   *  the way back to it, at the start of its head. */
   back?: PanelBackTo;
   /** Its view's way through what waits on you (PRs': the PRs waiting on your review), on its
-   *  strip with Next (⌘]); what's left, or why Next does nothing, where it's another view's. */
+   *  head with Next (⌘]); what's left, or why Next does nothing, where it's another view's. */
   queue?: Queue;
   nowhere?: string;
   /** The board's worktrees and plan usage, for where a review starts and on which account. */
@@ -216,12 +219,28 @@ export function PrInspector({ report, lanes, usage, reviews, back, queue, nowher
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">
-      <PrStrip pr={pr} actions={actions} box={box} hotkeys={{ nowhere }} queue={queue} back={back} panel />
+      <PrStrip pr={pr} actions={actions} box={box} hotkeys={{ nowhere }} queue={queue} back={back} head={{ mark: <PrGlyph pr={pr} />, name: <PrName pr={pr} />, onMenu: details.onMenu, menuTitle: MENU_HAS }} />
       <div className="ca-prinsp ca-prpanel-body">
-        <PrDetails {...details} keys report={report} tabs={tabs} onUnanswered={setUnanswered} />
+        <PrDetails {...details} named keys report={report} tabs={tabs} onUnanswered={setUnanswered} />
       </div>
       <PrBoxView pr={pr} box={box} keys={{ approve: keysSaid('⌘⏎'), comment: keysSaid('⌥⌘⏎') }} ownKeys onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
     </aside>
+  );
+}
+
+/** What a PR's ⋯ says it has. */
+const MENU_HAS = 'Review with, approve, snooze, pin, copy and more';
+
+/** A PR by its number and title, after its state (`PrGlyph`): at the start of its header, or of the head over its panel in
+ *  the main window (PanelHead.tsx). `whole` shows all of a title too long for its room. */
+function PrName({ pr, whole = false }: { pr: PrItem; whole?: boolean }) {
+  return (
+    <>
+      <span className="ca-insp-call">#{pr.number}</span>
+      <h3 className="ca-prinsp-title" title={whole ? undefined : pr.title}>
+        {pr.title}
+      </h3>
+    </>
   );
 }
 
@@ -235,7 +254,7 @@ function Unread({ error, reading }: { error: string | undefined; reading: string
 
 /** The PR itself: its header with the merge box and where it lives on this Mac, its details when
  *  they're open, then its tabs: its description, its files, your review and everyone's. */
-export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, onUnanswered }: PrDetailsProps) {
+export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, named, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
   // Its details, open or not as you left them for every PR.
   const [open, setOpen] = useStored(DETAILS_KEY, flag, false);
@@ -381,41 +400,50 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
     else if (/^https?:\/\//.test(href)) void openUrl(href);
   };
 
+  // What merges it, before the panel's buttons, as a session's Open button is before its own: at the
+  // end of the title's line, or of the first one under a head that has the title.
+  const merge = <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} standingIn={standingIn} />;
+  const tools = (
+    <div className="ca-prinsp-tools">
+      {named && merge}
+      {onMaximize && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={maximized ? 'minimize' : 'maximize'}
+          aria-label={maximized ? 'Show the list' : 'Expand to the window'}
+          aria-pressed={maximized}
+          title={keysIn(maximized ? 'Show the list again (⇧⌘F)' : 'Expand to the whole window (⇧⌘F)')}
+          onClick={onMaximize}
+        />
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={open ? 'chevron-up' : 'chevron-down'}
+        aria-label="Details"
+        aria-expanded={open}
+        title={open ? 'Fewer details' : 'More details: its whole title, when it was opened and its commits'}
+        className={cx('ca-detailsbtn', open && 'is-on')}
+        onClick={() => setOpen(!open)}
+      />
+      {onMenu && !named && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title={MENU_HAS} onClick={(e) => onMenu(below(e.currentTarget))} />}
+    </div>
+  );
+
   return (
     <>
-      <header className={cx('ca-prinsp-head', open && 'is-open')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
-        <div className="ca-prinsp-top">
-          <PrGlyph pr={pr} />
-          <span className="ca-insp-call">#{pr.number}</span>
-          <h3 className="ca-prinsp-title" title={open ? undefined : pr.title}>
-            {pr.title}
-          </h3>
-          <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} standingIn={standingIn} />
-          <div className="ca-prinsp-tools">
-            {onMaximize && (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={maximized ? 'minimize' : 'maximize'}
-                aria-label={maximized ? 'Show the list' : 'Expand to the window'}
-                aria-pressed={maximized}
-                title={keysIn(maximized ? 'Show the list again (⇧⌘F)' : 'Expand to the whole window (⇧⌘F)')}
-                onClick={onMaximize}
-              />
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={open ? 'chevron-up' : 'chevron-down'}
-              aria-label="Details"
-              aria-expanded={open}
-              title={open ? 'Fewer details' : 'More details: its whole title, when it was opened and its commits'}
-              className={cx('ca-detailsbtn', open && 'is-on')}
-              onClick={() => setOpen(!open)}
-            />
-            {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Review with, approve, snooze, pin, copy and more" onClick={(e) => onMenu(below(e.currentTarget))} />}
+      <header className={cx('ca-prinsp-head', open && 'is-open', named && 'is-named')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+        {named ? (
+          tools
+        ) : (
+          <div className="ca-prinsp-top">
+            <PrGlyph pr={pr} />
+            <PrName pr={pr} whole={open} />
+            {merge}
+            {tools}
           </div>
-        </div>
+        )}
         <div className="ca-prinsp-meta">
           <ProjectPrefix project={pr.project} beside={[pr.repo]} />
           <span title={pr.repoSlug}>{pr.repo}</span>
@@ -445,7 +473,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
         <div className="ca-prinsp-status">
           {reviewSnoozed(pr) ? (
             <span className="ca-tag" title={`Out of ${snoozedFrom(pr)} and off the floating bar until then`}>
-              <Icon name="zzz" size={12} />
+              <Icon name="moon" size={12} />
               {pr.reviewRequested ? 'Review snoozed' : 'Snoozed'} until {untilWords(pr.snoozedUntil, now)}
             </span>
           ) : (

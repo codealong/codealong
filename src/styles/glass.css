@@ -7,32 +7,20 @@
       glass in WebKit). Hovers and selections stay plain flat translucent tints, and anything that
       floats over other items (a dragged usage chip, a toast) stays opaque so text underneath
       doesn't bleed through.
-   2. Frosted board ground (the board's bay headers, Kanban columns, folded rail and Add column):
-      neutrals are see-through over the frosted glass, while rows and cards keep their own grounds
-      for reading legibility.
-   3. Opaque glass-matched covers inside the card (the list strip and panel queue strips,
-      --glass-cover): matte neutral controls with no live-glass rim, since scrolling content sits
-      behind them rather than the wallpaper.
+   2. The page over it (the list and its panel, each with its head, and a board): one opaque sheet,
+      so what's read there never has the wallpaper behind it (asked 2026-12-23), and nothing glass
+      in it. A dashboard has no sheet: its cards lie on the glass, each opaque, and its head is
+      drawn on it as the title bar is.
 
    Popups rendered as DOM descendants of glass bars (the project switcher's menu, the quick panel's
    pickers) sit on opaque --surface-raised and are kept out of the live-glass control rules. */
 
-/* ── 1. Hue-free neutral tokens across all three glass tiers ─────────────────────────────────── */
+/* ── 1. Hue-free neutral tokens on live window glass ─────────────────────────────────── */
 .is-glass .ca-win-bar,
 .is-glass .ca-statusbar,
 .is-glass .ca-side,
 .is-glass .ca-rail,
-.is-glass .ca-listbar,
-.is-glass .ca-sessinsp .ca-reply-queue,
-.is-glass .ca-prpanel > .ca-reply-queue,
-.is-glass .ca-todoinsp > .ca-reply-queue,
-.is-glass .ca-laneinsp > .ca-reply-queue,
-.is-glass .ca-schedinsp > .ca-reply-queue,
-.is-glass .ca-teampane > .ca-reply-queue,
-.is-glass .ca-bay,
-.is-glass .ca-kb-head,
-.is-glass .ca-kb-rail,
-.is-glass .ca-kb-add,
+.is-glass .ca-dash-col > .ca-listbar,
 .is-glass .ca-quick-bar,
 .is-glass .ca-hud {
   --surface-sunken: var(--glass-well);
@@ -299,43 +287,14 @@
   box-shadow: 0 0 0 2px var(--focus);
 }
 
-/* ── 9. Window, board, view, cover strips & quick-panel grounds under glass ─────────────────── */
+/* ── 9. Window & quick-panel grounds under glass ─────────────────── */
 /* A board window's page draws nothing behind its chrome, so macOS's glass shows there. */
 .is-glass body {
   background: transparent;
 }
-/* Chrome is one pane of macOS's glass; the board's ground is the glass frosted while rows keep
-   their own ground for reading legibility. */
+/* Chrome is one pane of macOS's glass. */
 .is-glass .ca-win {
   background: var(--glass-sunken);
-}
-.is-glass .ca-board {
-  background: var(--glass-ground);
-}
-/* Canvas and Working Set worlds let the board's frosted glass show under frames and cards. */
-.is-glass .ca-cv {
-  background: transparent;
-}
-.is-glass .ca-ws {
-  background-color: transparent;
-}
-/* Kanban columns and folded rails are see-through over the frosted board; KanbanView.css's later
-   `.ca-kb-rail:hover` still overrides the resting rail tint. */
-.is-glass .ca-kb-col,
-.is-glass .ca-kb-rail {
-  background: var(--glass-sunken);
-}
-/* Opaque glass-matched strips over lists and panels, avoiding WebKit backdrop-filter flicker over
-   native glass while dragging (2026-11-15/16). */
-.is-glass .ca-listbar {
-  background: var(--glass-cover);
-}
-.is-glass .ca-sessinsp .ca-reply-queue,
-.is-glass .ca-prpanel > .ca-reply-queue,
-.is-glass .ca-todoinsp > .ca-reply-queue,
-.is-glass .ca-laneinsp > .ca-reply-queue,
-.is-glass .ca-schedinsp > .ca-reply-queue {
-  background: var(--glass-cover);
 }
 /* Quick panel (quick.rs `fit_glass`): the foot bar lets macOS's glass through while every other
    section keeps the card's raised surface and outer corners. */

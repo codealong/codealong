@@ -2,19 +2,19 @@
    card and what each kind draws, and the panel of an item picked. Colors only through the tokens'
    variables; a tone is the one the app's chips have for it (InsightBits.css). */
 
-.ca-board.ca-dash-host { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* It has no sheet under it as a list has (App.css): its cards lie on the window's own ground, each
+   a sheet of its own. */
+.ca-win--app .ca-win-body:has(> .ca-dash-host)::before { display: none; }
+.ca-board.ca-dash-host { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
 .ca-board.ca-dash-host.has-panel { grid-template-columns: minmax(360px, 1fr) 0 minmax(300px, var(--dash-panel-w, 400px)); }
 .ca-dash-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ca-dash-head { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; }
-/* The name is a button that drops the dashboards. Its padding goes out past the bar's, so its icon
-   stays in line with what's under it. */
-.ca-dash-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; font: var(--type-heading-lg); color: var(--ink); cursor: pointer; }
-.ca-dash-title > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ca-dash-title:hover { background: var(--surface-hover); }
-.ca-dash-title .ca-icon { color: var(--ink-3); flex: none; }
+.ca-dash-head > .ca-btn { height: 32px; border-radius: var(--radius-pill); }
+.ca-dash-head > .ca-btn.is-icon { width: 32px; }
 .ca-dash-headmeta { margin-left: auto; font: var(--type-meta); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.ca-dash { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-5) var(--space-6); }
+/* Under its head the cards start at once, with room at the sides for their shadows. */
+.ca-dash { flex: 1; min-height: 0; overflow: auto; padding: 2px var(--space-3) var(--space-6); }
 /* The cards of a row are as tall as its tallest, so no row leaves the ground showing under one. */
 .ca-dash-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); }
 .ca-dash-grid > .ca-dash-sec { grid-column: span var(--span, 6); }
@@ -28,8 +28,7 @@
 
 /* A section: a card, its head saying what it is, its foot where it's from and when it was
    written. Its menu, the same on every card, shows when the card is hovered or has focus. */
-.ca-dash-sec { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: dashsec / inline-size; }
-.ca-dash-sec.is-stale { border-style: dashed; }
+.ca-dash-sec { position: relative; background: var(--surface); border-radius: var(--radius-sheet); box-shadow: var(--shadow-card); display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: dashsec / inline-size; }
 .ca-dash-sec-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px var(--space-2) 8px var(--space-3); border-bottom: 1px solid var(--line); min-height: 36px; box-sizing: border-box; }
 .ca-dash-sec-title { font: var(--type-heading-sm); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ca-dash-sec-count { font: var(--type-meta); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -152,7 +151,8 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 .ca-dash-frame { display: block; width: 100%; height: var(--frame-h, 160px); border: 0; background: transparent; }
 
 /* The panel of an item picked. */
-.ca-insp.ca-dash-panel { gap: var(--space-4); }
+/* Beside the cards, a sheet of its own. */
+.ca-win--app .ca-insp.ca-dash-panel { margin: 0 2px; border-left: 0; border-radius: var(--radius-sheet); box-shadow: var(--shadow-card); }
 .ca-dash-panel .ca-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ca-dash-panel .ca-insp-actions { flex-wrap: wrap; margin-right: 0; }
 .ca-dash-hist { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; font: var(--type-meta); color: var(--ink-2); }

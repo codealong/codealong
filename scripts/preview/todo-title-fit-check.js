@@ -1,9 +1,9 @@
 // Checks that New todo is in the View strip, opening the box flush under it only while you add one
 // (Escape puts it away empty), and that a
 // todo's title in its panel (TodoPanel.tsx `TitleField`) shows every line it wraps
-// to, as typed and when the field narrows with the words unchanged: the chevron comes in beside it
-// as the first worktree or session is linked, so the field fits itself to its width, not only to
-// what's typed. Narrowing stands in for the chevron here; it needs frames, so the real clock.
+// to while you type in it, laid over what's under the head, as typed and when the field narrows with
+// the words unchanged, so the field fits itself to its width, not only to what's typed; left, the
+// head has its one line again (PanelHead.css), and what's under it is reached. It needs frames, so the real clock.
 // @fixture-run: PREVIEW_WAIT=30000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-title-fit-check.js
 (function () {
   var LONG = 'Cut the board push size in half by sending only what changed since the last push, with the whole board again whenever a device asks for it or a push is refused';
@@ -40,17 +40,29 @@
     .then(function (f) {
       check('a long title shows every line as it’s typed', f.value === LONG && fits(f), says(f));
       var before = f.clientHeight;
-      q('.ca-todoinsp-tools').style.width = '160px';
+      q('.ca-todoinsp .ca-panelhead-who').style.maxWidth = '130px';
       return wait(500).then(function () { return { f: f, before: before }; });
     })
     .then(function (got) {
       check('and every line once the field narrows, the words the same', fits(got.f) && got.f.clientHeight > got.before, says(got.f) + ', ' + got.before + 'px before');
-      q('.ca-todoinsp-tools').style.width = '';
+      q('.ca-todoinsp .ca-panelhead-who').style.maxWidth = '';
       return wait(500).then(function () { return got; });
     })
     .then(function (got) {
       check('and no more than it needs once it widens again', fits(got.f) && got.f.clientHeight === got.before, says(got.f) + ', ' + got.before + 'px at first');
+      var under = q('.ca-todoinsp .ca-todoinsp-meta').getBoundingClientRect().top;
+      check('laid over what’s under the head, which stays where it was', got.f.getBoundingClientRect().bottom > under && Math.round(q('.ca-todoinsp .ca-panelhead').getBoundingClientRect().height) === 60, 'to ' + got.f.getBoundingClientRect().bottom + ', what’s under it from ' + under);
       got.f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      got.f.blur();
+      return wait(300).then(function () {
+        var line = q('.ca-todoinsp .ca-panelhead-name > h3');
+        check('left, its words are on the head’s one line', getComputedStyle(got.f).opacity === '0' && getComputedStyle(line).visibility === 'visible' && line.getBoundingClientRect().height < 30, line.getBoundingClientRect().height + 'px');
+        // As tall as a long title's field is, it's out of the way of what's under the head.
+        got.f.style.height = '174px';
+        var meta = q('.ca-todoinsp .ca-todoinsp-meta').getBoundingClientRect();
+        var at = document.elementFromPoint(meta.left + 20, meta.top + meta.height / 2);
+        check('and what’s under the head is reached, not the title', !!at && !!at.closest('.ca-todoinsp-meta'), at && at.outerHTML.slice(0, 90));
+      });
     })
     .then(done)
     .catch(stopped);

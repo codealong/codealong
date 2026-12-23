@@ -9,6 +9,15 @@ import type { BotItem } from '../types';
 import { BotChip, BotPanel } from './BotFace';
 import { SessionHeader } from './SessionHeader';
 
+// A panel's head (PanelHead.tsx) measures its line with ResizeObserver, which jsdom omits.
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 // The header's place (its worktree, after the status) leads with one icon: its project's org
 // avatar where the window says the project and has one, else the folder. The two side by side
 // said the same thing twice.
@@ -318,14 +327,14 @@ describe('the session header’s browser tab chips', () => {
     );
     expect(el.querySelector('.ca-botconv-status')).toBeNull();
 
-    // BotPanel (bot with no session): status also sits inside .ca-sessinsp-top right after .ca-sessinsp-title.
+    // BotPanel (bot with no session): its panel's head has the status right after its name.
     act(() =>
       root.render(
         <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
       ),
     );
-    const panelTitle = el.querySelector('.ca-sessinsp-top > .ca-sessinsp-title');
-    const panelStatus = el.querySelector('.ca-sessinsp-top > .ca-botconv-status');
+    const panelTitle = el.querySelector('.ca-panelhead-name > .ca-sessinsp-title');
+    const panelStatus = el.querySelector('.ca-panelhead-name > .ca-botconv-status');
     expect(panelStatus?.textContent).toBe('2 at work · 1 asks you');
     expect(panelTitle?.nextElementSibling).toBe(panelStatus);
 
