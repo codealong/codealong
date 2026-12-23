@@ -1247,7 +1247,8 @@ Once a turn has ended, its conversation folds the tool calls and the updates the
 between them into one line above its final reply, saying how long it worked, what it did and how
 many of its calls failed (*Worked for 4m · Edited 3 files, ran 6 commands and 2 other actions ·
 1 failed*); a click opens it and another folds it again. The turn under way stays open, and so does
-one that ended without a reply; a question asked of you, an artifact published and a file sent stay
+one that ended without a reply; an error that ended a turn (Claude Code's API errors) is drawn as
+one, under the agent's last words; a question asked of you, an artifact published and a file sent stay
 in view in any turn.
 
 In an open turn, what the agent did goes right under what it said it was doing, as one line of

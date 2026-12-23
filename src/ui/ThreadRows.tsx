@@ -534,6 +534,15 @@ function SaidWords({ item, result, answers, brief }: { item: TranscriptItem; res
   if (item.kind === 'you' && item.input != null) return <RanCommand item={item} result={result} />;
   if (answers) return <YourAnswers answers={answers} />;
   if (brief) return <Markdown text={item.text} className="ca-thread-brief" written />;
+  if (item.kind === 'agent' && item.failed)
+    return (
+      <div className="ca-thread-error">
+        <Icon name="alert" size={13} />
+        <span>
+          <Rich text={item.text} now={0} />
+        </span>
+      </div>
+    );
   switch (item.kind) {
     case 'you':
       return (
