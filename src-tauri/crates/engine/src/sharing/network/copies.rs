@@ -265,6 +265,13 @@ pub fn list(engine: &Handle) -> Result<TeamBots> {
     Ok(TeamBots { teams, bots })
 }
 
+/// The room of `project`'s team, while it's the one you were `shown`.
+fn room_shown<'a>(local: &'a Local, project: &str, shown: &str) -> Result<&'a Room> {
+    let r = local.rooms.get(project).filter(|r| !r.revoked && r.waiting.is_none()).ok_or_else(|| anyhow!("{project} has no team to share it with."))?;
+    ensure!(r.id == shown, "This bot’s project or its team changed since this was opened. Open its Team tab again, then share it.");
+    Ok(r)
+}
+
 /// Shares your bot `bot` with its project's team: `prompt` is what everyone's copy is told, `own`
 /// what stays with yours, and `memory` what the team's memory starts with. Yours is its first copy.
 fn share(engine: &Handle, cfg: &Config, bot: &str, shown: &str, prompt: &str, own: &str, memory: Vec<String>) -> Result<Bot> {
@@ -281,8 +288,7 @@ fn share(engine: &Handle, cfg: &Config, bot: &str, shown: &str, prompt: &str, ow
     let s = started(engine)?;
     let room = {
         let state = s.lock();
-        let r = state.local.rooms.get(&project).filter(|r| !r.revoked && r.waiting.is_none()).ok_or_else(|| anyhow!("{project} has no team to share it with."))?;
-        ensure!(r.id == shown, "This bot’s project or its team changed since this was opened. Open its Team tab again, then share it.");
+        let r = room_shown(&state.local, &project, shown)?;
         ensure!(r.shared_bots().iter().all(|b| !b.now.name.eq_ignore_ascii_case(&what.name)), "The team shares a bot named {} already.", what.name);
         r.id.clone()
     };
@@ -436,6 +442,19 @@ mod tests {
         let accepted = [copy(&r.id, &id, &later)];
         assert_eq!(settle(&mut r, &accepted), (1, Some(later.clone())), "one that accepted a change");
         assert_eq!(settle(&mut r, &[copy("another room", &id, &id)]), (1, None), "deleted, or moved away");
+    }
+
+    #[test]
+    fn a_bot_is_shared_only_with_the_team_its_page_showed() {
+        let (r, _, me) = room();
+        let id = r.id.clone();
+        let mut local = Local { me, ..Default::default() };
+        local.add("Northwind", r).unwrap();
+        assert_eq!(room_shown(&local, "Northwind", &id).unwrap().id, id);
+        assert!(room_shown(&local, "Northwind", "the team it had before").is_err_and(|e| e.to_string().contains("changed since")));
+        assert!(room_shown(&local, "Atlas", &id).is_err_and(|e| e.to_string().contains("no team")));
+        local.rooms.get_mut("Northwind").unwrap().revoked = true;
+        assert!(room_shown(&local, "Northwind", &id).is_err());
     }
 
     #[test]
