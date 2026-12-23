@@ -104,6 +104,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                         out.push(Item {
                             id: p.get("id").and_then(Value::as_str).map(String::from),
                             input: Some(clip_input(&whole)),
+                            about: (name == "Bash").then(|| about_of(&input)).flatten(),
                             questions: if name == super::asks::QUESTIONS { questions_of(&input) } else { Vec::new() },
                             sent: if name == SEND_FILE { sent_of(&input, v.get("cwd").and_then(Value::as_str).unwrap_or("")) } else { None },
                             file: file_of(name, &input, v.get("cwd").and_then(Value::as_str).unwrap_or("")),
@@ -609,6 +610,13 @@ pub(super) fn questions_of(input: &Value) -> Vec<crate::harness::Question> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// What a `Bash` call says its command is for: its `description`, which its schema asks for ("Clear,
+/// concise description of what this command does in active voice"). 14,018 of 14,508 calls across
+/// this Mac's 150 newest transcripts had one (2026-12-23), a few words to a sentence.
+fn about_of(input: &Value) -> Option<String> {
+    input.get("description").and_then(Value::as_str).map(|d| one_line(d, 160)).filter(|d| !d.is_empty())
 }
 
 /// The files a `SendUserFile` call hands you, each a full path: one it names from the folder it
@@ -1238,6 +1246,21 @@ mod tests {
 
     /// A call that reads or changes a file names it on its line, as a full path, for the panel to
     /// open: a relative one is from the folder the line ran in. Other calls name none.
+    #[test]
+    fn a_command_says_what_it_is_for_as_its_call_did() {
+        let about = |input: Value| {
+            let v = serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": input }] } });
+            conversation_items(&v, 0)[0].about.clone()
+        };
+        assert_eq!(about(serde_json::json!({ "command": "npm ci", "description": "Install the app's\n dependencies" })).as_deref(), Some("Install the app's"));
+        assert_eq!(about(serde_json::json!({ "command": "npm ci" })), None);
+        assert_eq!(about(serde_json::json!({ "command": "npm ci", "description": "  " })), None);
+        // Another tool's `description` isn't a command's: a subagent's is its line already.
+        let agent = serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t2", "name": "Agent", "input": { "description": "Scope the build paths", "prompt": "Look." } }] } });
+        let items = conversation_items(&agent, 0);
+        assert_eq!((items[0].text.as_str(), items[0].about.as_deref()), ("Agent · Scope the build paths", None));
+    }
+
     #[test]
     fn a_file_a_call_reads_or_changes_is_on_its_line() {
         let call = serde_json::json!({ "type": "assistant", "cwd": "/Users/me/app", "message": { "content": [

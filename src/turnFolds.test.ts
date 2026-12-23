@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptItem } from './types';
-import { foldTurns, formatWorked, rowsOf, summarizeTools, turnFoldLabel, turnMatchesFind, type ToolCall } from './turnFolds';
+import { feetOf, foldTurns, formatWorked, itemKey, rowKey, rowsOf, summarizeTools, turnFoldLabel, turnMatchesFind, type ToolCall } from './turnFolds';
 
 let at = 0;
 const step = (kind: TranscriptItem['kind'], more: Partial<TranscriptItem> = {}): TranscriptItem => ({ at: 0, kind, text: kind, failed: false, cursor: ++at, n: 0, ...more });
@@ -47,7 +47,7 @@ describe('formatWorked', () => {
 });
 
 describe('rowsOf in compact vs detailed modes', () => {
-  it('folds runs of 2+ in compact mode and keeps failed calls separate', () => {
+  it('folds runs of 2+ in compact mode, with the failed calls the agent went on from', () => {
     const items = [
       call('a', 'Bash · `ls`'),
       call('b', 'Bash · `pwd`'),
@@ -56,8 +56,17 @@ describe('rowsOf in compact vs detailed modes', () => {
       call('d', 'Read · `a.ts`'),
     ];
     const compact = rowsOf(items, 'compact');
-    expect(compact.map((r) => r.kind)).toEqual(['tools', 'item', 'item']);
-    expect(compact[0].kind === 'tools' && compact[0].calls.length).toBe(2);
+    expect(compact.map((r) => r.kind)).toEqual(['tools']);
+    expect(compact[0].kind === 'tools' && compact[0].calls.length).toBe(4);
+
+    // Where nothing came after it, it's on a line of its own: a turn that stopped there, or one
+    // under way that hasn't gone on yet. Your next prompt isn't the agent going on.
+    const kinds = (its: TranscriptItem[]) => rowsOf(its, 'compact').map((r) => r.kind);
+    expect(kinds(items.slice(0, 4))).toEqual(['tools', 'item']);
+    expect(kinds([...items.slice(0, 4), step('you')])).toEqual(['tools', 'item', 'item']);
+    expect(kinds([...items.slice(0, 4), step('agent')])).toEqual(['tools', 'item']);
+    // Zen shows no other call, so it shows each one that failed.
+    expect(rowsOf(items, 'zen').map((r) => r.kind)).toEqual(['tools', 'item', 'item']);
 
     const detailed = rowsOf(items, 'detailed');
     expect(detailed.map((r) => r.kind)).toEqual(['tools']);
@@ -90,7 +99,7 @@ describe('foldTurns', () => {
     expect(rows[2].kind === 'item' && rows[2].item.text).toBe('Here are the numbers.');
   });
 
-  it('leaves active turns and failed turns unfolded in folded mode', () => {
+  it('leaves active turns unfolded, and folds one whose failed calls the agent went on from', () => {
     const activeItems = [step('you', { at: MIN }), call('a', 'Bash · `ls`'), call('b', 'Bash · `pwd`'), step('agent', { at: 2 * MIN, text: 'Checking…' })];
     const activeRows = foldTurns(rowsOf(activeItems, 'folded'), { mode: 'folded', active: true });
     expect(activeRows.some((r) => r.kind === 'turn')).toBe(false);
@@ -102,7 +111,22 @@ describe('foldTurns', () => {
       step('agent', { at: 2 * MIN, text: 'Test failed.' }),
     ];
     const failedRows = foldTurns(rowsOf(failedItems, 'folded'), { mode: 'folded', active: false });
-    expect(failedRows.some((r) => r.kind === 'turn')).toBe(false);
+    expect(failedRows.map((r) => r.kind)).toEqual(['item', 'turn', 'item']);
+    expect(failedRows[1].kind === 'turn' && turnFoldLabel(failedRows[1])).toBe('Worked for 1m · Ran 1 command · 1 failed');
+
+    // One that ended on the failure, without a word after it, has it in view.
+    const stopped = foldTurns(rowsOf(failedItems.slice(0, 3), 'folded'), { mode: 'folded', active: false });
+    expect(stopped.map((r) => r.kind)).toEqual(['item', 'item']);
+  });
+
+  it('says when under the calls that follow an agent’s last words, not between the two', () => {
+    const items = [step('you', { at: MIN }), step('agent', { at: 2 * MIN }), call('a'), call('b'), step('you', { at: 3 * MIN }), step('agent', { at: 4 * MIN })];
+    const rows = rowsOf(items, 'folded');
+    const footed = new Map([items[0], items[1], items[4], items[5]].map((it) => [itemKey(it), it.at]));
+    const feet = feetOf(rows, footed);
+    expect(rows.map((r) => feet.get(rowKey(r)))).toEqual([MIN, undefined, 2 * MIN, 3 * MIN, 4 * MIN]);
+    // A reply streaming in says when under it, not under the message it goes on from.
+    expect(feetOf(rows, footed, itemKey(items[5])).has(itemKey(items[5]))).toBe(false);
   });
 
   it('keeps artifacts, sent files, and questions outside a turn fold', () => {

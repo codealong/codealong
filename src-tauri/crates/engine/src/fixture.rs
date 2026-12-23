@@ -1105,7 +1105,7 @@ pub fn page(board: &Board, key: &str, before: Option<u64>) -> Option<Page> {
         item("agent", "I'll read how it's done today, then make the change."),
         transcript::Item { file: Some(format!("{}/src/index.ts", lane.path)), ..call(item("tool", "Read · `src/index.ts`"), "call-read", "src/index.ts") },
         result("call-read", "export function main() {\n  return start();\n}"),
-        transcript::Item { shell: true, cwd: Some(lane.path.clone()), ..call(item("tool", "Bash · `npm test`"), "call-test", "npm test") },
+        transcript::Item { shell: true, cwd: Some(lane.path.clone()), about: Some("Run the tests".into()), ..call(item("tool", "Bash · `npm test`"), "call-test", "npm test") },
         result("call-test", "Tests  12 passed (12)"),
         item("agent", "The change is in, and the tests pass:\n\n- `src/index.ts` starts the new path behind a flag\n- `src/index.test.ts` covers it\n\n```sh\nnpm test\n```\n\nNext I'd open the PR."),
         item("codealong", "Your helper “Review the invoice export” finished its turn."),

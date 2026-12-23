@@ -5,15 +5,15 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
+import { callLine, fileLine, phrasesOf, runsSubagent, whyFailed } from '../callLine';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useLooked } from '../fileLooks';
-import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply, recordHas } from '../liveReply';
 import { placeNotes, type ThreadNote } from '../sessionComments';
 import { plainOf, shownText } from '../threadFind';
-import { itemKey as keyOf, runsSubagent, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
+import { callFailed, itemKey as keyOf, summarizeTools, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
 import { errorText } from '../report';
 import { says } from '../windowFind';
@@ -230,6 +230,52 @@ function useToolFile({ file: path, cursor, n }: TranscriptItem) {
   return { file, ...useNamedFileActions(file, null) };
 }
 
+/** What a call's line says (callLine.ts): a command by what its agent said it's for, with the
+ *  command after it, or in its place what went wrong (`why`). */
+function CallWords({ item, why }: { item: TranscriptItem; why: string | null }) {
+  const { words, command, about } = callLine(item);
+  if (!command) return <Rich text={words} now={0} />;
+  if (!about)
+    return (
+      <>
+        {words}
+        <code className="ca-ic">{command}</code>
+      </>
+    );
+  return (
+    <>
+      <span className="ca-thread-toolabout">
+        <Rich text={words} now={0} />
+      </span>{' '}
+      {why ? <span className="ca-thread-toolwhy">{why}</span> : <code className="ca-thread-toolcmd">{command}</code>}
+    </>
+  );
+}
+
+/** Where a call stands, at the end of its line. In a compact list its mark at the line's start
+ *  says it's running or went wrong, so the end only says the code it exited with. */
+function CallStatus({ state, failed, code, finished, compact }: { state: CallState; failed: boolean; code: string | null; finished: boolean; compact: boolean }) {
+  if (state === 'running') return compact ? null : <StatusGlyph status="working" size={11} />;
+  if (state === 'asks') return <span className="ca-thread-asks">Waiting for you</span>;
+  if (state === 'unrun')
+    return (
+      <span className="ca-meta ca-thread-unrun" title="Its turn ended before this call ran or finished">
+        No result
+      </span>
+    );
+  if (failed && compact) return code ? <span className="ca-meta ca-thread-exit">exit {code}</span> : null;
+  if (failed) return <Icon name="x" size={12} stroke={2.25} title="Failed" />;
+  return !compact && finished ? <Icon name="check" size={12} stroke={2.25} title="Done" /> : null;
+}
+
+/** The mark a call's line starts with: what kind of call it is, or in a compact list that it's
+ *  running or went wrong. */
+function callGlyph(item: TranscriptItem, state: CallState, failed: boolean, compact: boolean) {
+  if (compact && state === 'running') return <StatusGlyph status="working" size={12} />;
+  if (compact && failed && state === 'done') return <Icon name="x" size={13} stroke={2.25} title="Failed" />;
+  return <Icon name={item.questions?.length ? 'help' : item.sent ? 'paperclip' : toolIcon(item.text)} size={13} />;
+}
+
 function ToolLineView({ item, result, state, compact = false, onOpen }: { item: TranscriptItem; result?: TranscriptItem; state: CallState; compact?: boolean; onOpen?: () => void }) {
   const questions = item.questions?.length ? item.questions : null;
   // Questions it waits on you for show without a click, unless the reply area below shows them.
@@ -237,6 +283,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   const outputItem = item.output != null ? item : result?.output != null ? result : undefined;
   const output = outputItem?.output;
   const failed = item.failed || !!result?.failed;
+  const wrong = useMemo(() => (failed ? whyFailed(output) : null), [failed, output]);
   const detail = questions || item.input || output;
   const link = item.link ?? result?.link;
   // The file it read or changed, by its name in the line, which opens it on a click and offers
@@ -244,23 +291,10 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   // said it's there, and until then, or from before it could, it's only named.
   const files = useToolFile(item);
   const { file } = files;
-  const named = item.file && !questions ? fileInLine(item.text, item.file) : null;
-  const glyph = <Icon name={questions ? 'help' : item.sent ? 'paperclip' : toolIcon(item.text)} size={13} />;
-  const status =
-    state === 'running' ? (
-      <StatusGlyph status="working" size={11} />
-    ) : state === 'asks' ? (
-      <span className="ca-thread-asks">Waiting for you</span>
-    ) : state === 'unrun' ? (
-      <span className="ca-meta ca-thread-unrun" title="Its turn ended before this call ran or finished">
-        No result
-      </span>
-    ) : failed ? (
-      <Icon name="x" size={12} stroke={2.25} title="Failed" />
-    ) : !compact && (result || item.output != null) ? (
-      <Icon name="check" size={12} stroke={2.25} title="Done" />
-    ) : null;
-  const chevron = detail && <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />;
+  const named = item.file && !questions ? fileLine(item, item.file) : null;
+  const glyph = callGlyph(item, state, failed, compact);
+  const status = <CallStatus state={state} failed={failed} code={wrong?.code ?? null} finished={!!result || item.output != null} compact={compact} />;
+  const chevron = detail && <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} className="ca-thread-toolchev" />;
   // The file's name as it's called, between the words around it in the line.
   const parts = (name: ReactNode) =>
     named && (
@@ -276,7 +310,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
     );
   if (item.sent && presentsFiles(item, result, state)) return <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} />;
   return (
-    <div className={cx('ca-thread-tool', compact && 'is-compact', failed && 'is-failed', state === 'asks' && 'is-asks')}>
+    <div className={cx('ca-thread-tool', compact && 'is-compact', open && 'is-open', failed && 'is-failed', state === 'asks' && 'is-asks', state === 'running' && 'is-running')}>
       {named && file ? (
         // Two things to do, each a control of its own: the name opens the file, the chevron the
         // call's input and output, as a click anywhere else on the line does too (on one with
@@ -309,7 +343,9 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       ) : (
         <button type="button" className="ca-thread-toolhead" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)}>
           {glyph}
-          <span className="ca-thread-toollabel">{named ? parts(<code className="ca-ic">{named.name}</code>) : questions ? <MarkdownLine text={questionsLine(questions)} /> : <Rich text={item.text} now={0} />}</span>
+          <span className={cx('ca-thread-toollabel', !!item.about && 'is-about')}>
+            {named ? parts(<code className="ca-ic">{named.name}</code>) : questions ? <MarkdownLine text={questionsLine(questions)} /> : <CallWords item={item} why={wrong?.line ?? null} />}
+          </span>
           {status}
           {chevron}
         </button>
@@ -343,29 +379,59 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   );
 }
 
+/** The line a compact run folds into: what its calls did, in the agent's own words for them
+ *  (callLine.ts `phrasesOf`), how many failed and how many there are. Opened, the calls under it
+ *  say what they did. A run whose commands don't say what they're for has its count to say. */
+function CompactRunHead({ calls, open, onToggle }: { calls: ToolCall[]; open: boolean; onToggle: () => void }) {
+  const phrases = useMemo(() => phrasesOf(calls), [calls]);
+  const failed = calls.filter(callFailed).length;
+  const count = `${calls.length} ${calls.length === 1 ? 'step' : 'steps'}`;
+  return (
+    <button type="button" className="ca-thread-runhead is-compact" aria-expanded={open} onClick={onToggle}>
+      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} className="ca-thread-runchev" />
+      {phrases.length === 0 ? (
+        <span className="ca-thread-runlabel">{summarizeTools(calls)}</span>
+      ) : open ? (
+        <span className="ca-thread-runlabel">{count}</span>
+      ) : (
+        <>
+          <span className="ca-thread-runlabel">
+            {phrases.map((p, i) => (
+              <Fragment key={i}>
+                {i > 0 && <span className="ca-thread-rundot"> · </span>}
+                <Rich text={p} now={0} />
+              </Fragment>
+            ))}
+          </span>
+          <span className="ca-thread-runcount" title={count}>
+            {failed > 0 && `${failed} failed · `}
+            {calls.length}
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
 function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls: ToolCall[]; stateOf: (it: TranscriptItem) => CallState; inBox: (it: TranscriptItem) => boolean; compact?: boolean; onOpen?: () => void }) {
   // Folded until you open it, or while ⌘F finds one of the calls it folds away; a click says
   // which from then on.
   const [opened, setOpen] = useState<boolean | null>(null);
   const last = calls[calls.length - 1];
   const lastState = stateOf(last.item);
-  // In compact / folded modes, a finished run collapses all its calls into one plain-English
-  // summary line; only a call running, waiting on you, or left without its result as its turn
-  // ended stays exposed underneath it, rather than be counted among what ran.
+  // In compact / folded modes, a finished run is one line saying what its calls did; only a call
+  // running, waiting on you, or left without its result as its turn ended stays exposed
+  // underneath it, rather than be counted among what ran.
   const exposeLast = !compact || lastState === 'running' || lastState === 'asks' || lastState === 'unrun';
-  const folded = exposeLast ? calls.slice(0, -1) : calls;
+  const folded = useMemo(() => (exposeLast ? calls.slice(0, -1) : calls), [calls, exposeLast]);
   const finding = useContext(FindContext);
   const open = opened ?? (!!finding && folded.some((c) => says(finding, shownText(c.item))));
   const names = [...new Set(folded.map((c) => c.item.text.split(' · ')[0]))].slice(0, 4).join(', ');
-  const failed = folded.filter((c) => c.item.failed || c.result?.failed).length;
+  const failed = folded.filter(callFailed).length;
   return (
     <div className={cx('ca-thread-run', compact && 'is-compact')}>
       {compact ? (
-        <button type="button" className="ca-thread-runhead is-compact" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name={summaryIcon(folded)} size={13} />
-          <span className="ca-thread-runlabel">{summarizeTools(folded)}</span>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} className="ca-thread-runchev" />
-        </button>
+        <CompactRunHead calls={folded} open={open} onToggle={() => setOpen(!open)} />
       ) : (
         <button type="button" className="ca-thread-runhead" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
@@ -386,6 +452,23 @@ function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls
       {/* Keyed, so a call that comes in after it starts as its own line, not as this one was left. */}
       {exposeLast && !inBox(last.item) && <ToolLine key={keyOf(last.item)} item={last.item} result={last.result} state={lastState} compact={compact} onOpen={onOpen} />}
     </div>
+  );
+}
+
+/** A row of calls, and `at`, when what they follow was said, where that goes under them rather than
+ *  under the words (turnFolds.ts `feetOf`). */
+export function WithWhen({ at, now, children }: { at: number | undefined; now: number; children: ReactNode }) {
+  return (
+    <>
+      {children}
+      {at !== undefined && at > 0 && (
+        <div className="ca-thread-meta is-under">
+          <span className="ca-meta" title={absolute(at)}>
+            {agoPhrase(at, now)}
+          </span>
+        </div>
+      )}
+    </>
   );
 }
 

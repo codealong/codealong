@@ -6,7 +6,7 @@
 
 import { plainDirectives } from './directives';
 import { BOLD, BOLD_UNDER, ITALIC } from './emphasis';
-import { fileInLine } from './filePaths';
+import { callLine, fileLine } from './callLine';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN } from './math';
 import { plainReview } from './reviewReply';
 import type { TranscriptItem } from './types';
@@ -127,12 +127,15 @@ export function shownText(it: TranscriptItem): string {
   }
 }
 
-/** A call's line as it shows, without a code span's marks, naming the file the call worked on
- *  as it's called, where its label doesn't name it (filePaths.ts `fileInLine`). */
+/** A call's line as it shows (callLine.ts), without a code span's marks, naming the file the call
+ *  worked on as it's called, where its label doesn't name it (filePaths.ts `fileInLine`). */
 function lineOf(it: TranscriptItem): string {
   const plain = (s: string) => s.replace(/`/g, '');
-  if (!it.file) return plain(it.text);
-  const { before, name, after } = fileInLine(it.text, it.file);
+  if (!it.file) {
+    const { words, command, about } = callLine(it);
+    return plain(words) + (about && command ? ' ' : '') + (command ?? '');
+  }
+  const { before, name, after } = fileLine(it, it.file);
   return plain(before) + name + plain(after);
 }
 

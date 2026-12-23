@@ -2,6 +2,7 @@
 // (SessionThread.tsx, toolDisplay.ts). Kept separate so SessionThread stays focused on rendering
 // and scroll management, and every folding rule is pinned by unit tests (turnFolds.test.ts).
 
+import { runsSubagent } from './callLine';
 import { shownText } from './threadFind';
 import type { Question, ToolDisplay, TranscriptItem } from './types';
 import { says } from './windowFind';
@@ -53,10 +54,6 @@ const ACTION_PRIORITY: Record<ActionKind, number> = {
   other: 6,
 };
 
-/** Whether a tool, by its name, runs a subagent. Claude Code's TaskUpdate, TaskStop and TaskCreate
- *  keep its task list and its background work, and ListAgents only lists: none of them runs one. */
-export const runsSubagent = (name: string) => /^(task|agent)$|sub_?agent|spawn_?agent/i.test(name);
-
 /** Classifies a tool call by the tool name at the start of its label (`Bash · ...`). */
 export function classifyTool(text: string): ActionKind {
   const name = text.split(' · ')[0].trim().toLowerCase();
@@ -67,29 +64,6 @@ export function classifyTool(text: string): ActionKind {
   if (/grep|glob|search|find/.test(name)) return 'search';
   if (/read|view/.test(name)) return 'read';
   return 'other';
-}
-
-/** The icon for a summarized group of tool calls, by its highest-priority action kind. */
-export function summaryIcon(calls: ToolCall[]): string {
-  let best: ActionKind = 'other';
-  for (const c of calls) {
-    const k = classifyTool(c.item.text);
-    if (ACTION_PRIORITY[k] < ACTION_PRIORITY[best]) best = k;
-  }
-  switch (best) {
-    case 'edit':
-      return 'code';
-    case 'command':
-      return 'terminal';
-    case 'agent':
-      return 'sparkles';
-    case 'search':
-      return 'search';
-    case 'read':
-      return 'file';
-    default:
-      return 'bolt';
-  }
 }
 
 function actionCount(kind: ActionKind, calls: ToolCall[]): number {
@@ -174,6 +148,23 @@ export function formatWorked(ms: number): string | null {
   return rem > 0 ? `${hours}h ${rem}m` : `${hours}h`;
 }
 
+/** The failed calls its agent went on from: it said or ran something after them in their turn, as
+ *  it did after nearly every one (1,029 of 1,052 in 700 of one Mac's conversations, 2026-12-23).
+ *  One its turn stops at, or that the turn under way is still at, isn't. */
+function gotPast(items: TranscriptItem[]): Set<TranscriptItem> {
+  const past = new Set<TranscriptItem>();
+  let more = false;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === 'result' ? hasAnswers(it) : it.kind !== 'agent' && it.kind !== 'tool') more = false;
+    else if (it.kind !== 'result') {
+      if (more) past.add(it);
+      more = true;
+    }
+  }
+  return past;
+}
+
 /** Joins tool results to their calls, folds consecutive tool runs according to `mode`, and places
  *  your answers to questions where you gave them. */
 export function rowsOf(items: TranscriptItem[], mode: ToolDisplay = 'detailed'): BaseRow[] {
@@ -182,7 +173,9 @@ export function rowsOf(items: TranscriptItem[], mode: ToolDisplay = 'detailed'):
   const asked = new Map<string, Question[]>();
   const rows: BaseRow[] = [];
   const foldAt = mode === 'detailed' ? FOLD_AT_DETAILED : FOLD_AT_COMPACT;
-  const separateFailed = mode !== 'detailed';
+  // A failed call is on a line of its own in zen, which shows no other, and elsewhere until its
+  // agent goes on from it; then its run says how many failed, and has it.
+  const past = mode === 'zen' ? null : gotPast(items);
   let run: ToolCall[] = [];
   const flush = () => {
     if (run.length >= foldAt) rows.push({ kind: 'tools', calls: run });
@@ -200,9 +193,8 @@ export function rowsOf(items: TranscriptItem[], mode: ToolDisplay = 'detailed'):
     if (it.kind === 'tool') {
       const call: ToolCall = { item: it, result: it.id ? results.get(it.id) : undefined };
       if (it.id && it.questions?.length) asked.set(it.id, it.questions);
-      // A call that made a page, sent you files, or asked you questions stays in view; in compact,
-      // folded and zen modes, failed calls stay out of a run fold too so errors are never hidden.
-      if (isPinnedCall(call) || (separateFailed && callFailed(call))) {
+      // A call that made a page, sent you files, or asked you questions stays in view.
+      if (isPinnedCall(call) || (mode !== 'detailed' && callFailed(call) && !past?.has(it))) {
         flush();
         rows.push({ kind: 'item', ...call });
       } else run.push(call);
@@ -220,11 +212,11 @@ const isBoundary = (r: ThreadRow): boolean =>
 
 const boundaryAt = (r: ThreadRow): number => (r.kind === 'answers' ? r.result.at : r.kind === 'item' ? r.item.at : 0);
 
-const rowHasFailure = (r: ThreadRow): boolean =>
-  r.kind === 'tools' ? r.calls.some(callFailed) : r.kind === 'item' && r.item.kind === 'tool' && callFailed({ item: r.item, result: r.result });
-
-const isPinnedInTurn = (r: ThreadRow): boolean =>
-  r.kind === 'item' && r.item.kind === 'tool' && (isPinnedCall({ item: r.item, result: r.result }) || callFailed({ item: r.item, result: r.result }));
+const isPinnedInTurn = (r: ThreadRow, zen: boolean): boolean => {
+  if (r.kind !== 'item' || r.item.kind !== 'tool') return false;
+  const call = { item: r.item, result: r.result };
+  return isPinnedCall(call) || (zen && callFailed(call));
+};
 
 function callsIn(rows: ThreadRow[]): ToolCall[] {
   const out: ToolCall[] = [];
@@ -235,9 +227,8 @@ function callsIn(rows: ThreadRow[]): ToolCall[] {
   return out;
 }
 
-function firstKey(rows: ThreadRow[]): string {
-  const r = rows[0];
-  if (!r) return 'empty';
+/** A row's key among its conversation's: its first item's. */
+export function rowKey(r: ThreadRow): string {
   if (r.kind === 'tools') return itemKey(r.calls[0].item);
   if (r.kind === 'answers') return itemKey(r.result);
   if (r.kind === 'item') return itemKey(r.item);
@@ -279,12 +270,13 @@ function makeTurnFold(rows: ThreadRow[], startAt: number, endAt: number, hidden:
     const updates = rows.filter((r) => r.kind === 'item' && r.item.kind === 'agent').length;
     summary = updates === 1 ? '1 earlier update' : `${updates} earlier updates`;
   }
-  return { kind: 'turn', id: `turn:${firstKey(rows)}`, rows, calls: calls.length, summary, took, hidden };
+  return { kind: 'turn', id: `turn:${rowKey(rows[0])}`, rows, calls: calls.length, summary, took, hidden };
 }
 
 /** Folds completed turns' intermediate tool calls and narration into a single expandable row above
- *  the turn's final reply (`folded` mode) or hides them until ⌘F matches (`zen` mode). Active
- *  turns, failed turns (in `folded` mode), questions, artifacts, and sent files stay unfolded. */
+ *  the turn's final reply (`folded` mode, its line saying how many calls failed) or hides them until
+ *  ⌘F matches (`zen` mode, where a failed call stays in view). Active turns, turns that ended without
+ *  a reply, questions, artifacts, and sent files stay unfolded. */
 export function foldTurns(
   rows: ThreadRow[],
   opts: { mode: ToolDisplay; active: boolean; undrawn?: (it: TranscriptItem) => boolean },
@@ -302,11 +294,6 @@ export function foldTurns(
     if (seg.length === 0) return;
     // Never fold an active turn at the end of the conversation.
     if (isLast && opts.active) {
-      out.push(...seg);
-      return;
-    }
-    // In folded mode, a turn with any failed tool call stays expanded so errors are immediately clear.
-    if (opts.mode === 'folded' && seg.some(rowHasFailure)) {
       out.push(...seg);
       return;
     }
@@ -329,7 +316,7 @@ export function foldTurns(
           chunk = [];
         };
         for (const r of seg) {
-          if (isPinnedInTurn(r)) {
+          if (isPinnedInTurn(r, hidden)) {
             flushChunk();
             out.push(r);
           } else chunk.push(r);
@@ -362,7 +349,7 @@ export function foldTurns(
     };
 
     for (const r of before) {
-      if (isPinnedInTurn(r)) {
+      if (isPinnedInTurn(r, hidden)) {
         flushChunk(0);
         out.push(r);
       } else {
@@ -375,7 +362,7 @@ export function foldTurns(
     if (after.length > 0) {
       if (opts.mode === 'zen') {
         for (const r of after) {
-          if (isPinnedInTurn(r)) out.push(r);
+          if (isPinnedInTurn(r, hidden)) out.push(r);
           else out.push(makeTurnFold([r], 0, 0, true));
         }
       } else {
@@ -394,6 +381,23 @@ export function foldTurns(
   }
   emitSegment(rows.slice(segStart), true);
   return out;
+}
+
+/** Where each run of messages says when (`footed`: its last message's key to the time), with one
+ *  whose calls follow it under the calls instead: they're what it said it was doing, so they go
+ *  right under it. Keyed by row (`rowKey`). Not `open`'s, a message a reply streaming in goes on from. */
+export function feetOf(rows: ThreadRow[], footed: ReadonlyMap<string, number>, open: string | null = null): Map<string, number> {
+  const feet = new Map<string, number>();
+  const isCalls = (r: ThreadRow | undefined) => r?.kind === 'tools' || (r?.kind === 'item' && r.item.kind === 'tool');
+  rows.forEach((r, i) => {
+    if (r.kind === 'turn') feetOf(r.rows, footed, open).forEach((at, key) => feet.set(key, at));
+    const at = r.kind === 'item' || r.kind === 'answers' ? footed.get(rowKey(r)) : undefined;
+    if (at === undefined || rowKey(r) === open) return;
+    let under = i;
+    if (r.kind === 'item' && r.item.kind === 'agent') while (isCalls(rows[under + 1])) under += 1;
+    feet.set(rowKey(rows[under]), at);
+  });
+  return feet;
 }
 
 /** Label shown on a collapsed turn fold row: `Worked for 2m · Ran 19 commands`. */
