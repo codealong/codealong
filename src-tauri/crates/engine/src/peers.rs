@@ -410,6 +410,10 @@ struct State {
     /// connection it has. Kept across its connections, so an answer it asked for goes on reaching
     /// it after it comes back.
     sides_asked: HashMap<String, HashSet<String>>,
+    /// The Macs, by key, one of whose windows has asked to read here (`actions::asked_by_window`):
+    /// the side conversations and terminals each is sent as they change go to its windows, which
+    /// are yours, so a boundary group keeps none from it. Kept as `sides_asked` is.
+    by_window: HashSet<String>,
     /// The terminals here linked devices watch, and their frames waiting to go (terms.rs).
     terminals: terms::Watches,
     /// Active remote `archived_sessions` caller batches (bounded non-blockingly by `ARCHIVED_RPC_MAX`).
@@ -1133,6 +1137,7 @@ impl Inner {
         self.change_linked(st, |linked| linked.retain(|l| l.key != key))?;
         st.replicas.remove(key);
         st.sides_asked.remove(key);
+        st.by_window.remove(key);
         st.terminals.forget(key);
         if let Some(c) = st.conns.get_mut(key) {
             c.outbox.set_trusted(false);
@@ -1210,7 +1215,7 @@ fn feed_loop(inner: Arc<Inner>) {
                 let Some(&watches) = linked.get(key) else { continue };
                 for s in streams.iter().filter(|s| conn.watching.contains(&s.key) && allow(watches, &s.key)) { let _ = conn.tx.send(Msg::Stream(s.clone())); }
                 let Some(asked) = st.sides_asked.get(key).filter(|_| conn.knows.iter().any(|k| k == peerproto::SIDES)) else { continue };
-                for s in sides.iter().filter(|s| asked.contains(&s.key) && allow(watches, &s.key)) { let _ = conn.tx.send(Msg::Side(s.clone())); }
+                for s in sides.iter().filter(|s| asked.contains(&s.key) && allow(watches || st.by_window.contains(key), &s.key)) { let _ = conn.tx.send(Msg::Side(s.clone())); }
             }
         }
 
@@ -3071,6 +3076,66 @@ mod tests {
         until("the new connection", || serial(&b) != before && serial(&b).is_some());
         b.peers.side(&Side { turns: vec![SideTurn { question: "And now?".into(), answer: "Still.".into(), ..Default::default() }], ..side("") });
         until("what it said since", || a.sides.lock().unwrap().iter().any(|s| s.turns[0].answer == "Still."));
+        for m in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&m.dir);
+        }
+    }
+
+    /// A boundary group's session on another Mac is read in this Mac's windows, which say it's you
+    /// asking, and what's said on the side there comes back to them. An agent's command here, or a
+    /// Mac from before that says nothing, is answered as one outside the group is.
+    #[test]
+    fn a_boundary_groups_session_on_another_mac_is_read_in_your_windows_and_not_by_an_agent() {
+        use crate::actions::{run, run_as, run_on, From, On};
+        use codealong_peer::api::{self, SideTurn};
+        let a = device("Book", vec![]);
+        let walled = "claude:work:s2";
+        let b = device("Mini", vec![lane("/Users/sam/app", vec![Session { account: "work".into(), ..session(walled, Status::Needs) }])]);
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        *b.peers.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
+        join(&a, &b);
+        link(&a, &b);
+        let (short, book) = (short_of(&key_of(&b)).to_string(), key_of(&a));
+        until("the Mini's hello", || a.peers.knows(&short, peerproto::SIDES) == Some(true));
+        let (engine, key) = (crate::engine::Handle::over(Board::default()), peerfeed::remote_key(&short, walled));
+        let yours = |method: &str| b.asked.lock().unwrap().iter().rfind(|(m, _)| m == method).unwrap().1["watching"].clone();
+        let follows = || b.peers.0.lock().sides_asked.get(&book).is_some_and(|k| k.contains(walled));
+
+        // An agent's command, one no session was found for, and a Mac from before.
+        for from in [From::Command(Some("claude:claude:s1".into())), From::Command(None)] {
+            run_as(&engine, &a.peers, &from, api::SESSION_PAGE, On::Key(&key), json!({ "byWindow": true })).unwrap();
+            assert_eq!(yours(api::SESSION_PAGE), json!(false), "{from:?}, whatever it says of itself");
+        }
+        a.peers.ask(&short, api::SIDE_GET, json!({ "key": walled }), Duration::from_secs(5)).unwrap();
+        assert_eq!((yours(api::SIDE_GET), follows()), (json!(false), false));
+
+        // Your windows, for the session and for a bot.
+        run(&engine, &a.peers, api::SESSION_PAGE, &key, json!({})).unwrap();
+        run_on(&engine, &a.peers, api::BOT_CONVERSATION, Some(&short), json!({ "bot": "b-1" })).unwrap();
+        run(&engine, &a.peers, api::SIDE_GET, &key, json!({})).unwrap();
+        assert_eq!((yours(api::SESSION_PAGE), yours(api::BOT_CONVERSATION), yours(api::SIDE_GET), follows()), (json!(true), json!(true), json!(true), true));
+        // What goes to the windows goes on being sent, over the next connection too.
+        let side = |answer: &str| Side { id: "7-1".into(), key: walled.into(), turns: vec![SideTurn { question: "Why?".into(), answer: answer.into(), ..Default::default() }], running: true, ..Default::default() };
+        let came = |answer: &str| a.sides.lock().unwrap().iter().any(|s| s.key == key && s.turns[0].answer == answer);
+        b.peers.side(&side("Because"));
+        until("the answer", || came("Because"));
+        let serial = || b.peers.0.lock().conns.values().next().map(|c| c.serial);
+        let before = serial();
+        join(&a, &b);
+        until("the new connection", || serial() != before && serial().is_some());
+        b.peers.side(&side("Still"));
+        until("what it said since", || came("Still"));
+
+        // Unlinked, nothing of that is kept for it.
+        a.peers.unlink(&key_of(&b));
+        until("the Mini to forget the Book", || b.peers.view().devices.is_empty());
+        assert!(!follows() && b.peers.0.lock().by_window.is_empty());
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }

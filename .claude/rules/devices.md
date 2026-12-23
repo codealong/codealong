@@ -123,6 +123,18 @@ keeps a whole screen for a second window (remote_terminals.rs). Its windows show
 for a Mac with remote control on (terminals.ts `theirsShown`): watching alone is a Read there, but
 a drawer sizes and focuses what it shows, which that Mac would refuse.
 
+## Reading a boundary group's session from another Mac
+
+A boundary group keeps its sessions from agents, and a request from another Mac may be an agent's. So
+that Mac says when one of its windows asks: `actions.rs` `say_whose` puts `byWindow` in the reads
+`windows_read` lists, for `From::Here` alone, and takes it out of anything the command sends
+(`command_may_ask` refuses it by hand). `peers/answer.rs` answers a marked read as it answers a
+phone's; an unmarked one, from the command or a build from before, stays outside every group.
+`State::by_window` lets the side conversations and terminal frames that Mac follows go on to it.
+The feed is one for the whole Mac, its command included, so it's still veiled, as search and archived
+sessions are. A listening with another Mac's ear is held to the group as before (farear.rs
+`may_show`). Asked 2026-12-23: the boundary needn't hold between your own Macs' windows.
+
 ## Listening with another Mac's ear
 
 A session on one Mac listens to a meeting heard by another (`crates/engine/src/farear.rs`,

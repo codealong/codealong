@@ -277,8 +277,9 @@ pub enum From {
     /// here to finish.
     Device,
     /// A linked phone or tablet, which only watches (`Linked::watches`): it runs no agents, so
-    /// what it sends is yours, as a window's is. Otherwise as a device: nothing is left for
-    /// someone here to finish.
+    /// what it sends is yours, as a window's is; and a read that one of another Mac's windows asks
+    /// for (`asked_by_window`), yours too. Otherwise as a device: nothing is left for someone here
+    /// to finish.
     Phone,
     /// The `codealong` command on this device, where an agent may have typed it: with the key
     /// of the session that ran it, when the command found one. It gets what a window has less
@@ -850,8 +851,36 @@ fn ask_there(peers: &Peers, req: &Request, from: &From, device: &str, own: &str,
         return Err(format!("Update Codealong on {} {why}", peers.name(device)));
     }
     let mut params = (req.there)(params, own)?;
+    say_whose(&mut params, req.name, from);
     carry_images(peers, req, device, &mut params)?;
     (req.back)(ask(peers, req, device, params)?, device)
+}
+
+/// What a Mac says in a read of another's session that one of its windows asks for (`WINDOWS_READ`):
+/// it's you at that Mac, not an agent there, so a boundary group keeps nothing from it, as it keeps
+/// nothing from your phone (peers/answer.rs). One that doesn't say it, the command's or a Mac's from
+/// before, reads as an agent's may.
+const BY_WINDOW: &str = "byWindow";
+
+/// The reads a Mac's windows make of another Mac's sessions and bots as you do there. Not a
+/// listening with this Mac's ear, whose notes farear.rs holds to the group itself.
+fn windows_read(name: &str) -> bool {
+    name == api::BOT_CONVERSATION || terminals::TYPED.contains(&name) || (READS_TEXT.contains(&name) && ![api::SESSION_LISTEN, api::LISTENING_TAIL, HANDOFF].contains(&name))
+}
+
+/// Says in what another Mac is asked whether a window here asks it (`BY_WINDOW`), whatever the
+/// params that came with it said.
+fn say_whose(params: &mut Value, name: &str, from: &From) {
+    let Value::Object(m) = params else { return };
+    m.remove(BY_WINDOW);
+    if matches!(from, From::Here) && windows_read(name) {
+        m.insert(BY_WINDOW.into(), Value::Bool(true));
+    }
+}
+
+/// Whether another Mac's request is a read one of its windows asked for (`BY_WINDOW`).
+pub(crate) fn asked_by_window(name: &str, params: &Value) -> bool {
+    windows_read(name) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
 }
 
 /// Has the images a prompt for another device refers to kept there before it goes
@@ -946,6 +975,9 @@ fn elsewhere(req: &Request, from: &From) -> Result<(), String> {
 /// checking a link by hand): what it may ask for about a session here, and what it may have
 /// another device do. A request this table doesn't know is the other device's to refuse.
 pub fn command_may_ask(name: &str, params: &Value) -> Result<(), String> {
+    if params.get(BY_WINDOW).is_some() {
+        return Err(format!("Only Codealong's windows say {BY_WINDOW}: leave it out."));
+    }
     if name == api::SESSION_FORK || name == api::SESSION_EDIT {
         return Err("Use `codealong session fork` so the session's automation setting is checked before forwarding.".into());
     }
@@ -995,8 +1027,9 @@ pub(crate) const READS_TEXT: [&str; 22] = [api::SESSION_FILES, api::SESSION_FILE
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which
 /// session ran it, or by another of your Macs, where an agent may have asked and this Mac's
-/// boundaries mean nothing. The windows here and your phone are the person's own. (Moving a
-/// conversation to another account is the windows' alone, `move_in_windows`.)
+/// boundaries mean nothing. The windows here, your phone, and another Mac's windows, which say so
+/// (`BY_WINDOW`), are the person's own. (Moving a conversation to another account is the windows'
+/// alone, `move_in_windows`.)
 /// Whether `from` is an untrusted/restricted reader that requires boundary-group checks:
 /// another linked Mac (`Device`) or an identified agent command (`Command(Some(_))`).
 /// The user's own UI (`Here`), trusted phone (`Phone`), and unidentified user CLI (`Command(None)`)
@@ -1179,11 +1212,12 @@ pub fn typed<T: DeserializeOwned>(v: Value) -> Result<T, String> {
 pub const UNKNOWN: &str = "doesn't know how to";
 
 /// Answers a linked device's request (peers.rs has checked it may make it) as a window's would be.
-/// `watching`: the device only watches (a phone), so what it sends is yours.
-pub fn answer(engine: &Handle, name: &str, params: Value, watching: bool) -> Result<Value, String> {
+/// `yours`: the device only watches (a phone), or one of its windows asks (`asked_by_window`), so
+/// what it sends is yours.
+pub fn answer(engine: &Handle, name: &str, params: Value, yours: bool) -> Result<Value, String> {
     let req = find(name).filter(|r| r.only_here.is_none()).ok_or_else(|| format!("Codealong on this device {UNKNOWN} {name} yet; update it here."))?;
     let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
-    let from = if watching { From::Phone } else { From::Device };
+    let from = if yours { From::Phone } else { From::Device };
     boundary_may(engine, &from, name, &key)?;
     (req.here)(engine, &Call { key: &key, params: &params, from: &from })
 }
@@ -3372,6 +3406,29 @@ mod tests {
         // Trusted local window (`From::Here`) and paired phone (`From::Phone`) are allowed.
         assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Here, &key).is_ok());
         assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Phone, &key).is_ok());
+    }
+
+    /// A window here says so in what it reads on another Mac, and nothing else can: not the
+    /// command, by itself or by hand (`device-ask`), nor a request that isn't a window's read.
+    #[test]
+    fn only_a_window_says_a_read_of_another_mac_is_yours() {
+        let said = |name: &str, from: &From, params: Value| {
+            let mut params = params;
+            say_whose(&mut params, name, from);
+            asked_by_window(name, &params)
+        };
+        let agent = From::Command(Some("claude:home:s1".into()));
+        for name in [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_PENDING, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_INPUT, api::BOT_CONVERSATION] {
+            assert!(said(name, &From::Here, json!({ "key": "k" })), "{name}");
+            for from in [&agent, &From::Command(None)] {
+                assert!(!said(name, from, json!({ "key": "k", BY_WINDOW: true })), "{name} from {from:?}");
+            }
+            assert!(!asked_by_window(name, &json!({ "key": "k" })), "{name} from a Mac that doesn't say");
+            assert!(command_may_ask(name, &json!({ "key": "k", BY_WINDOW: true })).unwrap_err().contains("Only Codealong's windows"), "{name}");
+        }
+        for name in [api::SEARCH, api::ARCHIVED_SESSIONS, api::SESSION_SEND, api::SESSION_LISTEN, api::LISTENING_TAIL, HANDOFF] {
+            assert!(!said(name, &From::Here, json!({})) && !asked_by_window(name, &json!({ BY_WINDOW: true })), "{name}");
+        }
     }
 
     /// A conversation moved out of a boundary group stays in it while the copy shows the record

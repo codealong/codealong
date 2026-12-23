@@ -100,8 +100,9 @@ pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, Strin
 }
 
 /// A page of a bot's conversation, as `reader` may have it: none for you (at a window here or
-/// on your phone), as the windows read it. One a boundary group keeps out (another machine, which
-/// reads as from outside every group: actions.rs `boundary_reader_for`) is refused every page of
+/// on your phone, or at another machine's: actions.rs `asked_by_window`), as the windows read it.
+/// One a boundary group keeps out (another machine's command, which reads as from outside every
+/// group: actions.rs `boundary_reader_for`) is refused every page of
 /// it where the bot runs in a group or ran in one before (`bots::kept_out`), or any of its
 /// conversation is of a session that did: what you wrote to it is noted to no session, and can
 /// answer one inside a group word for word. Without `updates`, it's cut from the conversation

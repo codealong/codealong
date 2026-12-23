@@ -147,24 +147,28 @@ impl Inner {
     /// at once while any does (actions/terminals.rs), which checks it's the session's.
     pub(super) fn watch_terminal(&self, device: &str, serial: u64, params: Value) -> Result<(), String> {
         let p = codealong_peer::api::params::TerminalWatch::deserialize(&params).map_err(|e| format!("The request doesn't read: {e}"))?;
-        let watching = {
-            let st = self.lock();
+        let by_window = crate::actions::asked_by_window(codealong_peer::api::TERMINAL_WATCH, &params);
+        let yours = {
+            let mut st = self.lock();
             let Some(c) = st.conns.get(device).filter(|c| c.serial == serial && Self::is_linked(&st, device)) else {
                 return Err(format!("{} isn't linked with this device.", self.my_name(&st)));
             };
             if !c.knows.iter().any(|k| k == peerproto::TERMINALS) {
                 return Err("Update Codealong on this device to watch a terminal from it.".into());
             }
-            st.linked.iter().find(|l| l.key == device).is_some_and(Linked::watches)
+            if by_window {
+                st.by_window.insert(device.to_string());
+            }
+            by_window || st.linked.iter().find(|l| l.key == device).is_some_and(Linked::watches)
         };
-        self.may_read_session(watching, &p.key)?;
+        self.may_read_session(yours, &p.key)?;
         // Read as the session it's under too, when that's another's (actions/terminals.rs).
         let owner = crate::terminals::list().into_iter().find(|g| g.id == p.id).map(|g| g.session).filter(|s| !s.is_empty() && *s != p.key);
         let sessions = std::iter::once(p.key.clone()).chain(owner).collect();
         // Noted before the terminal's asked for a whole frame, so that frame isn't missed.
         let any = self.lock().terminals.on_watch(device, serial, &p.id, p.on.then_some(sessions), Instant::now());
         let on = codealong_peer::api::params::TerminalWatch { on: any, ..p.clone() };
-        let asked = (self.hooks.answer)(codealong_peer::api::TERMINAL_WATCH, serde_json::to_value(on).unwrap_or_default(), watching).map(|_| ());
+        let asked = (self.hooks.answer)(codealong_peer::api::TERMINAL_WATCH, serde_json::to_value(on).unwrap_or_default(), yours).map(|_| ());
         if asked.is_err() && p.on {
             self.lock().terminals.on_watch(device, serial, &p.id, None, Instant::now());
         }
@@ -172,11 +176,12 @@ impl Inner {
     }
 
     /// Sends each connection the frames due to it, and says how long until the next are due: to
-    /// a device still linked, and to one whose reads are checked (another Mac) only while it may
-    /// read the sessions a terminal is under, as the replies streamed to it are.
+    /// a device still linked, and to one whose reads are checked (another Mac whose windows haven't
+    /// said they ask, `State::by_window`) only while it may read the sessions a terminal is under, as
+    /// the replies streamed to it are.
     pub(super) fn send_terminals<'a>(&'a self, mut st: MutexGuard<'a, State>, now: Instant) -> (MutexGuard<'a, State>, Option<Duration>) {
         let (due, next) = st.terminals.due(now);
-        let linked: HashMap<String, bool> = st.linked.iter().map(|l| (l.key.clone(), l.watches())).collect();
+        let linked: HashMap<String, bool> = st.linked.iter().map(|l| (l.key.clone(), l.watches() || st.by_window.contains(&l.key))).collect();
         let checked = if due.iter().any(|(device, ..)| linked.get(device) == Some(&false)) {
             drop(st);
             let checked = (self.config().ok(), (self.hooks.snapshot)());

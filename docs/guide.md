@@ -1103,9 +1103,9 @@ locally**, which opens a copy here, and **Save copy…** (**Save copies…** for
 asks where. While that machine is away the preview says since when, and shows the file once it's
 back. It hands over only what the session's own conversation names (a file it presented, linked or
 wrote as a path, one a call worked on, what's in a folder it named, and what a page or document it
-named names in turn), each checked there again as it's asked for, and nothing of a session a
-boundary group keeps from other machines. Copies are kept in Codealong's folder and cleared three
-days after they came.
+named names in turn), each checked there again as it's asked for. Of a session a boundary group keeps, it
+hands them over only to a window you open it in, not to an agent on the other machine. Copies are kept
+in Codealong's folder and cleared three days after they came.
 
 macOS protects some folders (Desktop, Documents, Downloads, another volume, iCloud Drive, another
 app's folder): reading a file there can bring up its question. So one shows with a lock, and isn't
@@ -4508,7 +4508,7 @@ members = [{ account = "claude-work" }]
   in the group. A session outside it gets the session's title, status, worktree, branch, PR and
   todos: `codealong sessions` and `changes` list it without its words, `sessions find` doesn't
   find it by what it said, and `session transcript`, `session pending` and a side question about
-  it are turned down, as they are when another of your Macs asks for them. What was sent to a bot
+  it are turned down, as they are when an agent on another of your Macs asks for them. What was sent to a bot
   of the group, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
   an outside session how many wait and why each came, not their words. An orchestrator that may run outside the group (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its
@@ -4519,7 +4519,11 @@ members = [{ account = "claude-work" }]
   you to say where it starts before it starts outside (*Bots*). A helper a member's session starts (`codealong start
   --helper`) starts in the group unless `--account` names where, and Codealong notes it when that
   may be outside. A start on the group itself, from the command or a schedule, lands only on a
-  member whose sign-in qualifies now. Codealong's windows show everything: they're yours.
+  member whose sign-in qualifies now. Codealong's windows show everything: they're yours, on
+  another of your Macs too, where opening the session or bot shows its conversation while its row
+  in the lists, search and the archived sessions there go without its words. That takes a Codealong
+  that has this on both; an older one there is refused. What you send from there goes to the session
+  where it runs, on its own account.
 - **One inside another.** A boundary group whose members are all in another boundary group is
   inside it: `vault-claude` with the two Claude Code accounts of `vault`'s three, say, so that a
   start on it lands only on those. A start on the inner group lands only on its own members whose
