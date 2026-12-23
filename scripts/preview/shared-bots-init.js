@@ -81,7 +81,7 @@
       if (args.change.kind === 'post') view.messages.push(post('new-' + view.messages.length, 'one', args.change.post.body, 0, args.change.post));
       return null;
     },
-    team_bots: function () { return JSON.parse(JSON.stringify({ teams: [{ project: 'Northwind', you: 'Alex' }], bots: bots })); },
+    team_bots: function () { return JSON.parse(JSON.stringify({ teams: [{ project: 'Northwind', room: 'room', you: 'Alex' }], bots: bots })); },
     team_bot_op: function (args) { window.sharedAsked.push(args.op); return ops[args.op.op](args.op); },
   });
 })();

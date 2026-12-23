@@ -84,7 +84,7 @@
       check('no note of its is ticked for you', notes2.length > 0 && !all('.ca-teambot-notes [aria-checked=true], .ca-teambot-notes input:checked').length);
       button(q('.ca-teambot'), 'Share with Northwind’s team').click();
       await until(function () { return q('[aria-label="Who has a copy"]'); }, 5000, 'it shared');
-      check('what’s shared is what’s left, the rest stays with your copy', last('share').prompt === 'You triage advisories.' && /northwind-api and tell Alex/.test(last('share').own) && last('share').memory.length === 0, JSON.stringify(last('share')));
+      check('what’s shared is what’s left, the rest stays with your copy', last('share').room === 'room' && last('share').prompt === 'You triage advisories.' && /northwind-api and tell Alex/.test(last('share').own) && last('share').memory.length === 0, JSON.stringify(last('share')));
       done();
     } catch (e) {
       stopped(e);

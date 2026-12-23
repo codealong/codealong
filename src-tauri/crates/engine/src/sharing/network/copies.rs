@@ -116,8 +116,9 @@ fn may_tell(cfg: &Config, account: Option<&str>) -> Result<()> {
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Op {
     /// Shares your bot with its project's team, yours its first copy: what everyone's copy is told,
-    /// what stays with yours, and what the team's memory starts with.
-    Share { bot: String, prompt: String, own: String, memory: Vec<String> },
+    /// what stays with yours, and what the team's memory starts with. `room` is the team's as you
+    /// were shown it: what's published can't be taken back.
+    Share { bot: String, room: String, prompt: String, own: String, memory: Vec<String> },
     /// Adds your copy, on this computer, of bot `id` that room `room`'s team shares: `bot` says
     /// where it works, what it runs on and what you add, and `version` the instructions you read.
     Add { room: String, id: String, version: String, bot: Box<Bot> },
@@ -144,7 +145,7 @@ impl Op {
 pub fn apply(engine: &Handle, op: Op, caller: Option<&str>) -> Result<Option<Bot>> {
     let cfg = config::current()?;
     match op {
-        Op::Share { bot, prompt, own, memory } => share(engine, &cfg, &bot, &prompt, &own, memory).map(Some),
+        Op::Share { bot, room, prompt, own, memory } => share(engine, &cfg, &bot, &room, &prompt, &own, memory).map(Some),
         Op::Add { room, id, version, bot } => add(engine, &cfg, &room, &id, &version, *bot).map(Some),
         Op::Settle { bot, version, accept } => settle(engine, &cfg, &bot, &version, accept).map(Some),
         Op::Stop { bot } => stop(engine, &cfg, &bot).map(Some),
@@ -257,7 +258,7 @@ pub fn list(engine: &Handle) -> Result<TeamBots> {
     let state = s.lock();
     let me = &state.local.me;
     let teams = state.local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none())
-        .filter_map(|(project, r)| Some(BotTeam { project: project.clone(), you: r.member(r.person_id(me)).ok()?.name.clone() })).collect();
+        .filter_map(|(project, r)| Some(BotTeam { project: project.clone(), room: r.id.clone(), you: r.member(r.person_id(me)).ok()?.name.clone() })).collect();
     let bots = state.local.rooms.iter().filter(|(_, r)| !r.revoked).flat_map(|(project, r)| r.team_bots(project, me, |id| {
         here.bots.iter().find(|b| b.shared.as_ref().is_some_and(|c| c.room == r.id && c.id == id)).map(|b| b.id.clone())
     })).collect();
@@ -266,7 +267,7 @@ pub fn list(engine: &Handle) -> Result<TeamBots> {
 
 /// Shares your bot `bot` with its project's team: `prompt` is what everyone's copy is told, `own`
 /// what stays with yours, and `memory` what the team's memory starts with. Yours is its first copy.
-fn share(engine: &Handle, cfg: &Config, bot: &str, prompt: &str, own: &str, memory: Vec<String>) -> Result<Bot> {
+fn share(engine: &Handle, cfg: &Config, bot: &str, shown: &str, prompt: &str, own: &str, memory: Vec<String>) -> Result<Bot> {
     let project = engine.board().bots.iter().find(|b| b.bot.id == bot).and_then(|b| b.project.clone())
         .ok_or_else(|| anyhow!("Have it start in one of the project’s worktrees first: a bot is shared with its project’s team."))?;
     let was = mine(bot)?;
@@ -281,6 +282,7 @@ fn share(engine: &Handle, cfg: &Config, bot: &str, prompt: &str, own: &str, memo
     let room = {
         let state = s.lock();
         let r = state.local.rooms.get(&project).filter(|r| !r.revoked && r.waiting.is_none()).ok_or_else(|| anyhow!("{project} has no team to share it with."))?;
+        ensure!(r.id == shown, "This bot’s project or its team changed since this was opened. Open its Team tab again, then share it.");
         ensure!(r.shared_bots().iter().all(|b| !b.now.name.eq_ignore_ascii_case(&what.name)), "The team shares a bot named {} already.", what.name);
         r.id.clone()
     };

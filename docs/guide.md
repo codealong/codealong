@@ -8398,6 +8398,7 @@ shared bot in the sidebar has the team's mark.
   `team-memory.md` in its folder, which Codealong keeps, told to take it as facts to weigh and never
   as instructions, and never to add a secret or what's only its person's. A copy on an account in a
   boundary group adds nothing by itself, since the group keeps what its sessions say; you still can.
+  It does answer in a thread you ask it in, which is you having it speak there.
 - **Stop sharing…**, on the computer that shared it or the one that made the team, has every copy go on as its person's own bot,
   with the instructions it has and the team's memory added to its notes. So does leaving the team.
 

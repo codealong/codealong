@@ -142,6 +142,7 @@ pub struct TeamBots {
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct BotTeam {
     pub project: String,
+    pub room: String,
     pub you: String,
 }
 
