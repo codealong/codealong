@@ -249,6 +249,32 @@ describe('a file on another machine', () => {
     await click([...dialog().querySelectorAll('.ca-fileview-acts button')][1]);
     expect(engine.sent('save_copies')).toEqual([{ files: ['/fetched/sculpture.glb'] }]);
   });
+
+  it('opens an unapproved remote HTML page with asked false so its assets keep protection checks', async () => {
+    const tour = file(`${DIR}/tour.html`, { size: 400 });
+    engine.answer('session_files', () => ({ bundles: [{ cursor: 7, n: 0, at: 0, files: [tour] }] }));
+    engine.answer('file_page', () => 'tok123');
+    await panel(MINI, <FilesChip />, '@9f8e7d6c5b:claude:claude:northwind-4');
+    await click(el.querySelector('.ca-fileschip'));
+    expect(engine.sent('file_page')).toEqual([{ path: '/fetched/tour.html', asked: false, from: { key: '@9f8e7d6c5b:claude:claude:northwind-4', at: { cursor: 7, n: 0, path: tour.path } } }]);
+  });
+
+  it('never looks up full-path images in a remote Markdown preview on this Mac, even without an outer ImagesFrom provider', async () => {
+    const doc = file(`${DIR}/notes.md`, { size: 200 });
+    engine.answer('session_files', () => ({ bundles: [{ cursor: 11, n: 0, at: 0, files: [doc] }] }));
+    engine.answer('file_text', () => ({ kind: 'text', text: '# Notes\n\n![Result](/tmp/result.png)', clipped: false }));
+    act(() =>
+      root.render(
+        <SessionFilesHost sessionKey="@9f8e7d6c5b:claude:claude:northwind-5" device={MINI} folder={DIR} worktree={DIR} moved={1}>
+          <FilesChip />
+        </SessionFilesHost>,
+      ),
+    );
+    await settled();
+    await click(el.querySelector('.ca-fileschip'));
+    expect(engine.sent('sent_files')).toEqual([]);
+    expect(q('.ca-fileview-doc .ca-desc-noimg')?.textContent).toContain('on the session’s machine');
+  });
 });
 
 describe('a card of what a call presented', () => {
