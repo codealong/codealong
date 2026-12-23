@@ -381,7 +381,7 @@ pub const BOT_DISMISS: &str = "bot-dismiss";
 pub mod files;
 pub mod params;
 
-pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, SessionFiles, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST};
+pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, SessionFiles, TreeFile, TreeFolder, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST, SESSION_FOLDER_TREE};
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -398,7 +398,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 98] = [
+pub const REQUESTS: [(&str, Reach); 99] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -438,6 +438,7 @@ pub const REQUESTS: [(&str, Reach); 98] = [
     (SESSION_FILES, Reach::Read),
     (SESSION_FILE_STAT, Reach::Read),
     (SESSION_FOLDER_LIST, Reach::Read),
+    (SESSION_FOLDER_TREE, Reach::Read),
     (BOT_CONVERSATION, Reach::Read),
     (TODO_LIST, Reach::Read),
     (TODO_CHANGE, Reach::Control),

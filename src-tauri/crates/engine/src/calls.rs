@@ -1942,6 +1942,12 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FOLDER_LIST, &key, actions::params::FolderList { at, asked, ..Default::default() })?)
     }
 
+    /// All that's under such a folder, by name, for the filter over it.
+    fn session_folder_tree(c, key: String, at: api::FileAt, asked: bool) -> Result<api::FolderTree, String> {
+        app_only_asked(c, asked)?;
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FOLDER_TREE, &key, actions::params::FolderList { at, asked, ..Default::default() })?)
+    }
+
     /// Brings the next part of a file a session on another machine names, kept here as it comes
     /// (actions/files.rs `pull`): how much has, and where it is once it's whole.
     fn session_file_pull(c, key: String, at: api::FileAt, asked: bool) -> Result<Pulled, String> {

@@ -243,6 +243,9 @@ pub const HTML_ASSETS: &str = "html-assets-1";
 /// `api::SENT_FILE` reads `entry` and `asked`: one from before ignores those two, so it's never
 /// sent them.
 pub const SESSION_FILES: &str = "session-files-1";
+/// A Mac's word that it answers `api::SESSION_FOLDER_TREE`: one from before has no such request.
+/// Retire with `SESSION_FILES`, once no linked Mac is without this.
+pub const FOLDER_TREE: &str = "folder-tree-1";
 pub const PERSONAL_TODOS: &str = "personal-todos-1";
 /// A Mac's word that its sessions can listen with another Mac's ear, and it can lend its own
 /// (`api::SESSION_LISTEN`, `api::EAR_START`, `api::EAR_STOP`, `api::LISTENING_TAIL`,
@@ -259,7 +262,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 42] = [SESSION_FILES, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_READS];
+pub const KNOWS: [&str; 43] = [SESSION_FILES, FOLDER_TREE, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

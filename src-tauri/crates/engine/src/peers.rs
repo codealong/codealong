@@ -2095,6 +2095,7 @@ mod tests {
                     codealong_peer::api::SESSION_FILES => Ok(json!({ "bundles": [{ "cursor": 40, "n": 1, "at": 9, "caption": "The tour", "files": [{ "path": "/w/tour.mp4", "shown": "/w/tour.mp4", "name": "tour.mp4", "kind": "file", "size": FILM, "changed": 7 }] }] })),
                     codealong_peer::api::SESSION_FILE_STAT => Ok(json!(vec![Value::Null; params["files"].as_array().map_or(0, Vec::len)])),
                     codealong_peer::api::SESSION_FOLDER_LIST => Ok(json!({ "folder": { "path": "/w/renders", "name": "renders", "kind": "folder", "protected": params["asked"] != json!(true) }, "entries": [] })),
+                    codealong_peer::api::SESSION_FOLDER_TREE => Ok(json!({ "folders": [{ "way": "", "files": [{ "name": "hero.png", "size": 4 }] }, { "way": "light", "files": [], "shut": true }] })),
                     codealong_peer::api::SENT_FILE => {
                         let from = params["from"].as_u64().unwrap().min(FILM);
                         let bytes = vec![b'f'; (FILM - from).min(codealong_peer::api::FILE_PART_BYTES as u64) as usize];
@@ -3734,6 +3735,12 @@ mod tests {
         assert_eq!((sent["key"].as_str(), sent["path"].as_str(), sent.get("asked")), (Some("claude:claude:s2"), Some("/w/tour.mp4"), None));
         let list = |asked| crate::actions::typed::<api::FolderList>(ask(api::SESSION_FOLDER_LIST, json!({ "at": { "path": "/w/renders" }, "asked": asked })).unwrap()).unwrap();
         assert_eq!((list(false).folder.protected, list(true).folder.protected), (true, false));
+        // All that's under it, only of a Mac that says it can.
+        let under = || ask(api::SESSION_FOLDER_TREE, json!({ "at": { "path": "/w/renders" } }));
+        let tree: api::FolderTree = crate::actions::typed(under().unwrap()).unwrap();
+        assert_eq!(tree.folders.iter().map(|f| (f.way.as_str(), f.files.len(), f.shut)).collect::<Vec<_>>(), [("", 1, false), ("light", 0, true)]);
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::FOLDER_TREE);
+        assert_eq!(under().unwrap_err(), "Update Codealong on Mini to look inside a folder's own folders from here.");
 
         a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::SESSION_FILES);
         let before = b.asked.lock().unwrap().len();

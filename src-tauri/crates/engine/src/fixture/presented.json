@@ -64,8 +64,8 @@
      "changed": 1790000000000,
      "holds": {
       "images": 0,
-      "others": 2,
-      "bytes": 14200900,
+      "others": 4,
+      "bytes": 17302100,
       "names": [
        "sculpture.glb",
        "manifest.json"
@@ -206,6 +206,41 @@
     "name": "sculpture.glb",
     "kind": "file",
     "size": 14200000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/kestrel-mark/source",
+    "shown": "~/projects/kestrel-site/kestrel-mark/source",
+    "name": "source",
+    "kind": "folder",
+    "size": 0,
+    "changed": 1790000000000,
+    "holds": {
+     "images": 0,
+     "others": 2,
+     "bytes": 3101200,
+     "names": [
+      "sculpture.blend",
+      "studio-light.json"
+     ]
+    }
+   }
+  ],
+  "/Users/me/projects/kestrel-site/kestrel-mark/source": [
+   {
+    "path": "/Users/me/projects/kestrel-site/kestrel-mark/source/sculpture.blend",
+    "shown": "~/projects/kestrel-site/kestrel-mark/source/sculpture.blend",
+    "name": "sculpture.blend",
+    "kind": "file",
+    "size": 3100000,
+    "changed": 1790000000000
+   },
+   {
+    "path": "/Users/me/projects/kestrel-site/kestrel-mark/source/studio-light.json",
+    "shown": "~/projects/kestrel-site/kestrel-mark/source/studio-light.json",
+    "name": "studio-light.json",
+    "kind": "file",
+    "size": 1200,
     "changed": 1790000000000
    }
   ]

@@ -9,7 +9,8 @@ import type { FileAt, FileEntry } from '../../types';
 import { inTurn } from '../awayPictures';
 import { cx, Icon, Marked } from '../primitives';
 
-/** Where a filter's words fall in a name (filePreview.ts `EntryHit`); none for no filter. */
+/** Where a filter's words fall in a name, or in the way to it and its name together
+ *  (filePreview.ts `EntryHit`); none for no filter. */
 type Marks = [number, number][];
 const NO_MARKS: Marks = [];
 
@@ -119,6 +120,7 @@ const cantShowWord = (name: string) => typeWord(name).replace(/ \(.*\)$/, '');
 
 interface FileLineProps {
   name: string;
+  /** The way to the folder it's in from the one it's listed under, `src/ui/`. */
   dir?: string;
   entry: FileEntry | null | undefined;
   marks?: Marks;
@@ -128,16 +130,21 @@ interface FileLineProps {
   onMenu?: (e: MouseEvent) => void;
 }
 
-/** A file on a line of its own: what kind, its name after the folder it was named in, and what it
- *  is. */
-export function FileLine({ name, dir, entry, marks = NO_MARKS, at = false, onOpen, onMenu }: FileLineProps) {
-  const folder = entry?.kind === 'folder';
+/** A file on a line of its own: what kind, its name after the way to it, and what it is. */
+export function FileLine({ name, dir = '', entry, marks = NO_MARKS, at = false, onOpen, onMenu }: FileLineProps) {
+  const way = `${dir}${name}${entry?.kind === 'folder' ? '/' : ''}`;
   return (
     <button type="button" className={cx('ca-fileline', entry?.kind === 'gone' && 'is-gone', at && 'is-at')} title={entry?.shown ?? name} onClick={onOpen} onContextMenu={onMenu}>
       <Icon name={iconOf(entry ?? { name, kind: 'file' })} size={15} />
       <span className="ca-fileline-name">
-        {dir && <span className="ca-fileline-dir">{dir}</span>}
-        <Marked text={folder ? `${name}/` : name} marks={marks} />
+        {dir && (
+          <span className="ca-fileline-dir">
+            <Marked text={way} marks={marks} to={dir.length} />
+          </span>
+        )}
+        <span className="ca-fileline-own">
+          <Marked text={way} marks={marks} from={dir.length} />
+        </span>
       </span>
       <span className="ca-fileline-what">{whatWords(entry)}</span>
     </button>

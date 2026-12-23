@@ -1,17 +1,17 @@
 // The file preview: one frame for every kind of file a session presents or names, wherever it is.
 // Its head says which file and where, and what can be done with it; the list beside it, all the
 // session presented; the stage, the file itself, with its kind's own controls under it
-// (FileViews.tsx). A file inside a folder says the way to it from there, and no further up: the
+// (FileViews.tsx, FolderView.tsx). A file inside a folder says the way to it from there, and no further up: the
 // folder is all the session showed. On another machine it's brought here to be shown, and a copy
 // is what opens or is saved. ← and → turn the pictures, ↑ and ↓ go through the list, and ⌘F filters
 // the folder shown.
 
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
-import { copyImage, editFile, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { copyImage, editFile, folderTree, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
 import { bringFile, Stopped } from '../../fileLooks';
 import { crumbsOf, fileView, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
 import { errorText } from '../../report';
-import type { FileAt, FileEntry, FolderList, Profile, SessionFiles } from '../../types';
+import type { FileAt, FileEntry, FolderList, FolderTree, Profile, SessionFiles } from '../../types';
 import { CopyButton } from '../CopyButton';
 import { DeviceBadge } from '../DeviceBadge';
 import { useNow } from '../useNow';
@@ -66,6 +66,8 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   const [said, setSaid] = useState<ReadonlySet<string>>(new Set());
   // What's typed in each folder's filter, kept while you go into what it found and back.
   const [filters, setFilters] = useState<ReadonlyMap<string, string>>(new Map());
+  // What's under each folder that was filtered, kept for the way back to it too.
+  const trees = useRef(new Map<string, Promise<FolderTree>>());
   const { lists, keep } = useFolderLists(from, bundles, open, said);
   const file = useShownFile(from, device, shown.at, shown.entry, said.has(namedId(shown.at)));
   const list = file.stage.kind === 'folder' ? file.stage.list : null;
@@ -104,6 +106,15 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
     work.catch((err: unknown) => {
       if (!(err instanceof Stopped)) setWhy({ id, why: errorText(err) });
     });
+  };
+  const treeOf = () => {
+    const kept = trees.current.get(id);
+    if (kept) return kept;
+    const asked = folderTree(from, shown.at, said.has(namedId(shown.at)));
+    trees.current.set(id, asked);
+    // One that didn't come is asked for again next time; the folder says why.
+    asked.catch(() => trees.current.delete(id));
+    return asked;
   };
   const acts = actsOf(from, shown.at, said.has(namedId(shown.at)), file, list, tried);
   const hasSide = bundles.length > 0;
@@ -161,7 +172,8 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
             onFilter={(text) => setFilters((was) => new Map(was).set(id, text))}
             onTurn={turn}
             onAsk={() => setSaid((was) => new Set([...was, namedId(shown.at)]))}
-            onOpenIn={(entry) => show(inside(shown.at, entry.name), entry)}
+            onTree={treeOf}
+            onOpenIn={(way, entry) => show(inside(shown.at, way), entry)}
             onOpen={(a) => {
               const named = listedAt(bundles, a.at, a.entry);
               show(named.at, named.entry, a.line);

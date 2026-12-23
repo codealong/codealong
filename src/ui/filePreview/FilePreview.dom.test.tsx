@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../../testing/dom';
 import { createRoot, type Root } from 'react-dom/client';
-import type { FileAt, FileBundle, FileEntry, FolderList } from '../../types';
+import type { FileAt, FileBundle, FileEntry, FolderList, FolderTree } from '../../types';
 import { ImagesFrom } from '../DescriptionEditor';
 import { Markdown } from '../Markdown';
 import { SentFiles } from '../SentFiles';
@@ -243,15 +243,74 @@ describe('a folder’s filter', () => {
     expect([title(), at()]).toEqual(['eye-level/', '01-entry.png']);
   });
 
-  it('says so where the folder holds more than it looks through, or folders it doesn’t look in', async () => {
-    const light = file(`${DIR}/eye-level/light`, { kind: 'folder' });
-    engine.answer('file_folder', () => ({ ...folder(), entries: [...INSIDE, light], more: true }));
+  /** `eye-level/` with folders of its own, and what the machine says is under it. */
+  const light = file(`${DIR}/eye-level/light`, { kind: 'folder' });
+  const under: FolderTree = {
+    folders: [
+      { way: '', files: INSIDE.map((f) => ({ name: f.name, size: f.size })) },
+      { way: 'light', files: [{ name: 'dusk.png', size: 900 }, { name: 'cameras.txt', size: 40 }] },
+      { way: 'node_modules', files: [], shut: true },
+    ],
+  };
+  const withFolders = async (more: Partial<FolderList> = {}) => {
+    engine.answer('file_folder', () => ({ ...folder(), entries: [...INSIDE, light], ...more }));
     await panel(null, <Markdown text="See `eye-level/`." />);
     await click(el.querySelector('.ca-ic-path'));
-    await type('zzz');
-    expect(foot()).toBe('0 of the first 4');
-    expect(q('.ca-fileview-unshown')?.textContent).toContain('The filter doesn’t look inside its folders.');
-    expect(q('.ca-fileview-more')?.textContent).toBe('It holds more than the filter looks through: the first 4.');
+  };
+  const notes = () => [...dialog().querySelectorAll('.ca-fileview-more')].map((n) => n.textContent);
+
+  it('finds what’s in its folders too, asked of its machine once, with the way to each', async () => {
+    engine.answer('file_folder_tree', () => under);
+    await withFolders();
+    expect(engine.sent('file_folder_tree')).toEqual([]);
+    await type('cam');
+    expect(names()).toEqual(['cameras.json', 'light/cameras.txt']);
+    expect(q('.ca-fileview-further')?.textContent).toBe('In its folders');
+    expect(foot()).toBe('1 of 4 · 1 in its folders');
+    expect(notes()).toEqual(['Not looked in: node_modules/. Open one to filter what’s in it.']);
+    await press('ArrowDown', field()!);
+    expect(at()).toBe('light/cameras.txt');
+    await press('Enter', field()!);
+    expect([title(), ...[...dialog().querySelectorAll('.ca-fileview-up')].map((b) => b.textContent)]).toEqual(['cameras.txt', 'eye-level', 'light']);
+    // Looked up as it opens: only its name was known.
+    expect(engine.sent('file_look').flatMap((a) => (a as { files: FileAt[] }).files).some((f) => f.entry === 'light/cameras.txt')).toBe(true);
+    await click(q('.ca-fileview-up'));
+    expect(names()).toEqual(['cameras.json', 'light/cameras.txt']);
+    await type('nowhere');
+    expect(q('.ca-fileview-unshown')?.textContent).toBe('Nothing in this folder or the folders in it has that in its name. Clear the filter');
+    expect(engine.sent('file_folder_tree')).toHaveLength(1);
+  });
+
+  it('shows what’s right in it meanwhile, and says what it couldn’t look through', async () => {
+    let come: (tree: FolderTree) => void = () => {};
+    engine.answer('file_folder_tree', () => new Promise<FolderTree>((resolve) => (come = resolve)));
+    await withFolders({ more: true });
+    expect(notes()).toEqual(['It holds more than this: these are the first 4.']);
+    await type('dusk');
+    expect([notes(), foot(), q('.ca-fileview-unshown')]).toEqual([['Looking in its folders…'], '0 of the first 4', null]);
+    await act(async () => come({ folders: [{ way: '', files: [{ name: 'dusk-notes.md', size: 5 }] }, under.folders[1]], more: true }));
+    await settled();
+    // One past the most the folder lists is among its own.
+    expect(names()).toEqual(['dusk-notes.md', 'light/dusk.png']);
+    expect(foot()).toBe('1 here · 1 in its folders');
+    expect(notes()).toEqual(['It holds too much to look through all of it.']);
+  });
+
+  it('says why another machine can’t look in its folders, and asks again next time', async () => {
+    const why = 'Update Codealong on Kestrel mini to look inside a folder’s own folders from here.';
+    engine.answer('session_folder_tree', () => {
+      throw new Error(why);
+    });
+    engine.answer('session_folder', () => ({ ...folder(), entries: [...INSIDE, light] }));
+    await panel(MINI);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('eye-level/'));
+    await type('cam');
+    expect([names(), notes()]).toEqual([['cameras.json'], [`Its folders weren’t looked in. ${why}`]]);
+    engine.answer('session_folder_tree', () => under);
+    await type('');
+    await type('cam');
+    expect(names()).toEqual(['cameras.json', 'light/cameras.txt']);
   });
 });
 

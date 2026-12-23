@@ -251,6 +251,20 @@
 .ca-fileview-folder {
   padding: var(--space-4);
 }
+/* Over what the filter found in the folder's own folders. */
+.ca-fileview-further {
+  margin: var(--space-4) 0 2px;
+  padding: 0 6px;
+  color: var(--ink-3);
+  font: var(--type-caption-strong);
+}
+.ca-fileview-further:first-child {
+  margin-top: 0;
+}
+/* How far the filter looked, one after another, reads as one note. */
+.ca-fileview-more + .ca-fileview-more {
+  padding-top: 0;
+}
 /* The words it found, as a PR's files have them marked (PrFiles.css). */
 .ca-fileview-folder mark {
   border-radius: 2px;

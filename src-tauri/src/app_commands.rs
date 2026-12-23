@@ -1356,12 +1356,19 @@ async fn file_look(roots: Vec<String>, files: Vec<api::FileAt>) -> Result<Vec<Op
 /// says so until `asked`: you clicked to show it.
 #[tauri::command]
 async fn file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> Result<api::FolderList, String> {
-    blocking(move || {
-        let roots: Vec<std::path::PathBuf> = roots.iter().map(|r| util::expand(r)).collect();
-        let (path, root) = sentfile::find(&at, &roots).ok_or("That folder isn’t on this machine any more.")?;
-        sentfile::list(&path, &root, asked)
-    })
-    .await?
+    blocking(move || folder_named(&roots, &at).and_then(|(path, root)| sentfile::list(&path, &root, asked))).await?
+}
+
+/// All that's under such a folder, by name, for the filter over it.
+#[tauri::command]
+async fn file_folder_tree(roots: Vec<String>, at: api::FileAt, asked: bool) -> Result<api::FolderTree, String> {
+    blocking(move || folder_named(&roots, &at).and_then(|(path, root)| sentfile::tree(&path, &root, asked))).await?
+}
+
+/// Where a folder a conversation here names is, and the one nothing listed in it leads out of.
+fn folder_named(roots: &[String], at: &api::FileAt) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let roots: Vec<std::path::PathBuf> = roots.iter().map(|r| util::expand(r)).collect();
+    sentfile::find(at, &roots).ok_or_else(|| "That folder isn’t on this machine any more.".into())
 }
 
 /// A file's text, for the file preview (sentfiles.rs `read_text`).
@@ -1399,7 +1406,7 @@ async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_text, file_page, save_copies]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_page, save_copies]
     };
 }
 
@@ -1678,6 +1685,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(sent_files(paths: Vec<String>) -> Vec<sentfiles::State>),
         app_cmd!(file_look(roots: Vec<String>, files: Vec<api::FileAt>) -> Vec<Option<api::FileEntry>>),
         app_cmd!(file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderList),
+        app_cmd!(file_folder_tree(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderTree),
         app_cmd!(file_text(path: String, asked: bool) -> sentfiles::FileText),
         app_cmd!(file_page(path: String, asked: bool, from: Option<filepage::PageFrom>) -> String),
         app_cmd!(save_copies(files: Vec<String>) -> Option<String>),

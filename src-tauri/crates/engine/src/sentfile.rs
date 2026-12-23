@@ -6,8 +6,9 @@
 //! serves its own windows theirs (src-tauri/src/sentfiles.rs), which goes by `asks_first` too.
 //!
 //! `cited` says every path an item names (files handed over, links, pictures, paths written as
-//! code, the file a call worked on); `folder` looks a file or folder up, lists one, and finds
-//! what's inside a named folder or what a named page names in turn, never past either.
+//! code, the file a call worked on); `folder` looks a file or folder up, lists one (or all that's
+//! under it, for a filter), and finds what's inside a named folder or what a named page names in
+//! turn, never past either.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -22,7 +23,7 @@ mod folder;
 pub mod html;
 
 pub(crate) use cited::{cited, Cited};
-pub use folder::{entry_of, find, list, look_up, within};
+pub use folder::{entry_of, find, list, look_up, tree, within};
 
 /// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on
 /// another volume, in iCloud Drive or a cloud folder, or in another app's container (held.rs,
