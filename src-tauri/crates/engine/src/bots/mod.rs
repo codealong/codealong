@@ -1184,7 +1184,7 @@ pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::Sessi
     let mut out = HashMap::new();
     for bot in &bots.bots {
         let Some(t) = runs.of.get(&bot.id) else { continue };
-        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused };
+        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, asks_first: bot.asks_first };
         for past in &t.was {
             out.insert(past.key.clone(), of(past.n, false));
         }
@@ -1406,6 +1406,12 @@ pub fn keeping<'a>(board: &'a Board, key: &str) -> Option<&'a Bot> {
 /// stayed on while it may not message sessions gets it back as `send` is turned on again.
 pub fn lets_wake(was: Option<&Bot>, now: &Bot) -> bool {
     now.wakes() && !was.is_some_and(Bot::wakes)
+}
+
+/// Whether saving `now` over `was` (none for a new bot) stops its sessions asking before they change
+/// anything, which only your user does (cli/bot.rs): the bot's own session could otherwise.
+pub fn lets_unasked(was: Option<&Bot>, now: &Bot) -> bool {
+    was.is_some_and(|w| w.asks_first) && !now.asks_first
 }
 
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs

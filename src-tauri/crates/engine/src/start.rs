@@ -1160,6 +1160,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         bail!("{} isn't there any more.", tilde(folder));
     }
     let adapter = adapter_of(account);
+    asks_where_told(adapter, account, place, tools)?;
     let word = adapter.harness().word();
     let (model, effort) = tuning(adapter, place, false, spec.model.as_deref(), spec.effort.as_deref().or_else(|| cfg.default_effort_for(account)))?;
     let on_command_line = matches!(place, Place::Terminal | Place::Background);
@@ -1225,6 +1226,15 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         }
     }
     launched.map(|started| (started, named))
+}
+
+/// A bot set to ask before it changes anything starts and goes on only where its session can be told
+/// to (`Starting::asks_first`), never quietly in whatever mode its account starts one.
+fn asks_where_told(adapter: &dyn Adapter, account: &AccountCfg, place: Place, tools: Option<&crate::bots::tools::BotTools>) -> Result<()> {
+    if tools.is_some_and(|t| t.asks_first) {
+        adapter.asks_first(account, place).map_err(|why| anyhow!("{why}, and this bot asks before it changes anything. Pick another account or place for it, or its account’s permissions, in its settings."))?;
+    }
+    Ok(())
 }
 
 /// Whether a start, or a resume, at `place` takes a model and an effort level: where the
@@ -1326,6 +1336,7 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     let title = format!("“{}”", s.title);
     let adapter = crate::harness::adapter(s.harness);
     let cwd = cwd.to_path_buf();
+    asks_where_told(adapter, account, how.place, crate::bots::tools::BotTools::of(s).as_ref())?;
     let (model, effort) = tuning(adapter, how.place, true, how.model.as_deref(), how.effort.as_deref())?;
     let (prompt, carries_on) = resume_prompt(prompt, s);
     let dirs = (attachments::images_dir(), attachments::files_dir());

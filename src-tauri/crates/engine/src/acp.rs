@@ -840,7 +840,7 @@ fn start_inner_with_timeout(
         retire_if_stale(&a.name);
         return Err(KeepWorktree::retained(anyhow!("Session {key} is already tracked."), &key, &cwd_s));
     }
-    let (options, named) = match start_mode(&ag, &id, r).and_then(|r| tune(&ag, &id, &r, model, effort)).map(|o| (o, start_mode::entitle(&ag, &id, name))) {
+    let (options, named) = match start_mode(&ag, &id, r, tools.is_some_and(|t| t.asks_first)).and_then(|r| tune(&ag, &id, &r, model, effort)).map(|o| (o, start_mode::entitle(&ag, &id, name))) {
         Ok(v) => v,
         Err(e) => {
             let torn = release::teardown_fresh(&ag, harness, &a.name, &id, &cwd_s, Value::Null, model, &e, true, #[cfg(test)] remembered_file);
@@ -1374,7 +1374,8 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
         (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq(), h.config_owner.0.mode_gen())
     });
     let _loading = Loading::new(key);
-    let params = session_params(ag, Path::new(cwd), Some(id), slot::above().bot_tools(key).as_ref());
+    let tools = slot::above().bot_tools(key);
+    let params = session_params(ag, Path::new(cwd), Some(id), tools.as_ref());
     let missing_cwd = |e: anyhow::Error| {
         let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
         if missing && e.to_string().contains("cwd") {
@@ -1407,7 +1408,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
     });
     if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
     let gate = load_owner.as_ref().map_or(options::SwitchGate::None, |(o, _, mg)| options::SwitchGate::StartupMode { owner: o, snap_mode_gen: *mg });
-    let (answer, mode_seq) = start_mode::picked_up(ag, key, id, answer, &gate, base_meta, asked_model)?;
+    let (answer, mode_seq) = start_mode::picked_up(ag, key, id, answer, &gate, base_meta, asked_model, tools.is_some_and(|t| t.asks_first))?;
     let final_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), mode_seq.unwrap_or(*s)));
     let options = answer.get("configOptions").cloned().unwrap_or_default();
     set(key, |h| { h.loaded = true; options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
@@ -1738,7 +1739,7 @@ done"#,
         cmd.args(["-c", "cat >/dev/null"]);
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
         let ag = Agent { account: "a".into(), who: None, packages: None, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) };
-        let tools = codealong_model::bots::BotTools { bot: "b-sec".into(), n: 14 };
+        let tools = codealong_model::bots::BotTools { bot: "b-sec".into(), n: 14, asks_first: false };
         let params = session_params(&ag, Path::new("/w"), None, Some(&tools));
         let server = &params["mcpServers"][0];
         assert_eq!((server["name"].clone(), server["args"].clone(), server["env"].clone()), (json!("codealong-bot"), json!(["bot", "mcp", "b-sec", "--n", "14"]), json!([])));
@@ -5166,16 +5167,21 @@ done"#
 
         // No agentMode in the settings: the session stays as its agent starts it.
         std::fs::write(&settings, json!({ "toolPermission": "request-review" }).to_string()).unwrap();
-        assert_eq!(current_option(&start_mode(&ag, "s1", new_session()).unwrap()["configOptions"], "mode").as_deref(), Some("default"));
+        assert_eq!(current_option(&start_mode(&ag, "s1", new_session(), false).unwrap()["configOptions"], "mode").as_deref(), Some("default"));
         assert_eq!(mode_sets(), 0);
 
         // agentMode auto: a new session is switched to it, as `start` takes its answer.
         std::fs::write(&settings, json!({ "agentMode": "auto" }).to_string()).unwrap();
-        assert_eq!(current_option(&start_mode(&ag, "s1", new_session()).unwrap()["configOptions"], "mode").as_deref(), Some("auto"));
+        assert_eq!(current_option(&start_mode(&ag, "s1", new_session(), false).unwrap()["configOptions"], "mode").as_deref(), Some("auto"));
         assert_eq!(mode_sets(), 1);
         // One its agent says is in it already isn't switched again.
-        start_mode(&ag, "s1", json!({ "sessionId": "s1", "configOptions": mode_opts("auto") })).unwrap();
+        start_mode(&ag, "s1", json!({ "sessionId": "s1", "configOptions": mode_opts("auto") }), false).unwrap();
         assert_eq!(mode_sets(), 1);
+        // A bot that asks first stays in the mode that asks, whatever the settings say.
+        assert_eq!(current_option(&start_mode(&ag, "s1", new_session(), true).unwrap()["configOptions"], "mode").as_deref(), Some("default"));
+        assert_eq!(mode_sets(), 1);
+        let none = json!({ "sessionId": "s1", "configOptions": [{ "id": "mode", "category": "mode", "currentValue": "auto", "options": [{ "value": "auto" }] }] });
+        assert!(start_mode(&ag, "s1", none, true).unwrap_err().to_string().contains("offers no mode that asks first"));
 
         // Picked up again (`session/resume` answers in `default`), it goes back to auto.
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), ..Default::default() });

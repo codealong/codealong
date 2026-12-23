@@ -215,6 +215,9 @@ pub(super) struct BotOptions {
     /// Let its messages go as your user's would (a new bot's don't), or not (`=no`): with --may-send, a session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and one that skips permission prompts takes one without asking its user first. Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_wake: Option<bool>,
+    /// Have its sessions ask before they change anything, whatever its account's settings start one in, or go by its account (`=no`, a new bot's). Only your user turns it off again.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) asks_first: Option<bool>,
     /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). What teammates write then steers it on this machine, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) team: Option<bool>,
@@ -609,8 +612,12 @@ fn keep_watch(c: &mut Client, b: &Bot, watch: &str, json: bool) -> Result<()> {
 
 /// A bot's messages going as your user's would (`May::wake`) is your user's to turn on, never an
 /// agent's: the bot's own session could otherwise let itself, steered by what it reads. Turning it
-/// off is anyone's (`bots::lets_wake`).
+/// off is anyone's (`bots::lets_wake`). So is stopping it asking before it changes anything
+/// (`bots::lets_unasked`), the other way round.
 fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
+    if bots::lets_unasked(was, b) && find_me(c)?.0.is_some() {
+        bail!("Only your user stops a bot asking before it changes anything: in the bot's settings in Codealong, or with `codealong bot edit {} --asks-first=no` in their own terminal. Nothing was changed.", b.slug);
+    }
     if !bots::lets_wake(was, b) {
         return Ok(());
     }
@@ -740,6 +747,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     println!("{starts}");
     let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions"), (b.wakes(), "resume stopped sessions and message ones that skip permission prompts as you")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
     println!("May: {}never review, archive or remove worktrees; merge only on your pick", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
+    if b.asks_first {
+        println!("Asks before it changes anything, whatever its account's settings say");
+    }
     if let Some(p) = &item.problem {
         println!("Can't start a session: {p}");
     }
@@ -905,6 +915,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(wake) = o.may_wake {
         b.may.wake = wake;
+    }
+    if let Some(asks) = o.asks_first {
+        b.asks_first = asks;
     }
     if let Some(team) = o.team {
         b.team = team;

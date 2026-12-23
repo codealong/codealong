@@ -19,5 +19,5 @@ pub fn tools_for(key: &str) -> Option<BotTools> {
 }
 
 pub(super) fn tools_in(bots: &super::File, runs: &Runs, key: &str) -> Option<BotTools> {
-    super::sessions(bots, runs).remove(key).filter(|b| b.current).map(|b| BotTools { bot: b.id, n: b.n })
+    super::sessions(bots, runs).remove(key).filter(|b| b.current).map(|b| BotTools { bot: b.id, n: b.n, asks_first: b.asks_first })
 }

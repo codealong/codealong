@@ -16,9 +16,9 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::modelless::lists_no_model;
-use super::options::{active_model, set_config_for, tune_adopted, ConfigApply, ConfigOwner, SwitchGate, SwitchSlotKind};
+use super::options::{active_model, modes_offered, set_config_for, tune_adopted, ConfigApply, ConfigOwner, SwitchGate, SwitchSlotKind};
 use super::{client_capabilities, current_option, offered_option, state, Agent};
-use crate::model::Harness;
+use crate::model::{Harness, ModeKind};
 
 /// What Codealong tells an adapter of `harness`, which it goes by for as long as it runs
 /// (`Agent::told`): its `initialize`'s `clientCapabilities`, with the `_meta` every session it
@@ -51,14 +51,30 @@ pub(super) fn add_meta(params: &mut Value, more: Value) {
     }
 }
 
-/// Puts session `id` in the mode its account's settings start a session in, as its agent offers
-/// it and when it isn't in it already, gated and sequenced at the adapter writer lock by `gate`.
+/// The mode of its agent's that asks before it changes anything, for a bot set to
+/// (`Bot::asks_first`): the first that asks, else one that only reads (Codex's Read Only, which
+/// asks before it edits or runs what isn't safe). An error where its agent offers neither, since
+/// the session would go on in whatever mode it's in.
+fn asking_mode(harness: Harness, options: &Value) -> Result<String> {
+    let offered = modes_offered(options, harness);
+    [ModeKind::Asks, ModeKind::ReadOnly].iter().find_map(|k| offered.iter().find(|m| m.kind == *k)).map(|m| m.id.clone())
+        .ok_or_else(|| anyhow::anyhow!("{}'s agent offers no mode that asks first, and this bot asks before it changes anything. Pick another account for it in its settings.", harness.word()))
+}
+
+/// Puts session `id` in the mode its account's settings start a session in, or in the one that asks
+/// for a bot that `asks_first`, as its agent offers it and when it isn't in it already, gated and sequenced at the adapter writer lock by `gate`.
 /// Returns `(answer, Some(write_seq))` when the startup-mode RPC actually wrote to the adapter,
 /// or `(answer, None)` when already in mode, not offered, or superseded by a newer mode switch.
-pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value, gate: &SwitchGate<'_>) -> Result<(Value, Option<u64>)> {
+pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value, gate: &SwitchGate<'_>, asks_first: bool) -> Result<(Value, Option<u64>)> {
     let Some((harness, home)) = &ag.who else { return Ok((answer, None)) };
-    let Some(mode) = super::slot::above().acp(*harness).and_then(|a| a.start_mode(home)) else { return Ok((answer, None)) };
     let options = answer.get("configOptions").cloned().unwrap_or(Value::Null);
+    let mode = match asks_first {
+        true => asking_mode(*harness, &options)?,
+        false => match super::slot::above().acp(*harness).and_then(|a| a.start_mode(home)) {
+            Some(mode) => mode,
+            None => return Ok((answer, None)),
+        },
+    };
     if current_option(&options, "mode").as_deref() == Some(mode.as_str()) {
         return Ok((answer, None));
     }
@@ -77,8 +93,8 @@ pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value,
 /// Puts session `id` in the mode its account's settings start a session in, as its agent offers
 /// it and when it isn't in it already. Returns the agent's answer about the session (`answer`,
 /// from `session/new` or a pick-up) with the options it lists after.
-pub(super) fn start_mode(ag: &Agent, id: &str, answer: Value) -> Result<Value> {
-    start_mode_for(ag, "", id, answer, &SwitchGate::None).map(|(v, _)| v)
+pub(super) fn start_mode(ag: &Agent, id: &str, answer: Value, asks_first: bool) -> Result<Value> {
+    start_mode_for(ag, "", id, answer, &SwitchGate::None, asks_first).map(|(v, _)| v)
 }
 
 /// How long a new session's start waits on its agent to take its title: it goes on without one,
@@ -115,8 +131,8 @@ pub(super) fn entitle(ag: &Agent, id: &str, name: Option<&str>) -> bool {
 /// stand once it's back on that model: they're published again after, with an older sequence,
 /// and the options it was picked up with would bring back an option the model it's back on
 /// doesn't have (`merge_options`: a level, put back on a model without levels).
-pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &SwitchGate<'_>, meta: Option<(Arc<ConfigOwner>, u64)>, asked: Option<&str>) -> Result<(Value, Option<u64>)> {
-    let (mut answer, mode_seq) = start_mode_for(ag, key, id, answer, gate)?;
+pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &SwitchGate<'_>, meta: Option<(Arc<ConfigOwner>, u64)>, asked: Option<&str>, asks_first: bool) -> Result<(Value, Option<u64>)> {
+    let (mut answer, mode_seq) = start_mode_for(ag, key, id, answer, gate, asks_first)?;
     let back_on = asked.is_none().then(|| resumed_model(ag, id)).flatten().and_then(|model| put_back_on(ag, key, id, meta, &model));
     if let (Some(options), Some(o)) = (back_on, answer.as_object_mut()) {
         o.insert("configOptions".into(), options);

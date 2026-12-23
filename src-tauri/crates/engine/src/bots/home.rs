@@ -196,7 +196,9 @@ fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<sup
 // it starts and runs, how long a session goes on, whether it's quiet or paused, what it may do
 // and where its helpers run. Who it is stays as the home has it (its id, the slug commands name
 // it by, who made it and when, its drawn picture), and it starts only in a folder this machine
-// has. The home's own save (`save_in`) then checks the rest, as it does a local edit.
+// has. Whether it asks before it changes anything is the home's as well: an older window, which
+// doesn't know of it, would send it back turned off. The home's own save (`save_in`) then checks
+// the rest, as it does a local edit.
 fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<super::Bot> {
     ensure!(edit.updated_at == current.updated_at, "This bot changed. Reopen it before editing.");
     let here = |folder: &str| board.lanes.iter().any(|l| l.device.is_none() && !l.starts_chats && l.path == folder);

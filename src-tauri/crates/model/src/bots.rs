@@ -72,6 +72,12 @@ pub struct Bot {
     pub archived_at: Option<i64>,
     /// What its sessions may do past what every agent may.
     pub may: May,
+    /// Its sessions start and go on asking before they change anything, whatever its account's
+    /// settings start one in: where its harness can't be told to, it doesn't start
+    /// (`Starting::asks_first`). Off for a new bot, which goes by its account.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub asks_first: bool,
     /// Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
     /// direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
     /// a new bot, since what a teammate writes then steers what it
@@ -107,6 +113,7 @@ impl Default for Bot {
             paused: false,
             archived_at: None,
             may: May { send: true, start: true, wake: false },
+            asks_first: false,
             team: false,
             created_at: 0,
             updated_at: 0,
@@ -234,6 +241,8 @@ impl Bot {
 pub struct BotTools {
     pub bot: String,
     pub n: u32,
+    /// The session asks before it changes anything (`Bot::asks_first`).
+    pub asks_first: bool,
 }
 
 impl BotTools {
@@ -244,7 +253,7 @@ impl BotTools {
 
     /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
     pub fn of(s: &Session) -> Option<BotTools> {
-        s.bot.as_ref().filter(|b| b.current).map(|b| BotTools { bot: b.id.clone(), n: b.n.max(1) })
+        s.bot.as_ref().filter(|b| b.current).map(|b| BotTools { bot: b.id.clone(), n: b.n.max(1), asks_first: b.asks_first })
     }
 
     /// The command that runs the server: this binary, as its path reads once links are followed,

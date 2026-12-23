@@ -23,6 +23,14 @@ pub(super) fn atlas() -> Config {
 }
 
 #[test]
+fn stopping_a_bot_asking_first_is_its_users_and_no_other_edit_is() {
+    let asks = Bot { asks_first: true, ..bot("b-1", "one") };
+    let not = Bot { asks_first: false, ..asks.clone() };
+    assert!(lets_unasked(Some(&asks), &not));
+    assert!(!lets_unasked(Some(&not), &asks) && !lets_unasked(Some(&asks), &asks) && !lets_unasked(None, &not));
+}
+
+#[test]
 fn a_name_makes_a_slug_of_lowercase_letters_digits_and_dashes() {
     assert_eq!(slug_of("Security obligations"), "security-obligations");
     assert_eq!(slug_of("  Release  Captain!! "), "release-captain");
@@ -654,7 +662,7 @@ fn a_bots_session_now_has_its_tools_as_its_agent_reads_it_again() {
     let t = runs.of.entry("b-sec".into()).or_default();
     (t.thread, t.n) = (Some("claude:claude:now".into()), 14);
     t.was.push(PastSession { key: "claude:claude:before".into(), n: 13, ..PastSession::default() });
-    assert_eq!(tools::tools_in(&file, &runs, "claude:claude:now"), Some(tools::BotTools { bot: "b-sec".into(), n: 14 }));
+    assert_eq!(tools::tools_in(&file, &runs, "claude:claude:now"), Some(tools::BotTools { bot: "b-sec".into(), n: 14, asks_first: false }));
     assert_eq!(tools::tools_in(&file, &runs, "claude:claude:before"), None);
     assert_eq!(tools::tools_in(&file, &runs, "claude:claude:other"), None);
 }

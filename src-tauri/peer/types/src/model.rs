@@ -804,6 +804,10 @@ pub struct SessionBot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub paused: bool,
+    /// The bot's sessions ask before they change anything, as one is resumed too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub asks_first: bool,
 }
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.
