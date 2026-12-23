@@ -112,6 +112,10 @@ describe('autoReviewWords', () => {
     // Assigned after your approval, or author replied after a comment/request for changes.
     expect(reAskedWords({ ...base, requestedBy: 'ken', requestedAt: now - 10 * min, turn: { kind: 'assigned', who: 'ken', since: now - 10 * min } }, now)).toEqual({ icon: 'eye', text: 'ken assigned you 10m ago' });
     expect(reAskedWords({ ...base, lastReview: { state: 'changes', commit: head, at: now - hr }, requestedBy: null, requestedAt: now - 5 * min, turn: { kind: 'authorReplied', who: 'ana', since: now - 5 * min } }, now)).toEqual({ icon: 'message-circle', text: 'ana replied 5m ago' });
+    // When both an author reply and a later explicit re-request exist, the later re-request wins;
+    // when the author replied after the request, the reply still leads.
+    expect(reAskedWords({ ...base, lastReview: { state: 'changes', commit: head, at: now - hr }, requestedBy: 'whather', requestedAt: now - 2 * min, turn: { kind: 'authorReplied', who: 'ana', since: now - 10 * min } }, now)).toEqual({ icon: 'repeat', text: 'whather asked again 2m ago' });
+    expect(reAskedWords({ ...base, lastReview: { state: 'changes', commit: head, at: now - hr }, requestedBy: 'whather', requestedAt: now - 15 * min, turn: { kind: 'authorReplied', who: 'ana', since: now - 5 * min } }, now)).toEqual({ icon: 'message-circle', text: 'ana replied 5m ago' });
     // Not when no review is requested, it's closed, yours, dismissed, or commits came since.
     expect(reAskedWords({ ...base, reviewRequested: false }, now)).toBeNull();
     expect(reAskedWords({ ...base, state: 'merged' }, now)).toBeNull();
