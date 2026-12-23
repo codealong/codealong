@@ -448,6 +448,9 @@ pub fn run() {
         eprintln!("{e}");
         std::process::exit(2);
     }
+    // Before Tauri builds NSApplication and its WKWebViews, keep macOS overlay scrollbars on
+    // when System Settings is on Automatic so a connected wheel mouse doesn't add 17px tracks.
+    os::windows::prefer_overlay_scrollbars();
     tauri::Builder::default()
         .setup(move |app| {
             crate::os::system::no_app_nap();

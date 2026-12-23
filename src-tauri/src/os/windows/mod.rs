@@ -55,6 +55,15 @@ fn host_registered(answer: &str) -> bool {
     answer.trim() == "(<true>,)"
 }
 
+/// Whether macOS's `AppleShowScrollBars` preference should be overridden in-process to
+/// `"WhenScrolling"` so a connected wheel mouse doesn't switch the app's panes to permanent 17px
+/// legacy tracks. Unset and `"Automatic"` mean macOS's automatic mouse/trackpad mode; an explicit
+/// `"Always"` (often chosen for accessibility) or `"WhenScrolling"` is left as the user set it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn should_force_overlay(current: Option<&str>) -> bool {
+    matches!(current, None | Some("Automatic"))
+}
+
 /// What the OS and its webview's drawing side say of a page, as the pointer probe compares them
 /// (pointer.rs): the page's box on the screen, where the pointer is, the drawing side's scrolling
 /// tree as text, the window's frame, and whether Codealong is active and the window key.
@@ -78,5 +87,14 @@ mod tests {
         assert!(!host_registered(""));
         let _mac = crate::os::AsIf::new(Os::MacOs);
         assert!(tray_shown());
+    }
+
+    #[test]
+    fn overlay_scrollbars_are_preferred_only_when_macos_is_on_automatic() {
+        assert!(should_force_overlay(None));
+        assert!(should_force_overlay(Some("Automatic")));
+        assert!(!should_force_overlay(Some("Always")));
+        assert!(!should_force_overlay(Some("WhenScrolling")));
+        assert!(!should_force_overlay(Some("other")));
     }
 }

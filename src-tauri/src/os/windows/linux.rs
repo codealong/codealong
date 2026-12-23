@@ -18,6 +18,10 @@ use super::PageView;
 use crate::panel::{Config, Level, Top};
 use crate::geometry::{Rect, Screen};
 
+/// Linux has no macOS automatic mouse-scrollbar switch; WebKitGTK uses overlay scrollbars by
+/// default and CSS (`src/styles/base.css`) handles scrollbar styling.
+pub fn prefer_overlay_scrollbars() {}
+
 /// GTK is the main thread's. Off it the caller does nothing, as on macOS; a debug build stops
 /// instead, to say who called.
 fn main_thread() -> bool {
