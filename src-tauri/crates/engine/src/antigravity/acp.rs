@@ -131,6 +131,13 @@ pub(super) fn resumed_model(home: &Path, id: &str) -> Option<String> {
     super::turn_model(&folder.path, id)
 }
 
+/// How long a prompt to a session on no model waits for `agy` to list its models
+/// (`Acp::waits_for_models`). Google's `loadCodeAssist`, which it lists them by, at times answers
+/// nothing for a minute and then a 503, and the next try works: the three sessions this stopped
+/// on 2026-12-22 and 23 could reach it again 17, 39 and 60 seconds on. This holds two such
+/// minutes and the tries between them.
+pub(super) const MODELS_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
+
 /// Adds a row to conversation `id`'s `executor_metadata` in `folder` saying its turn ran on
 /// `model` (`TURN_MODEL`), as `agy` writes one, for the tests that pick a session up.
 #[cfg(test)]

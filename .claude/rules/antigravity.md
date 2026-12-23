@@ -408,6 +408,14 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   listing them too, the session still on no model: what it lists doesn't say whether it's on one.
   Codealong marks such a session and sets it on a model before its next prompt:
   `acp/modelless.rs`.
+- Google does this too, off and on, with the network fine: `loadCodeAssist` answers nothing for a
+  minute, then `503 UNAVAILABLE` (4 of the 25 workers begun 2026-12-22 and 23, none of 120 in the nine
+  days before), so `session/new` or `session/resume` itself takes a minute and the session is on
+  no model (a resumed one's prompt can end on `unknown model key MODEL_PLACEHOLDER_M…: model not
+  found` instead). The next try got through 17 to 60 seconds on. `agy` keeps the failure for some
+  12 s, answering from it at once, and asks Google again only when it's next asked for the options
+  (1.6.3, behind a proxy that refused for 25 s), so a prompt to such a session waits up to three
+  minutes, asking every few seconds (`Acp::waits_for_models`, `MODELS_WAIT`).
 - Every `agy`, print runs too, runs its agent as a language server inside its own process, on
   two random ports on localhost: HTTPS for gRPC and plain HTTP, both ConnectRPC, named in its
   log (`log/cli-<time>.log`, "Language server listening on random port"). It serves the hub's

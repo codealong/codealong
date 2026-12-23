@@ -69,6 +69,13 @@ pub trait Acp: Sync {
         None
     }
 
+    /// How long a prompt waits for the adapter to list its models (acp/modelless.rs), where a
+    /// session begun while the adapter couldn't reach its API is on no model and can run no
+    /// prompt. None sends the prompt at once.
+    fn waits_for_models(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// Managed ACP package name and minimum semver `(major, minor, patch)` verified to honor
     /// `_meta.steering.idleBehavior = "promptRequired"` on `_session/steering` (acp/steer.rs).
     /// None when the adapter does not use version-gated `_session/steering`.
