@@ -1661,11 +1661,14 @@ mod tests {
         assert_eq!(v(&saying), json!({ "id": "t1", "answer": "deny", "answers": null, "message": "Explain it first" }));
         let picks = params::Answer { answers: Some(json!({ "Which?": "This" })), answer: Some(Answer::Allow), ..answer };
         assert_eq!(v(&picks), json!({ "id": "t1", "answer": "allow", "answers": { "Which?": "This" } }));
-        assert_eq!(v(&params::Send { key: String::new(), text: "hi".into(), now: false, fyi: false, side: String::new(), done_after: false }), json!({ "text": "hi", "now": false }));
+        assert_eq!(v(&params::Send { key: String::new(), text: "hi".into(), now: false, fyi: false, side: String::new(), done_after: false, yours: false }), json!({ "text": "hi", "now": false }));
         assert_eq!(v(&params::Send { text: "hi".into(), fyi: true, ..Default::default() }), json!({ "text": "hi", "now": false, "fyi": true }));
         assert_eq!(v(&params::Send { text: "hi".into(), done_after: true, ..Default::default() }), json!({ "text": "hi", "now": false, "doneAfter": true }));
         // Only a side conversation's copy hands on a secret; a Mac from before reads it as any send.
         assert_eq!(v(&params::Send { text: "hi".into(), side: "5ec7e7".into(), ..Default::default() }), json!({ "text": "hi", "now": false, "side": "5ec7e7" }));
+        // Your words passed on to a helper (`session send --yours`); one without it is any send.
+        assert_eq!(v(&params::Send { text: "yes".into(), yours: true, ..Default::default() }), json!({ "text": "yes", "now": false, "yours": true }));
+        assert!(!serde_json::from_value::<params::Send>(json!({ "text": "yes", "now": false })).unwrap().yours);
         assert_eq!(v(&params::Archive { key: key(), archived: false }), json!({ "key": "claude:claude:abc", "archived": false }));
         assert_eq!(v(&params::Rename { key: String::new(), name: "Fix it".into() }), json!({ "name": "Fix it" }));
         assert_eq!(v(&params::Fork { key: String::new(), prompt: String::new(), side: None, point: None }), json!({ "prompt": "" }));

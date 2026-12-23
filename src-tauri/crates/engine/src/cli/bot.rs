@@ -65,7 +65,7 @@ pub(super) enum BotCmd {
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
-    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them. For a PR, name the repo, number, method and commit in the question. Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on their say-so, recheck reviews and required checks and merge that exact commit yourself (`--match-head-commit`). For a merge queue use `merge` in `--file` instead.
+    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. For a question a helper of yours ended its turn on, name it with `--for <its key>`: their answer goes to it as theirs too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them. For a PR, name the repo, number, method and commit in the question. Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on their say-so, recheck reviews and required checks and merge that exact commit yourself (`--match-head-commit`). For a merge queue use `merge` in `--file` instead.
     Ask(BotAskArgs),
     /// Open asks awaiting your user's answer for a bot (defaults to your bot session when run inside one).
     Asks {
@@ -123,7 +123,10 @@ pub(super) struct BotAskArgs {
     /// A session, todo, PR or schedule this ask concerns, or a teammate's session by its id in `sessions team`, shown as link chips. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
-    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`.
+    /// A helper of yours whose turn ended on this question (a go-ahead, a choice only your user makes), by key: their answer goes to it as their own words, as well as to you. Give it more than once for more.
+    #[arg(long = "for", value_name = "HELPER")]
+    pub(super) helpers: Vec<String>,
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`, `for`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`.
     #[arg(long, conflicts_with_all = ["question", "dismiss"])]
     pub(super) file: Option<String>,
     /// Withdraw an open ask by its id (`ask-…`).
@@ -396,7 +399,14 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             return Ok(());
         }
         BotCmd::Asks { bot } => return list_asks(c, bot.as_deref(), json),
-        BotCmd::Ask(a) => ask_op(a)?,
+        BotCmd::Ask(a) => match ask_op(a)? {
+            // The helpers it's for by their keys, as an id or its start names them.
+            Op::Ask { title, text, question, choices, questions, about, merge, helpers } => {
+                let helpers = helpers.iter().map(|h| super::lookup::resolve_any_session(c, h)).collect::<Result<Vec<_>>>()?;
+                Op::Ask { title, text, question, choices, questions, about, merge, helpers }
+            }
+            op => op,
+        },
         // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
         BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
@@ -804,7 +814,7 @@ fn ask_op(a: BotAskArgs) -> Result<Op> {
         return super::mcp::parse_ask_args(&val).map_err(|e| anyhow!("{e}"));
     }
     let question = message_of(a.question, None)?;
-    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about, merge: None })
+    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about, merge: None, helpers: a.helpers })
 }
 
 /// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when

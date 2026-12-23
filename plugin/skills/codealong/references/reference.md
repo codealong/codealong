@@ -2744,14 +2744,16 @@ Commands:
           they see, or say that you're still working. Shows to them as news
   ask     From a bot's session: ask your user one or more questions none of your helpers
           is already asking, with choices to pick from (`--choice`, or `--file` for
-          structured multi-question JSON); they can write their own answer too. Several
-          asks can stay open concurrently, and `--dismiss <id>` withdraws one. It
-          doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you
-          until they answer, and their answer comes to you as a message from them. For a
-          PR, name the repo, number, method and commit in the question. Offer plain
-          choices (`--choice "Merge now" --choice "Wait"`). Only on their say-so,
-          recheck reviews and required checks and merge that exact commit yourself
-          (`--match-head-commit`). For a merge queue use `merge` in `--file` instead
+          structured multi-question JSON); they can write their own answer too. For a
+          question a helper of yours ended its turn on, name it with `--for <its key>`:
+          their answer goes to it as theirs too. Several asks can stay open
+          concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on
+          with what doesn't wait on it. The bot is in Needs you until they answer, and
+          their answer comes to you as a message from them. For a PR, name the repo,
+          number, method and commit in the question. Offer plain choices (`--choice
+          "Merge now" --choice "Wait"`). Only on their say-so, recheck reviews and
+          required checks and merge that exact commit yourself (`--match-head-commit`).
+          For a merge queue use `merge` in `--file` instead
   asks    Open asks awaiting your user's answer for a bot (defaults to your bot session
           when run inside one)
   reply   From a bot's session: answer a teammate who asked you in your project's team
@@ -3458,13 +3460,15 @@ Options:
 ```
 From a bot's session: ask your user one or more questions none of your helpers is
 already asking, with choices to pick from (`--choice`, or `--file` for structured
-multi-question JSON); they can write their own answer too. Several asks can stay open
-concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what
-doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to
-you as a message from them. For a PR, name the repo, number, method and commit in the
-question. Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on their
-say-so, recheck reviews and required checks and merge that exact commit yourself
-(`--match-head-commit`). For a merge queue use `merge` in `--file` instead
+multi-question JSON); they can write their own answer too. For a question a helper of
+yours ended its turn on, name it with `--for <its key>`: their answer goes to it as
+theirs too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one.
+It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until
+they answer, and their answer comes to you as a message from them. For a PR, name the
+repo, number, method and commit in the question. Offer plain choices (`--choice "Merge
+now" --choice "Wait"`). Only on their say-so, recheck reviews and required checks and
+merge that exact commit yourself (`--match-head-commit`). For a merge queue use `merge`
+in `--file` instead
 
 Usage: codealong bot ask [OPTIONS] [QUESTION]
 
@@ -3494,9 +3498,14 @@ Options:
       --verbose
           Say on stderr whether Codealong's server or the files answered
 
+      --for <HELPER>
+          A helper of yours whose turn ended on this question (a go-ahead, a choice only
+          your user makes), by key: their answer goes to it as their own words, as well
+          as to you. Give it more than once for more
+
       --file <FILE>
           Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask`
-          schema (`title`, `text`, `questions`, `about`). For a merge queue, put
+          schema (`title`, `text`, `questions`, `about`, `for`). For a merge queue, put
           `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single
           question. Your user's click on the bot's machine queues just that commit under
           their GitHub sign-in. Otherwise omit `merge` for a plain answer from any
@@ -4157,40 +4166,41 @@ Commands:
               from another agent and not the user, which session sent it, how to answer
               (`codealong session send <sender's key> "…"`) and the link that names that
               session to its user, so an answer arrives in your session as a new
-              message. Claude Code sessions get it on their socket for messages between
-              sessions; one that skips permission prompts takes it at once from a
-              session that skips them too, along a helper/parent link, or from a
-              Codealong PR review, and otherwise asks its user first (a Claude app
-              session can't, so nothing is sent). Codex sessions get it as a prompt,
-              typed into their terminal or sent to the Codex app, and one taking a turn
-              there reads it at its next step, as a Claude Code session does. OpenCode
-              sessions get it posted to their service, and sessions Codealong runs get
-              it from Codealong, queued while they work and put into a turn still
-              running once it has waited five minutes, where their agent takes that.
-              Antigravity's command line (`agy`) and Cursor's command line
-              (`cursor-agent`) get it typed into their terminal (`agy` holds one that
-              comes while it works until its turn ends under its `Queued Messages`
-              setting). One waiting on its user to answer a prompt gets it once they
-              have: Codealong holds it until then, in the order sent, for up to a day,
-              the answer says it's held (don't send it again), and your session is told
-              if it can't be sent. Nothing is sent to a conversation in the Antigravity
-              or Cursor apps, which take no prompts from outside. One that isn't running
-              (`status` stopped, `live` false) Codealong resumes out of sight with the
-              message, telling it it had stopped, and the answer says so: it takes a
-              while to start, and spends its account's usage. Its user can turn that off
-              (`[sessions] resume_for_any_session`), and with only
-              `resume_for_sessions_it_started` on it's done just for the session that
-              started yours and the ones yours started (`codealong start`), or for a
-              bot's own session whose user lets it wake sessions (`bot edit --may-wake`,
-              which also has sessions that skip permission prompts take its messages
-              without asking). When automatic resuming is off (or the target skips
-              permission prompts where your session doesn't), Codealong's server holds
-              the message for up to a day and puts a Resume & send confirmation on the
-              target session for its user to approve or decline (the answer says it's
-              held; don't send it again). A helper your session marked done (`session
-              done`) comes back from Done for its message, with its conversation and
-              worktree, while those are kept. One its user marked done or archived never
-              is, nor is it held
+              message. To give a helper of yours your user's own go-ahead, pass on what
+              they wrote you with `--yours`, which goes as theirs. Claude Code sessions
+              get it on their socket for messages between sessions; one that skips
+              permission prompts takes it at once from a session that skips them too,
+              along a helper/parent link, or from a Codealong PR review, and otherwise
+              asks its user first (a Claude app session can't, so nothing is sent).
+              Codex sessions get it as a prompt, typed into their terminal or sent to
+              the Codex app, and one taking a turn there reads it at its next step, as a
+              Claude Code session does. OpenCode sessions get it posted to their
+              service, and sessions Codealong runs get it from Codealong, queued while
+              they work and put into a turn still running once it has waited five
+              minutes, where their agent takes that. Antigravity's command line (`agy`)
+              and Cursor's command line (`cursor-agent`) get it typed into their
+              terminal (`agy` holds one that comes while it works until its turn ends
+              under its `Queued Messages` setting). One waiting on its user to answer a
+              prompt gets it once they have: Codealong holds it until then, in the order
+              sent, for up to a day, the answer says it's held (don't send it again),
+              and your session is told if it can't be sent. Nothing is sent to a
+              conversation in the Antigravity or Cursor apps, which take no prompts from
+              outside. One that isn't running (`status` stopped, `live` false) Codealong
+              resumes out of sight with the message, telling it it had stopped, and the
+              answer says so: it takes a while to start, and spends its account's usage.
+              Its user can turn that off (`[sessions] resume_for_any_session`), and with
+              only `resume_for_sessions_it_started` on it's done just for the session
+              that started yours and the ones yours started (`codealong start`), or for
+              a bot's own session whose user lets it wake sessions (`bot edit
+              --may-wake`, which also has sessions that skip permission prompts take its
+              messages without asking). When automatic resuming is off (or the target
+              skips permission prompts where your session doesn't), Codealong's server
+              holds the message for up to a day and puts a Resume & send confirmation on
+              the target session for its user to approve or decline (the answer says
+              it's held; don't send it again). A helper your session marked done
+              (`session done`) comes back from Done for its message, with its
+              conversation and worktree, while those are kept. One its user marked done
+              or archived never is, nor is it held
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -4512,34 +4522,35 @@ Send a message to another session where it runs, on any account or harness. It's
 your user's word: the message starts by saying it's from another agent and not the user,
 which session sent it, how to answer (`codealong session send <sender's key> "…"`) and
 the link that names that session to its user, so an answer arrives in your session as a
-new message. Claude Code sessions get it on their socket for messages between sessions;
-one that skips permission prompts takes it at once from a session that skips them too,
-along a helper/parent link, or from a Codealong PR review, and otherwise asks its user
-first (a Claude app session can't, so nothing is sent). Codex sessions get it as a
-prompt, typed into their terminal or sent to the Codex app, and one taking a turn there
-reads it at its next step, as a Claude Code session does. OpenCode sessions get it
-posted to their service, and sessions Codealong runs get it from Codealong, queued while
-they work and put into a turn still running once it has waited five minutes, where their
-agent takes that. Antigravity's command line (`agy`) and Cursor's command line
-(`cursor-agent`) get it typed into their terminal (`agy` holds one that comes while it
-works until its turn ends under its `Queued Messages` setting). One waiting on its user
-to answer a prompt gets it once they have: Codealong holds it until then, in the order
-sent, for up to a day, the answer says it's held (don't send it again), and your session
-is told if it can't be sent. Nothing is sent to a conversation in the Antigravity or
-Cursor apps, which take no prompts from outside. One that isn't running (`status`
-stopped, `live` false) Codealong resumes out of sight with the message, telling it it
-had stopped, and the answer says so: it takes a while to start, and spends its account's
-usage. Its user can turn that off (`[sessions] resume_for_any_session`), and with only
-`resume_for_sessions_it_started` on it's done just for the session that started yours
-and the ones yours started (`codealong start`), or for a bot's own session whose user
-lets it wake sessions (`bot edit --may-wake`, which also has sessions that skip
-permission prompts take its messages without asking). When automatic resuming is off (or
-the target skips permission prompts where your session doesn't), Codealong's server
-holds the message for up to a day and puts a Resume & send confirmation on the target
-session for its user to approve or decline (the answer says it's held; don't send it
-again). A helper your session marked done (`session done`) comes back from Done for its
-message, with its conversation and worktree, while those are kept. One its user marked
-done or archived never is, nor is it held
+new message. To give a helper of yours your user's own go-ahead, pass on what they wrote
+you with `--yours`, which goes as theirs. Claude Code sessions get it on their socket
+for messages between sessions; one that skips permission prompts takes it at once from a
+session that skips them too, along a helper/parent link, or from a Codealong PR review,
+and otherwise asks its user first (a Claude app session can't, so nothing is sent).
+Codex sessions get it as a prompt, typed into their terminal or sent to the Codex app,
+and one taking a turn there reads it at its next step, as a Claude Code session does.
+OpenCode sessions get it posted to their service, and sessions Codealong runs get it
+from Codealong, queued while they work and put into a turn still running once it has
+waited five minutes, where their agent takes that. Antigravity's command line (`agy`)
+and Cursor's command line (`cursor-agent`) get it typed into their terminal (`agy` holds
+one that comes while it works until its turn ends under its `Queued Messages` setting).
+One waiting on its user to answer a prompt gets it once they have: Codealong holds it
+until then, in the order sent, for up to a day, the answer says it's held (don't send it
+again), and your session is told if it can't be sent. Nothing is sent to a conversation
+in the Antigravity or Cursor apps, which take no prompts from outside. One that isn't
+running (`status` stopped, `live` false) Codealong resumes out of sight with the
+message, telling it it had stopped, and the answer says so: it takes a while to start,
+and spends its account's usage. Its user can turn that off (`[sessions]
+resume_for_any_session`), and with only `resume_for_sessions_it_started` on it's done
+just for the session that started yours and the ones yours started (`codealong start`),
+or for a bot's own session whose user lets it wake sessions (`bot edit --may-wake`,
+which also has sessions that skip permission prompts take its messages without asking).
+When automatic resuming is off (or the target skips permission prompts where your
+session doesn't), Codealong's server holds the message for up to a day and puts a Resume
+& send confirmation on the target session for its user to approve or decline (the answer
+says it's held; don't send it again). A helper your session marked done (`session done`)
+comes back from Done for its message, with its conversation and worktree, while those
+are kept. One its user marked done or archived never is, nor is it held
 
 Usage: codealong session send [OPTIONS] <KEY> [MESSAGE]
 
@@ -4583,6 +4594,15 @@ Options:
           mid-turn, it waits for the turn to end as any send does, and the answer says
           where it went; a bot (`bot:<slug>`) takes its messages only once its session's
           turn ends
+
+      --yours
+          Pass on your user's own words to a helper this session started (`codealong
+          start --helper`), as theirs: the message is one they wrote to this session in
+          the last two days, whole and as they wrote it, or left out for their latest.
+          Codealong finds it in what they wrote here (a bot's conversation, else this
+          session's record) and sends it headed as their words, with when and to whom
+          they wrote it, which a message of yours never is, so the helper can take a
+          go-ahead in it as theirs. Nothing of yours goes with it: send that on its own
 
   -h, --help
           Print help

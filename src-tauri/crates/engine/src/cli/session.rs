@@ -497,6 +497,10 @@ struct SendOut {
 }
 
 pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()> {
+    let to_a_bot = a.key.trim().starts_with(crate::bots::PREFIX) || crate::peerfeed::split_remote(a.key.trim()).is_some_and(|(_, k)| k.starts_with(crate::bots::PREFIX));
+    if a.yours && (to_a_bot || crate::peerfeed::split_remote(a.key.trim()).is_some()) {
+        bail!("--yours passes your user's words on to a helper this session started on this Mac, not to a bot or another Mac's session.");
+    }
     // A bot, by name: what's sent goes to the session it keeps going, or starts one.
     if a.key.trim().starts_with(crate::bots::PREFIX) {
         let bot = a.key.trim().to_string();
@@ -512,6 +516,9 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
     let bots = crate::bots::load()?;
     let there = || Ok(c.board()?.session(&to).is_some_and(|(_, s)| !s.archived));
     if let Some(bot) = crate::bots::passes_on(&bots, &crate::schedules::load_runs()?, &to, there)? {
+        if a.yours {
+            bail!("{to} was a session of the bot {}{}, which has gone on without it: --yours passes your user's words only to a helper this session started.", crate::bots::PREFIX, bot.slug);
+        }
         if !json {
             eprintln!("{to} was a session of the bot {}{}, which has gone on without it: sent to the bot.", crate::bots::PREFIX, bot.slug);
         }
@@ -523,14 +530,15 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
         bail!("{to} is the session running this command.");
     }
     let text = with_attachments(read_text(a.message, a.message_file)?.unwrap_or_default(), &a.attach)?;
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && !a.yours {
         bail!("Give a message, --message-file or --attach.");
     }
     // Run by a copy answering in a side conversation, which is no session of the board's: its
     // secret, which the engine checks is that of a copy of `to` (side.rs `sent_by_copy`).
     let side = std::env::var(crate::side::SIDE_VAR).unwrap_or_default();
     let method = if from.is_some() && crate::peerfeed::split_remote(&to).is_some() { api::AGENT_MESSAGE } else { api::SESSION_SEND };
-    let sent = serde_json::from_value(c.act(method, &to, send_params(text, a.fyi, a.now, side), from.clone())?).context("reading what the send said")?;
+    let asked = params::Send { yours: a.yours, ..send_params(text, a.fyi, a.now, side) };
+    let sent = serde_json::from_value(c.act(method, &to, asked, from.clone())?).context("reading what the send said")?;
     if json {
         return print_json(&SendOut { to, from, sent });
     }

@@ -78,7 +78,7 @@ fn a_merge_rides_on_a_choice_of_a_one_question_ask_that_takes_one_pick() {
     assert!(fits(&m, &[question(&["Merge now"], false), Question { question: "And then?".into(), ..question(&["Wait"], false) }], &[]).unwrap_err().contains("one question"));
     assert!(fits(&m, &[question(&["Continue", "Wait"], false)], &[]).unwrap_err().contains("isn't among"));
     // GitHub isn't asked for an ask that doesn't fit.
-    let op = Op::Ask { title: String::new(), text: String::new(), question: "Merge?".into(), choices: vec!["Wait".into()], questions: vec![], about: vec![], merge: Some(m) };
+    let op = Op::Ask { title: String::new(), text: String::new(), question: "Merge?".into(), choices: vec!["Wait".into()], questions: vec![], about: vec![], merge: Some(m), helpers: vec![] };
     assert!(resolved_with(op, &|_, _| panic!("asked GitHub")).is_err());
 }
 
@@ -204,7 +204,7 @@ fn bot_dir(name: &str) -> crate::fixtures::Scratch {
 /// GitHub had it (`ready`, or `with`).
 fn asking(name: &str, with: MergeBox) -> (crate::fixtures::Scratch, String) {
     let dir = bot_dir(name);
-    let op = Op::Ask { title: "Merge #12?".into(), text: String::new(), question: String::new(), choices: vec![], questions: vec![question(&["Merge now", "Wait"], false)], about: vec![], merge: Some(asked_for()) };
+    let op = Op::Ask { title: "Merge #12?".into(), text: String::new(), question: String::new(), choices: vec![], questions: vec![question(&["Merge now", "Wait"], false)], about: vec![], merge: Some(asked_for()), helpers: vec![] };
     let op = resolved_with(op, &|repo, n| {
         assert_eq!((repo, n), ("northwind/web", 12));
         Ok(with.clone())
@@ -398,7 +398,7 @@ fn the_bots_own_session_isnt_told_twice() {
 fn a_plain_merge_choice_sends_the_question_and_commit_back_to_the_bot() {
     let dir = bot_dir("plain");
     let ask = "Squash and merge northwind/web#12 at 1a2b3c4?";
-    let op = Op::Ask { title: String::new(), text: String::new(), question: ask.into(), choices: vec!["Merge now".into(), "Wait".into()], questions: vec![], about: vec![], merge: None };
+    let op = Op::Ask { title: String::new(), text: String::new(), question: ask.into(), choices: vec!["Merge now".into(), "Wait".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] };
     let op = resolved_with(op, &|_, _| panic!("a plain question doesn't read the merge box")).unwrap();
     let cfg = crate::config::Config::default();
     let OpResult::Said(e) = apply_locked(&dir, op, Some(BOT_SESSION), Some(&board(PRIMARY)), &cfg, 10).unwrap() else { panic!() };

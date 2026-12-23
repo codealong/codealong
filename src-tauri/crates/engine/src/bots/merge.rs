@@ -196,11 +196,11 @@ pub fn fits(m: &AskMerge, questions: &[codealong_peer::api::Question], choices: 
 /// An `Op::Ask` whose choice carries a merge, with what GitHub says of its PR (`offer`), read with
 /// `read`; any other op as it is. Done before the bots' lock is taken: GitHub can take a while.
 pub fn resolved_with(op: Op, read: &dyn Fn(&str, u64) -> Result<MergeBox>) -> Result<Op> {
-    let Op::Ask { title, text, question, choices, questions, about, merge: Some(w) } = op else { return Ok(op) };
+    let Op::Ask { title, text, question, choices, questions, about, merge: Some(w), helpers } = op else { return Ok(op) };
     fits(&w, &questions, &choices).map_err(anyhow::Error::msg)?;
     let b = read(&w.repo, w.number).map_err(|e| anyhow::anyhow!("Couldn't ask GitHub where {} stands: {e:#}", w.key()))?;
     let merge = Some(offer(&w, &b).map_err(anyhow::Error::msg)?);
-    Ok(Op::Ask { title, text, question, choices, questions, about, merge })
+    Ok(Op::Ask { title, text, question, choices, questions, about, merge, helpers })
 }
 
 pub fn resolved(op: Op) -> Result<Op> {

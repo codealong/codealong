@@ -1,0 +1,244 @@
+//! Your own words, passed on to a helper by the session you wrote them to (`codealong session send
+//! <helper> --yours`). A message one session sends another is never its user's word (send.rs
+//! `Sender::Agent`): a helper told to wait for your go-ahead is right not to take its parent's
+//! "they approved" for one. So when you tell the parent itself that its helper may go ahead, the
+//! parent names your words, and Codealong looks for them in what you wrote it and sends them to
+//! the helper headed as yours (`Sender::Given`), with when and to whom you wrote them, and nothing
+//! of the parent's with them.
+//!
+//! What you wrote a bot is its conversation's (bots/voice.rs: what a window or `bot send` noted as
+//! yours, your answers to its asks among them), since an agent's bot sends even your words with
+//! Codealong's line. What you wrote another session is its record's prompts that its harness's
+//! reader takes for yours (`Adapter::turn_step`, turns.rs `Source::You`): not one Codealong or
+//! another session sent, which their lines mark, nor, for a session another session started, the
+//! prompt it was started with, which that session wrote.
+//!
+//! Only a helper of the session passing them on gets them (`helper_of`), and only words written in
+//! the last two days (`WITHIN_MS`), whole (`pick`): a part of a message could say what the whole
+//! didn't.
+
+use anyhow::{bail, Result};
+
+use crate::config::Config;
+use crate::model::{Board, OriginHow, Session};
+use crate::turns::{Came, Source, State};
+
+/// How far back your words can be to be passed on: a go-ahead is for the work at hand.
+pub const WITHIN_MS: i64 = 2 * 24 * 60 * 60 * 1000;
+
+/// Something you wrote the session passing it on, and when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Yours {
+    pub at: i64,
+    pub text: String,
+}
+
+/// Your words as a helper gets them (`Sender::Given`): who you gave them to, for the line over
+/// them, and the text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Given {
+    pub to: String,
+    pub text: String,
+}
+
+/// Whether the session `key` is a helper the session `from` started, or a helper of one of its
+/// helpers; for a bot's session, a helper of any of its bot's sessions (bots/mod.rs `helps_bot`).
+pub fn helper_of(board: &Board, from: &str, key: &str) -> bool {
+    if let Some(bot) = board.session(from).and_then(|(_, s)| s.bot.as_ref()) {
+        if crate::bots::helps_bot(board, &bot.id, key) {
+            return true;
+        }
+    }
+    let mut at = key.to_string();
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(at.clone()) {
+        let Some(parent) = board.session(&at).and_then(|(_, s)| s.helper.as_ref()).and_then(|h| h.parent.clone()) else { return false };
+        if parent == from {
+            return true;
+        }
+        at = parent;
+    }
+    false
+}
+
+/// Whitespace aside, the text as written: what a record keeps of a message can differ in its
+/// line breaks from what was typed.
+fn normalized(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The message of yours `wanted` names, whole, or with none named, your latest.
+pub fn pick<'a>(yours: &'a [Yours], wanted: &str) -> Option<&'a Yours> {
+    let wanted = normalized(wanted);
+    if wanted.is_empty() {
+        return yours.iter().filter(|y| !y.text.trim().is_empty()).max_by_key(|y| y.at);
+    }
+    yours.iter().filter(|y| normalized(&y.text) == wanted).max_by_key(|y| y.at)
+}
+
+/// What you wrote a bot since `since`, as its conversation has it: what you sent it and your
+/// answers to its asks.
+pub fn from_bot(entries: &[crate::bots::voice::Entry], since: i64) -> Vec<Yours> {
+    entries.iter().filter(|e| e.kind == crate::bots::voice::Kind::You && e.at >= since).map(|e| Yours { at: e.at, text: e.text.clone() }).collect()
+}
+
+/// What you wrote a session since `since`, of what came in to it (`cames`, oldest first, as its
+/// record has them): what's yours, typed or answering a question it asked, but the prompt it was
+/// started with when another session started it (`started_by_another`), which that session wrote.
+pub fn from_record(cames: &[Came], started_by_another: bool, since: i64) -> Vec<Yours> {
+    let first_prompt = cames.iter().position(|c| c.kind == "prompt");
+    cames
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| c.source == Source::You && matches!(c.kind, "prompt" | "answer") && !(started_by_another && Some(*i) == first_prompt))
+        .filter(|(_, c)| c.at >= since)
+        .map(|(_, c)| Yours { at: c.at, text: c.text.clone() })
+        .collect()
+}
+
+/// Whether another session started `s` (a helper, `codealong start` run from one): its first
+/// prompt is that session's.
+fn started_by_another(s: &Session) -> bool {
+    s.helper.is_some() || s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Started)
+}
+
+/// What came in to session `s` since `since`, from its harness's records: the files its reader
+/// takes line by line, and the messages a harness keeps in a database.
+fn came_in(board: &Board, cfg: &Config, s: &Session, since: i64) -> Result<Vec<Came>> {
+    let (_, account) = crate::harness::find(board, cfg, &s.key)?;
+    let adapter = crate::harness::adapter(s.harness);
+    let mut cames = Vec::new();
+    for (path, key) in adapter.turn_files(&account, since) {
+        if key != s.key {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let mut state = State { session: key.clone(), ..State::default() };
+        for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            if let Some(came) = adapter.turn_step(line, &mut state) {
+                if !state.sub {
+                    cames.push(came);
+                }
+            }
+        }
+    }
+    for m in adapter.said(&account, since, 0) {
+        if crate::model::Session::key_for(adapter.harness(), &account.name, &m.session) != s.key || !m.you {
+            continue;
+        }
+        let (source, sender) = crate::turns::whose(&m.text);
+        cames.push(Came { id: m.id, at: m.at, source, kind: if source == Source::You { "prompt" } else { "message" }, sender, mid: false, text: crate::send::past_sender_lines(&m.text).trim().to_string(), picked: None });
+    }
+    cames.sort_by_key(|c| c.at);
+    Ok(cames)
+}
+
+/// Your words `wanted` (or your latest, with none) that the session `from` passes on to `key`
+/// (`session send --yours`), as `key` gets them: refused unless `key` is a helper of `from`'s and
+/// you wrote `from` those words whole in the last two days. `support` is where a bot's
+/// conversation is kept.
+pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str, key: &str, wanted: &str, now: i64) -> Result<Given> {
+    let Some((_, s)) = board.session(from) else { bail!("Codealong doesn't know the session running this command ({from}), so it can't find what your user wrote it.") };
+    if !helper_of(board, from, key) {
+        bail!("{key} isn't a helper this session started: --yours passes your user's words only to your own helpers (`codealong start --helper`).");
+    }
+    let since = now - WITHIN_MS;
+    let (yours, to) = match s.bot.as_ref() {
+        Some(bot) => (from_bot(&crate::bots::voice::read_in(support, &bot.id), since), format!("{}{}", crate::bots::PREFIX, bot.slug)),
+        None => (from_record(&came_in(board, cfg, s, since)?, started_by_another(s), since), format!("{} ({})", crate::send::quoted(&s.title), s.key)),
+    };
+    let Some(y) = pick(&yours, wanted) else {
+        if wanted.trim().is_empty() {
+            bail!("Your user hasn't written to this session in the last two days, so there's nothing of theirs to pass on.");
+        }
+        bail!("Your user didn't write that to this session in the last two days: --yours passes on a message of theirs whole, as they wrote it (leave the message out for their latest). Ask them, or tell the helper in your own words with a plain `session send`.");
+    };
+    Ok(Given { text: given_text(&to, y), to })
+}
+
+/// What a helper is told of your words `y`, which you wrote to `to`: when, and the words, quoted.
+fn given_text(to: &str, y: &Yours) -> String {
+    let when = crate::schedules::clock_text(y.at, &crate::schedules::rule::Local);
+    let quoted = y.text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+    format!("Your user wrote this to {to} ({when}), which passed it on to you:\n\n{quoted}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{lane, session};
+
+    fn came(at: i64, source: Source, kind: &'static str, text: &str) -> Came {
+        Came { id: format!("c{at}"), at, source, kind, sender: None, mid: false, text: text.into(), picked: None }
+    }
+
+    /// Your latest message is passed on when none is named; a named one only whole, whitespace
+    /// aside, never a part of one.
+    #[test]
+    fn a_message_of_yours_is_picked_whole_or_your_latest() {
+        let yours = vec![Yours { at: 1, text: "Hold off on the paid runs.".into() }, Yours { at: 2, text: "yes approved,\nup to $3".into() }];
+        assert_eq!(pick(&yours, "").map(|y| y.at), Some(2));
+        assert_eq!(pick(&yours, "  yes approved, up to $3 ").map(|y| y.at), Some(2));
+        assert_eq!(pick(&yours, "Hold off on the paid runs.").map(|y| y.at), Some(1));
+        assert_eq!(pick(&yours, "approved"), None, "a part of a message isn't passed on");
+        assert_eq!(pick(&[], ""), None);
+    }
+
+    /// Of what came in to a session, only what's yours counts, from the last two days, and not the
+    /// prompt another session started it with.
+    #[test]
+    fn only_what_you_wrote_a_session_is_yours() {
+        let cames = [
+            came(10, Source::You, "prompt", "Find out why the test stopped."),
+            came(20, Source::Agent, "message", "Helper report: it needs a yes."),
+            came(30, Source::Codealong, "message", "PR #12 merged."),
+            came(40, Source::You, "answer", "Spend up to $3"),
+            came(50, Source::You, "prompt", "yes approved"),
+            came(60, Source::Itself, "task", "background task done"),
+        ];
+        let texts = |v: Vec<Yours>| v.into_iter().map(|y| y.text).collect::<Vec<_>>();
+        assert_eq!(texts(from_record(&cames, false, 0)), ["Find out why the test stopped.", "Spend up to $3", "yes approved"]);
+        // Started by another session: its first prompt is that session's.
+        assert_eq!(texts(from_record(&cames, true, 0)), ["Spend up to $3", "yes approved"]);
+        assert_eq!(texts(from_record(&cames, false, 45)), ["yes approved"]);
+    }
+
+    /// What you wrote a bot is what its conversation noted as yours.
+    #[test]
+    fn what_you_wrote_a_bot_is_its_conversations() {
+        use crate::bots::voice::{Entry, Kind};
+        let entries = [
+            Entry { kind: Kind::You, at: 5, text: "old".into(), ..Entry::default() },
+            Entry { kind: Kind::Reply, at: 6, text: "Both PRs wait on you.".into(), ..Entry::default() },
+            Entry { kind: Kind::You, at: 7, text: "yes, finish both tests".into(), ..Entry::default() },
+            Entry { kind: Kind::Post, at: 8, text: "Approved, it says.".into(), ..Entry::default() },
+        ];
+        assert_eq!(from_bot(&entries, 6), vec![Yours { at: 7, text: "yes, finish both tests".into() }]);
+    }
+
+    /// A helper of the sending session's, or of one of its helpers, gets your words; its parent or
+    /// another session's helper doesn't.
+    #[test]
+    fn only_a_helper_of_the_sender_gets_your_words() {
+        let mut helper = session("claude:claude:h1");
+        helper.helper = Some(crate::model::Helper { parent: Some("claude:claude:boss".into()), ..Default::default() });
+        let mut nested = session("claude:claude:h2");
+        nested.helper = Some(crate::model::Helper { parent: Some("claude:claude:h1".into()), ..Default::default() });
+        let mut theirs = session("claude:claude:h3");
+        theirs.helper = Some(crate::model::Helper { parent: Some("claude:claude:other".into()), ..Default::default() });
+        let board = Board { lanes: vec![lane("/r/app", vec![session("claude:claude:boss"), helper, nested, theirs, session("claude:claude:other")])], ..Board::default() };
+        assert!(helper_of(&board, "claude:claude:boss", "claude:claude:h1"));
+        assert!(helper_of(&board, "claude:claude:boss", "claude:claude:h2"));
+        assert!(!helper_of(&board, "claude:claude:boss", "claude:claude:h3"));
+        assert!(!helper_of(&board, "claude:claude:h1", "claude:claude:boss"));
+        assert!(!helper_of(&board, "claude:claude:boss", "claude:claude:other"));
+    }
+
+    /// The helper is told whose words they are, when they were written and to whom, quoted.
+    #[test]
+    fn the_helper_is_told_where_your_words_came_from() {
+        let text = given_text("bot:submittal-review", &Yours { at: 1_797_990_000_000, text: "yes approved\nboth".into() });
+        assert!(text.starts_with("Your user wrote this to bot:submittal-review ("), "{text}");
+        assert!(text.ends_with("which passed it on to you:\n\n> yes approved\n> both"), "{text}");
+    }
+}
