@@ -10,7 +10,7 @@ import { fileText, teamBotOp } from '../api';
 import { replaceBotPage } from '../botDialog';
 import { agoPhrase } from '../format';
 import { changes, moveOut, onlyYours, points, refreshTeamBots, standing } from '../teamBots';
-import type { Bot, BotItem, TeamBot, TeamBotCopy } from '../types';
+import type { Bot, BotItem, BotTeam as Team, TeamBot, TeamBotCopy } from '../types';
 import { Button, CheckBox, cx, Dialog, Icon } from './primitives';
 
 /** What you did to a shared bot, said on the page if it fails; the page then shows what came of it. */
@@ -51,8 +51,8 @@ export interface TeamTabProps {
   bot: BotItem;
   /** The project of the worktree it starts in; none for a chat of its own. */
   project?: string;
-  /** Your name, as that project's team has it; none where it has no team to share it with. */
-  you?: string;
+  /** That project's team, with your name there; none where it has none to share it with. */
+  to?: Team;
   /** The bot as its team shares it, once it does. */
   team?: TeamBot;
   /** Teammates can ask it (BotDialog.tsx `TeamCanAsk`). */
@@ -65,13 +65,13 @@ export interface TeamTabProps {
 }
 
 /** Its Team tab. */
-export function BotTeam({ bot, project, you, team, asks, unsaved, now, onStop }: TeamTabProps) {
+export function BotTeam({ bot, project, to, team, asks, unsaved, now, onStop }: TeamTabProps) {
   if (team) return <Copies team={team} now={now} onStop={onStop} />;
   if (bot.shared) return <p className="ca-schedinsp-note">Its team shares it. Reading who has a copy…</p>;
   return (
     <div className="ca-teambot">
       <Part title="Asking your copy">{asks}</Part>
-      {you && project && <ShareForm bot={bot} project={project} you={you} unsaved={unsaved} />}
+      {to && project && <ShareForm bot={bot} project={project} to={to} unsaved={unsaved} />}
     </div>
   );
 }
@@ -93,20 +93,20 @@ function usePoints(bot: BotItem): string[] {
   return found;
 }
 
-function ShareForm({ bot, project, you, unsaved }: { bot: BotItem; project: string; you: string; unsaved: boolean }) {
+function ShareForm({ bot, project, to, unsaved }: { bot: BotItem; project: string; to: Team; unsaved: boolean }) {
   const [shared, setShared] = useState(bot.prompt);
   const [own, setOwn] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const { busy, error, run } = useDoing();
   const notes = usePoints(bot);
-  const fits = onlyYours(shared, [you]);
+  const fits = onlyYours(shared, [to.you]);
   const move = () => {
     const cut = moveOut(shared, fits);
     setShared(cut.shared);
     setOwn([own.trim(), cut.own].filter(Boolean).join('\n'));
   };
   const share = () => run(async () => {
-    const saved = await teamBotOp({ op: 'share', bot: bot.id, prompt: shared, own, memory: picked });
+    const saved = await teamBotOp({ op: 'share', bot: bot.id, room: to.room, prompt: shared, own, memory: picked });
     replaceBotPage({ ...bot, ...saved }, 'team');
   });
   return (

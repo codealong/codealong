@@ -1964,7 +1964,7 @@ export type BotStatusLine = { line: string, at: number,
  */
 session: string, };
 
-export type BotTeam = { project: string, you: string, };
+export type BotTeam = { project: string, room: string, you: string, };
 
 export type BrowserCfg = { 
 /**
@@ -8122,7 +8122,7 @@ yours: boolean, };
 
 export type TeamBotCopy = { who: Who, since?: number, current: boolean, };
 
-export type TeamBotOp = { "op": "share", bot: string, prompt: string, own: string, memory: Array<string>, } | { "op": "add", room: string, id: string, version: string, bot: Bot, } | { "op": "settle", bot: string, version: string, accept: boolean, } | { "op": "stop", bot: string, } | { "op": "know", room: string, id: string, text: string, } | { "op": "forget", room: string, id: string, entry: string, } | { "op": "remember", text: string, ask: string | null, session: string | null, };
+export type TeamBotOp = { "op": "share", bot: string, room: string, prompt: string, own: string, memory: Array<string>, } | { "op": "add", room: string, id: string, version: string, bot: Bot, } | { "op": "settle", bot: string, version: string, accept: boolean, } | { "op": "stop", bot: string, } | { "op": "know", room: string, id: string, text: string, } | { "op": "forget", room: string, id: string, entry: string, } | { "op": "remember", text: string, ask: string | null, session: string | null, };
 
 export type TeamBots = { teams: Array<BotTeam>, bots: Array<TeamBot>, };
 

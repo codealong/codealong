@@ -351,10 +351,10 @@ interface BotPartProps {
 
 /** What the page's tab shows: a bot being added has only what its team shares of it, to read. */
 function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, draft, setDraft, onStop, work, settings }: BotPartProps) {
-  const you = useBotTeams().find((t) => t.project === project)?.you;
+  const to = useBotTeams().find((t) => t.project === project);
   if (tab === 'memory' && team) return <BotMemory team={team} now={now} readOnly={adding} />;
   if (tab === 'team' && adding && team) return <div className="ca-teambot"><Part title="Who has a copy"><People team={team} now={now} /></Part></div>;
-  if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} you={linked ? undefined : you} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} />;
+  if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} to={linked ? undefined : to} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} />;
   if (tab === 'work' && bot) return <div className="ca-botface ca-botdlg-work">{work()}</div>;
   if (!adding && !bot?.shared) return settings;
   return (
