@@ -9301,10 +9301,13 @@ done
 
         // Write `delivered_draft` into `hosted.json` `returned` (modeling pre-write steering
         // persistence during the active turn), then leave in-memory `h.returned` empty and fail
-        // the delivery-cleanup write.
+        // the delivery-cleanup write. The send writes the queue once more after it notes the
+        // prompt's id, both under this lock, so with it held that write is over.
+        let sync = lock_turn_sync();
         let mut disk_rows: Vec<Remembered> = store::read_or_default(&hosted_path);
         disk_rows[0].returned = vec![delivered_draft.clone()];
         std::fs::write(&hosted_path, serde_json::to_vec(&disk_rows).unwrap()).unwrap();
+        drop(sync);
         super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("disk full on cleanup"))))));
         assert!(super::super::remember::try_note_queue(&key).is_err());
         assert!(super::super::remember::has_unflushed_queue(&key));
