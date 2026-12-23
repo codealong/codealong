@@ -71,7 +71,8 @@ export function BotTeam({ bot, project, to, team, asks, unsaved, now, onStop }: 
   return (
     <div className="ca-teambot">
       <Part title="Asking your copy">{asks}</Part>
-      {to && project && <ShareForm bot={bot} project={project} to={to} unsaved={unsaved} />}
+      {/* Another team's form starts afresh: what's written there was for the one before. */}
+      {to && project && <ShareForm key={to.room} bot={bot} project={project} to={to} unsaved={unsaved} />}
     </div>
   );
 }
