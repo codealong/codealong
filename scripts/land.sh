@@ -995,8 +995,8 @@ EOF
 
 # Waits until the pull request has landed, and sets `landed` to the commit it landed as. Stops
 # the script when it can't land as it is, and after three hours of a queue that hasn't got to
-# it (it still lands then, without this: the note of it is kept, and running this again takes
-# it up).
+# it since it was last queued (it still lands then, without this: the note of it is kept, and
+# running this again takes it up).
 wait_landed() {
   local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0 re_failed=0 re_state="" requeued=""
   while :; do
@@ -1092,7 +1092,8 @@ EOF
             echo "Run scripts/land.sh again to see whether it has landed."
             exit 0
           fi
-          was="" lagged=0
+          # Its wait begins again with its place in the queue: `requeues` is what ends the tries.
+          was="" lagged=0 began=$SECONDS
           continue
         fi
         rm -f "$sent"

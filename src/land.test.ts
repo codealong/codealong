@@ -918,11 +918,14 @@ scripts/land.sh --no-wait >"$tmp/out" 2>&1
 echo "asked after once it was put out: $? $(grep -c 'queued again (1 of 12)' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
 echo "and again: $(scripts/land.sh 2>&1 | landed)"
 rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
-# With no runner however often it's asked: it stops, saying that it isn't the change.
+# With no runner however often it's asked: it stops, saying that it isn't the change. By a clock
+# that goes on a quarter of an hour at each wait, its tries take far more in all than the three
+# hours it waits for one of them.
 echo wt3 >>docs/wt.md
 step git commit -q -am "waiting: three"
 echo 99 >"$tmp/runnerless"
-scripts/land.sh >"$tmp/out" 2>&1
+echo 'sleep() { SECONDS=$((SECONDS + 900)); }' >"$tmp/clock"
+BASH_ENV="$tmp/clock" scripts/land.sh >"$tmp/out" 2>&1
 echo "never a runner: $? $(grep -c 'queued again' "$tmp/out") $(grep -c 'out 13 times' "$tmp/out") $(grep -c 'gh run view' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
 rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
 step cd "$tmp/main"
