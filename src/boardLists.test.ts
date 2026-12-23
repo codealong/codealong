@@ -574,6 +574,9 @@ describe('the Sessions view’s lists', () => {
       expect(c).toMatchObject({ count: 3, working: 1, waiting: 0 });
       expect(c?.each.map((g) => g.key)).toEqual([busy.key, asks.key, done.key]);
       expect(c?.each.find((g) => g.key === asks.key)?.snoozedUntil).toBe(later);
+      // A finished one comes before it, as Idle does before Snoozed on the headings.
+      const awakeDone = sessionItemsOf([lane('/r/a', [boss, sleepyAsks, done, busy])]);
+      expect(helperCounts(awakeDone).get(boss.key)?.each.map((g) => g.key)).toEqual([busy.key, done.key, asks.key]);
       // Shown from its card, its session's helpers are all listed, as for a finished one.
       const row = (s: Session) => items.find((r) => r.session.key === s.key)!;
       expect(showingHelper(['x'], placeHelpers(items, false), row(sleepyAsks))).toEqual(['x', boss.key]);
@@ -834,7 +837,7 @@ describe('the Sessions view’s lists', () => {
       const snoozedRest = placeHelpers(snoozed, false, new Set(), [...snoozed, head]);
       expect(keysOf(snoozedRest)).toEqual([]);
       const snoozedUnlisted = unlistedHelpers(snoozed, new Set(keysOf(snoozedRest)), new Set());
-      // Snoozed, it's after the one at work, as the headings put the snoozed after Working, with its own under it.
+      // Snoozed, it's after the one at work, as the headings put the snoozed last, with its own under it.
       const under = botTops([head], snoozedRest, snoozedUnlisted, 'apart').under.get('bot') ?? [];
       expect(under.map((r) => [r.session.key, r.depth])).toEqual([
         ['busy', 1],

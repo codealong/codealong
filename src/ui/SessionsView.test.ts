@@ -45,7 +45,7 @@ describe('sortSessions by status', () => {
     expect(keys(sortSessions(rows, 'status'))).toEqual(['failed', 'blocked', 'turn', 'busy-old', 'busy-new', 'idle', 'stopped']);
   });
 
-  it('keeps snoozed sessions after Working, the soonest back first, unless they run', () => {
+  it('keeps snoozed sessions after Idle, the soonest back first, unless they run', () => {
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const snoozed = (r: SessionItem, until: number): SessionItem => ({ ...r, session: { ...r.session, snoozedUntil: until } });
     const rows = [
@@ -56,7 +56,7 @@ describe('sortSessions by status', () => {
       snoozed(item('busy', at(24, 14), 'working', at(24, 14), at(24, 14)), at(24, 16)),
       item('idle', at(24, 14)),
     ];
-    expect(keys(sortSessions(rows, 'status'))).toEqual(['blocked', 'busy', 'soon', 'quiet', 'later', 'idle']);
+    expect(keys(sortSessions(rows, 'status'))).toEqual(['blocked', 'busy', 'idle', 'soon', 'quiet', 'later']);
   });
 
   it('lists one set aside for its side conversation with what works, out of Needs you', () => {
@@ -111,7 +111,7 @@ describe('sortSessions by start', () => {
       item('blocked', at(24, 12), 'needs', at(24, 11), at(24, 12), at(22, 9)),
       { ...late, session: { ...late.session, snoozedUntil: at(24, 18) } },
     ];
-    expect(keys(sortSessions(rows, 'started'))).toEqual(['blocked', 'old-busy', 'snoozed', 'new-idle']);
+    expect(keys(sortSessions(rows, 'started'))).toEqual(['blocked', 'old-busy', 'new-idle', 'snoozed']);
     expect(keys(sessionSections(rows, 'started', 'apart', undefined, true).flatMap((s) => s.rows))).toEqual(['new-idle', 'snoozed', 'blocked', 'old-busy']);
   });
 
@@ -126,7 +126,8 @@ describe('sessionSections', () => {
   const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
   const heads = (sections: SessionSection[]) => sections.map((s) => `${s.label} ${keys(s.rows).join(',')}`);
 
-  it('heads the status order as the other views do, leaving out headings with nothing under them', () => {
+  // Snoozed came before Idle until it was asked below it (2026-12-23).
+  it('heads the status order as the other views do, Snoozed last, leaving out headings with nothing under them', () => {
     const later = item('later', at(24, 12), 'needs', at(24, 11), at(24, 12));
     const rows = [
       item('old', at(10, 9)),
@@ -136,9 +137,9 @@ describe('sessionSections', () => {
       item('today', at(24, 14)),
     ];
     const sections = sessionSections(rows, 'status');
-    expect(heads(sections)).toEqual(['Needs you blocked', 'Working busy', 'Snoozed later', 'Idle today,old']);
+    expect(heads(sections)).toEqual(['Needs you blocked', 'Working busy', 'Idle today,old', 'Snoozed later']);
     // What wants you, runs or is idle heads as a bay does; Snoozed as a section.
-    expect(sections.map((s) => s.bay ?? s.id)).toEqual(['needs', 'working', 'snoozed', 'idle']);
+    expect(sections.map((s) => s.bay ?? s.id)).toEqual(['needs', 'working', 'idle', 'snoozed']);
     expect(keys(sortSessions(rows, 'status'))).toEqual(sections.flatMap((s) => keys(s.rows)));
   });
 
@@ -254,7 +255,7 @@ describe('sessions another one started, in Sessions', () => {
     expect(rows(sessionSections([boss, idleKid, check, other], 'status', 'under'))).toEqual(['working other', 'idle boss', 'idle   kid', 'idle     check']);
   });
 
-  it('lists the ones under a session as its headings list sessions: Needs you, Your turn, Working, Snoozed, the rest', () => {
+  it('lists the ones under a session as its headings list sessions: Needs you, Your turn, Working, Idle, Snoozed', () => {
     const boss = item('boss', at(8), 'idle', at(8));
     const kid = (key: string, status: Session['status'], since: number, over: Partial<Session> = {}) => {
       const r = item(key, at(since), status, at(since), at(since));
@@ -271,7 +272,7 @@ describe('sessions another one started, in Sessions', () => {
       // Back sooner though its turn ended later: snoozed ones go by when they're back.
       kid('napping', 'unread', 12, { snoozedUntil: at(16) }),
     ];
-    const order = ['asks', 'turn', 'busy', 'late', 'napping', 'dozing', 'done'];
+    const order = ['asks', 'turn', 'busy', 'late', 'done', 'napping', 'dozing'];
     expect(rows(sessionSections(list, 'status', 'under'))).toEqual(['needs boss', ...order.map((k) => `needs   ${k}`)]);
     // By start, and under a pinned session, the same.
     expect(rows(sessionSections(list, 'started', 'under')).filter((r) => r.includes('  ')).map((r) => r.split(' ').pop())).toEqual(order);
