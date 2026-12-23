@@ -3741,8 +3741,7 @@ tried out, each off until you do and each in a part of its own: boards (see *Boa
 with its language and then its settings under Talk (the shortcuts held to talk, and sending to
 your orchestrator as you let go) and Meetings (Listen now, how often a listening session is told
 what's new, and the offer to take a meeting's notes) (see *Voice*); analytics (see *Your part in
-the work*); experiments (see *Experiments*); dashboards (see *Dashboards*); and heartbeat (see
-*Heartbeat*). Each change is
+the work*); experiments (see *Experiments*); and dashboards (see *Dashboards*). Each change is
 saved in its place in the file,
 so comments and order stay as you wrote them. The config.toml section edits the file itself, for
 anything the form doesn't cover, and says what's wrong when it doesn't parse.
@@ -6732,9 +6731,7 @@ routing group), it starts the one listed first.
 
 #### Heartbeat
 
-*Settings › Experimental, or `heartbeat = true` under `[experimental]` in config.toml*
-
-Turn on Heartbeat to combine machine load and model calls at the right end of the status bar.
+The heartbeat shows machine load and model calls at the right end of the status bar.
 The line runs out of a glowing dot, and each call swells from there into a short beat above and
 below it, taking its account's Analytics color as it leaves. The more tokens the model writes, the
 taller the beat. The line shows twenty seconds of calls, scrolling right to left a few seconds
@@ -7814,14 +7811,10 @@ hover, and so does each linked machine's card in Settings › Devices while it's
 goes how much room the disk your home is on has: getting full once what's free is under 10% of it
 or 50 GB, whichever is less, and almost full under 5% or 20 GB, coming back a level once a quarter
 more is free. A full disk doesn't slow a machine, so it isn't part of the word, which is how
-quickly something started there gets going. It stops what writes there instead. With [Heartbeat](#heartbeat)
-off, the usage bar ends with a gauge for this machine, amber while it's busy or its disk getting full, which says
-*Machine strained* while it is, and *Disk almost full* while that is. Resting the pointer on it, or
-a Tab to it, opens a card: what the level means (as far as it was measured: on Windows, memory
-alone), a bar each for its CPUs, memory and disk, colored by its own level, with what it is in
-plain words under it (*About 4 of its 10 CPUs busy*; at a load of 42 per CPU, *42×* and *All 10
-busy, 41 more tasks waiting for each*; *50% free, getting short*; *120 GB free of 995 GB*),
-and how busy each of your other machines is (or that it's away), with the quick panel's key for a
+quickly something started there gets going. It stops what writes there instead. The dot at the end
+of the [heartbeat](#heartbeat) shows the highest warning from CPUs, memory or disk. Hover over it
+or Tab to it for a bar for each reading. Hover over a bar for the numbers in plain words. Open
+*More details* to see how busy each of your other machines is and the quick panel's key for a
 calm one when there is one. When the machine a start goes to is strained
 and another that's calm has a checkout of the same GitHub repo (whatever each calls it, a renamed
 repo too; a folder with no GitHub repo by its project and name), or for a general chat any calm

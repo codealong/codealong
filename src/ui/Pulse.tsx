@@ -7,10 +7,6 @@
 // hour and day, the busiest session (a click on it shows it), and for fun what that writing comes
 // to in typists, novels and War and Peace.
 //
-// It's an experiment (`[experimental] heartbeat`, Settings › Experimental), off as a new
-// config.toml has it: the engine then answers that it's off (pulse.rs `answer`), the gauge stays, and
-// it's asked again only now and then, to show soon after it's turned on.
-//
 // It asks for the beats every couple of seconds while the window is shown, which keeps the ledger
 // reading calls as they're written (pulse.rs `ask`), and not while it's hidden. The browser
 // slides the strip and swells each incoming beat out of the dot (pulse.ts). The page only
@@ -33,8 +29,6 @@ import { cx, Icon } from './primitives';
  *  the card's up. */
 const ASK_MS = 2_000;
 const CARD_MS = 5_000;
-/** How often it asks while the heartbeat's turned off. */
-const OFF_ASK_MS = 15_000;
 
 interface MachineProps {
   load?: Load | null;
@@ -95,12 +89,9 @@ const readPlacing = (before: Placing | null) => readPulse().then((p) => place(p,
 
 export function Pulse({ order, onOpen, load, machines }: Props) {
   const shown = useShown();
-  const [every, setEvery] = useState(ASK_MS);
-  const { value: read, error } = useAsked(readPlacing, every, shown);
-  const wants = read && !read.on ? OFF_ASK_MS : ASK_MS;
-  if (wants !== every) setEvery(wants);
+  const { value: read, error } = useAsked(readPlacing, ASK_MS, shown);
   const card = useHoverCard();
-  if (!read?.on) return load ? <LoadTag load={load} name="This machine" bar others={machines} /> : null;
+  if (!read) return load ? <LoadTag load={load} name="This machine" bar others={machines} /> : null;
   const level = load && loadWorst(load);
   const said = `${count(read.perMinute, 'model call')} a minute, ${rate(read.perSecond)} tokens a second`;
   const machine = load ? ` ${loadSentence(load, 'This machine')}` : '';

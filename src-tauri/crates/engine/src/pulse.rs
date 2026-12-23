@@ -95,9 +95,6 @@ pub struct Beat {
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Pulse {
-    /// Whether `[experimental] heartbeat` is on: off, there's nothing else and the window shows
-    /// no heartbeat.
-    pub on: bool,
     /// Oldest first.
     pub beats: Vec<Beat>,
     /// Calls in the last minute: its beats a minute.
@@ -175,18 +172,9 @@ pub struct Card {
     pub plans: Vec<plans::Plan>,
 }
 
-/// What a window asking for the heartbeat is answered: that it's off while `[experimental]
-/// heartbeat` is (`on`), without asking the ledger to read faster; the heartbeat now while it's on.
-pub fn answer(on: bool, now: i64) -> Result<Pulse> {
-    if !on {
-        return Ok(Pulse::default());
-    }
-    ask(now);
-    read(now)
-}
-
-/// The heartbeat now, from the app's ledger.
+/// Read the heartbeat and keep the ledger following writes while the window asks.
 pub fn read(now: i64) -> Result<Pulse> {
+    ask(now);
     let mut pulse = crate::ledger::with_db(|db| read_in(db, now))?;
     pulse.as_of = crate::ledger::heard();
     Ok(pulse)
@@ -200,7 +188,7 @@ pub fn read_in(db: &Connection, now: i64) -> Result<Pulse> {
     let minute: Vec<&Beat> = beats.iter().filter(|b| b.at > now - MINUTE_MS).collect();
     let written: u64 = minute.iter().map(|b| b.output).sum();
     let last_at = db.query_row("SELECT max(at) FROM calls", [], |r| r.get::<_, Option<i64>>(0))?;
-    Ok(Pulse { on: true, per_minute: minute.len() as u32, per_second: written as f64 / 60.0, beats, last_at, as_of: 0 })
+    Ok(Pulse { per_minute: minute.len() as u32, per_second: written as f64 / 60.0, beats, last_at, as_of: 0 })
 }
 
 /// What the card says now, from the app's ledger, at config.toml's prices.
@@ -288,14 +276,10 @@ mod tests {
         assert!(!wanted_since(NOW + 60_000, NOW));
     }
 
-    /// Off, a window's asking neither reads the ledger nor has it read faster: the answer says off
-    /// and nothing more. (A time of its own, so no other test's asking can be taken for its own.)
     #[test]
-    fn with_the_experiment_off_the_answer_is_off_and_nothing_reads_faster() {
-        let at = NOW + 400 * 86_400_000;
-        assert_eq!(answer(false, at).unwrap(), Pulse::default());
-        assert!(!Pulse::default().on);
-        assert!(!wanted(at), "asking while it's off had the ledger read faster");
+    fn an_empty_ledger_gives_the_window_a_flat_line() {
+        let db = crate::ledger::in_memory();
+        assert_eq!(read_in(&db, NOW).unwrap(), Pulse::default());
     }
 
     #[test]
@@ -306,7 +290,6 @@ mod tests {
         call(&db, 3, "claude", "claude:claude:a", 20_000, 1_200);
         call(&db, 4, "work", "claude:work:b", 5_000, 600);
         let p = read_in(&db, NOW).unwrap();
-        assert!(p.on);
         assert_eq!(p.beats.iter().map(|b| (b.at, b.account.as_str(), b.output)).collect::<Vec<_>>(), [(NOW - 90_000, "work", 600), (NOW - 20_000, "claude", 1_200), (NOW - 5_000, "work", 600)]);
         assert_eq!(p.per_minute, 2);
         assert!((p.per_second - 1_800.0 / 60.0).abs() < 1e-9, "{}", p.per_second);

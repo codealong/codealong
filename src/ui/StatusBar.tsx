@@ -498,7 +498,7 @@ interface StatusBarProps {
    *  chips go back. */
   onReorder?: (accounts: string[]) => Promise<void>;
   /** How busy this machine is and how full its disk (load.rs): on the heartbeat, or a gauge
-   *  when the heartbeat is off. */
+   *  until the first reading. */
   load?: Load | null;
   /** Your other machines, for its card to say how busy each is. */
   machines?: readonly DeviceView[];

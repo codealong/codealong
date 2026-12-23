@@ -1,6 +1,6 @@
 // How busy a machine is, in a word and a colored dot (src/machineLoad.ts): on each linked
 // machine's card in Settings › Devices, and beside each machine in the quick panel's machine menu.
-// With Heartbeat off, the usage bar ends in a gauge, amber while the machine is busy or its disk
+// Until the first heartbeat reading, the bar ends in a gauge, amber while the machine is busy or its disk
 // getting full, and words in the alert's colors while it's strained ("Machine strained", so it
 // isn't taken for a plan's usage) or its disk almost full. Resting the pointer on that, or a Tab
 // to it, shows a card (HoverCard.tsx): what its level means, how full its CPUs, memory and disk
