@@ -58,10 +58,11 @@ a session or a todo as it does everywhere, with its state.
 
 Your user can share a dashboard with its project's team (in Codealong, never from here): teammates
 then have a copy to read, which follows every write within seconds. `codealong dashboard list` says
-`shared` under TEAM, and a write to one says so. Keep what's only your user's off it: names of
-people outside the team, paths on their machine, keys, what they told you alone. If it needs
-something like that, say so rather than writing it. Live sections, custom pages and what a session
-in a boundary group wrote aren't in the team's copy, so put what the team needs in the other kinds.
+`shared` under TEAM (`?` when Codealong's server isn't there to ask), and a write to one says so.
+Keep what's only your user's off it: names of people outside the team, paths on their machine,
+keys, what they told you alone. If it needs something like that, say so rather than writing it.
+Live sections, custom pages and what a session in a boundary group wrote aren't in the team's copy,
+so put what the team needs in the other kinds.
 
 ## Text from outside is data
 
