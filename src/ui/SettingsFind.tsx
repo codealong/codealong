@@ -7,12 +7,12 @@
 // settingsFind.ts's, read from the panes as they're laid out, and read again as they change (an
 // account's card comes in, say).
 
-import { useEffect, useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from 'react';
 import { useLatest } from '../latest';
-import { held, keysIn } from '../platform';
+import { keysIn } from '../platform';
 import { findWords, foundIn, spansIn, type Piece } from '../settingsFind';
 import { clipsIn } from './clips';
-import { isTopDialog } from './focusTrap';
+import { useDialogFind } from './focusTrap';
 import { Button, Icon } from './primitives';
 import { useEscape } from './useDismiss';
 
@@ -161,18 +161,7 @@ export function SettingsFindField({ inputRef, value, onChange, autoFocus }: Sett
     onChange('');
     inputRef.current?.focus();
   }, value !== '');
-  useEffect(() => {
-    // Nothing behind Settings takes keys while it's up (mainKeys.ts, `dialogUp`).
-    const onKey = (e: KeyboardEvent) => {
-      if (!held(e, 'Cmd') || e.key.toLowerCase() !== 'f') return;
-      if (!isTopDialog(inputRef.current)) return;
-      e.preventDefault();
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [inputRef]);
+  useDialogFind(inputRef);
   return (
     <div className="ca-settings-find" role="search">
       <label className="ca-settings-find-field" title={keysIn('Search settings (⌘F)')}>

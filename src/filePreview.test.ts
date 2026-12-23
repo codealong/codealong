@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { comingWords, crumbsOf, fileView, holdsWords, iconOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, presentedWords, sizeWords, spotId, typeWord } from './filePreview';
+import { comingWords, crumbsOf, fileView, filterEntries, holdsWords, iconOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, presentedWords, sizeWords, spotId, typeWord } from './filePreview';
 import type { FileBundle, FileEntry, FolderList } from './types';
 
 const file = (path: string, more: Partial<FileEntry> = {}): FileEntry => ({ path, shown: path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file', size: 10, changed: 1, ...more });
@@ -43,6 +43,24 @@ describe('what a file is', () => {
     expect(parentOf('~/projects/northwind-app/README.md')).toBe('~/projects/northwind-app');
     expect(parentOf('~/projects/northwind-app/.claude/worktrees/tidy/renders/a.png')).toBe('~/projects/northwind-app/…/tidy/renders');
     expect(parentOf('/tmp/tour.html')).toBe('/tmp');
+  });
+});
+
+describe('a folder’s filter', () => {
+  const entries = [file('/w/README.md'), file('/w/package-lock.json'), file('/w/package.json'), file('/w/docs', { kind: 'folder', holds: { images: 0, others: 1, bytes: 1, names: ['package.md'] } })];
+  const left = (text: string) => filterEntries(entries, text).map((h) => h.entry.name);
+
+  it('leaves the names that hold every word, less those that hold one after a dash', () => {
+    expect(left('  ')).toEqual(['README.md', 'package-lock.json', 'package.json', 'docs']);
+    expect(left('JSON pack')).toEqual(['package-lock.json', 'package.json']);
+    expect(left('json -lock')).toEqual(['package.json']);
+    expect(left('nothing')).toEqual([]);
+  });
+
+  it('goes by a folder’s own name, its slash too, and says where the words fall', () => {
+    expect(left('docs/')).toEqual(['docs']);
+    expect(left('/')).toEqual(['docs']);
+    expect(filterEntries(entries, 'json lock')).toEqual([{ entry: entries[1], marks: [[8, 12], [13, 17]] }]);
   });
 });
 

@@ -4,7 +4,7 @@
 // own keys, heard on the window itself, ask `dialogUp` and leave the keyboard to it.
 
 import { useEffect, useState, type RefObject } from 'react';
-import { typed } from '../platform';
+import { held, typed } from '../platform';
 
 const STOPS = 'a[href], button, input, select, textarea, [tabindex]';
 
@@ -16,6 +16,23 @@ const traps: HTMLElement[] = [];
 export function isTopDialog(el: Element | null): boolean {
   const top = traps[traps.length - 1];
   return !top || (el !== null && top.contains(el));
+}
+
+/** ⌘F in a dialog brings the keyboard to its own search (Settings', a folder's filter in the file
+ *  preview), with what's typed there ready to type over. Nothing behind a dialog takes keys while
+ *  it's up (mainKeys.ts, `dialogUp`), the window's find among them (WindowFind.tsx). */
+export function useDialogFind(input: RefObject<HTMLInputElement | null>): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!held(e, 'Cmd') || e.key.toLowerCase() !== 'f') return;
+      if (!isTopDialog(input.current)) return;
+      e.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [input]);
 }
 
 /** Whether a dialog is up, so the keys of what's behind it (a list's, a session's chords, the

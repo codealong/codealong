@@ -231,8 +231,40 @@
   -webkit-user-select: text;
   user-select: text;
 }
+/* A folder's filter, over what's in it, which scrolls under it: the list find's field
+   (ListBar.css), as tall as a dialog's fields. */
+.ca-fileview-find {
+  flex: none;
+  display: flex;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.ca-fileview-find > .ca-listfind-field {
+  height: 28px;
+}
+.ca-fileview-find .ca-btn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: -5px;
+}
 .ca-fileview-folder {
   padding: var(--space-4);
+}
+/* The words it found, as a PR's files have them marked (PrFiles.css). */
+.ca-fileview-folder mark {
+  border-radius: 2px;
+  background: var(--attn-tint);
+  box-shadow: 0 0 0 1px var(--attn-tint);
+  color: inherit;
+}
+/* The one Return opens, while the filter has the keyboard. */
+.ca-fileview-find:focus-within + .ca-fileview-stage .ca-fileline.is-at {
+  background: var(--surface-selected);
+}
+.ca-fileview-find:focus-within + .ca-fileview-stage .ca-fileview-tile.is-at > .ca-filethumb {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--ink-3);
 }
 .ca-fileview-grid {
   display: grid;

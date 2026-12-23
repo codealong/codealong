@@ -28,6 +28,11 @@ export interface StageProps {
   nth: number;
   of: number;
   acts: FileActs;
+  /** What's typed in the filter of the folder shown. */
+  filter: string;
+  /** The filter has the keyboard as its folder shows: there's no list beside it for the arrows. */
+  filterFirst: boolean;
+  onFilter: (text: string) => void;
   onTurn: (by: 1 | -1) => void;
   onAsk: () => void;
   /** Opens one of the folder shown's own. */

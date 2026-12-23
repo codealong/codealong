@@ -1,7 +1,8 @@
 // Opens PREVIEW_FILES' session for a screenshot (PREVIEW_INIT, with PREVIEW_DEVICES' sample): the
 // one devices-sample.json has on the Mac mini, or with `here` one on this machine.
 // `window.__FILES_SHOW__`, set by an init that goes on to this one, says what of it, in words:
-// thread (the default), image, coming, markdown, code, folder, page, binary or protected.
+// thread (the default), image, coming, markdown, code, folder, filter (with folder: words typed in its
+// filter), page, binary or protected.
 (async function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
@@ -31,6 +32,12 @@
   if (has('code')) await pick('rooms.json');
   if (has('page')) await pick('tour.html');
   if (has('folder')) await pick('eye-level/');
+  if (has('filter')) {
+    const field = await until(() => q('.ca-fileview-find input'), 10000, 'the folder’s filter');
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'room');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   if (has('protected')) await pick('lobby');
   if (has('binary')) {
     await pick('kestrel-mark/');

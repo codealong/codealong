@@ -89,6 +89,19 @@
     q('.ca-fileview-foot [aria-label="List"]').click();
     await until(() => all('.ca-fileview-folder .ca-fileline').length === 7, 5000, where + 'the folder as a list');
 
+    // Its filter, over what scrolls: ⌘F, some words, and Return on the one it leaves.
+    q('.ca-fileview').dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }));
+    const field = q('.ca-fileview-find input');
+    check(where + '⌘F brings the keyboard to the folder’s filter', !!field && document.activeElement === field);
+    const over = q('.ca-fileview-find').getBoundingClientRect();
+    check(where + 'the filter keeps to the preview, over what’s in the folder', over.bottom <= q('.ca-fileview-stage').getBoundingClientRect().top + 1 && field.getBoundingClientRect().width > 100);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'cam json');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await until(() => all('.ca-fileview-folder .ca-fileline').length === 1, 5000, where + 'what the filter leaves');
+    check(where + 'the filter says how many it leaves, its words marked', text('.ca-fileview-foot') === '1 of 7' && all('.ca-fileview-folder mark').map((m) => m.textContent).join() === 'cam,json', text('.ca-fileview-foot'));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => title() === 'cameras.json', 8000, where + 'the one Return opens');
+
     await pick('README.md');
     const doc = await until(() => q('.ca-fileview-doc'), 10000, where + 'the document');
     await until(() => loaded(q('.ca-md-img img', doc)), 10000, where + 'the document’s own picture');
