@@ -20,7 +20,7 @@ import type { Beat, Pulse } from './types';
 
 /** How much time the trace shows, and how far behind now its right end is. */
 export const SHOWN_MS = 20_000;
-export const BEHIND_MS = 4_000;
+export const BEHIND_MS = 5_500;
 /** The trace's size, in pixels: its CSS says the same (Pulse.css). */
 export const TRACE_W = 94;
 export const TRACE_H = 22;
@@ -28,16 +28,22 @@ export const TRACE_H = 22;
  *  beat still behind the dot's rim (`ROOT_X`) lies flat, and is at its full height `RISE` further
  *  along. */
 export const LINE_W = 99;
-const ROOT_X = 97;
+export const ROOT_X = 97;
 const RISE = 8;
+/** How far a beat's peak and its dip are from its middle, at most, and how far from those the line
+ *  rests: a longer, flatter approach than the steep stroke through its centre. Beats with no room
+ *  to rest between them run straight into each other. */
+const RADIUS = 1.12;
+const SHOULDER = 3.3;
 /** How far apart to place late beats, and where the line rests. */
 const BEAT_W = 7;
 const BASE_Y = TRACE_H / 2;
 /** How fast the trace moves, in pixels a millisecond. */
 const PX_PER_MS = TRACE_W / SHOWN_MS;
-/** How far past the right end a beat heard late is put, so that all of it comes in from there:
- *  half a beat's width. */
-const EDGE_MS = BEAT_W / 2 / PX_PER_MS;
+/** How far past the right end a beat heard late is put: far enough behind the dot's rim to leave
+ *  the line that's already out as it is. Any nearer, it could run straight into a beat that had
+ *  come out and gone to rest, and the line beside the dot jumped as it was heard. */
+const EDGE_MS = (ROOT_X + 2 * SHOULDER + RADIUS - TRACE_W) / PX_PER_MS;
 /** Calls heard late in one reading come in one after another, in the order they were made: a
  *  beat's width apart, or closer for many, all of them within `LATE_SPREAD_MS` past the first.
  *  Put at one place, a batch (the ledger's minute bringing in OpenCode's calls, say) would beat
@@ -46,13 +52,15 @@ const EDGE_MS = BEAT_W / 2 / PX_PER_MS;
  *  seconds and a batch can take four, but never more than `LATE_SPREAD_MS` past the right end, so
  *  that calls heard late reading after reading can't queue up behind it. */
 const BEAT_MS = BEAT_W / PX_PER_MS;
-export const LATE_SPREAD_MS = BEHIND_MS;
+export const LATE_SPREAD_MS = 4_000;
+/** The furthest past the right end a beat heard late goes: the last of a batch that starts as far
+ *  past `EDGE_MS` as one may, and spreads as far again. */
+const FURTHEST_MS = EDGE_MS + 2 * LATE_SPREAD_MS;
 
 /** How long the strip runs before it's laid out again, and how wide it is: the trace, what it
- *  runs on to, and room past that for the beats heard late as the run ends, a batch starting as
- *  far as `LATE_SPREAD_MS` past the right end and spreading as far again. */
+ *  runs on to, and room past that for the beats heard late as the run ends. */
 export const RUN_MS = 60_000;
-export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS + 2 * LATE_SPREAD_MS) * PX_PER_MS + BEAT_W / 2);
+export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + FURTHEST_MS) * PX_PER_MS + BEAT_W / 2);
 /** The strip's run, from where it's laid out to as far left as it goes in `RUN_MS`. */
 export const RUN_FRAMES: Keyframe[] = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-RUN_MS * PX_PER_MS}px)` }];
 
@@ -113,7 +121,7 @@ export function drawn(beats: readonly Placed[], end: number, to = TRACE_W, from 
     .sort((a, b) => a.x - b.x);
   return points.map(({ beat, key, x }, i) => {
     const before = points[i - 1], after = points[i + 1];
-    const radius = Math.min(1.12, before ? (x - before.x) / 4 : Infinity, after ? (after.x - x) / 4 : Infinity);
+    const radius = Math.min(RADIUS, before ? (x - before.x) / 4 : Infinity, after ? (after.x - x) / 4 : Infinity);
     // Only the biggest calls get the full extra height. A tool call stays a blip.
     const share = beatHeight(beat.output);
     const h = 4.75 * share + .75 * share ** 4;
@@ -121,8 +129,6 @@ export function drawn(beats: readonly Placed[], end: number, to = TRACE_W, from 
   });
 }
 
-// Give each beat a longer, flatter approach than the steep stroke through its centre.
-const SHOULDER = 3.3;
 type Point = [x: number, y: number];
 
 /** The line from `from` through `points`, rooted at `root`: a point there or still to come lies
@@ -165,10 +171,10 @@ export function waveform(beats: readonly Placed[], end: number, elapsed = 0, ani
   const slid = elapsed * PX_PER_MS;
   const root = ROOT_X + slid;
   // Every frame repeats the whole line, so leave out the beats that have slid off its left end,
-  // once they're too far gone to shape what's still shown. Two batches of late calls are the
-  // furthest ahead we place anything: a timestamp from a clock running fast can wait for a later
+  // once they're too far gone to shape what's still shown. `FURTHEST_MS` is as far ahead as we
+  // place anything: a timestamp from a clock running fast can wait for a later
   // reading instead of adding frames.
-  for (const b of drawn(beats, end, root + 2 * LATE_SPREAD_MS * PX_PER_MS, slid - 2 * BEAT_W)) {
+  for (const b of drawn(beats, end, TRACE_W + slid + FURTHEST_MS * PX_PER_MS, slid - 2 * BEAT_W)) {
     if (right === undefined || b.left - right > 2 * SHOULDER) {
       if (right !== undefined) rest(right + SHOULDER);
       rest(b.left - SHOULDER);

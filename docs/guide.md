@@ -6784,7 +6784,7 @@ asks nothing while the window is hidden, and once no window has asked for a whil
 back to reading every minute. Calls a harness keeps in a database (OpenCode's) and the first calls
 of a session the ledger hasn't seen yet come in on that minute. A call heard after its place on
 the line has already scrolled in comes in at the right end as it's heard, and calls heard
-together come in one after another, so no beat appears partway along. The window system slides the line along, not the window drawing it again, and only
+together come in one after another, so no beat appears partway along and the line already drawn stays as it is. The window system slides the line along, not the window drawing it again, and only
 while a beat is on it. With reduced motion on in macOS, the line moves only as each reading comes
 in, every couple of seconds.
 
