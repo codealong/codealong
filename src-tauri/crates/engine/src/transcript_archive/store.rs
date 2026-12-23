@@ -17,7 +17,7 @@ use crate::util::{expand, now_ms};
 const FILE_NAME: &str = "archive.sqlite";
 
 fn canonical_even_if_missing(p: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(p) {
+    if let Ok(c) = dunce::canonicalize(p) {
         return c;
     }
     let mut tail = Vec::new();
@@ -25,7 +25,7 @@ fn canonical_even_if_missing(p: &Path) -> PathBuf {
     while let Some(name) = cur.file_name().map(|n| n.to_os_string()) {
         cur.pop();
         tail.push(name);
-        if let Ok(mut base) = std::fs::canonicalize(&cur) {
+        if let Ok(mut base) = dunce::canonicalize(&cur) {
             for part in tail.into_iter().rev() {
                 base.push(part);
             }

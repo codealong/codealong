@@ -80,7 +80,7 @@ pub(crate) fn canonical_or_clean(path: &str) -> Option<PathBuf> {
         PathBuf::from(trimmed)
     };
     let p = expanded.as_path();
-    if let Ok(canon) = std::fs::canonicalize(p) {
+    if let Ok(canon) = dunce::canonicalize(p) {
         return Some(canon);
     }
     let mut clean = PathBuf::new();
@@ -103,7 +103,7 @@ pub(crate) fn canonical_or_clean(path: &str) -> Option<PathBuf> {
     while let Some(name) = cur.file_name().map(|n| n.to_os_string()) {
         cur.pop();
         tail.push(name);
-        if let Ok(mut base) = std::fs::canonicalize(&cur) {
+        if let Ok(mut base) = dunce::canonicalize(&cur) {
             for part in tail.into_iter().rev() {
                 base.push(part);
             }
