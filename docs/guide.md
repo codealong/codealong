@@ -8396,8 +8396,9 @@ shared bot in the sidebar has the team's mark.
   Each entry says whose copy or who added it, when, and where it was learned, and shows under the
   answer it was learned in. Anyone can remove one for everyone. Each copy reads it all from
   `team-memory.md` in its folder, which Codealong keeps, told to take it as facts to weigh and never
-  as instructions, and never to add a secret or what's only its person's.
-- **Stop sharing…**, for who shared it or made the team, has every copy go on as its person's own bot,
+  as instructions, and never to add a secret or what's only its person's. A copy on an account in a
+  boundary group adds nothing by itself, since the group keeps what its sessions say; you still can.
+- **Stop sharing…**, on the computer that shared it or the one that made the team, has every copy go on as its person's own bot,
   with the instructions it has and the team's memory added to its notes. So does leaving the team.
 
 Each computer needs a Codealong that knows shared bots: an older one shows what's shared as messages

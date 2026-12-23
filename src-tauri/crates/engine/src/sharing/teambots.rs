@@ -6,8 +6,8 @@
 //! Kept as team todos are (tasks.rs): posts in the room's signed public log, on #general, each known
 //! by a versioned anchor and a body of its shape, so an older computer carries them and shows them
 //! as readable posts. Anyone on the team can change the definition or the memory, since a copy goes
-//! by a changed definition only once its person has accepted it; only who shared a bot, or the team's
-//! creator, stops sharing it. What's removed is no longer shown or handed to a copy, but the log it
+//! by a changed definition only once its person has accepted it; only the computer that shared a bot,
+//! or the team's creator's, stops sharing it. What's removed is no longer shown or handed to a copy, but the log it
 //! was in is kept, as every post's is.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -168,7 +168,7 @@ pub struct TeamBot {
     /// Your copy on this computer, by its bot's id.
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub copy: Option<String>,
-    /// You shared it, or made the team: you can stop sharing it.
+    /// This computer shared it, or made the team: you can stop sharing it here.
     pub yours: bool,
 }
 
@@ -287,16 +287,18 @@ impl Room {
         self.log.iter().chain(history).chain(&self.outbox)
     }
 
-    /// Whether the person at computer `by` may stop sharing a bot `shared` shared: who did, or the
-    /// team's creator.
+    /// Whether computer `by` may stop sharing a bot computer `shared` shared: that one, or the team's
+    /// creator's. By the computers their records are signed by, not by whose they are, which can
+    /// change after: a stop would come undone as its computer was unlinked.
     fn may_stop(&self, shared: &str, by: &str) -> bool {
-        [&self.host, shared].iter().any(|w| self.person_id(w) == self.person_id(by))
+        by == self.host || by == shared
     }
 
-    /// Whether the team shared bot `id` once and has stopped, as this computer has been told.
-    pub(super) fn stopped_sharing(&self, id: &str) -> bool {
-        let Some(root) = self.public().find(|m| m.id == id && said(&m.post) == Some(Said::Share)) else { return false };
-        self.public().any(|m| m.post.reply.as_deref() == Some(id) && said(&m.post) == Some(Said::Stop) && self.may_stop(&root.author, &m.author))
+    /// Bot `id` as it was when the team stopped sharing it, what it knew as this computer has been
+    /// told it since included; none while it's shared, or isn't known here.
+    pub(super) fn stopped_sharing(&self, id: &str) -> Option<Shared> {
+        if self.shared_bots().iter().any(|b| b.id == id) { return None; }
+        collect(self.public(), |_, _| false).into_iter().find(|b| b.id == id)
     }
 
     /// Writes one change, checked against what the room has now, and answers with its record's id.
@@ -310,7 +312,7 @@ impl Room {
                 Edit::Change { after, .. } => ensure!(*after == bot.version, "Someone changed the shared instructions since. Look at theirs, then try again."),
                 Edit::Know { .. } => ensure!(bot.memory.len() < KNOWS_MAX, "{}’s team memory is full: remove what no longer holds first.", bot.now.name),
                 Edit::Forget { entry, .. } => ensure!(bot.memory.iter().any(|k| k.id == *entry), "That’s no longer in the team’s memory."),
-                Edit::Stop { .. } => ensure!(self.may_stop(&bot.author, me), "Only who shared it, or who made the team, stops sharing it."),
+                Edit::Stop { .. } => ensure!(self.may_stop(&bot.author, me), "Only the computer that shared it, or the one that made the team, stops sharing it."),
                 _ => {}
             }
         }
@@ -480,9 +482,9 @@ mod tests {
             anchor: Some(format!("{PREFIX}stop/{}", &bot[..20])), reply: Some(bot.clone()), mention: vec![], link: None };
         t.room.write(&id(&sam), &sam, forged, 3).unwrap();
         assert_eq!(t.one().id, bot);
-        assert!(!t.room.stopped_sharing(&bot));
+        assert!(!t.room.stopped_sharing(&bot).is_some());
         t.write(&alex, Edit::Stop { bot: bot.clone() }, 4).unwrap();
-        assert!(t.room.shared_bots().is_empty() && t.room.stopped_sharing(&bot));
+        assert!(t.room.shared_bots().is_empty() && t.room.stopped_sharing(&bot).is_some());
         assert!(t.write(&sam, Edit::Know { bot, text: "Late.".into(), from: String::new(), by_hand: true, thread: String::new() }, 5).is_err());
     }
 
