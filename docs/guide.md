@@ -7414,8 +7414,23 @@ and bot sessions are excluded, but for the titles that option lists.
 
 Conversation sharing makes **earlier turns too** available to everyone in the team. Codealong
 shows plain prompt and response text. It omits structured tool output, terminal controls,
-attachments and approval prompts. The text itself can still contain code, paths and secrets.
-Review it before enabling this. **Stop sharing my work** withdraws live activity and conversation
+files and approval prompts. The text itself can still contain code, paths and secrets.
+Review it before enabling this.
+
+**Pictures and files in shared conversations**, under it in **Sharing**, is off until you choose it,
+in a team you've shared conversations with for a while too. With it on, teammates can open:
+
+- the pictures your prompts and your agents' replies show;
+- the files and folders your agents handed you (`codealong present`, Claude Code's SendUserFile),
+  by name, never by where they are on your computer.
+
+Everything else a conversation mentions stays yours: a path in a reply, the file a call changed, a
+link, a file you attached to a prompt, or what a page they can open names in turn. In a folder they
+can open, hidden files stay hidden. A file macOS asks about first (in Desktop, Documents or
+Downloads, say) opens only on your computer, since its question would come up on your screen. Files
+come straight from your computer while it's online, as conversations do.
+
+**Stop sharing my work** withdraws live activity and conversation
 access. Other people can keep what they've already seen.
 
 ### See a teammate’s sessions
@@ -7440,7 +7455,9 @@ out. Nothing of a teammate's counts in what waits on you, the floating bar or th
 
 Choose one of their rows to open it in the session's own panel, read only: its conversation as
 they share it (their prompts, with their name under each, and their agent's replies), with no
-terminal, no actions and nothing to open. Where the box to write to its agent would be, a box
+terminal and no actions. Where they share files too, its pictures show and what its agent handed over
+opens in the file preview, as another of your machines' do: a copy comes here, to look at, open or
+save. Otherwise a picture says it's on the session's machine. Where the box to write to its agent would be, a box
 writes a **comment** for the team instead (**Enter** posts it; type **@** to tell someone). It
 goes to the team's discussion of that session, never to their agent. Comments show in the
 conversation where their time falls, on their side as on yours: comments on a session of yours

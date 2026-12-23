@@ -174,19 +174,24 @@ fn emblem(e: &Emblem) -> Option<Emblem> {
 }
 
 /// A teammate's shared turns as a page of a conversation, their prompts and their agent's
-/// replies; with `after`, only what came after it, for reading on. Places in it are times: a turn
-/// shared has no place in a record here.
+/// replies, with the files it handed over between them; with `after`, a time, only what came after
+/// it, for reading on. A turn's place is the one its publisher gives, by which its files are asked
+/// for, and where it gives none, as it does only with files, its time.
 pub fn page(p: SharedPage, after: Option<u64>) -> WirePage {
-    let newest = p.turns.iter().map(|t| t.at.max(0) as u64).max();
-    let items = p.turns.iter().enumerate()
-        .filter(|(_, t)| after.is_none_or(|a| t.at.max(0) as u64 > a))
-        .filter_map(|(n, t)| {
-            let item = serde_json::from_value(serde_json::json!({
-                "at": t.at, "kind": if t.agent { "agent" } else { "you" }, "text": t.text,
-                "id": t.id, "cursor": t.at.max(0), "n": n,
-            })).ok()?;
-            Some(WireItem { item, shell: false, cwd: None, file: None })
-        }).collect();
+    let time = |at: i64| at.max(0) as u64;
+    let turns = p.turns.iter().enumerate().map(|(n, t)| {
+        let place = t.place.unwrap_or((time(t.at), n as u32));
+        (t.at, place, serde_json::json!({ "kind": if t.agent { "agent" } else { "you" }, "text": t.text, "id": t.id }))
+    });
+    // A call that's over: its files show in place of its line (ThreadRows.tsx `presentsFiles`).
+    let files = p.files.iter().map(|f| (f.at, f.place, serde_json::json!({ "kind": "tool", "text": "Showed files", "output": "", "sent": f.sent })));
+    let mut said: Vec<_> = turns.chain(files).filter(|(at, ..)| after.is_none_or(|a| time(*at) > a)).collect();
+    if !p.files.is_empty() { said.sort_by_key(|(_, place, _)| *place); }
+    let newest = said.iter().map(|(at, ..)| time(*at)).max();
+    let items = said.into_iter().filter_map(|(at, (cursor, n), mut item)| {
+        for (name, value) in [("at", at.into()), ("cursor", cursor.into()), ("n", n.into())] { item[name] = value; }
+        Some(WireItem { item: serde_json::from_value(item).ok()?, shell: false, cwd: None, file: None })
+    }).collect();
     WirePage { items, before: if after.is_some() { None } else { p.before }, after: newest.unwrap_or(0).max(after.unwrap_or(0)) }
 }
 
@@ -284,9 +289,22 @@ mod tests {
     }
 
     #[test]
+    fn files_handed_over_come_between_the_turns_by_their_place() {
+        use codealong_peer::{api::SentFiles, sharing::SharedFiles};
+        let turn = |agent: bool, at: i64, cursor: u64| SharedTurn { id: format!("t{cursor}"), agent, text: "said".into(), at, place: Some((cursor, 0)) };
+        let sent = SentFiles { files: vec!["hero.png".into()], caption: Some("The new page".into()) };
+        let p = SharedPage { turns: vec![turn(false, 10, 100), turn(true, 30, 300)], before: None, files: vec![SharedFiles { at: 20, place: (200, 1), sent: sent.clone() }] };
+        let all = page(p.clone(), None);
+        assert_eq!(all.items.iter().map(|i| (i.item.kind.as_str(), i.item.cursor, i.item.n)).collect::<Vec<_>>(), [("you", 100, 0), ("tool", 200, 1), ("agent", 300, 0)]);
+        assert_eq!((all.items[1].item.sent.as_ref(), all.items[1].item.output.as_deref(), all.after), (Some(&sent), Some(""), 30));
+        // Reading on goes by time, whatever the places are.
+        assert_eq!(page(p, Some(10)).items.iter().map(|i| i.item.cursor).collect::<Vec<_>>(), [200, 300]);
+    }
+
+    #[test]
     fn shared_turns_read_as_their_prompts_and_their_agents_replies() {
-        let turn = |id: &str, agent: bool, at: i64| SharedTurn { id: id.into(), agent, text: format!("said {id}"), at };
-        let p = SharedPage { turns: vec![turn("t1", false, 10), turn("t2", true, 20), turn("t3", false, 30)], before: Some(99) };
+        let turn = |id: &str, agent: bool, at: i64| SharedTurn { id: id.into(), agent, text: format!("said {id}"), at, place: None };
+        let p = SharedPage { turns: vec![turn("t1", false, 10), turn("t2", true, 20), turn("t3", false, 30)], before: Some(99), files: vec![] };
         let all = page(p.clone(), None);
         let kinds: Vec<_> = all.items.iter().map(|i| (i.item.kind.as_str(), i.item.text.as_str())).collect();
         assert_eq!(kinds, [("you", "said t1"), ("agent", "said t2"), ("you", "said t3")]);

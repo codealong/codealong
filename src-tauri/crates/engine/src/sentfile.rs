@@ -22,7 +22,7 @@ mod cited;
 mod folder;
 pub mod html;
 
-pub(crate) use cited::{cited, Cited};
+pub(crate) use cited::{cited, named, shared, Cited};
 pub use folder::{entry_of, find, list, look_up, tree, within};
 
 /// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on
@@ -178,6 +178,12 @@ pub fn linked_files(text: &str) -> Vec<String> {
 /// written as a URL is the file its escapes spell; none in a code span or a code fence, but a
 /// finished `carousel` fence's slides are drawn, and so read.
 pub fn shown_pictures(text: &str) -> Vec<String> {
+    pictures(text, picture_path)
+}
+
+/// The pictures Markdown shows, `path` reading the path of each that's of the kind asked for off
+/// what it's written as.
+fn pictures(text: &str, path: fn(&str) -> Option<String>) -> Vec<String> {
     let mut out = Vec::new();
     // The fence a line is in: how many backticks open it, and whether it's a carousel.
     let mut fence: Option<(usize, bool)> = None;
@@ -187,7 +193,7 @@ pub fn shown_pictures(text: &str) -> Vec<String> {
             let trimmed = line.trim();
             if trimmed.len() >= ticks && trimmed.bytes().all(|b| b == b'`') {
                 for slide in slides.drain(..) {
-                    pictures_in_line(slide, &mut out);
+                    pictures_in_line(slide, path, &mut out);
                 }
                 fence = None;
             } else if carousel {
@@ -202,13 +208,13 @@ pub fn shown_pictures(text: &str) -> Vec<String> {
             fence = Some((ticks, lang.eq_ignore_ascii_case("carousel")));
             continue;
         }
-        pictures_in_line(line, &mut out);
+        pictures_in_line(line, path, &mut out);
     }
     out
 }
 
-/// The pictures `shown_pictures` finds in a line outside fences.
-fn pictures_in_line(line: &str, out: &mut Vec<String>) {
+/// The pictures `pictures` finds in a line outside fences.
+fn pictures_in_line(line: &str, path: fn(&str) -> Option<String>, out: &mut Vec<String>) {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -222,7 +228,7 @@ fn pictures_in_line(line: &str, out: &mut Vec<String>) {
             if let Some(close) = label.find(']') {
                 let after = &label[close + 1..];
                 if let Some(target) = after.strip_prefix('(').and_then(|t| t.find(')').filter(|&end| end > 0).map(|end| &t[..end])) {
-                    if let Some(path) = picture_path(target) {
+                    if let Some(path) = path(target) {
                         if !out.contains(&path) {
                             out.push(path);
                         }

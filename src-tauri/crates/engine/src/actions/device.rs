@@ -159,9 +159,9 @@ pub fn kept_picture(path: &str, most: usize) -> Result<api::Image, String> {
     Ok(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(path).into() })
 }
 
-/// A picture a session on another device shows in a reply or sent you (`path`, as the item at
-/// `(cursor, n)` writes it), for a window here to show: asked of that device a part at a time
-/// (`api::SENT_FILE`) and kept here by its bytes (`attachments::keep_image_in`), as a picture in
+/// A picture a session on another machine, yours or a teammate's, shows in a reply or sent you
+/// (`path`, as the item at `(cursor, n)` writes it), for a window here to show: asked of that machine a
+/// part at a time (`files::part_from`) and kept here by its bytes (`attachments::keep_image_in`), as a picture in
 /// a prompt from there is (`image_from`). Answers its name in the images folder, `<hash>.<ext>`.
 /// Asked once while the server runs, unless the copy has gone since (`collect_garbage`).
 pub fn picture_from(engine: &Handle, peers: &Peers, key: &str, (cursor, n): (u64, u32), path: &str) -> Result<String, String> {
@@ -176,18 +176,14 @@ pub fn picture_from(engine: &Handle, peers: &Peers, key: &str, (cursor, n): (u64
     if let Some(name) = kept() {
         return Ok(name);
     }
-    let device = crate::peerfeed::split_remote(key).map_or("", |(device, _)| device);
-    let turn = one_at_a_time(device);
+    let turn = one_at_a_time(&whose(key).unwrap_or_default());
     let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
     // A window may have had it come while this one waited.
     if let Some(name) = kept() {
         return Ok(name);
     }
-    let bytes = whole_picture(path, |from| {
-        // A Mac from before that took it would go by `file`: there's none so far along.
-        let part = params::SentFile { cursor, n, file: u32::MAX, from, path: path.into(), ..Default::default() };
-        typed(run(engine, peers, api::SENT_FILE, key, part)?)
-    })?;
+    let at = api::FileAt { cursor, n, path: path.into(), ..Default::default() };
+    let bytes = whole_picture(path, |from| part_from(engine, peers, key, &at, from, false))?;
     let name = attachments::keep_image_in(&attachments::images_dir(), &bytes).ok_or_else(|| format!("{} isn't a picture a window can show.", crate::util::file_name(std::path::Path::new(path))))?;
     let name = name.trim_start_matches(attachments::IMAGES).to_string();
     KEPT.lock().unwrap_or_else(|e| e.into_inner()).insert(asked, name.clone());

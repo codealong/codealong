@@ -77,15 +77,13 @@ import { delivered, inRecord, startsNewTurn } from '../ahead';
 import { briefOf } from '../briefs';
 import { earlierWords, type Away } from '../away';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
-import { shortOf } from '../devices';
 import { putBack } from '../drafts';
 import { snippet } from '../todos';
 import type { DeviceTag, Question, Session, TranscriptItem, TranscriptPage } from '../types';
 import { saidToYou, type ToYou } from '../botConversation';
 import type { MenuAction, MenuSpec } from '../contextMenu';
 import { rewindTitle } from './EditFrom';
-import { ImagesFrom } from './DescriptionEditor';
-import { PicturesFrom } from './awayPictures';
+import { PicturesOf } from './LocalImage';
 import { FollowUpContext } from './Markdown';
 import { AwayLine, LastWords, useCutOff } from './AwayLine';
 import { GROWS_ITSELF, ThreadGrows } from './SentFiles';
@@ -1041,8 +1039,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   return (
     <RunContext.Provider value={run ?? null}>
       <FollowUpContext.Provider value={answeredBelow ? followUp : null}>
-        <ImagesFrom.Provider value={shortOf(s.key)}>
-          <PicturesFrom.Provider value={shortOf(s.key) ? s.key : null}>
+        <PicturesOf session={s.key}>
           <ThreadToolOutput.Provider value={toolOutputLoader}>
             <ThreadGrows.Provider value={grew}>
             <div className={cx('ca-thread', cut && 'is-away')} ref={scroller} onScroll={onScroll}>
@@ -1116,8 +1113,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
             </div>
           </ThreadGrows.Provider>
           </ThreadToolOutput.Provider>
-          </PicturesFrom.Provider>
-        </ImagesFrom.Provider>
+        </PicturesOf>
       </FollowUpContext.Provider>
     </RunContext.Provider>
   );

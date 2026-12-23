@@ -670,7 +670,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const named = variant === 'panel' && !!hotkeys;
   const over = hotkeys ? { strip: header.back } : { header: header.back };
   const body = (
-    <SessionFilesHost sessionKey={key} device={device} folder={s.cwd} worktree={lane.path} moved={s.lastActivity} none={!!lane.teammate}>
+    <SessionFilesHost sessionKey={key} device={device} teammate={lane.teammate} folder={s.cwd} worktree={lane.path} moved={s.lastActivity}>
     <RepoHere.Provider value={repo}>
     <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. In the main

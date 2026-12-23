@@ -14,7 +14,9 @@ import { attachmentsIn, inlines, insertAttachments, oneLine, pieces, withoutAtta
 import { fencedParts, plainOf } from '../threadFind';
 import { prLabel, prRefOf } from '../prLinks';
 import type { Attachment } from '../types';
+import { isTeammateKey } from '../teammates';
 import { FileWhy } from './fileActions';
+import { AwayImage } from './LocalImage';
 import { Markdown } from './Markdown';
 import { cx, Icon } from './primitives';
 import { PrLink } from './PrLink';
@@ -118,8 +120,8 @@ export function AttachmentStrip({ items, onRemove }: { items: Attachment[]; onRe
   );
 }
 
-/** The device the images in what's shown are kept on, by its short id: a session on another
- *  device refers to the images that device keeps. None for this one. */
+/** The machine the images in what's shown are kept on, as teammates.ts `pictureFrom` names it: a
+ *  session on another device refers to the images that device keeps. None for this one. */
 export const ImagesFrom = createContext<string | null>(null);
 
 /** A kept image in text: a click opens it, and a right-click offers it to copy as a picture
@@ -128,6 +130,12 @@ export const ImagesFrom = createContext<string | null>(null);
  *  place of a broken picture; its device may have been away, so it can be asked again. */
 export function KeptImage({ name, alt }: { name: string; alt: string }) {
   const from = useContext(ImagesFrom);
+  // A teammate's computer sends one by where it's shown, as it does a picture in a reply.
+  if (from && isTeammateKey(from)) return <AwayImage path={`images/${name}`} alt="" label={alt.trim() || 'Image'} />;
+  return <KeptHere name={name} alt={alt} from={from} />;
+}
+
+function KeptHere({ name, alt, from }: { name: string; alt: string; from: string | null }) {
   const [missing, setMissing] = useState(false);
   const [again, setAgain] = useState(0);
   const [why, setWhy] = useState<string | null>(null);

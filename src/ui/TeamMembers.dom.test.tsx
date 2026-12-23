@@ -12,7 +12,7 @@ afterEach(() => {
   root = null;
 });
 
-const off = { activity: false, titles: false, conversations: false, helpers: false, todos: false, agentLinks: false, agentAsks: false };
+const off = { activity: false, titles: false, conversations: false, files: false, helpers: false, todos: false, agentLinks: false, agentAsks: false };
 
 /** Team settings › Sharing, over a team this computer shares `over` with. */
 function sharing(over: Partial<TeamView>) {

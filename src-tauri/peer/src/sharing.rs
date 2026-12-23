@@ -4,6 +4,7 @@
 
 pub mod replica;
 use serde::{Deserialize, Serialize};
+use crate::api::{FileAt, FileEntry, FilePart, FolderList, FolderTree, SentFiles, SessionFiles};
 use crate::model::{Emblem, PrState, Status};
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,6 +68,21 @@ pub struct SharedTurn {
     pub agent: bool,
     pub text: String,
     pub at: i64,
+    /// Its place in the record its publisher reads (an item's `cursor` and `n`), which the pictures
+    /// it shows are asked for by (`ProjectRequest::Files`). Only while files are shared too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub place: Option<(u64, u32)>,
+}
+
+/// Files an agent handed over in a shared conversation, between its turns. They're named, never by
+/// where they are on their computer: a name is all one is asked for by, with its place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct SharedFiles {
+    pub at: i64,
+    pub place: (u64, u32),
+    pub sent: SentFiles,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +90,34 @@ pub struct SharedTurn {
 pub struct SharedPage {
     pub turns: Vec<SharedTurn>,
     pub before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub files: Vec<SharedFiles>,
+}
+
+/// What's asked about the files of a shared conversation: the ones its agent handed over, and the
+/// pictures its turns show, as another of its owner's machines asks (`api::SESSION_FILES` and the
+/// rest) but for less. `FileAt::path` is a file's name in `SharedFiles`, or a picture's path as its
+/// turn writes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FilesAsk {
+    /// Every file handed over.
+    All,
+    Look(Vec<FileAt>),
+    Folder(FileAt),
+    Tree(FileAt),
+    Part { at: FileAt, from: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FilesAnswer {
+    All(SessionFiles),
+    Look(Vec<Option<FileEntry>>),
+    Folder(FolderList),
+    Tree(FolderTree),
+    Part(FilePart),
+    /// Why one can't be had, for whoever asked to read.
+    No(String),
 }
 
 impl ProjectFeed {
@@ -251,6 +295,9 @@ pub enum ProjectRequest {
     /// The picture a session's emblem shows (`SharedSession::emblem`). Only a publisher whose feed
     /// names one is asked, so one from before 2026-12-23, which can't read this, never is.
     Picture { room: String, session: String },
+    /// Something about a shared conversation's files. A publisher that doesn't share them refuses,
+    /// and one from before 2026-12-23 can't read this: either way there are none to show.
+    Files { room: String, session: String, ask: FilesAsk },
     Deliver { room: String, messages: Vec<TeamMessage> },
     Leave { room: String },
 }
@@ -281,5 +328,6 @@ pub enum ProjectReply {
     /// The dashboard as its digest was said: the engine's to read (network/dashboards.rs).
     Dashboard(String),
     Picture(crate::api::Image),
+    Files(Box<FilesAnswer>),
     Delivered,
 }

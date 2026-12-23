@@ -6,7 +6,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { sessionFiles, type FilesFrom } from '../../api';
 import { heardOf } from '../../fileLooks';
 import { presentedWords } from '../../filePreview';
-import type { SessionFiles } from '../../types';
+import type { SessionFiles, TeammateTag } from '../../types';
 import { Chip, Icon } from '../primitives';
 import { FilePreview } from './FilePreview';
 import { FilesHereContext, type FilesDevice, type FilesHere, type PreviewAsk } from './filesHere';
@@ -33,7 +33,8 @@ function usePresented(from: FilesFrom, moved: number, online: boolean): SessionF
             setSaid((was) => (was?.key === key && JSON.stringify(was.files) === JSON.stringify(files) ? was : { key, files }));
           },
           // A machine from before it could say, or a record that doesn't read: the conversation
-          // still shows its cards, and there's just no list of them.
+          // still shows its cards, and there's just no list of them. A teammate's that isn't shared
+          // with its files shows none, which its conversation says of each.
           () => {},
         );
       },
@@ -56,22 +57,27 @@ interface SessionFilesHostProps {
   folder: string;
   worktree: string;
   moved: number;
-  /** It has no files to ask for here: a teammate's session, shared without them. */
-  none?: boolean;
+  /** Whose it is, when it's a teammate's: its files show once their computer says it shares them.
+   *  One shared without them, or by a computer from before they could be, has none here. */
+  teammate?: Pick<TeammateTag, 'name' | 'offline'>;
   children: ReactNode;
 }
 
 /** The files of the session a panel shows, for all that's in it. */
-export function SessionFilesHost({ sessionKey, device: on, folder, worktree, moved, none = false, children }: SessionFilesHostProps) {
-  const device = on ?? null;
-  const from = useMemo<FilesFrom>(() => ({ key: none ? null : sessionKey, away: !!device, roots: device ? [] : [...new Set([folder, worktree].filter(Boolean))] }), [none, sessionKey, device !== null, folder, worktree]); // eslint-disable-line react-hooks/exhaustive-deps
+export function SessionFilesHost({ sessionKey, device: on, folder, worktree, moved, teammate, children }: SessionFilesHostProps) {
+  const { name, offline } = teammate ?? {};
+  // Their computer goes by their name, where one of yours goes by its own, and has no card: it's none
+  // of yours.
+  const theirs = useMemo<FilesDevice | null>(() => (name ? { name, short: '', color: 'gray', online: !offline, lastSeen: null } : null), [name, offline]);
+  const device = theirs ?? on ?? null;
+  const from = useMemo<FilesFrom>(() => ({ key: sessionKey, away: !!device, roots: device ? [] : [...new Set([folder, worktree].filter(Boolean))] }), [sessionKey, device !== null, folder, worktree]); // eslint-disable-line react-hooks/exhaustive-deps
   const presented = usePresented(from, moved, device?.online ?? true);
   // Each opening is a preview of its own, one right after another closed too.
   const opens = useRef(0);
   const [asked, setAsked] = useState<{ ask: PreviewAsk; key: string; nth: number } | null>(null);
   const here = useMemo<FilesHere>(() => ({ from, device, presented, open: (ask) => setAsked({ ask, key: sessionKey, nth: ++opens.current }) }), [from, device, presented, sessionKey]);
   return (
-    <FilesHereContext.Provider value={none ? null : here}>
+    <FilesHereContext.Provider value={theirs && !presented ? null : here}>
       {children}
       {asked?.key === sessionKey && <FilePreview key={asked.nth} ask={asked.ask} from={from} device={device} presented={presented} onClose={() => setAsked(null)} />}
     </FilesHereContext.Provider>

@@ -5422,7 +5422,12 @@ export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSum
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 
-export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, 
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, 
+/**
+ * With `conversations`: the pictures their prompts and replies show, and the files their agents
+ * handed over. Off until it's chosen, for a team that shared conversations before it too.
+ */
+files?: boolean, helpers: boolean, 
 /**
  * Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
  * you put under one, and sessions on a boundary group's accounts. With `titles`; its
@@ -7402,7 +7407,9 @@ export type SharedBot = { id: string, name: string, emoji?: string, };
 
 export type SharedDashboard = { id: string, hash: string, };
 
-export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
+export type SharedFiles = { at: number, place: [number, number], sent: SentFiles, };
+
+export type SharedPage = { turns: Array<SharedTurn>, before: number | null, files?: Array<SharedFiles>, };
 
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
 
@@ -7415,7 +7422,12 @@ emblem?: Emblem, };
 
 export type SharedTask = { id: string, title: string, done: boolean, };
 
-export type SharedTurn = { id: string, agent: boolean, text: string, at: number, };
+export type SharedTurn = { id: string, agent: boolean, text: string, at: number, 
+/**
+ * Its place in the record its publisher reads (an item's `cursor` and `n`), which the pictures
+ * it shows are asked for by (`ProjectRequest::Files`). Only while files are shared too.
+ */
+place?: [number, number], };
 
 export type SharedWorktree = { id: string, repo: string, branch: string | null, pr: SharedPull | null, sessions: Array<SharedSession>, };
 

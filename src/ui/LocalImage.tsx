@@ -6,21 +6,34 @@
 // another machine shows comes from there (awayPictures.ts) and shows as a kept image; until it has,
 // or where it can't be asked for, it's named as on the session's machine.
 
-import { useContext, useState } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { imageUrl, sentFileUrl } from '../api';
 import { shortOf } from '../devices';
 import { isFullPath, useSentState } from '../filePaths';
-import { useAwayPicture } from './awayPictures';
+import { isTeammateKey, pictureFrom } from '../teammates';
+import { PicturesFrom, useAwayPicture } from './awayPictures';
 import { ImagesFrom } from './DescriptionEditor';
 import { FileWhy, useNamedFileActions } from './fileActions';
 import { Thumb } from './filePreview/FileBits';
-import { useFilesFrom, useNamedFile, type NamedFile } from './filePreview/filesHere';
+import { FilesHereContext, useFilesFrom, useNamedFile, type NamedFile } from './filePreview/filesHere';
 import { Button, Icon } from './primitives';
 import { useGrowsThread } from './SentFiles';
 
 function fileName(path: string): string {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return path.slice(cut + 1) || path;
+}
+
+/** The pictures in a session's conversation, asked of the machine it's on: none for one here, and a
+ *  teammate's only once their computer says it shares its files (SessionFiles.tsx). */
+export function PicturesOf({ session, children }: { session: string; children: ReactNode }) {
+  const files = useContext(FilesHereContext);
+  const from = pictureFrom(session);
+  return (
+    <ImagesFrom.Provider value={from}>
+      <PicturesFrom.Provider value={from && (files || !isTeammateKey(session)) ? session : null}>{children}</PicturesFrom.Provider>
+    </ImagesFrom.Provider>
+  );
 }
 
 export function LocalImage({ path, alt }: { path: string; alt: string }) {
@@ -145,7 +158,7 @@ function BroughtImage({ file, alt }: { file: NamedFile; alt: string }) {
  *  from there, then shown as a kept image is, its caption under it as here; one that didn't come
  *  says why, and can be asked for again. One block throughout, so the conversation hears what
  *  each change took or gave back. */
-function AwayImage({ path, alt, label }: { path: string; alt: string; label: string }) {
+export function AwayImage({ path, alt, label }: { path: string; alt: string; label: string }) {
   const { picture, again } = useAwayPicture(path);
   const root = useGrowsThread();
   const file = useNamedFile(picture.kind === 'here' || picture.kind === 'none' ? path : null);

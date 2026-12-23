@@ -49,6 +49,46 @@ pub(crate) fn cited(it: &Item, handed: Vec<String>, roots: &[PathBuf]) -> Vec<Ci
     out
 }
 
+/// What of an item a teammate may open, `roots` as `cited` has them: the files a call handed over, by
+/// name (`named`), and the pictures your prompt or the agent's reply shows, by the path it's written
+/// with, which they read there. Never the rest `cited` finds: a reply can name any file there is.
+pub(crate) fn shared(it: &Item, roots: &[PathBuf]) -> Vec<Cited> {
+    if it.kind == "tool" {
+        return it.sent.as_ref().filter(|_| !it.failed).map(|sent| named(&sent.files)).unwrap_or_default();
+    }
+    if !crate::transcript::said(it) {
+        return Vec::new();
+    }
+    if it.kind == "you" {
+        let kept = crate::attachments::referenced(&it.text).into_iter().filter(|r| r.starts_with(crate::attachments::IMAGES));
+        return kept.filter_map(|r| Some(Cited { path: crate::attachments::locate(&r)?.to_string_lossy().into_owned(), written: r })).collect();
+    }
+    let full = super::shown_pictures(&it.text).into_iter().map(|path| Cited { written: path.clone(), path });
+    let from_a_folder = super::pictures(&it.text, relative_picture).into_iter().map(|written| Cited { path: found_from(roots, &written).to_string_lossy().into_owned(), written });
+    full.chain(from_a_folder).collect()
+}
+
+/// A picture written from a folder (`![…](img/plan.png)`).
+fn relative_picture(raw: &str) -> Option<String> {
+    relative_path(super::without_title(raw)).filter(|p| crate::util::media_mime(Path::new(p)).is_some_and(|m| m.starts_with("image/")))
+}
+
+/// Files by their names alone, for someone who isn't told where they are: with as much of the way
+/// to each as tells it from another of the same name (`light/hero.png`, `dark/hero.png`). A folder
+/// keeps its slash.
+pub(crate) fn named(files: &[String]) -> Vec<Cited> {
+    let ways: Vec<Vec<&str>> = files.iter().map(|f| f.split(['/', '\\']).filter(|p| !p.is_empty()).collect()).collect();
+    let last = |way: &[&str], n: usize| way[way.len().saturating_sub(n)..].join("/");
+    files.iter().zip(&ways).filter(|(_, way)| !way.is_empty()).map(|(file, way)| {
+        let alone = |n: &usize| ways.iter().all(|other| other == way || last(other, *n) != last(way, *n));
+        let mut written = last(way, (1..way.len()).find(alone).unwrap_or(way.len()));
+        if file.ends_with(['/', '\\']) {
+            written.push('/');
+        }
+        Cited { written, path: crate::util::expand(file).to_string_lossy().into_owned() }
+    }).collect()
+}
+
 /// `path` from the first of `roots` it's there in, else from the first.
 fn found_from(roots: &[PathBuf], path: &str) -> PathBuf {
     let from = |root: &PathBuf| PathBuf::from(crate::util::resolve(&root.to_string_lossy(), path));
@@ -165,6 +205,32 @@ fn looks_like_a_path(code: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_teammate_may_open_what_was_handed_over_and_what_shows_and_nothing_else_named() {
+        let written = |it: &Item| shared(it, &[PathBuf::from("/w/shop")]).into_iter().map(|c| (c.written, c.path)).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let say = |kind: &'static str, text: &str| crate::transcript::item(1, kind, text);
+
+        // Names tell two apart with no more of the way there than that takes, and a folder keeps its slash.
+        let files = ["/w/shop/out/light/hero.png", "/w/shop/out/dark/hero.png", "/w/shop/out/tour.mp4", "/w/shop/renders/"].map(String::from).to_vec();
+        let call = Item { sent: Some(codealong_peer::api::SentFiles { files: files.clone(), caption: None }), file: Some("/w/shop/.env".into()), ..say("tool", "Bash") };
+        assert_eq!(written(&call), [
+            pair("light/hero.png", "/w/shop/out/light/hero.png"), pair("dark/hero.png", "/w/shop/out/dark/hero.png"),
+            pair("tour.mp4", "/w/shop/out/tour.mp4"), pair("renders/", "/w/shop/renders/"),
+        ]);
+        assert!(shared(&Item { failed: true, ..call.clone() }, &[]).is_empty());
+        assert!(shared(&Item { sent: None, ..call }, &[]).is_empty(), "nor the file a call worked on");
+
+        let reply = say("agent", "Done: ![before](/w/shop/a.png) and ![after](img/b.png). The key is in `/w/shop/.env`, see [the config](/w/shop/config.toml), `src/pay.rs` and [notes](notes.md).");
+        assert_eq!(written(&reply), [pair("/w/shop/a.png", "/w/shop/a.png"), pair("img/b.png", "/w/shop/img/b.png")]);
+        assert!(!cited(&reply, Vec::new(), &[]).is_empty(), "which your own machines open");
+
+        let prompt = say("you", "Like this ![Pasted image](images/0123456789abcdef.png), with [crash.log](files/0123456789abcdef/crash.log) and /w/shop/secret.txt");
+        assert_eq!(shared(&prompt, &[]).into_iter().map(|c| c.written).collect::<Vec<_>>(), ["images/0123456789abcdef.png"]);
+        assert!(shared(&Item { withdrawn: true, ..prompt }, &[]).is_empty(), "nor of one they don't read");
+        assert!(shared(&say("peer", "![x](/w/shop/a.png)"), &[]).is_empty());
+    }
     use crate::transcript::item;
 
     #[test]

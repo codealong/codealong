@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 pub use crate::actions::Pulled;
+use crate::sharing::network::files as shared_files;
 use crate::util::{self, words};
 use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
@@ -22,7 +23,7 @@ mod archive_checks;
 use archive_checks::{check_archive_add_folder, check_archive_policy_change, check_archive_policy_text_change};
 mod who;
 pub use who::Caller;
-use who::{app_only, app_only_asked, by_app, caller_session, ensure_user_caller, team_caller, user_only};
+use who::{app_only, app_only_asked, by_app, caller_session, ensure_user_caller, team_caller, theirs, user_only};
 
 /// What a call runs with: the server's engine, your other devices, the automatic reviewer, and
 /// who invoked the call.
@@ -1914,29 +1915,32 @@ calls! {
     /// (`device`, its key), and keeps it here for the windows to show (actions.rs `fetched_image`,
     /// lib.rs `serve_image`).
     fn image_from(c, device: String, path: String) -> Result<(), String> {
-        if let Some(k) = crate::sharing::teamlanes::Key::parse(&device) {
-            team_caller(c)?;
+        if let Some(k) = theirs(c, &device)? {
             return actions::fetched_image(&k.owner, &path, || crate::sharing::network::picture(&c.engine, &k).map_err(words));
         }
         actions::image_from(&c.engine, &c.peers, &device, &path)
     }
 
-    /// Fetches a picture a session on another device shows in the item at `(cursor, n)`, by the
+    /// Fetches a picture a session on another machine, yours or a teammate's, shows in the item at `(cursor, n)`, by the
     /// path the item writes, and keeps it here: its name in the images folder, which a window
     /// shows as a kept image (actions.rs `picture_from`).
     fn session_picture(c, key: String, cursor: u64, n: u32, path: String) -> Result<String, String> {
+        theirs(c, &key)?;
         actions::picture_from(&c.engine, &c.peers, &key, (cursor, n), &path)
     }
 
     /// The files and folders a session presented to you (`codealong present`, a harness's own
-    /// tool), each call's with what it said of them, on whichever machine it is (presented.rs).
+    /// tool), each call's with what it said of them, on whichever machine it is (presented.rs). A
+    /// teammate's that isn't shared with its files is refused, as the rest here are.
     fn session_files(c, key: String) -> Result<api::SessionFiles, String> {
+        if let Some(k) = theirs(c, &key)? { return shared_files::all(&c.engine, &k); }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FILES, &key, actions::params::Session::default())?)
     }
 
     /// What each file a session on another machine names is there; none for one that isn't. This
     /// machine's own are the app's to look up (`file_look`).
     fn session_file_stat(c, key: String, files: Vec<api::FileAt>) -> Result<Vec<Option<api::FileEntry>>, String> {
+        if let Some(k) = theirs(c, &key)? { return shared_files::look(&c.engine, &k, files); }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FILE_STAT, &key, actions::params::FileStat { files, ..Default::default() })?)
     }
 
@@ -1944,12 +1948,14 @@ calls! {
     /// one macOS asks about there first.
     fn session_folder(c, key: String, at: api::FileAt, asked: bool) -> Result<api::FolderList, String> {
         app_only_asked(c, asked)?;
+        if let Some(k) = theirs(c, &key)? { return shared_files::folder(&c.engine, &k, at); }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FOLDER_LIST, &key, actions::params::FolderList { at, asked, ..Default::default() })?)
     }
 
     /// All that's under such a folder, by name, for the filter over it.
     fn session_folder_tree(c, key: String, at: api::FileAt, asked: bool) -> Result<api::FolderTree, String> {
         app_only_asked(c, asked)?;
+        if let Some(k) = theirs(c, &key)? { return shared_files::tree(&c.engine, &k, at); }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FOLDER_TREE, &key, actions::params::FolderList { at, asked, ..Default::default() })?)
     }
 
@@ -1957,6 +1963,7 @@ calls! {
     /// (actions/files.rs `pull`): how much has, and where it is once it's whole.
     fn session_file_pull(c, key: String, at: api::FileAt, asked: bool) -> Result<Pulled, String> {
         app_only_asked(c, asked)?;
+        theirs(c, &key)?;
         actions::pull(&c.engine, &c.peers, &key, &at, asked)
     }
 }
