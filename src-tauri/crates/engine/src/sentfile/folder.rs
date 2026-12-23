@@ -2,7 +2,7 @@
 //! all that's under it (`tree`), and the way from a named path to something in it (`within`). A
 //! named folder is as far as anyone gets: nothing above it, nothing a link in it leads out to, and
 //! nothing hidden. What a named Markdown file or HTML page names in turn is found the same way, in
-//! its own folder or (Markdown) the one its session works in.
+//! its own folder or where the session works.
 //!
 //! Looking a file up only asks the disk what it is (stat), which macOS lets anyone do; a folder
 //! is listed, and a file read, only where macOS doesn't ask first (`asks_first`), or for someone
@@ -263,9 +263,10 @@ fn step_in(folder: &Path, entry: &str) -> Result<PathBuf, String> {
 
 /// What the Markdown file or HTML page at `page` names as `name`: a page's as html.rs has it,
 /// and a Markdown file's from its own folder, else from one its session works in (`roots`).
-fn named_by(page: &Path, name: &str, roots: &[PathBuf], asked: bool) -> Result<PathBuf, String> {
+fn named_by(page: &Path, name: &str, roots: &[PathBuf], folder: Option<&Path>, asked: bool) -> Result<PathBuf, String> {
     if html::is_page(page) {
-        return html::shared(page, name, asked);
+        let scope = folder.map_or(html::Scope::Session(roots), html::Scope::Folder);
+        return html::shared(page, name, asked, scope);
     }
     let real = readable(page, asked)?;
     if !is_markdown(page) || !is_markdown(&real) {
@@ -288,7 +289,7 @@ fn named_by(page: &Path, name: &str, roots: &[PathBuf], asked: bool) -> Result<P
 }
 
 /// Whether a folder is your home or holds it: a file a session showed doesn't open all of that.
-fn holds_home(root: &Path) -> bool {
+pub(super) fn holds_home(root: &Path) -> bool {
     crate::util::home().starts_with(root)
 }
 
@@ -305,10 +306,10 @@ pub fn within(named: &Path, at: &FileAt, roots: &[PathBuf], asked: bool) -> Resu
         return Ok((if at.entry.is_empty() { named.to_path_buf() } else { step_in(named, &at.entry)? }, named.to_path_buf()));
     }
     if folder {
-        let shown = named_by(&step_in(named, &at.entry)?, &at.asset, roots, asked)?;
+        let shown = named_by(&step_in(named, &at.entry)?, &at.asset, roots, Some(named), asked)?;
         return Ok((shown.clone(), shown));
     }
-    let shown = named_by(named, &at.asset, roots, asked)?;
+    let shown = named_by(named, &at.asset, roots, None, asked)?;
     Ok((step_in(&shown, &at.entry)?, shown))
 }
 
@@ -462,6 +463,33 @@ mod tests {
         std::fs::write(docs.join("pic.png"), "x").unwrap();
         assert_eq!(within(&docs, &at("index.html", "pic.png"), &[], false).unwrap().0, docs.join("pic.png"));
         assert!(within(&docs, &at("index.html", "other.md"), &[], false).is_err());
+    }
+
+    #[test]
+    fn a_gallery_can_use_the_pictures_it_names_in_a_sibling_folder() {
+        let dir = renders("gallery");
+        let root = dunce::canonicalize(&dir).unwrap();
+        let pages = root.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let page = pages.join("index.html");
+        std::fs::write(&page, r#"<a href="../renders/light/hero.png"><img loading="lazy" src="../renders/light/hero.png"></a>
+            <img src="../renders/.hidden.png"><img src="../../other.png"><img src="../renders/link.png">"#).unwrap();
+        let hero = "../renders/light/hero.png";
+        let roots = [root.clone()];
+        let from = |asset: &str| within(&page, &at("", asset), &roots, false);
+        assert_eq!(from(hero).unwrap().0, root.join("renders/light/hero.png"));
+        assert_eq!(within(&root, &at("pages/index.html", hero), &[], false).unwrap().0, root.join("renders/light/hero.png"));
+        assert!(within(&pages, &at("index.html", hero), &roots, false).is_err(), "the folder the session named stops there");
+        assert!(within(&page, &at("", hero), &[], false).is_err(), "outside the session's folders");
+        assert!(from("../renders/shot 2.png").is_err(), "the page never named it");
+        std::fs::write(root.join("renders/.hidden.png"), "hidden").unwrap();
+        assert!(from("../renders/.hidden.png").is_err());
+        assert!(from("../../other.png").is_err());
+        if crate::os::files::symlink(root.join("renders/light/hero.png"), root.join("renders/link.png")).is_ok() {
+            assert!(from("../renders/link.png").is_err());
+        }
+        let _held = super::super::protects::folder(&root.join("renders"));
+        assert!(from(hero).is_err(), "the picture still needs a click");
     }
 
     #[test]

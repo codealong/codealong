@@ -4,7 +4,7 @@
 // actions/files.rs), a file coming whole into a folder here first.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { FileAt, FileEntry, FileText, FolderList, FolderTree, Pulled, SessionFiles } from '../types';
+import type { FileAt, FileEntry, FileText, FolderList, FolderTree, PageFrom, Pulled, SessionFiles } from '../types';
 import { appCall, inPreview, inTauri, serverCall } from './core';
 
 /** Whose files they are: the session's `key`, `away` when it's on another machine, and the
@@ -55,11 +55,11 @@ export async function fileText(path: string, asked: boolean): Promise<FileText> 
 }
 
 /** Where a frame loads an HTML page from, with all it names beside it (filepage.rs): `path` is the
- *  page here, `from` where it is when that's another machine. */
-export async function pageUrl(path: string, asked: boolean, from: { key: string; at: FileAt } | null): Promise<string> {
+ *  page here, `from` where to look for the assets it names. */
+export async function pageUrl(path: string, asked: boolean, from: PageFrom): Promise<string> {
   const token = await appCall('file_page', { path, asked, from });
-  // A preview serves it from ./files, by its folders, for what it names beside it to be found.
-  return inPreview ? `./files${encodeURI(path)}` : `${convertFileSrc(token, 'codealong-page')}/`;
+  // Keep the token when the browser resolves ../. The browser preview already has real folders.
+  return inPreview ? `./files${encodeURI(path)}` : `${convertFileSrc(token, 'codealong-page')}/.page/`;
 }
 
 /** Asks for a folder and saves a copy of each file there; the folder, or null when none was picked. */

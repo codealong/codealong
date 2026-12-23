@@ -247,7 +247,7 @@ export interface AppCommands {
   file_folder: { args: { roots: Array<string>; at: FileAt; asked: boolean }; result: FolderList };
   file_folder_tree: { args: { roots: Array<string>; at: FileAt; asked: boolean }; result: FolderTree };
   file_look: { args: { roots: Array<string>; files: Array<FileAt> }; result: Array<FileEntry | null> };
-  file_page: { args: { path: string; asked: boolean; from?: PageFrom | null }; result: string };
+  file_page: { args: { path: string; asked: boolean; from: PageFrom }; result: string };
   file_text: { args: { path: string; asked: boolean }; result: FileText };
   fit_bar: { args: { width: number; height: number }; result: void };
   fit_desktop: { args: { width: number; height: number; keep?: [number, number] | null }; result: void };

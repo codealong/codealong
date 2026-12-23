@@ -4568,7 +4568,7 @@ drafts?: boolean, };
 
 export type OwnReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, prompt?: string | null, send?: boolean | null, send_comments?: boolean | null, max_rounds?: number | null, drafts?: boolean | null, };
 
-export type PageFrom = { key: string, at: FileAt, };
+export type PageFrom = { key: string, at: FileAt, } | { folder: string, } | { roots: Array<string>, };
 
 export type PageRect = { x: number, y: number, w: number, h: number, };
 

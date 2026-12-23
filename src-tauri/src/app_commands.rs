@@ -1377,10 +1377,9 @@ async fn file_text(path: String, asked: bool) -> Result<sentfiles::FileText, Str
     blocking(move || sentfiles::read_text(&util::expand(&path), asked)).await?
 }
 
-/// Opens an HTML page to the preview's frame: the token of its address (filepage.rs). `from` says
-/// where the page is, for one from another machine, whose pictures and styles are there too.
+/// Opens an HTML page to the preview's frame (filepage.rs). `from` says where its assets live.
 #[tauri::command]
-fn file_page(path: String, asked: bool, from: Option<filepage::PageFrom>) -> Result<String, String> {
+fn file_page(path: String, asked: bool, from: filepage::PageFrom) -> Result<String, String> {
     filepage::open(util::expand(&path), asked, from)
 }
 
@@ -1687,7 +1686,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderList),
         app_cmd!(file_folder_tree(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderTree),
         app_cmd!(file_text(path: String, asked: bool) -> sentfiles::FileText),
-        app_cmd!(file_page(path: String, asked: bool, from: Option<filepage::PageFrom>) -> String),
+        app_cmd!(file_page(path: String, asked: bool, from: filepage::PageFrom) -> String),
         app_cmd!(save_copies(files: Vec<String>) -> Option<String>),
     ]
 }
