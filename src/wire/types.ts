@@ -1521,6 +1521,12 @@ archivedAt?: number | null,
  */
 may: BotMay, 
 /**
+ * Its sessions start and go on asking before they change anything, whatever its account's
+ * settings start one in: where its harness can't be told to, it doesn't start
+ * (`Starting::asks_first`). Off for a new bot, which goes by its account.
+ */
+asksFirst?: boolean, 
+/**
  * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
  * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
  * a new bot, since what a teammate writes then steers what it
@@ -1857,6 +1863,12 @@ archivedAt?: number | null,
  * What its sessions may do past what every agent may.
  */
 may: BotMay, 
+/**
+ * Its sessions start and go on asking before they change anything, whatever its account's
+ * settings start one in: where its harness can't be told to, it doesn't start
+ * (`Starting::asks_first`). Off for a new bot, which goes by its account.
+ */
+asksFirst?: boolean, 
 /**
  * Its project's team may ask it: anyone on the team can @mention it in a channel, or in a
  * direct message with you, and it answers in that thread (sharing/network/botasks.rs). Off for
@@ -6976,7 +6988,11 @@ current?: boolean,
 /**
  * The bot is paused: the schedules that wake it are skipped.
  */
-paused?: boolean, };
+paused?: boolean, 
+/**
+ * The bot's sessions ask before they change anything, as one is resumed too.
+ */
+asksFirst?: boolean, };
 
 export type SessionFiles = { bundles: Array<FileBundle>, };
 

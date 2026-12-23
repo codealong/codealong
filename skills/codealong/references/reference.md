@@ -3021,6 +3021,11 @@ Options:
           their own terminal or the bot's settings: an agent's session may only turn it
           off
 
+      --asks-first[=<YES|NO>]
+          Have its sessions ask before they change anything, whatever its account's
+          settings start one in, or go by its account (`=no`, a new bot's). Only your
+          user turns it off again
+
       --team[=<YES|NO>]
           Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on
           the team who writes @ and its name in a channel, or in a direct message with
@@ -3179,6 +3184,11 @@ Options:
           takes one without asking its user first. Only your user turns it on, from
           their own terminal or the bot's settings: an agent's session may only turn it
           off
+
+      --asks-first[=<YES|NO>]
+          Have its sessions ask before they change anything, whatever its account's
+          settings start one in, or go by its account (`=no`, a new bot's). Only your
+          user turns it off again
 
       --team[=<YES|NO>]
           Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on

@@ -2071,7 +2071,7 @@ mod tests {
     fn a_bots_copy_that_takes_over_goes_on_with_its_tools_and_a_kept_copy_without() {
         let bot = crate::model::SessionBot { id: "b-sec".into(), n: 14, current: true, ..Default::default() };
         let s = Session { bot: Some(bot), ..Session::new(Harness::Claude, "claude", "s1") };
-        let tools = Some(crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 });
+        let tools = Some(crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14, asks_first: false });
         let moved = Ask { account: "claude2".into(), ..Default::default() };
         let deferred = Ask { keep: true, replaces: true, ..moved.clone() };
         let kept = Ask { keep: true, ..moved.clone() };

@@ -31,7 +31,7 @@ const INSTRUCTIONS: &str = "Your conversation with your user, as Codealong's bot
 
 /// Runs the server until the harness lets go of it (its stdin ends). The exit code is 0.
 pub(super) fn bot_mcp(bot: &str, n: u32) -> i32 {
-    let tools = BotTools { bot: bot.to_string(), n };
+    let tools = BotTools { bot: bot.to_string(), n, asks_first: false };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         // A line that isn't a message (a harness's blank keep-alive) is passed over.
@@ -454,14 +454,14 @@ mod tests {
     /// waited for.
     #[test]
     fn it_speaks_for_the_bot_by_its_session_now_only() {
-        let tools = BotTools { bot: "b-sec".into(), n: 14 };
+        let tools = BotTools { bot: "b-sec".into(), n: 14, asks_first: false };
         let owned = |sessions: Vec<Session>| sessions.into_iter().filter_map(|s| Some((s.key.clone(), s.bot?))).collect::<std::collections::HashMap<_, _>>();
         assert_eq!(speaker_in(&owned(vec![bot_session("before", 13, false), bot_session("now", 14, true)]), &tools), Ok("now".into()));
         assert!(matches!(speaker_in(&owned(vec![bot_session("later", 15, true)]), &tools), Err(Wait::Gone(_))));
         assert!(matches!(speaker_in(&owned(vec![bot_session("before", 13, true)]), &tools), Err(Wait::NotYet(_))), "not shown yet: 13 is still the bot's");
         assert!(matches!(speaker_in(&owned(vec![session("plain")]), &tools), Err(Wait::NotYet(_))));
         // A bot's first session, numbered 1, is the one it marks 0 before it's counted.
-        assert_eq!(speaker_in(&owned(vec![bot_session("first", 0, true)]), &BotTools { bot: "b-sec".into(), n: 1 }), Ok("first".into()));
+        assert_eq!(speaker_in(&owned(vec![bot_session("first", 0, true)]), &BotTools { bot: "b-sec".into(), n: 1, asks_first: false }), Ok("first".into()));
         // MCP reader preserves a verified reader and falls back to an unqualified reader for the
         // session's account (never None / user-terminal privileges).
         let verified = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };

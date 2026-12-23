@@ -32,6 +32,17 @@ pub trait Starting: Base {
         false
     }
 
+    /// Whether a bot's session that asks before it changes anything (`Bot::asks_first`) can be told
+    /// to at `place`, or why it can't. In Codealong its agent is put in the mode of its that asks
+    /// (acp/start_mode.rs `Mode::Asks`); a command line only where its harness has a flag that
+    /// outranks its settings.
+    fn asks_first(&self, _account: &AccountCfg, place: crate::start::Place) -> std::result::Result<(), String> {
+        match place {
+            crate::start::Place::Codealong => Ok(()),
+            _ => Err(format!("{} can be told to ask first only where Codealong runs it", self.harness().word())),
+        }
+    }
+
     /// Whether a session of `account` started at `place` in the checkout `folder` moves into a
     /// worktree of its own before it changes anything there (Claude Code's background jobs), so
     /// it can start in a checkout that holds other work without joining that work

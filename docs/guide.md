@@ -8352,6 +8352,12 @@ else it writes reaches them, and its turn is quiet, as one a schedule started is
 your accounts, with what its settings let it do. Turn it on under Team in its settings or with `codealong bot
 edit <bot> --team`, which a session can run for you too. A bot answers each ask a few times at most, within a day of it.
 
+A bot's sessions start in the permission mode its account's settings start any session in. Ask
+before it changes anything (`--asks-first`) has them ask first whatever those say, each time one
+starts or goes on: Claude Code's Manual, or for another harness, run by Codealong, the mode of its
+own that asks. One that can't be told to (an account whose command skips permission prompts,
+Codex in a terminal) isn't started, and the bot says why. Only you turn it off again.
+
 When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
 asks you whether to move the session to another account of that group that has room, its own
 harness first: its card says where and why ("claude2 is at its 5-hour limit, which lifts in 2h, and

@@ -156,12 +156,14 @@ pub(super) fn disable_account_dialog_env() -> (String, String) {
 /// the shell: its server, for this session alone (`--mcp-config` takes the JSON as a string), and
 /// its tools let through without asking, whatever the session's permission mode
 /// (`--allowedTools`). Each is one `--flag=value` argument, since both take several and would take
-/// what follows them. Nothing for any other session.
+/// what follows them. A bot that asks first is put in Manual, over the settings' `defaultMode`
+/// (mode.rs `starting_mode`). Nothing for any other session.
 pub fn tools_args(tools: Option<&crate::bots::tools::BotTools>) -> String {
     let Some(t) = tools else { return String::new() };
     let (command, args) = t.command();
     let config = serde_json::json!({ "mcpServers": { crate::bots::tools::BotTools::SERVER: { "type": "stdio", "command": command, "args": args } } });
-    format!(" --mcp-config={} --allowedTools={}", crate::util::sh_quote(&config.to_string()), crate::util::sh_quote(&crate::bots::tools::BotTools::TOOLS.map(|n| format!("mcp__{}__{n}", crate::bots::tools::BotTools::SERVER)).join(",")))
+    let mode = if t.asks_first { " --permission-mode=default" } else { "" };
+    format!("{mode} --mcp-config={} --allowedTools={}", crate::util::sh_quote(&config.to_string()), crate::util::sh_quote(&crate::bots::tools::BotTools::TOOLS.map(|n| format!("mcp__{}__{n}", crate::bots::tools::BotTools::SERVER)).join(",")))
 }
 
 /// What follows the account's command in a background start, quoted for the shell:
@@ -795,6 +797,17 @@ impl crate::harness::Starting for ClaudeCode {
         matches!(place, crate::start::Place::Terminal | crate::start::Place::Background)
     }
 
+    /// By `--permission-mode` on its command line (`tools_args`), which its settings' default mode
+    /// gives way to, but `--dangerously-skip-permissions` in the account's own command doesn't.
+    fn asks_first(&self, account: &AccountCfg, place: crate::start::Place) -> std::result::Result<(), String> {
+        match place {
+            crate::start::Place::Terminal | crate::start::Place::Background if super::mode::words(account.command()).contains(&"--dangerously-skip-permissions") =>
+                Err(format!("{}’s command skips permission prompts", account.name)),
+            crate::start::Place::Terminal | crate::start::Place::Background | crate::start::Place::Codealong => Ok(()),
+            _ => Err("The Claude app starts a session in the mode you last picked there".into()),
+        }
+    }
+
     /// A background job is told to call EnterWorktree before its first edit, and its edits in
     /// the shared checkout are refused until it has, unless the settings say otherwise
     /// (`start::isolates_in_background`).
@@ -940,12 +953,13 @@ mod tests {
     /// through without asking, ahead of `--bg` and its prompt; any other session as before.
     #[test]
     fn a_bots_session_is_started_and_resumed_with_its_own_tools() {
-        let tools = crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 };
+        let tools = crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14, asks_first: false };
         let args = tools_args(Some(&tools));
         assert!(args.starts_with(" --mcp-config='{\"mcpServers\":{\"codealong-bot\":{"), "{args}");
         assert!(args.contains("\"args\":[\"bot\",\"mcp\",\"b-sec\",\"--n\",\"14\"]"), "{args}");
         assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__ask,mcp__codealong-bot__asks,mcp__codealong-bot__dismiss_ask,mcp__codealong-bot__status,mcp__codealong-bot__reply'"), "{args}");
         assert_eq!(tools_args(None), "");
+        assert_eq!(tools_args(Some(&crate::bots::tools::BotTools { asks_first: true, ..tools.clone() })), format!(" --permission-mode=default{args}"));
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let job = resume_job_command(&a, "c0", None, None, "go on", None, None, Some(&tools), &[]);
         let (at_tools, at_bg) = (job.find("--mcp-config=").unwrap(), job.find(" --bg").unwrap());
@@ -953,6 +967,20 @@ mod tests {
         let (input, _) = claude_resume_input(&a, "c0", "go on", None, None, Some(&tools));
         assert!(input.find("--allowedTools=").unwrap() < input.find(" --resume c0").unwrap(), "{input}");
         assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &[]), "claude --resume c0 --bg -- 'go on'");
+    }
+
+    /// A bot that asks before it changes anything starts only where it can be told to: not under a
+    /// command that skips permission prompts whatever its flags, nor in the Claude app; another
+    /// harness's only where Codealong runs it.
+    #[test]
+    fn a_bot_that_asks_first_starts_only_where_it_can_be_told_to() {
+        use crate::{harness::Starting, start::Place};
+        let a = |command: Option<&str>| AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: command.map(String::from), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let claude = |command, place| crate::claude::ClaudeCode.asks_first(&a(command), place);
+        assert!(claude(None, Place::Background).is_ok() && claude(None, Place::Codealong).is_ok());
+        assert!(claude(Some("claude --dangerously-skip-permissions"), Place::Background).is_err_and(|why| why.contains("skips permission prompts")));
+        assert!(claude(None, Place::ClaudeApp).is_err());
+        assert!(crate::codex::Codex.asks_first(&a(None), Place::Terminal).is_err() && crate::codex::Codex.asks_first(&a(None), Place::Codealong).is_ok());
     }
 
     /// A background job runs in a process the service started earlier, so the environment the
