@@ -1,5 +1,5 @@
 // Collapsible sections in the Sessions view (ui/SessionsView.tsx): Orchestrators, Listening,
-// Pinned, Needs you, Your turn, Working, Snoozed, Idle, and Archived,
+// Pinned, Needs you, Your turn, Working, Idle, Snoozed, and Archived,
 // every heading with a caret that folds it, as every list's does. Ambient sections
 // (`PERSISTED_SECTION_FOLDS`) remember their state across launches via stored.ts; urgent sections
 // (Needs you, Your turn, Listening) start open each launch; Done & Archived starts folded each

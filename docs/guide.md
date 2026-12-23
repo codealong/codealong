@@ -150,9 +150,9 @@ and a pinned one down to the rest to unpin it. View, in the bar over the list, h
 settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-project-repo-or-worktree)), Started
 sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Group puts the
 rest under the headings the other views have, as it starts: Needs you, Your turn and Working
-first, as the floating bar orders them, then Snoozed and Idle. Sort orders them: Status, under Needs
-you, Your turn and Working the longest first, Snoozed the soonest back first, Idle the one you last
-sent a prompt first; with no groups, every one in that order under no heading. A session under Working keeps its place there while it stays: its helpers starting and
+first, as the floating bar orders them, then Idle, and Snoozed last. Sort orders them: Status, under Needs
+you, Your turn and Working the longest first, Idle the one you last sent a prompt first, Snoozed the
+soonest back first; with no groups, every one in that order under no heading. A session under Working keeps its place there while it stays: its helpers starting and
 reporting, its going from waiting on them to working itself, or a turn starting on the heels of
 the last doesn't move it. One that comes back goes by when its status began: after a turn of
 yours, at Working's end; after its helper's ask took it to Needs you, where it was, since it
@@ -179,7 +179,7 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and on two lines a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (Bots, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place, and with no groups there are none. Ambient sections (Bots, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (Bots, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Idle, Snoozed, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place, and with no groups there are none. Ambient sections (Bots, Orchestrator/Orchestrators, Pinned, Working, Idle, Snoozed) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
 Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts
 them all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
 with Show more at its foot for the next, and Retry where a read failed. The Done ones (see
@@ -6492,7 +6492,7 @@ worktree only when it isn't the session's. A helper's own helpers are listed und
 step further in, and so on as deep as they go, each level with its own thread. What's listed under
 a session (its helpers, and the sessions it started when they go under it) is in the order the
 headings list sessions: what needs you, then your turns, then what's working, each the longest
-first, then snoozed ones, then the rest, each followed by what's under it. Each goes by when its status began, so a row moves when its status changes rather than with
+first, then the idle ones, then snoozed ones, each followed by what's under it. Each goes by when its status began, so a row moves when its status changes rather than with
 each step its agent takes. While a session's own turn has ended (idle or stopped, and not snoozed)
 and one or more of its reporting helpers (`--helper --report`) are still working or waiting on you,
 the session is listed with Working rather than Idle, drawn with the calm waiting glyph, kept from

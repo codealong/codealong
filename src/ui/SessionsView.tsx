@@ -121,7 +121,7 @@ export const SESSION_ROWS = rowsOptions('under each session, its worktree, todo,
 /** Whether the sessions that aren't pinned are grouped, and by what (groups.ts). */
 export type SessionGroupBy = ListGroupBy;
 
-export const SESSION_GROUPS = groupOptions('sessions', 'Needs you, Your turn, Working, Snoozed and Idle, as the floating bar has them');
+export const SESSION_GROUPS = groupOptions('sessions', 'Needs you, Your turn and Working, as the floating bar has them, then Idle and Snoozed');
 
 /** A worktree or a repo heading its sessions in Sessions grouped by it. */
 export type SessionGroup = ListGroup<SessionItem>;
@@ -194,15 +194,16 @@ const bySnooze = (a: SessionItem, b: SessionItem) => (a.session.snoozedUntil ?? 
 
 /**
  * The rows listed under a session, in the order its headings list sessions on their own: Needs
- * you, Your turn and Working, each the longest first, then snoozed ones, the soonest back first,
- * then the rest as a lane lists them (lanes.ts `bySession`). Each group goes by when its status
- * began, so a row moves when its status changes rather than as its agent works, where its harness
- * says when that was (`statusSince`); without it, its last activity stands in, as on the headings.
+ * you, Your turn and Working, each the longest first, then the idle ones as a lane lists them
+ * (lanes.ts `bySession`), then snoozed ones, the soonest back first. Each group goes by when its
+ * status began, so a row moves when its status changes rather than as its agent works, where its
+ * harness says when that was (`statusSince`); without it, its last activity stands in, as on the
+ * headings.
  */
 export function byHeading(a: SessionItem, b: SessionItem): number {
-  const rank = (s: Session) => urgency(s) + Number(urgency(s) === ATTENTION.length && !snoozedApart(s));
+  const rank = (s: Session) => urgency(s) + Number(snoozedApart(s));
   const at = rank(a.session);
-  return at - rank(b.session) || (at < ATTENTION.length ? byGroupTime(a, b) : at === ATTENTION.length ? bySnooze(a, b) : bySession(a.session, b.session));
+  return at - rank(b.session) || (at < ATTENTION.length ? byGroupTime(a, b) : at === ATTENTION.length ? bySession(a.session, b.session) : bySnooze(a, b));
 }
 
 /**
@@ -239,12 +240,13 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
 
 /**
  * The sessions under their headings, in `sort`'s order; a heading with none under it is left out.
- * The headings are Needs you, Your turn and Working, in the floating bar's order, then Snoozed and
- * Idle. By status, each of the bar's is the longest first (a row under Working keeping its place
- * while it stays there with `held`), Snoozed the soonest back first, and Idle the one you last sent
- * a prompt first. By start, each is the newest first. With `flat` (no groups, or the list grouped
- * by place, `groupSessions`), they're one section under no heading (`ALL_ROWS`): by status in
- * the headings' order, by start the newest first.
+ * The headings are Needs you, Your turn and Working, in the floating bar's order, then Idle, and
+ * Snoozed last, as what you put away until later (asked 2026-12-23). By status, each of the bar's
+ * is the longest first (a row under Working keeping its place while it stays there with `held`),
+ * Idle the one you last sent a prompt first, and Snoozed the soonest back first. By start, each is
+ * the newest first. With `flat` (no groups, or the list grouped by place, `groupSessions`), they're
+ * one section under no heading (`ALL_ROWS`): by status in the headings' order, by start the newest
+ * first.
  *
  * A helper or headless run listed with the session it works for (lanes.ts `workingFor`) goes
  * under that session (`nested`), its own in the headings' order (`byHeading`), and with `place`
@@ -276,7 +278,7 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, place: S
   const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: inOrder(ranked.filter(inGroup(statuses)), headed(queue)) }));
   const snoozed = { id: 'snoozed', label: 'Snoozed', rows: inOrder(ranked.filter((r) => snoozedApart(r.session)), (rs) => rs.sort(bySnooze)) };
   const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: inOrder(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))), (rs) => rs.sort((a, b) => bySession(a.session, b.session))) };
-  const sections = [...attention, snoozed, idle].filter((s) => s.rows.length > 0);
+  const sections = [...attention, idle, snoozed].filter((s) => s.rows.length > 0);
   if (!flat) return sections.map(withHelpers);
   const all = sort === 'started' ? newestFirst(top, (r) => startedOf(r.session), (r) => r.key) : sections.flatMap((s) => s.rows);
   return all.length > 0 ? [withHelpers({ id: ALL_ROWS, label: '', rows: all })] : [];

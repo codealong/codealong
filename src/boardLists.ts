@@ -498,7 +498,7 @@ export function helperCounts(items: SessionItem[]): Map<string, HelperCount> {
 
 /** The sessions `items` holds under each session's key, by `parentOf`, the archived ones left
  *  out, counted as a chip counts them and each as a row of its card (HelpersCard.tsx), the most
- *  urgent first as a lane lists its sessions, the snoozed ones after those at work, as the
+ *  urgent first as a lane lists its sessions, the snoozed ones last, as the
  *  headings list them (lanes.ts `helperAtWork`). */
 function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undefined): Map<string, HelperCount> {
   const of = new Map<string, SessionItem[]>();
@@ -510,7 +510,7 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
   }
   const out = new Map<string, HelperCount>();
   for (const [parent, rows] of of) {
-    const away = (s: Session) => (helperAtWork(s) ? 0 : snoozedApart(s) ? 1 : 2);
+    const away = (s: Session) => (helperAtWork(s) ? 0 : snoozedApart(s) ? 2 : 1);
     const each = [...rows]
       .sort((a, b) => away(a.session) - away(b.session) || bySession(a.session, b.session))
       .map(

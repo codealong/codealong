@@ -137,8 +137,8 @@
     });
   };
   var selectedId = function () { var s = q('.ca-board-list [role="option"][aria-selected="true"]'); return s ? s.id : ''; };
-  // The status headings listed (Needs you, Your turn, Working, Snoozed, Idle), by their words.
-  var STATUSES = ['Needs you', 'Your turn', 'Working', 'Snoozed', 'Idle'];
+  // The status headings listed (Needs you, Your turn, Working, Idle, Snoozed), by their words.
+  var STATUSES = ['Needs you', 'Your turn', 'Working', 'Idle', 'Snoozed'];
   var statusHeads = function () { return all('.ca-sessionlist .ca-bay > .ca-bay-toggle > span:first-of-type').map(function (s) { return s.textContent; }).filter(function (t) { return STATUSES.indexOf(t) >= 0; }); };
   // The sessions listed, in order, but the pinned ones.
   var sessionIds = function () { return all('.ca-sessionlist .ca-lane.is-agent:not(.is-pinned)').map(function (r) { return r.id; }); };
