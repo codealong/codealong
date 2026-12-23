@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, engine } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import { platform, setPlatform } from '../platform';
@@ -48,6 +48,32 @@ const screenButton = () => card()?.querySelector<HTMLButtonElement>('.ca-machine
 const click = (el: HTMLElement) => act(async () => el.click());
 
 describe('the machine a session is on', () => {
+  it('takes the focus when opened from the keyboard, but not when the pointer rests on it after', { timeout: 60_000 }, async () => {
+    const chip = mount(mini());
+    // A key's click counts no presses (`detail` 0), as `click()` does.
+    await click(chip);
+    expect(document.activeElement).toBe(screenButton());
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(card()).toBeNull();
+
+    const field = document.body.appendChild(document.createElement('textarea'));
+    try {
+      field.focus();
+      await act(async () => void chip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+      // At once while the last one has just closed, or after the pointer's moment of rest.
+      await vi.waitFor(
+        async () => {
+          await act(async () => {});
+          expect(card()).not.toBeNull();
+        },
+        { timeout: 30_000 },
+      );
+      expect(document.activeElement).toBe(field);
+    } finally {
+      field.remove();
+    }
+  });
+
   it('names it whole, and a click shows its card at once and puts it away', async () => {
     const chip = mount(mini());
     expect(chip.textContent).toBe('Sam’s Mac mini');
