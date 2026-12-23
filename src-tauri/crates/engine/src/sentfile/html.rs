@@ -11,10 +11,33 @@ use url::Url;
 
 const REFUSED: &str = "That HTML page doesn't share that file.";
 
-/// Where the file the page at `page` loads as `name` is, when the page does name it and it's in
-/// the page's own folder. `asked`: someone said to read a page macOS asks about first.
-pub fn shared(page: &Path, name: &str, asked: bool) -> Result<PathBuf, String> {
-    if !is_page(page) || !local(name) {
+/// A page found in a folder the session named stays inside that folder. One named directly
+/// can also use sibling assets where the session works or where a bot keeps its reports.
+pub enum Scope<'a> {
+    Folder(&'a Path),
+    Session(&'a [PathBuf]),
+}
+
+impl Scope<'_> {
+    fn allows(&self, parent: &Path) -> bool {
+        let contains = |root: &Path| dunce::canonicalize(root).is_ok_and(|r| !super::folder::holds_home(&r) && parent.starts_with(r));
+        match self {
+            Self::Folder(folder) => contains(folder),
+            Self::Session(roots) => roots.iter().any(|r| contains(r)) || in_bot_folder(parent, &crate::config::support_dir()),
+        }
+    }
+}
+
+fn in_bot_folder(parent: &Path, support: &Path) -> bool {
+    // The common folder must still be inside a single bot's folder, never above it.
+    let bots = crate::bots::folders_in(support);
+    parent.strip_prefix(bots).is_ok_and(|rest| rest.components().next().is_some())
+}
+
+/// Where the file the page at `page` loads as `name` is, when the page names it and it stays
+/// in bounds. `asked` means someone said to read a page macOS asks about first.
+pub fn shared(page: &Path, name: &str, asked: bool, scope: Scope<'_>) -> Result<PathBuf, String> {
+    if !is_page(page) || !local(name.strip_prefix("../").unwrap_or(name)) {
         return Err(REFUSED.into());
     }
     let real = super::readable(page, asked)?;
@@ -24,10 +47,14 @@ pub fn shared(page: &Path, name: &str, asked: bool) -> Result<PathBuf, String> {
         return Err(REFUSED.into());
     }
     let html = text(&real, 8 << 20).ok_or(REFUSED)?;
-    if !references(&Document::from(html), root, name, asked) {
+    let find = |asset: &str| match asset.strip_prefix("../") {
+        Some(sibling) => inside(root.parent().filter(|p| scope.allows(p))?, sibling, asked),
+        None => inside(root, asset, asked),
+    };
+    if !references(&Document::from(html), name, &find) {
         return Err(REFUSED.into());
     }
-    inside(root, name, asked).ok_or_else(|| REFUSED.into())
+    find(name).ok_or_else(|| REFUSED.into())
 }
 
 pub(crate) fn is_page(path: &Path) -> bool {
@@ -73,21 +100,29 @@ fn text(path: &Path, limit: u64) -> Option<String> {
     (bytes.len() <= limit as usize).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Resolve URLs as the viewer does. A stylesheet may use ../ to get back to the page's
-/// folder, but nothing outside that folder names a file here.
+/// The viewer serves the page one level below its token, at `.page/`. A browser resolves
+/// `../` before asking for an asset. Put that one step back, keeping hidden names, extra
+/// steps and encoded traversal out. The machine checking the reference uses this same rule.
+pub fn asset_name(path: &str) -> Option<String> {
+    let decoded = urlencoding::decode(path).ok()?;
+    match decoded.strip_prefix(".page/") {
+        Some(name) => local(name).then(|| name.to_string()),
+        None => local(&decoded).then(|| format!("../{decoded}")),
+    }
+}
+
+/// Resolve URLs as the viewer does, also for references relative to a stylesheet.
 fn relative(base: &Url, raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > 4096 || raw.starts_with(['/', '#', '?']) || raw.contains('\\') || Url::parse(raw).is_ok() {
         return None;
     }
     let url = base.join(raw).ok()?;
-    let name = url.path().strip_prefix("/page/")?;
-    let decoded = urlencoding::decode(name).ok()?;
-    local(&decoded).then(|| decoded.into_owned())
+    asset_name(url.path().strip_prefix("/page/")?)
 }
 
-fn references(doc: &Document, root: &Path, name: &str, asked: bool) -> bool {
-    let base = Url::parse("https://preview.invalid/page/").unwrap();
+fn references(doc: &Document, name: &str, find: &impl Fn(&str) -> Option<PathBuf>) -> bool {
+    let base = Url::parse("https://preview.invalid/page/.page/").unwrap();
     let matches = |s: &str| relative(&base, s).as_deref() == Some(name);
     for (selector, attribute) in [
         ("img, video, audio, source, track, script", "src"),
@@ -111,7 +146,7 @@ fn references(doc: &Document, root: &Path, name: &str, asked: bool) -> bool {
     if inline.any(|css| styles.names(&mut Parser::new(&css), &base, false)) {
         return true;
     }
-    styles.in_sheets(root, asked)
+    styles.in_sheets(find)
 }
 
 /// Follow a limited number of stylesheets, including imports. Resolve each reference
@@ -132,11 +167,11 @@ impl Styles<'_> {
         }
     }
 
-    fn in_sheets(&mut self, root: &Path, asked: bool) -> bool {
+    fn in_sheets(&mut self, find: &impl Fn(&str) -> Option<PathBuf>) -> bool {
         let mut next = 0;
         while let Some((path, base)) = self.sheets.get(next).cloned() {
             next += 1;
-            let Some(css) = inside(root, &path, asked).and_then(|p| text(&p, 1 << 20)) else { continue };
+            let Some(css) = find(&path).and_then(|p| text(&p, 1 << 20)) else { continue };
             if self.names(&mut Parser::new(&css), &base, false) {
                 return true;
             }
@@ -186,7 +221,7 @@ mod tests {
 
     /// A part of a file the page at `page` loads, by the name it gives it.
     fn asset(page: &Path, name: &str, from: u64) -> Result<FilePart, String> {
-        super::super::read_part(&shared(page, name, false)?, from)
+        super::super::read_part(&shared(page, name, false, Scope::Session(&[]))?, from)
     }
 
     #[test]
@@ -223,6 +258,32 @@ mod tests {
             assert!(asset(&page, file, 0).is_ok(), "{file}");
         }
         assert!(asset(&page, "other.png", 0).is_err());
+    }
+
+    #[test]
+    fn a_bot_report_can_use_a_sibling_inside_the_same_bot_folder() {
+        let support = crate::fixtures::scratch("gallery-bots");
+        let bots = crate::bots::folders_in(&support);
+        let bot = bots.join("b-atlas");
+        assert!(in_bot_folder(&bot.join("reports"), &support));
+        assert!(in_bot_folder(&bot, &support));
+        assert!(!in_bot_folder(&bots, &support));
+        assert!(!in_bot_folder(&support.join("files"), &support));
+    }
+
+    #[test]
+    fn a_sibling_stylesheet_resolves_its_own_pictures_within_the_same_scope() {
+        let dir = crate::fixtures::scratch("gallery-style");
+        let page = dir.join("gallery/index.html");
+        std::fs::create_dir_all(dir.join("gallery")).unwrap();
+        std::fs::create_dir_all(dir.join("theme")).unwrap();
+        std::fs::write(&page, "<link rel=stylesheet href='../theme/base.css'>").unwrap();
+        std::fs::write(dir.join("theme/base.css"), "body{background:url(sky%20blue.webp)}").unwrap();
+        std::fs::write(dir.join("theme/sky blue.webp"), "blue").unwrap();
+        for name in ["../theme/base.css", "../theme/sky blue.webp"] {
+            assert!(shared(&page, name, false, Scope::Folder(&dir)).is_ok(), "{name}");
+            assert!(shared(&page, name, false, Scope::Folder(page.parent().unwrap())).is_err());
+        }
     }
 
     #[test]

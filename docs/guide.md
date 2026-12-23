@@ -1101,7 +1101,10 @@ kept while you go into a folder or a file and back, and has the keyboard as a fo
 list beside it. A folder is as far up as you can go: only what's in it shows, without its hidden
 files or anything a link in it leads out to. An HTML page runs in a sandbox: its scripts work, and
 it loads the pictures, styles and scripts it names from its own folder, but nothing from the
-network. (On Windows a page's source shows, not the page.) Along the top: **Copy image**, **Open
+network. A link like `../images/view.webp` can also go up one level within the session's worktree
+or a bot's folder, here or on another Mac. If you opened the page inside a folder the session
+showed you, the link stays inside that folder. (On Windows a page's source shows, not the page.)
+Along the top: **Copy image**, **Open
 in** your editor (`[apps] editor`), **Open** in the app that opens its kind, **Reveal in Finder**
 and **Copy path**. An app, a script or a program is shown in the Finder rather than opened, so a
 click never runs anything. A file of a kind Codealong can't show (a 3D model, a PDF) says so, and

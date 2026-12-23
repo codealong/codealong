@@ -425,6 +425,27 @@ mod tests {
     }
 
     #[test]
+    fn a_device_can_pull_an_image_named_by_a_gallery_in_the_same_project() {
+        let dir = crate::fixtures::scratch("gallery-remote");
+        let work = dir.join("app");
+        std::fs::create_dir_all(work.join("pages")).unwrap();
+        std::fs::create_dir_all(work.join("views")).unwrap();
+        std::fs::write(work.join("pages/index.html"), r#"<img loading="lazy" src="../views/day.webp">"#).unwrap();
+        std::fs::write(work.join("views/day.webp"), b"day").unwrap();
+        std::fs::write(work.join("views/night.webp"), b"night").unwrap();
+        let (board, cfg, key) = aside_session(&dir.join("aside"), &work, "See `pages/index.html`.");
+        let page = transcript::page_with(&board, &Default::default(), &cfg, &key, None, 20, |_| Ok(())).unwrap();
+        let item = &page.items[0];
+        let mut files = Citations { board: Arc::new(board), archived: Default::default(), cfg: Arc::new(cfg), from: &From::Device, key: &key, read: BTreeMap::new() };
+        let mut pull = |asset: &str| files.part(params::SentFile {
+            cursor: item.cursor, n: item.n, file: u32::MAX, path: "pages/index.html".into(), asset: asset.into(), ..Default::default()
+        });
+        let part = pull("../views/day.webp").unwrap();
+        assert_eq!(data_encoding::BASE64.decode(part.data.as_bytes()).unwrap(), b"day");
+        assert!(pull("../views/night.webp").is_err());
+    }
+
+    #[test]
     fn a_device_reads_only_what_a_sessions_record_names() {
         let dir = crate::fixtures::scratch("named-files");
         let root = dunce::canonicalize(&dir).unwrap();

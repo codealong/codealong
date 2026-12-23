@@ -1,5 +1,5 @@
 //! HTML pages a session made, shown in the file preview (src/ui/filePreview/) at
-//! `codealong-page://localhost/<token>/`, in a frame sandboxed to its scripts alone, with the
+//! `codealong-page://localhost/<token>/.page/`, in a frame sandboxed to its scripts alone, with the
 //! pictures, styles and scripts the page itself names beside it (the engine's sentfile/html.rs
 //! checks the page for each). A page can come from anywhere an agent got it, so it's kept as a
 //! dashboard's are (dashpage.rs, which says why each part of that holds): a policy of its own
@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
-use codealong_engine::api::FileAt;
+use codealong_engine::{api::FileAt, sentfile::html};
 use tauri::http::{header, Response, StatusCode};
 
 use crate::{dashpage, sentfiles, view};
@@ -25,13 +25,15 @@ const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eva
 /// How many pages stay open to their frames, the latest.
 const OPEN: usize = 24;
 
-/// Where a page's session is, when that's another machine, and what it named the page by.
+/// On this machine the window knows the folder or worktree. For a remote page, only
+/// the machine it came from decides that, by the session's own record.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct PageFrom {
-    pub key: String,
-    pub at: FileAt,
+#[serde(untagged)]
+pub enum PageFrom {
+    Remote { key: String, at: FileAt },
+    Folder { folder: PathBuf },
+    Session { roots: Vec<PathBuf> },
 }
 
 #[derive(Clone)]
@@ -40,13 +42,13 @@ struct Page {
     /// The page here: itself, or the copy that came.
     path: PathBuf,
     asked: bool,
-    from: Option<PageFrom>,
+    from: PageFrom,
 }
 
 static PAGES: Mutex<VecDeque<Page>> = Mutex::new(VecDeque::new());
 
 /// Opens a page to a frame, and gives the token its address has.
-pub fn open(path: PathBuf, asked: bool, from: Option<PageFrom>) -> Result<String, String> {
+pub fn open(path: PathBuf, asked: bool, from: PageFrom) -> Result<String, String> {
     if !dashpage::served_on(crate::os::current()) {
         return Err("Pages aren’t shown on Windows yet: open it in your browser.".into());
     }
@@ -124,39 +126,42 @@ pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriScheme
     }
 }
 
-/// `/<token>/` is the page, and anything under that what it loads by that name.
+/// One virtual folder below the token leaves room for an asset's leading `../` without
+/// the browser dropping the token. A real asset name can never start with a dot.
 fn respond(path: &str, range: Option<&str>) -> Result<Response<Vec<u8>>, StatusCode> {
     let (token, name) = path.trim_start_matches('/').split_once('/').ok_or(StatusCode::NOT_FOUND)?;
-    let name = urlencoding::decode(name).map_err(|_| StatusCode::BAD_REQUEST)?;
     let page = PAGES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.token == token).cloned().ok_or(StatusCode::NOT_FOUND)?;
     let built = Response::builder()
         .header("Content-Security-Policy", POLICY)
         // The frame has an origin of its own, which a font or a module is asked for from.
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-    if name.is_empty() {
+    if name == ".page/" {
         let real = dunce::canonicalize(&page.path).map_err(|_| StatusCode::NOT_FOUND)?;
         if page_mime(&real) != Some(HTML) {
             return Err(StatusCode::FORBIDDEN);
         }
-        if page.from.is_none() && codealong_engine::sentfile::asks_first(&real) && !page.asked {
+        if !matches!(page.from, PageFrom::Remote { .. }) && codealong_engine::sentfile::asks_first(&real) && !page.asked {
             return Err(StatusCode::FORBIDDEN);
         }
         return sentfiles::answer(&real, HTML, range, built);
     }
+    let name = html::asset_name(name).ok_or(StatusCode::NOT_FOUND)?;
+    let here = |scope| html::shared(&page.path, &name, page.asked, scope).ok();
     let file = match &page.from {
-        None => codealong_engine::sentfile::html::shared(&page.path, &name, page.asked).ok(),
-        Some(from) => brought(from, &name, page.asked),
+        PageFrom::Session { roots } => here(html::Scope::Session(roots)),
+        PageFrom::Folder { folder } => here(html::Scope::Folder(folder)),
+        PageFrom::Remote { key, at } => brought(key, at, &name, page.asked),
     };
     let file = file.ok_or(StatusCode::NOT_FOUND)?;
     sentfiles::answer(&file, page_mime(&file).ok_or(StatusCode::FORBIDDEN)?, range, built)
 }
 
 /// What a page on another machine names as `name`, brought here whole.
-fn brought(from: &PageFrom, name: &str, asked: bool) -> Option<PathBuf> {
-    let at = FileAt { asset: name.to_string(), ..from.at.clone() };
+fn brought(key: &str, page: &FileAt, name: &str, asked: bool) -> Option<PathBuf> {
+    let at = FileAt { asset: name.to_string(), ..page.clone() };
     let mut got = 0u64;
     loop {
-        let args = serde_json::json!({ "key": from.key, "at": at, "asked": asked });
+        let args = serde_json::json!({ "key": key, "at": at, "asked": asked });
         let pulled: codealong_engine::calls::Pulled = view::call_as("session_file_pull", args).ok()?;
         if let Some(path) = pulled.path {
             return Some(path.into());
@@ -182,8 +187,9 @@ mod tests {
         for (name, text) in [("css/tour.css", "b{}"), ("tour.js", "go()"), ("other.js", "no()")] {
             std::fs::write(dir.join(name), text).unwrap();
         }
-        let token = open(page.clone(), false, None).unwrap();
-        let get = |path: &str| respond(&format!("/{token}/{path}"), None);
+        let from = || PageFrom::Session { roots: vec![dir.clone()] };
+        let token = open(page.clone(), false, from()).unwrap();
+        let get = |path: &str| respond(&format!("/{token}/.page/{path}"), None);
         let served = get("").unwrap();
         assert_eq!((served.headers()[header::CONTENT_TYPE].to_str().unwrap(), served.headers()["Content-Security-Policy"].to_str().unwrap()), (HTML, POLICY));
         let css = get("css%2Ftour.css").unwrap();
@@ -192,15 +198,38 @@ mod tests {
         assert_eq!(get("other.js").unwrap_err(), StatusCode::NOT_FOUND);
         assert_eq!(get("../tour.html").unwrap_err(), StatusCode::NOT_FOUND);
         assert_eq!(respond("/0000/", None).unwrap_err(), StatusCode::NOT_FOUND);
-        assert!(open(dir.join("tour.js"), false, None).is_err());
+        assert!(open(dir.join("tour.js"), false, from()).is_err());
         let secret = dir.join("secret.txt");
         std::fs::write(&secret, "secret").unwrap();
         let link = dir.join("tricky.html");
         crate::os::files::symlink(&secret, &link).unwrap();
-        let tricky = open(link, false, None).unwrap();
-        assert_eq!(respond(&format!("/{tricky}/"), None).unwrap_err(), StatusCode::FORBIDDEN);
-        assert!(crate::os::as_if(crate::os::Os::Windows, || open(page, false, None)).is_err());
+        let tricky = open(link, false, from()).unwrap();
+        assert_eq!(respond(&format!("/{tricky}/.page/"), None).unwrap_err(), StatusCode::FORBIDDEN);
+        assert!(crate::os::as_if(crate::os::Os::Windows, || open(page, false, from())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_page_and_its_sibling_images_keep_the_same_token() {
+        let _mac = crate::os::AsIf::new(crate::os::Os::MacOs);
+        let dir = std::env::temp_dir().join(format!("codealong-gallery-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("gallery")).unwrap();
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        let page = dir.join("gallery/index.html");
+        std::fs::write(&page, r#"<img src="a%20b.webp"><img loading="lazy" src="../images/a%20b.webp?size=1">"#).unwrap();
+        std::fs::write(dir.join("gallery/a b.webp"), "here").unwrap();
+        std::fs::write(dir.join("images/a b.webp"), "sibling").unwrap();
+        std::fs::write(dir.join("images/other.webp"), "other").unwrap();
+        let token = open(page, false, PageFrom::Session { roots: vec![dir.clone()] }).unwrap();
+        let get = |path: &str| respond(&format!("/{token}/{path}"), None);
+        assert_eq!(get(".page/a%20b.webp").unwrap().body(), b"here");
+        let pic = get("images/a%20b.webp").unwrap();
+        assert_eq!(pic.body(), b"sibling");
+        assert_eq!(pic.headers()[header::CONTENT_TYPE], "image/webp");
+        for bad in ["images/other.webp", ".page/..%2Fimages/a%20b.webp", "../images/a%20b.webp", "images/%2e%2e/a.webp"] {
+            assert_eq!(get(bad).unwrap_err(), StatusCode::NOT_FOUND, "{bad}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

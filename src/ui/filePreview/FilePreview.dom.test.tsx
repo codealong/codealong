@@ -145,6 +145,17 @@ describe('the file preview', () => {
     expect(document.querySelector('.ca-fileview')).toBeNull();
   });
 
+  it('keeps the local session’s folders and the page token for sibling images', async () => {
+    const tour = file(`${DIR}/pages/tour.html`);
+    engine.answer('session_files', () => ({ bundles: [{ cursor: 7, n: 0, at: 0, files: [tour] }] }));
+    engine.answer('file_page', () => 'tok456');
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+    expect(engine.sent('file_page')).toEqual([{ path: tour.path, asked: false, from: { roots: [DIR] } }]);
+    const url = q('iframe')!.getAttribute('src')!;
+    expect(new URL('../renders/hero.webp', url).pathname).toBe('/tok456/renders/hero.webp');
+  });
+
   it('shows text with its lines numbered, and a document rendered or as its source', async () => {
     await panel(null);
     await click(el.querySelector('.ca-fileschip'));
@@ -536,6 +547,9 @@ describe('a file on another machine', () => {
     await panel(MINI, <FilesChip />, '@9f8e7d6c5b:claude:claude:northwind-4');
     await click(el.querySelector('.ca-fileschip'));
     expect(engine.sent('file_page')).toEqual([{ path: '/fetched/tour.html', asked: false, from: { key: '@9f8e7d6c5b:claude:claude:northwind-4', at: { cursor: 7, n: 0, path: tour.path } } }]);
+    const url = q('iframe')!.getAttribute('src')!;
+    expect(new URL('../renders/hero.webp', url).pathname).toBe('/tok123/renders/hero.webp');
+    expect(new URL('hero.webp', url).pathname).not.toBe(new URL('../hero.webp', url).pathname);
   });
 
   it('never looks up full-path images in a remote Markdown preview on this Mac, even without an outer ImagesFrom provider', async () => {

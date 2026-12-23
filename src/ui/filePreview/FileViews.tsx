@@ -247,7 +247,8 @@ export function HtmlView({ path, name, at, from, asked, file }: Here) {
   const { key, away } = from;
   useEffect(() => {
     let live = true;
-    pageUrl(path, asked, away && key ? { key, at } : null).then(
+    const origin = away && key ? { key, at } : at.entry ? { folder: at.path } : { roots: from.roots };
+    pageUrl(path, asked, origin).then(
       (url) => live && setPage({ url }),
       (err: unknown) => live && setPage({ why: errorText(err) }),
     );
