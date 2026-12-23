@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { againFor, askAccount, askAccounts, askOn, autoReviewWords, groupReviewWords, reviewLane, reviewLineWords, reviewPicks, reviewsRunIn, sinceNote, sinceWords, suggestWords } from './review';
+import { againFor, approvedWords, askAccount, askAccounts, askOn, autoReviewWords, groupReviewWords, reAskedWords, reviewLane, reviewLineWords, reviewPicks, reviewsRunIn, sinceNote, sinceWords, suggestWords } from './review';
 import * as fx from './testing/fixtures';
 import type { AutoReview, Draft, Lane, LastReview, PrItem, Since, StartAccount } from './types';
 
@@ -95,6 +95,37 @@ describe('autoReviewWords', () => {
     expect(line(yours('approved', '1234567ffff'), undefined, { id: 'R', body: '', commit: null, url: null, comments: [], count: 1 })?.says).toBe('You approved 1234567 · your draft review, 1 comment');
     // Not on a PR of yours, which you don't review.
     expect(reviewLineWords({ autoReview: undefined, mine: true, headOid: head, lastReview: yours('commented') }, null)).toBeNull();
+  });
+  it('says why a PR you already reviewed at its latest commit asks for your review again', () => {
+    const head = '9721efb576cc';
+    const now = 1_800_000_000_000;
+    const min = 60_000;
+    const hr = 60 * min;
+    const base = { state: 'approved' as PrItem['state'], mine: false, reviewRequested: true, headOid: head, lastReview: { state: 'approved' as const, commit: head, at: now - 22 * hr } };
+    expect(reAskedWords({ ...base, requestedBy: 'whather', requestedAt: now - 44 * min }, now)).toEqual({ icon: 'repeat', text: 'whather asked again 44m ago' });
+    expect(reAskedWords({ ...base, requestedBy: 'whather', requestedAt: null }, now)).toEqual({ icon: 'repeat', text: 'whather asked again' });
+    expect(reAskedWords({ ...base, requestedBy: null, requestedAt: now - 44 * min }, now)).toEqual({ icon: 'repeat', text: 'Review requested again 44m ago' });
+    expect(reAskedWords({ ...base, requestedBy: null, requestedAt: null }, now)).toEqual({ icon: 'repeat', text: 'Review requested again' });
+    // An older team request still open from before your approval isn't worded as "again".
+    expect(reAskedWords({ ...base, requestedBy: 'whather', requestedAt: now - 23 * hr }, now)).toEqual({ icon: 'repeat', text: 'whather asked 23h ago' });
+    expect(reAskedWords({ ...base, requestedBy: null, requestedAt: now - 23 * hr }, now)).toEqual({ icon: 'repeat', text: 'Review requested 23h ago' });
+    // Assigned after your approval, or author replied after a comment/request for changes.
+    expect(reAskedWords({ ...base, requestedBy: 'ken', requestedAt: now - 10 * min, turn: { kind: 'assigned', who: 'ken', since: now - 10 * min } }, now)).toEqual({ icon: 'eye', text: 'ken assigned you 10m ago' });
+    expect(reAskedWords({ ...base, lastReview: { state: 'changes', commit: head, at: now - hr }, requestedBy: null, requestedAt: now - 5 * min, turn: { kind: 'authorReplied', who: 'ana', since: now - 5 * min } }, now)).toEqual({ icon: 'message-circle', text: 'ana replied 5m ago' });
+    // Not when no review is requested, it's closed, yours, dismissed, or commits came since.
+    expect(reAskedWords({ ...base, reviewRequested: false }, now)).toBeNull();
+    expect(reAskedWords({ ...base, state: 'merged' }, now)).toBeNull();
+    expect(reAskedWords({ ...base, state: 'closed' }, now)).toBeNull();
+    expect(reAskedWords({ ...base, mine: true }, now)).toBeNull();
+    expect(reAskedWords({ ...base, lastReview: { state: 'approved', commit: '1234567ffff', at: now - 22 * hr } }, now)).toBeNull();
+    expect(reAskedWords({ ...base, lastReview: { state: 'dismissed', commit: head, at: now - 22 * hr } }, now)).toBeNull();
+    // Shortens the line's own words when re-requested on the latest commit so the tag fits beside it.
+    expect(reviewLineWords({ autoReview: undefined, mine: false, headOid: head, lastReview: base.lastReview, state: 'approved', reviewRequested: true }, null)?.says).toBe('You approved 9721efb');
+    expect(reviewLineWords({ autoReview: undefined, mine: false, headOid: head, lastReview: base.lastReview, state: 'approved', reviewRequested: false }, null)?.says).toBe('You approved 9721efb, its latest commit');
+    // Approve tooltip distinguishes a standing approval from one with an active re-request.
+    expect(approvedWords(base.lastReview, now)).toBe('You approved 9721efb, the commit it’s at, 22h ago. Approving again adds another approval');
+    expect(approvedWords(base.lastReview, now, 'whather asked again 44m ago')).toBe('You approved 9721efb, the commit it’s at, 22h ago. whather asked again 44m ago. Approving again clears the review request');
+    expect(approvedWords(base.lastReview, now, 'whather asked again 44m ago', ' with your draft review')).toBe('You approved 9721efb, the commit it’s at, 22h ago. whather asked again 44m ago. Approving again with your draft review clears the review request');
   });
   it('says what changed since your review in the pill beside the line, and under Changes', () => {
     const since = (commits: number, files: number, follows = true): Since => ({ follows, commits, files: Array.from({ length: files }, (_, i) => ({ path: `f${i}`, status: 'modified', additions: 1, deletions: 0, patch: null })), moreFiles: false });

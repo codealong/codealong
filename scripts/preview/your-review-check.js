@@ -3,9 +3,10 @@
 // commit reads Re-review in its row, ahead of Ready to merge; its box's line leads with your
 // approval and a pill says how many commits came since, which shows what they changed under
 // Changes, where a switch goes back to all of it; a PR whose commit you approved says so, and
-// Approve reads Approved, stepped back, the agent's suggestion gone; a PR nobody has reviewed
-// has no line; approving one shows that at once; and a branch rewritten since your review says
-// so, and Changes shows all of it.
+// Approve reads Approved, stepped back, the agent's suggestion gone — unless your review was asked
+// for again on that same commit, when a tag on the line says who asked and Approve stays filled as
+// Approve again until you clear it; a PR nobody has reviewed has no line; approving one shows that
+// at once; and a branch rewritten since your review says so, and Changes shows all of it.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/your-review-check.js
 (function () {
   // A PR's pills are a two-line row's: one line says where it stands by its icon and in words.
@@ -36,6 +37,8 @@
         { reviewRequested: true, state: 'open', merge: 'blocked', lastReview: undefined, autoReview: undefined },
         // Commented on a commit the branch no longer has.
         { reviewRequested: true, state: 'open', merge: 'blocked', lastReview: { state: 'commented', commit: REWRITTEN, at: Date.now() - 7200e3 }, autoReview: undefined },
+        // You approved the commit it's at, and someone asked for your review again on it.
+        { reviewRequested: true, requestedBy: 'whather', requestedAt: Date.now() - 44 * 60e3, state: 'approved', merge: 'clean', lastReview: { state: 'approved', commit: HEAD, at: Date.now() - 22 * 3600e3 - 600e3 }, autoReview: agent },
       ];
       board.prs = (board.prs || []).map(function (x, i) {
         if (i >= shape.length) return Object.assign({}, x, { reviewRequested: false, waitsToMerge: false, lastReview: undefined });
@@ -66,7 +69,7 @@
   };
 
   say('your review check: waiting for the PRs');
-  until(function () { return picked.length === 4 && rowOf(picked[3]); }, 20000, 'four PRs')
+  until(function () { return picked.length === 5 && rowOf(picked[4]); }, 20000, 'five PRs')
     .then(function () {
       var pills = all('.ca-prpill-text', rowOf(picked[0])).map(function (p) { return p.textContent; });
       check('a PR that asks for your review again reads Re-review, ahead of Ready to merge', pills[0] === 'Re-review' && pills[1] === 'Ready to merge', pills.join(', '));
@@ -126,6 +129,18 @@
     })
     .then(function () {
       check('a branch rewritten since shows every change, and says why', shownFiles() === 3, String(shownFiles()));
+      return show(picked[4], /^You approved c0ffee1$/);
+    })
+    .then(function () {
+      check('a re-request on a commit you already approved says who asked on the line', text('.ca-prbox-reasked') === 'whather asked again 44m ago', text('.ca-prbox-reasked'));
+      var again = button('Approve again');
+      check('and keeps Approve filled as Approve again', again && again.classList.contains('ca-btn--primary'), again && again.className);
+      check('with a tooltip explaining that approving again clears the request', again && /^You approved c0ffee1, the commit it’s at, 22h ago\. whather asked again 44m ago\. Approving again clears the review request/.test(again.getAttribute('title')), again && again.getAttribute('title'));
+      again.click();
+      return until(function () { return !q('.ca-prbox-reasked') && line() === 'You approved c0ffee1, its latest commit' && button('Approved') && !button('Approved').classList.contains('ca-btn--primary'); }, 3000, 're-approval clearing the tag and stepping Approved back');
+    })
+    .then(function () {
+      check('approving again clears the re-request tag and steps Approved back', last('review_pr').verdict === 'approve' && last('review_pr').number === picked[4].number, JSON.stringify(last('review_pr')));
     })
     .then(done, stopped);
 })();

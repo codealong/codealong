@@ -105,6 +105,28 @@
   background: var(--surface-hover);
   color: var(--ink);
 }
+/* Your review was asked for again after you already reviewed the commit the PR's at. */
+.ca-prbox-reasked {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--attn-tint);
+  color: var(--attn);
+  font: var(--type-meta-strong);
+  white-space: nowrap;
+}
+.ca-prbox-reasked > .ca-icon {
+  flex: none;
+}
+.ca-prbox-reasked > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* What the agent would do with the PR, as a quiet tag in its verdict's color. */
 .ca-prbox-suggests {

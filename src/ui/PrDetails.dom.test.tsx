@@ -199,3 +199,85 @@ describe('the tab a PR opens on', () => {
     expect(await opened(pr)).toMatch(/^Reviews/);
   });
 });
+
+describe('a PR re-requested after you already approved its latest commit', () => {
+  const HEAD = '9721efb576cc53624563b43f892de2e857a67d17';
+  const MIN = 60_000;
+  const HR = 60 * MIN;
+
+  async function renderBox(pr: PrItem) {
+    engine.answer('pr_detail', () => Promise.reject('not read'));
+    engine.answer('merge_box', () => Promise.reject('not read'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    const item = { kind: 'pr' as const, key: pr.key, pr, lane: null, sessions: [], places: [], primary: null };
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    const approveBtn = [...el.querySelectorAll<HTMLButtonElement>('.ca-prreview-buttons .ca-btn')].at(-1) ?? null;
+    const seen = {
+      says: el.querySelector('.ca-prbox-line-says')?.textContent ?? null,
+      when: el.querySelector('.ca-prbox-line-when')?.textContent ?? null,
+      reAsked: el.querySelector('.ca-prbox-reasked')?.textContent ?? null,
+      button: approveBtn?.textContent?.trim() ?? null,
+      primary: approveBtn?.classList.contains('ca-btn--primary') ?? false,
+      title: approveBtn?.getAttribute('title') ?? null,
+    };
+    act(() => root.unmount());
+    el.remove();
+    return seen;
+  }
+
+  it('notes who asked again on the line and shows Approve again as primary', async () => {
+    const pr = fx.prItem({
+      number: 1801,
+      mine: false,
+      state: 'approved',
+      headOid: HEAD,
+      reviewRequested: true,
+      requestedBy: 'whather',
+      requestedAt: fx.NOW - 44 * MIN,
+      lastReview: { state: 'approved', commit: HEAD, at: fx.NOW - 22 * HR },
+    });
+    const seen = await renderBox(pr);
+    expect(seen.says).toBe('You approved 9721efb');
+    expect(seen.when).toBe('22h ago');
+    expect(seen.reAsked).toBe('whather asked again 44m ago');
+    expect(seen.button).toBe('Approve again');
+    expect(seen.primary).toBe(true);
+    expect(seen.title).toContain('whather asked again 44m ago. Approving again clears the review request');
+  });
+
+  it('keeps Approved stepped back when no review is requested', async () => {
+    const pr = fx.prItem({
+      number: 1802,
+      mine: false,
+      state: 'approved',
+      headOid: HEAD,
+      reviewRequested: false,
+      lastReview: { state: 'approved', commit: HEAD, at: fx.NOW - 22 * HR },
+    });
+    const seen = await renderBox(pr);
+    expect(seen.reAsked).toBeNull();
+    expect(seen.button).toBe('Approved');
+    expect(seen.primary).toBe(false);
+  });
+
+  it('steps Approve again back when a teammate’s agent question leads with Comment', async () => {
+    const pr = fx.prItem({
+      number: 1803,
+      mine: false,
+      state: 'approved',
+      headOid: HEAD,
+      reviewRequested: true,
+      requestedBy: 'whather',
+      requestedAt: fx.NOW - 44 * MIN,
+      lastReview: { state: 'approved', commit: HEAD, at: fx.NOW - 22 * HR },
+      teamAsks: [{ id: 'a1', project: 'Northwind', from: 'whather', text: 'Ready to merge after the edition?', at: fx.NOW - 10 * MIN }],
+    });
+    const seen = await renderBox(pr);
+    expect(seen.reAsked).toBe('whather asked again 44m ago');
+    expect(seen.button).toBe('Approve again');
+    expect(seen.primary).toBe(false);
+  });
+});
