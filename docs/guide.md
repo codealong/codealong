@@ -6964,7 +6964,8 @@ idle sessions each note where the session's work stood at that moment: finished 
 merged, a todo linked to it is done, or its own status line says its change landed), looked
 finished (only the read of its last reply says so), nothing known, or unfinished, with why: it
 was still working, its last reply asked you something, it had stopped on an error, its change
-hadn't landed, a PR it worked on was open, its worktree held work that wasn't saved. The
+hadn't landed, a PR it worked on was open, its worktree held work that wasn't saved. A bot's
+session that goes as the bot starts a new one isn't noted: the bot goes on with its work. The
 unfinished ones are listed, each with whether you had read its last reply and whether you took it
 up again after, and so are the sessions still open with work left undone that nothing has touched
 for three days. Marking a session done that stood unfinished also says so at once, in the window

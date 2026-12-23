@@ -8,7 +8,8 @@
 //! a turn and marks its reply seen on the way, and what's wanted is how it stood when you chose
 //! to be done with it. It's written once the session is archived (`Leaving::note`), since a Mark
 //! as done that work under way holds back archives nothing. A helper's or a headless run's work
-//! is its starter's, so they aren't noted.
+//! is its starter's, so they aren't noted, nor is a bot's session as its bot goes on in a new one
+//! (`actions::retire_session`), which nobody left.
 //!
 //! A session taken out of the archive is marked so (`undone`), and one you prompted again after
 //! marking it done counts as reopened in a report, by its turns.
