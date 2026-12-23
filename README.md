@@ -783,7 +783,7 @@ From any app (change them in Settings › General):
 | ⌘F | Find in the window, as a browser does: the list, the panels, the whole conversation |
 | ⌘G / ⇧⌘G | Next / previous match (⏎ / ⇧⏎ in the find) |
 | ⌥⌘F | Filter where you are: a PR's files, else the view's list |
-| ⌃- / ⌃⇧- | Back / forward through the sessions you looked at |
+| ⌃- / ⌃⇧- | Back / forward through the sessions you looked at, or the files in the file preview |
 | ⌃` | A new terminal in the folder of what's shown |
 | ⌘C / ⌥⌘C | Copy the selected worktree's branch / path |
 | ⇧⌘F | Expand the session panel (in Sessions) or the PR panel (in PRs) to the whole window |

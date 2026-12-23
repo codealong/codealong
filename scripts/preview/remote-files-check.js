@@ -2,8 +2,9 @@
 // another machine and of one here, over PREVIEW_FILES' sample: the header's count of what it
 // presented; its cards, with pictures, folders to look in and a line for each other file; the paths
 // it writes, which open where they're there; and the preview: its list, the arrows, a folder no one
-// gets above, each kind of file in its view, one macOS protects read only once it's asked for, one
-// coming from its machine with a way to stop it, and what can be done from each machine.
+// gets above, Back and Forward, each kind of file in its view, one macOS protects read only once
+// it's asked for, one coming from its machine with a way to stop it, and what can be done from each
+// machine.
 // @fixture-run: PREVIEW_WAIT=90000 PREVIEW_FILES=src-tauri/crates/engine/src/fixture/presented.json PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-files-check.js
 // @fixture-run: PREVIEW_SCHEME=dark PREVIEW_WAIT=90000 PREVIEW_FILES=src-tauri/crates/engine/src/fixture/presented.json PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-files-check.js
 (async function () {
@@ -20,6 +21,8 @@
     await until(() => title() === name, 8000, name + ' shown');
   };
   const key = (k) => q('.ca-fileview').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const chord = (ahead) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ahead ? '_' : '-', code: 'Minus', ctrlKey: true, shiftKey: ahead, bubbles: true, cancelable: true }));
+  const way = (label) => q('.ca-fileview-travel [aria-label="' + label + '"]');
   const tool = (label) => q('.ca-fileview-tools [aria-label="' + label + '"]');
   const loaded = (img) => img && img.complete && img.naturalWidth > 0;
   let from = 0;
@@ -108,6 +111,18 @@
     const links = await until(() => { const l = all('.ca-ic-path', doc); return l.length >= 4 && l; }, 10000, where + 'the paths the document names');
     links.find((c) => c.textContent === 'drafts/rooms.json').click();
     await until(() => title() === 'rooms.json', 8000, where + 'a path in the document, opened in place');
+    // Back to the document and on to the file again, by the keys and the buttons beside the list's.
+    check(where + 'the preview has the keyboard after a link in it opened', document.activeElement === q('.ca-fileview'));
+    chord(false);
+    await until(() => title() === 'README.md' && q('.ca-fileview-doc'), 8000, where + '⌃- back to the document');
+    check(where + 'Forward says where it goes, by its name', way('Forward').getAttribute('aria-disabled') === 'false' && /^Forward to rooms\.json \(/.test(way('Forward').title), way('Forward').title);
+    chord(true);
+    await until(() => title() === 'rooms.json', 8000, where + '⌃⇧- forward again');
+    check(where + 'and there’s nothing ahead of it', way('Forward').getAttribute('aria-disabled') === 'true');
+    way('Back').click();
+    await until(() => title() === 'README.md', 8000, where + 'Back, by its button');
+    const beside = [q('.ca-fileview-toggle'), way('Back'), way('Forward'), q('.ca-fileview-id')].map((el) => el.getBoundingClientRect());
+    check(where + 'Back and Forward sit between the list’s button and the name', beside.every((r, i) => r.width > 0 && (i === 0 || r.left >= beside[i - 1].right - 1)), beside.map((r) => Math.round(r.left) + '–' + Math.round(r.right)).join(', '));
 
     await pick('tour.html');
     const frame = await until(() => q('.ca-fileview-html'), 10000, where + 'the page');
