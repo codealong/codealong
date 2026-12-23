@@ -282,7 +282,8 @@ fn here_in(slot: &Path, name: &str) -> Option<Here> {
         let part = std::fs::metadata(v.path().join(format!("{name}.part"))).ok()?;
         Some((part.modified().ok()?, Here { got: part.len(), file, size, changed }))
     });
-    latest.max_by_key(|(at, _)| *at).map(|(_, h)| h)
+    // Two written in one tick of the disk's clock (4 ms on Linux) go by which is the later version.
+    latest.max_by_key(|(at, h)| (*at, h.changed)).map(|(_, h)| h)
 }
 
 /// Clears the files nobody opened within `keep`: a folder's time is its last version's.
@@ -332,6 +333,19 @@ mod tests {
         assert!(pull_in(&none, "empty.txt", |from| Ok(part(b"", from, 10, 1))).unwrap().path.is_some());
         let short = pull_in(&none, "short.txt", |_| Ok(api::FilePart { data: String::new(), size: 9, changed: 1 }));
         assert_eq!(short, Err("short.txt didn't arrive whole.".into()));
+    }
+
+    #[test]
+    fn versions_written_at_one_time_go_by_which_changed_later() {
+        let slot = crate::fixtures::scratch("pulled-together");
+        let at = std::time::SystemTime::now();
+        for changed in [6, 5] {
+            let version = slot.join(format!("25-{changed}"));
+            std::fs::create_dir_all(&version).unwrap();
+            let part = std::fs::File::create(version.join("tour.mp4.part")).unwrap();
+            part.set_modified(at).unwrap();
+        }
+        assert_eq!(here_in(&slot, "tour.mp4").unwrap().changed, 6);
     }
 
     #[test]
