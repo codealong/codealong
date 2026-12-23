@@ -299,8 +299,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ca-thread-tool.is-failed .ca-thread-toolhead > .ca-icon:not(:first-child),
-.ca-thread-tool.is-failed .ca-thread-tooltoggle {
+.ca-thread-tool.is-failed:not(.is-compact) .ca-thread-toolhead > .ca-icon:not(:first-child),
+.ca-thread-tool.is-failed:not(.is-compact) .ca-thread-tooltoggle,
+.ca-thread-tool.is-failed.is-compact .ca-thread-toolhead > .ca-icon:first-child {
   color: var(--alert);
 }
 /* A line that names a file: its name, which opens it, and its chevron, which opens the call, are
@@ -349,8 +350,32 @@
 .ca-thread-runhead {
   color: var(--ink-3);
 }
+/* In the compact views (toolDisplay.ts) what the agent did goes right under what it said it was
+   doing, quieter, its marks in line with the words' start: a run in a line of what its calls did
+   and how many there were, the call it's on under that, and a call by itself as a line of its own. */
+.ca-thread-run.is-compact,
+.ca-thread-tool.is-compact:not(.is-asks) {
+  margin: 0 -6px;
+}
+.ca-thread-run.is-compact .ca-thread-tool.is-compact {
+  margin-inline: 0;
+}
+.ca-thread-said.is-agent + .ca-thread-run.is-compact,
+.ca-thread-said.is-agent + .ca-thread-tool.is-compact:not(.is-asks) {
+  /* The thread's gap, but a pixel or two. */
+  margin-top: -8px;
+}
+.ca-thread-turnbody > .ca-thread-said.is-agent + :is(.ca-thread-run, .ca-thread-tool).is-compact {
+  margin-top: -6px;
+}
+.ca-thread-meta.is-under {
+  margin-top: -6px;
+}
 .ca-thread-runhead.is-compact {
   padding: 2px 6px;
+}
+.ca-thread-runhead.is-compact:hover {
+  color: var(--ink-2);
 }
 .ca-thread-runlabel {
   flex: 1;
@@ -359,6 +384,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ca-thread-rundot {
+  opacity: 0.6;
+}
+.ca-thread-runcount {
+  flex: none;
+  margin-left: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
 .ca-thread-runchev {
   flex: none;
   color: var(--ink-3);
@@ -366,19 +399,61 @@
 }
 .ca-thread-runlist {
   display: grid;
-  padding-left: 12px;
-  margin-left: 5px;
+  margin: 1px 0 2px 11px;
+  padding-left: 7px;
   border-left: 1px solid var(--line);
 }
 .ca-thread-run {
   display: grid;
 }
-.ca-thread-tool.is-compact:not(.is-failed):not(.is-asks) .ca-thread-toolhead {
+.ca-thread-tool.is-compact:not(.is-asks) .ca-thread-toolhead {
   padding: 2px 6px;
   color: var(--ink-3);
 }
-.ca-thread-tool.is-compact:not(.is-failed):not(.is-asks) .ca-thread-toolhead:hover {
+.ca-thread-tool.is-compact:not(.is-asks) .ca-thread-toolhead:hover,
+.ca-thread-tool.is-compact:is(.is-open, .is-running) .ca-thread-toolhead,
+.ca-thread-runlist .ca-thread-tool.is-compact .ca-thread-toolhead {
   color: var(--ink-2);
+}
+/* Its chevron, only while it's of use: a list of calls would have a column of them. */
+.ca-thread-tool.is-compact:not(.is-asks, .is-open) .ca-thread-toolchev {
+  opacity: 0;
+}
+.ca-thread-tool.is-compact .ca-thread-toolhead:is(:hover, :focus-visible) .ca-thread-toolchev,
+.ca-thread-tool.is-compact .ca-thread-tooltoggle:focus-visible .ca-thread-toolchev {
+  opacity: 1;
+}
+/* A command that says what it's for: that, then as much of the command as there's room for, or
+   what went wrong. */
+.ca-thread-toollabel.is-about {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.ca-thread-toolabout,
+.ca-thread-toolcmd,
+.ca-thread-toolwhy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-thread-toolabout {
+  flex: 0 1 auto;
+}
+.ca-thread-toolcmd,
+.ca-thread-toolwhy {
+  flex: 1 1 0;
+  font: var(--type-code-caption);
+}
+.ca-thread-toolcmd {
+  color: var(--ink-3);
+}
+.ca-thread-toolwhy {
+  color: var(--alert);
+}
+.ca-thread-exit {
+  flex: none;
 }
 /* A completed turn's intermediate work collapsed into one quiet row above the turn's final reply
    (SessionThread.tsx `TurnFoldView`, turnFolds.ts). */

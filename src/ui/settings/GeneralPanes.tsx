@@ -207,8 +207,8 @@ function AsideFields({ cfg, view, onSave }: { cfg: Config; view: ConfigView; onS
  *  emblems (`[emblems]`). The zoom is the keys' and the View menu's: Settings saves the whole file,
  *  and a zoom it had read would undo a key pressed since. */
 const TOOL_DISPLAYS: { id: ToolDisplay; label: string; says: string }[] = [
-  { id: 'folded', label: 'Folded', says: 'Finished turns collapse their tool calls and intermediate updates into one expandable “Worked for …” line. Active turns, failures, questions, artifacts and sent files stay visible.' },
-  { id: 'compact', label: 'Compact', says: 'Consecutive tool calls collapse into one summary line each, while intermediate replies stay visible.' },
+  { id: 'folded', label: 'Folded', says: 'Finished turns collapse their tool calls and intermediate updates into one expandable “Worked for …” line, which says how many calls failed. Active turns, questions, artifacts and sent files stay visible.' },
+  { id: 'compact', label: 'Compact', says: 'Tool calls collapse into one line saying what they did, under what the agent said it was doing. Intermediate replies stay visible.' },
   { id: 'detailed', label: 'Detailed', says: 'Tool calls show as individual lines, folding runs of three or more while keeping their latest call in view.' },
   { id: 'zen', label: 'Zen', says: 'Shows only your prompts and the agent’s final reply for each turn. Approvals, questions, errors, artifacts and sent files stay visible, and ⌘F still finds hidden steps.' },
 ];

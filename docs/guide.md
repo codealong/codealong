@@ -1035,12 +1035,12 @@ replies, their Markdown drawn (a prompt keeps its line breaks and indentation as
 and a glob written without backticks, `apps/*` or `*.ts`, isn't read as italics; LaTeX between
 `$…$`, `$$…$$`, `\(…\)` or `\[…\]` is drawn as math, there and wherever else Codealong draws
 Markdown, while dollar amounts and shell variables (`$5 to $10`, `$HOME`, `${name}`) stay as
-they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output (long tool outputs keep their first and last lines with a gap between them, and expanding the call loads the full output); runs of calls fold into one
-line, and a finished turn's into one more (*Finished turns*). When it was shows under the last message of a run, not each one, at the right under yours and
+they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output (long tool outputs keep their first and last lines with a gap between them, and expanding the call loads the full output); a run of calls folds into one
+line saying what they did, and a finished turn's into one more (*Finished turns*). When it was shows under the last message of a run, not each one, at the right under yours and
 the left under the agent's: your prompt,
 then the agent's reply, whose earlier messages between its calls go without; a run ends where the
 speaker changes, at a note in the conversation or at a pause of ten minutes (the agent woken by a
-background job's report), and the one still going says when under its latest message. So does what's said of a message: Writing while the reply is still being written, Taken
+background job's report), and the one still going says when under its latest message, or under the calls it went on to. So does what's said of a message: Writing while the reply is still being written, Taken
 back, and where a message of yours on its way is (Sending, held until the turn ends) with what you
 can do about it. Your prompts are in a bubble of their own at the right, as wide as what they say
 (a side conversation's questions too), and the header names the agent's account, so neither says who wrote it; Codealong's messages and
@@ -1232,14 +1232,23 @@ it up under the dialog until the dialog has gone.
 *Settings › Appearance › Tool calls in conversations, or `tools` under `[appearance]`; Folded by default*
 
 Once a turn has ended, its conversation folds the tool calls and the updates the agent wrote
-between them into one line above its final reply, saying how long it worked and what it did
-(*Worked for 4m · Edited 3 files, ran 6 commands and 2 other actions*); a click opens it and another
-folds it again. The turn under way stays open, and so does a finished turn with a call that failed;
-a question asked of you, an artifact published and a file sent stay in view in any turn. Compact
-folds each run of two or more calls into a line saying what they did, leaving the replies between
-them in view and a failed call on a line of its own. In all but Detailed, a last call left
+between them into one line above its final reply, saying how long it worked, what it did and how
+many of its calls failed (*Worked for 4m · Edited 3 files, ran 6 commands and 2 other actions ·
+1 failed*); a click opens it and another folds it again. The turn under way stays open, and so does
+one that ended without a reply; a question asked of you, an artifact published and a file sent stay
+in view in any turn.
+
+In an open turn, what the agent did goes right under what it said it was doing, as one line of
+steps: each command by what the agent said it's for (*Find the files behind the picker · Read
+AgentMenu.tsx, Picker.tsx and 4 more · Run the tests*), with how many failed and how many there
+were at its end. A click lists them, each with its command beside what it was for, or in its place
+what went wrong and the code it exited with, and each opens to its input and output. Claude Code
+has its agents say what a command is for; Codex doesn't, so a run of its commands says how many it
+ran (*Ran 16 commands*), and each is its command, from past the setup it starts with (`cd … &&`,
+`NAME=…;`). A failed call is on a line of its own until the agent goes on from it. Compact shows
+every turn open this way. In all but Detailed, a last call left
 without its result when its turn ended on a question for you stays out of its run's line too, on a
-line of its own saying No result. Detailed shows each call on its own line,
+line of its own saying No result. Detailed shows each call on its own line, said the same way,
 folding runs of three or more with the latest in view. Zen shows only your prompts and each turn's
 final reply, with approvals, questions, errors, artifacts and sent files. ⌘F finds what's folded or
 hidden and opens it while it matches. The notch, the peek, a kept session and the waiting window

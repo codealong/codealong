@@ -8735,7 +8735,13 @@ glance?: Glance | null, id?: string | null,
 /**
  * A tool's whole input: the command, the file, the arguments.
  */
-input?: string | null, output?: string | null, 
+input?: string | null, 
+/**
+ * What a shell command is for, in the agent's own words, where its harness has it say
+ * (Claude Code's `description`): a window's line for the call says it ahead of the command.
+ * Macs before 2026-12-24 sent none.
+ */
+about?: string | null, output?: string | null, 
 /**
  * True when `output` was clipped from a longer record (`transcript::OUTPUT_MAX`): a window
  * fetches the full output on demand when the call is expanded (`SESSION_TOOL_OUTPUT`). Macs

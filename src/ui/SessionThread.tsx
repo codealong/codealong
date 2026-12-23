@@ -9,7 +9,8 @@
 // When a message was said shows under the last of a run of them, not each one, at its right,
 // with what's said of it (Writing, Taken back): your prompt, then the agent's reply, whose earlier
 // messages (between its tool calls) go without. A run ends where the speaker changes, at a note,
-// or at a pause (`headingsOf`); the one going on says when under its latest message. Who said it
+// or at a pause (`headingsOf`); the one going on says when under its latest message, or the calls
+// after it. Who said it
 // is said ahead of a run's first message, for a screen reader. A message
 // neither yours nor the agent's is a card (MessageCard.tsx): Codealong's says in a line what it
 // comes to, which opens to the whole; another session's says who it's from and shows its first
@@ -21,7 +22,7 @@
 // A tool call is a line; click it for its input and output. A call that read or changed a file
 // names it in its line, and a click on the name opens it as a double-click in the Finder would,
 // a right-click on the line offering your editor, the Finder and its path too. A run of calls folds into one line
-// that keeps its latest call in view. Questions it asks you (Claude Code's AskUserQuestion) open
+// saying what they did (callLine.ts), right under what the agent said it was doing. Questions it asks you (Claude Code's AskUserQuestion) open
 // as questions with their choices rather than the call's input, marked with your picks once
 // they're answered, and stay out of a fold: what you answer steers the work as a prompt does, so
 // your answers show where you gave them as a message of yours, each by its question's header,
@@ -106,9 +107,9 @@ import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { useToolDisplay } from '../toolDisplay';
-import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
+import { feetOf, foldTurns, hasAnswers, itemKey as keyOf, rowKey, rowsOf, type ThreadRow } from '../turnFolds';
 import type { ThreadNote } from '../sessionComments';
-import { flash, queuedKey, questionsLine, RowsAndNotes, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, queuedKey, questionsLine, RowsAndNotes, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, WithWhen, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -898,6 +899,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // otherwise goes on with the agent's, whose time it then says under it (`headingsOf` `open`).
   const startsRun = showing.length > 0 || heads(headings.last, 'agent', now);
   const goesOn = writes && !startsRun;
+  // The reply streaming in says when under it instead of the message it goes on from.
+  const feet = useMemo(() => feetOf(rows, headings.footed, goesOn ? headings.open : null), [rows, headings, goesOn]);
   // Your prompts' words by key, for the pin: those read, the one before them, and yours on the way.
   const promptText = useMemo(() => {
     const words = new Map<string, string>();
@@ -961,15 +964,20 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
 
   const renderRow = (r: ThreadRow): ReactNode => {
     if (r.kind === 'turn') return <TurnFoldView key={r.id} row={r} renderRow={renderRow} />;
-    if (r.kind === 'tools') return <ToolRun key={keyOf(r.calls[0].item)} calls={r.calls} stateOf={stateOf} inBox={inBox} compact={compactTools} onOpen={askHere} />;
+    const calls = (row: ReactNode) => (
+      <WithWhen key={rowKey(r)} at={feet.get(rowKey(r))} now={now}>
+        {row}
+      </WithWhen>
+    );
+    if (r.kind === 'tools') return calls(<ToolRun calls={r.calls} stateOf={stateOf} inBox={inBox} compact={compactTools} onOpen={askHere} />);
     if (r.kind === 'answers') {
       const rewind = onRewind && r.questions.length > 0 && !r.result.earlier ? { label: `${rewindTitle(r.questions.length > 1)}…`, run: () => onRewind(r.result, r.questions) } : undefined;
       const head = headings.headed.get(keyOf(r.result));
-      const foot = headings.footed.get(keyOf(r.result));
+      const foot = feet.get(rowKey(r));
       return <Said key={keyOf(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} action={rewind} />;
     }
     const it = r.item;
-    if (it.kind === 'tool') return inBox(it) ? null : <ToolLine key={keyOf(it)} item={it} result={r.result} state={stateOf(it)} compact={compactTools} onOpen={askHere} />;
+    if (it.kind === 'tool') return calls(inBox(it) ? null : <ToolLine item={it} result={r.result} state={stateOf(it)} compact={compactTools} onOpen={askHere} />);
     if (it.kind === 'note') {
       // Where the turn was stopped stands out: otherwise only the call it cut short,
       // marked failed, said so.
@@ -1010,7 +1018,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     // The clock only for one that ends a run, which says how long ago under it: the others
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
-    const foot = goesOn && keyOf(it) === headings.open ? undefined : headings.footed.get(keyOf(it));
+    const foot = feet.get(keyOf(it));
     return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? you : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
   };
 
