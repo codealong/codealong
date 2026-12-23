@@ -8116,7 +8116,7 @@ people: Array<TeamBotCopy>, memory: Array<TeamMemory>,
  */
 copy?: string, 
 /**
- * You shared it, or made the team: you can stop sharing it.
+ * This computer shared it, or made the team: you can stop sharing it here.
  */
 yours: boolean, };
 
