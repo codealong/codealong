@@ -49,11 +49,23 @@ static PAGES: Mutex<VecDeque<Page>> = Mutex::new(VecDeque::new());
 
 /// Opens a page to a frame, and gives the token its address has.
 pub fn open(path: PathBuf, asked: bool, from: PageFrom) -> Result<String, String> {
+    open_in(path, asked, from, &crate::util::home())
+}
+
+fn open_in(path: PathBuf, asked: bool, mut from: PageFrom, home: &Path) -> Result<String, String> {
     if !dashpage::served_on(crate::os::current()) {
         return Err("Pages aren’t shown on Windows yet: open it in your browser.".into());
     }
     if !path.is_absolute() || page_mime(&path) != Some(HTML) {
         return Err("That isn’t an HTML page.".into());
+    }
+    // A local folder keeps the spelling in the reply (often ~/…), even after listing it
+    // gave us the page's full path. A remote spelling belongs to the machine that wrote it.
+    let expand = |p: &mut PathBuf| *p = crate::util::expand_in(&p.to_string_lossy(), home);
+    match &mut from {
+        PageFrom::Folder { folder } => expand(folder),
+        PageFrom::Session { roots } => roots.iter_mut().for_each(expand),
+        PageFrom::Remote { .. } => {}
     }
     let mut token = [0u8; 16];
     crate::os::system::random_bytes(&mut token);
@@ -220,6 +232,9 @@ mod tests {
         std::fs::write(dir.join("gallery/a b.webp"), "here").unwrap();
         std::fs::write(dir.join("images/a b.webp"), "sibling").unwrap();
         std::fs::write(dir.join("images/other.webp"), "other").unwrap();
+        let folder = PageFrom::Folder { folder: format!("~/{}/", dir.file_name().unwrap().to_string_lossy()).into() };
+        let named = open_in(page.clone(), false, folder, dir.parent().unwrap()).unwrap();
+        assert_eq!(respond(&format!("/{named}/images/a%20b.webp"), None).unwrap().body(), b"sibling");
         let token = open(page, false, PageFrom::Session { roots: vec![dir.clone()] }).unwrap();
         let get = |path: &str| respond(&format!("/{token}/{path}"), None);
         assert_eq!(get(".page/a%20b.webp").unwrap().body(), b"here");
