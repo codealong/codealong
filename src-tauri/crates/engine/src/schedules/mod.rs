@@ -72,6 +72,11 @@ const WHAT: &str = "a list of schedules";
 const WHAT_RUNS: &str = "the schedules' runs";
 /// How many runs of each schedule are kept.
 const KEEP_RUNS: usize = 30;
+/// How long a session a schedule started is noted as one (`Runs::started`): well past how far back
+/// your words are passed on (passon.rs `WITHIN_MS`), as an app's start gets its prompt only once
+/// you send it.
+const KEEP_STARTED_MS: i64 = 7 * crate::util::DAY_MS;
+const _: () = assert!(KEEP_STARTED_MS > crate::passon::WITHIN_MS);
 /// How many ids of what a schedule has run for (a watch's lines, PRs, todos) are kept, so it
 /// never runs twice for one.
 const KEEP_SEEN: usize = 1000;
@@ -134,6 +139,11 @@ pub struct Runs {
     /// as done does once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub leaving: Vec<Leaving>,
+    /// The sessions schedules and bots started, by key, and when (`note_started`): a session's first
+    /// prompt is its schedule's rather than yours (passon.rs) however often that has run since, and
+    /// with it deleted. Kept apart from `of`, which keeps each one's latest runs and goes with it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub started: BTreeMap<String, i64>,
     /// Runs asked for and not yet taken up, oldest first.
     pub fired: Vec<Fired>,
 }
@@ -364,6 +374,7 @@ pub(crate) fn change_runs_in<R>(support: &std::path::Path, f: impl FnOnce(&mut R
     let mut out = None;
     crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| {
         out = Some(f(runs));
+        note_started(runs, crate::util::now_ms());
         true
     })?;
     out.ok_or_else(|| anyhow::anyhow!("Couldn't note the schedule's run."))
@@ -406,6 +417,20 @@ pub fn note_run(track: &mut Track, run: RunRecord) {
     track.runs.push(run);
     let extra = track.runs.len().saturating_sub(KEEP_RUNS);
     track.runs.drain(..extra);
+}
+
+/// Notes the sessions the runs kept say they started (`Runs::started`): at each write of the runs
+/// (`change_runs_in`), so whichever way a run got its session, it's noted before the run goes.
+fn note_started(runs: &mut Runs, now: i64) {
+    let kept = runs.of.values().flat_map(|t| &t.runs).filter(|r| r.outcome == Outcome::Started);
+    runs.started.extend(kept.filter_map(|r| Some((r.session.clone()?, r.at))));
+    runs.started.retain(|_, at| now - *at < KEEP_STARTED_MS);
+}
+
+/// Whether a schedule or a bot started session `key`, not only sent to it: as noted (`Runs::started`),
+/// or by a run still kept, for one not noted yet.
+pub fn started(runs: &Runs, key: &str) -> bool {
+    runs.started.contains_key(key) || runs.of.values().flat_map(|t| &t.runs).any(|r| r.outcome == Outcome::Started && r.session.as_deref() == Some(key))
 }
 
 /// Notes ids as seen, keeping the latest few, and never the ones given now: a watch whose output

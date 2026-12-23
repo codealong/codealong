@@ -6519,8 +6519,8 @@ one ends its turn on a question for you: a bot with an ask made for the helper (
 answer goes to it as yours. When you tell the agent that started a helper that it may go ahead, the
 agent passes your words on with `codealong session send <helper> --yours`. Codealong looks for them,
 whole, in what you wrote that session in the last two days (a bot's conversation, or the session's
-record, leaving out what another session or Codealong sent it and the prompt another session started
-it with), and sends them to the helper headed `[Codealong · your user's words, given to <where>;
+record, leaving out what another session or Codealong sent it and the prompt another session or a
+schedule started it with), and sends them to the helper headed `[Codealong · your user's words, given to <where>;
 reply here]`, with when you wrote them and nothing of the agent's, so the helper can take them as
 yours; a message the agent writes the helper itself never says that. Only a helper of that
 session's, or of one of its helpers, is sent them, resumed if it has stopped.
