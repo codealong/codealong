@@ -1109,6 +1109,15 @@ impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
 
 impl crate::harness::Starting for Antigravity {
+    /// In Codealong, in its default mode, whose requests all come to you for a bot that asks first,
+    /// whatever `toolPermission` says (acp/permissions.rs `answers_itself`).
+    fn asks_first(&self, _account: &AccountCfg, place: crate::start::Place) -> std::result::Result<(), String> {
+        match place {
+            crate::start::Place::Codealong => Ok(()),
+            _ => Err("Antigravity can be told to ask first only where Codealong runs it".into()),
+        }
+    }
+
     /// Trusts the folder for the command line (`trust_folder`). In a folder it hasn't trusted,
     /// `agy` stops at "Do you trust the contents of this project?", and a prompt given with `-i`
     /// runs behind it in its `scratch` folder with no workspace, where it asks before it reads

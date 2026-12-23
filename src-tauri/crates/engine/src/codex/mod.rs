@@ -278,6 +278,12 @@ impl crate::harness::Resuming for Codex {
 }
 
 impl crate::harness::Switching for Codex {
+    /// Of codex-acp's modes, the one a bot that asks first is put in (acp/start_mode.rs
+    /// `asking_mode`), as the reader names it (rollout.rs `permissions`). The rest go by its words.
+    fn mode(&self, id: &str) -> Option<crate::model::SessionMode> {
+        (id == "read-only").then(|| crate::model::SessionMode::new(crate::model::ModeKind::ReadOnly, "Read Only", "Reads files, and asks before it edits files or uses the internet."))
+    }
+
     /// Its terminal UI lists the permissions under `/permissions`, numbered, and a number picks
     /// one at once, with no question after (0.162.1 in tmux, 2026-10-24). The session's modes are
     /// that list as the reader can vouch the terminal UI read it as it started
@@ -560,6 +566,23 @@ impl crate::harness::Archiving for Codex {
 
 
 impl crate::harness::Starting for Codex {
+    /// In Codealong, by codex-acp's Read Only, whose requests come to you unless the account's
+    /// config.toml has a reviewer agent answer them (`approvals_reviewer`).
+    fn asks_first(&self, account: &crate::config::AccountCfg, place: crate::start::Place) -> std::result::Result<(), String> {
+        if place != crate::start::Place::Codealong {
+            return Err("Codex can be told to ask first only where Codealong runs it".into());
+        }
+        let config = match std::fs::read_to_string(account.home_path().join("config.toml")) {
+            Ok(text) => toml::from_str::<toml::Table>(&text).map_err(|_| format!("{}’s config.toml doesn’t read, so Codealong can’t tell who answers what Codex asks", account.name))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(e) => return Err(format!("Couldn’t read {}’s config.toml ({e})", account.name)),
+        };
+        match config.get("approvals_reviewer").and_then(|v| v.as_str()) {
+            None | Some("user") => Ok(()),
+            _ => Err(format!("{}’s config.toml has a reviewer agent answer what Codex asks", account.name)),
+        }
+    }
+
     /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;

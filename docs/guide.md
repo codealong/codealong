@@ -8354,9 +8354,11 @@ edit <bot> --team`, which a session can run for you too. A bot answers each ask 
 
 A bot's sessions start in the permission mode its account's settings start any session in. Ask
 before it changes anything (`--asks-first`) has them ask first whatever those say, each time one
-starts or goes on: Claude Code's Manual, or for another harness, run by Codealong, the mode of its
-own that asks. One that can't be told to (an account whose command skips permission prompts,
-Codex in a terminal) isn't started, and the bot says why. Only you turn it off again.
+starts or goes on: Claude Code's Manual, or where Codealong runs them, Codex's Read Only and
+Antigravity's default. One that can't be told to (an account whose command skips permission
+prompts, Codex in a terminal, OpenCode, Cursor) isn't started or moved there, and you're told why. A
+session already running keeps the mode it's in until it next starts or goes on: start the bot
+afresh to have it ask now. Only you turn it off again.
 
 When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
 asks you whether to move the session to another account of that group that has room, its own

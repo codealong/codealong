@@ -264,6 +264,7 @@ fn open_with_home_and_restore(
                     // Going on starts it again, which nothing does on an account turned off or
                     // whose command line is unavailable (e.g. cursor-agent switched to agent-host).
                     account.ensure_on()?;
+                    crate::start::asks_where_told(harness::adapter(s.harness), &account, crate::start::Place::Terminal, crate::bots::tools::BotTools::of(s).as_ref())?;
                     if let Some(why) = harness::adapter(s.harness).cli_unavailable(&account, home) {
                         bail!("{why}");
                     }
@@ -418,6 +419,19 @@ mod tests {
         let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
         let e = open_with(&board, None, &cfg, "/r", "s|stopped|resume").unwrap_err().to_string();
         assert_eq!(e, "claude is turned off in Settings › Accounts.");
+    }
+
+    /// Nor does it start a bot that asks first where its harness can't be told to.
+    #[test]
+    fn resume_from_open_refuses_a_bot_that_asks_first_where_it_would_not() {
+        use super::*;
+        let bot = crate::model::SessionBot { id: "b-1".into(), n: 1, current: true, asks_first: true, ..Default::default() };
+        let stopped = crate::model::Session { live: false, resume_command: Some("codex resume t1".into()), bot: Some(bot), cwd: "/r".into(), ..crate::model::Session::new(crate::model::Harness::Codex, "codex", "t1") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![stopped])], ..Board::default() };
+        let codex = config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/nonexistent/codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = config::Config { accounts: vec![codex], ..config::Config::default() };
+        let e = open_with(&board, None, &cfg, "/r", "s|codex:codex:t1|resume").unwrap_err().to_string();
+        assert!(e.contains("only where Codealong runs it"), "{e}");
     }
 
     #[test]

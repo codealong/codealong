@@ -1876,9 +1876,17 @@ done"#,
         let key = key_of(Harness::Codex, "test-modes", "s2");
         let options = json!([{ "id": "mode", "category": "mode", "currentValue": "read-only", "options": [{ "value": "read-only", "name": "Read Only", "description": "Reads, and asks before it changes anything" }] }]);
         state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s2".into(), cwd: "/w".into(), options, ..Default::default() });
-        let mut s = crate::fixtures::session(&key);
+        let mut s = crate::model::Session { harness: Harness::Codex, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
-        assert_eq!(s.mode, Some(SessionMode::new(ModeKind::Other, "Read Only", "Reads, and asks before it changes anything").with_id("read-only")));
+        assert_eq!(s.mode.as_ref().map(said), Some(("read-only".into(), "Read Only".into(), ModeKind::ReadOnly)));
+        state().sessions.remove(&key);
+
+        let key = key_of(Harness::Codex, "test-modes", "s3");
+        let options = json!([{ "id": "mode", "category": "mode", "currentValue": "agent", "options": [{ "value": "agent", "name": "Agent", "description": "Edits files here" }] }]);
+        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s3".into(), cwd: "/w".into(), options, ..Default::default() });
+        let mut s = crate::model::Session { harness: Harness::Codex, ..crate::fixtures::session(&key) };
+        overlay(&mut s, 0);
+        assert_eq!(s.mode, Some(SessionMode::new(ModeKind::Other, "Agent", "Edits files here").with_id("agent")));
         state().sessions.remove(&key);
     }
 

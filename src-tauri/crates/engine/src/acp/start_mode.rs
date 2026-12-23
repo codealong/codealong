@@ -183,3 +183,33 @@ fn put_back_on(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, 
     }
     state().sessions.get(key).map(|h| h.options.clone()).filter(|now| active_model(now, *harness).as_deref() == Some(model))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modes(ids: &[&str]) -> Value {
+        let options: Vec<Value> = ids.iter().map(|id| serde_json::json!({ "value": id, "name": id })).collect();
+        serde_json::json!([{ "id": "mode", "category": "mode", "currentValue": ids[0], "options": options }])
+    }
+
+    #[test]
+    fn a_bot_that_asks_first_is_put_in_its_agents_mode_that_asks() {
+        // codex-acp's own list, Agent first as it starts a session.
+        assert_eq!(asking_mode(Harness::Codex, &modes(&["agent", "read-only", "workspace-write", "agent-full-access"])).unwrap(), "read-only");
+        assert_eq!(asking_mode(Harness::Claude, &modes(&["bypassPermissions", "acceptEdits", "default", "plan"])).unwrap(), "default");
+        assert_eq!(asking_mode(Harness::Antigravity, &modes(&["auto", "default"])).unwrap(), "default");
+        assert!(asking_mode(Harness::Opencode, &modes(&["build", "plan"])).is_err());
+    }
+
+    #[test]
+    fn nothing_is_answered_for_a_bot_that_asks_first() {
+        let root = crate::store::test_dir("acp-asks-first");
+        let (app, cli) = (root.join("antigravity"), root.join("antigravity-cli"));
+        for d in [&app, &cli] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(cli.join("settings.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        let call = serde_json::json!({ "name": "run_command", "kind": "execute" });
+        let answers = |asks_first: bool| super::super::permissions::answers_itself(Harness::Antigravity, &app, Some("default"), &call, || asks_first);
+        assert!(answers(false) && !answers(true));
+    }
+}
