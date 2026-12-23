@@ -1,0 +1,105 @@
+/* A conversation in Team (TeamThread.tsx) and the bar over it (TeamRoom.tsx): drawn as a session's
+   is (SessionThread.css), your messages at the right on a tint and everyone else's across from
+   them under their name, in a column of a width that reads well in a wide window. */
+
+/* The bar: what the conversation is, then who's in it, quieter. */
+.ca-team-heading { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-3); font: var(--type-meta); white-space: nowrap; }
+.ca-team-heading > h2 { overflow: hidden; text-overflow: ellipsis; }
+.ca-team .ca-team-heading > h2 { font: var(--type-body-strong); }
+.ca-team-private { display: inline-flex; align-items: center; gap: var(--space-1); }
+.ca-team-count { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ca-team-count:hover { color: var(--ink); }
+.ca-listbar > .ca-team-heading ~ .ca-team-end ~ .ca-listbar-add { margin-left: 0; }
+
+.ca-team-thread {
+  --talk: max(var(--space-4), calc((100% - 860px) / 2));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.ca-team-thread > .ca-team-line, .ca-team-box { flex-shrink: 0; }
+.ca-team-thread > :is(p, .ca-team-line) { margin: var(--space-3) var(--talk) 0; }
+/* Its box is a reply box (SessionReply.css), under the messages as one is under a session's
+   conversation: no rule between them. */
+.ca-team-thread > .ca-team-box { padding: var(--space-2) var(--talk) var(--space-3); border-top: 0; }
+.ca-team-typing { min-width: 0; overflow: hidden; color: var(--ink-3); font: var(--type-caption); white-space: nowrap; text-overflow: ellipsis; }
+
+/* A picked message's shade runs a little past the column, so its words stay in line. */
+.ca-team-messages { flex: 1 1 0; min-height: 72px; overflow: auto; padding: var(--space-2) calc(var(--talk) - var(--space-2)); user-select: text; }
+.ca-team-messages > p { padding: var(--space-5); text-align: center; }
+.ca-team-post { display: flex; flex-direction: column; align-items: flex-start; position: relative; padding: var(--space-2); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.ca-team-post.is-selected { background: var(--surface-selected); }
+.ca-team .ca-team-post > p { max-width: 100%; margin-top: var(--space-1); color: var(--ink); font: var(--type-reading); white-space: pre-wrap; }
+.ca-team-post p strong { color: var(--unread); }
+.ca-team-post.is-yours { align-items: flex-end; padding-left: clamp(var(--space-6), 15%, 120px); }
+.ca-team .ca-team-post.is-yours > p { box-sizing: border-box; padding: 8px 10px; border-radius: var(--radius-md); background: var(--neutral-tint); }
+.ca-team-by, .ca-team-replies, .ca-team-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.ca-team-by, .ca-team-replies { color: var(--ink-3); font: var(--type-caption); }
+.ca-team .ca-team-by strong { font: var(--type-meta-strong); }
+.ca-team-post.is-yours > .ca-team-by { margin-top: var(--space-1); }
+.ca-team-replies, .ca-team-chips { margin-top: var(--space-2); }
+.ca-team .ca-team-chips > .ca-btn { height: 22px; border-color: transparent; border-radius: var(--radius-pill); background: var(--neutral-tint); opacity: 1; }
+.ca-team .ca-team-chips > .ca-btn[aria-pressed='true'] { background: var(--surface-selected); }
+.ca-team-post.is-selected > .ca-team-chips > .ca-btn { background: var(--surface); }
+.ca-team-replies { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.ca-team .ca-team-replies strong { font: var(--type-meta-strong); }
+.ca-team-replies:hover strong { text-decoration: underline; }
+:is(.ca-team-heading, .ca-team-by, .ca-team-replies) > .ca-team-face { width: 20px; height: 20px; border-radius: var(--radius-sm); font: var(--type-caption); }
+.ca-team-replies .ca-team-face + .ca-team-face { margin-left: calc(-1 * var(--space-1)); }
+.ca-team-fresh { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--unread); font: var(--type-meta-strong); }
+.ca-team-fresh::before { content: ''; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--unread-solid); }
+
+/* The work a message links to, on one line: a session with its status, a PR with its checks. */
+.ca-team-attachment {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-top: var(--space-2);
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--neutral-tint);
+  color: var(--ink-3);
+  font: var(--type-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-team-attachment:hover { background: var(--surface-hover); }
+.ca-team-attachment > :is(svg, .ca-icon) { flex: none; }
+.ca-team-attachment > :is(strong, span:last-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-team .ca-team-attachment > strong { font: var(--type-meta-strong); }
+.ca-team-post.is-selected .ca-team-attachment { background: var(--surface); }
+
+/* The day, and where what you haven't read begins. */
+.ca-team-divider { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-2); color: var(--ink-3); font: var(--type-meta); }
+.ca-team-divider.is-new { color: var(--unread); font: var(--type-meta-strong); }
+.ca-team-divider.is-new::before, .ca-team-divider.is-new::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+/* A message's tools, over its top right corner while it's pointed at. */
+.ca-team-tools {
+  position: absolute;
+  top: calc(-1 * var(--space-3));
+  right: var(--space-2);
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  opacity: 0;
+  pointer-events: none;
+}
+.ca-team-post:hover .ca-team-tools, .ca-team-tools:focus-within { pointer-events: auto; opacity: 1; }
+/* The reactions one can be given: a row of them under the button. */
+.ca-team-react { position: relative; display: flex; }
+.ca-team-reactions.ca-menu { left: auto; right: 0; display: flex; min-width: 0; gap: 2px; }
+.ca-team-reactions button { width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: transparent; font: var(--type-body); cursor: pointer; }
+.ca-team-reactions button:hover:not(:disabled) { background: var(--surface-selected); }
+.ca-team-reactions button:disabled { opacity: 0.4; cursor: default; }
+
+@container board (max-width: 735px) {
+  .ca-team-private { display: none; }
+}
