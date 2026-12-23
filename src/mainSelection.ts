@@ -142,6 +142,7 @@ export interface UseSelectedRowInput {
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
   visible: readonly ListRow[];
   has: Omit<SelectionHas, 'followedBotId'>;
+  archiveFolded: boolean;
   drill: Drill | null;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
   setBoxFocus: Dispatch<SetStateAction<string | null>>;
@@ -150,16 +151,39 @@ export interface UseSelectedRowInput {
   onFollowKey?: { readonly current: (fromKey: string, toKey: string) => void };
 }
 
+/** Keep the first row shown on opening the list, and the replacement shown when a session
+ *  leaves it for Done & Archived. A bot between sessions keeps its own selection instead. */
+function useListSelection(input: UseSelectedRowInput, followedBotId: string | null) {
+  const { view, selectedKey, setSelectedKey, visible, has, archiveFolded } = input;
+  // Done hides the row before the archive confirms it. Until then the old key still names it.
+  // Only let an archived copy take the panel if it was picked as such, including on relaunch.
+  const activePick = useRef<string | null>(null);
+  const departed = archiveFolded && has.archivedSelected && activePick.current === selectedKey && !followedBotId;
+  const row = selectedRow(view, selectedKey, visible, { ...has, followedBotId, archivedSelected: departed ? undefined : has.archivedSelected });
+  const key = row?.key ?? null;
+  const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
+  const sameSession = row?.kind === 'agent' && row.session.key === selectedSessionKey;
+  const archived = sameSession && row.session.archived;
+  useEffect(() => {
+    if (view !== 'sessions' || activePick.current !== selectedKey) activePick.current = null;
+    if (view === 'sessions' && sameSession) activePick.current = archived ? null : selectedKey;
+    // A click in the meantime takes precedence over either default.
+    if ((selectedKey === null && key !== null) || (departed && !sameSession)) {
+      setSelectedKey((k) => (k === selectedKey ? key : k));
+    }
+  }, [view, selectedKey, sameSession, archived, departed, key, setSelectedKey]);
+  return { selected: row, selectedSessionKey, sameSession };
+}
+
 /** Resolves the selected row for the main window, pins the initial top row once the board loads,
  *  and keeps selection (plus any drilled panel, unsent draft, and composer focus) on a bot when
  *  another of its sessions takes over or briefly drops to its stand-in. */
 export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean; shownDrill: Drill | null } {
-  const { view, loading, selectedKey, setSelectedKey, visible, has, drill, setDrill, setBoxFocus, onFollowKey } = input;
+  const { view, loading, selectedKey, setSelectedKey, drill, setDrill, setBoxFocus, onFollowKey } = input;
   const [followedBot, setFollowedBot] = useState<{ key: string; botId: string } | null>(null);
   const composerFocused = usePanelComposerFocus();
-  const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
   const followedBotId = view === 'sessions' && selectedKey !== null && followedBot?.key === selectedKey ? followedBot.botId : null;
-  const selected = selectedRow(view, selectedKey, visible, { ...has, followedBotId });
+  const { selected, selectedSessionKey, sameSession } = useListSelection(input, followedBotId);
   const botIdNow = view === 'sessions' ? selectedBotId(selected) : null;
   const selectedRowKey = selected?.key ?? null;
   const botFollowed =
@@ -174,15 +198,6 @@ export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow 
   // commit while the effect updates `drill` state.
   const shownDrill = botFollowed && drill && drill.from === selectedKey && selectedRowKey !== null ? { ...drill, from: selectedRowKey } : drill;
 
-  // With nothing picked yet (the window just opened, or you changed projects) the panel shows
-  // the top session (grouped, not its worktree's heading), and it holds there: a session that
-  // comes to the top later doesn't take it.
-  // A click in the moment before this runs has picked a row already: it isn't taken back.
-  useEffect(() => {
-    if (selectedKey === null && selectedRowKey !== null) setSelectedKey((k) => k ?? selectedRowKey);
-  }, [selectedKey, selectedRowKey, setSelectedKey]);
-
-  const sameSession = selected?.kind === 'agent' && selected.session.key === selectedSessionKey;
   useEffect(() => {
     if (loading || view !== 'sessions') return;
     if (botFollowed && selectedKey !== null && selectedRowKey !== null && botIdNow !== null) {

@@ -367,6 +367,7 @@ export function App() {
   const followNew = useRef<(from: string, to: string) => void>(() => {});
   const { selected, botFollowed, shownDrill } = useSelectedRow({
     view, loading, selectedKey, setSelectedKey, visible, drill, setDrill, setBoxFocus, onFollowKey: followNew,
+    archiveFolded: sectionFolds.isFolded('archived'),
     has: { todoItems: lists.todoItems, prRows: lists.prRows, held, activeSessions, archivedSelected, chosenLane, preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id },
   });
   useKeepSelection(view, selected?.key);
