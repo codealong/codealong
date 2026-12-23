@@ -18,12 +18,23 @@
   check('Team in the sidebar with the global toolbar intact', !!button('Team') && !!q('.ca-search') && !!q('.ca-win-bar-end .ca-barplace') && !q('.ca-team-toggle') && !!q('.ca-win-body.is-boardless .ca-team'));
   check('one room per person', all('.ca-team-chat').length === 3 && !button('Laptop'));
   check('only the root in the channel', !q('.ca-team-messages').textContent.includes('add a test'));
-  check('threads with unseen replies are marked', q('.ca-team-replies').textContent.includes('Unread'));
+  check('threads with unseen replies say how many', q('.ca-team-replies').textContent.includes('1 new'));
+  var yours = q('#ca-team-msg-hello'), theirs = q('#ca-team-msg-yes');
+  var words = function (post) { return post.querySelector('p').getBoundingClientRect(); };
+  check('your messages are at the right, theirs across from them under their name', yours.classList.contains('is-yours') && !yours.querySelector('.ca-team-face') &&
+    theirs.querySelector('.ca-team-by strong').textContent === 'Sam' && words(yours).left > words(theirs).left && words(yours).right > words(theirs).right);
+  var linked = yours.querySelector('.ca-team-attachment');
+  check('a linked PR is one line, with its checks', linked.textContent.includes('#84') && linked.textContent.includes('1 check running') && linked.getBoundingClientRect().height < 32);
+  var field = q('.ca-team-main .ca-team-box .ca-composer-field').getBoundingClientRect();
+  check('the box is as wide as the conversation over it', Math.abs(field.right - words(yours).right) < 2 && Math.abs(field.left - words(theirs).left) < 2);
   var draft = q('.ca-team-main textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, 'Keep this');
   draft.dispatchEvent(new Event('input', {bubbles: true}));
   q('.ca-team-replies').click();
   await waitFor('.ca-team-detail textarea');
+  var bar = q('.ca-team-main > .ca-listbar').getBoundingClientRect(), strip = q('.ca-team-detail > .ca-reply-queue').getBoundingClientRect();
+  check('the bar and the thread’s strip end on one line', Math.abs(bar.bottom - strip.bottom) < 0.6, bar.height + ' and ' + strip.height);
+  check('the thread says who’s in it', q('.ca-team-detail .ca-teampane-meta').textContent.includes('2 replies'));
   check('replies in the thread panel', q('.ca-team-detail').textContent.includes('add a test'));
   var reply = q('.ca-team-detail textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reply, 'Thanks! @sam');
@@ -194,8 +205,7 @@
   check('one shared PR with both owners and checks in PRs', prs.length === 1 &&
     ['#84', 'Alex', 'Sam', '4 passed'].every(function (s) { return prs[0].textContent.includes(s); }));
   prs[0].querySelector('button').click();
-  await waitFor(function () { return q('.ca-team-head')?.textContent.includes('#84'); });
-  check('opens the right discussion', q('.ca-team-head').textContent.includes('Kestrel'));
+  await waitFor(function () { return q('.ca-team-main .ca-team-heading')?.textContent.includes('#84'); });
   check('its box is a reply box, with no native menus', !!q('.ca-team-main .ca-team-box .ca-composer-field') &&
     !q('.ca-team-main .ca-team-box select') && !!q('.ca-team-main .ca-team-box .ca-composer-send'));
   await choose('Comment', 'Looks good');

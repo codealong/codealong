@@ -27,7 +27,7 @@ export function byDay(rows: TeamRow[], now: number): Day[] {
 }
 
 /** What a conversation is, as its row and its panel mark it: a channel's #, a person's face, a PR. */
-export function TopicMark({ room, topic }: { room: RoomProps; topic: TeamTopic }) {
+export function TopicMark({ room, topic }: { room: Pick<RoomProps, 'view'>; topic: TeamTopic }) {
   if (topic.kind === 'direct') return <Face view={room.view} id={topic.to} />;
   if (topic.kind === 'channel') return <span className="ca-teamrow-hash" aria-hidden="true">#</span>;
   return <Icon name={topic.kind === 'pull' ? 'pr' : 'terminal'} size={14} />;

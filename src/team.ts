@@ -380,6 +380,15 @@ function conversationRows(v: TeamView, messages: TeamMessage[], byId: Map<string
   return rows;
 }
 
+/** What a shared PR's checks come to, in words: what fails, else what still runs, else that they
+ *  pass. Nothing where it has none. */
+export function checksSaid(pr: Pick<SharedPull, 'passed' | 'failed' | 'pending'>): string | null {
+  const checks = (n: number, one: string, many: string) => `${n} ${n === 1 ? `check ${one}` : `checks ${many}`}`;
+  if (pr.failed) return checks(pr.failed, 'fails', 'fail');
+  if (pr.pending) return checks(pr.pending, 'running', 'running');
+  return pr.passed ? checks(pr.passed, 'passes', 'pass') : null;
+}
+
 /** The day a list puts a message under: Today, Yesterday, the weekday for the week before, then its date. */
 export function dayLabel(at: number, now: number): string {
   const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);

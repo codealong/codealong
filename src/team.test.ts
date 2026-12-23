@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { assigneeChoices, audience, canPost, computers, contact, dayLabel, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { assigneeChoices, audience, canPost, checksSaid, computers, contact, dayLabel, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -311,5 +311,14 @@ describe('project discussions', () => {
     other.post.reply = post.post.reply = first.id;
     v.messages = [first, other, post];
     expect(threadsOf(v).discussions.map((g) => g.root.id)).toEqual(['secret', 'other', 'public']);
+  });
+});
+
+describe('checksSaid', () => {
+  it('says what fails, else what runs, else that they pass', () => {
+    expect(checksSaid({ passed: 3, failed: 1, pending: 2 })).toBe('1 check fails');
+    expect(checksSaid({ passed: 3, failed: 0, pending: 2 })).toBe('2 checks running');
+    expect(checksSaid({ passed: 11, failed: 0, pending: 0 })).toBe('11 checks pass');
+    expect(checksSaid({ passed: 0, failed: 0, pending: 0 })).toBeNull();
   });
 });

@@ -1,9 +1,14 @@
 // A linked session or thread keeps its own composer beside the conversation.
 // Team administration is a dialog, independent of both panes.
-import { locationOf, online, people, pending, personId, threadsOf, topicKey, topicLabel } from '../team';
+import { locationOf, online, people, pending, person, personId, threadsOf, topicKey, topicLabel } from '../team';
 import type { TeamMessage } from '../types';
+import { ListBar } from './ListBar';
 import { Button, Icon } from './primitives';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
+import { useSaysProject } from './RowEnd';
+import { QueueStrip } from './SessionPanel';
+import { PaneHead, paneTitle, saveButton } from './TeamPane';
+import { TopicMark } from './TeamRows';
 import { TeamThread } from './TeamThread';
 
 export type Room = RoomProps & {
@@ -26,19 +31,18 @@ export function TeamRoom(props: RoomProps) {
   const thread = group && topicKey(locationOf(v, group.root)) === topicKey(to) &&
     (props.place.thread || message !== group.root.id) ? group : undefined;
   const side = detail || thread;
-  const close = () => child ? props.detail(detail) : detail ? props.detail() : open(to);
+  const close = () => detail ? props.detail() : open(to);
+  const shown = detail ?? to;
+  const threaded = child || (detail ? undefined : thread);
   return <div className="ca-team-layout">
     <div className="ca-team-main">
       <Heading {...room} />
       <TeamThread key={topicKey(to)} {...room} topic={to} focus={group?.root.id ?? message} />
     </div>
-    {side && <aside className="ca-team-detail">
-      <header className="ca-team-head">
-        <ProjectTag project={props.project} />
-        <h2>{detail && !child ? topicLabel(v, detail) : 'Thread'}</h2>
-        {!detail && <span>{topicLabel(v, to)}</span>}
-        <Button className="ca-team-end" size="sm" variant="ghost" icon="x" title="Close panel" aria-label="Close panel" onClick={close} />
-      </header>
+    {side && <aside className="ca-team-detail" aria-label={paneTitle(v, shown, threaded)}>
+      <QueueStrip of="this conversation" back={child ? { label: topicLabel(v, shown), onBack: () => props.detail(detail) } : undefined}
+        buttons={threaded ? [saveButton(props, threaded.root.id)] : []} hotkeys={{ onClose: close, next: false }} />
+      <PaneHead room={props} topic={shown} thread={threaded} />
       {detail ? <>
           <div className="ca-team-context" hidden={!!child}><TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /></div>
           {child && <TeamThread key={'thread' + child.root.id} {...room} topic={detail} thread={child} />}
@@ -48,26 +52,29 @@ export function TeamRoom(props: RoomProps) {
   </div>;
 }
 
+/** The bar over a conversation, as over every list: what it is and who's in it, then its tools. */
 function Heading({view: v, project, place: { to }, pick, settings, back, open}: Room) {
+  const saysProject = useSaysProject();
   if (typeof to === 'string') return null;
-  const members = people(v);
+  const members = people(v).length;
   const dm = to.kind === 'direct' && to.to;
   const status = !v.online ? v.replicated ? 'Offline · Saved here' : 'Offline · Messages will wait' :
     dm ? online(v, dm) ? 'Online' : 'Offline' : null;
-  return <header className="ca-team-head">
+  return <ListBar>
     <Button size="sm" variant="ghost" icon="chevron-left" aria-label="Back to list" title="Back to list" onClick={back} />
-    <ProjectTag project={project} /><span>/</span>
-    {dm && <Face view={v} id={dm} presence />}
-    <h2>{topicLabel(v, to)}</h2>
-    {status && <span>{status}</span>}
+    <div className="ca-team-heading">
+      {dm ? <Face view={v} id={dm} presence /> : <span className="ca-teamrow-mark"><TopicMark room={{ view: v }} topic={to} /></span>}
+      <h2>{topicLabel(v, to).replace(/^#/, '')}</h2>
+      {status && <span>{status}</span>}
+      {dm ? <span className="ca-team-private"><Icon name="lock" size={12} />Only you and {person(v, dm)}</span> :
+        <button type="button" className="ca-team-count" title="Show members" onClick={() => settings()}>{members} {members === 1 ? 'person' : 'people'}</button>}
+      {saysProject && <ProjectTag project={project} />}
+    </div>
     {dm && v.active.map(({member, presence: {looking}}) =>
       personId(v, member) === dm && looking && looking.kind !== 'direct' &&
       <Button key={member} size="sm" variant="ghost" icon="arrow-up-right" title={'Follow to ' + topicLabel(v, looking)} onClick={() => open(looking)}>Follow</Button>)}
-    {dm ? <Icon name="lock" size={14} /> : <button type="button" className="ca-team-faces" aria-label="Show members" onClick={() => settings()}>
-      {members.slice(0, 3).map((m) => <Face key={m.id} view={v} id={m.id} />)}<strong>{members.length}</strong>
-    </button>}
-    <Button className="ca-team-search" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" onClick={() => pick('search')} />
-    <Button size="sm" variant="ghost" icon="pencil" title="New message" aria-label="New message" onClick={() => pick('compose')} />
+    <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" onClick={() => pick('search')} />
     <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => settings()}>{pending(v) || null}</Button>
-  </header>;
+    <Button className="ca-listbar-add" size="sm" variant="ghost" icon="plus" title="New message" aria-label="New message" onClick={() => pick('compose')}>New message</Button>
+  </ListBar>;
 }

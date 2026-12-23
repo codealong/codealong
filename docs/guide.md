@@ -7167,8 +7167,8 @@ direct messages. Its team choice narrows the list
 without changing the project selected elsewhere in the app. Expand a project in the
 sidebar to see its channels and direct messages. **New message** groups destinations by
 project. A conversation, its replies and saved messages always belong to one team, even
-if the same people share another project. On a conversation's own page, the arrow beside the project
-name goes back to the filtered list. Unsent drafts stay in this window while you switch conversations.
+if the same people share another project. On a conversation's own page, the arrow at the start
+of its bar goes back to the filtered list. Unsent drafts stay in this window while you switch conversations.
 
 Opening the combined list leaves messages unread and shares no viewing activity. The
 Team badge includes unread messages and pending requests. **Mark all read**, the tick over the list,
@@ -7505,6 +7505,8 @@ Use a build with team todos on each computer to plan together.
   and tells the people you named. Sending to the agent alone never creates a team message. The
   ordinary conversation sharing setting still applies to the prompt.
 
+- A conversation reads as a session's does: your messages are at the right, everyone else's under
+  their name, and the session or pull request one links is a line under it with its status or checks.
 - Pick a channel or a person in the sidebar. **Enter** sends, **Shift+Enter**
   adds a line. Hover over a message to reply in a side panel, react or save it on this
   computer. **Threads** lists discussions with replies. The magnifying glass searches

@@ -20,7 +20,7 @@
   var said = await waitFor(function () { return q('#ca-team-reply-answer'); });
   check('a bot’s answer is the bot’s, as its owner’s bot', said.querySelector('.ca-team-by strong').textContent === 'Triage' &&
     said.querySelector('.ca-team-by').textContent.includes('Sam’s bot') && said.querySelector('.ca-team-face.is-bot').textContent === '🦉');
-  check('it names who asked', said.querySelector('.ca-team-text p').textContent.indexOf('@You') === 0);
+  check('it names who asked', said.querySelector('p').textContent.indexOf('@You') === 0);
   check('the bot asked is picked out in the question', q('#ca-team-msg-ask strong.is-bot').textContent === '@Triage');
 
   var box = q('.ca-team-main textarea');
@@ -58,7 +58,7 @@
   button('All').click();
   var row = await waitFor(function () { return all('.ca-teamrow').find(function (b) { return b.textContent.includes('Ready for a look'); }); });
   row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
-  await waitFor(function () { return q('.ca-team-head') && q('.ca-team-head').textContent.includes('#84'); });
+  await waitFor(function () { return q('.ca-team-main .ca-team-heading') && q('.ca-team-main .ca-team-heading').textContent.includes('#84'); });
   box = q('.ca-team-main textarea');
   type(box, 'Ask @');
   await waitFor(function () { return listed().length > 0; });

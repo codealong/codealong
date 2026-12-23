@@ -8,13 +8,14 @@ import { botAnswer, sharedBots, teamBots, withoutCopy, type MentionBot } from '.
 import { answeredBy, learnedIn, useTeamBots } from '../teamBots';
 import { openBotDialog, openTeamBot } from '../botDialog';
 import { useLatest } from '../latest';
-import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, person, personId, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
+import { agoPhrase } from '../format';
+import { audience, canPost, checksSaid, computers, contact, dayLabel, draftFrom, messagesFor, mine, person, personId, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
 import type { BotItem, PostAction, TeamBot, TeamMemory, TeamMessage, TeamTopic, TeamView } from '../types';
 import { BotMark, Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
-import { BoxText, Button, cx, Icon, Select, STATUS_WORD } from './primitives';
+import { BoxText, Button, cx, Icon, PR_ICON, PR_WORD, Select, StatusGlyph } from './primitives';
 import { useDismiss } from './useDismiss';
 
 type Props = Room & { topic: TeamTopic; focus?: string; thread?: Discussion };
@@ -243,13 +244,13 @@ function Attachment({room, link}: {room: Props; link: TeamTopic}) {
   const pr = pulls.get(topicKey(link))?.pr;
   const tree = trees.find((w) => link.kind === 'session' ? w.owner === link.owner && w.tree.sessions.some((s) => s.id === link.id) :
     link.kind === 'pull' && w.tree.repo === link.repo && w.tree.pr?.number === link.number);
-  const label = link.kind === 'session' ? 'Session' : link.kind === 'pull' ? 'Pull request' : 'Channel';
-  const status = session ? STATUS_WORD[session.status] : pr ? pr.failed ? 'Checks failed' : pr.pending ? 'Checks pending' : pr.passed ? 'Checks passed' : pr.state : '';
+  const branch = tree?.tree.branch;
+  const more = link.kind === 'session' ? [person(v, link.owner), branch] : link.kind === 'pull' ? [link.repo, pr && (checksSaid(pr) ?? PR_WORD[pr.state])] : [];
   return <button className="ca-team-attachment" type="button" onClick={() =>
     link.kind !== 'pull' || topicKey(room.place.to) === topicKey(link) ? open(link) : detail(link)}>
-    <Icon name={session ? 'terminal' : pr ? 'pr' : 'link'} size={16} />
-    <span><strong>{session?.title || topicLabel(v, link)}</strong><span>{label}{tree?.tree.branch && ' · ' + tree.tree.branch}</span></span>
-    {status && <span>{status}</span>}<Icon name="chevron-right" size={14} />
+    {session ? <StatusGlyph status={session.status} /> : <Icon name={pr ? pr.failed ? 'pr-failing' : PR_ICON[pr.state] : 'link'} size={14} />}
+    <strong>{session?.title || (link.kind === 'pull' ? `#${link.number}` : topicLabel(v, link))}</strong>
+    {more.some(Boolean) && <span>{more.filter(Boolean).join(' · ')}</span>}
   </button>;
 }
 
@@ -264,7 +265,9 @@ function Learned({entries, bot, bots}: {entries: TeamMemory[]; bot: TeamBot; bot
     <Icon name="notes" size={12} /><strong>Added to team memory</strong><span>{k.text}</span></button>)}</>;
 }
 
-function Message({room, m, learned, picked, toggle}: {room: Props; m: TeamMessage; learned?: TeamMemory[]; picked: boolean; toggle: () => void}) {
+/** One message: a teammate's under their name, yours at the right as in a session's conversation,
+ *  with when you sent it under it. */
+function Message({room, m, now, learned, picked, toggle}: {room: Props; m: TeamMessage; now: number; learned?: TeamMemory[]; picked: boolean; toggle: () => void}) {
   const {view: v, topic, focus, thread, change, busy, reply, groups, saved, save} = room;
   const {post: p, id} = m;
   const group = groups.byId.get(id)!;
@@ -276,37 +279,40 @@ function Message({room, m, learned, picked, toggle}: {room: Props; m: TeamMessag
     if (to) void change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to}}});
   };
   const count = group.replies.length;
-  const unread = group.replies.some((r) => v.unread.includes(r.id));
+  const fresh = group.replies.filter((r) => v.unread.includes(r.id)).length;
   const own = mine(v, m.author);
+  // Which of their computers, where they have more than one, unless it's named as they are.
   const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 && v.members.find((d) => d.id === contact(v, m));
   const enabled = canPost(v, topic) && p.action !== 'resolve';
   // A bot's answer is the bot's, on the computer of the person whose bot it is.
   const bot = botAnswer(m);
   const shared = answeredBy(useTeamBots(), bot?.id ?? '-');
-  return <article className={cx('ca-team-post', (picked || focus === id && !thread) && 'is-selected')} id={(thread ? 'ca-team-reply-' : 'ca-team-msg-') + id}>
-    {bot ? <BotMark view={v} id={bot.id} emoji={shared?.emoji} /> : <Face view={v} id={m.author} />}
-    <div className="ca-team-text">
-      <div className="ca-team-by">
-        <strong>{bot ? bot.name : own ? 'You' : person(v, m.author)}</strong>
-        {bot && <span>{(own ? 'Your ' : person(v, m.author) + '’s ') + (shared ? 'copy' : 'bot')}</span>}
-        {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
-        <time title={new Date(m.at).toLocaleString()}>{v.queued.includes(id) ? 'Queued' : time(m)}</time>
-        {saved.includes(id) && <Icon name="pin" size={13} />}
-        {p.action !== 'discuss' && <strong>{ACTION[p.action]}</strong>}
-        {group.resolved && !thread && 'Resolved'}
-      </div>
-      <p><MentionText view={v} post={p} /></p>
-      {p.link && <Attachment room={room} link={p.link} />}
-      {shared && learned && <Learned entries={learned} bot={shared} bots={room.bots} />}
-      {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
-        <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.some((x) => mine(v, x))}
-          disabled={!enabled || busy || ids.some((x) => mine(v, x))} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
-      {!thread && count > 0 && <button type="button" className="ca-team-replies" onClick={() => reply(m)}>
-        {Array.from(new Set(group.replies.map((r) => r.author))).slice(0, 3).map((id) => <Face key={id} view={v} id={id} />)}
-        <strong>{count} {count === 1 ? 'reply' : 'replies'}</strong> {unread ? <strong>Unread</strong> : 'Last reply ' + time(group.replies[count - 1])}
-        <Icon name="chevron-right" size={12} />
-      </button>}
-    </div>
+  const yours = own && !bot;
+  const by = <div className="ca-team-by">
+    {!yours && <>{bot ? <BotMark view={v} id={bot.id} emoji={shared?.emoji} /> : <Face view={v} id={m.author} />}
+      <strong>{bot ? bot.name : person(v, m.author)}</strong></>}
+    {bot && <span>{(own ? 'Your ' : person(v, m.author) + '’s ') + (shared ? 'copy' : 'bot')}</span>}
+    {via && via.name !== person(v, topic.to) && <span>{own ? 'To ' : 'From '}{via.name}</span>}
+    {p.action !== 'discuss' && <strong>{ACTION[p.action]}</strong>}
+    {group.resolved && !thread && <span>Resolved</span>}
+    {saved.includes(id) && <Icon name="pin" size={13} title="Saved" />}
+    <time title={new Date(m.at).toLocaleString()}>{v.queued.includes(id) ? 'Queued' : agoPhrase(m.at, now)}</time>
+  </div>;
+  return <article className={cx('ca-team-post', yours && 'is-yours', (picked || focus === id && !thread) && 'is-selected')} aria-label={yours ? 'You' : bot?.name ?? person(v, m.author)} id={(thread ? 'ca-team-reply-' : 'ca-team-msg-') + id}>
+    {!yours && by}
+    <p><MentionText view={v} post={p} /></p>
+    {p.link && <Attachment room={room} link={p.link} />}
+    {shared && learned && <Learned entries={learned} bot={shared} bots={room.bots} />}
+    {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
+      <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.some((x) => mine(v, x))}
+        disabled={!enabled || busy || ids.some((x) => mine(v, x))} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
+    {!thread && count > 0 && <button type="button" className="ca-team-replies" onClick={() => reply(m)}>
+      {Array.from(new Set(group.replies.map((r) => r.author))).slice(0, 3).map((id) => <Face key={id} view={v} id={id} />)}
+      <strong>{count} {count === 1 ? 'reply' : 'replies'}</strong>
+      {fresh > 0 && <span className="ca-team-fresh">{fresh} new</span>}
+      <span>{agoPhrase(group.replies[count - 1].at, now)}</span>
+    </button>}
+    {yours && by}
     <div className="ca-team-tools">
       {enabled && <>
         <ReactMenu disabled={busy} taken={(r) => !!chips?.get(r)?.some((x) => mine(v, x))} react={(r) => send(r)} />
@@ -317,15 +323,6 @@ function Message({room, m, learned, picked, toggle}: {room: Props; m: TeamMessag
       <Button variant="ghost" size="sm" icon="check" title="Select for draft" aria-label="Select for draft" aria-pressed={picked} onClick={toggle} />
     </div>
   </article>;
-}
-
-function time(m: TeamMessage) {
-  return new Date(m.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-}
-
-function day(m: TeamMessage) {
-  const date = new Date(m.at);
-  return date.toDateString() === new Date().toDateString() ? 'Today' : date.toLocaleDateString();
 }
 
 export function TeamThread(props: Props) {
@@ -370,6 +367,8 @@ export function TeamThread(props: Props) {
 
   const shared = useTeamBots();
   const learned = thread ? learnedIn(shared, thread.root.id, messages, (m) => botAnswer(m)?.id ?? null, (computer, who) => personId(v, computer) === who) : undefined;
+  const now = Date.now();
+  const day = (m: TeamMessage) => dayLabel(m.at, now);
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
     {!thread && topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
@@ -379,10 +378,9 @@ export function TeamThread(props: Props) {
     }}>
       {!messages.length && <p>Start the discussion here.</p>}
       {messages.map((m, i) => <div key={m.id}>
-        {thread && i === 1 && <div className="ca-team-divider">{thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}</div>}
         {!thread && (!i || day(messages[i - 1]) !== day(m)) && <div className="ca-team-divider">{day(m)}</div>}
         {firstNew === m.id && <div className="ca-team-divider is-new">New</div>}
-        <Message room={props} m={m} learned={learned?.get(m.id)} picked={picked.includes(m.id)} toggle={() => setPicked(picked.includes(m.id) ? picked.filter((x) => x !== m.id) : [...picked, m.id])} />
+        <Message room={props} m={m} now={now} learned={learned?.get(m.id)} picked={picked.includes(m.id)} toggle={() => setPicked(picked.includes(m.id) ? picked.filter((x) => x !== m.id) : [...picked, m.id])} />
       </div>)}
     </div>
     {picked.length > 0 && <div className="ca-team-line">{picked.length} selected
