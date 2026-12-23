@@ -1325,11 +1325,16 @@ line has), at the nearest match in its conversation, the keyboard staying where 
 A right-click on a message has Copy message, which copies it as it was written, Markdown and all,
 and Copy for what you'd selected in it; in the peek, the notch, the waiting window and a kept
 session, the session's own menu follows. Code blocks have Copy on hover, and a shell block in a
-reply (`bash`, `sh`, `zsh`…) or a command the agent ran has Run beside it: that runs the commands
+reply (`bash`, `sh`, `zsh`…), in a pending question, plan, or bot-ask card, or in a command the
+agent ran has Run beside it: that runs the commands
 without their comments in a terminal under the session, or a new tab of your terminal app, where
 the session works or where the command ran, as `!` in the session's box does (*Replying*), and once they end the session is told the folder they ran in and what they
 printed, whatever its harness: an agent that writes a command for you to run wants what it prints
-(a sign-in, a script it can't run itself). In Codealong's own terminal, Run after Run, and `!` after
+(a sign-in, a script it can't run itself). If a command finishes while a non-hosted session still
+waits at an open question, plan, or approval prompt, Codealong holds what it printed until you
+answer the prompt and then sends it. Tool-call approval inputs (where Allow runs the command),
+unapproved or held peer messages, and side conversations (which the session never sees) keep Copy
+alone. In Codealong's own terminal, Run after Run, and `!` after
 `!`, go to one shell of the session's, a tab in its drawer, so a `cd` or a variable set in one step
 holds in the next: Run's tooltip names the folder that shell is in, and ⌥-click runs it in a new tab
 in the session's worktree instead (a command the agent ran in another folder gets a new tab there).

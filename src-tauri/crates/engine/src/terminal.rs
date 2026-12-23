@@ -1521,6 +1521,31 @@ pub fn report_ended(
     });
 }
 
+/// Marker written to `WAITS` when a run waits on its non-hosted session's open prompt rather than
+/// on a bot move (`bots/home.rs` reads any other `waited` value as a bot id).
+const WAITS_ON_PROMPT: &str = ":prompt";
+
+/// Whether a non-hosted session sits at a prompt (`send::waits_on_you`) where sending a run's
+/// output would fail with `WaitsOnItsUser` and lose the report once `REPORTED` is written.
+pub(crate) fn session_waits_on_prompt(board: &crate::model::Board, key: &str) -> bool {
+    board.session(key).is_some_and(|(_, s)| !s.hosted && crate::send::waits_on_you(s))
+}
+
+/// Whether what a command you ran printed goes to its session now (`report_ended`): waits while
+/// its bot moves and drops once that bot has moved away (`bots/home.rs`), and waits while a
+/// non-hosted session still sits at an open prompt (`session_waits_on_prompt`).
+pub(crate) fn report_hold_for(support_dir: &Path, kept_by: Option<String>, waits_prompt: bool, waited: Option<&str>) -> Hold {
+    let bot_waited = waited.filter(|w| *w != WAITS_ON_PROMPT);
+    match crate::bots::home::report_hold(support_dir, kept_by, bot_waited) {
+        Hold::Tell => {}
+        hold => return hold,
+    }
+    if waits_prompt {
+        return Hold::Wait(WAITS_ON_PROMPT.into());
+    }
+    Hold::Tell
+}
+
 /// Whether what a run printed goes to its session now (`report_ended`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hold {
@@ -2106,6 +2131,73 @@ mod tests {
         assert_eq!(told.borrow().len(), 1, "the bot moved away: its session here isn't told");
         assert!(dir("run-test-held-moved").join(REPORTED).exists(), "nor asked again");
         assert!(to_report().iter().any(|r| r.run.id == "run-test-held-moved" && r.dropped));
+        to_report().retain(|r| r.run.session != key);
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// A command run from a yellow question or plan card on a non-hosted session often ends before
+    /// the card is answered: `send::ensure_not_waiting` would refuse it while the prompt is up, so
+    /// the report waits (`WAITS_ON_PROMPT`) instead of being dropped, and goes once the prompt is
+    /// answered. Hosted sessions and prose-only asks aren't held, and the prompt marker is never
+    /// passed as a bot id to `bots::home::report_hold`.
+    #[test]
+    fn what_a_run_printed_waits_while_a_non_hosted_session_waits_at_a_prompt() {
+        let scratch = crate::fixtures::scratch("terminal-prompt-hold");
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let support = scratch.join("support");
+        let _ = std::fs::create_dir_all(&support);
+        let key = "claude:claude:terminal-prompt-hold-test";
+        let run = Run { id: "run-prompt-held".into(), session: key.into(), command: "npm test".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: 1_000, reports: true, ..Default::default() };
+        write_folder(&dir(&run.id), &run, Duration::ZERO).unwrap();
+        std::fs::write(dir(&run.id).join(EXIT), "0\n").unwrap();
+        report(&run, true);
+
+        let board_with = |s: Session| crate::model::Board { lanes: vec![crate::fixtures::lane("/p/app", vec![s])], ..Default::default() };
+        let waiting = Session { status: Status::Needs, hosted: false, asks: false, last_prompt_at: 400, ..crate::fixtures::session(key) };
+        let hosted_waiting = Session { hosted: true, ..waiting.clone() };
+        let prose_ask = Session { asks: true, ..waiting.clone() };
+        let answered = Session { status: Status::Working, ..waiting.clone() };
+
+        assert!(session_waits_on_prompt(&board_with(waiting.clone()), key));
+        assert!(!session_waits_on_prompt(&board_with(hosted_waiting), key), "hosted sessions queue user messages over ACP");
+        assert!(!session_waits_on_prompt(&board_with(prose_ask), key), "prose-only asks don't block sends");
+        assert!(!session_waits_on_prompt(&board_with(answered.clone()), key));
+
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |s: &RunStatus, text: String| {
+            told.borrow_mut().push((s.run.id.clone(), text));
+            true
+        };
+        let hold_on = |board: &crate::model::Board, kept_by: Option<String>| {
+            let waits_prompt = session_waits_on_prompt(board, key);
+            move |_k: &str, waited: Option<&str>| report_hold_for(&support, kept_by.clone(), waits_prompt, waited)
+        };
+
+        let waiting_board = board_with(waiting.clone());
+        tell_if_ended(&run.id, &hold_on(&waiting_board, None), &tell);
+        assert!(told.borrow().is_empty(), "held while the prompt card is still open");
+        assert!(!dir(&run.id).join(REPORTED).exists(), "not marked reported while held");
+        assert_eq!(std::fs::read_to_string(dir(&run.id).join(WAITS)).unwrap(), WAITS_ON_PROMPT);
+        let mut shown = waiting.clone();
+        overlay_yours(&mut shown, 2_000);
+        assert_eq!(shown.status, Status::Needs, "session stays on its prompt while held");
+
+        // Second tick reads `WAITS = ":prompt"` and keeps holding without treating it as a bot id.
+        tell_if_ended(&run.id, &hold_on(&waiting_board, None), &tell);
+        assert!(told.borrow().is_empty());
+
+        // If a bot keeping the session has since moved away (gone in bots/home journal), drop wins
+        // over the prompt marker even when `waited` holds `WAITS_ON_PROMPT`.
+        std::fs::write(support.join("bot-moves.json"), r#"{"gone":["b-gone"]}"#).unwrap();
+        assert_eq!(report_hold_for(&support, Some("b-gone".into()), true, Some(WAITS_ON_PROMPT)), Hold::Drop);
+
+        // Once the prompt is answered, the held output is delivered and marked reported.
+        let answered_board = board_with(answered);
+        tell_if_ended(&run.id, &hold_on(&answered_board, None), &tell);
+        assert_eq!(told.borrow().len(), 1);
+        assert!(told.borrow()[0].1.contains("exit 0"), "{}", told.borrow()[0].1);
+        assert!(dir(&run.id).join(REPORTED).exists());
+
         to_report().retain(|r| r.run.session != key);
         TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }

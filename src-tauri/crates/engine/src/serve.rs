@@ -407,11 +407,11 @@ pub fn start() -> Result<Ctx, String> {
     {
         let (board, asked, bots) = (engine.clone(), engine.clone(), engine.clone());
         let tellable = move |key: &str| config::current().is_ok_and(|cfg| send::takes_unattended(&asked.board(), &cfg, key));
-        // A bot's session takes nothing while its bot moves: what it printed waits for the move
-        // to end (bots/home.rs `report_hold`).
+        // A bot's session takes nothing while its bot moves (bots/home.rs `report_hold`), and a
+        // non-hosted session waiting at a prompt refuses sends until you answer (`report_hold_for`).
         let hold = move |key: &str, waited: Option<&str>| {
-            let kept_by = bots.read(|b| crate::bots::keeping(b, key).map(|bot| bot.id.clone()));
-            crate::bots::home::report_hold(&config::support_dir(), kept_by, waited)
+            let (kept_by, waits_prompt) = bots.read(|b| (crate::bots::keeping(b, key).map(|bot| bot.id.clone()), terminal::session_waits_on_prompt(b, key)));
+            terminal::report_hold_for(&config::support_dir(), kept_by, waits_prompt, waited)
         };
         terminal::report_ended(move || board.read(|b| !b.loading), tellable, hold, move |run, text| {
             let command = util::one_line(&run.run.command, 60);
