@@ -8,7 +8,7 @@
 use serde::Serialize;
 
 use crate::config::{
-    check_effort_level, check_harnesses_with, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
+    check_boundaries, check_effort_level, check_harnesses_with, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
     terminal_profiles, valid_model, valid_reviewer, AccountCfg, AsideProfile, Config, Profile, ShortcutsCfg, SoundsCfg,
     DEFAULT_DEVICES_PORT, HARNESSES, MAX_SEARCH_DAYS, MEETING_COUNTDOWN_MAX, MEETING_LEAD_MAX, TELL_EVERY_MIN,
 };
@@ -169,6 +169,7 @@ pub fn check_repos(cfg: &Config) -> std::result::Result<(), String> {
 pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
     check_accounts_with(&cfg.accounts, &efforts_of)?;
     check_harnesses_with(&cfg.harnesses, &efforts_of)?;
+    check_boundaries(cfg)?;
     check_routing_with(cfg, &efforts_of)?;
     check_projects(&cfg.projects)?;
     check_transcript_archive(cfg)?;
@@ -1242,60 +1243,52 @@ start = \" terminal \"
         assert_eq!(parse(&out).unwrap(), unset);
     }
 
-    /// A boundary group may sit inside another, every one of its members in it, in either order;
-    /// two with the same members are one boundary under two names, the first listed the outer.
-    /// Two that only partly overlap are refused, and so is a decision model named on the inner
-    /// one, since the outer one's reads its members' sessions (boundary.rs `group_of`).
+    /// Boundaries are disjoint sets of accounts; any routing group whose members sit inside a
+    /// boundary saves cleanly, overlapping boundaries are refused, and a routing group that shares
+    /// a boundary's name must keep all its members inside that boundary.
     #[test]
-    fn a_boundary_group_may_sit_inside_another() {
+    fn boundaries_are_disjoint_and_round_trip() {
         let mut cfg = full();
         for name in ["atlas-team", "kestrel-team", "orbit-team"] {
             cfg.accounts.push(AccountCfg { name: name.into(), home: format!("~/.{name}"), ..cfg.accounts[0].clone() });
         }
-        let boundary = |name: &str, members: &[&str]| RoutingGroupCfg {
+        let boundary = |name: &str, accounts: &[&str]| BoundaryCfg {
             name: name.into(),
-            members: members.iter().map(|m| GroupMemberCfg { account: (*m).into(), ..GroupMemberCfg::default() }).collect(),
-            boundary: true,
-            ..RoutingGroupCfg::default()
+            accounts: accounts.iter().map(|a| (*a).into()).collect(),
+            ..BoundaryCfg::default()
         };
-        let outer = boundary("northwind", &["atlas-team", "kestrel-team", "codex"]);
-        let inner = boundary("northwind-claude", &["atlas-team", "kestrel-team"]);
-        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            cfg.routing.groups = groups;
-            assert_eq!(check(&cfg), Ok(()));
-            // Settings saves through the same check (`save_with`), and it reads back as it was.
-            let out = with_config(&render(&full()), &cfg).unwrap();
-            assert_eq!(parse(&out).unwrap(), cfg);
-        }
-        cfg.routing.groups = vec![outer.clone(), boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"])];
-        assert_eq!(check(&cfg), Ok(()), "the same members");
-        // Inside, and an inner one inside that.
-        cfg.routing.groups = vec![boundary("northwind-atlas", &["atlas-team"]), inner.clone(), outer.clone()];
-        assert_eq!(check(&cfg), Ok(()), "three deep");
+        let member = |a: &str| GroupMemberCfg { account: a.into(), ..GroupMemberCfg::default() };
+        cfg.boundaries = vec![boundary("northwind", &["atlas-team", "kestrel-team", "codex"])];
+        cfg.routing.groups = vec![
+            RoutingGroupCfg { name: "northwind".into(), members: vec![member("atlas-team"), member("kestrel-team"), member("codex")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("atlas-team"), member("kestrel-team")], ..RoutingGroupCfg::default() },
+        ];
+        assert_eq!(check(&cfg), Ok(()));
+        let out = with_config(&render(&full()), &cfg).unwrap();
+        assert_eq!(parse(&out).unwrap(), cfg);
 
-        cfg.routing.groups = vec![outer.clone(), boundary("orbit", &["kestrel-team", "orbit-team"])];
+        // Two boundaries sharing an account are refused.
+        cfg.boundaries.push(boundary("orbit", &["kestrel-team", "orbit-team"]));
         assert_eq!(
             check(&cfg).unwrap_err(),
-            "kestrel-team is in two boundary groups, northwind and orbit, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it."
+            "kestrel-team is in two boundaries, northwind and orbit: each account can belong to at most one boundary."
         );
+        cfg.boundaries.pop();
 
-        // The outer one names the model; the inner one goes by it, its own line saying no other.
-        let says = |g: &RoutingGroupCfg, d: Option<&str>| RoutingGroupCfg { decisions: d.map(String::from), ..g.clone() };
-        cfg.decisions.models = vec![DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
-        for (o, i) in [(Some("none"), None), (None, Some("jev")), (Some("none"), Some("none")), (Some("luna"), Some("luna"))] {
-            cfg.routing.groups = vec![says(&inner, i), says(&outer, o)];
-            assert_eq!(check(&cfg), Ok(()), "{o:?} {i:?}");
-        }
-        for (o, i) in [(None, Some("none")), (Some("none"), Some("jev")), (Some("luna"), Some("none"))] {
-            cfg.routing.groups = vec![says(&inner, i), says(&outer, o)];
-            assert_eq!(
-                check(&cfg).unwrap_err(),
-                "Routing group northwind-claude is inside the boundary group northwind, whose decision model reads its members' sessions, so it names no other: take out its decisions line.",
-                "{o:?} {i:?}"
-            );
-        }
-        cfg.routing.groups = vec![outer.clone(), says(&boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"]), Some("none"))];
-        assert!(check(&cfg).unwrap_err().starts_with("Routing group northwind-too is inside the boundary group northwind"), "the same members: the second listed is inside");
+        // A routing group sharing a boundary's name cannot include an outside account.
+        cfg.routing.groups[0].members.push(member("orbit-team"));
+        assert!(check(&cfg).unwrap_err().contains("shares the name of boundary northwind"));
+        cfg.routing.groups[0].members.pop();
+
+        // Emblems override accepts "emoji", "none", or one of its own accounts.
+        cfg.boundaries[0].emblems = Some("codex".into());
+        assert_eq!(check(&cfg), Ok(()));
+        cfg.boundaries[0].emblems = Some("emoji".into());
+        assert_eq!(check(&cfg), Ok(()));
+        cfg.boundaries[0].emblems = Some("none".into());
+        assert_eq!(check(&cfg), Ok(()));
+        cfg.boundaries[0].emblems = Some("orbit-team".into());
+        assert!(check(&cfg).unwrap_err().contains("use \"emoji\", \"none\", or one of its own accounts"));
     }
 
     /// A project's `default` is the group Auto starts from there, over `[routing] auto`; it's
@@ -1430,12 +1423,10 @@ start = \" terminal \"
         refused(&cfg, "decisions is \"sol\"");
         cfg.projects[0].decisions = Some("luna".into());
         assert_eq!(check(&cfg), Ok(()));
-        cfg.routing.groups.push(RoutingGroupCfg { name: "work".into(), members: vec![GroupMemberCfg { account: "claude".into(), ..Default::default() }], boundary: true, decisions: Some("sol".into()), ..Default::default() });
-        refused(&cfg, "Routing group work's decisions is \"sol\"");
-        cfg.routing.groups[0].decisions = Some("luna".into());
+        cfg.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["claude".into()], decisions: Some("sol".into()), ..Default::default() });
+        refused(&cfg, "Boundary work's decisions is \"sol\"");
+        cfg.boundaries[0].decisions = Some("luna".into());
         assert_eq!(check(&cfg), Ok(()));
-        cfg.routing.groups[0].boundary = false;
-        refused(&cfg, "only a boundary group");
     }
 
     #[test]

@@ -170,12 +170,12 @@ impl Client {
         let cfg_arc = std::sync::Arc::new(cfg.unwrap_or_default());
         let check_cfg = cfg_arc.clone();
         let mock = move |req: &Request| -> Option<Result<Value, String>> {
-            if let Request::AccountCheck { pid, args, session_var, group } = req {
+            if let Request::AccountCheck { pid, args, session_var, group, boundary } = req {
                 if !answer_account_check {
                     return None;
                 }
                 return Some(
-                    crate::caller::account_check_on_with(&ctx.engine, &check_cfg, *pid, args, session_var.as_deref(), group.as_deref())
+                    crate::caller::account_check_on_with(&ctx.engine, &check_cfg, *pid, args, session_var.as_deref(), group.as_deref(), boundary.as_deref())
                         .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
                 );
             }
@@ -412,7 +412,7 @@ impl Client {
         // Noted only once it's done, so a read after one that failed tries again, never gets
         // the board whole.
         let cfg = self.cfg()?.clone();
-        if !cfg.routing.groups.iter().any(|g| g.boundary) {
+        if !crate::boundary::any(&cfg) {
             self.veiled = Some(HashSet::new());
             return Ok(());
         }
@@ -443,7 +443,7 @@ impl Client {
     /// qualify).
     fn reader_identity(&mut self) -> Result<Option<(crate::boundary::Reader, Option<String>)>> {
         let check = match self.app.is_some() {
-            true => match self.ask_server_within(&check_request(None), CHECK_WAIT) {
+            true => match self.ask_server_within(&check_request(None, None), CHECK_WAIT) {
                 Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).ok(),
                 _ => None,
             },
@@ -535,7 +535,7 @@ impl Client {
         }
         self.board()?;
         let cfg = self.cfg()?.clone();
-        if !cfg.routing.groups.iter().any(|g| g.boundary) {
+        if !crate::boundary::any(&cfg) {
             return Ok(());
         }
         let reader = self.reader()?;
@@ -720,7 +720,7 @@ impl Client {
                 return HashMap::new();
             }
         };
-        let has_boundaries = cfg.routing.groups.iter().any(|g| g.boundary);
+        let has_boundaries = crate::boundary::any(&cfg);
         let (reader, verified_session) = if has_boundaries {
             match self.reader_identity() {
                 Ok(Some((r, s))) => (Some(r), s),
@@ -1082,7 +1082,7 @@ mod tests {
         let cfg = boundary_cfg();
 
         // 1. Server-side `account_check_on_with` identifies the archived running caller with no env hint.
-        let check = account_check_on_with(&engine, &cfg, my_pid, &[], None, Some("authorized")).unwrap();
+        let check = account_check_on_with(&engine, &cfg, my_pid, &[], None, Some("authorized"), None).unwrap();
         assert!(check.found, "archived live agent must not look like a person's terminal");
         assert_eq!(check.how.as_deref(), Some("process"));
         assert_eq!(check.session.as_deref(), Some("claude:claude:arch-caller"));
@@ -1479,10 +1479,9 @@ mod tests {
         //    replaces `self.board` with a newer raw board, both archived AND replacement live
         //    protected excerpts are veiled before `self.veiled` is set.
         let mut cfg = Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         let live_secret = Session { account: "work".into(), excerpt: Some("LIVE SECRET".into()), ..crate::fixtures::session("claude:work:live-s") };
@@ -1531,10 +1530,9 @@ mod tests {
     #[test]
     fn search_text_routes_through_boundary_aware_run_request_for_restricted_agent() {
         let mut cfg = Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         let seen_run = std::rc::Rc::new(std::cell::RefCell::new(None::<(String, Option<String>)>));

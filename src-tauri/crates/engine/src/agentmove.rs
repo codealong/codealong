@@ -1272,13 +1272,11 @@ mod tests {
         let err = pick_mcp_account(&services, &board, &cfg, &s, src, None, "figma", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap_err().to_string();
         assert!(err.contains("already on personal"), "{err}");
 
-        // Boundary group excludes work-roomy and picks work-busy inside the boundary.
-        cfg.routing.groups.push(RoutingGroupCfg {
+        // Boundary excludes work-roomy and picks work-busy inside the boundary.
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "work-only".into(),
-            strategy: RoutingStrategy::Usage,
-            members: vec![GroupMemberCfg { account: "personal".into(), model: String::new(), effort: String::new() }, GroupMemberCfg { account: "work-busy".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            decisions: None,
+            accounts: vec!["personal".into(), "work-busy".into()],
+            ..Default::default()
         });
         let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, true, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap();
         assert_eq!(pick.account, "work-busy");
@@ -1301,8 +1299,6 @@ mod tests {
             name: "slack-team".into(),
             strategy: RoutingStrategy::Usage,
             members: vec![GroupMemberCfg { account: "work".into(), model: "sonnet".into(), effort: String::new() }],
-            boundary: false,
-            decisions: None,
         });
 
         // Opus (the account's default model) is exhausted via a per-model limit, while Sonnet (the

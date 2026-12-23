@@ -137,6 +137,8 @@ pub enum Request {
         session_var: Option<String>,
         #[serde(default)]
         group: Option<String>,
+        #[serde(default)]
+        boundary: Option<String>,
     },
     /// Ask the local user's pager for attention. Only the socket can identify the caller.
     Page { note: Option<String>, check: bool },
@@ -1290,9 +1292,9 @@ where
         Ok(Request::Page { note, check }) => {
             Dispatch::Reply(answered(crate::paging::request(&ctx.engine, crate::os::sock::peer_pid(out), note.as_deref(), check).map_err(crate::util::words)))
         }
-        Ok(Request::AccountCheck { pid, args, session_var, group }) => {
+        Ok(Request::AccountCheck { pid, args, session_var, group, boundary }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
-            Dispatch::Reply(answered(crate::caller::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
+            Dispatch::Reply(answered(crate::caller::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref(), boundary.as_deref())))
         }
         Ok(Request::BrowserAllow) => Dispatch::Reply(answered(crate::devtools::allow::asked(&ctx.engine, crate::os::sock::peer_pid(out)))),
         Ok(Request::BrowserPages { pid, session_var, instance, pages, session, call }) => {
@@ -1544,7 +1546,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::Page { .. } => Reply::err("Paging requires a verified socket caller."),
-        Request::AccountCheck { pid, args, session_var, group } => answered(crate::caller::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
+        Request::AccountCheck { pid, args, session_var, group, boundary } => answered(crate::caller::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref(), boundary.as_deref())),
         Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::devtools::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::BrowserAllow => answered(crate::devtools::allow::asked(engine, None)),

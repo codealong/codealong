@@ -206,7 +206,7 @@ fn alternate_accounts(board: &Board, cfg: &Config, spec: &StartSpec, now: i64) -
 
     // Respect the tightest boundary: caller's boundary, target account's boundary, or project's
     // boundary default. Never suggest an account outside it.
-    let boundary = caller_boundary.or(target_boundary).or_else(|| default_group.filter(|g| g.boundary));
+    let boundary = caller_boundary.or(target_boundary).or_else(|| default_group.and_then(|g| crate::boundary::of_group(cfg, g)));
 
     let has_room = |a: &AccountCfg| -> bool {
         if a.name == spec.account || a.disabled {
@@ -226,10 +226,10 @@ fn alternate_accounts(board: &Board, cfg: &Config, spec: &StartSpec, now: i64) -
 
     if let Some(bg) = boundary {
         return bg
-            .members
+            .accounts
             .iter()
-            .filter_map(|m| cfg.accounts.iter().find(|a| a.name == m.account.trim()))
-            .filter(|a| qualifies(a) && has_room(a))
+            .filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim()))
+            .filter(|a| crate::boundary::qualifies(bg, qualifies(a)) && has_room(a))
             .map(|a| a.name.clone())
             .collect();
     }
@@ -345,12 +345,11 @@ mod tests {
     fn start_error_respects_boundaries_and_suggests_alternate_model_or_roomy_accounts() {
         let mut cfg = Config::default();
         cfg.accounts = vec![acct("claude"), acct("claude2"), acct("claude-work")];
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into()], ..Default::default() }];
         cfg.routing.groups = vec![RoutingGroupCfg {
             name: "authorized".into(),
             strategy: RoutingStrategy::Usage,
             members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            decisions: None,
         }];
         cfg.projects = vec![ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], default: Some("authorized".into()), chrome_profile: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }];
 
@@ -388,20 +387,20 @@ mod tests {
         assert!(!err2.contains("claude-work"), "must not suggest boundary account to non-boundary start: {err2}");
     }
 
-    /// A start refused on a member of a boundary group inside another is offered the accounts with
-    /// room in the outer one, which keeps the member's sessions, whichever is written first: the
-    /// start names an account, not the group it came from.
+    /// A start refused on a member of a boundary is offered the other qualifying accounts with room
+    /// in that boundary, never an account outside it.
     #[test]
     fn start_error_offers_the_outer_boundarys_accounts_with_room() {
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
-        let outer = RoutingGroupCfg { name: "northwind".into(), strategy: RoutingStrategy::Usage, members: vec![member("atlas-team"), member("kestrel-team"), member("orbit-team")], boundary: true, decisions: None };
+        let boundary = crate::config::BoundaryCfg { name: "northwind".into(), accounts: vec!["atlas-team".into(), "kestrel-team".into(), "orbit-team".into()], ..Default::default() };
+        let outer = RoutingGroupCfg { name: "northwind".into(), strategy: RoutingStrategy::Usage, members: vec![member("atlas-team"), member("kestrel-team"), member("orbit-team")] };
         let inner = RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("atlas-team"), member("kestrel-team")], ..outer.clone() };
         let names = ["atlas-team", "kestrel-team", "orbit-team", "solo"];
         let mut b = board_with(vec![limited("claude:atlas-team:s1", Some("session"), NOW - 5 * MIN, Some(NOW + HOUR), Some("opus"))], vec![]);
         b.sign_ins = names.iter().map(|n| crate::signin::SignIn { account: (*n).into(), commercial: true, verified: true, ..Default::default() }).collect();
         let spec = StartSpec { lane_id: "/work".into(), account: "atlas-team".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false };
         for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            let cfg = Config { accounts: names.map(acct).to_vec(), routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
+            let cfg = Config { accounts: names.map(acct).to_vec(), boundaries: vec![boundary.clone()], routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
             let out = check_with_model(&b, "atlas-team", None, NOW).unwrap();
             let err = start_error(&b, &cfg, &spec, &out, NOW);
             assert!(err.contains("kestrel-team, orbit-team have room.") && !err.contains("solo"), "{err}");

@@ -432,7 +432,7 @@ pub(super) fn search(engine: &Handle, c: &Call) -> Result<Value, String> {
     let limit = p.limit.map(|n| n as usize);
     let found = if super::is_restricted(c.from) {
         let cfg = super::cfg()?;
-        if cfg.routing.groups.iter().any(|g| g.boundary) {
+        if crate::boundary::any(&cfg) {
             let (board, archived) = engine.snapshot();
             let reader = super::boundary_reader_for(&cfg, &board, &archived, c.from);
             // Precompute O(1) live session key -> account lookup (home-lane precedence over visitors)

@@ -472,8 +472,8 @@ mod tests {
         let mut bots = b.clone();
         bots.lanes[0].sessions[0].bot = Some(crate::model::SessionBot { id: "b-1".into(), name: "Triage".into(), ..Default::default() });
         assert_eq!(of(&cfg, &bots, &key).unwrap().bot.as_deref(), Some("Triage"));
-        let account = &b.lanes[0].sessions[0].account;
-        cfg.routing.groups = vec![serde_json::from_value(serde_json::json!({ "name": "kept", "boundary": true, "members": [{ "account": account }] })).unwrap()];
+        let account = b.lanes[0].sessions[0].account.clone();
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "kept".into(), accounts: vec![account], ..Default::default() }];
         assert!(of(&cfg, &b, &key).err().unwrap().to_string().contains("boundary"));
     }
 

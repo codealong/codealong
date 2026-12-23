@@ -1121,7 +1121,7 @@ fn boundary_keeper(
     if !is_restricted(from) {
         return Ok(None);
     }
-    if !cfg.routing.groups.iter().any(|g| g.boundary) {
+    if !crate::boundary::any(cfg) {
         return Ok(None);
     }
     let listed = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s);
@@ -1504,11 +1504,10 @@ mod tests {
         assert!(resumed.is_ok() && ran.as_deref() == Some("!ls"), "resumed with its command: {resumed:?}");
         // An agent whose boundary group keeps what it says in is refused as before, not passed on.
         let mut walled = config::Config::default();
-        walled.routing.groups.push(config::RoutingGroupCfg {
+        walled.boundaries.push(config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..config::RoutingGroupCfg::default()
+            accounts: vec!["work".into()],
+            ..config::BoundaryCfg::default()
         });
         let agent = Session { account: "work".into(), ..crate::fixtures::session("claude:work:agent") };
         let with_agent = |agent: Session| Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![session(Status::Idle, over), agent])], bots: vec![item.clone()], ..Default::default() });
@@ -2490,10 +2489,9 @@ mod tests {
             accounts: vec![account("work"), account("personal")],
             ..Default::default()
         };
-        cfg.routing.groups = vec![config::RoutingGroupCfg {
+        cfg.boundaries = vec![config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         }];
         config::write(&cfg).unwrap();
@@ -2578,10 +2576,9 @@ mod tests {
 
         let accounts = ["work", "personal"].map(|name| serde_json::from_value(json!({ "name": name, "harness": "claude", "home": format!("~/{name}") })).unwrap());
         let mut cfg = config::Config { accounts: accounts.into(), ..Default::default() };
-        cfg.routing.groups = vec![config::RoutingGroupCfg {
+        cfg.boundaries = vec![config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         }];
         config::write(&cfg).unwrap();
@@ -2916,10 +2913,9 @@ mod tests {
             chrome_profile: None,
             effort: None,
         });
-        cfg.routing.groups.push(config::RoutingGroupCfg {
+        cfg.boundaries.push(config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         config::write(&cfg).unwrap();
@@ -3485,17 +3481,16 @@ mod tests {
 
     #[test]
     fn boundary_rejects_side_stop_unqueue_and_steer_for_restricted_mac() {
-        use crate::config::{AccountCfg, Config, GroupMemberCfg, RoutingGroupCfg};
+        use crate::config::{AccountCfg, BoundaryCfg, Config};
         use crate::fixtures::{lane, session};
         use crate::model::{Board, Session};
 
         let mut cfg = Config::default();
         cfg.accounts.push(AccountCfg { name: "work".into(), harness: "claude".into(), home: "/tmp/w".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
-        cfg.routing.groups.push(RoutingGroupCfg {
+        cfg.boundaries.push(BoundaryCfg {
             name: "Work".into(),
-            members: vec![GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..RoutingGroupCfg::default()
+            accounts: vec!["work".into()],
+            ..BoundaryCfg::default()
         });
 
         let s = Session { account: "work".into(), ..session("claude:work:secret-1") };
@@ -3550,16 +3545,15 @@ mod tests {
     /// account's.
     #[test]
     fn a_copy_is_in_the_boundary_group_of_the_record_it_shows() {
-        use crate::config::{Config, GroupMemberCfg, RoutingGroupCfg};
+        use crate::config::{BoundaryCfg, Config};
         use crate::fixtures::{lane, session};
         use crate::model::{Board, OriginHow, Session, SessionOrigin};
 
         let mut cfg = Config::default();
-        cfg.routing.groups.push(RoutingGroupCfg {
+        cfg.boundaries.push(BoundaryCfg {
             name: "Work".into(),
-            members: vec![GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..RoutingGroupCfg::default()
+            accounts: vec!["work".into()],
+            ..BoundaryCfg::default()
         });
         let origin = Some(SessionOrigin { key: "claude:work:secret-1".into(), how: OriginHow::Fork });
         let copy = Session { origin, continues: Some("secret-1".into()), ..session("claude:home:copy-1") };

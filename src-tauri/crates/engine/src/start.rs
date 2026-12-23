@@ -592,27 +592,29 @@ fn resolve_group_with(
     places_for: impl Fn(&AccountCfg) -> Option<Vec<Place>>,
 ) -> Option<std::result::Result<GroupPick, String>> {
     let trimmed = name.trim();
-    let default_group;
-    let group = if trimmed.is_empty() || trimmed == "auto" {
-        let auto_name = config::auto_group(cfg, project);
-        if !auto_name.is_empty() {
-            cfg.routing.groups.iter().find(|g| g.name == auto_name)?
+    let synthesized;
+    let group = match trimmed {
+        "" | "auto" => match config::auto_group(cfg, project) {
+            "" => { synthesized = config::RoutingGroupCfg { name: "auto".into(), strategy: config::RoutingStrategy::Usage, members: Vec::new() }; &synthesized }
+            auto_name => cfg.routing.groups.iter().find(|g| g.name == auto_name)?,
+        },
+        _ => if let Some(g) = cfg.routing.groups.iter().find(|g| g.name == trimmed) {
+            g
         } else {
-            default_group = config::RoutingGroupCfg { name: "auto".into(), strategy: config::RoutingStrategy::Usage, members: Vec::new(), ..config::RoutingGroupCfg::default() };
-            &default_group
-        }
-    } else {
-        cfg.routing.groups.iter().find(|g| g.name == trimmed)?
+            synthesized = crate::boundary::as_group(cfg, trimmed)?;
+            &synthesized
+        },
     };
     let usages = board.map(|b| b.usage.as_slice()).unwrap_or(&[]);
     let sessions = board.map(|b| all_sessions(&b.lanes)).unwrap_or_default();
     let recent = board.map(|b| recent_sessions(&b.lanes, reviews_only)).unwrap_or_default();
-    // A boundary group starts only on members whose sign-in qualifies now (boundary.rs).
-    let qualifies = |a: &AccountCfg| qualifies_on(board, a, now);
-    if group.boundary && !cfg.accounts.iter().any(|a| group.members.iter().any(|m| m.account.trim() == a.name) && qualifies(a)) {
-        return Some(Err(format!("no member of the boundary group {} is on a sign-in that qualifies now (`codealong config check` says why)", group.name.trim())));
+    // Commercial boundary accounts qualify only while their sign-in qualifies now (boundary.rs).
+    let qualifies = |a: &AccountCfg| crate::boundary::account_qualifies(cfg, &a.name, qualifies_on(board, a, now));
+    let in_comm_boundary = crate::boundary::of_group(cfg, group).filter(|b| b.require_commercial);
+    if let Some(b) = in_comm_boundary.filter(|_| !cfg.accounts.iter().any(|a| group.members.iter().any(|m| m.account.trim() == a.name) && qualifies(a))) {
+        return Some(Err(format!("no member of the boundary {} is on a sign-in that qualifies now (`codealong config check` says why)", b.name.trim())));
     }
-    let keep = |a: &AccountCfg| keep(a) && (!group.boundary || qualifies(a));
+    let keep = |a: &AccountCfg| keep(a) && (in_comm_boundary.is_none() || qualifies(a));
     let picked = pick_from_group_with(group, cfg, usages, &sessions, &recent, places, model, avoid, now, keep, places_for).ok_or_else(|| format!("no account in {} can start a session there", group.name));
     Some(picked.map(|p| with_auto_model(p, cfg, usages)))
 }
@@ -756,21 +758,18 @@ pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<
 /// no other to start it, it picks as `pick` does.
 #[allow(clippy::too_many_arguments)]
 pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: Option<&str>, place: Option<Place>, model: Option<&str>, effort: Option<&str>, helper: bool, now: i64, home: &Path, except: Option<&str>) -> Result<Pick> {
-    let (account, model, effort) = if account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) {
+    let (account, model, effort) = if account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) || crate::boundary::named(cfg, account).is_some() {
         // A helper without a place goes where it starts out of sight.
         let places = match (place, helper) {
             (Some(p), _) => vec![p],
             (None, true) => OUT_OF_SIGHT.to_vec(),
             (None, false) => Vec::new(),
         };
-        // With no server's board to say where a boundary group's members stand, they're asked
-        // here, for `resolve_group` to find kept.
+        // With no server's board to say where commercial boundary members stand, ask here for `resolve_group`.
         if board.is_none() {
-            let group = if account == "auto" { config::auto_group(cfg, project) } else { account };
-            for m in cfg.routing.groups.iter().filter(|g| g.boundary && g.name.trim() == group).flat_map(|g| &g.members) {
-                if let Some(a) = cfg.accounts.iter().find(|a| a.name == m.account.trim()) {
-                    crate::signin::current(a, now, crate::signin::Ask::IfStale);
-                }
+            let target = if account == "auto" { config::auto_group(cfg, project) } else { account };
+            for name in crate::boundary::target_members(cfg, target).unwrap_or_default().into_iter().filter(|n| crate::boundary::group_of(cfg, n).is_some_and(|b| b.require_commercial)) {
+                if let Some(a) = cfg.accounts.iter().find(|a| a.name == name) { crate::signin::current(a, now, crate::signin::Ask::IfStale); }
             }
         }
         let resolve = |keep: &dyn Fn(&AccountCfg) -> bool| resolve_group(cfg, board, account, project, &places, model, None, false, now, keep);
@@ -2940,10 +2939,11 @@ mod tests {
     /// the board (boundary.rs), and says so when none does.
     #[test]
     fn a_boundary_group_starts_only_on_members_that_qualify() {
-        use config::{GroupMemberCfg, RoutingGroupCfg};
+        use config::{BoundaryCfg, GroupMemberCfg, RoutingGroupCfg};
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = Config { accounts: vec![account("claude", "claude", "/Users/me/.claude", Some("claude")), account("claude2", "claude", "/Users/me/.claude2", Some("claude2"))], ..Config::default() };
-        cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![member("claude"), member("claude2")], ..RoutingGroupCfg::default() }];
+        cfg.boundaries = vec![BoundaryCfg { name: "authorized".into(), accounts: vec!["claude".into(), "claude2".into()], ..BoundaryCfg::default() }];
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude"), member("claude2")], ..RoutingGroupCfg::default() }];
         let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
         let board = Board { sign_ins: vec![signed("claude", false), signed("claude2", true)], ..Board::default() };
         let picked = |cfg: &Config, name: &str, board: &Board| resolve_group(cfg, Some(board), name, None, &[], None, None, false, NOW, |_| true).map(|r| r.map(|p| p.account));
@@ -2953,7 +2953,7 @@ mod tests {
         cfg.routing.auto = "authorized".into();
         assert_eq!(picked(&cfg, "auto", &board), Some(Ok("claude2".to_string())), "as Auto's group too");
         let none = Board { sign_ins: vec![signed("claude", false), signed("claude2", false)], ..Board::default() };
-        assert!(picked(&cfg, "authorized", &none).is_some_and(|r| r.is_err_and(|e| e.starts_with("no member of the boundary group authorized"))));
+        assert!(picked(&cfg, "authorized", &none).is_some_and(|r| r.is_err_and(|e| e.starts_with("no member of the boundary authorized"))));
     }
 
     /// Auto in a project whose `default` names a group starts from that group, and anywhere else
@@ -3009,12 +3009,13 @@ mod tests {
     /// outside every boundary stays outside too.
     #[test]
     fn a_bots_next_session_keeps_to_its_side_of_a_boundary() {
-        use config::{GroupMemberCfg, RoutingGroupCfg};
+        use config::{BoundaryCfg, GroupMemberCfg, RoutingGroupCfg};
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let names = ["kestrel", "atlas", "kestrel-team", "atlas-team"];
         let mut cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), ..Config::default() };
+        cfg.boundaries = vec![BoundaryCfg { name: "northwind".into(), accounts: vec!["kestrel-team".into(), "atlas-team".into()], ..BoundaryCfg::default() }];
         cfg.routing.groups = vec![
-            RoutingGroupCfg { name: "northwind".into(), boundary: true, members: vec![member("kestrel-team"), member("atlas-team")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "northwind".into(), members: vec![member("kestrel-team"), member("atlas-team")], ..RoutingGroupCfg::default() },
             RoutingGroupCfg { name: "mixed".into(), members: names.iter().map(|n| member(n)).collect(), ..RoutingGroupCfg::default() },
         ];
         let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
@@ -3038,28 +3039,29 @@ mod tests {
         assert!(["kestrel", "atlas"].contains(&on(&inside_full, "kestrel-team").as_str()));
     }
 
-    /// A start on a boundary group inside another lands only on its own members whose sign-in
-    /// qualifies, never on the outer one's others, whichever is written first; and a bot's next
-    /// session on it keeps to it, the outer one's members having more room.
+    /// A routing group inside a boundary lands only on its own members whose sign-in qualifies,
+    /// never on the boundary's other accounts; and a bot's next session on it keeps to it, even
+    /// when another account in the boundary has more room.
     #[test]
     fn a_start_on_a_boundary_inside_another_lands_only_on_its_own_members() {
-        use config::{GroupMemberCfg, RoutingGroupCfg};
+        use config::{BoundaryCfg, GroupMemberCfg, RoutingGroupCfg};
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let names = ["atlas-team", "kestrel-team", "orbit-team"];
-        let outer = RoutingGroupCfg { name: "northwind".into(), boundary: true, members: names.iter().map(|n| member(n)).collect(), ..RoutingGroupCfg::default() };
-        let inner = RoutingGroupCfg { name: "northwind-claude".into(), boundary: true, members: vec![member("atlas-team"), member("kestrel-team")], ..RoutingGroupCfg::default() };
+        let boundary = BoundaryCfg { name: "northwind".into(), accounts: names.iter().map(|n| (*n).into()).collect(), ..BoundaryCfg::default() };
+        let outer = RoutingGroupCfg { name: "northwind".into(), members: names.iter().map(|n| member(n)).collect(), ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("atlas-team"), member("kestrel-team")], ..RoutingGroupCfg::default() };
         let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
         let board = |qualify: [bool; 3], usage: Vec<Usage>| Board { usage, sign_ins: names.iter().zip(qualify).map(|(n, ok)| signed(n, ok)).collect(), ..Board::default() };
         // orbit-team, in the outer group only, has the most room throughout.
         let usages = |kestrel: f64| vec![usage("atlas-team", 10.0, 60.0, Some(100)), usage("kestrel-team", 10.0, kestrel, Some(100)), usage("orbit-team", 1.0, 1.0, Some(100))];
         for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            let cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), routing: config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
+            let cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), boundaries: vec![boundary.clone()], routing: config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
             let picked = |board: &Board| resolve_group(&cfg, Some(board), "northwind-claude", None, &[], None, None, false, NOW, |_| true).map(|r| r.map(|p| p.account));
             for _ in 0..3 {
                 assert!(picked(&board([true; 3], usages(20.0))).is_some_and(|r| r.is_ok_and(|a| a != "orbit-team")));
             }
             assert_eq!(picked(&board([false, true, true], usages(99.0))), Some(Ok("kestrel-team".to_string())), "the one member that qualifies, though at its cap");
-            assert!(picked(&board([false, false, true], usages(20.0))).is_some_and(|r| r.is_err_and(|e| e.starts_with("no member of the boundary group northwind-claude"))));
+            assert!(picked(&board([false, false, true], usages(20.0))).is_some_and(|r| r.is_err_and(|e| e.starts_with("no member of the boundary northwind"))));
             let next = |board: &Board, last: &str| super::pick_except(&cfg, Some(board), "northwind-claude", None, None, None, None, false, NOW, Path::new("/Users/me"), Some(last)).map(|p| p.account).unwrap();
             assert_eq!(next(&board([true; 3], usages(20.0)), "atlas-team"), "kestrel-team", "a bot's next session");
             assert_eq!(next(&board([true; 3], usages(99.0)), "atlas-team"), "atlas-team", "the other at its cap: the last one again");

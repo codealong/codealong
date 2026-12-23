@@ -67,6 +67,10 @@ pub struct Config {
     pub updates: UpdatesCfg,
     #[serde(default)]
     pub limits: LimitsCfg,
+    /// Trust boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions
+    /// keep what they say among themselves and where their words may go (decision model, emblems).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<BoundaryCfg>,
     #[serde(default)]
     pub routing: RoutingCfg,
     #[serde(default)]
@@ -161,6 +165,7 @@ impl Default for Config {
             devices: DevicesCfg::default(),
             updates: UpdatesCfg::default(),
             limits: LimitsCfg::default(),
+            boundaries: Vec::new(),
             routing: RoutingCfg::default(),
             sessions: SessionsCfg::default(),
             paging: None,
@@ -268,7 +273,62 @@ pub fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
             }
         }
     }
+    fold_legacy_boundaries(&mut cfg, doc.as_ref());
     Ok(cfg)
+}
+
+/// Folds legacy `[[routing.groups]]` entries with `boundary = true` (read from the parsed TOML
+/// document) into `[[boundaries]]`, leaving the routing groups as plain pools. Nested legacy
+/// boundary groups collapse into their outermost boundary (failing closed to `decisions = "none"`
+/// if an inner group disagreed on its decision model); partly overlapping ones both fold so
+/// `check_boundaries` rejects them.
+fn fold_legacy_boundaries(cfg: &mut Config, doc: Option<&toml_edit::DocumentMut>) {
+    let Some(tables) = doc.and_then(|d| d.get("routing")).and_then(|r| r.get("groups")).and_then(toml_edit::Item::as_array_of_tables) else {
+        return;
+    };
+    let legacy: Vec<(String, Vec<String>, Option<String>)> = tables
+        .iter()
+        .zip(cfg.routing.groups.iter())
+        .filter(|(t, _)| t.get("boundary").and_then(toml_edit::Item::as_bool) == Some(true))
+        .map(|(t, g)| {
+            let mut accounts = Vec::new();
+            for m in &g.members {
+                let a = m.account.trim();
+                if !a.is_empty() && !accounts.iter().any(|x: &String| x == a) {
+                    accounts.push(a.to_string());
+                }
+            }
+            let decisions = t.get("decisions").and_then(toml_edit::Item::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            (g.name.trim().to_string(), accounts, decisions)
+        })
+        .collect();
+    if legacy.is_empty() {
+        return;
+    }
+    let has_all = |outer: &[String], inner: &[String]| !inner.is_empty() && inner.iter().all(|a| outer.iter().any(|o| o == a));
+    fn model_of(d: Option<&str>) -> &str {
+        d.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("jev")
+    }
+    for (i, (name, accounts, decisions)) in legacy.iter().enumerate() {
+        if let Some(existing) = cfg.boundaries.iter_mut().find(|b| has_all(&b.accounts, accounts)) {
+            if decisions.is_some() && model_of(decisions.as_deref()) != model_of(existing.decisions.as_deref()) {
+                existing.decisions = Some("none".into());
+            }
+            continue;
+        }
+        let nested = legacy.iter().enumerate().any(|(j, (_, other, _))| {
+            j != i && has_all(other, accounts) && (other.len() > accounts.len() || j < i)
+        });
+        if nested {
+            continue;
+        }
+        let outer_model = model_of(decisions.as_deref());
+        let conflict = legacy.iter().enumerate().any(|(j, (_, inner, inner_dec))| {
+            j != i && has_all(accounts, inner) && inner_dec.is_some() && model_of(inner_dec.as_deref()) != outer_model
+        });
+        let chosen = if conflict { Some("none".into()) } else { decisions.clone() };
+        cfg.boundaries.push(BoundaryCfg { name: name.clone(), accounts: accounts.clone(), require_commercial: true, decisions: chosen, emblems: None });
+    }
 }
 
 /// Searching what was said in sessions (search.rs), not just their titles.
@@ -390,6 +450,40 @@ pub struct RoutingCfg {
     pub groups: Vec<RoutingGroupCfg>,
 }
 
+/// A trust boundary (`[[boundaries]]`, boundary.rs): a disjoint set of accounts whose sessions
+/// keep what they say among themselves and where their words may go (decision model, emblems).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct BoundaryCfg {
+    pub name: String,
+    /// The accounts in this boundary; each account belongs to at most one boundary.
+    #[serde(default)]
+    pub accounts: Vec<String>,
+    /// Only accounts whose provider confirms a commercial plan qualify as inside (default true).
+    /// Turn off for non-commercial isolation (personal folders, separate clients, or harnesses
+    /// whose plans Codealong can't verify).
+    #[serde(default = "yes")]
+    pub require_commercial: bool,
+    /// The decision model that may read its sessions (`jev`, a model in `[[decisions.models]]`,
+    /// or `none`); unset is Jev, whatever `[decisions] default` becomes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub decisions: Option<String>,
+    /// How emblems are generated for sessions in this boundary: unset picks `[emblems] account`
+    /// if it's a qualifying member here else the first qualifying drawing account inside this
+    /// boundary; an account name in `accounts` draws with that account; `"emoji"` picks emoji via
+    /// this boundary's decision model; `"none"` turns automatic emblems off here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub emblems: Option<String>,
+}
+
+impl Default for BoundaryCfg {
+    fn default() -> Self {
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct RoutingGroupCfg {
     pub name: String,
@@ -399,14 +493,6 @@ pub struct RoutingGroupCfg {
     /// start a session, on its own model.
     #[serde(default)]
     pub members: Vec<GroupMemberCfg>,
-    /// A boundary (boundary.rs): only members whose provider says they're on a commercial plan
-    /// count as in it, and what its members' sessions say stays with sessions in it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub boundary: bool,
-    /// For a boundary, the decision model that may read its sessions (`jev`, or `none` for
-    /// none); unset is Jev, whatever another default becomes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decisions: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1221,6 +1307,7 @@ pub fn full() -> Config {
         devices: DevicesCfg::default(),
         updates: UpdatesCfg::default(),
         limits: LimitsCfg::default(),
+        boundaries: Vec::new(),
         routing: RoutingCfg::default(),
         sessions: SessionsCfg::default(),
         paging: None,
@@ -1300,6 +1387,13 @@ mod tests {
             devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, sync_todos: true, sync_dashboards: true, port: 47000, automations: AutomationsRank::Backup },
             updates: UpdatesCfg { check: false, hold: false },
             limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false },
+            boundaries: vec![BoundaryCfg {
+                name: "authorized".into(),
+                accounts: vec!["claude".into()],
+                require_commercial: true,
+                decisions: Some("none".into()),
+                emblems: Some("emoji".into()),
+            }],
             routing: RoutingCfg {
                 auto: "reviewers".into(),
                 prompt: "Use Haiku for small edits.".into(),
@@ -1312,8 +1406,6 @@ mod tests {
                 }, RoutingGroupCfg {
                     name: "authorized".into(),
                     members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }],
-                    boundary: true,
-                    decisions: Some("none".into()),
                     ..RoutingGroupCfg::default()
                 }],
             },
@@ -2045,15 +2137,58 @@ archive = { target = "personal-r2", exclude_repos = ["github.com/codealong/priva
         let ws_saved = with_config(text, &ws_re).unwrap();
         assert_eq!(from_text(&ws_saved).unwrap().projects[0].archive.as_ref().unwrap().custom_redact_patterns, vec![" SECRET-[0-9]+ "]);
 
-        // include_boundary = true emits a warning when a boundary group exists.
+        // include_boundary = true emits a warning when a boundary exists.
         let mut boundary_cfg = cfg.clone();
-        boundary_cfg.routing.groups.push(RoutingGroupCfg {
+        boundary_cfg.boundaries.push(BoundaryCfg {
             name: "work".into(),
-            members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..RoutingGroupCfg::default()
+            accounts: vec!["claude".into()],
+            ..BoundaryCfg::default()
         });
         boundary_cfg.projects[0].archive.as_mut().unwrap().include_boundary = true;
         assert!(transcript_archive_warnings(&boundary_cfg).iter().any(|w| w.contains("include_boundary")));
+    }
+
+    #[test]
+    fn legacy_boundary_routing_groups_fold_into_boundaries() {
+        let text = "\
+[[accounts]]
+name = \"claude-work\"
+harness = \"claude\"
+home = \"~/.claude-work\"
+
+[[accounts]]
+name = \"codex-work\"
+harness = \"codex\"
+home = \"~/.codex-work\"
+
+[[routing.groups]]
+name = \"authorized\"
+strategy = \"pace\"
+boundary = true
+decisions = \"jev\"
+members = [{ account = \"claude-work\" }, { account = \"codex-work\" }]
+
+[[routing.groups]]
+name = \"authorized-claude\"
+strategy = \"pace\"
+boundary = true
+decisions = \"jev\"
+members = [{ account = \"claude-work\" }]
+";
+        let cfg = from_text(text).unwrap();
+        assert_eq!(cfg.boundaries.len(), 1);
+        assert_eq!(cfg.boundaries[0], BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into(), "codex-work".into()], require_commercial: true, decisions: Some("jev".into()), emblems: None });
+        assert_eq!(cfg.routing.groups.len(), 2);
+        assert_eq!(check_boundaries(&cfg), Ok(()));
+        assert_eq!(check_routing_with(&cfg, |_| &[]), Ok(()));
+        // Conflicting inner decisions fails closed to "none".
+        let conflict = text.replace("decisions = \"jev\"\nmembers = [{ account = \"claude-work\" }]", "decisions = \"none\"\nmembers = [{ account = \"claude-work\" }]");
+        let cfg = from_text(&conflict).unwrap();
+        assert_eq!(cfg.boundaries[0].decisions.as_deref(), Some("none"));
+        // Saving rewrites cleanly to [[boundaries]] without boundary = true on routing groups.
+        let saved = with_config(text, &from_text(text).unwrap()).unwrap();
+        assert!(saved.contains("[[boundaries]]"), "{saved}");
+        assert!(!saved.contains("boundary = true"), "{saved}");
+        assert_eq!(from_text(&saved).unwrap(), from_text(text).unwrap());
     }
 }

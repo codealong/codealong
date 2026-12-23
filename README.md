@@ -215,7 +215,8 @@ allowance goes unused. More in
   assignable team todos with teammates, directly over iroh with no Codealong server in between.
 - **Paging your phone.** Let selected sessions, bots or schedules page your phone through
   Pushover or Bark (`codealong session page me`) when a build fails or something needs you.
-- **Boundary groups.** Keep commercial-plan sessions' words inside their group: Codealong asks
+- **Boundaries.** Keep a set of accounts' sessions' words inside their boundary (optionally
+  requiring commercial plans), with their own decision model and emblem drawing: Codealong asks
   you before a read or a message crosses out.
 - **Ask on the side.** `/side <question>` asks a throwaway copy of a session, which never hears of
   it. Fork a session, or switch its model or effort, without starting over.
@@ -944,8 +945,15 @@ env = {}                       # environment variables for every session Codealo
 # enabled = false              # off until turned on
 # provider = "pushover"        # "pushover" (repeats up to 5 minutes until acknowledged) or "bark" (iPhone critical notification)
 # allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
-# include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundary groups
-# session_link = false         # include a `codealong://session/…` link with the page; always off for boundary groups
+# include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundaries
+# session_link = false         # include a `codealong://session/…` link with the page; always off for boundaries
+
+[[boundaries]]                 # Settings › Boundaries (disjoint trust boundaries; legacy `[[routing.groups]]` with `boundary = true` are read as these too)
+name = "authorized"            # `codealong account check --boundary authorized` (or `--group authorized`) for a repo's guard hook
+accounts = ["claude-work", "codex-work"]  # accounts inside the boundary (disjoint across boundaries; empty matches none)
+require_commercial = true      # when true (the default), only members whose provider says they're on a commercial plan count as in it
+decisions = "jev"              # the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
+# emblems = ""                 # "" (default): follow [emblems], drawing with an account inside this boundary; or a drawing account in this boundary, "emoji", or "none"
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
@@ -956,12 +964,6 @@ buffer = 5                     # percent below each account's usage_cap left for
 name = "reviewers"             # offered in the quick panel, `codealong start --account`, and as the reviewer for PRs
 strategy = "alternate-harness" # "usage" (most room / soonest reset), "pace" (balance burn rate toward each reset), "alternate-harness" (rotates across harnesses), "round-robin", or "fallback" (the members in order, each until it's within `buffer` of its cap)
 members = [{ account = "claude-work", model = "opus", effort = "high" }, { account = "codex" }]  # each an account on a model (none: Auto's) at an effort (none: the account's own), added in order; [] includes every enabled account that can start
-
-[[routing.groups]]
-name = "authorized"
-boundary = true                # a boundary: only members whose provider says they're on a commercial plan count as in it, and what its members' sessions say stays with sessions in it (`codealong account check --group authorized` for a repo's guard hook)
-decisions = "jev"              # with boundary: the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
-members = [{ account = "claude-work" }]  # a boundary lists its members; one may sit inside another, all its members in that one, which then governs them
 
 [reviews]
 auto = false                   # an agent reviews each PR that waits on your review, and again on new commits (Settings › Automation)
@@ -1141,8 +1143,8 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
 - **Decision models are opt-in, and chosen per project.** Each feature is off until you add your
   own key (TypeSafe's, OpenAI's or Google's) and switch it on, and Settings › Decisions says what
   each one sends (what you type, and your sessions' titles, branches and latest lines). A
-  project's sessions' words go only to the model chosen for that project, or to none; a boundary
-  group's only to its own. Keys stay in your login keychain (on Linux, the desktop's Secret
+  project's sessions' words go only to the model chosen for that project, or to none; a boundary's
+  only to its own. Keys stay in your login keychain (on Linux, the desktop's Secret
   Service).
 - **Linked devices talk to each other**, encrypted end to end (directly, or through relays that
   can't read what they pass along), and read a conversation or search what was said only by

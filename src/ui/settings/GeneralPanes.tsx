@@ -324,7 +324,10 @@ export function EmblemsFields({ cfg, drawers: canDraw, disabled, onSave }: { cfg
         <label className="ca-field">
           <span>Drawn by</span>
           <ProfileSelect value={drawer ?? ''} profiles={drawers.map((name) => ({ id: name, name }))} onChange={(account) => save({ account })} />
-          <small>The account whose usage the pictures spend.</small>
+          <small>
+            The account whose usage the pictures spend.
+            {(cfg.boundaries ?? []).length > 0 && ' Sessions in a boundary use a drawing account inside that boundary (Settings › Boundaries).'}
+          </small>
         </label>
       )}
       {emblems.kind === 'drawn' && (

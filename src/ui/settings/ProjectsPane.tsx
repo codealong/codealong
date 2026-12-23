@@ -316,7 +316,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
       <label className="ca-field">
         <span>Decision model</span>
         <ProfileSelect value={draft.decisions} profiles={choices(decisionsOf(cfg), true)} onChange={(decisions) => setDraft({ ...draft, decisions })} />
-        <small>The one model what’s said here may go to, for the quick panel, session status, todos and pull requests (Settings › Decisions): its sessions’ words go nowhere else, and to none with None. A session in a boundary group goes by its group’s, and to none when the two differ.</small>
+        <small>The one model what’s said here may go to, for the quick panel, session status, todos and pull requests (Settings › Decisions): its sessions’ words go nowhere else, and to none with None. A session in a boundary goes by its boundary’s, and to none when the two differ.</small>
       </label>
       {(archiveTargets.length > 0 || draft.archiveTarget) && (
         <label className="ca-field">

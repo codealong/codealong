@@ -377,7 +377,7 @@ pub fn project_slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ArchiveProvider, ArchiveTargetCfg, GroupMemberCfg, RoutingGroupCfg};
+    use crate::config::{ArchiveProvider, ArchiveTargetCfg};
     use crate::fixtures::{lane, session};
 
     fn test_cfg() -> Config {
@@ -410,11 +410,10 @@ mod tests {
             env: Default::default(),
             archive: Some(ProjectArchiveCfg { target: "r2".into(), exclude_repos: vec!["github.com/codealong/private".into()], ..Default::default() }),
         });
-        cfg.routing.groups.push(RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "authorized".into(),
-            members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..RoutingGroupCfg::default()
+            accounts: vec!["claude-work".into()],
+            ..Default::default()
         });
         cfg
     }

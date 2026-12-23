@@ -151,9 +151,9 @@ pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
             names_a_model(&format!("Project {}'s decisions", p.name.trim()), said)?;
         }
     }
-    for g in cfg.routing.groups.iter().filter(|g| g.boundary) {
-        if let Some(said) = &g.decisions {
-            names_a_model(&format!("Routing group {}'s decisions", g.name.trim()), said)?;
+    for b in &cfg.boundaries {
+        if let Some(said) = &b.decisions {
+            names_a_model(&format!("Boundary {}'s decisions", b.name.trim()), said)?;
         }
     }
     Ok(())
@@ -388,11 +388,14 @@ pub fn for_todo(cfg: &Config, lanes: &[Lane], t: &crate::todos::Todo) -> Option<
 pub fn for_start(cfg: &Config, account_or_group: &str, projects: &[Option<&str>]) -> Option<Decider> {
     let on = account_or_group.trim();
     let every = || cfg.accounts.iter().filter(|a| !a.disabled).map(|a| a.name.as_str()).collect::<Vec<_>>();
-    let accounts: Vec<&str> = match cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
-        _ if on.is_empty() || on == "auto" => every(),
-        Some(g) if !g.members.is_empty() => g.members.iter().map(|m| m.account.trim()).collect(),
-        Some(_) => every(),
-        None => vec![on],
+    let accounts: Vec<&str> = if on.is_empty() || on == "auto" {
+        every()
+    } else if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
+        if g.members.is_empty() { every() } else { g.members.iter().map(|m| m.account.trim()).collect() }
+    } else if let Some(b) = crate::boundary::named(cfg, on) {
+        b.accounts.iter().map(|a| a.trim()).collect()
+    } else {
+        vec![on]
     };
     let mut each = accounts.iter().map(|a| for_session_in(cfg, a, projects));
     let first = each.next()?;
@@ -940,7 +943,8 @@ mod tests {
         cfg.decisions.models = vec![model("jev", "typesafe", Some("sol")), model("luna", "openai", Some("jev")), model("sol", "gemini", None)];
         let project = |name: &str, decisions: Option<&str>| ProjectCfg { name: name.into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: decisions.map(String::from), routing_prompt: None, icon: None, env: Default::default(), archive: None };
         cfg.projects = vec![project("atlas", Some("luna")), project("kestrel", Some("none")), project("northwind", None), project("harbor", Some("jev"))];
-        cfg.routing.groups = vec![RoutingGroupCfg { name: "work".into(), members: vec![GroupMemberCfg { account: "claude-work".into(), ..Default::default() }], boundary: true, ..Default::default() }];
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["claude-work".into()], ..Default::default() }];
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "work".into(), members: vec![GroupMemberCfg { account: "claude-work".into(), ..Default::default() }], ..Default::default() }];
         cfg
     }
 
@@ -978,9 +982,9 @@ mod tests {
         assert_eq!(names(for_session(&cfg, "claude-work", Some("harbor"))), Some(vec!["jev".into()]));
         assert_eq!(names(for_session(&cfg, "claude-work", Some("atlas"))), None, "atlas chose Luna, the group Jev");
         assert_eq!(names(for_session(&cfg, "claude-work", Some("kestrel"))), None);
-        cfg.routing.groups[0].decisions = Some("sol".into());
+        cfg.boundaries[0].decisions = Some("sol".into());
         assert_eq!(names(for_session(&cfg, "claude-work", Some("northwind"))), Some(vec!["sol".into()]));
-        cfg.routing.groups[0].decisions = Some("none".into());
+        cfg.boundaries[0].decisions = Some("none".into());
         assert_eq!(names(for_session(&cfg, "claude-work", Some("northwind"))), None);
         // Outside the group, the project's.
         assert_eq!(names(for_session(&cfg, "claude", Some("atlas"))), Some(vec!["luna".into()]));

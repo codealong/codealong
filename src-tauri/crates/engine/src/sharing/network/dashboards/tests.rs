@@ -77,7 +77,7 @@ impl Computer {
 fn on() -> Config {
     let mut cfg = Config::default();
     cfg.experimental.dashboards = true;
-    cfg.routing.groups.push(serde_json::from_value(serde_json::json!({ "name": "protected", "boundary": true, "members": [{ "account": "kept" }] })).unwrap());
+    cfg.boundaries.push(crate::config::BoundaryCfg { name: "protected".into(), accounts: vec!["kept".into()], ..Default::default() });
     cfg
 }
 

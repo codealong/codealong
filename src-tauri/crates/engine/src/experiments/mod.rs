@@ -920,7 +920,6 @@ pub fn make_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{GroupMemberCfg, RoutingGroupCfg};
 
     fn acct(name: &str, harness: &str, home: &str) -> AccountCfg {
         toml::from_str(&format!("name = \"{name}\"\nharness = \"{harness}\"\nhome = \"{home}\"\n")).unwrap()
@@ -934,10 +933,9 @@ mod tests {
             acct("opencode", "opencode", "~/.local/share/opencode"),
             acct("claude-work", "claude", "~/.claude-work"),
         ];
-        cfg.routing.groups.push(RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "corp".into(),
-            boundary: true,
-            members: vec![GroupMemberCfg { account: "claude-work".into(), ..Default::default() }],
+            accounts: vec!["claude-work".into()],
             ..Default::default()
         });
         cfg

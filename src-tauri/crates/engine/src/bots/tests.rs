@@ -513,10 +513,11 @@ fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
 /// group keeps out: how many wait, and why each came, stay.
 #[test]
 fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
-    use crate::config::{GroupMemberCfg, RoutingGroupCfg};
+    use crate::config::{BoundaryCfg, GroupMemberCfg, RoutingGroupCfg};
     let mut cfg = Config::default();
     let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
-    cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], boundary: true, ..RoutingGroupCfg::default() }];
+    cfg.boundaries = vec![BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into()], ..BoundaryCfg::default() }];
+    cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], ..RoutingGroupCfg::default() }];
     let queued = schedules::Queued { at: 1, why: vec!["Its helpers".into()], messages: vec!["The key is in vault/prod.".into()], ..schedules::Queued::default() };
     let status = voice::StatusLine { line: "3 wait on you · the auth migration at risk".into(), at: 1, session: "k".into() };
     let ask = voice::OpenAsk {
@@ -836,10 +837,14 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     // visible_asks_in applies boundary veiling to authorized vs outside readers.
     let bdir = support("asks-veil");
     let mut bcfg = Config::default();
+    bcfg.boundaries = vec![crate::config::BoundaryCfg {
+        name: "authorized".into(),
+        accounts: vec!["claude-work".into()],
+        ..Default::default()
+    }];
     bcfg.routing.groups = vec![crate::config::RoutingGroupCfg {
         name: "authorized".into(),
         members: vec![crate::config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
-        boundary: true,
         ..Default::default()
     }];
     change_in(&bdir, |f| {
@@ -891,10 +896,9 @@ home = "/tmp/c"
 name = "work"
 harness = "codex"
 home = "/tmp/w"
-[[routing.groups]]
+[[boundaries]]
 name = "Work"
-boundary = true
-members = [{ account = "work" }]
+accounts = ["work"]
 "#,
     )
     .unwrap();

@@ -511,8 +511,10 @@ mod tests {
         for note in ["\nprivate", ":::details\nprivate", "  \rprivate"] {
             assert_eq!(plan(&cfg, &b, &dir, KEY, Some(note)).unwrap().message, GENERIC);
         }
-        cfg.routing.groups.push(config::RoutingGroupCfg {
-            boundary: true, members: vec![config::GroupMemberCfg { account: "atlas".into(), ..Default::default() }], ..Default::default()
+        cfg.boundaries.push(config::BoundaryCfg {
+            name: "work".into(),
+            accounts: vec!["atlas".into()],
+            ..Default::default()
         });
         assert_eq!(details(&cfg), (GENERIC.into(), None));
     }

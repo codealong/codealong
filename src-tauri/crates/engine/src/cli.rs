@@ -137,16 +137,19 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ServerCmd,
     },
-    /// The configured accounts: harness, sign-in, with --usage how much of each plan limit is used, with --groups the configured routing groups (`--account <group>`), and with --devices the accounts on your other Macs.
+    /// The configured accounts: harness, sign-in, with --usage how much of each plan limit is used, with --groups the configured routing groups (`--account <group>`), with --boundaries the configured boundaries (`[[boundaries]]`), and with --devices the accounts on your other Macs.
     Accounts {
         /// Read plan usage: from Codealong's server when it runs, else one call per Claude account. Don't loop it; the usage endpoint rate-limits.
         #[arg(long)]
         usage: bool,
-        /// List the configured routing groups (`[[routing.groups]]`): strategy, members, boundary flag, which projects default to each, and what each group would pick now.
+        /// List the configured routing groups (`[[routing.groups]]`): strategy, members, boundary (if all members are in one), which projects default to each, and what each group would pick now.
         #[arg(long)]
         groups: bool,
+        /// List the configured boundaries (`[[boundaries]]`): accounts, commercial-plan rule, decision model, and emblem policy.
+        #[arg(long, conflicts_with_all = ["usage", "groups", "devices"])]
+        boundaries: bool,
         /// List the accounts on your other Macs (Settings › Devices) instead, as they last said: each Mac's name for it, its harness and plan, whether it's signed in there, and who as where its harness says. Each Mac signs in for itself; an account is the same subscription as one here when it's signed in as the same person in the same organization.
-        #[arg(long, conflicts_with_all = ["usage", "groups"])]
+        #[arg(long, conflicts_with_all = ["usage", "groups", "boundaries"])]
         devices: bool,
     },
     /// One account: which subscription the session running this command is signed in to (`check`), for a repository's guard hook or a script deciding what the agent may reach.
@@ -1081,8 +1084,8 @@ pub fn main(args: &[String]) -> i32 {
     // SAFETY: isatty reads a descriptor's kind and touches nothing.
     let json = !cli.table && (cli.json || unsafe { libc::isatty(1) } == 0);
     // A guard hook runs it before every command: one question to the server, no board.
-    if let Cmd::Account { cmd: AccountCmd::Check { group } } = &cli.cmd {
-        return account_check(group.as_deref(), json);
+    if let Cmd::Account { cmd: AccountCmd::Check { group, boundary } } = &cli.cmd {
+        return account_check(group.as_deref(), boundary.as_deref(), json);
     }
     let mut client = Client::new(cli.verbose, starts_server(&cli.cmd), !json);
     match run(cli.cmd, &mut client, json) {
@@ -1100,11 +1103,14 @@ pub fn main(args: &[String]) -> i32 {
 
 #[derive(Subcommand, Debug)]
 enum AccountCmd {
-    /// Which session runs this command (found as `whoami` finds it: `how` is `process`, `record` or `environment`, the last being a variable an agent can set itself), its account and harness, and who that account is signed in as: the provider's organization or workspace, the plan, whether the plan is under the provider's commercial terms (`commercial`; a Claude Team or Enterprise seat, a ChatGPT Business, Enterprise or Edu workspace), and whether the provider said so with the account's own sign-in (`verified`) or only its files did. Unknown is never commercial. `groups` are the routing groups the account is in; with --group, `inGroup` says whether it's in that one, which for a boundary group (`boundary = true` in config.toml) also takes a verified commercial sign-in. Codealong's server keeps the provider's answer for minutes and asks again at once when the account's files show another sign-in, so a hook can run it before every command. Exits 0 when a session runs it and it's in the group (or none was asked), 1 when it isn't, 3 when no session runs it (a person's own terminal), 2 on an error.
+    /// Which session runs this command (found as `whoami` finds it: `how` is `process`, `record` or `environment`, the last being a variable an agent can set itself), its account and harness, and who that account is signed in as: the provider's organization or workspace, the plan, whether the plan is under the provider's commercial terms (`commercial`; a Claude Team or Enterprise seat, a ChatGPT Business, Enterprise or Edu workspace), and whether the provider said so with the account's own sign-in (`verified`) or only its files did. Unknown is never commercial. `groups` are the routing groups the account is in, and `boundary` the boundary it qualifies for; with --group, `inGroup` says whether it's in that routing group (or boundary); with --boundary, `inBoundary` says whether it's in that boundary (`[[boundaries]]` in config.toml), which takes a verified commercial sign-in unless `require_commercial = false`. Codealong's server keeps the provider's answer for minutes and asks again at once when the account's files show another sign-in, so a hook can run it before every command. Exits 0 when a session runs it and it passes every asked check (or none was asked), 1 when it doesn't, 3 when no session runs it (a person's own terminal), 2 on an error.
     Check {
-        /// A routing group the session's account must be in.
+        /// A routing group (or boundary) the session's account must be in.
         #[arg(long)]
         group: Option<String>,
+        /// A boundary (`[[boundaries]]`) the session's account must be in.
+        #[arg(long)]
+        boundary: Option<String>,
     },
 }
 
@@ -1150,8 +1156,9 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Status => status(c, json),
         Cmd::Server { cmd } => server_cmd(cmd, json),
         Cmd::Accounts { devices: true, .. } => accounts_on_devices(json),
+        Cmd::Accounts { boundaries: true, .. } => accounts_boundaries(c, json),
         Cmd::Accounts { usage, groups, .. } => accounts(c, usage, groups, json),
-        Cmd::Account { cmd: AccountCmd::Check { group } } => std::process::exit(account_check(group.as_deref(), json)),
+        Cmd::Account { cmd: AccountCmd::Check { group, boundary } } => std::process::exit(account_check(group.as_deref(), boundary.as_deref(), json)),
         Cmd::Mcp { service, tools } => mcp(c, service.as_deref(), tools, json),
         Cmd::Tokens { days, account, by } => tokens(c, days, account.as_deref(), by, json),
         Cmd::Analytics(args) => match args.cmd {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choices, DECISIONS_OFF, forGroup, forProject, modelsOf, newModelProblem, providersInUse, usedModelName, withModels, withoutModel } from './decisions';
+import { choices, DECISIONS_OFF, forBoundary, forProject, modelsOf, newModelProblem, providersInUse, usedModelName, withModels, withoutModel } from './decisions';
 import type { Config, DecisionsCfg } from './types';
 
 const luna = { name: 'luna', provider: 'openai', model: 'gpt-6-luna', fallback: 'jev' };
@@ -18,8 +18,8 @@ describe('decision models', () => {
     expect(forProject(d, { name: 'kestrel', repos: [], folders: [], decisions: 'none' })).toBe(null);
     expect(forProject({ ...d, default: 'luna' }, { name: 'northwind', repos: [], folders: [] })).toBe('luna');
     expect(forProject({ ...d, default: 'none' }, undefined)).toBe(null);
-    expect(forGroup({ name: 'work', strategy: 'usage', members: [], boundary: true })).toBe('jev');
-    expect(forGroup({ name: 'work', strategy: 'usage', members: [], boundary: true, decisions: 'none' })).toBe(null);
+    expect(forBoundary({ name: 'work', accounts: [], require_commercial: true })).toBe('jev');
+    expect(forBoundary({ name: 'work', accounts: [], require_commercial: true, decisions: 'none' })).toBe(null);
   });
 
   it('keep Jev out of the file until something about it changes', () => {
@@ -40,13 +40,13 @@ describe('decision models', () => {
     const cfg = {
       decisions: { ...d, default: 'luna', models: [luna, { name: 'sol', provider: 'gemini', model: 'g', fallback: 'luna' }] },
       projects: [{ name: 'atlas', repos: [], folders: [], decisions: 'luna' }],
-      routing: { groups: [{ name: 'work', strategy: 'usage', members: [], boundary: true, decisions: 'luna' }] },
+      boundaries: [{ name: 'work', accounts: ['claude-work'], require_commercial: true, decisions: 'luna' }],
     } as unknown as Config;
     const out = withoutModel(cfg, 'luna');
     expect(out.decisions?.models?.map((m) => [m.name, m.fallback])).toEqual([['sol', undefined]]);
     expect(out.decisions?.default).toBe('jev');
     expect(out.projects[0].decisions).toBe(undefined);
-    expect(out.routing?.groups?.[0].decisions).toBe(undefined);
+    expect(out.boundaries?.[0].decisions).toBe(undefined);
   });
 
   it('are offered and named as the windows say them', () => {

@@ -79,10 +79,10 @@ impl Engine {
         sessions
     }
 
-    /// Sessions with their emblems, of the kind `[emblems]` has on.
+    /// Sessions with their emblems, of the kind `[emblems]` (and each boundary) has on.
     fn with_emblems(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         for s in &mut sessions {
-            s.emblem = self.emblems.emblem_of(s, self.cfg.emblems.kind);
+            s.emblem = self.emblems.emblem_of(s, crate::boundary::effective_emblem_kind(&self.cfg, &s.account));
         }
         sessions
     }

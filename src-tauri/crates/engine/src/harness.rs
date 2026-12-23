@@ -510,6 +510,13 @@ pub fn drawing_account(cfg: &Config) -> Option<&AccountCfg> {
     crate::config::drawing_account_with(cfg, |a| of(a).is_some_and(|h| h.draws()))
 }
 
+/// The account that draws emblems, bot faces, or icons for `account_or_group` (an account,
+/// routing group, boundary, or Auto): inside a boundary, picks a qualifying drawing account
+/// allowed by that boundary (`boundary::drawing_account_for_target_with`).
+pub fn drawing_account_for_target<'a>(cfg: &'a Config, account_or_group: &str, commercial_verified: impl Fn(&AccountCfg) -> bool) -> Option<&'a AccountCfg> {
+    crate::boundary::drawing_account_for_target_with(cfg, account_or_group, |a| of(a).is_some_and(|h| h.draws()), commercial_verified)
+}
+
 /// The effort levels `account`'s harness accepts, or empty when its harness is unknown or takes none.
 pub fn efforts_of(account: &AccountCfg) -> &'static [(&'static str, &'static str)] {
     of(account).map_or(&[], Models::efforts)

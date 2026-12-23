@@ -50,17 +50,6 @@ pub(crate) fn newest_there(c: &Ctx, short: &str, talk: peers::Talk, answer: Resu
     }
 }
 
-/// Only send a session's description to an account that may read it. A person
-/// asking from their own terminal has no session boundary.
-fn check_project_drawing(cfg: &config::Config, key: Option<&str>, drawer: &str, qualifies: bool) -> Result<(), String> {
-    let Some(key) = key else { return Ok(()) };
-    let on = crate::boundary::account_of_key(key).ok_or("Couldn't identify the account asking for a drawing.")?;
-    if !crate::boundary::reads_for(cfg, on, drawer, qualifies) {
-        return Err(format!("The session’s boundary group keeps its description from {drawer}."));
-    }
-    Ok(())
-}
-
 /// Teammates' shared worktrees for a call that weighs them beside the rest it does: for one of
 /// Codealong's own windows alone (`by_app`), as the answer names them by the windows' keys. Anyone
 /// else gets the rest. What an agent may read of them is `team_session_index`.
@@ -1787,30 +1776,25 @@ calls! {
     }
 
     /// A session asks for a new project icon. Only the supplied description goes to the
-    /// drawing account. The caller installs the result if the old icon is still current.
+    /// drawing account, picked inside the session's boundary where it has one. The caller installs
+    /// the result if the old icon is still current.
     fn draw_project_icon(c, words: String) -> Result<String, String> {
-        let cfg = config::current().map_err(util::words)?;
-        let account = harness::drawing_account(&cfg).ok_or("No account can draw. Add one in Settings › Accounts.")?;
-        let key = caller_session(c)?;
-        let qualifies = key.is_some() && crate::signin::current(account, util::now_ms(), crate::signin::Ask::Never).qualifies();
-        check_project_drawing(&cfg, key.as_deref(), &account.name, qualifies)?;
+        let (cfg, key, now) = (config::current().map_err(util::words)?, caller_session(c)?, util::now_ms());
+        let account = crate::boundary::drawing_account_for_session_with(&cfg, key.as_deref(), |a| harness::of(a).is_some_and(|h| h.draws()), |a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies())?;
         let prompt = crate::emblems::project_prompt(&words)?;
         crate::emblems::draw_by_hand(account, &prompt, crate::emblems::PICTURE_PX).map(|(picture, _)| picture).map_err(util::words)
     }
 
-    /// Draws a bot's face now, as Bot settings asks (Picture, Draw) and `bot edit --draw`: what the
-    /// account that draws emblems makes of its name and standing prompt, and of what you ask for
-    /// (`ask`), else of the words it was drawn as last (`Bot::drawn_as`), where its account's
-    /// boundary group lets that account read them. The picture's to pick, and is its face once the
-    /// bot is saved with it (`bot_op`'s `face`). Takes as long as the drawing does, one drawn by
-    /// hand at a time (`emblems::draw_by_hand`).
+    /// Draws a bot's face now, as Bot settings asks (Picture, Draw) and `bot edit --draw`: what an
+    /// account allowed to draw for the bot's boundary makes of its name and standing prompt, and of
+    /// what you ask for (`ask`), else of the words it was drawn as last (`Bot::drawn_as`). The
+    /// picture's to pick, and is its face once the bot is saved with it (`bot_op`'s `face`). Takes
+    /// as long as the drawing does, one drawn by hand at a time (`emblems::draw_by_hand`).
     fn draw_bot_face(c, bot: crate::bots::Bot, ask: Option<String>) -> Result<crate::emblems::DrawnFace, String> {
-        let cfg = config::current().map_err(words)?;
-        let account = crate::harness::drawing_account(&cfg).cloned().ok_or("No account can draw: add a Codex or Antigravity account in Settings › Accounts.")?;
-        let now = util::now_ms();
-        if !crate::boundary::reads_for(&cfg, &bot.account, &account.name, crate::signin::current(&account, now, crate::signin::Ask::Never).qualifies()) {
-            return Err(format!("{} draws, and its boundary group keeps what this bot is for from it.", account.name));
-        }
+        let (cfg, now) = (config::current().map_err(words)?, util::now_ms());
+        let account = crate::harness::drawing_account_for_target(&cfg, &bot.account, |a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies())
+            .cloned()
+            .ok_or_else(|| if crate::harness::drawing_account(&cfg).is_none() { "No account can draw: add a Codex or Antigravity account in Settings › Accounts." } else { "No qualifying drawing account is allowed inside this bot's boundary." })?;
         let board = c.engine.board();
         // Apart from the other bots' pictures.
         let taken: Vec<String> = board.bots.iter().filter(|i| i.bot.id != bot.id).filter_map(|i| i.face.as_ref().filter(|f| f.picture.is_some()).map(|f| f.name.clone())).collect();
@@ -1993,14 +1977,19 @@ mod tests {
 
     #[test]
     fn a_project_icon_description_stays_inside_the_callers_boundary() {
-        let cfg = config::from_text("[[routing.groups]]\nname = 'team'\nboundary = true\nmembers = [{ account = 'atlas' }]").unwrap();
+        let cfg = config::from_text(
+            "[[accounts]]\nname = 'other'\nharness = 'codex'\nhome = '~/.other'\n\n[[accounts]]\nname = 'atlas'\nharness = 'codex'\nhome = '~/.atlas'\n\n[[boundaries]]\nname = 'team'\naccounts = ['atlas']\n",
+        )
+        .unwrap();
+        let draws = |a: &config::AccountCfg| a.harness == "codex";
         let inside = Some("agent:atlas:one");
-        assert!(check_project_drawing(&cfg, inside, "other", true).is_err());
-        assert!(check_project_drawing(&cfg, inside, "atlas", false).is_err());
-        assert!(check_project_drawing(&cfg, inside, "atlas", true).is_ok());
-        assert!(check_project_drawing(&cfg, Some("agent:free:two"), "other", false).is_ok());
-        assert!(check_project_drawing(&cfg, None, "other", false).is_ok());
-        assert!(check_project_drawing(&cfg, Some("unknown"), "other", true).is_err());
+        // Inside boundary, picks the qualifying member `atlas` (never `other`); fails if `atlas` doesn't qualify.
+        assert_eq!(crate::boundary::drawing_account_for_session_with(&cfg, inside, draws, |_| true).unwrap().name, "atlas");
+        assert!(crate::boundary::drawing_account_for_session_with(&cfg, inside, draws, |_| false).is_err());
+        // Outside boundary or a human caller uses global drawing account (`other`).
+        assert_eq!(crate::boundary::drawing_account_for_session_with(&cfg, Some("agent:free:two"), draws, |_| false).unwrap().name, "other");
+        assert_eq!(crate::boundary::drawing_account_for_session_with(&cfg, None, draws, |_| false).unwrap().name, "other");
+        assert!(crate::boundary::drawing_account_for_session_with(&cfg, Some("unknown"), draws, |_| true).is_err());
     }
 
     #[test]
@@ -2530,14 +2519,13 @@ mod tests {
             env: Default::default(),
             archive: Some(config::ProjectArchiveCfg { target: "r2".into(), ..Default::default() }),
         });
-        with_proj.routing.groups.push(config::RoutingGroupCfg {
+        with_proj.boundaries.push(config::BoundaryCfg {
             name: "work".into(),
-            members: vec![config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
-            ..config::RoutingGroupCfg::default()
+            accounts: vec!["claude-work".into()],
+            ..config::BoundaryCfg::default()
         });
         let mut weakened_boundary = with_proj.clone();
-        weakened_boundary.routing.groups[0].members.clear();
+        weakened_boundary.boundaries[0].accounts.clear();
         assert!(check_archive_policy_change(&agent_ctx, &with_proj, &weakened_boundary).is_err());
         assert!(check_archive_policy_change(&user_ctx, &with_proj, &weakened_boundary).is_ok());
 

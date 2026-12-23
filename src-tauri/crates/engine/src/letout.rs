@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn what_crosses_a_boundary_crosses_once_you_allow_it() {
         use crate::actions::{boundary_may_read_in, local, READ_ASK};
-        use crate::config::{self, AccountCfg, GroupMemberCfg, RoutingGroupCfg};
+        use crate::config::{self, AccountCfg};
         let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
             let home = std::env::temp_dir().join(format!("codealong-letout-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&home);
@@ -730,13 +730,12 @@ mod tests {
         assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
         let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut cfg = config::Config { accounts: vec![account("codex-work", "codex"), account("antigravity", "antigravity")], ..Default::default() };
-        let group = |name: &str, account: &str| RoutingGroupCfg {
+        let boundary = |name: &str, account: &str| config::BoundaryCfg {
             name: name.into(),
-            members: vec![GroupMemberCfg { account: account.into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec![account.into()],
             ..Default::default()
         };
-        cfg.routing.groups = vec![group("authorized", "codex-work"), group("personal", "claude-home")];
+        cfg.boundaries = vec![boundary("authorized", "codex-work"), boundary("personal", "claude-home")];
         config::write(&cfg).unwrap();
         let cfg = config::current().unwrap();
 

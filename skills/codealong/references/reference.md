@@ -39,8 +39,8 @@ Commands:
                 command starts it when it isn't running, and so does the app as it opens
   accounts      The configured accounts: harness, sign-in, with --usage how much of each
                 plan limit is used, with --groups the configured routing groups
-                (`--account <group>`), and with --devices the accounts on your other
-                Macs
+                (`--account <group>`), with --boundaries the configured boundaries
+                (`[[boundaries]]`), and with --devices the accounts on your other Macs
   account       One account: which subscription the session running this command is
                 signed in to (`check`), for a repository's guard hook or a script
                 deciding what the agent may reach
@@ -437,8 +437,9 @@ Options:
 
 ```
 The configured accounts: harness, sign-in, with --usage how much of each plan limit is
-used, with --groups the configured routing groups (`--account <group>`), and with
---devices the accounts on your other Macs
+used, with --groups the configured routing groups (`--account <group>`), with
+--boundaries the configured boundaries (`[[boundaries]]`), and with --devices the
+accounts on your other Macs
 
 Usage: codealong accounts [OPTIONS]
 
@@ -452,11 +453,18 @@ Options:
 
       --groups
           List the configured routing groups (`[[routing.groups]]`): strategy, members,
-          boundary flag, which projects default to each, and what each group would pick
-          now
+          boundary (if all members are in one), which projects default to each, and what
+          each group would pick now
 
       --table
           Tables, even when piped
+
+      --boundaries
+          List the configured boundaries (`[[boundaries]]`): accounts, commercial-plan
+          rule, decision model, and emblem policy
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
 
       --devices
           List the accounts on your other Macs (Settings › Devices) instead, as they
@@ -464,9 +472,6 @@ Options:
           in there, and who as where its harness says. Each Mac signs in for itself; an
           account is the same subscription as one here when it's signed in as the same
           person in the same organization
-
-      --verbose
-          Say on stderr whether Codealong's server or the files answered
 
   -h, --help
           Print help
@@ -488,13 +493,15 @@ Commands:
          provider's commercial terms (`commercial`; a Claude Team or Enterprise seat, a
          ChatGPT Business, Enterprise or Edu workspace), and whether the provider said
          so with the account's own sign-in (`verified`) or only its files did. Unknown
-         is never commercial. `groups` are the routing groups the account is in; with
-         --group, `inGroup` says whether it's in that one, which for a boundary group
-         (`boundary = true` in config.toml) also takes a verified commercial sign-in.
-         Codealong's server keeps the provider's answer for minutes and asks again at
-         once when the account's files show another sign-in, so a hook can run it before
-         every command. Exits 0 when a session runs it and it's in the group (or none
-         was asked), 1 when it isn't, 3 when no session runs it (a person's own
+         is never commercial. `groups` are the routing groups the account is in, and
+         `boundary` the boundary it qualifies for; with --group, `inGroup` says whether
+         it's in that routing group (or boundary); with --boundary, `inBoundary` says
+         whether it's in that boundary (`[[boundaries]]` in config.toml), which takes a
+         verified commercial sign-in unless `require_commercial = false`. Codealong's
+         server keeps the provider's answer for minutes and asks again at once when the
+         account's files show another sign-in, so a hook can run it before every
+         command. Exits 0 when a session runs it and it passes every asked check (or
+         none was asked), 1 when it doesn't, 3 when no session runs it (a person's own
          terminal), 2 on an error
   help   Print this message or the help of the given subcommand(s)
 
@@ -522,21 +529,26 @@ or workspace, the plan, whether the plan is under the provider's commercial term
 (`commercial`; a Claude Team or Enterprise seat, a ChatGPT Business, Enterprise or Edu
 workspace), and whether the provider said so with the account's own sign-in (`verified`)
 or only its files did. Unknown is never commercial. `groups` are the routing groups the
-account is in; with --group, `inGroup` says whether it's in that one, which for a
-boundary group (`boundary = true` in config.toml) also takes a verified commercial
-sign-in. Codealong's server keeps the provider's answer for minutes and asks again at
-once when the account's files show another sign-in, so a hook can run it before every
-command. Exits 0 when a session runs it and it's in the group (or none was asked), 1
-when it isn't, 3 when no session runs it (a person's own terminal), 2 on an error
+account is in, and `boundary` the boundary it qualifies for; with --group, `inGroup`
+says whether it's in that routing group (or boundary); with --boundary, `inBoundary`
+says whether it's in that boundary (`[[boundaries]]` in config.toml), which takes a
+verified commercial sign-in unless `require_commercial = false`. Codealong's server
+keeps the provider's answer for minutes and asks again at once when the account's files
+show another sign-in, so a hook can run it before every command. Exits 0 when a session
+runs it and it passes every asked check (or none was asked), 1 when it doesn't, 3 when
+no session runs it (a person's own terminal), 2 on an error
 
 Usage: codealong account check [OPTIONS]
 
 Options:
       --group <GROUP>
-          A routing group the session's account must be in
+          A routing group (or boundary) the session's account must be in
 
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --boundary <BOUNDARY>
+          A boundary (`[[boundaries]]`) the session's account must be in
 
       --table
           Tables, even when piped

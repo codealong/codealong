@@ -55,6 +55,61 @@ pub fn check_harnesses_with(harnesses: &std::collections::BTreeMap<String, Harne
     Ok(())
 }
 
+/// Why `[[boundaries]]` can't be saved, in words: names valid and unique, accounts non-empty,
+/// known and disjoint across boundaries, and any same-named routing group kept strictly inside.
+pub fn check_boundaries(cfg: &Config) -> std::result::Result<(), String> {
+    let mut names = std::collections::HashSet::new();
+    let mut owners: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for b in &cfg.boundaries {
+        let name = b.name.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+            return Err(format!("\"{}\" can't be a boundary name. Use letters, numbers, dots, dashes or underscores.", b.name));
+        }
+        if name.eq_ignore_ascii_case("auto") {
+            return Err(format!("A boundary can't be named {name:?}."));
+        }
+        if cfg.accounts.iter().any(|a| a.name == name) {
+            return Err(format!("Boundary {name:?} has the same name as an account in [[accounts]]."));
+        }
+        if !names.insert(name) {
+            return Err(format!("Two boundaries are named {name}."));
+        }
+        if b.accounts.is_empty() {
+            return Err(format!("Boundary {name} lists no accounts: name the accounts it keeps."));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for raw in &b.accounts {
+            let acc = raw.trim();
+            if acc.is_empty() || !cfg.accounts.iter().any(|a| a.name == acc) {
+                return Err(format!("Boundary {name} lists account {acc:?}, which isn't one of the [[accounts]]."));
+            }
+            if !seen.insert(acc) {
+                return Err(format!("Boundary {name} lists {acc} twice."));
+            }
+            if let Some(other) = owners.insert(acc, name) {
+                return Err(format!("{acc} is in two boundaries, {other} and {name}: each account can belong to at most one boundary."));
+            }
+        }
+        if let Some(raw) = b.emblems.as_deref() {
+            let e = raw.trim();
+            if e.is_empty() {
+                return Err(format!("Boundary {name}'s emblems is empty; take the line out to pick automatically."));
+            }
+            if e != "none" && e != "emoji" && !b.accounts.iter().any(|a| a.trim() == e) {
+                return Err(format!("Boundary {name}'s emblems is {e:?}; use \"emoji\", \"none\", or one of its own accounts."));
+            }
+        }
+        // A routing group that shares a boundary's name can only start on that boundary's accounts,
+        // so `--account <name>` and `account check --group <name>` can never escape it.
+        if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == name) {
+            if g.members.is_empty() || !g.members.iter().all(|m| crate::boundary::lists(b, m.account.trim())) {
+                return Err(format!("Routing group {name} shares the name of boundary {name}, so its members must all belong to that boundary."));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Why `[routing]` can't be saved, in words. Callers pass `efforts_of` so `config` has no
 /// direct `crate::harness` dependency; most callers use `harness::check_routing`.
 pub fn check_routing_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
@@ -72,30 +127,6 @@ pub fn check_routing_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'st
         }
         if !group_names.insert(name) {
             return Err(format!("Two routing groups are named {name}."));
-        }
-        if g.boundary && g.members.is_empty() {
-            return Err(format!("Routing group {name} is a boundary, so it lists its members: an empty list would let every account in."));
-        }
-        // What it names is decisions.rs `check_config`'s to say.
-        if g.decisions.is_some() && !g.boundary {
-            return Err(format!("Routing group {name} names a decision model, which only a boundary group (boundary = true) does."));
-        }
-        if g.boundary {
-            // One may sit inside another, whose rules then keep its members (boundary.rs `group_of`).
-            for o in cfg.routing.groups.iter().filter(|o| o.boundary && o.name.trim() != name) {
-                let shared = g.members.iter().map(|m| m.account.trim()).find(|a| o.members.iter().any(|x| x.account.trim() == *a));
-                if let Some(acc) = shared.filter(|_| !crate::boundary::has_all(g, o) && !crate::boundary::has_all(o, g)) {
-                    return Err(format!("{acc} is in two boundary groups, {name} and {}, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it.", o.name.trim()));
-                }
-            }
-            // The outer one's model reads an inner one's sessions, so one of its own would say
-            // what doesn't happen, and nothing it names may reach a model the outer didn't choose.
-            // Its line may repeat the outer one's, so the outer one can be set to the model an
-            // inner one already names (`none`, say) without lifting it in between.
-            let says = |g: &crate::config::RoutingGroupCfg| g.decisions.as_deref().map(str::trim).unwrap_or("jev").to_string();
-            if let Some(o) = crate::boundary::outer_of(cfg, g).filter(|o| g.decisions.is_some() && says(g) != says(o)) {
-                return Err(format!("Routing group {name} is inside the boundary group {}, whose decision model reads its members' sessions, so it names no other: take out its decisions line.", o.name.trim()));
-            }
         }
         for m in &g.members {
             let acc = m.account.trim();
@@ -272,7 +303,7 @@ fn check_target_auth(name: &str, provider: ArchiveProvider, auth: ArchiveAuth, c
 /// Non-fatal warnings surfaced by `codealong config check` for transcript archiving.
 pub fn transcript_archive_warnings(cfg: &Config) -> Vec<String> {
     let mut out = Vec::new();
-    let has_boundary = cfg.routing.groups.iter().any(|g| g.boundary);
+    let has_boundary = crate::boundary::any(cfg);
     for p in &cfg.projects {
         let Some(arch) = &p.archive else { continue };
         if arch.include_boundary && has_boundary {
