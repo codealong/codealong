@@ -175,7 +175,8 @@ pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, 
     let stopped = |pr: &PrItem| {
         let key = pr.primary.as_deref()?;
         let (_, s) = board.session(key).filter(|(lane, s)| lane.device.is_none() && !s.live)?;
-        Some(if !on || (s.archived && !crate::board::is_done(s, now)) {
+        let retired_bot = s.bot.as_ref().is_some_and(|b| s.archived || !b.current);
+        Some(if !on || retired_bot || (s.archived && !crate::board::is_done(s, now)) {
             Stopped::Never
         } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| !o.via_helper && o.key != key && runs(&o.key)) {
             Stopped::Beside
@@ -1084,21 +1085,76 @@ enum Delivered {
     Skipped,
 }
 
+/// Where `deliver` sends a PR nudge given the current board and archive: to the session directly,
+/// waking a stopped primary, to its bot (when the bot has rotated past or outgrown `job.session`),
+/// or nowhere.
+#[derive(Debug, PartialEq, Eq)]
+enum DeliverTo {
+    Send,
+    Wake,
+    Bot { id: String, name: String },
+    Skip,
+}
+
+fn deliver_target(board: &Board, archived: &ArchivedIndex, job: &Job) -> DeliverTo {
+    if board.automation_blocked(&job.session) {
+        return DeliverTo::Skip;
+    }
+    if crate::bots::had_in(board, archived, &job.session).is_some_and(|b| b.bot.archived_at.is_some()) {
+        return DeliverTo::Skip;
+    }
+    if let Some(bot) = crate::bots::gone_on_from_in(board, archived, &job.session).or_else(|| crate::bots::outgrown(board, &job.session)) {
+        if bot.session.as_deref().is_some_and(|cur| board.automation_blocked(cur)) {
+            return DeliverTo::Skip;
+        }
+        let pr_now = board.prs.iter().find(|p| p.key == job.pr.key);
+        if pr_now.is_some_and(|p| (p.state.is_open() && !p.nudge) || p.primary.as_deref().is_some_and(|k| k != job.session && bot.session.as_deref() != Some(k))) {
+            return DeliverTo::Skip;
+        }
+        if job.stopped && bot.session.is_none() && board.pr_stopped.get(&job.pr.key) == Some(&Stopped::Beside) {
+            return DeliverTo::Skip;
+        }
+        return DeliverTo::Bot { id: bot.bot.id.clone(), name: bot.bot.name.clone() };
+    }
+    if !job.stopped {
+        if runs_here(board, &job.session) { DeliverTo::Send } else { DeliverTo::Skip }
+    } else if still_due(board, job) {
+        DeliverTo::Wake
+    } else {
+        DeliverTo::Skip
+    }
+}
+
 /// Sends a job's message as a window's send does, by `send::tell` (`tell_now`, into the turn,
 /// for news that waited long for it: `Job::now`), or `send::tell_waking` for a session that isn't
-/// running, if that still goes (`still_due`).
+/// running, if that still goes (`still_due`). A nudge aimed at a bot's retired or outgrown session
+/// goes to the bot (`bots::post`) instead of resurrecting or overflowing the old session.
 fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> {
-    if engine.read(|b| b.automation_blocked(&job.session) || (!job.stopped && !runs_here(b, &job.session))) { return Ok(Delivered::Skipped); }
+    let (board, archived) = engine.snapshot();
+    let target = deliver_target(&board, &archived, job);
     let tell = if job.now { crate::send::tell_now } else { crate::send::tell };
-    let told = if !job.stopped {
-        tell(engine, &job.session, text).map(|_| Delivered::Sent(None))
-    } else if engine.read(|b| still_due(b, job)) {
-        bring_back(engine, &job.session).and_then(|_| crate::send::tell_waking(engine, &job.session, text)).map(|resumed| match resumed {
+    let told = match target {
+        DeliverTo::Skip => return Ok(Delivered::Skipped),
+        DeliverTo::Bot { id, name } => {
+            let asked = crate::schedules::Fired {
+                id: crate::schedules::fired_id(),
+                schedule: id,
+                at: crate::util::now_ms(),
+                title: format!("PR {}", job.pr.key),
+                text: text.to_string(),
+                by_hand: true,
+                codealong: true,
+                ..Default::default()
+            };
+            return crate::bots::post(asked)
+                .map(|_| Delivered::Sent(None))
+                .map_err(|e| format!("“{name}” wasn't told what's new on {}: {}", job.pr.key, crate::util::words(e)));
+        }
+        DeliverTo::Send => tell(engine, &job.session, text).map(|_| Delivered::Sent(None)),
+        DeliverTo::Wake => bring_back(engine, &job.session).and_then(|_| crate::send::tell_waking(engine, &job.session, text)).map(|resumed| match resumed {
             Some(r) => Delivered::Sent(r.key.filter(|k| *k != job.session)),
             None => Delivered::Skipped,
-        })
-    } else {
-        return Ok(Delivered::Skipped);
+        }),
     };
     told.map_err(|e| {
         let title = engine.read(|b| b.session(&job.session).map(|(_, s)| s.title.clone())).unwrap_or_else(|| job.session.clone());
@@ -1532,6 +1588,13 @@ mod tests {
         assert_eq!(of(&with(vec![done(NOW - 3_600_000), live(B)]), true, true), Some(Stopped::Beside));
         assert_eq!(of(&with(vec![done(NOW - 3_600_000)]), false, true), Some(Stopped::Never));
         assert_eq!(of(&with(vec![stopped(A)]), true, false), Some(Stopped::Never));
+        // A bot's archived or non-current session is never resumed out of Done for a PR nudge,
+        // while a bot's current unarchived stopped session still can be.
+        let bot_mark = |current| Some(crate::model::SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 7, current, ..Default::default() });
+        assert_eq!(of(&with(vec![Session { bot: bot_mark(false), ..done(NOW - 3_600_000) }]), true, true), Some(Stopped::Never), "retired done bot session");
+        assert_eq!(of(&with(vec![Session { bot: bot_mark(true), ..done(NOW - 3_600_000) }]), true, true), Some(Stopped::Never), "done bot session");
+        assert_eq!(of(&with(vec![Session { bot: bot_mark(false), ..stopped(A) }]), true, true), Some(Stopped::Never), "unarchived non-current bot session");
+        assert_eq!(of(&with(vec![Session { bot: bot_mark(true), ..stopped(A) }]), true, true), Some(Stopped::Resumes), "current stopped bot session");
         // Nothing for a primary that runs, nor for a PR with its nudge off.
         assert_eq!(of(&with(vec![live(A)]), true, true), None);
         assert_eq!(of(&board(vec![off(pr("o/r#1", PrState::Open, &[A]))], vec![stopped(A)]), true, true), None);
@@ -1546,6 +1609,62 @@ mod tests {
         assert_eq!(told(resuming(vec![pr("o/r#1", PrState::Open, &[A, B])], vec![stopped(A), stopped(B)])), 1);
         assert_eq!(told(resuming(vec![pr("o/r#1", PrState::Open, &[A, B])], vec![stopped(A), live(B)])), 0);
         assert_eq!(told(board(vec![pr("o/r#1", PrState::Open, &[A, B])], vec![stopped(A), stopped(B)])), 0);
+    }
+
+    #[test]
+    fn pr_nudge_delivery_routes_retired_or_outgrown_bot_sessions_to_the_bot() {
+        let bot_item = |session: Option<&str>, archived_at: Option<i64>| crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), archived_at, ..Default::default() },
+            session: session.map(String::from),
+            kept: session.map(String::from),
+            past: vec![crate::schedules::PastSession { key: A.into(), n: 7, ..Default::default() }],
+            ..Default::default()
+        };
+        let make_job = |session: &str, stopped: bool| Job {
+            pr: pr("o/r#1", PrState::Open, &[session]),
+            why: Why { failed: vec!["ci".into()], ..Default::default() },
+            session: session.into(),
+            last: false,
+            about: NudgeAbout::FeedbackAndChecks,
+            runs_about: NudgeAbout::Everything,
+            stopped,
+            user_merged: false,
+            approval_told: None,
+            now: false,
+        };
+        let past_mark = Some(crate::model::SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 7, current: false, ..Default::default() });
+        let cur_mark = Some(crate::model::SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 11, current: true, ..Default::default() });
+        let copy = "claude:a:copy";
+        // 1. Live moved copy of a retired bot session (like Spotbot session 7's resumed fork):
+        //    routes to the bot rather than sending directly to the superseded session.
+        let mut b = Board {
+            bots: vec![bot_item(Some(B), None)],
+            ..board(vec![pr("o/r#1", PrState::Open, &[copy])], vec![Session { bot: past_mark.clone(), ..live(copy) }, Session { bot: cur_mark.clone(), ..live(B) }])
+        };
+        let archived = ArchivedIndex::extract(&mut b);
+        assert_eq!(deliver_target(&b, &archived, &make_job(copy, false)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        // 2. Archived past bot session (mid-flight rotation): routes to the bot, never wakes it.
+        let mut b_rot = Board {
+            bots: vec![bot_item(Some(B), None)],
+            ..board(vec![pr("o/r#1", PrState::Open, &[A])], vec![Session { archived: true, bot: past_mark.clone(), ..stopped(A) }, Session { bot: cur_mark.clone(), ..live(B) }])
+        };
+        let arch_rot = ArchivedIndex::extract(&mut b_rot);
+        assert_eq!(deliver_target(&b_rot, &arch_rot, &make_job(A, true)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        // 3. Current bot session grown past context cap: routes to the bot so it rotates cleanly.
+        let over = Session { context: Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) }), bot: cur_mark, ..live(B) };
+        let b_cap = Board { bots: vec![bot_item(Some(B), None)], ..board(vec![pr("o/r#1", PrState::Open, &[B])], vec![over]) };
+        assert_eq!(deliver_target(&b_cap, &ArchivedIndex::default(), &make_job(B, false)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        // 4. Archived bot: skipped, never woken.
+        let b_arch_bot = Board { bots: vec![bot_item(None, Some(NOW))], ..b.clone() };
+        assert_eq!(deliver_target(&b_arch_bot, &archived, &make_job(copy, false)), DeliverTo::Skip);
+        // 5. Another non-bot session took over as primary: skipped.
+        let mut b_other = b.clone();
+        b_other.prs[0].primary = Some("claude:a:other".into());
+        assert_eq!(deliver_target(&b_other, &archived, &make_job(copy, false)), DeliverTo::Skip);
+        // 6. PR nudge turned off meanwhile: skipped.
+        let mut b_off = b;
+        b_off.prs[0].nudge = false;
+        assert_eq!(deliver_target(&b_off, &archived, &make_job(copy, false)), DeliverTo::Skip);
     }
 
     /// What another device runs that a PR's primary here isn't resumed beside: a session running

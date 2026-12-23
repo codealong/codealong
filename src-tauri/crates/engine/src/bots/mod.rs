@@ -1366,20 +1366,50 @@ pub(crate) fn archived_bot_keeps(bots: &[Item], s: &crate::model::Session) -> bo
 }
 
 /// The bot `key` is or was a session of, as the board has the bots: its stand-in key (`bot:<id>`)
-/// when it has no live session, one of its earlier sessions, or the one its runs have it keeping
-/// going, there or not (`Item::kept`).
+/// when it has no live session, one of its earlier sessions, the one its runs have it keeping
+/// going, there or not (`Item::kept`), or a moved copy on the board tagged with `Session::bot`.
 pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
     if let Some(id) = id_of_stand_in(key) {
         return board.bots.iter().find(|b| b.bot.id == id);
     }
-    board.bots.iter().find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
+    board
+        .bots
+        .iter()
+        .find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
+        .or_else(|| {
+            let id = board.session(key)?.1.bot.as_ref()?.id.as_str();
+            board.bots.iter().find(|b| b.bot.id == id)
+        })
+}
+
+/// Like `had`, also checking `archived` for a moved copy of a past bot session tagged with
+/// `Session::bot` that was extracted off the live board.
+pub(crate) fn had_in<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &str) -> Option<&'a Item> {
+    had(board, key).or_else(|| {
+        let id = archived.get(key)?.1.bot.as_ref()?.id.as_str();
+        board.bots.iter().find(|b| b.bot.id == id)
+    })
+}
+
+/// Whether `key` is still bot `b`'s live session: explicitly named as `Item::session`, or
+/// unarchived on `board` as `Item::kept` when `Item::session` wasn't populated separately.
+fn is_kept_live(board: &Board, b: &Item, key: &str) -> bool {
+    b.session.as_deref() == Some(key)
+        || (b.session.is_none()
+            && b.kept.as_deref() == Some(key)
+            && board.session(key).is_some_and(|(_, s)| !s.archived && !s.bot.as_ref().is_some_and(|sb| !sb.current)))
 }
 
 /// The bot that has gone on without session `key` (`had`): one of its earlier sessions, or the one
 /// it kept going once that's marked done or gone, until another takes over. What's written to it
 /// goes to the bot instead, as `passes_on` has it for the command.
 pub fn gone_on_from<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
-    had(board, key).filter(|b| b.session.as_deref() != Some(key))
+    had(board, key).filter(|b| !is_kept_live(board, b, key))
+}
+
+/// Like `gone_on_from`, also checking `archived` (`had_in`).
+pub(crate) fn gone_on_from_in<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &str) -> Option<&'a Item> {
+    had_in(board, archived, key).filter(|b| !is_kept_live(board, b, key))
 }
 
 /// Whether `helper` was explicitly put under the bot whose current session is `parent`.

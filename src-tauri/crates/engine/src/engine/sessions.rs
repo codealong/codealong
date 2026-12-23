@@ -24,6 +24,26 @@ fn with_runs(mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
     sessions
 }
 
+/// Resolves a helper's starter `p` through schedule/bot succession and session moves: checks
+/// succession on `p` first so a post-retirement move of an earlier bot session (whose old key is
+/// what `Track::was` holds) can't steal its helpers back from the bot's current session, then
+/// follows moves from either `p` (for a move before rotation) or its successor (when the current
+/// session moved).
+fn resolve_helper_parent(p: &str, moves: &origins::MoveIndex<'_>, runs: &crate::schedules::Runs, exists: impl Fn(&str) -> bool) -> String {
+    let follow = |k: &str| if moves.is_empty() { k.to_string() } else { moves.follow(k, &exists) };
+    if let Some(succ) = crate::schedules::successor(runs, p) {
+        let resolved = follow(&succ);
+        if exists(&resolved) {
+            return resolved;
+        }
+    }
+    let moved = follow(p);
+    crate::schedules::successor(runs, &moved)
+        .map(|k| follow(&k))
+        .filter(|k| exists(k))
+        .unwrap_or(moved)
+}
+
 /// Each live session's terminal app (`Session::terminal`): the one its process runs under, asked
 /// of the process table on every compose as `launch::terminal_kind` is meant to be. tmux, which
 /// shows in its client's app, is none.
@@ -290,11 +310,10 @@ impl Engine {
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
                 let p = crate::delegation::identify(s, p);
-                let resolved = moves.follow(p, |k| keys.contains(k));
                 // A helper an earlier session of a bot's (an orchestrator's, a thread's) started
                 // works for it: for the session it keeps going now, which it's listed under and
                 // reports to.
-                let resolved = crate::schedules::successor(&self.schedule_runs, &resolved).filter(|k| keys.contains(k)).unwrap_or(resolved);
+                let resolved = resolve_helper_parent(p, &moves, &self.schedule_runs, |k| keys.contains(k));
                 (resolved != s.key).then_some((resolved, report))
             });
             // While the bot has no session, its earlier one stands for it: what its helpers say
@@ -773,8 +792,7 @@ impl Engine {
                 .waiting()
                 .filter(|p| p.helper && p.report && !p.from.is_empty() && p.active(now))
                 .map(|p| {
-                    let moved = if moves.is_empty() { p.from.clone() } else { moves.follow(&p.from, |k| keys.contains(k)) };
-                    let parent = crate::schedules::successor(&self.schedule_runs, &moved).filter(|k| keys.contains(k.as_str())).unwrap_or(moved);
+                    let parent = resolve_helper_parent(&p.from, &moves, &self.schedule_runs, |k| keys.contains(k));
                     (parent, p.stuck(now), p.at)
                 })
                 .collect()
@@ -1456,6 +1474,23 @@ mod tests {
         let out = e.apply_origins(vec![sess("old", true), sess("new", false), sess("h", false)], &store);
         let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
         assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new"));
+        // Even if the retired session was later resumed as a live moved copy (`old -> zombie`),
+        // its helper stays parented to the bot's current session (`new`), never stolen by `zombie`.
+        store.record_move("claude:claude:old", "claude:claude:zombie", 2, None);
+        let out = e.apply_origins(vec![sess("old", true), sess("zombie", false), sess("new", false), sess("h", false)], &store);
+        let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new"));
+        // If the current session itself moved (`new -> new-copy`), the helper follows it there too.
+        store.record_move("claude:claude:new", "claude:claude:new-copy", 3, None);
+        let out = e.apply_origins(vec![sess("old", true), sess("zombie", false), sess("new", true), sess("new-copy", false), sess("h", false)], &store);
+        let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new-copy"));
+        // Pre-rotation move (`pre -> old` before `old` was retired into `was`) still follows to `new-copy`.
+        store.sessions.insert("claude:claude:h2".into(), origins::Entry { from: "claude:claude:pre".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        store.record_move("claude:claude:pre", "claude:claude:old", 1, None);
+        let out = e.apply_origins(vec![sess("pre", true), sess("old", true), sess("zombie", false), sess("new", true), sess("new-copy", false), sess("h2", false)], &store);
+        let h2 = out.iter().find(|s| s.key == "claude:claude:h2").unwrap();
+        assert_eq!(h2.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new-copy"));
     }
 
     /// A session an agent started and you moved to another account stays that agent's start: a
