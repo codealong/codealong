@@ -40,7 +40,7 @@ fn hidden(name: &str) -> bool {
 pub fn entry_of(path: &Path) -> FileEntry {
     let mut entry = look_up(path);
     if entry.kind == FileKind::Folder && !entry.protected {
-        entry.holds = Some(holds(path));
+        entry.holds = Some(holds(path, false));
     }
     entry
 }
@@ -75,7 +75,9 @@ fn shown_in(folder: &Path, root: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
 }
 
 /// What a folder holds, counted through the folders under it as far as `COUNT_MOST` files.
-fn holds(folder: &Path) -> FolderHolds {
+/// Subfolders macOS protects (`asks_first`) are skipped until `asked`, so counting an unprotected
+/// parent never brings up a prompt.
+fn holds(folder: &Path, asked: bool) -> FolderHolds {
     let mut out = FolderHolds::default();
     let Ok(root) = dunce::canonicalize(folder) else { return out };
     let mut seen = 0;
@@ -90,9 +92,11 @@ fn holds(folder: &Path) -> FolderHolds {
                 return out;
             }
             if meta.is_dir() {
-                // A folder a link leads to inside it would be counted twice, or without end.
+                // A folder a link leads to inside it would be counted twice, or without end; one
+                // macOS protects waits until `asked`.
                 let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
-                if deep + 1 < COUNT_DEEP && !linked {
+                let held = !asked && dunce::canonicalize(&path).ok().is_some_and(|r| asks_first(&r));
+                if deep + 1 < COUNT_DEEP && !linked && !held {
                     next.push((path, deep + 1));
                 } else {
                     out.more |= !linked;
@@ -160,12 +164,12 @@ pub fn list(path: &Path, root: &Path, asked: bool) -> Result<FolderList, String>
         .map(|(path, _)| {
             let mut entry = look_up(&path);
             if entry.kind == FileKind::Folder && (!entry.protected || asked) {
-                entry.holds = Some(holds(&path));
+                entry.holds = Some(holds(&path, asked));
             }
             entry
         })
         .collect();
-    let folder = FileEntry { holds: Some(holds(path)), ..folder };
+    let folder = FileEntry { holds: Some(holds(path, asked)), ..folder };
     Ok(FolderList { folder, entries, more })
 }
 
@@ -369,6 +373,21 @@ mod tests {
         assert!(within(&page, &at("", "light/hero.png"), &[], false).is_err(), "what it names is read from it");
         assert!(within(&page, &at("", "light/hero.png"), &[], true).is_ok());
         assert!(super::super::part(&folder.join("cameras.json"), 0, false).unwrap_err().contains("macOS asks"));
+        drop(_held);
+
+        // A protected child under an unprotected parent isn't walked into until asked.
+        let _child = super::super::protects::folder(&folder.join("light"));
+        let parent = entry_of(&folder);
+        let h = parent.holds.as_ref().unwrap();
+        assert!(!parent.protected && h.images == 2 && h.others == 2 && h.more, "{h:?}");
+        let unasked = list(&folder, &folder, false).unwrap();
+        assert_eq!(unasked.folder.holds.as_ref().map(|h| (h.images, h.more)), Some((2, true)));
+        let child_row = unasked.entries.iter().find(|e| e.name == "light").unwrap();
+        assert!(child_row.protected && child_row.holds.is_none());
+        let shown = list(&folder, &folder, true).unwrap();
+        assert_eq!(shown.folder.holds.as_ref().map(|h| (h.images, h.more)), Some((3, false)));
+        let child_shown = shown.entries.iter().find(|e| e.name == "light").unwrap();
+        assert_eq!(child_shown.holds.as_ref().map(|h| h.images), Some(1));
         assert_eq!(super::super::part(&folder.join("cameras.json"), 0, true).unwrap().size, 2);
     }
 }

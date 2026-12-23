@@ -8,6 +8,7 @@
 
 import { useContext, useState } from 'react';
 import { imageUrl, sentFileUrl } from '../api';
+import { shortOf } from '../devices';
 import { isFullPath, useSentState } from '../filePaths';
 import { useAwayPicture } from './awayPictures';
 import { ImagesFrom } from './DescriptionEditor';
@@ -23,7 +24,8 @@ function fileName(path: string): string {
 }
 
 export function LocalImage({ path, alt }: { path: string; alt: string }) {
-  const away = useContext(ImagesFrom);
+  const filesFrom = useFilesFrom();
+  const away = useContext(ImagesFrom) ?? (filesFrom?.from.away ? shortOf(filesFrom.from.key ?? '') || 'away' : null);
   const label = alt.trim() || fileName(path);
   if (!isFullPath(path)) return <NamedImage path={path} alt={alt} label={label} />;
   return away ? <AwayImage path={path} alt={alt} label={label} /> : <HereImage path={path} alt={alt} label={label} file={{ at: { cursor: 0, n: 0, path }, kind: 'file', path, away: false }} />;
@@ -46,7 +48,8 @@ function NamedImage({ path, alt, label }: { path: string; alt: string; label: st
 }
 
 function Missing({ label, path }: { label: string; path: string }) {
-  const away = useContext(ImagesFrom);
+  const filesFrom = useFilesFrom();
+  const away = useContext(ImagesFrom) ?? (filesFrom?.from.away ? shortOf(filesFrom.from.key ?? '') || 'away' : null);
   return (
     <span className="ca-desc-noimg" title={path}>
       <Icon name="photo" size={13} />

@@ -5,6 +5,7 @@
 
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { fileText, pageUrl, sentFileUrl } from '../../api';
+import { shortOf } from '../../devices';
 import { isFullPath } from '../../filePaths';
 import { fileView, holdsWords, inside, sizeWords, spotId } from '../../filePreview';
 import { count } from '../../format';
@@ -12,6 +13,7 @@ import { errorText } from '../../report';
 import { useSyntax, type Run } from '../../syntax';
 import type { FileAt, FolderList } from '../../types';
 import { CopyButton } from '../CopyButton';
+import { ImagesFrom } from '../DescriptionEditor';
 import { Markdown } from '../Markdown';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { FileLine, MidCut, Thumb } from './FileBits';
@@ -175,13 +177,15 @@ function Doc({ text, at, from, file, onOpen }: Here & { text: string }) {
     };
   }, [from.away, at, path]);
   return (
-    <FilesHereContext.Provider value={files}>
-      <NamesAt.Provider value={names}>
-        <div className="ca-fileview-doc">
-          <Markdown text={text} />
-        </div>
-      </NamesAt.Provider>
-    </FilesHereContext.Provider>
+    <ImagesFrom.Provider value={from.away ? shortOf(from.key ?? '') : null}>
+      <FilesHereContext.Provider value={files}>
+        <NamesAt.Provider value={names}>
+          <div className="ca-fileview-doc">
+            <Markdown text={text} />
+          </div>
+        </NamesAt.Provider>
+      </FilesHereContext.Provider>
+    </ImagesFrom.Provider>
   );
 }
 
@@ -245,7 +249,7 @@ export function HtmlView({ path, name, at, from, asked, file }: Here) {
   const { key, away } = from;
   useEffect(() => {
     let live = true;
-    pageUrl(path, asked || away, away && key ? { key, at } : null).then(
+    pageUrl(path, asked, away && key ? { key, at } : null).then(
       (url) => live && setPage({ url }),
       (err: unknown) => live && setPage({ why: errorText(err) }),
     );

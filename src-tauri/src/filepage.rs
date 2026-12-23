@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use codealong_engine::api::FileAt;
 use tauri::http::{header, Response, StatusCode};
@@ -85,10 +85,43 @@ fn page_mime(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// Bounded worker pool for `codealong-page://` requests so a page with many assets or a looping
+/// script never spawns unbounded OS threads while keeping every legitimate asset request queued.
+const WORKERS: usize = 4;
+
+type Job = (String, Option<String>, tauri::UriSchemeResponder);
+
+fn pool() -> &'static mpsc::Sender<Job> {
+    static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..WORKERS {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name(format!("filepage-{i}")).spawn(move || {
+                loop {
+                    let job = {
+                        let Ok(guard) = rx.lock() else { break };
+                        match guard.recv() {
+                            Ok(job) => job,
+                            Err(_) => break,
+                        }
+                    };
+                    let (path, range, responder) = job;
+                    responder.respond(respond(&path, range.as_deref()).unwrap_or_else(sentfiles::status_only));
+                }
+            });
+        }
+        tx
+    })
+}
+
 pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     let path = request.uri().path().to_string();
     let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
-    std::thread::spawn(move || responder.respond(respond(&path, range.as_deref()).unwrap_or_else(sentfiles::status_only)));
+    if let Err(err) = pool().send((path, range, responder)) {
+        err.0.2.respond(sentfiles::status_only(StatusCode::SERVICE_UNAVAILABLE));
+    }
 }
 
 /// `/<token>/` is the page, and anything under that what it loads by that name.

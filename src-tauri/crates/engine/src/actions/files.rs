@@ -216,11 +216,26 @@ fn slot_of(key: &str, at: &FileAt) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(named.as_bytes())[..12])
 }
 
-/// What the file is called here: its own name, where that's a plain one.
+/// What the file is called here: its own name, where that's a plain one. When both `entry` and
+/// `asset` are set, `within` resolves a folder's `entry` page first and then its `asset`, while a
+/// document's `asset` folder comes first and then its `entry`.
 fn name_of(at: &FileAt) -> String {
-    let last = [&at.entry, &at.asset, &at.path].into_iter().find(|p| !p.is_empty()).map(|p| p.trim_end_matches('/')).unwrap_or_default();
+    let chosen = match (at.entry.is_empty(), at.asset.is_empty()) {
+        (false, false) => {
+            let page = !at.path.ends_with('/') && is_document(Path::new(&at.path));
+            if page { &at.entry } else { &at.asset }
+        }
+        (false, true) => &at.entry,
+        (true, false) => &at.asset,
+        (true, true) => &at.path,
+    };
+    let last = chosen.trim_end_matches('/');
     let name = last.rsplit(['/', '\\']).next().unwrap_or_default();
     if crate::util::is_file_name(name) { name.to_string() } else { "file".into() }
+}
+
+fn is_document(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "html" | "htm"))
 }
 
 fn pull_in(slot: &Path, name: &str, mut ask: impl FnMut(u64) -> Result<api::FilePart, String>) -> Result<Pulled, String> {
@@ -325,6 +340,13 @@ mod tests {
         assert_eq!(name("/w/renders/", "", ""), "renders");
         assert_eq!(name("/w/renders/", "light/hero.png", ""), "hero.png");
         assert_eq!(name("/w/plan.md", "", "img/a.png"), "a.png");
+        // Folder -> page -> asset: `asset` is the leaf (so stylesheets keep `.css`, not `.html`).
+        assert_eq!(name("/w/renders", "index.html", "css/styles.css"), "styles.css");
+        assert_eq!(name("/w/renders/", "docs/README.md", "img/shot.png"), "shot.png");
+        assert_eq!(name("/w/notes.md/", "index.html", "styles.css"), "styles.css");
+        // Document -> folder -> entry: `entry` is the leaf.
+        assert_eq!(name("/w/README.md", "01-entry.png", "renders/eye-level/"), "01-entry.png");
+        assert_eq!(name("/w/plan.markdown", "sub/a.json", "data"), "a.json");
         assert_eq!((name("/w/..", "", ""), name("", "", "")), ("file".into(), "file".into()));
     }
 
