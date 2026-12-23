@@ -165,6 +165,16 @@ describe('the heartbeat', () => {
     expect(button.getAttribute('aria-label')).toContain('disk free, almost full');
   });
 
+  it('says how fast the machine receives and sends, once there is a rate to say', async () => {
+    engine.answer('pulse', beating());
+    const { button } = await mount(calm);
+    const card = (await rest(button))!;
+    expect(card.textContent).not.toContain('Network');
+    engine.answer('pulse', beating({ network: { received: 4_240_000, sent: 0 } }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(card.querySelector('.ca-pulse-network')?.textContent).toBe('Network4.2 MB/s down0 KB/s up');
+  });
+
   /** The tokens-by-model rows a card for `card` shows: each model's name, tokens and share. */
   async function modelRows(card: PulseCard) {
     engine.answer('pulse', beating());

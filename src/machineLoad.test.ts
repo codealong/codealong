@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadSummary, loadWorst } from './machineLoad';
+import { byteRate, calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadSummary, loadWorst } from './machineLoad';
 import { repoKey } from './quick';
 import * as fx from './testing/fixtures';
 import type { DeviceView, Lane, Load, LoadLevel } from './types';
@@ -181,6 +181,10 @@ describe('a load in words', () => {
 
   it('says a disk’s bytes as Finder does', () => {
     expect([diskBytes(8.34e9), diskBytes(120e9), diskBytes(994.66e9), diskBytes(1.2e12)]).toEqual(['8.3 GB', '120 GB', '995 GB', '1.2 TB']);
+  });
+
+  it('says how fast bytes come and go, never as a thousand of one unit', () => {
+    expect([0, 499, 310_400, 999_499, 999_500, 4.24e6, 9.96e6, 312.4e6, 999.6e6, 1.12e9].map(byteRate)).toEqual(['0 KB/s', '0 KB/s', '310 KB/s', '999 KB/s', '1.0 MB/s', '4.2 MB/s', '10 MB/s', '312 MB/s', '1.0 GB/s', '1.1 GB/s']);
   });
 
   it('says in the usage bar only what needs saying: strained, or a disk almost full', () => {

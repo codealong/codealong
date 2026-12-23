@@ -69,6 +69,11 @@
       if (!c) return;
       var text = c.textContent;
       check('the same card shows the machine and its readings', /Machine load/.test(text) && c.querySelectorAll('.ca-loadbar').length >= 2 && !q('.ca-loadcard'), text);
+      var net = c.querySelector('.ca-pulse-network');
+      check('and how fast it receives and sends, with no bar', !!net && net.textContent === 'Network4.2 MB/s down310 KB/s up' && !net.querySelector('.ca-meter-track'), net ? net.textContent : 'no network');
+      var track = c.querySelector('.ca-loadbar .ca-meter-track').getBoundingClientRect();
+      var note = c.querySelector('.ca-loadbar-detail').getBoundingClientRect();
+      check('in line with the bars over it', !!net && Math.abs(net.children[1].getBoundingClientRect().left - track.left) < 1 && Math.abs(net.children[2].getBoundingClientRect().right - note.right) < 1, net ? net.children[1].getBoundingClientRect().left + ' ' + track.left : '');
       check('it says its beats a minute and how fast it writes', /[\d,]+ calls\/min/.test(text) && /tokens\/s/.test(text), text);
       check('the last hour and day at API prices', /\$38\.42 the last hour, \$612\.50 the last day/.test(text), text);
       check('and for fun, the typists and War and Peace', /people typing flat out/.test(text) && /War and Peace \d+ times over/.test(text), text);

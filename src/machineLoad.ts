@@ -116,6 +116,15 @@ export function diskBytes(bytes: number): string {
   return `${gb.toFixed(1)} GB`;
 }
 
+/** Bytes a second, in thousands as a disk's are: "310 KB/s", "4.2 MB/s", "1.1 GB/s". */
+export function byteRate(perSecond: number): string {
+  const kb = Math.round(perSecond / 1e3);
+  if (kb < 1000) return `${kb} KB/s`;
+  const mb = perSecond / 1e6;
+  if (mb < 9.95) return `${mb.toFixed(1)} MB/s`;
+  return mb < 999.5 ? `${Math.round(mb)} MB/s` : `${(mb / 1e3).toFixed(1)} GB/s`;
+}
+
 /** A load's numbers, for a tooltip: "load 27 per CPU of 10, 40% of memory free, 120 GB of disk
  *  free". */
 export function loadNumbers(l: Load): string {
