@@ -188,7 +188,7 @@ pub(super) fn analytics_prompts(c: &mut Client, limit: usize, json: bool) -> Res
     // A boundary group's prompts, and the replies before them, stay with sessions in it
     // (boundary.rs), by the account in the key, whether or not the board still lists it.
     let cfg = c.cfg()?.clone();
-    if cfg.routing.groups.iter().any(|g| g.boundary) {
+    if crate::boundary::any(&cfg) {
         let reader = c.reader()?;
         unread.retain(|u| u.session.split(':').nth(1).is_none_or(|account| crate::boundary::may_read(&cfg, reader.as_ref(), account)));
     }

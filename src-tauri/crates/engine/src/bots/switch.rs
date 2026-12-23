@@ -500,30 +500,30 @@ mod tests {
     /// you, and made by the bot only between members of the same one whose sign-ins qualify.
     #[test]
     fn a_bot_never_moves_itself_across_a_boundary() {
-        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = cfg();
-        cfg.routing.groups.push(RoutingGroupCfg { name: "vault".into(), members: vec![member("claude3")], boundary: true, ..RoutingGroupCfg::default() });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "vault".into(), accounts: vec!["claude3".into()], ..Default::default() });
         let board = board("schedules", NOW - 60_000);
         let asked = asked(&cfg, &board);
         assert_eq!(asked.iter().map(|(r, _)| r.target_account.as_str()).collect::<Vec<_>>(), vec!["claude3"], "you may take it in");
         assert!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true).is_empty(), "it doesn't take itself in");
         // Both in it, it moves, while the one it goes to qualifies.
-        cfg.routing.groups.last_mut().unwrap().members.push(member("claude2"));
+        cfg.boundaries.last_mut().unwrap().accounts.push("claude2".into());
         assert_eq!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true), vec!["claude3"]);
         assert!(moves_itself(&board, &cfg, NOW + UNANSWERED_MS, true, &asked, |a| a.name != "claude3").is_empty(), "claude3's sign-in doesn't qualify");
     }
 
-    /// A bot on a boundary group inside another is moved only within its own group, whichever is
-    /// written first: the outer one's other members have room and may have its conversation, but
-    /// aren't its. A bot on the outer one may go to them.
+    /// A bot on a routing group inside a boundary is moved only within its own group: the
+    /// boundary's other members have room and may have its conversation, but aren't in its group.
+    /// A bot on the full group may go to them.
     #[test]
     fn a_bot_on_a_boundary_inside_another_moves_only_within_its_own() {
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
-        let outer = RoutingGroupCfg { name: "vault".into(), members: vec![member("claude"), member("claude2"), member("claude3")], boundary: true, ..RoutingGroupCfg::default() };
-        let inner = RoutingGroupCfg { name: "vault-pair".into(), members: vec![member("claude2"), member("claude3")], boundary: true, ..RoutingGroupCfg::default() };
+        let boundary = crate::config::BoundaryCfg { name: "vault".into(), accounts: vec!["claude".into(), "claude2".into(), "claude3".into()], ..Default::default() };
+        let outer = RoutingGroupCfg { name: "vault".into(), members: vec![member("claude"), member("claude2"), member("claude3")], ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "vault-pair".into(), members: vec![member("claude2"), member("claude3")], ..RoutingGroupCfg::default() };
         let to = |reqs: Vec<MoveRequest>| reqs.into_iter().map(|r| r.target_account).collect::<Vec<_>>();
         for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            let cfg = Config { routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..cfg() };
+            let cfg = Config { boundaries: vec![boundary.clone()], routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..cfg() };
             // A start on a boundary group asks the board whether its members' sign-ins qualify.
             let signed = |a: &str| crate::signin::SignIn { account: a.into(), commercial: true, verified: true, ..Default::default() };
             let b = Board { sign_ins: ["claude", "claude2", "claude3"].map(signed).to_vec(), ..board("vault-pair", NOW - 60_000) };

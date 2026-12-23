@@ -2,12 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { startOptions } from '../../api';
-import { outerOf, outsideMembers } from '../../boundary';
-import { choices, decisionsOf, forGroup } from '../../decisions';
+import { boundaryOfGroup } from '../../boundary';
 import { reorderKey } from '../../mainKeys';
 import { reviewsEverywhere } from '../../repoSettings';
 import { BUFFER, effortPhrase, modelName, withGroupRenamed, withLists } from '../../start';
-import type { Config, GroupMemberCfg, Profile, RoutingCfg, RoutingGroupCfg, RoutingStrategy, SignIn, StartAccount, Usage } from '../../types';
+import type { GroupMemberCfg, Profile, RoutingCfg, RoutingGroupCfg, RoutingStrategy, StartAccount, Usage } from '../../types';
 import { AgentMenu, type AgentPick } from '../AgentMenu';
 import { Button, CheckBox, cx, Dialog, ReorderHint, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
@@ -56,30 +55,18 @@ interface RoutingGroupDraft {
   useForAuto: boolean;
   useForReviews: boolean;
   useForOwnReviews: boolean;
-  /** A boundary's decision model, '' for Jev's (one that names none); null for a group that
-   *  isn't a boundary, which names none. */
-  decisions?: string | null;
 }
 
-/** The groups once `draft` is saved, with the one it saves as (`entry`) and the boundary group
- *  that one is inside, by the members the draft has now. What the form doesn't show (whether it's
- *  a boundary) stays as config.toml has it. A group inside another names no decision model of its
- *  own, the outer one's reading its members' sessions (boundary.rs `outer_of`), so it saves
- *  without one, a line written by hand included. */
-export function draftedGroups(groups: RoutingGroupCfg[], draft: RoutingGroupDraft): { entry: RoutingGroupCfg; groups: RoutingGroupCfg[]; outer?: RoutingGroupCfg } {
-  const was = groups.find((g) => g.name === draft.original);
-  const placed = (e: RoutingGroupCfg) => (draft.original ? groups.map((g) => (g.name === draft.original ? e : g)) : [...groups, e]);
-  const group: RoutingGroupCfg = { ...was, name: draft.name.trim(), strategy: draft.strategy, members: draft.members };
-  const outer = outerOf(placed(group), group);
-  const decisions = outer ? { decisions: undefined } : draft.decisions != null ? { decisions: draft.decisions || null } : {};
-  const entry = { ...group, ...decisions };
-  return { entry, groups: placed(entry), outer };
+/** The groups once `draft` is saved, with the one it saves as (`entry`). */
+export function draftedGroups(groups: RoutingGroupCfg[], draft: RoutingGroupDraft): { entry: RoutingGroupCfg; groups: RoutingGroupCfg[] } {
+  const entry: RoutingGroupCfg = { name: draft.name.trim(), strategy: draft.strategy, members: draft.members };
+  const next = draft.original ? groups.map((g) => (g.name === draft.original ? entry : g)) : [...groups, entry];
+  return { entry, groups: next };
 }
 
 /** Modal editor for adding or editing a routing group, keeping Save group / Cancel apart from
  *  Settings' Done button and keeping the draft open when saving fails. */
 function RoutingGroupDialog({
-  cfg,
   draft,
   setDraft,
   offered,
@@ -91,7 +78,6 @@ function RoutingGroupDialog({
   onClose,
   onSubmit,
 }: {
-  cfg: Config;
   draft: RoutingGroupDraft;
   setDraft: React.Dispatch<React.SetStateAction<RoutingGroupDraft | null>>;
   offered: StartAccount[];
@@ -104,12 +90,6 @@ function RoutingGroupDialog({
   onSubmit: () => void;
 }) {
   const fallback = draft.strategy === 'fallback';
-  // A boundary group inside another, with the members it has now, goes by that one's decision
-  // model (boundary.rs `group_of`).
-  const { outer } = draftedGroups(cfg.routing?.groups ?? [], draft);
-  // A line of its own written by hand, which config check turns down: until it's out, its
-  // members' sessions go to no model (boundary.rs `decisions`), and saving takes it out.
-  const ownLine = outer && draft.decisions && draft.decisions !== (outer.decisions?.trim() || 'jev') ? draft.decisions : null;
   // A member dragged up or down the group's list goes there, whatever the strategy: a fallback
   // group tries them in that order.
   const membersList = useRef<HTMLDivElement>(null);
@@ -213,22 +193,6 @@ function RoutingGroupDialog({
             <AgentMenu accounts={offered} usage={usage} now={now} value={null} label="Add account" icon="plus" title="Add an account to the group, on a model" disabled={locked || offered.length === 0} onPick={(p) => setDraft({ ...draft, members: [...draft.members, memberOf(p)] })} />
           </div>
         </div>
-        {outer ? (
-          <div className="ca-field">
-            <span>Decision model</span>
-            <small>
-              Its members’ sessions go by the decision model of {outer.name}, the boundary group it’s inside ({forGroup(outer) ?? 'none'}): change it there.
-              {ownLine && ` Its own line in config.toml says ${ownLine}, which config check turns down: until it’s out they go to no model, and saving the group takes it out.`}
-              {ownLine === 'none' && forGroup(outer) && ` To keep them from every model, set ${outer.name}’s to none first.`}
-            </small>
-          </div>
-        ) : draft.decisions != null && (
-          <label className="ca-field">
-            <span>Decision model</span>
-            <ProfileSelect value={draft.decisions || 'jev'} profiles={choices(decisionsOf(cfg), false)} onChange={(id) => setDraft({ ...draft, decisions: id === 'jev' ? '' : id })} />
-            <small>The one model its members’ sessions’ words may go to, whatever the default or their project says: Jev unless you pick another. Where their project chose another, they go to none.</small>
-          </label>
-        )}
         <div className="ca-field">
           <span>Use this group for</span>
           <small>The same settings as Auto routing above and the reviewers in Automation: checking one here picks this group there.</small>
@@ -259,7 +223,7 @@ function RoutingGroupDialog({
 /** Settings › Routing (`[routing]`): routing groups (`[[routing.groups]]`) that Auto,
  *  `codealong start`, and automatic reviews can pick from, which group `Auto` delegates to
  *  when starting new sessions, and Jev's routing instructions (`[routing] prompt`). */
-export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveError = null, onClearError }: PaneProps & { usage: Usage[]; now: number; signIns: SignIn[]; saveError?: string | null; onClearError?: () => void }) {
+export function RoutingPane({ cfg, disabled, onSave, usage, now, saveError = null, onClearError }: PaneProps & { usage: Usage[]; now: number; saveError?: string | null; onClearError?: () => void }) {
   const [all, setAll] = useState<StartAccount[]>([]);
   useEffect(() => {
     // Without them, members are added from config.toml's accounts, on Auto's model (`offered`).
@@ -348,7 +312,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
             <div className="ca-settings-cards">
               {groups.map((g) => {
                 const strat = ROUTING_STRATEGIES.find((s) => s.id === (g.strategy ?? 'usage')) ?? ROUTING_STRATEGIES[0];
-                const outer = outerOf(groups, g);
+                const insideBoundary = boundaryOfGroup(cfg.boundaries ?? [], g);
                 const membersWord =
                   (g.members ?? []).length === 0
                     ? 'All enabled accounts'
@@ -358,16 +322,15 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
                     <div className="ca-ucard-head">
                       <span className="ca-ucard-name">{g.name}</span>
                       <span className="ca-ucard-plan">{strat.label} · {membersWord}</span>
-                      {g.boundary && <span className="ca-tag">{outer ? `Boundary inside ${outer.name}` : 'Boundary'} · decisions: {forGroup(outer ?? g) ?? 'none'}</span>}
-                      {routing.auto === g.name && <span className="ca-tag is-ok">New sessions (Auto)</span>}
-                      {reviews.account === g.name && <span className="ca-tag is-ok">PR reviews</span>}
-                      {reviews.own.account === g.name && <span className="ca-tag is-ok">Your PR reviews</span>}
+                      {(insideBoundary || routing.auto === g.name || reviews.account === g.name || reviews.own.account === g.name) && (
+                        <span className="ca-acct-tags">
+                          {insideBoundary && <span className="ca-tag">In boundary: {insideBoundary.name}</span>}
+                          {routing.auto === g.name && <span className="ca-tag is-ok">New sessions (Auto)</span>}
+                          {reviews.account === g.name && <span className="ca-tag is-ok">PR reviews</span>}
+                          {reviews.own.account === g.name && <span className="ca-tag is-ok">Your PR reviews</span>}
+                        </span>
+                      )}
                     </div>
-                    {outsideMembers(g, signIns).map((o) => (
-                      <p key={o.account} className="ca-acct-note">
-                        {o.why}
-                      </p>
-                    ))}
                     <div className="ca-acct-actions">
                       <Button
                         variant="ghost"
@@ -381,7 +344,6 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
                             useForAuto: routing.auto === g.name,
                             useForReviews: reviews.account === g.name,
                             useForOwnReviews: reviews.own.account === g.name,
-                            decisions: g.boundary ? (g.decisions?.trim() ?? '') : null,
                           })
                         }
                       >
@@ -457,7 +419,6 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
       </fieldset>
       {draft && (
         <RoutingGroupDialog
-          cfg={cfg}
           draft={draft}
           setDraft={setDraft}
           offered={offered}

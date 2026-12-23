@@ -1527,10 +1527,9 @@ mod tests {
     #[test]
     fn restricted_reader_sanitizes_lane_detail_and_running_command_across_paged_and_explicit_queries() {
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };

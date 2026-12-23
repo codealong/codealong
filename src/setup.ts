@@ -68,6 +68,37 @@ export function drawingAccount(cfg: Config): AccountCfg | undefined {
   return drawers.find((a) => a.name === cfg.emblems.account.trim()) ?? drawers[0];
 }
 
+/** The account that draws for `target` (an account, routing group, boundary, or empty for Auto),
+ *  honoring boundary `emblems` overrides (boundary.rs `drawing_account_for_target_with`). */
+export function drawingAccountFor(cfg: Config, target: string): AccountCfg | undefined {
+  const on = target.trim();
+  if (!on) return drawingAccount(cfg);
+  const boundaries = cfg.boundaries ?? [];
+  const group = (cfg.routing?.groups ?? []).find((g) => g.name.trim() === on);
+  const namedBoundary = boundaries.find((b) => b.name.trim() === on);
+  const members = group
+    ? group.members.length === 0
+      ? cfg.accounts.filter((a) => !a.disabled).map((a) => a.name)
+      : group.members.map((m) => m.account.trim())
+    : namedBoundary
+      ? namedBoundary.accounts.map((a) => a.trim())
+      : [on];
+  const touched = boundaries.filter((b) => members.some((m) => b.accounts.some((a) => a.trim() === m)));
+  if (touched.length === 0) return drawingAccount(cfg);
+  if (touched.length > 1) return undefined;
+  const b = touched[0];
+  const ok = (a: AccountCfg) => !a.disabled && draws(a.harness) && b.accounts.some((x) => x.trim() === a.name);
+  const pref = b.emblems?.trim();
+  if (pref && pref !== 'none' && pref !== 'emoji') return cfg.accounts.find((a) => a.name === pref && ok(a));
+  const global = drawingAccount(cfg);
+  if (global && ok(global)) return global;
+  for (const name of b.accounts) {
+    const found = cfg.accounts.find((a) => a.name === name.trim() && ok(a));
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /** The emblems config.toml gets. Drawn ones go to an account that can draw: the one picked while
  *  it's among `drawers`, else the first of them, which the engine's own pick of the first whose
  *  harness draws (config.rs `drawing_account`) wouldn't be when that one is signed out. */

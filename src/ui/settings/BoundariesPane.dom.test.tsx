@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, settle } from '../../testing/dom';
+import type { Config, SignIn } from '../../types';
+import { Dialog } from '../primitives';
+import { BoundariesPane } from './BoundariesPane';
+
+HTMLElement.prototype.scrollIntoView ??= () => {};
+
+let unmount: (() => void) | null = null;
+afterEach(() => {
+  unmount?.();
+  unmount = null;
+});
+
+function baseConfig(): Config {
+  return {
+    accounts: [
+      { name: 'claude', harness: 'claude', home: '~/.claude', disabled: false },
+      { name: 'claude-work', harness: 'claude', home: '~/.claude-work', disabled: false },
+      { name: 'codex-work', harness: 'codex', home: '~/.codex-work', disabled: false },
+    ],
+    projects: [],
+    decisions: { models: [{ name: 'luna', provider: 'openai', model: 'gpt-6-luna' }] },
+    boundaries: [
+      { name: 'authorized', accounts: ['claude-work', 'codex-work'], require_commercial: true, decisions: 'jev' },
+    ],
+    routing: { auto: '', groups: [] },
+  } as unknown as Config;
+}
+
+function button(label: string, within: ParentNode = document): HTMLButtonElement {
+  const found = Array.from(within.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === label);
+  if (!found) throw new Error(`button not found: ${label}`);
+  return found;
+}
+
+function renderBoundaries(saveImpl: (next: Config) => Promise<boolean>, signIns: SignIn[] = [], initial: () => Config = baseConfig) {
+  const onSettingsClose = vi.fn();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+
+  function Harness() {
+    const [cfg, setCfg] = useState(initial);
+    const [error, setError] = useState<string | null>(null);
+    const onSave = async (next: Config): Promise<boolean> => {
+      setError(null);
+      const ok = await saveImpl(next);
+      if (ok) setCfg(next);
+      else setError('claude-work is in two boundaries');
+      return ok;
+    };
+    return (
+      <Dialog className="ca-settings" title="Settings" onClose={onSettingsClose} foot={<button type="button">Done</button>}>
+        <BoundariesPane cfg={cfg} disabled={false} onSave={onSave} signIns={signIns} saveError={error} onClearError={() => setError(null)} />
+      </Dialog>
+    );
+  }
+
+  act(() => {
+    root.render(<Harness />);
+  });
+  unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  return { host, onSettingsClose };
+}
+
+describe('BoundariesPane', () => {
+  it('renders cards with plan, decisions, emblems tags and non-qualifying warnings', async () => {
+    const signIns: SignIn[] = [
+      { account: 'claude-work', email: null, organization: null, organizationName: null, plan: 'team', commercial: true, verified: true, asOf: 1 },
+      { account: 'codex-work', email: null, organization: null, organizationName: null, plan: 'plus', commercial: false, verified: true, asOf: 1 },
+    ];
+    renderBoundaries(async () => true, signIns);
+    await settle();
+
+    const card = document.querySelector<HTMLElement>('.ca-ucard')!;
+    expect(card.querySelector('.ca-ucard-name')?.textContent).toBe('authorized');
+    expect(card.querySelector('.ca-ucard-plan')?.textContent).toBe('claude-work, codex-work');
+    expect(Array.from(card.querySelectorAll('.ca-tag')).map((t) => t.textContent)).toEqual(['Commercial only']);
+    expect(Array.from(card.querySelectorAll('.ca-kv dd')).map((d) => d.textContent)).toEqual(['jev', 'auto']);
+    expect(card.querySelector('.ca-acct-note')?.textContent).toContain('codex-work is signed in on a plus plan');
+  });
+
+  it('creates a non-commercial boundary while disabling accounts already in another boundary', async () => {
+    const saved: Config[] = [];
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    });
+    await settle();
+
+    act(() => button('Add boundary').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const nameInput = modal.querySelector<HTMLInputElement>('input[placeholder="authorized"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'personal');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const checks = Array.from(modal.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    // First 3 checkboxes are accounts (claude, claude-work, codex-work); 4th is require_commercial.
+    expect(checks[0].disabled).toBe(false);
+    expect(checks[1].disabled).toBe(true);
+    expect(checks[2].disabled).toBe(true);
+    expect(modal.textContent).toContain('claude-work (in authorized)');
+
+    // Check `claude` and uncheck `require_commercial`.
+    act(() => checks[0].click());
+    act(() => checks[3].click());
+
+    // Pick Emoji for emblems and Luna for decisions.
+    const selects = Array.from(modal.querySelectorAll<HTMLSelectElement>('select'));
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(selects[0], 'luna');
+      selects[0].dispatchEvent(new Event('change', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(selects[1], 'emoji');
+      selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    act(() => button('Add boundary', modal).click());
+    await settle();
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0].boundaries?.[1]).toEqual({
+      name: 'personal',
+      accounts: ['claude'],
+      require_commercial: false,
+      decisions: 'luna',
+      emblems: 'emoji',
+    });
+    expect(document.querySelector('.ca-routingdlg')).toBeNull();
+  });
+
+  it('offers drawing accounts inside the boundary for Session emblems and edits existing boundaries', async () => {
+    const saved: Config[] = [];
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    });
+    await settle();
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const selects = Array.from(modal.querySelectorAll<HTMLSelectElement>('select'));
+    const emblemOpts = Array.from(selects[1].options).map((o) => o.value);
+    expect(emblemOpts).toEqual(['', 'codex-work', 'emoji', 'none']);
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(selects[1], 'codex-work');
+      selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    expect(saved[0].boundaries?.[0]).toMatchObject({ name: 'authorized', emblems: 'codex-work' });
+  });
+
+  it('closes only the boundary modal on Escape and keeps it open on save error', async () => {
+    const { onSettingsClose } = renderBoundaries(async () => false);
+    await settle();
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    expect(document.querySelector('.ca-routingdlg [role="alert"]')?.textContent).toContain('two boundaries');
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('.ca-routingdlg')).toBeNull();
+    expect(onSettingsClose).not.toHaveBeenCalled();
+  });
+});

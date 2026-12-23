@@ -1,23 +1,23 @@
-//! Boundary groups: a routing group (`[[routing.groups]]` with `boundary = true`) whose members'
-//! sessions keep what they say among themselves. It's for a team that lets agents on accounts
-//! under a commercial agreement (a Claude Team or Enterprise seat, a ChatGPT Business workspace)
-//! read what personal subscriptions may not, such as production data: the repository's own guard
-//! hook asks `codealong account check --group <name>` whether the session running a command is in
-//! the group, and Codealong keeps what those sessions say from reaching sessions outside it.
+//! Boundaries (`[[boundaries]]`): disjoint sets of accounts whose sessions keep what they say
+//! among themselves, and where their words may leave to (decision model, emblem drawing).
 //!
-//! - Who's in it: the accounts it lists, each only while its provider says its sign-in is on a
-//!   commercial plan (signin.rs `SignIn::qualifies`). A member whose sign-in doesn't qualify is
-//!   outside: it may not read the group's sessions, and the hook check says no. Its own sessions
-//!   are still the group's to keep, since it may have read what they hold while it qualified.
-//! - One inside another: a boundary group whose members are all in another one is inside it, as
-//!   when a start should land only on some of the outer one's accounts. The outer one keeps what
-//!   its members' sessions say, inner members' too (`group_of`), and its decision model reads
-//!   them, so the inner one names no other (config check). A start on the inner one lands only on its
-//!   own members that qualify. Two that only partly overlap are refused; two with the same
-//!   members are one boundary, the first listed the outer.
+//! Often used by a team that lets agents on personal subscriptions work on code while keeping
+//! production or customer data for accounts under a commercial agreement (a Claude Team or
+//! Enterprise seat, a ChatGPT Business workspace), with `require_commercial = true` (the default):
+//! the repository's own guard hook asks `codealong account check --boundary <name>` (or `--group
+//! <name>`) whether the session running a command is in the boundary, and Codealong keeps what
+//! those sessions say from reaching sessions outside it. Turning `require_commercial = false`
+//! lets non-commercial accounts or harnesses whose plans Codealong can't verify form a boundary
+//! too (for isolating personal health/finances or separating clients).
+//!
+//! - Who's in it: the accounts it lists (disjoint across boundaries: each account belongs to at
+//!   most one). When `require_commercial` is true, each member counts as inside only while its
+//!   provider confirms a commercial plan (`SignIn::qualifies`); a member whose sign-in doesn't
+//!   qualify is outside (it can't read the boundary's sessions and `account check` says no), while
+//!   its own sessions stay kept by the boundary.
 //! - What's kept in: a session's text (its prompts, replies, tool calls, excerpts, what a search
 //!   found in it, Jev's notes on it, suggested replies), from a session on an account outside the
-//!   group and from an orchestrator that runs outside it. They get its metadata: title, status,
+//!   boundary and from an orchestrator that runs outside it. They get its metadata: title, status,
 //!   worktree, branch, PR and todos (`veil`). What a member's bot drafted for you to post is its
 //!   words too, on the PR it's about (`veil_drafts`). A member's message to a session outside isn't sent
 //!   (send.rs `leaves_boundary`) but held for you to let out, and an outside session that asks to
@@ -27,16 +27,20 @@
 //! - Which decision model may read its sessions (`decisions`, decisions.rs): the one it names
 //!   from `[[decisions.models]]`, or `none`. An absent `decisions` is Jev, whatever `[decisions]
 //!   default` says, so a change of the default never sends a boundary's sessions to another
-//!   provider; and a fallback never takes them to a model the group didn't name.
+//!   provider; and a fallback never takes them to a model the boundary didn't name.
+//! - Which account draws emblems for its sessions (`emblems`): unset picks `[emblems] account`
+//!   when it's a qualifying member of the boundary else the first enabled qualifying drawing
+//!   account inside the boundary; an account name pins that member; `"emoji"` picks emoji via the
+//!   boundary's decision model; `"none"` disables automatic emblems inside the boundary.
 //!
 //! It holds Codealong's own ways between sessions, not the operating system's: an agent that can
 //! read another account's folder on disk reads its transcripts there. A guard hook that stops an
 //! outside agent from reading the members' folders closes that.
 
-use crate::config::{Config, RoutingGroupCfg};
+use crate::config::{AccountCfg, BoundaryCfg, Config, EmblemKind, RoutingGroupCfg};
 use crate::model::{PrItem, Session};
 
-/// What a session outside a boundary group is told when it asks for what one of its sessions said.
+/// What a session outside a boundary is told when it asks for what one of its sessions said.
 pub const REFUSED: &str = "That session is in a boundary group the session asking isn't in (or whose sign-in doesn't qualify), so what it said stays there: its title, status, worktree, PR and todos are there to see (`codealong sessions`).";
 
 /// The account a session's key names (`<harness>:<account>:<id>`), for a session the board
@@ -47,51 +51,78 @@ pub fn account_of_key(key: &str) -> Option<&str> {
     Some(account).filter(|a| !a.is_empty())
 }
 
-/// The boundary group that keeps an account's sessions: of those that list it, the outermost,
-/// which has every other one's members (config check lets one boundary group sit inside another,
-/// not partly overlap it), whatever order they're written in; of two with the same members, the
-/// first listed. Reads, messages, moves, hand-offs, a bot's next session and the decision model
-/// all go by this one, so a group inside it never lets out what it keeps in.
-pub fn group_of<'a>(cfg: &'a Config, account: &str) -> Option<&'a RoutingGroupCfg> {
-    let listing = || cfg.routing.groups.iter().filter(|g| g.boundary && lists(g, account));
-    // Two that partly overlap, which config check refuses but the engine runs on: the first.
-    listing().find(|g| listing().all(|o| has_all(g, o))).or_else(|| listing().next())
+/// Whether `cfg` configures any boundaries.
+pub fn any(cfg: &Config) -> bool {
+    !cfg.boundaries.is_empty()
 }
 
-/// Whether every member of `inner` is one of `outer`'s.
-pub fn has_all(outer: &RoutingGroupCfg, inner: &RoutingGroupCfg) -> bool {
-    inner.members.iter().all(|m| lists(outer, m.account.trim()))
+/// The boundary named `name`, trimmed.
+pub fn named<'a>(cfg: &'a Config, name: &str) -> Option<&'a BoundaryCfg> {
+    let want = name.trim();
+    cfg.boundaries.iter().find(|b| b.name.trim() == want)
 }
 
-/// The boundary group a boundary group sits inside, which keeps its members' sessions
-/// (`group_of`): none for one inside no other, or that isn't a boundary. A start on the inner one
-/// still lands only on its own members (start.rs `resolve_group`).
-pub fn outer_of<'a>(cfg: &'a Config, g: &RoutingGroupCfg) -> Option<&'a RoutingGroupCfg> {
-    let first = g.members.first().filter(|_| g.boundary)?;
-    group_of(cfg, first.account.trim()).filter(|o| o.name.trim() != g.name.trim() && has_all(o, g))
+/// Whether `b` lists `account`.
+pub fn lists(b: &BoundaryCfg, account: &str) -> bool {
+    let account = account.trim();
+    b.accounts.iter().any(|a| a.trim() == account)
 }
 
-fn lists(g: &RoutingGroupCfg, account: &str) -> bool {
-    g.members.iter().any(|m| m.account.trim() == account)
+/// The boundary that keeps `account`'s sessions: boundaries are disjoint, so an account belongs
+/// to at most one.
+pub fn group_of<'a>(cfg: &'a Config, account: &str) -> Option<&'a BoundaryCfg> {
+    cfg.boundaries.iter().find(|b| lists(b, account))
 }
 
-/// Whether an account is in a group: one of its members, or for a group with none listed, any
-/// enabled account. For a boundary, only while its sign-in `qualifies`.
-pub fn in_group(cfg: &Config, g: &RoutingGroupCfg, account: &str, qualifies: bool) -> bool {
-    // A boundary that lists nobody lets nobody in, though config check turns one down.
-    let member = if g.members.is_empty() { !g.boundary && cfg.accounts.iter().any(|a| a.name == account && !a.disabled) } else { lists(g, account) };
-    member && (!g.boundary || qualifies)
+/// The single boundary every member of routing group `g` belongs to, if `g` lists at least one
+/// member and all of them are inside the same boundary.
+pub fn of_group<'a>(cfg: &'a Config, g: &RoutingGroupCfg) -> Option<&'a BoundaryCfg> {
+    let first = group_of(cfg, g.members.first()?.account.trim())?;
+    g.members.iter().all(|m| lists(first, m.account.trim())).then_some(first)
 }
 
-/// The names of the groups an account is in, in config order: a boundary only while its sign-in
-/// `qualifies`.
-pub fn groups_of(cfg: &Config, account: &str, qualifies: bool) -> Vec<String> {
-    cfg.routing.groups.iter().filter(|g| in_group(cfg, g, account, qualifies)).map(|g| g.name.trim().to_string()).collect()
+/// Whether a member of boundary `b` qualifies to be inside it now: always when
+/// `!b.require_commercial`, else only while its provider confirms a commercial plan.
+pub fn qualifies(b: &BoundaryCfg, commercial_verified: bool) -> bool {
+    !b.require_commercial || commercial_verified
 }
 
+/// Whether `account` qualifies for its boundary (if it belongs to one); always true outside any
+/// boundary.
+pub fn account_qualifies(cfg: &Config, account: &str, commercial_verified: bool) -> bool {
+    group_of(cfg, account).is_none_or(|b| qualifies(b, commercial_verified))
+}
+
+/// Whether `account` is currently inside boundary `b`.
+pub fn in_boundary(b: &BoundaryCfg, account: &str, commercial_verified: bool) -> bool {
+    lists(b, account) && qualifies(b, commercial_verified)
+}
+
+/// The name of the boundary `account` currently qualifies for, if any.
+pub fn boundary_of(cfg: &Config, account: &str, commercial_verified: bool) -> Option<String> {
+    group_of(cfg, account).filter(|b| qualifies(b, commercial_verified)).map(|b| b.name.trim().to_string())
+}
+
+/// Whether an account is in routing group `g`: one of its members (or for a group with none
+/// listed, any enabled account), and if the account belongs to a boundary, qualifying for it.
+pub fn in_group(cfg: &Config, g: &RoutingGroupCfg, account: &str, commercial_verified: bool) -> bool {
+    let member = if g.members.is_empty() {
+        cfg.accounts.iter().any(|a| a.name == account && !a.disabled)
+    } else {
+        g.members.iter().any(|m| m.account.trim() == account)
+    };
+    member && account_qualifies(cfg, account, commercial_verified)
+}
+
+/// The names of the routing groups `account` is in, in config order, respecting boundary
+/// qualification for members of a boundary.
+pub fn groups_of(cfg: &Config, account: &str, commercial_verified: bool) -> Vec<String> {
+    cfg.routing.groups.iter().filter(|g| in_group(cfg, g, account, commercial_verified)).map(|g| g.name.trim().to_string()).collect()
+}
 
 /// Who asks for a session's text: the account of the session that asked, and whether its
-/// sign-in qualifies for a boundary. None is a person (a terminal no session runs, the windows).
+/// sign-in qualifies on a commercial plan. None is a person (a terminal no session runs, the
+/// windows).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reader {
     pub account: String,
@@ -100,21 +131,21 @@ pub struct Reader {
 
 /// Whether `reader` may have what a session on `account` says.
 pub fn may_read(cfg: &Config, reader: Option<&Reader>, account: &str) -> bool {
-    let Some(g) = group_of(cfg, account) else { return true };
+    let Some(b) = group_of(cfg, account) else { return true };
     let Some(r) = reader else { return true };
-    r.qualifies && lists(g, &r.account)
+    lists(b, &r.account) && qualifies(b, r.qualifies)
 }
 
 /// Whether a session on `from` may send to one on `to` without the person: text from inside a
-/// boundary may go only to a session inside it.
+/// boundary may go only to a qualifying member of the same boundary.
 pub fn may_send(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool {
-    group_of(cfg, from).is_none_or(|g| lists(g, to) && to_qualifies)
+    group_of(cfg, from).is_none_or(|b| lists(b, to) && qualifies(b, to_qualifies))
 }
 
-/// Whether a session on `to` is on the same side of the boundary groups as one on `from`: in the
-/// boundary group `from` is listed in, its sign-in qualifying (`may_send`), or, `from` being in none,
-/// in none either. A bot's next session keeps to its last one's side while an account there has
-/// room (start.rs `pick_except`), so it seldom has to ask you to cross (bots/cross.rs).
+/// Whether a session on `to` is on the same side of the boundaries as one on `from`: in the
+/// boundary `from` is listed in and qualifying (`may_send`), or, `from` being in none, in none
+/// either. A bot's next session keeps to its last one's side while an account there has room
+/// (start.rs `pick_except`), so it seldom has to ask you to cross (bots/cross.rs).
 pub fn same_side(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool {
     match group_of(cfg, from) {
         Some(_) => may_send(cfg, from, to, to_qualifies),
@@ -122,78 +153,209 @@ pub fn same_side(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool
     }
 }
 
-/// What `config check` says of the boundary groups' members, given how each one's sign-in
-/// stands: a member whose sign-in doesn't qualify is outside its group until it does.
-pub fn warnings(cfg: &Config, sign_in: impl Fn(&crate::config::AccountCfg) -> codealong_model::signin::SignIn) -> Vec<String> {
+/// What `config check` says of commercial boundaries' members, given how each one's sign-in
+/// stands: a member whose sign-in doesn't qualify is outside its boundary until it does.
+pub fn warnings(cfg: &Config, sign_in: impl Fn(&AccountCfg) -> codealong_model::signin::SignIn) -> Vec<String> {
     let mut out = Vec::new();
-    for g in cfg.routing.groups.iter().filter(|g| g.boundary) {
-        for m in &g.members {
-            let Some(a) = cfg.accounts.iter().find(|a| a.name == m.account.trim()) else { continue };
+    for b in cfg.boundaries.iter().filter(|b| b.require_commercial) {
+        for name in &b.accounts {
+            let Some(a) = cfg.accounts.iter().find(|a| a.name == name.trim()) else { continue };
             let s = sign_in(a);
-            let (name, group) = (&a.name, g.name.trim());
+            let (name, group) = (&a.name, b.name.trim());
             let plan = s.plan.as_deref().map_or("a plan Codealong can't read".to_string(), |p| format!("a {p} plan"));
             if a.disabled {
-                out.push(format!("{name} is in boundary group {group} but turned off."));
+                out.push(format!("{name} is in boundary {group} but turned off."));
             } else if !s.commercial {
-                out.push(format!("{name} is in boundary group {group} but signed in on {plan}, which isn't under its provider's commercial terms: it's outside the group until it is."));
+                out.push(format!("{name} is in boundary {group} but signed in on {plan}, which isn't under its provider's commercial terms: it's outside the boundary until it is."));
             } else if !s.verified {
-                out.push(format!("{name} is in boundary group {group}, and its files say {plan}, but its provider didn't confirm it ({}): it's outside the group until it does.", s.note.as_deref().unwrap_or("not asked").trim_end_matches('.')));
+                out.push(format!("{name} is in boundary {group}, and its files say {plan}, but its provider didn't confirm it ({}): it's outside the boundary until it does.", s.note.as_deref().unwrap_or("not asked").trim_end_matches('.')));
             }
         }
     }
     out
 }
 
-/// Whether a group that names `account` (or is one) keeps every session it may start inside
-/// the boundary of `inside`: a start on it can't land on an account outside.
-pub fn stays_inside(cfg: &Config, inside: &RoutingGroupCfg, account_or_group: &str) -> bool {
-    match cfg.routing.groups.iter().find(|g| g.name.trim() == account_or_group) {
-        Some(g) => !g.members.is_empty() && g.members.iter().all(|m| lists(inside, m.account.trim())),
-        None => lists(inside, account_or_group),
+/// Whether an account, routing group, or boundary name keeps every session it may start inside
+/// `inside`: a start on it can't land on an account outside.
+pub fn stays_inside(cfg: &Config, inside: &BoundaryCfg, account_or_group: &str) -> bool {
+    let on = account_or_group.trim();
+    if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
+        return !g.members.is_empty() && g.members.iter().all(|m| lists(inside, m.account.trim()));
     }
+    if let Some(b) = named(cfg, on) {
+        return !b.accounts.is_empty() && b.accounts.iter().all(|a| lists(inside, a.trim()));
+    }
+    lists(inside, on)
+}
+
+/// The accounts a start on `account_or_group` may land on, or `None` for Auto (empty), which
+/// carries no boundary of its own.
+pub fn target_members<'a>(cfg: &'a Config, account_or_group: &'a str) -> Option<Vec<&'a str>> {
+    let on = account_or_group.trim();
+    if on.is_empty() {
+        return None;
+    }
+    if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
+        return Some(if g.members.is_empty() {
+            cfg.accounts.iter().filter(|a| !a.disabled).map(|a| a.name.as_str()).collect()
+        } else {
+            g.members.iter().map(|m| m.account.trim()).collect()
+        });
+    }
+    if let Some(b) = named(cfg, on) {
+        return Some(b.accounts.iter().map(|a| a.trim()).collect());
+    }
+    Some(vec![on])
 }
 
 /// Whether `reader` (an account: the one that draws, say) may read what's written for starts on
 /// `account_or_group` (a bot's standing prompt), as each account a start may land on would have
-/// it: the boundary group of each keeps `reader` inside it, its sign-in qualifying. A group of
-/// every account may land on any; Auto (empty) is what any start may be given already, no
-/// boundary's.
+/// it: the boundary of each keeps `reader` inside it and qualifying. A group of every account may
+/// land on any; Auto (empty) is what any start may be given already, no boundary's.
 pub fn reads_for(cfg: &Config, account_or_group: &str, reader: &str, reader_qualifies: bool) -> bool {
-    let on = account_or_group.trim();
-    let members: Vec<&str> = match cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
-        Some(g) if g.members.is_empty() => cfg.accounts.iter().filter(|a| !a.disabled).map(|a| a.name.as_str()).collect(),
-        Some(g) => g.members.iter().map(|m| m.account.trim()).collect(),
-        None if on.is_empty() => return true,
-        None => vec![on],
-    };
-    members.iter().filter_map(|m| group_of(cfg, m)).all(|g| reader_qualifies && lists(g, reader))
+    let Some(members) = target_members(cfg, account_or_group) else { return true };
+    members.iter().filter_map(|m| group_of(cfg, m)).all(|b| lists(b, reader) && qualifies(b, reader_qualifies))
 }
 
 /// Whether a session started on `account_or_group` (an orchestrator's, a schedule's) may read
 /// what a session on `account` says, wherever among the group's members it lands: each must be in
 /// the boundary and qualify. Auto (empty) and a group of every account may land outside.
-pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, qualifies: impl Fn(&str) -> bool) -> bool {
-    let Some(g) = group_of(cfg, account) else { return true };
+pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, commercial_verified: impl Fn(&str) -> bool) -> bool {
+    let Some(b) = group_of(cfg, account) else { return true };
     let on = account_or_group.trim();
-    let members: Vec<&str> = match cfg.routing.groups.iter().find(|x| x.name.trim() == on) {
-        Some(x) if x.members.is_empty() => return false,
-        Some(x) => x.members.iter().map(|m| m.account.trim()).collect(),
-        None if on.is_empty() => return false,
-        None => vec![on],
+    let members: Vec<&str> = if let Some(g) = cfg.routing.groups.iter().find(|x| x.name.trim() == on) {
+        if g.members.is_empty() {
+            return false;
+        }
+        g.members.iter().map(|m| m.account.trim()).collect()
+    } else if let Some(b2) = named(cfg, on) {
+        b2.accounts.iter().map(|a| a.trim()).collect()
+    } else if on.is_empty() {
+        return false;
+    } else {
+        vec![on]
     };
-    members.iter().all(|m| lists(g, m) && qualifies(m))
+    !members.is_empty() && members.iter().all(|m| lists(b, m) && qualifies(b, commercial_verified(m)))
 }
 
-/// The decision model the boundary group of `account` lets read its sessions' text: its
-/// `decisions` (a model's name, or `none`), Jev's `jev` when it names none. None for an account in
-/// no boundary group, whose sessions go by their project (decisions.rs `for_session`). A group
-/// inside it names no other (config check), but the engine runs on a config written by hand without
-/// that check: where one does and says otherwise, the text goes to no model, rather than to one
-/// that group kept it from.
+/// The decision model the boundary of `account` lets read its sessions' text: its `decisions` (a
+/// model's name, or `none`), Jev's `jev` when it names none. None for an account in no boundary,
+/// whose sessions go by their project (decisions.rs `for_session`).
 pub fn decisions<'a>(cfg: &'a Config, account: &str) -> Option<&'a str> {
-    let model = group_of(cfg, account)?.decisions.as_deref().map(str::trim).unwrap_or("jev");
-    let mut named = cfg.routing.groups.iter().filter(|g| g.boundary && lists(g, account)).filter_map(|g| g.decisions.as_deref().map(str::trim));
-    Some(if named.all(|d| d == model) { model } else { "none" })
+    Some(group_of(cfg, account)?.decisions.as_deref().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("jev"))
+}
+
+/// A boundary presented as an ad-hoc `Usage` routing group when started directly by boundary name.
+pub fn as_group(cfg: &Config, name: &str) -> Option<crate::config::RoutingGroupCfg> {
+    let b = named(cfg, name)?;
+    Some(crate::config::RoutingGroupCfg {
+        name: b.name.trim().to_string(),
+        strategy: crate::config::RoutingStrategy::Usage,
+        members: b.accounts.iter().map(|a| crate::config::GroupMemberCfg { account: a.trim().to_string(), ..Default::default() }).collect(),
+    })
+}
+
+/// The emblem kind a session on `account` uses: global `[emblems] kind` is the master switch;
+/// inside a boundary `emblems = "none"` turns automatic emblems off, `"emoji"` picks emoji via the
+/// boundary's decision model, and a named drawing account draws with that account.
+pub fn effective_emblem_kind(cfg: &Config, account: &str) -> EmblemKind {
+    if cfg.emblems.kind == EmblemKind::Off {
+        return EmblemKind::Off;
+    }
+    match group_of(cfg, account).and_then(|b| b.emblems.as_deref()).map(str::trim).filter(|s| !s.is_empty()) {
+        Some("none") => EmblemKind::Off,
+        Some("emoji") => EmblemKind::Emoji,
+        Some(_) => EmblemKind::Drawn,
+        None => cfg.emblems.kind,
+    }
+}
+
+/// `effective_emblem_kind` for a start target (`account`, routing group, boundary, or Auto):
+/// if any account it may land on is in a boundary with `emblems = "none"`, returns `Off`; else if
+/// any uses `Emoji`, returns `Emoji`; else if all use `Drawn`, returns `Drawn`.
+pub fn effective_emblem_kind_for_target(cfg: &Config, account_or_group: &str) -> EmblemKind {
+    if cfg.emblems.kind == EmblemKind::Off {
+        return EmblemKind::Off;
+    }
+    let Some(members) = target_members(cfg, account_or_group) else { return cfg.emblems.kind };
+    let mut kinds = members.into_iter().map(|m| effective_emblem_kind(cfg, m));
+    let Some(mut out) = kinds.next() else { return cfg.emblems.kind };
+    for k in kinds {
+        if k == EmblemKind::Off || out == EmblemKind::Off {
+            return EmblemKind::Off;
+        }
+        if k == EmblemKind::Emoji {
+            out = EmblemKind::Emoji;
+        }
+    }
+    out
+}
+
+/// The account that draws emblems, bot faces, or icons for `account_or_group` (a session's
+/// account, a bot's/schedule's target account or routing group, or Auto):
+/// - Outside any boundary: the global drawing account (`drawing_account_with`).
+/// - Touching one boundary `b`: if `b.emblems` names an account, uses that account (while enabled,
+///   drawable, and qualifying); otherwise uses `[emblems] account` if it's a qualifying member of
+///   `b`, else the first enabled qualifying drawing account in `b.accounts`.
+/// - Touching multiple distinct boundaries: `None` (no single account belongs to two boundaries).
+/// Automatic emblem drawing checks `effective_emblem_kind` first (`"none"`/`"emoji"` skip auto
+/// drawing while manual bot faces / `session emblem --draw` still draw inside the boundary).
+pub fn drawing_account_for_target_with<'a>(
+    cfg: &'a Config,
+    account_or_group: &str,
+    can_draw: impl Fn(&AccountCfg) -> bool,
+    commercial_verified: impl Fn(&AccountCfg) -> bool,
+) -> Option<&'a AccountCfg> {
+    let global = || crate::config::drawing_account_with(cfg, &can_draw);
+    let Some(members) = target_members(cfg, account_or_group) else { return global() };
+    let mut touched: Vec<&BoundaryCfg> = Vec::new();
+    for m in members {
+        if let Some(b) = group_of(cfg, m) {
+            if !touched.iter().any(|x| x.name.trim() == b.name.trim()) {
+                touched.push(b);
+            }
+        }
+    }
+    match touched.as_slice() {
+        [] => global(),
+        [b] => drawing_account_in_boundary(cfg, b, can_draw, commercial_verified),
+        _ => None,
+    }
+}
+
+/// Resolves the drawing account for a session key (`Some(key)`) or a person (`None`), returning a
+/// user-facing error when none is allowed.
+pub fn drawing_account_for_session_with<'a>(
+    cfg: &'a Config,
+    key: Option<&str>,
+    can_draw: impl Fn(&AccountCfg) -> bool,
+    commercial_verified: impl Fn(&AccountCfg) -> bool,
+) -> Result<&'a AccountCfg, String> {
+    match key {
+        Some(k) => {
+            let on = account_of_key(k).ok_or("Couldn't identify the account asking for a drawing.")?;
+            drawing_account_for_target_with(cfg, on, can_draw, commercial_verified).ok_or_else(|| match group_of(cfg, on) {
+                Some(b) => format!("No qualifying drawing account is allowed in the boundary {} for this session.", b.name.trim()),
+                None => "No account can draw. Add one in Settings › Accounts.".into(),
+            })
+        }
+        None => crate::config::drawing_account_with(cfg, can_draw).ok_or_else(|| "No account can draw. Add one in Settings › Accounts.".into()),
+    }
+}
+
+fn drawing_account_in_boundary<'a>(
+    cfg: &'a Config,
+    b: &BoundaryCfg,
+    can_draw: impl Fn(&AccountCfg) -> bool,
+    commercial_verified: impl Fn(&AccountCfg) -> bool,
+) -> Option<&'a AccountCfg> {
+    let ok = |a: &AccountCfg| !a.disabled && lists(b, &a.name) && can_draw(a) && qualifies(b, commercial_verified(a));
+    match b.emblems.as_deref().map(str::trim) {
+        Some(named) if !named.is_empty() && named != "none" && named != "emoji" => cfg.accounts.iter().find(|a| a.name == named && ok(a)),
+        _ => crate::config::drawing_account_with(cfg, &can_draw)
+            .filter(|a| ok(a))
+            .or_else(|| b.accounts.iter().filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim())).find(|a| ok(a))),
+    }
 }
 
 /// A session as a reader outside its boundary has it: its metadata, none of what was said. The
@@ -244,7 +406,7 @@ pub fn veil_lanes(cfg: &Config, reader: Option<&Reader>, lanes: &mut [crate::mod
 
 pub fn veil_sessions<'a>(cfg: &Config, reader: Option<&Reader>, sessions: impl Iterator<Item = &'a mut crate::model::Session>) -> Vec<String> {
     let mut keys = Vec::new();
-    if !cfg.routing.groups.iter().any(|g| g.boundary) {
+    if !any(cfg) {
         return keys;
     }
     for s in sessions {
@@ -261,7 +423,7 @@ pub fn veil_sessions<'a>(cfg: &Config, reader: Option<&Reader>, sessions: impl I
 /// words until you post one. It goes by the account the session's key names, as a draft outlasts
 /// its session, and what nothing says the writer of is cut.
 pub fn veil_drafts(cfg: &Config, reader: Option<&Reader>, prs: &mut [PrItem]) {
-    if reader.is_none() || !cfg.routing.groups.iter().any(|g| g.boundary) {
+    if reader.is_none() || !any(cfg) {
         return;
     }
     for d in prs.iter_mut().flat_map(|p| p.team_asks.iter_mut()).filter_map(|a| a.draft.as_mut()) {
@@ -274,46 +436,49 @@ pub fn veil_drafts(cfg: &Config, reader: Option<&Reader>, prs: &mut [PrItem]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::GroupMemberCfg;
+    use crate::config::{EmblemKind, GroupMemberCfg};
+
+    fn account(name: &str, harness: &str) -> AccountCfg {
+        AccountCfg { name: name.into(), harness: harness.into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+    }
 
     fn cfg() -> Config {
         let mut cfg = Config::default();
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        cfg.accounts = vec![account("claude", "claude"), account("claude-work", "claude"), account("codex", "codex"), account("codex-work", "codex")];
+        cfg.boundaries = vec![BoundaryCfg {
+            name: "authorized".into(),
+            accounts: vec!["claude-work".into(), "codex-work".into()],
+            require_commercial: true,
+            decisions: Some("none".into()),
+            emblems: None,
+        }];
         cfg.routing.groups = vec![
-            RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work"), member("codex-work")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work"), member("codex-work")], ..RoutingGroupCfg::default() },
             RoutingGroupCfg { name: "reviewers".into(), members: vec![member("claude"), member("claude-work")], ..RoutingGroupCfg::default() },
             RoutingGroupCfg { name: "work-only".into(), members: vec![member("codex-work")], ..RoutingGroupCfg::default() },
         ];
         cfg
     }
 
-    /// What's written for a bot on a group goes to the drawing account only where every account it
-    /// may start on would let it: its boundary group's own name, or a group of its members, keeps
-    /// it inside.
+    fn reader(account: &str, qualifies: bool) -> Reader {
+        Reader { account: account.into(), qualifies }
+    }
+
     #[test]
     fn what_a_start_on_a_group_is_given_is_read_inside_its_boundary() {
         let mut c = cfg();
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        c.accounts = ["claude", "claude-work", "codex", "codex-work"].into_iter().map(account).collect();
-        // A bot on the boundary group's own name, or on a group of its members.
         for on in ["authorized", "work-only", "codex-work"] {
             assert!(!reads_for(&c, on, "codex", true), "{on}: an account outside");
             assert!(reads_for(&c, on, "codex-work", true), "{on}: a member");
             assert!(!reads_for(&c, on, "codex-work", false), "{on}: a member whose sign-in doesn't qualify");
         }
-        // A group with a member in the boundary is kept as that member is.
         assert!(!reads_for(&c, "reviewers", "codex", true));
         assert!(reads_for(&c, "reviewers", "claude-work", true));
-        // Accounts in no boundary, and Auto, keep nothing in.
         assert!(reads_for(&c, "claude", "codex", false));
         assert!(reads_for(&c, "", "codex", false));
-        // A group of every account may land inside the boundary.
         c.routing.groups.push(RoutingGroupCfg { name: "any".into(), ..RoutingGroupCfg::default() });
         assert!(!reads_for(&c, "any", "codex", true));
-    }
-
-    fn reader(account: &str, qualifies: bool) -> Reader {
-        Reader { account: account.into(), qualifies }
     }
 
     #[test]
@@ -327,17 +492,40 @@ mod tests {
     }
 
     #[test]
+    fn non_commercial_boundary_isolates_without_requiring_commercial_plan() {
+        let mut c = cfg();
+        c.boundaries.push(BoundaryCfg {
+            name: "personal".into(),
+            accounts: vec!["claude".into(), "codex".into()],
+            require_commercial: false,
+            decisions: Some("jev".into()),
+            emblems: None,
+        });
+        // Members of `personal` read/send each other even when commercial_verified is false.
+        assert!(may_read(&c, Some(&reader("codex", false)), "claude"));
+        assert!(may_send(&c, "claude", "codex", false));
+        assert!(in_boundary(&c.boundaries[1], "claude", false));
+        // But `authorized` cannot read `personal` and `personal` cannot read `authorized`.
+        assert!(!may_read(&c, Some(&reader("claude-work", true)), "claude"));
+        assert!(!may_read(&c, Some(&reader("claude", true)), "claude-work"));
+        assert!(!same_side(&c, "claude", "claude-work", true));
+        // Warnings skip non-commercial boundaries.
+        let non_comm = |a: &AccountCfg| codealong_model::signin::SignIn { account: a.name.clone(), plan: Some("max".into()), commercial: false, verified: true, ..Default::default() };
+        let w = warnings(&c, non_comm);
+        assert!(w.iter().all(|line| !line.contains("personal")), "{w:?}");
+        assert_eq!(w.len(), 2, "only authorized's two members warn: {w:?}");
+    }
+
+    #[test]
     fn a_boundary_member_is_in_only_while_it_qualifies() {
         let cfg = cfg();
-        let g = &cfg.routing.groups[0];
-        assert!(in_group(&cfg, g, "claude-work", true));
-        assert!(!in_group(&cfg, g, "claude-work", false));
-        assert!(in_group(&cfg, &cfg.routing.groups[1], "claude-work", false), "not a boundary: membership alone");
+        let b = &cfg.boundaries[0];
+        assert!(in_boundary(b, "claude-work", true));
+        assert!(!in_boundary(b, "claude-work", false));
         assert_eq!(groups_of(&cfg, "claude-work", true), ["authorized", "reviewers"]);
-        assert_eq!(groups_of(&cfg, "claude-work", false), ["reviewers"], "a boundary only while it qualifies");
-        let mut empty = cfg.clone();
-        empty.routing.groups[0].members.clear();
-        assert!(!in_group(&empty, &empty.routing.groups[0], "claude-work", true), "a boundary that lists nobody lets nobody in");
+        assert_eq!(groups_of(&cfg, "claude-work", false), Vec::<String>::new(), "a commercial boundary member must qualify for every group");
+        assert_eq!(boundary_of(&cfg, "claude-work", true).as_deref(), Some("authorized"));
+        assert_eq!(boundary_of(&cfg, "claude-work", false), None);
     }
 
     #[test]
@@ -349,13 +537,10 @@ mod tests {
         assert!(!may_send(&cfg, "claude-work", "codex-work", false), "to a member that doesn't qualify");
     }
 
-    /// Inside a boundary, the same side is its members that qualify; outside every one, the
-    /// accounts no boundary lists, so a bot that ran outside doesn't drift in either.
     #[test]
     fn the_same_side_of_a_boundary() {
-        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = Config::default();
-        cfg.routing.groups = vec![RoutingGroupCfg { name: "northwind".into(), members: vec![member("kestrel-team"), member("atlas-team")], boundary: true, ..RoutingGroupCfg::default() }];
+        cfg.boundaries = vec![BoundaryCfg { name: "northwind".into(), accounts: vec!["kestrel-team".into(), "atlas-team".into()], ..BoundaryCfg::default() }];
         assert!(same_side(&cfg, "kestrel-team", "atlas-team", true));
         assert!(!same_side(&cfg, "kestrel-team", "atlas-team", false), "a member that doesn't qualify");
         assert!(!same_side(&cfg, "kestrel-team", "kestrel", true), "out of the boundary");
@@ -363,47 +548,52 @@ mod tests {
         assert!(!same_side(&cfg, "kestrel", "kestrel-team", true), "into a boundary");
     }
 
-    /// Of a boundary group and one inside it, the outer one keeps what every member's sessions
-    /// say, whichever is written first: what may leave doesn't loosen for an account in both, and
-    /// the outer one's decision model reads them. Of two with the same members, the first listed.
     #[test]
-    fn the_outer_of_two_boundary_groups_keeps_their_sessions() {
-        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
-        let outer = RoutingGroupCfg { name: "northwind".into(), members: vec![member("atlas-team"), member("kestrel-team"), member("orbit-team")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() };
-        let inner = RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("kestrel-team"), member("atlas-team")], boundary: true, ..RoutingGroupCfg::default() };
-        let name = |g: Option<&RoutingGroupCfg>| g.map(|g| g.name.clone());
-        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            let mut cfg = Config::default();
-            cfg.routing.groups = groups;
-            for account in ["atlas-team", "kestrel-team", "orbit-team"] {
-                assert_eq!(name(group_of(&cfg, account)), Some("northwind".into()), "{account}");
-            }
-            assert_eq!(name(outer_of(&cfg, &inner)), Some("northwind".into()));
-            assert_eq!(name(outer_of(&cfg, &outer)), None);
-            // What an inner member's sessions say reaches the outer one's members and nobody else.
-            assert!(may_read(&cfg, Some(&reader("orbit-team", true)), "atlas-team"));
-            assert!(!may_read(&cfg, Some(&reader("solo", true)), "atlas-team"));
-            assert!(!may_read(&cfg, Some(&reader("orbit-team", false)), "atlas-team"));
-            assert!(may_send(&cfg, "atlas-team", "orbit-team", true) && !may_send(&cfg, "atlas-team", "solo", true));
-            assert!(same_side(&cfg, "kestrel-team", "orbit-team", true) && !same_side(&cfg, "solo", "kestrel-team", true));
-            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"));
-            // What a start on the inner one may read and be given, as its members would.
-            assert!(reads_for(&cfg, "northwind-claude", "orbit-team", true) && !reads_for(&cfg, "northwind-claude", "solo", true));
-            assert!(start_may_read(&cfg, "northwind-claude", "orbit-team", |_| true) && !start_may_read(&cfg, "northwind", "atlas-team", |a| a != "orbit-team"));
-            assert!(stays_inside(&cfg, &outer, "northwind-claude"));
-        }
-        let mut cfg = Config::default();
-        let again = RoutingGroupCfg { name: "northwind-too".into(), decisions: None, ..outer.clone() };
-        cfg.routing.groups = vec![again.clone(), outer.clone()];
-        assert_eq!((name(group_of(&cfg, "atlas-team")), name(outer_of(&cfg, &outer)), name(outer_of(&cfg, &again))), (Some("northwind-too".into()), Some("northwind-too".into()), None), "the same members");
+    fn routing_group_inside_a_boundary_is_recognized_by_of_group() {
+        let cfg = cfg();
+        assert_eq!(of_group(&cfg, &cfg.routing.groups[0]).map(|b| b.name.as_str()), Some("authorized"));
+        assert_eq!(of_group(&cfg, &cfg.routing.groups[2]).map(|b| b.name.as_str()), Some("authorized"));
+        assert_eq!(of_group(&cfg, &cfg.routing.groups[1]), None, "mixed group");
+    }
+
+    #[test]
+    fn drawing_account_picks_inside_boundary_when_global_is_outside() {
+        let mut c = cfg();
+        c.emblems.kind = EmblemKind::Drawn;
+        let can_draw = |a: &AccountCfg| a.harness == "codex";
+        let verified = |a: &AccountCfg| a.name != "unverified";
+        // Non-boundary session uses global drawer (`codex`, listed before `codex-work`).
+        assert_eq!(drawing_account_for_target_with(&c, "claude", can_draw, verified).map(|a| a.name.as_str()), Some("codex"));
+        // Boundary session automatically picks `codex-work` inside `authorized`!
+        assert_eq!(drawing_account_for_target_with(&c, "claude-work", can_draw, verified).map(|a| a.name.as_str()), Some("codex-work"));
+        assert_eq!(drawing_account_for_target_with(&c, "work-only", can_draw, verified).map(|a| a.name.as_str()), Some("codex-work"));
+        // If `codex-work` doesn't qualify on commercial plan, nothing draws for `authorized`.
+        assert_eq!(drawing_account_for_target_with(&c, "claude-work", can_draw, |_| false), None);
+        // `emblems = "emoji"` overrides automatic emblems to emoji, while manual drawing still picks the boundary's drawer.
+        c.boundaries[0].emblems = Some("emoji".into());
+        assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Emoji);
+        assert_eq!(drawing_account_for_target_with(&c, "claude-work", can_draw, verified).map(|a| a.name.as_str()), Some("codex-work"));
+        // `emblems = "none"` turns automatic emblems off inside the boundary.
+        c.boundaries[0].emblems = Some("none".into());
+        assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Off);
+        // Explicit drawer name inside the boundary draws even when global emblems are emoji.
+        c.emblems.kind = EmblemKind::Emoji;
+        c.boundaries[0].emblems = Some("codex-work".into());
+        assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Drawn);
+        assert_eq!(effective_emblem_kind(&c, "claude"), EmblemKind::Emoji);
+        assert_eq!(drawing_account_for_target_with(&c, "claude-work", can_draw, verified).map(|a| a.name.as_str()), Some("codex-work"));
+        // Global `off` remains master switch.
+        c.emblems.kind = EmblemKind::Off;
+        c.boundaries[0].emblems = Some("codex-work".into());
+        assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Off);
     }
 
     #[test]
     fn a_start_stays_inside_only_on_members_or_a_group_of_them() {
         let cfg = cfg();
-        let g = &cfg.routing.groups[0];
-        assert!(stays_inside(&cfg, g, "authorized") && stays_inside(&cfg, g, "work-only") && stays_inside(&cfg, g, "codex-work"));
-        assert!(!stays_inside(&cfg, g, "reviewers") && !stays_inside(&cfg, g, "claude"));
+        let b = &cfg.boundaries[0];
+        assert!(stays_inside(&cfg, b, "authorized") && stays_inside(&cfg, b, "work-only") && stays_inside(&cfg, b, "codex-work"));
+        assert!(!stays_inside(&cfg, b, "reviewers") && !stays_inside(&cfg, b, "claude"));
     }
 
     #[test]
@@ -428,46 +618,21 @@ mod tests {
     fn the_decision_model_is_jev_unless_the_boundary_says_otherwise() {
         let mut cfg = cfg();
         assert_eq!((decisions(&cfg, "claude-work"), decisions(&cfg, "claude")), (Some("none"), None));
-        cfg.routing.groups[0].decisions = None;
+        cfg.boundaries[0].decisions = None;
         cfg.decisions.default = "luna".into();
         assert_eq!(decisions(&cfg, "claude-work"), Some("jev"), "whatever the default is");
     }
 
-    /// The outer group's model reads an inner group's members' sessions; one the inner group
-    /// names otherwise, which config check turns down but a config written by hand may have,
-    /// keeps their text from every model, wherever it's written.
-    #[test]
-    fn an_inner_group_that_names_another_decision_model_keeps_the_text_from_every_model() {
-        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
-        let outer = RoutingGroupCfg { name: "northwind".into(), members: vec![member("atlas-team"), member("orbit-team")], boundary: true, ..RoutingGroupCfg::default() };
-        let inner = RoutingGroupCfg { name: "northwind-atlas".into(), members: vec![member("atlas-team")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() };
-        let text = "[[accounts]]\nname = \"atlas-team\"\nharness = \"claude\"\nhome = \"~/.atlas-team\"\n\n[[accounts]]\nname = \"orbit-team\"\nharness = \"claude\"\nhome = \"~/.orbit-team\"\n\n[[routing.groups]]\nname = \"northwind-atlas\"\nboundary = true\ndecisions = \"none\"\nmembers = [{ account = \"atlas-team\" }]\n\n[[routing.groups]]\nname = \"northwind\"\nboundary = true\nmembers = [{ account = \"atlas-team\" }, { account = \"orbit-team\" }]\n";
-        let loaded = crate::config::load_text(text).unwrap();
-        assert!(crate::config::check_routing_with(&loaded, |_| &[]).unwrap_err().starts_with("Routing group northwind-atlas is inside the boundary group northwind"), "check turns it down");
-        assert_eq!((decisions(&loaded, "atlas-team"), decisions(&loaded, "orbit-team")), (Some("none"), Some("jev")), "the engine runs on it");
-        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
-            let mut cfg = Config::default();
-            cfg.routing.groups = groups;
-            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"));
-            cfg.routing.groups.iter_mut().for_each(|g| g.decisions = Some("luna".into()));
-            assert_eq!(decisions(&cfg, "atlas-team"), Some("luna"), "the same model");
-            cfg.routing.groups.iter_mut().filter(|g| g.name == "northwind").for_each(|g| g.decisions = None);
-            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"), "another than the outer one's Jev");
-        }
-    }
-
     #[test]
     fn config_check_names_members_whose_sign_in_doesnt_qualify() {
-        let mut cfg = cfg();
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        cfg.accounts = vec![account("claude-work"), account("codex-work")];
-        let said = |a: &crate::config::AccountCfg| match a.name.as_str() {
+        let cfg = cfg();
+        let said = |a: &AccountCfg| match a.name.as_str() {
             "claude-work" => codealong_model::signin::SignIn { account: a.name.clone(), plan: Some("team".into()), commercial: true, verified: true, ..Default::default() },
             _ => codealong_model::signin::SignIn { account: a.name.clone(), plan: Some("pro".into()), commercial: false, verified: true, ..Default::default() },
         };
         let w = warnings(&cfg, said);
         assert_eq!(w.len(), 1);
-        assert!(w[0].starts_with("codex-work is in boundary group authorized but signed in on a pro plan"));
+        assert!(w[0].starts_with("codex-work is in boundary authorized but signed in on a pro plan"));
     }
 
     #[test]

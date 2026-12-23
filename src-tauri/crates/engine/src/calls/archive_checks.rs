@@ -14,13 +14,11 @@ fn archived_project_policies(cfg: &config::Config) -> Vec<(&str, &[String], &[St
         .collect()
 }
 
-/// Boundary routing groups (`boundary = true`) with their normalized member account sets.
-fn boundary_group_members(cfg: &config::Config) -> Vec<(&str, Vec<&str>)> {
-    cfg.routing
-        .groups
+/// Boundaries (`[[boundaries]]`) with their normalized member account sets and commercial flag.
+fn boundary_group_members(cfg: &config::Config) -> Vec<(&str, Vec<&str>, bool)> {
+    cfg.boundaries
         .iter()
-        .filter(|g| g.boundary)
-        .map(|g| (g.name.trim(), g.members.iter().map(|m| m.account.trim()).collect()))
+        .map(|b| (b.name.trim(), b.accounts.iter().map(|a| a.trim()).collect(), b.require_commercial))
         .collect()
 }
 

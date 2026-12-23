@@ -1952,10 +1952,9 @@ mod tests {
     fn a_boundary_helper_waiting_before_copy_appears_omits_its_excerpt() {
         const COPY: &str = "claude:claude:boss-copy";
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "northwind".into(),
-            boundary: true,
-            members: vec![crate::config::GroupMemberCfg { account: "atlas".into(), ..Default::default() }],
+            accounts: vec!["atlas".into()],
             ..Default::default()
         });
         let helper = |status: Status, activity: i64| Session {
@@ -2194,10 +2193,9 @@ mod tests {
         const ORIG: &str = "codex:atlas:boss";
         const OUTSIDE: &str = "claude:claude:boss-outside";
         let mut protected_cfg = crate::config::Config::default();
-        protected_cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        protected_cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "northwind".into(),
-            boundary: true,
-            members: vec![crate::config::GroupMemberCfg { account: "atlas".into(), ..Default::default() }],
+            accounts: vec!["atlas".into()],
             ..Default::default()
         });
         let cfg_slot: Arc<Mutex<crate::config::Config>> = Arc::new(Mutex::new(crate::config::Config::default()));
@@ -2588,10 +2586,9 @@ mod tests {
     #[test]
     fn a_boundary_helpers_words_to_a_bot_are_judged_as_they_go() {
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "northwind".into(),
-            boundary: true,
-            members: vec![crate::config::GroupMemberCfg { account: "codex".into(), ..Default::default() }],
+            accounts: vec!["codex".into()],
             ..Default::default()
         });
         let helper = |status: Status, activity: i64| Session { key: "codex:codex:secret".into(), account: "codex".into(), excerpt: Some("Run the deploy?".into()), ..rev(status, 10, activity) };
@@ -2628,10 +2625,9 @@ mod tests {
         assert_eq!(plan_delivery(&store, &on("atlas", rev(Status::Working, 50, 55)), None, &note(News::Ended), NOW), DeliveryPlan::Skip);
         // A question from a helper inside a boundary group: its words only for a bot inside it.
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "northwind".into(),
-            boundary: true,
-            members: vec![crate::config::GroupMemberCfg { account: "codex".into(), ..Default::default() }],
+            accounts: vec!["codex".into()],
             ..Default::default()
         });
         let asking = Session { account: "codex".into(), ..rev(Status::Needs, 10, 30) };
@@ -2651,8 +2647,7 @@ mod tests {
     #[test]
     fn a_bot_reads_a_boundary_helper_only_where_its_session_and_its_starts_may() {
         let mut cfg = crate::config::Config::default();
-        let member = |account: &str| crate::config::GroupMemberCfg { account: account.into(), ..Default::default() };
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg { name: "northwind".into(), boundary: true, members: vec![member("codex"), member("kestrel")], ..Default::default() });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "northwind".into(), accounts: vec!["codex".into(), "kestrel".into()], ..Default::default() });
         const CUR: &str = "claude:claude:cur";
         let item = |account: &str, session: Option<&str>| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: account.into(), ..crate::bots::Bot::default() }, session: session.map(str::to_string), ..Default::default() };
         let cur_on = |account: &str| board(vec![Session { account: account.into(), ..crate::fixtures::session(CUR) }]);

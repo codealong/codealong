@@ -352,10 +352,9 @@ mod tests {
 
     fn walled() -> Config {
         let mut cfg = atlas();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         cfg

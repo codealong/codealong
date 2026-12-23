@@ -194,7 +194,7 @@ pub fn snapshot_with_archived_for(
     let schedules = board.shared_schedules.clone();
     let archived_counts = archived.lane_counts().clone();
     let archived_rev = board.archived_rev;
-    let has_boundaries = cfg.is_none_or(|c| c.routing.groups.iter().any(|g| g.boundary));
+    let has_boundaries = cfg.is_none_or(crate::boundary::any);
     let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
 
     let mut snap = build_snapshot(
@@ -1269,10 +1269,9 @@ mod tests {
     fn the_bots_go_only_to_a_device_that_keeps_them_and_a_machine_gets_what_a_boundary_lets_it() {
         use codealong_peer::proto::{BOTS, EMBLEM_PICTURES, KNOWS};
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         let face = crate::model::Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() };
@@ -1886,10 +1885,9 @@ mod tests {
     #[test]
     fn inline_archive_feed_veils_for_legacy_desktop_and_stays_unveiled_for_trusted_phone() {
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         let mut live_s = Session {

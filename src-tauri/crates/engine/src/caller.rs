@@ -309,10 +309,15 @@ pub(crate) struct AccountCheck {
     pub(crate) sign_in: Option<crate::signin::SignIn>,
     /// The routing groups the account is in.
     pub(crate) groups: Vec<String>,
-    /// With a group asked about: whether the account is in it, which for a boundary takes a
-    /// sign-in that qualifies.
+    /// The boundary the account is in and qualifies for, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) boundary: Option<String>,
+    /// With `--group` asked about: whether the account is in that routing group or boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) in_group: Option<bool>,
+    /// With `--boundary` asked about: whether the account is in that boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) in_boundary: Option<bool>,
 }
 
 /// How long `account check` has, from when it's asked, before it answers with what it has: a
@@ -323,14 +328,14 @@ pub(crate) const PROVIDER_WAIT: std::time::Duration = std::time::Duration::from_
 
 /// The server's answer to `account check` for the command `pid`: the session found as `whoami`
 /// finds it, by the board as it is, and the account's sign-in as it's kept (signin.rs).
-pub(crate) fn account_check_on(engine: &crate::engine::Handle, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
+pub(crate) fn account_check_on(engine: &crate::engine::Handle, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>, boundary: Option<&str>) -> std::result::Result<AccountCheck, String> {
     let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
-    account_check_on_with(engine, &cfg, pid, args, var, group)
+    account_check_on_with(engine, &cfg, pid, args, var, group, boundary)
 }
 
 /// `account_check_on` against an explicit `cfg`, consulting one atomic `(board, archived)`
 /// snapshot so running archived agents retain caller identity and boundary restrictions.
-pub(crate) fn account_check_on_with(engine: &crate::engine::Handle, cfg: &Config, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
+pub(crate) fn account_check_on_with(engine: &crate::engine::Handle, cfg: &Config, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>, boundary: Option<&str>) -> std::result::Result<AccountCheck, String> {
     let asked = std::time::Instant::now();
     // Read one consistent `(board, archived)` snapshot without holding any lock across provider I/O.
     let (board, archived) = engine.snapshot();
@@ -358,8 +363,8 @@ pub(crate) fn account_check_on_with(engine: &crate::engine::Handle, cfg: &Config
     let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);
     let sign_in = |a: &crate::config::AccountCfg| crate::signin::current_within(a, now_ms(), left);
     match by_adapter {
-        Some((account, session)) => account_check_under_adapter(cfg, &account, session, group, sign_in),
-        None => account_check_for(cfg, me, found, group, sign_in),
+        Some((account, session)) => account_check_under_adapter(cfg, &account, session, group, boundary, sign_in),
+        None => account_check_for(cfg, me, found, group, boundary, sign_in),
     }
 }
 
@@ -397,7 +402,7 @@ pub(crate) fn account_check_of_with<'a>(
     now: i64,
 ) -> std::result::Result<AccountCheck, String> {
     let found = me.0.as_deref().and_then(|k| account_of_session_with(board, extra, k));
-    account_check_for(cfg, me, found, group, |a| crate::signin::current(a, now, ask))
+    account_check_for(cfg, me, found, group, None, |a| crate::signin::current(a, now, ask))
 }
 
 /// The account and harness of the session `key` across live `board` lanes and `extra` sessions.
@@ -413,56 +418,99 @@ pub(crate) fn account_of_session_with<'a>(board: &'a Board, extra: impl IntoIter
 /// `account check`'s answer, given the session found (`me`) and how, its account and harness
 /// where the board has it (`found`), and how to read a sign-in. A session found by the variable
 /// alone isn't on the board yet: its key names its account.
-pub(crate) fn account_check_for(cfg: &Config, me: (Option<String>, Option<&'static str>), found: Option<(String, String)>, group: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
-    let asked = group_asked(cfg, group)?;
+pub(crate) fn account_check_for(cfg: &Config, me: (Option<String>, Option<&'static str>), found: Option<(String, String)>, group: Option<&str>, boundary: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
+    let asked_group = group_asked(cfg, group)?;
+    let asked_boundary = boundary_asked(cfg, boundary)?;
     let (Some(key), how) = me else {
-        return Ok(nobody(asked));
+        return Ok(nobody(asked_group.is_some(), asked_boundary.is_some()));
     };
     let (account, harness) = found.unwrap_or_else(|| {
         let mut parts = key.splitn(3, ':');
         let harness = parts.next().unwrap_or_default().to_string();
         (parts.next().unwrap_or_default().to_string(), harness)
     });
-    Ok(check_of(cfg, asked, Some(key), how, account, harness, sign_in_of))
+    Ok(check_of(cfg, asked_group, asked_boundary, Some(key), how, account, harness, sign_in_of))
 }
 
 /// `account check`'s answer for a command under `account`'s ACP adapter (`adapter_caller`), found
 /// by its process, naming `session` where it's known. An account config.toml doesn't have is one
 /// Codealong can't say the harness or sign-in of, so it's no answer.
-fn account_check_under_adapter(cfg: &Config, account: &str, session: Option<String>, group: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
-    let asked = group_asked(cfg, group)?;
+fn account_check_under_adapter(cfg: &Config, account: &str, session: Option<String>, group: Option<&str>, boundary: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
+    let asked_group = group_asked(cfg, group)?;
+    let asked_boundary = boundary_asked(cfg, boundary)?;
     let Some(configured) = cfg.accounts.iter().find(|a| a.name == account) else {
-        return Ok(nobody(asked));
+        return Ok(nobody(asked_group.is_some(), asked_boundary.is_some()));
     };
-    Ok(check_of(cfg, asked, session, Some("process"), account.to_string(), configured.harness.clone(), sign_in_of))
+    Ok(check_of(cfg, asked_group, asked_boundary, session, Some("process"), account.to_string(), configured.harness.clone(), sign_in_of))
 }
 
-/// The routing group `account check` was asked about, which config.toml must have.
-fn group_asked<'c>(cfg: &'c Config, group: Option<&str>) -> std::result::Result<Option<&'c crate::config::RoutingGroupCfg>, String> {
-    match group {
-        Some(name) => Ok(Some(cfg.routing.groups.iter().find(|g| g.name.trim() == name.trim()).ok_or_else(|| format!("There's no routing group named {name:?} in config.toml."))?)),
+enum AskedGroup<'c> {
+    Group(&'c crate::config::RoutingGroupCfg),
+    Boundary(&'c crate::config::BoundaryCfg),
+}
+
+/// The routing group or boundary `account check --group` asked about, which config.toml must have.
+fn group_asked<'c>(cfg: &'c Config, group: Option<&str>) -> std::result::Result<Option<AskedGroup<'c>>, String> {
+    let Some(name) = group else { return Ok(None) };
+    let want = name.trim();
+    if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == want) {
+        return Ok(Some(AskedGroup::Group(g)));
+    }
+    if let Some(b) = crate::boundary::named(cfg, want) {
+        return Ok(Some(AskedGroup::Boundary(b)));
+    }
+    Err(format!("There's no routing group or boundary named {name:?} in config.toml."))
+}
+
+/// The boundary `account check --boundary` asked about, which config.toml must have.
+fn boundary_asked<'c>(cfg: &'c Config, boundary: Option<&str>) -> std::result::Result<Option<&'c crate::config::BoundaryCfg>, String> {
+    match boundary {
+        Some(name) => Ok(Some(crate::boundary::named(cfg, name).ok_or_else(|| format!("There's no boundary named {name:?} in config.toml."))?)),
         None => Ok(None),
     }
 }
 
 /// `account check`'s answer when no session runs the command.
-fn nobody(asked: Option<&crate::config::RoutingGroupCfg>) -> AccountCheck {
-    AccountCheck { in_group: asked.map(|_| false), ..AccountCheck::default() }
+fn nobody(asked_group: bool, asked_boundary: bool) -> AccountCheck {
+    AccountCheck {
+        in_group: asked_group.then_some(false),
+        in_boundary: asked_boundary.then_some(false),
+        ..AccountCheck::default()
+    }
 }
 
 /// `account check`'s answer for a command run on `account`, found as `how` says.
-fn check_of(cfg: &Config, asked: Option<&crate::config::RoutingGroupCfg>, session: Option<String>, how: Option<&'static str>, account: String, harness: String, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> AccountCheck {
+#[allow(clippy::too_many_arguments)]
+fn check_of(
+    cfg: &Config,
+    asked_group: Option<AskedGroup<'_>>,
+    asked_boundary: Option<&crate::config::BoundaryCfg>,
+    session: Option<String>,
+    how: Option<&'static str>,
+    account: String,
+    harness: String,
+    sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn,
+) -> AccountCheck {
     let configured = cfg.accounts.iter().find(|a| a.name == account);
     let sign_in = configured.map(sign_in_of);
     let qualifies = sign_in.as_ref().is_some_and(|s| s.qualifies());
+    let verified = configured.is_some() && how != Some("environment");
     AccountCheck {
         found: true,
         how: how.map(str::to_string),
         session,
         groups: if configured.is_some() { crate::boundary::groups_of(cfg, &account, qualifies) } else { Vec::new() },
-        // Found by the variable alone, which an agent can set, it's in no group: a hook that goes
-        // by the exit code never lets it in.
-        in_group: asked.map(|g| configured.is_some() && how != Some("environment") && crate::boundary::in_group(cfg, g, &account, qualifies)),
+        boundary: if configured.is_some() { crate::boundary::boundary_of(cfg, &account, qualifies) } else { None },
+        // Found by the variable alone, which an agent can set, it's in no group or boundary: a hook
+        // that goes by the exit code never lets it in.
+        in_group: asked_group.map(|g| {
+            verified
+                && match g {
+                    AskedGroup::Group(g) => crate::boundary::in_group(cfg, g, &account, qualifies),
+                    AskedGroup::Boundary(b) => crate::boundary::in_boundary(b, &account, qualifies),
+                }
+        }),
+        in_boundary: asked_boundary.map(|b| verified && crate::boundary::in_boundary(b, &account, qualifies)),
         account: Some(account),
         harness: Some(harness),
         sign_in,
@@ -481,7 +529,8 @@ pub(crate) mod tests {
         let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut cfg = Config { accounts: vec![account("claude-work"), account("claude")], ..Config::default() };
         let member = crate::config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() };
-        cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![member], ..Default::default() }];
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into()], ..Default::default() }];
+        cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "authorized".into(), members: vec![member], ..Default::default() }];
         cfg
     }
 
@@ -700,19 +749,20 @@ pub(crate) mod tests {
         let cfg = boundary_cfg();
         let me = || (Some("claude:claude-work:k1".to_string()), Some("process"));
         let found = || Some(("claude-work".to_string(), "claude".to_string()));
-        let c = account_check_for(&cfg, me(), found(), Some("authorized"), signed(true)).unwrap();
-        assert!(c.found && c.in_group == Some(true) && c.groups == ["authorized"] && c.how.as_deref() == Some("process"));
-        let c = account_check_for(&cfg, me(), found(), Some("authorized"), signed(false)).unwrap();
-        assert_eq!(c.in_group, Some(false), "a member whose sign-in doesn't qualify is outside a boundary");
-        assert_eq!(account_check_for(&cfg, me(), found(), None, signed(false)).unwrap().in_group, None);
+        let c = account_check_for(&cfg, me(), found(), Some("authorized"), Some("authorized"), signed(true)).unwrap();
+        assert!(c.found && c.in_group == Some(true) && c.in_boundary == Some(true) && c.boundary.as_deref() == Some("authorized") && c.groups == ["authorized"] && c.how.as_deref() == Some("process"));
+        let c = account_check_for(&cfg, me(), found(), Some("authorized"), Some("authorized"), signed(false)).unwrap();
+        assert_eq!((c.in_group, c.in_boundary, c.boundary), (Some(false), Some(false), None), "a member whose sign-in doesn't qualify is outside a boundary");
+        assert_eq!(account_check_for(&cfg, me(), found(), None, None, signed(false)).unwrap().in_group, None);
         // By the variable alone the board doesn't have it yet: the key names the account.
-        let c = account_check_for(&cfg, (Some("claude:claude:k2".into()), Some("environment")), None, Some("authorized"), signed(true)).unwrap();
+        let c = account_check_for(&cfg, (Some("claude:claude:k2".into()), Some("environment")), None, Some("authorized"), None, signed(true)).unwrap();
         assert_eq!((c.account.as_deref(), c.harness.as_deref(), c.in_group), (Some("claude"), Some("claude"), Some(false)));
-        let claimed = account_check_for(&cfg, (Some("claude:claude-work:k3".into()), Some("environment")), None, Some("authorized"), signed(true)).unwrap();
-        assert_eq!((claimed.account.as_deref(), claimed.in_group), (Some("claude-work"), Some(false)), "the variable alone, which an agent can set, is in no group");
-        let none = account_check_for(&cfg, (None, None), None, Some("authorized"), signed(true)).unwrap();
-        assert!(!none.found && none.session.is_none());
-        assert!(account_check_for(&cfg, me(), found(), Some("reviewers"), signed(true)).is_err(), "a group config.toml doesn't have");
+        let claimed = account_check_for(&cfg, (Some("claude:claude-work:k3".into()), Some("environment")), None, Some("authorized"), Some("authorized"), signed(true)).unwrap();
+        assert_eq!((claimed.account.as_deref(), claimed.in_group, claimed.in_boundary), (Some("claude-work"), Some(false), Some(false)), "the variable alone, which an agent can set, is in no group or boundary");
+        let none = account_check_for(&cfg, (None, None), None, Some("authorized"), Some("authorized"), signed(true)).unwrap();
+        assert!(!none.found && none.session.is_none() && none.in_boundary == Some(false));
+        assert!(account_check_for(&cfg, me(), found(), Some("reviewers"), None, signed(true)).is_err(), "a group config.toml doesn't have");
+        assert!(account_check_for(&cfg, me(), found(), None, Some("missing"), signed(true)).is_err(), "a boundary config.toml doesn't have");
     }
 
     /// A Codex session Codealong ran had its guard hook refuse every command that needed a work
@@ -747,12 +797,12 @@ pub(crate) mod tests {
 
         // Found so, it's found by its process, which a guard hook takes, and it's in the account's groups.
         let cfg = boundary_cfg();
-        let c = account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), signed(true)).unwrap();
+        let c = account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), None, signed(true)).unwrap();
         assert!(c.found && c.how.as_deref() == Some("process") && c.session.is_none() && c.in_group == Some(true));
         assert_eq!((c.account.as_deref(), c.harness.as_deref()), (Some("claude-work"), Some("claude")));
-        assert_eq!(account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), signed(false)).unwrap().in_group, Some(false));
+        assert_eq!(account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), None, signed(false)).unwrap().in_group, Some(false));
         // An account config.toml doesn't have can't be said of.
-        let gone = account_check_under_adapter(&cfg, "elsewhere", Some("codex:elsewhere:a".into()), Some("authorized"), signed(true)).unwrap();
+        let gone = account_check_under_adapter(&cfg, "elsewhere", Some("codex:elsewhere:a".into()), Some("authorized"), None, signed(true)).unwrap();
         assert!(!gone.found && gone.in_group == Some(false));
     }
 
@@ -776,7 +826,7 @@ pub(crate) mod tests {
         let check = |busy_status: Status| {
             let at = |key: &str, status: Status| Session { hosted: true, live: true, status, last_activity: 0, ..Session::new(Harness::Codex, account, key.rsplit(':').next().unwrap()) };
             let board = Board { lanes: vec![crate::fixtures::lane("/w", vec![at(&busy, busy_status), at(&quiet, Status::Working)])], ..Board::default() };
-            account_check_on_with(&crate::engine::Handle::for_tests_extracted(board), &cfg, hook, &["account".into(), "check".into()], None, None).unwrap()
+            account_check_on_with(&crate::engine::Handle::for_tests_extracted(board), &cfg, hook, &["account".into(), "check".into()], None, None, None).unwrap()
         };
         let one = check(Status::Idle);
         assert!(one.found, "a hook under the account's adapter isn't a person's terminal");
@@ -786,7 +836,7 @@ pub(crate) mod tests {
         let both = check(Status::Working);
         assert!(both.found && both.session.is_none() && both.account.as_deref() == Some(account));
         // Nor is the adapter's own pid a command under it.
-        assert!(!account_check_on_with(&crate::engine::Handle::for_tests_extracted(Board::default()), &cfg, adapter, &[], None, None).unwrap().found);
+        assert!(!account_check_on_with(&crate::engine::Handle::for_tests_extracted(Board::default()), &cfg, adapter, &[], None, None, None).unwrap().found);
 
         crate::acp::tests::cleanup_session(account, &busy, &dir);
         crate::acp::tests::cleanup_session(account, &quiet, &dir);

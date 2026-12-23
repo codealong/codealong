@@ -16,6 +16,7 @@ import { Button, cx, Dialog, Icon, NavItem } from './primitives';
 import { SettingsFindField, useSettingsFind } from './SettingsFind';
 import { AdvancedPane, ExperimentalPane, FilePane, type FileDraft } from './settings/AdvancedPanes';
 import { AutomationPane } from './settings/AutomationPane';
+import { BoundariesPane } from './settings/BoundariesPane';
 import { AppearancePane, GeneralPane, QueuePane, SoundsPane } from './settings/GeneralPanes';
 import { NEW_PROJECT, ProjectsPane } from './settings/ProjectsPane';
 import { RoutingPane } from './settings/RoutingPane';
@@ -26,7 +27,7 @@ export { NEW_PROJECT } from './settings/ProjectsPane';
 export { movedMember } from './settings/RoutingPane';
 export { ListField } from './settings/shared';
 
-export type SettingsSection = 'general' | 'appearance' | 'queue' | 'sounds' | 'accounts' | 'routing' | 'automation' | 'agents' | 'devices' | 'projects' | 'jev' | 'advanced' | 'experimental' | 'file';
+export type SettingsSection = 'general' | 'appearance' | 'queue' | 'sounds' | 'accounts' | 'boundaries' | 'routing' | 'automation' | 'agents' | 'devices' | 'projects' | 'jev' | 'advanced' | 'experimental' | 'file';
 
 const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: 'general', label: 'General', icon: 'settings' },
@@ -34,6 +35,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: 'queue', label: 'Queue', icon: 'inbox' },
   { id: 'sounds', label: 'Sounds', icon: 'bell' },
   { id: 'accounts', label: 'Accounts', icon: 'user' },
+  { id: 'boundaries', label: 'Boundaries', icon: 'shield' },
   { id: 'routing', label: 'Routing', icon: 'git-fork' },
   { id: 'automation', label: 'Automation', icon: 'bolt' },
   { id: 'agents', label: 'Agents', icon: 'terminal' },
@@ -58,7 +60,7 @@ interface SettingsDialogProps {
   training?: Training[];
   /** The MCP servers each account's agents have (mcp.rs), for Accounts. */
   mcp?: Mcp[];
-  /** Where each boundary group member's sign-in stands (signin.rs), for Routing. */
+  /** Where each commercial boundary member's sign-in stands (signin.rs), for Boundaries. */
   signIns?: SignIn[];
   /** The terminal's and editor's names, for copy. */
   apps: { terminal: string; editor: string };
@@ -172,8 +174,10 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
         return <QueuePane cfg={cfg} disabled={!!broken} onSave={save} moves={!searching} />;
       case 'sounds':
         return <SoundsPane cfg={cfg} names={view.sounds ?? []} disabled={!!broken} onSave={save} onError={setError} />;
+      case 'boundaries':
+        return <BoundariesPane cfg={cfg} disabled={!!broken} onSave={save} signIns={signIns ?? []} saveError={error} onClearError={() => setError(null)} />;
       case 'routing':
-        return <RoutingPane cfg={cfg} disabled={!!broken} onSave={save} usage={usage} now={now} signIns={signIns ?? []} saveError={error} onClearError={() => setError(null)} />;
+        return <RoutingPane cfg={cfg} disabled={!!broken} onSave={save} usage={usage} now={now} saveError={error} onClearError={() => setError(null)} />;
       case 'automation':
         return <AutomationPane cfg={cfg} disabled={!!broken} onSave={save} onReload={() => void load()} defaultPrompt={view.reviewPrompt ?? ''} usage={usage} now={now} lanes={lanes} teamFiles={teamFiles} focus={aim} />;
       case 'devices':

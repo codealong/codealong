@@ -1494,8 +1494,8 @@ mod tests {
         b.lanes.push(lane("/p/atlas", "Atlas ", "atlas", vec![], NOW - 10_000));
         let mut cfg = crate::config::Config::default();
         cfg.routing.groups = vec![
-            RoutingGroupCfg { name: "authorized".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }], boundary: false, decisions: None },
-            RoutingGroupCfg { name: "personal".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }], boundary: false, decisions: None },
+            RoutingGroupCfg { name: "authorized".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }] },
+            RoutingGroupCfg { name: "personal".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }] },
         ];
         cfg.projects = vec![
             ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for production.".into()), icon: None, env: Default::default(), archive: None },

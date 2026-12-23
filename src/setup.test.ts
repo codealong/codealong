@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsAfter, addFolders, configAfter, drawingAccount, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, type SetupPicks } from './setup';
+import { accountsAfter, addFolders, configAfter, drawingAccount, drawingAccountFor, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, type SetupPicks } from './setup';
 import type { AccountCfg, Config, EmblemsCfg, SetupAccount, SetupFolder, SetupView } from './types';
 
 const account = (name: string, home: string, more: Partial<SetupAccount> = {}): SetupAccount => ({
@@ -121,5 +121,20 @@ describe('the account that draws', () => {
     expect(drawingAccount(withEmblems(accounts, 'claude'))?.name).toBe('codex');
     expect(drawingAccount(withEmblems([acct('codex', 'codex', true), acct('agy', 'antigravity')], 'codex'))?.name).toBe('agy');
     expect(drawingAccount(withEmblems([acct('claude', 'claude')], ''))).toBeUndefined();
+  });
+
+  it('picks a drawing account inside the target boundary, preferring its emblems setting', () => {
+    const accounts = [acct('claude', 'claude'), acct('codex', 'codex'), acct('claude-work', 'claude'), acct('codex-work', 'codex')];
+    const base = {
+      ...withEmblems(accounts, 'codex'),
+      boundaries: [{ name: 'authorized', accounts: ['claude-work', 'codex-work'], require_commercial: true }],
+      routing: { groups: [{ name: 'work-claude', strategy: 'usage', members: [{ account: 'claude-work' }] }] },
+    } as unknown as Config;
+    expect(drawingAccountFor(base, 'claude')?.name).toBe('codex');
+    expect(drawingAccountFor(base, 'claude-work')?.name).toBe('codex-work');
+    expect(drawingAccountFor(base, 'work-claude')?.name).toBe('codex-work');
+    expect(drawingAccountFor(base, 'authorized')?.name).toBe('codex-work');
+    const emojiBoundary = { ...base, boundaries: [{ name: 'authorized', accounts: ['claude-work', 'codex-work'], require_commercial: true, emblems: 'emoji' }] } as unknown as Config;
+    expect(drawingAccountFor(emojiBoundary, 'claude-work')?.name).toBe('codex-work');
   });
 });

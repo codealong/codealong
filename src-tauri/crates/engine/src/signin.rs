@@ -228,7 +228,7 @@ impl SignInPoll {
         if self.running || self.last.is_some_and(|t| now.duration_since(t) < POLL_EVERY) {
             return Vec::new();
         }
-        let ask = |a: &AccountCfg| if crate::boundary::group_of(cfg, &a.name).is_some() { Ask::Warm } else { Ask::Never };
+        let ask = |a: &AccountCfg| if crate::boundary::group_of(cfg, &a.name).is_some_and(|b| b.require_commercial) { Ask::Warm } else { Ask::Never };
         let asks: Vec<(AccountCfg, Ask)> = cfg.accounts.iter().filter(|a| !a.disabled).map(|a| (a.clone(), ask(a))).collect();
         if !asks.is_empty() {
             self.running = true;
@@ -367,10 +367,10 @@ mod tests {
 
     #[test]
     fn every_account_is_read_every_two_minutes_and_only_boundary_members_asked_of_their_provider() {
-        use crate::config::{Config, GroupMemberCfg, RoutingGroupCfg};
+        use crate::config::{BoundaryCfg, Config};
         let off = AccountCfg { disabled: true, ..account("off") };
         let mut cfg = Config { accounts: vec![account("inside"), account("outside"), off], ..Config::default() };
-        cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![GroupMemberCfg { account: "inside".into(), model: String::new(), effort: String::new() }], ..RoutingGroupCfg::default() }];
+        cfg.boundaries = vec![BoundaryCfg { name: "authorized".into(), accounts: vec!["inside".into()], ..BoundaryCfg::default() }];
         let mut poll = SignInPoll::default();
         let t0 = std::time::Instant::now();
         let asked = |v: Vec<(AccountCfg, Ask)>| v.into_iter().map(|(a, ask)| (a.name, ask)).collect::<Vec<_>>();

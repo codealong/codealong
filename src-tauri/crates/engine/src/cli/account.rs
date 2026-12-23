@@ -83,6 +83,8 @@ struct GroupRow {
     members: Vec<GroupMemberRow>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     boundary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary_name: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     auto: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -94,6 +96,16 @@ struct GroupRow {
     pick_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exhausted: Option<ExhaustedRow>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct BoundaryRow {
+    name: String,
+    accounts: Vec<String>,
+    require_commercial: bool,
+    decisions: String,
+    emblems: String,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -292,7 +304,19 @@ fn group_rows(cfg: &Config, board: Option<&Board>, now: i64) -> Vec<GroupRow> {
                 }
                 None => (None, None, None),
             };
-            GroupRow { name: name.clone(), strategy: g.strategy.word().to_string(), members, boundary: g.boundary, auto: !auto_name.is_empty() && auto_name == name, projects, pick, pick_model, exhausted }
+            let in_boundary = crate::boundary::of_group(cfg, g).map(|b| b.name.trim().to_string());
+            GroupRow {
+                name: name.clone(),
+                strategy: g.strategy.word().to_string(),
+                members,
+                boundary: in_boundary.is_some(),
+                boundary_name: in_boundary,
+                auto: !auto_name.is_empty() && auto_name == name,
+                projects,
+                pick,
+                pick_model,
+                exhausted,
+            }
         })
         .collect()
 }
@@ -304,7 +328,11 @@ fn group_table(rows: &[GroupRow], now: i64) -> String {
     let table: Vec<Vec<String>> = rows
         .iter()
         .map(|r| {
-            let strategy = if r.boundary { format!("{}, boundary", r.strategy) } else { r.strategy.clone() };
+            let strategy = match &r.boundary_name {
+                Some(b) if b == &r.name => format!("{}, boundary", r.strategy),
+                Some(b) => format!("{}, boundary: {b}", r.strategy),
+                None => r.strategy.clone(),
+            };
             let members = r
                 .members
                 .iter()
@@ -334,6 +362,34 @@ fn group_table(rows: &[GroupRow], now: i64) -> String {
         })
         .collect();
     table_text(&["GROUP", "STRATEGY", "MEMBERS", "DEFAULT FOR", "NOW"], table)
+}
+
+pub(super) fn accounts_boundaries(c: &mut Client, json: bool) -> Result<()> {
+    let cfg = c.cfg()?.clone();
+    let rows: Vec<BoundaryRow> = cfg
+        .boundaries
+        .iter()
+        .map(|b| BoundaryRow {
+            name: b.name.trim().to_string(),
+            accounts: b.accounts.iter().map(|a| a.trim().to_string()).collect(),
+            require_commercial: b.require_commercial,
+            decisions: b.decisions.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("jev").to_string(),
+            emblems: b.emblems.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto").to_string(),
+        })
+        .collect();
+    if json {
+        return print_json(&rows);
+    }
+    if rows.is_empty() {
+        println!("No boundaries configured in config.toml (`[[boundaries]]`).");
+        return Ok(());
+    }
+    let table: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| vec![r.name.clone(), r.accounts.join(", "), if r.require_commercial { "commercial".into() } else { "any".into() }, r.decisions.clone(), r.emblems.clone()])
+        .collect();
+    print!("{}", table_text(&["BOUNDARY", "ACCOUNTS", "PLAN", "DECISIONS", "EMBLEMS"], table));
+    Ok(())
 }
 
 // ---- mcp ----
@@ -462,23 +518,29 @@ fn mcp_notes(accounts: &[AccountCfg], readings: &[crate::mcp::Mcp], now: i64) ->
 pub(super) const CHECK_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
 
 /// The server's question for the command running now.
-pub(super) fn check_request(group: Option<&str>) -> Request {
-    Request::AccountCheck { pid: std::process::id(), args: std::env::args().skip(1).collect(), session_var: std::env::var(start::SESSION_VAR).ok(), group: group.map(String::from) }
+pub(super) fn check_request(group: Option<&str>, boundary: Option<&str>) -> Request {
+    Request::AccountCheck {
+        pid: std::process::id(),
+        args: std::env::args().skip(1).collect(),
+        session_var: std::env::var(start::SESSION_VAR).ok(),
+        group: group.map(String::from),
+        boundary: boundary.map(String::from),
+    }
 }
 
 /// `account check`: the server's answer, or with none, this command's own from the files, the
 /// provider asked here with nothing kept. The exit code says it (`AccountCmd::Check`).
-pub(super) fn account_check(group: Option<&str>, json: bool) -> i32 {
+pub(super) fn account_check(group: Option<&str>, boundary: Option<&str>, json: bool) -> i32 {
     let asked = match crate::os::sock::UnixStream::connect(server::path()) {
-        Ok(stream) => match server::ask_on(stream, &check_request(group), CHECK_WAIT) {
+        Ok(stream) => match server::ask_on(stream, &check_request(group, boundary), CHECK_WAIT) {
             Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).map_err(|e| format!("The server's answer didn't read: {e}")),
             // A server older than the request: this command looks for itself.
-            Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => account_check_here(group),
+            Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => account_check_here(group, boundary),
             Some(Err(e)) => Err(e),
             None => Err("Codealong's server didn't answer in time.".into()),
         },
         // No server: this command looks for itself.
-        Err(_) => account_check_here(group),
+        Err(_) => account_check_here(group, boundary),
     };
     let check = match asked {
         Ok(c) => c,
@@ -496,27 +558,27 @@ pub(super) fn account_check(group: Option<&str>, json: bool) -> i32 {
             return 2;
         }
     } else {
-        print!("{}", check_text(&check, group));
+        print!("{}", check_text(&check, group, boundary));
     }
-    match (check.found, check.in_group) {
-        (false, _) => 3,
-        (true, Some(false)) => 1,
+    match (check.found, check.in_group, check.in_boundary) {
+        (false, _, _) => 3,
+        (true, Some(false), _) | (true, _, Some(false)) => 1,
         _ => 0,
     }
 }
 
-fn account_check_here(group: Option<&str>) -> std::result::Result<AccountCheck, String> {
+fn account_check_here(group: Option<&str>, boundary: Option<&str>) -> std::result::Result<AccountCheck, String> {
     let mut c = Client::new(false, false, false);
     let me = find_me(&mut c).map_err(|e| format!("{e:#}"))?;
     let cfg = c.cfg().map_err(|e| format!("{e:#}"))?.clone();
     let active: Vec<crate::model::Session> = c.active_archived_sessions().map_err(|e| format!("{e:#}"))?.iter().map(|e| e.session.clone()).collect();
     let board = c.raw_board().map_err(|e| format!("{e:#}"))?;
     let found = me.0.as_deref().and_then(|k| account_of_session_with(board, active.iter(), k));
-    account_check_for(&cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), PROVIDER_WAIT))
+    account_check_for(&cfg, me, found, group, boundary, |a| crate::signin::current_within(a, now_ms(), PROVIDER_WAIT))
 }
 
 /// `account check` in words.
-fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
+fn check_text(c: &AccountCheck, group: Option<&str>, boundary: Option<&str>) -> String {
     let (true, Some(account)) = (c.found, &c.account) else {
         return "No session runs this command: it's a person's own terminal, as far as Codealong can tell.\n".into();
     };
@@ -544,11 +606,17 @@ fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
         }
         None => out.push_str(&format!("{account} isn't in config.toml's [[accounts]], so its sign-in isn't known.\n")),
     }
+    if let Some(b) = &c.boundary {
+        out.push_str(&format!("In boundary: {b}.\n"));
+    }
     if !c.groups.is_empty() {
         out.push_str(&format!("In routing groups: {}.\n", c.groups.join(", ")));
     }
     if let (Some(g), Some(inside)) = (group, c.in_group) {
         out.push_str(&format!("{} group {g}.\n", if inside { "In" } else { "Not in" }));
+    }
+    if let (Some(b), Some(inside)) = (boundary, c.in_boundary) {
+        out.push_str(&format!("{} boundary {b}.\n", if inside { "In" } else { "Not in" }));
     }
     out
 }
@@ -625,18 +693,19 @@ mod tests {
     #[test]
     fn account_check_writes_the_contracts_names() {
         let cfg = boundary_cfg();
-        let c = account_check_for(&cfg, (Some("claude:claude-work:k1".into()), Some("process")), Some(("claude-work".into(), "claude".into())), Some("authorized"), signed(true)).unwrap();
+        let c = account_check_for(&cfg, (Some("claude:claude-work:k1".into()), Some("process")), Some(("claude-work".into(), "claude".into())), Some("authorized"), Some("authorized"), signed(true)).unwrap();
         let v = serde_json::to_value(&c).unwrap();
-        for key in ["found", "how", "session", "account", "harness", "signIn", "groups", "inGroup"] {
+        for key in ["found", "how", "session", "account", "harness", "signIn", "groups", "boundary", "inGroup", "inBoundary"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         for key in ["email", "organization", "organizationName", "plan", "commercial", "verified", "asOf"] {
             assert!(v["signIn"].get(key).is_some(), "signIn.{key}");
         }
-        assert_eq!(check_text(&c, Some("authorized")).lines().last(), Some("In group authorized."));
+        assert_eq!(check_text(&c, Some("authorized"), None).lines().last(), Some("In group authorized."));
+        assert_eq!(check_text(&c, None, Some("authorized")).lines().last(), Some("In boundary authorized."));
         // Found under the adapter an account's sessions share, with no one session to name.
         let shared = AccountCheck { session: None, ..c };
-        let text = check_text(&shared, Some("authorized"));
+        let text = check_text(&shared, Some("authorized"), None);
         assert!(text.starts_with("A session on claude-work (claude), found by its process"), "{text}");
         assert_eq!(text.lines().last(), Some("In group authorized."));
     }
@@ -649,8 +718,6 @@ mod tests {
             name: "personal".into(),
             strategy: crate::config::RoutingStrategy::Usage,
             members: vec![crate::config::GroupMemberCfg { account: "claude".into(), model: "opus".into(), effort: String::new() }],
-            boundary: false,
-            decisions: None,
         });
         cfg.projects.push(crate::config::ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], default: Some("authorized".into()), chrome_profile: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None });
         let now = 1_800_000_000_000;

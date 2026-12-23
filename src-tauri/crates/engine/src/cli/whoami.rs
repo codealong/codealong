@@ -618,7 +618,7 @@ mod tests {
 
         let args = vec!["whoami".to_string()];
         // 1. Server-side `account_check_on_with` identifies the live archived caller via its open tool call.
-        let check = crate::caller::account_check_on_with(&engine, &cfg, u32::MAX, &args, None, None).unwrap();
+        let check = crate::caller::account_check_on_with(&engine, &cfg, u32::MAX, &args, None, None, None).unwrap();
         assert!(check.found);
         assert_eq!(check.how.as_deref(), Some("record"));
         assert_eq!(check.account.as_deref(), Some("codex"));

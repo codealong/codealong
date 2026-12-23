@@ -117,7 +117,7 @@ fn agent_review(c: &mut Client, key: &str, store: &autoreview::Store) -> Result<
 /// nothing says whose words they are they're kept, as the server has it (actions.rs
 /// `boundary_keeper`).
 fn kept_from_reader(c: &mut Client, keys: &[String]) -> Result<bool> {
-    if !c.cfg()?.routing.groups.iter().any(|g| g.boundary) {
+    if !crate::boundary::any(c.cfg()?) {
         return Ok(false);
     }
     let Some(reader) = c.reader()? else { return Ok(false) };

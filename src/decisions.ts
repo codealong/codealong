@@ -3,7 +3,7 @@
 // project's or a boundary group's sessions. Pure functions, so tests can pin them to the engine's
 // rules (`models`, `for_project`, `for_session`).
 
-import type { Config, DecisionModelCfg, DecisionsCfg, ProjectCfg, RoutingGroupCfg } from './types';
+import type { BoundaryCfg, Config, DecisionModelCfg, DecisionsCfg, ProjectCfg } from './types';
 
 /** A provider Codealong has an adapter for (decisions.rs `PROVIDERS`), with what Settings says of it. */
 export interface Provider {
@@ -64,7 +64,7 @@ export function newModelProblem(d: DecisionsCfg, m: DecisionModelCfg): string | 
 }
 
 /** `d` without the model named `name`, and nothing left naming it: a fallback, the default, a
- *  project's or a boundary group's choice of it goes back to the default's (Jev for a group, as
+ *  project's or a boundary's choice of it goes back to the default's (Jev for a boundary, as
  *  boundary.rs has one that names none). */
 export function withoutModel(cfg: Config, name: string): Config {
   const d = decisionsOf(cfg);
@@ -73,7 +73,7 @@ export function withoutModel(cfg: Config, name: string): Config {
     ...cfg,
     decisions: { ...d, models, default: d.default === name ? 'jev' : d.default },
     projects: cfg.projects.map((p) => (p.decisions === name ? { ...p, decisions: undefined } : p)),
-    routing: cfg.routing && { ...cfg.routing, groups: (cfg.routing.groups ?? []).map((g) => (g.decisions === name ? { ...g, decisions: undefined } : g)) },
+    boundaries: (cfg.boundaries ?? []).map((b) => (b.decisions === name ? { ...b, decisions: undefined } : b)),
   };
 }
 
@@ -84,10 +84,10 @@ export function forProject(d: DecisionsCfg, project: ProjectCfg | undefined): st
   return said === 'none' ? null : said;
 }
 
-/** The model a boundary group lets read its sessions: its `decisions`, Jev when it names none,
+/** The model a boundary lets read its sessions: its `decisions`, Jev when it names none,
  *  whatever the default is (boundary.rs `decisions`). */
-export function forGroup(g: RoutingGroupCfg): string | null {
-  const said = g.decisions?.trim() || 'jev';
+export function forBoundary(b: BoundaryCfg): string | null {
+  const said = b.decisions?.trim() || 'jev';
   return said === 'none' ? null : said;
 }
 

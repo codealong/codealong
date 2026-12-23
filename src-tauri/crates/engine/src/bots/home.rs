@@ -1200,9 +1200,9 @@ mod tests {
         let a = scratch("move-boundary");
         let mut cfg = bots::tests::atlas();
         let (board, _) = example(&a, &cfg);
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
-            name: "Private".into(), boundary: true,
-            members: vec![crate::config::GroupMemberCfg { account: "private".into(), model: String::new(), effort: String::new() }],
+        cfg.boundaries.push(crate::config::BoundaryCfg {
+            name: "Private".into(),
+            accounts: vec!["private".into()],
             ..Default::default()
         });
         voice::heard_in(&a, "b-1", "claude:private:earlier", 1, "Private message", 1).unwrap();

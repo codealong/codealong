@@ -529,8 +529,11 @@ mod tests {
     fn cfg(boundary: bool) -> Config {
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = Config { accounts: vec![account("kestrel"), account("kestrel-team")], ..Config::default() };
+        if boundary {
+            cfg.boundaries = vec![crate::config::BoundaryCfg { name: "Northwind".into(), accounts: vec!["kestrel-team".into()], ..Default::default() }];
+        }
         cfg.routing.groups = vec![
-            RoutingGroupCfg { name: "Northwind".into(), boundary, members: vec![member("kestrel-team")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "Northwind".into(), members: vec![member("kestrel-team")], ..RoutingGroupCfg::default() },
             RoutingGroupCfg { name: "crew".into(), members: vec![member("kestrel"), GroupMemberCfg { model: "opus".into(), ..member("kestrel-team") }], ..RoutingGroupCfg::default() },
         ];
         cfg
@@ -741,7 +744,7 @@ mod tests {
     fn every_group_it_would_leave_is_named() {
         let mut cfg = cfg(true);
         cfg.accounts.push(account("atlas-team"));
-        cfg.routing.groups.push(RoutingGroupCfg { name: "Atlas".into(), boundary: true, members: vec![GroupMemberCfg { account: "atlas-team".into(), model: String::new(), effort: String::new() }], ..RoutingGroupCfg::default() });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "Atlas".into(), accounts: vec!["atlas-team".into()], ..Default::default() });
         let mut board = board(true);
         board.bots[0].asks[0].session = "claude:atlas-team:s4".into();
         let dir = support("two-groups");

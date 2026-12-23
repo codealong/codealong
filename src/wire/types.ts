@@ -2005,6 +2005,30 @@ session: string, };
 
 export type BotTeam = { project: string, room: string, you: string, };
 
+export type BoundaryCfg = { name: string, 
+/**
+ * The accounts in this boundary; each account belongs to at most one boundary.
+ */
+accounts: Array<string>, 
+/**
+ * Only accounts whose provider confirms a commercial plan qualify as inside (default true).
+ * Turn off for non-commercial isolation (personal folders, separate clients, or harnesses
+ * whose plans Codealong can't verify).
+ */
+require_commercial: boolean, 
+/**
+ * The decision model that may read its sessions (`jev`, a model in `[[decisions.models]]`,
+ * or `none`); unset is Jev, whatever `[decisions] default` becomes.
+ */
+decisions?: string, 
+/**
+ * How emblems are generated for sessions in this boundary: unset picks `[emblems] account`
+ * if it's a qualifying member here else the first qualifying drawing account inside this
+ * boundary; an account name in `accounts` draws with that account; `"emoji"` picks emoji via
+ * this boundary's decision model; `"none"` turns automatic emblems off here.
+ */
+emblems?: string, };
+
 export type BrowserCfg = { 
 /**
  * Every account's agents get Chrome DevTools' MCP server, `chrome-devtools`, which
@@ -2202,7 +2226,12 @@ export type Config = { scan: Array<string>, apps: AppsCfg, appearance: Appearanc
  * Per-harness defaults (`[harnesses.<harness>]`), inherited by accounts of that harness
  * unless an account overrides them.
  */
-harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, paging?: PagingCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
+harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, 
+/**
+ * Trust boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions
+ * keep what they say among themselves and where their words may go (decision model, emblems).
+ */
+boundaries?: Array<BoundaryCfg>, routing: RoutingCfg, sessions: SessionsCfg, paging?: PagingCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
@@ -6072,17 +6101,7 @@ export type RoutingGroupCfg = { name: string, strategy: RoutingStrategy,
  * Which accounts and models are in the group; empty means every enabled account that can
  * start a session, on its own model.
  */
-members: Array<GroupMemberCfg>, 
-/**
- * A boundary (boundary.rs): only members whose provider says they're on a commercial plan
- * count as in it, and what its members' sessions say stays with sessions in it.
- */
-boundary?: boolean, 
-/**
- * For a boundary, the decision model that may read its sessions (`jev`, or `none` for
- * none); unset is Jev, whatever another default becomes.
- */
-decisions?: string | null, };
+members: Array<GroupMemberCfg>, };
 
 export type RoutingStrategy = "usage" | "pace" | "alternate-harness" | "round-robin" | "fallback";
 

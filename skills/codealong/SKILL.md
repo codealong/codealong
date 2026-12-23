@@ -729,13 +729,14 @@ worked in a worktree on the PR's branch while the PR was open. So there's usuall
 `--usage` adds each plan limit's percent used and `room`, how much of the tightest limit is
 left. Read it once when advising which account to use; don't poll it, the usage endpoint
 rate-limits. `codealong accounts --groups` lists the configured routing groups (`[[routing.groups]]`
-in config.toml): each group's strategy, members, boundary flag, which projects default to it, and
-what it would pick now; `--account` in `codealong start` accepts a routing group name or `auto`
-(the default) as well as a single account. `codealong account check [--group <name>]` verifies an
-account's commercial sign-in against a boundary routing group (`boundary = true`, whose sessions'
-text stays inside the group and whose helpers default into it). When `session transcript` turns
-down a session in a group yours isn't in, Codealong asks your user to let you read it, and a
-message of yours out of your group is held for them to let out: say so and wait for Codealong's
+in config.toml): each group's strategy, members, boundary (if inside one), which projects default to it, and
+what it would pick now; `codealong accounts --boundaries` lists the configured trust boundaries
+(`[[boundaries]]`); `--account` in `codealong start` accepts a routing group name, boundary name, or `auto`
+(the default) as well as a single account. `codealong account check [--boundary <name>] [--group <name>]`
+verifies an account's sign-in and boundary membership (`[[boundaries]]`, whose sessions' text stays
+inside the boundary and whose helpers default into it). When `session transcript` turns
+down a session in a boundary yours isn't in, Codealong asks your user to let you read it, and a
+message of yours out of your boundary is held for them to let out: say so and wait for Codealong's
 message, rather than asking or sending again or working around it. `codealong mcp` lists the services
 each account reaches (*Services on other accounts*).
 

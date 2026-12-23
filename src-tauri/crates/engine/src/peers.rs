@@ -2574,8 +2574,7 @@ mod tests {
         s.account = "personal".into();
         let mac = device("Mini", vec![lane("/Users/sam/app", vec![s])]);
         let mut cfg = crate::config::Config::default();
-        let work = crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() };
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg { name: "Work".into(), members: vec![work], boundary: true, ..Default::default() });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "Work".into(), accounts: vec!["work".into()], ..Default::default() });
         *mac.peers.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
         let secret = "00112233445566778899".to_string();
         mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
@@ -3106,10 +3105,9 @@ mod tests {
         let walled = "claude:work:s2";
         let b = device("Mini", vec![lane("/Users/sam/app", vec![Session { account: "work".into(), ..session(walled, Status::Needs) }])]);
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         *b.peers.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
@@ -4274,10 +4272,9 @@ mod tests {
         host.0.set_key(SecretKey::generate());
         host.configure(&DevicesCfg { enabled: true, name: "Host".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
         let mut cfg = crate::config::Config::default();
-        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+        cfg.boundaries.push(crate::config::BoundaryCfg {
             name: "Work".into(),
-            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
-            boundary: true,
+            accounts: vec!["work".into()],
             ..Default::default()
         });
         *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg.clone())));
@@ -4408,7 +4405,7 @@ mod tests {
         assert!(mac.watch(&mac_short, &["claude:personal:ok-1".to_string(), "claude:open:marker-1".to_string()]));
         host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "before boundary".into(), tool: None });
         until("mac gets allowed stream", || mac.stream(&mac_short, "claude:personal:ok-1").is_some_and(|s| s.text == "before boundary"));
-        cfg.routing.groups[0].members.push(crate::config::GroupMemberCfg { account: "personal".into(), model: String::new(), effort: String::new() });
+        cfg.boundaries[0].accounts.push("personal".into());
         *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg.clone())));
         host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "after boundary".into(), tool: None });
         host.stream(codealong_peer::api::Stream { key: "claude:open:marker-1".into(), text: "marker after boundary".into(), tool: None });
@@ -4417,7 +4414,7 @@ mod tests {
 
         // 3. Restricted Mac calling SIDE_CLOSE on a protected session must NOT subscribe to sides_asked;
         //    authorized SIDE_GET registers BEFORE hooks.answer executes.
-        cfg.routing.groups[0].members.retain(|m| m.account == "work");
+        cfg.boundaries[0].accounts.retain(|a| a == "work");
         *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
         let _ = mac.side_close(&mac_short, "claude:work:secret-1");
         let mac_key = host.0.lock().linked.iter().find(|l| !l.watches()).unwrap().key.clone();

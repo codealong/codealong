@@ -418,7 +418,10 @@ step (see *Set up Codealong*), which offers the same choices. Each is one of two
   its own: the one you pick, else the first that can) draws a small picture of one
   thing that stands for what the session works on, told what the sessions beside it show so it
   draws something else, and mostly in the color you gave the session with Claude Code's `/color`,
-  if you did. How they're drawn is yours to say in Settings' box (`prompt`): flat colors with a dark
+  if you did. For a session inside a boundary (`[[boundaries]]`, Settings › Boundaries), Codealong
+  draws with an account inside that boundary (its `emblems` setting if named, else `[emblems]
+  account` if it's in the boundary, else the first drawing account inside the boundary), or follows
+  the boundary's `emblems = "emoji"` or `"none"` setting. How they're drawn is yours to say in Settings' box (`prompt`): flat colors with a dark
   outline on white unless you write otherwise, pixel art on a 16 by 16 grid, say, or a white
   silhouette on a tile of one color. A plain white background is made clear, so the picture sits on
   any window. Each takes half a minute to a minute and an image turn of the account's usage: Codex
@@ -4562,86 +4565,96 @@ to keep an account for one project's work, make `[routing] auto` a group without
 project a group with it. Renaming or removing a group in Settings › Routing carries the project
 along, and `codealong config check` turns down a project whose group isn't one.
 
-#### Boundary groups
+#### Boundaries
 
 Some teams let agents on personal subscriptions work on code but keep production or customer data
 for agents on accounts the company holds a commercial agreement for: a Claude Team or Enterprise
-seat, a ChatGPT Business, Enterprise or Edu workspace. A routing group with `boundary = true` is
-such a set of accounts:
+seat, a ChatGPT Business, Enterprise or Edu workspace. Others want a clean wall between a client's
+or project's accounts and everything else without requiring a commercial plan. A top-level
+`[[boundaries]]` entry (Settings › Boundaries) defines such a trust boundary:
 
 ```toml
-[[routing.groups]]
+[[boundaries]]
 name = "authorized"
-boundary = true
-members = [{ account = "claude-work" }]
+accounts = ["claude-work", "codex-work"]
+require_commercial = true
+decisions = "jev"
+# emblems = ""  # "", a drawing account in this boundary, "emoji", or "none"
 ```
 
-- **Who's in it.** The accounts it lists (a boundary lists them: an empty list would let every
-  account in), each only while its provider says its
-  sign-in is on a commercial plan. Codealong asks the provider with the account's own sign-in
-  (Anthropic's profile of a Claude sign-in, the account ChatGPT lists for a Codex one) and keeps
-  the answer for ten minutes while the account's files show the same sign-in; a sign-in to
-  another organization in the same folder is asked about again at once. Unknown is never
-  commercial: a harness whose plan Codealong can't read (OpenCode, Cursor, Antigravity, Codex on
-  an API key) is outside. `codealong config check` warns of a member that doesn't qualify, and
-  Settings › Routing says so on the group's card. Such a member is outside the group: it can't
-  read the group's sessions and `account check` says no, while its own sessions stay the group's.
+- **Disjoint from routing groups.** Routing groups (`[[routing.groups]]`) pick where new sessions
+  start; boundaries (`[[boundaries]]`) decide what data may leave a set of accounts. Each account
+  belongs to at most one boundary (overlapping boundaries are turned down), while any number of
+  routing groups can slice across accounts inside a boundary (for instance `authorized` for all
+  work accounts and `authorized-claude` for only the Claude ones). Legacy `[[routing.groups]]`
+  with `boundary = true` are read as `[[boundaries]]` automatically and migrated when Settings
+  saves. A routing group may share a boundary's name only when all of its members belong to that
+  boundary.
+- **Who's in it.** The accounts listed in `accounts` (an empty list is turned down). When
+  `require_commercial = true` (the default), each listed account counts as in the boundary only
+  while its provider says its sign-in is on a commercial plan. Codealong asks the provider with
+  the account's own sign-in (Anthropic's profile of a Claude sign-in, the account ChatGPT lists
+  for a Codex one) and keeps the answer for ten minutes while the account's files show the same
+  sign-in; a sign-in to another organization in the same folder is asked about again at once.
+  Unknown is never commercial: a harness whose plan Codealong can't read (OpenCode, Cursor,
+  Antigravity, Codex on an API key) doesn't qualify while `require_commercial = true`. Setting
+  `require_commercial = false` makes membership unconditional for any listed account (useful for
+  non-commercial isolation or harnesses without plan checks). `codealong config check` warns of a
+  member that doesn't qualify, and Settings › Boundaries says so on the boundary's card. An
+  unqualified member is outside the boundary: it can't read the boundary's sessions and
+  `account check` says no, while its own sessions stay inside the boundary.
 - **What stays in.** What a member's session says (its prompts, replies, tool calls, excerpt,
   what a search found in it, Jev's notes on it, replies suggested for it) reaches only sessions
-  in the group. A session outside it gets the session's title, status, worktree, branch, PR and
+  in the same boundary. A session outside it gets the session's title, status, worktree, branch, PR and
   todos: `codealong sessions` and `changes` list it without its words, `sessions find` doesn't
   find it by what it said, and `session transcript`, `session pending` and a side question about
   it are turned down, as they are when an agent on another of your Macs asks for them. What was sent to a bot
-  of the group, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
+  in the boundary, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
   an outside session how many wait and why each came, not their words. So is a reply such a bot
   drafted for you (*A bot that drafts your replies*): `codealong pr show --json` gives an outside
-  session the question, without the draft or its note to you. An orchestrator that may run outside the group (on an account outside it,
+  session the question, without the draft or its note to you. An orchestrator that may run outside the boundary (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its
-  words. A member's message to a session outside the group (`codealong session send`) isn't
+  words. A member's message to a session outside the boundary (`codealong session send`) isn't
   sent but held for you (*Letting things out*, below). Nor does a
-  member's session move to an account outside the group when it reaches a usage limit
+  member's session move to an account outside the boundary when it reaches a usage limit
   (`[limits] when_hit = "move"`), and a bot's next session after one that ran inside waits for
   you to say where it starts before it starts outside (*Bots*). A helper a member's session starts (`codealong start
-  --helper`) starts in the group unless `--account` names where, and Codealong notes it when that
-  may be outside. A start on the group itself, from the command or a schedule, lands only on a
-  member whose sign-in qualifies now. Codealong's windows show everything: they're yours, on
+  --helper`) starts in the boundary unless `--account` names where, and Codealong notes it when that
+  may be outside. Starting on a routing group inside the boundary (or on the boundary's name
+  directly) lands only on members whose sign-in qualifies now. Codealong's windows show everything: they're yours, on
   another of your Macs too, where opening the session or bot shows its conversation while its row
   in the lists, search and the archived sessions there go without its words. That takes a Codealong
   that has this on both; an older one there is refused. What you send from there goes to the session
   where it runs, on its own account.
-- **One inside another.** A boundary group whose members are all in another boundary group is
-  inside it: `vault-claude` with the two Claude Code accounts of `vault`'s three, say, so that a
-  start on it lands only on those. A start on the inner group lands only on its own members whose
-  sign-in qualifies now, never on the outer group's others, and a bot on it starts its next
-  session and moves at a usage limit among them alone. Everything else goes by the outer group,
-  whichever is written first, so nothing leaves it that wouldn't have before: what a member's
-  session says reaches the outer group's members, its messages, moves and hand-offs may go to any
-  of them, a helper it starts on Auto starts on the outer group, a session that isn't a bot's may
-  move to any of them at a usage limit (it doesn't keep which group it started on), and a start
-  turned down at a limit is told of the outer group's accounts with room. Its decision model is
-  the outer group's, so the inner group names no other: `config check` turns down a `decisions`
-  line on it that differs from the outer group's, one written there anyway keeps its members'
-  sessions from every model, and saving the group in Settings › Routing, which shows the outer
-  group's, takes it out. Two boundary groups that only partly
-  overlap are turned down; two with the same members are one boundary under two names, the first
-  listed the outer one.
-- **Letting things out.** What the group keeps in, Codealong asks you about rather than only
+- **Emblems.** Because drawing sends a session's title and prompt to a drawing account, each
+  boundary controls how its own sessions get emblems via `emblems` (Settings › Boundaries):
+  - *Auto* (unset / `""`): follows Settings › Appearance (`[emblems]`). When `[emblems] kind =
+    "drawn"`, uses `[emblems] account` if it belongs to this boundary, otherwise the first enabled
+    drawing account inside this boundary (so personal sessions can draw on a personal Codex
+    account while work sessions draw on a work Codex account automatically).
+  - *A named account* in the boundary (e.g. `emblems = "codex-work"`): always draws this
+    boundary's session emblems, schedule emblems, bot faces, and `session emblem --draw` on that
+    account.
+  - `"emoji"`: picks emoji using the boundary's decision model (if one is allowed) even when
+    global emblems are drawn.
+  - `"none"`: gives sessions in this boundary no automatic emblems.
+- **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
-  card naming the session across the boundary (a link to it) and the group. Only you answer it,
+  card naming the session across the boundary (a link to it) and the boundary. Only you answer it,
   at its Mac or from your phone, never an agent or another Mac, and its agent is told what you
   chose; words you write with Deny go to it as yours. One you leave for a day goes.
-  - *Reading.* A session outside the group that asks for what a member's session said
+  - *Reading.* A session outside the boundary that asks for what a member's session said
     (`codealong session transcript`, `session pending`): "Read “Astra review” · kept in
     authorized". Allow lets it read that one session's conversation from then on (`session
     transcript`, `session pending`, `session wait`, `changes`, and a helper's news of it; its line
     in `codealong sessions` stays without its words), and have that session's messages, and its
     agent is sent the command that reads it. It's that conversation to that session alone: not
-    the group's other sessions, nor another session, its helpers included. It lasts until the
+    the boundary's other sessions, nor another session, its helpers included. It lasts until the
     session you let read is archived. A copy that still shows the conversation it was made from,
-    which another group keeps, is asked about once more, naming that group. An ask its session
+    which another boundary keeps, is asked about once more, naming that boundary. An ask its session
     moved on from (a prompt of yours, another session's message) lapses, and its agent asks again
     the next time it tries.
-  - *Sending.* A member's message to a session outside the group (`codealong session send`), on
+  - *Sending.* A member's message to a session outside the boundary (`codealong session send`), on
     the sender: "Send to “Multi-file skills” · leaves authorized", with the message to read
     before it goes. Send passes it on in Codealong's name, saying which session it's from and how
     to reply, and its sender is told it went (or that it goes once the session it's for has
@@ -4651,14 +4664,14 @@ members = [{ account = "claude-work" }]
     before you answer (a helper its parent marked done, say) goes, since Codealong sends an
     archived session nothing, and its sender is told it wasn't sent. One that moved to another
     account goes to its copy.
-- **Decision models.** `decisions` names the one decision model that may read the group's
+- **Decision models.** `decisions` names the one decision model that may read the boundary's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of
-  sessions (their titles and where they work still go). A boundary group without `decisions` is
+  sessions (their titles and where they work still go). A boundary without `decisions` is
   Jev's whatever `[decisions] default` says, so changing the default never sends its sessions to
   another provider, and a fallback never takes them anywhere else. Where a member's session is in
-  a project that names another model, its words go to none. Settings › Routing's form for a
-  boundary group has the choice; a group inside another goes by that one's.
+  a project that names another model, its words go to none. Settings › Boundaries' form has the
+  choice.
 - **What it doesn't do.** It holds the ways Codealong hands one session another's words: the
   `codealong` command as a session runs it, what Codealong sends sessions by itself, and Jev. It
   isn't the operating system's: an agent that can read another account's folder on disk reads its
@@ -4666,26 +4679,27 @@ members = [{ account = "claude-work" }]
   --snapshot` (turned down a member's conversation, as another Mac is, but not its board), reads the board whole. A command no session runs (found by its process, its open
   call, or not at all) is taken for yours and reads everything; one found only by
   `CODEALONG_SESSION`, which an agent can set, reads as a session outside every boundary. A
-  repository's guard hook that keeps agents outside the group from reading the members' folders
+  repository's guard hook that keeps agents outside the boundary from reading the members' folders
   and from running those closes the rest.
 
-`codealong account check [--group <name>]` is what a repository's guard hook (a Claude Code or
-Codex `PreToolUse` hook, say) or a script runs to ask which subscription the session running it
+`codealong account check [--boundary <name>] [--group <name>]` is what a repository's guard hook (a Claude Code or
+Codex `PreToolUse` hook, say) or a script runs to ask which subscription and boundary the session running it
 is on. It finds the session as `whoami` does (`how`: `process`, `record`, or `environment`, the
 last a variable an agent could set itself, which a hook may refuse) and answers with its account,
 harness and sign-in (`email`, `organization`, `organizationName`, `plan`, `commercial`, `verified`,
-`asOf`), the routing groups it's in (a boundary only while its sign-in qualifies), and with
-`--group` whether it's in that one (`inGroup`; never for a session found by the variable alone,
-so a hook that goes by the exit code doesn't let one in). A hook in a session Codealong runs may not
+`asOf`), its boundary (`boundary`), the routing groups it's in, with `--boundary` whether it's in
+that boundary (`inBoundary`), and with `--group` whether it's in that routing group or boundary
+(`inGroup`, kept compatible with existing hooks; never true for a session found by the variable
+alone, so a hook that goes by the exit code doesn't let one in). A hook in a session Codealong runs may not
 say which session it's in (Codex runs every thread's hooks without its ID, under the one adapter
 an account's sessions share): there the answer is the account whose adapter it runs under, which
 runs that account's sessions alone, found by its `process`, with the `session` named only when one
 of them is in a turn. A provider that turns a sign-in down (expired,
 signed out, the workspace not its own) ends a kept answer at once; one that can't be reached
 leaves the last answer standing for up to an hour. It
-exits 0 when a session runs it and it's in the group (or no group was asked about), 1 when it
+exits 0 when a session runs it and it's in the requested boundary/group (or neither was asked about), 1 when it
 isn't, 3 when no session runs it (your own terminal), and 2 on an error. Codealong's server answers
-it from the sign-ins it keeps fresh for the boundary groups' members, in a few milliseconds; with
+it from the sign-ins it keeps fresh for commercial boundaries' members, in a few milliseconds; with
 no server it reads the files and asks the provider itself.
 
 #### Files in the prompt
@@ -6251,8 +6265,7 @@ decisions = "luna"             # or "none"
 
 **Which model reads what** is where your sessions' words go, so it's chosen per project, not per
 question: a project's `decisions` (Settings › Projects, Decision model), else `[decisions]
-default`. A session in a boundary group goes by its group's (see *Boundary groups*; the outer one's,
-for a group inside another), Jev's when it names none, and to no model at all when its project chose another. `none` keeps a project's
+default`. A session in a boundary goes by its boundary's (see *Boundaries*), Jev's when it names none, and to no model at all when its project chose another. `none` keeps a project's
 sessions from every model. A session that has worked in more than one project's worktrees (as
 the board shows it) goes only where all of them agree, as what it said in one came with it; an
 orchestrator's goes by the project it keeps watch over, and All projects' only where every project
@@ -7404,8 +7417,8 @@ and any titles you share. Agents may send those details to their model providers
 team command doesn’t give them access to your conversation text.
 To let teammates tell when they're on the same work as your bots, choose **List your bots’ work and
 sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
-It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary group's accounts
-(*Boundary groups*), each with its title, repository, branch, PR, status and activity time. Their
+It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary's accounts
+(*Boundaries*), each with its title, repository, branch, PR, status and activity time. Their
 conversations never open, their emblems aren't shown, and a bot's own conversation, reviews of pull requests and headless runs
 stay off the list. For you to see a teammate's, they choose it on their computer.
 Personal todo titles and completion remain off unless selected. Approval covers
@@ -8038,8 +8051,8 @@ todo for you that other sessions worked on; `codealong sessions [find <words>]` 
 other Macs' too), `session show`, `worktrees` and `accounts --usage` answer what else is running, what it did, where
 it lives, and which account has room; `accounts --devices` lists the accounts your other Macs have
 and how each stands there; `accounts --groups` lists the routing groups (strategy,
-members, whether it's a boundary, the projects whose Auto starts on it, what it would pick now and
-which members are at a limit); `session send --fyi` sends news that needs no reply, and `session
+members, which boundary they sit in if any, the projects whose Auto starts on it, what it would pick now and
+which members are at a limit), and `accounts --boundaries` lists the configured boundaries (accounts, commercial-plan requirement, decision model, emblems policy, and qualification); `session send --fyi` sends news that needs no reply, and `session
 handoff` moves a session to another account or agent (see *Move to another account or agent*); `codealong session open` brings the main window up on a
 session's conversation; `codealong session transcript` reads a session's conversation whatever its
 harness, `codealong sessions --waiting` lists what waits on you, and `codealong session suggest`

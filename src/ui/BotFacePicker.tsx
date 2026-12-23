@@ -12,7 +12,7 @@ import { botEmoji, drawBotFace, getConfig } from '../api';
 import { draws, HARNESS_WORD } from '../harness';
 import { useLatest } from '../latest';
 import { errorText } from '../report';
-import { drawingAccount } from '../setup';
+import { drawingAccountFor } from '../setup';
 import type { AccountCfg, Bot, BotItem, DrawnFace, Emblem, Harness } from '../types';
 import { PickerBox } from './LabelPicker';
 import { Button, cx, Icon, Seg, SessionEmblem } from './primitives';
@@ -70,20 +70,20 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ask is recreated each render and reads latest.current; including it would reset the debounce timer on unrelated draft edits
   }, [name, picked, draft.drawn]);
-  // Drawn by the account that draws emblems, named by its harness once the settings are read; a
-  // face drawn already stays a choice with none.
+  // Drawn by the account that draws for this bot's boundary, named by its harness once settings
+  // are read; a face drawn already stays a choice with none.
   const [drawer, setDrawer] = useState<AccountCfg | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     // Unread, it says only Picture, offered while any account here draws.
     getConfig().then(
-      (v) => live && setDrawer(drawingAccount(v.config) ?? null),
+      (v) => live && setDrawer(drawingAccountFor(v.config, draft.account) ?? null),
       () => live && setDrawer(undefined),
     );
     return () => {
       live = false;
     };
-  }, []);
+  }, [draft.account]);
   return {
     picking,
     error,

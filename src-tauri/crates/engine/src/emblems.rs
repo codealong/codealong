@@ -1391,24 +1391,62 @@ impl Store {
     /// not given one yet, and not failed lately, after the schedules that want one (`inherit`
     /// says which), which sessions wait on. Each session once, however many lanes list it.
     pub fn look<'a>(&mut self, sessions: impl IntoIterator<Item = (&'a str, &'a Session)>, kind: EmblemKind, now: i64) -> Vec<String> {
-        let wants = |k: &str, kept: &HashMap<String, Kept>, failed: &HashMap<String, i64>| !kept.get(k).is_some_and(|m| m.has(kind)) && failed.get(k).is_none_or(|at| now - at > RETRY_MS);
-        let mut by_key: HashMap<&str, (&str, &Session)> = HashMap::new();
-        for (project, s) in sessions {
-            by_key.entry(s.key.as_str()).or_insert((project, s));
+        let (emoji, drawn) = self.look_by_kind(sessions.into_iter().map(|(p, s)| (p, s, kind)), |_| kind, now);
+        match kind {
+            EmblemKind::Emoji => emoji,
+            EmblemKind::Drawn => drawn,
+            EmblemKind::Off => Vec::new(),
         }
-        self.projects = by_key.iter().filter(|(_, (_, s))| current(s, now)).map(|(k, (p, _))| (k.to_string(), p.to_string())).collect();
+    }
+
+    /// `look` when sessions and schedules may each want a different emblem kind (a boundary with
+    /// `emblems = "emoji"` alongside drawn sessions, or `emblems = "none"`): returns `(wanting_emoji,
+    /// wanting_drawn)`, schedules before sessions, newest sessions first.
+    pub fn look_by_kind<'a>(&mut self, sessions: impl IntoIterator<Item = (&'a str, &'a Session, EmblemKind)>, schedule_kind: impl Fn(&str) -> EmblemKind, now: i64) -> (Vec<String>, Vec<String>) {
+        let wants = |k: &str, kind: EmblemKind, kept: &HashMap<String, Kept>, failed: &HashMap<String, i64>| {
+            kind != EmblemKind::Off && !kept.get(k).is_some_and(|m| m.has(kind)) && failed.get(k).is_none_or(|at| now - at > RETRY_MS)
+        };
+        let mut by_key: HashMap<&str, (&str, &Session, EmblemKind)> = HashMap::new();
+        for (project, s, kind) in sessions {
+            by_key.entry(s.key.as_str()).or_insert((project, s, kind));
+        }
+        self.projects = by_key.iter().filter(|(_, (_, s, _))| current(s, now)).map(|(k, (p, _, _))| (k.to_string(), p.to_string())).collect();
         self.projects.extend(self.schedules.iter().map(|(k, p, _)| (k.clone(), p.clone())));
         for k in by_key.keys() {
             self.seen(k, now);
         }
-        let mut keys: Vec<&str> = by_key
+        let mut keys: Vec<(&str, EmblemKind)> = by_key
             .iter()
-            .filter(|(k, (_, s))| current(s, now) && has_own(s) && about(s).is_some() && !self.schedule_of.contains_key(**k) && !self.bot_of.contains_key(**k) && wants(k, &self.kept, &self.failed))
-            .map(|(k, _)| *k)
+            .filter(|(k, (_, s, kind))| current(s, now) && has_own(s) && about(s).is_some() && !self.schedule_of.contains_key(**k) && !self.bot_of.contains_key(**k) && wants(k, *kind, &self.kept, &self.failed))
+            .map(|(k, (_, _, kind))| (*k, *kind))
             .collect();
-        keys.sort_by_key(|k| (std::cmp::Reverse(by_key[k].1.last_prompt_at.max(by_key[k].1.started_at.unwrap_or(0))), *k));
-        let schedules = self.schedules.iter().filter(|(k, _, asks)| *asks && !(kind == EmblemKind::Drawn && self.coming.contains(k)) && wants(k, &self.kept, &self.failed)).map(|(k, ..)| k.clone());
-        schedules.chain(keys.into_iter().map(String::from)).collect()
+        keys.sort_by_key(|(k, _)| (std::cmp::Reverse(by_key[k].1.last_prompt_at.max(by_key[k].1.started_at.unwrap_or(0))), *k));
+        let (mut emoji, mut drawn) = (Vec::new(), Vec::new());
+        for (k, _, asks) in &self.schedules {
+            if !*asks {
+                continue;
+            }
+            let kind = schedule_kind(k);
+            if kind == EmblemKind::Drawn && self.coming.contains(k) {
+                continue;
+            }
+            if !wants(k, kind, &self.kept, &self.failed) {
+                continue;
+            }
+            match kind {
+                EmblemKind::Emoji => emoji.push(k.clone()),
+                EmblemKind::Drawn => drawn.push(k.clone()),
+                EmblemKind::Off => {}
+            }
+        }
+        for (k, kind) in keys {
+            match kind {
+                EmblemKind::Emoji => emoji.push(k.to_string()),
+                EmblemKind::Drawn => drawn.push(k.to_string()),
+                EmblemKind::Off => {}
+            }
+        }
+        (emoji, drawn)
     }
 
     /// Jev's ranking for a session's emoji: it gets the one `pick_emoji` picks. False when Jev

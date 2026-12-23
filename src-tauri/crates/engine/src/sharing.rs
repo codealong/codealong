@@ -518,9 +518,9 @@ mod tests {
         assert_eq!((shown(&p, &b).emblem, p.picture(&cfg, &b, &id)), (Some(emblem), Some("0123456789abcdef.png".into())));
         assert_eq!(p.picture(&cfg, &b, "0123456789abcdef.png"), None, "by the session's id alone");
 
-        // One listed by title alone, on a boundary group's account.
+        // One listed by title alone, on a boundary's account.
         let mut cfg = cfg.clone();
-        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account": b.lanes[0].sessions[0].account}]})).unwrap());
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "protected".into(), accounts: vec![b.lanes[0].sessions[0].account.clone()], ..Default::default() });
         p.options.titles_only = true;
         let listed = p.project_view(&cfg, &b).feed.worktrees[0].sessions[0].clone();
         assert!(listed.title.is_some() && listed.emblem.is_none());
@@ -613,8 +613,8 @@ mod tests {
         assert!(p.project_view(&cfg, &b).keys.is_empty());
         assert!(p.project_view(&cfg, &b).feed.todos.is_empty());
         b.lanes.pop();
-        let account = &b.lanes[0].sessions[0].account;
-        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":account}]})).unwrap());
+        let account = b.lanes[0].sessions[0].account.clone();
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "protected".into(), accounts: vec![account], ..Default::default() });
         assert!(p.project_view(&cfg, &b).keys.is_empty());
     }
 
@@ -638,7 +638,7 @@ mod tests {
         let protected = Session { account: "kept".into(), excerpt: Some("customer details".into()), ..titled("protected") };
         b.lanes[0].sessions.extend([bot, from("child", "bot", OriginHow::Started), from("grandchild", "child", OriginHow::Started), started,
             from("fork", "bot", OriginHow::Fork), from("orphan", "gone", OriginHow::Started), from("loop", "loop", OriginHow::Started), review, away, run, handed, attached, protected]);
-        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":"kept"}]})).unwrap());
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "protected".into(), accounts: vec!["kept".into()], ..Default::default() });
         b.todos.push(Todo { project: "P".into(), title: "Private".into(), sessions: vec!["protected".into()], ..Todo::default() });
         assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
 

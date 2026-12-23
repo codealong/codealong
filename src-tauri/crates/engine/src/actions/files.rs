@@ -683,9 +683,9 @@ mod tests {
         assert_eq!(files.part(cameras(true)).unwrap().size, 2);
         drop(held);
 
-        // In a boundary group, another Mac reads none of it, by any of these.
+        // In a boundary, another Mac reads none of it, by any of these.
         let mut kept = cfg.clone();
-        kept.routing.groups.push(toml::from_str("name = \"Northwind\"\nmembers = [{ account = \"northwind\" }]\nboundary = true\n").unwrap());
+        kept.boundaries.push(crate::config::BoundaryCfg { name: "Northwind".into(), accounts: vec!["northwind".into()], ..Default::default() });
         let mut files = named(&kept);
         assert!(files.stat(&[at("README.md", "", "")]).unwrap()[0].is_none());
         assert!(files.list(&at("renders/", "", ""), false).unwrap_err().contains("boundary group"));

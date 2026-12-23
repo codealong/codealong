@@ -68,20 +68,30 @@ pub fn watched<'a>(cfg: &'a Config, account: &'a str, project: Option<&str>, qua
     let named = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
     let plain = |a: &'a AccountCfg| Watched { account: a, model: None, effort: None };
     let on = cfg.accounts.iter().filter(|a| !a.disabled);
+    let ok = |a: &AccountCfg| crate::boundary::account_qualifies(cfg, &a.name, qualifies(a));
     match from.group {
-        Some(g) if g.members.is_empty() => on.filter(|a| !g.boundary || qualifies(a)).map(plain).collect(),
+        Some(g) if g.members.is_empty() => on.filter(|a| ok(a)).map(plain).collect(),
         Some(g) => g
             .members
             .iter()
             .filter_map(|m| {
                 let a = cfg.accounts.iter().find(|a| a.name == m.account.trim() && !a.disabled)?;
-                (!g.boundary || qualifies(a)).then(|| Watched { account: a, model: named(&m.model), effort: named(&m.effort) })
+                ok(a).then(|| Watched { account: a, model: named(&m.model), effort: named(&m.effort) })
             })
             .collect(),
-        None if from.auto && from.named.is_empty() => on.map(plain).collect(),
+        None if from.auto && from.named.is_empty() => on.filter(|a| ok(a)).map(plain).collect(),
         // Auto's group, named and not there, which the Schedules view says (machines.rs `able_at`).
         None if from.auto => Vec::new(),
-        None => on.filter(|a| a.name == from.named).map(plain).collect(),
+        None => match crate::boundary::named(cfg, from.named) {
+            Some(b) => b
+                .accounts
+                .iter()
+                .filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim() && !a.disabled))
+                .filter(|a| crate::boundary::qualifies(b, qualifies(a)))
+                .map(plain)
+                .collect(),
+            None => on.filter(|a| a.name == from.named).map(plain).collect(),
+        },
     }
 }
 
@@ -453,9 +463,10 @@ mod tests {
         assert_eq!(names(watched(&c, "auto", None, all)).len(), 3);
         assert_eq!(names(watched(&c, "", None, all)).len(), 3);
         let member = |a: &str, model: &str| GroupMemberCfg { account: a.into(), model: model.into(), effort: String::new() };
+        c.boundaries = vec![crate::config::BoundaryCfg { name: "safe".into(), accounts: vec!["atlas".into(), "work".into()], ..Default::default() }];
         c.routing.groups = vec![
             RoutingGroupCfg { name: "nightly".into(), members: vec![member("codex", "gpt-5.5"), member("off", ""), member("atlas", "")], ..RoutingGroupCfg::default() },
-            RoutingGroupCfg { name: "safe".into(), boundary: true, members: vec![member("atlas", ""), member("work", "")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "safe".into(), members: vec![member("atlas", ""), member("work", "")], ..RoutingGroupCfg::default() },
         ];
         assert_eq!(names(watched(&c, "nightly", None, all)), [("codex".to_string(), Some("gpt-5.5".to_string())), ("atlas".to_string(), None)]);
         // A boundary group's members only while their sign-in qualifies.

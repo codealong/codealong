@@ -1136,7 +1136,7 @@ impl Automation for TranscriptArchiveAutomation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{AccountCfg, ArchiveProvider, GroupMemberCfg, RoutingGroupCfg};
+    use crate::config::{AccountCfg, ArchiveProvider};
     use crate::fixtures::{lane, session};
     use crate::model::{Pr, PrState, Status};
 
@@ -1159,7 +1159,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.accounts.push(AccountCfg { name: "claude".into(), harness: "claude".into(), home: claude_home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
         cfg.accounts.push(AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: claude_work_home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
-        cfg.routing.groups.push(RoutingGroupCfg { name: "work".into(), members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }], boundary: true, ..RoutingGroupCfg::default() });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["claude-work".into()], ..Default::default() });
         cfg.transcript_archive.idle_minutes = 5;
         cfg.transcript_archive.include_git_diff = false;
         cfg.transcript_archive.targets.push(ArchiveTargetCfg {

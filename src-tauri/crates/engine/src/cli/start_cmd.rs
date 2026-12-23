@@ -200,9 +200,10 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         None if a.account != "auto" => {
             if let Some(proj) = project.as_deref() {
                 let auto_name = crate::config::auto_group(&cfg, Some(proj));
-                if let Some(g) = cfg.routing.groups.iter().find(|g| g.boundary && g.name == auto_name) {
-                    if !crate::boundary::stays_inside(&cfg, g, &a.account) {
-                        eprintln!("note: {} may run outside {}, the boundary group {} defaults to.", a.account, g.name.trim(), proj);
+                let default_boundary = cfg.routing.groups.iter().find(|g| g.name == auto_name).and_then(|g| crate::boundary::of_group(&cfg, g)).or_else(|| crate::boundary::named(&cfg, auto_name));
+                if let Some(b) = default_boundary {
+                    if !crate::boundary::stays_inside(&cfg, b, &a.account) {
+                        eprintln!("note: {} may run outside {}, the boundary {} defaults to.", a.account, b.name.trim(), proj);
                     }
                 }
             }
@@ -299,7 +300,7 @@ fn is_agent_caller(c: &mut Client) -> Result<bool> {
         return Ok(true);
     }
     if c.app.is_some() {
-        if let Some(Ok(v)) = c.ask_server_within(&check_request(None), CHECK_WAIT) {
+        if let Some(Ok(v)) = c.ask_server_within(&check_request(None, None), CHECK_WAIT) {
             if serde_json::from_value::<crate::caller::AccountCheck>(v).is_ok_and(|a| a.found) {
                 return Ok(true);
             }
@@ -387,7 +388,7 @@ fn pick_target_account(
     effort: Option<&str>,
 ) -> Result<(String, Option<String>, Option<String>)> {
     let allowed = format_list(&target.accounts);
-    let is_group = account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account);
+    let is_group = account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) || crate::boundary::named(cfg, account).is_some();
     if is_group {
         let board = match c.app.is_some() {
             true => Some(c.board()?),
@@ -396,9 +397,19 @@ fn pick_target_account(
         let now = now_ms();
         if board.is_none() {
             let group = if account == "auto" { crate::config::auto_group(cfg, project) } else { account };
-            for m in cfg.routing.groups.iter().filter(|g| g.boundary && g.name.trim() == group).flat_map(|g| &g.members) {
-                if let Some(a) = cfg.accounts.iter().find(|a| a.name == m.account.trim()) {
-                    crate::signin::current(a, now, crate::signin::Ask::IfStale);
+            let members: Vec<&str> = cfg
+                .routing
+                .groups
+                .iter()
+                .find(|g| g.name.trim() == group)
+                .map(|g| g.members.iter().map(|m| m.account.trim()).collect())
+                .or_else(|| crate::boundary::named(cfg, group).map(|b| b.accounts.iter().map(|a| a.trim()).collect()))
+                .unwrap_or_default();
+            for name in members {
+                if crate::boundary::group_of(cfg, name).is_some_and(|b| b.require_commercial) {
+                    if let Some(a) = cfg.accounts.iter().find(|a| a.name == name) {
+                        crate::signin::current(a, now, crate::signin::Ask::IfStale);
+                    }
                 }
             }
         }
@@ -418,9 +429,10 @@ fn pick_target_account(
     }
     if let Some(proj) = project {
         let auto_name = crate::config::auto_group(cfg, Some(proj));
-        if let Some(g) = cfg.routing.groups.iter().find(|g| g.boundary && g.name == auto_name) {
-            if !crate::boundary::stays_inside(cfg, g, account) {
-                eprintln!("note: {account} may run outside {}, the boundary group {proj} defaults to.", g.name.trim());
+        let default_boundary = cfg.routing.groups.iter().find(|g| g.name == auto_name).and_then(|g| crate::boundary::of_group(cfg, g)).or_else(|| crate::boundary::named(cfg, auto_name));
+        if let Some(b) = default_boundary {
+            if !crate::boundary::stays_inside(cfg, b, account) {
+                eprintln!("note: {account} may run outside {}, the boundary {proj} defaults to.", b.name.trim());
             }
         }
     }
@@ -1022,7 +1034,7 @@ mod tests {
         });
         let mut c_unv = Client::over_server(unverified, Some(cfg.clone()), None);
         let err = pick_target_account(&mut c_unv, &cfg, target, "team", None, None, None).unwrap_err().to_string();
-        assert!(err.contains("boundary group team"), "{err}");
+        assert!(err.contains("boundary team"), "{err}");
 
         // Dry run validates everything and succeeds without a listening socket; prompt-file works too.
         let prompt_path = dir.join("prompt.txt");
