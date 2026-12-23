@@ -364,19 +364,36 @@ pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: 
     run_with_store(cfg, board, archived, opts, &store, now_ms())
 }
 
-/// True when an upload error indicates a target-level authentication or credential problem
-/// (401/403 or missing credentials) so remaining sessions for the same destination can short-circuit
-/// within the current pass instead of repeating hundreds of failing uploads.
-fn is_destination_auth_error(err: &str) -> bool {
-    err.contains("failed (401)")
-        || err.contains("failed (403)")
+/// Scope of a short-circuitable auth error within a single archive pass:
+/// - `Destination`: whole-target auth failure (401, missing/invalid credentials, expired OAuth/SSO)
+///   that will fail identically for every project targeting the same destination.
+/// - `Project`: HTTP 403 without a destination-wide signature/key error (e.g., prefix-scoped
+///   `AccessDenied`), which only blocks further uploads for the same `(destination, project)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthBlockScope {
+    Destination,
+    Project,
+}
+
+fn auth_block_scope(err: &str) -> Option<AuthBlockScope> {
+    if err.contains("failed (401)")
         || err.contains("No S3 credentials stored")
         || err.contains("AWS_ACCESS_KEY_ID is not set")
         || err.contains("AWS_SECRET_ACCESS_KEY is not set")
+        || err.contains("running `aws configure export-credentials`")
         || err.contains("No Google Cloud ADC")
+        || err.contains("GCS_ACCESS_TOKEN is not set")
+        || err.contains("Google OAuth token refresh failed")
         || err.contains("gcloud auth")
         || err.contains("SignatureDoesNotMatch")
         || err.contains("InvalidAccessKeyId")
+    {
+        return Some(AuthBlockScope::Destination);
+    }
+    if err.contains("failed (403)") {
+        return Some(AuthBlockScope::Project);
+    }
+    None
 }
 
 struct RunState<'a> {
@@ -385,6 +402,7 @@ struct RunState<'a> {
     env_cache: HashMap<String, BTreeMap<String, String>>,
     scope_fps: HashMap<String, String>,
     blocked_destinations: HashMap<String, String>,
+    blocked_projects: HashMap<(String, String), String>,
 }
 
 pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: &RunOptions, store: &Store, now: i64) -> Result<ArchiveRunSummary> {
@@ -395,6 +413,7 @@ pub fn run_with_store(cfg: &Config, board: &Board, archived: Option<&ArchivedInd
         env_cache: HashMap::new(),
         scope_fps: HashMap::new(),
         blocked_destinations: HashMap::new(),
+        blocked_projects: HashMap::new(),
     };
 
     for (lane, s) in all_local_sessions(board, archived) {
@@ -563,11 +582,6 @@ fn archive_eligible<'a>(
         return simple_result(session, &project.name, &target.name, ArchiveAction::SkippedFilter, Some("account missing".into()));
     };
     let dest_key = destination_key(target);
-    if !opts.dry_run {
-        if let Some(err) = state.blocked_destinations.get(&dest_key) {
-            return simple_result(session, &project.name, &target.name, ArchiveAction::Failed, Some(err.clone()));
-        }
-    }
     let prev = store.get_session(&session.key, &dest_key).ok().flatten();
     let raw_fp = harness::adapter(session.harness).export_fingerprint(account, session);
     let scope_fp = state
@@ -580,6 +594,19 @@ fn archive_eligible<'a>(
         Plan::Skip(action) => return simple_result(session, &project.name, &target.name, action, None),
         Plan::Build { source_fp, outcome_fp, next_rev, reuse, prior_pr } => (source_fp, outcome_fp, next_rev, reuse, prior_pr),
     };
+
+    if !opts.dry_run {
+        let blocked = state
+            .blocked_destinations
+            .get(&dest_key)
+            .or_else(|| state.blocked_projects.get(&(dest_key.clone(), project.name.clone())));
+        if let Some(err) = blocked.cloned() {
+            // Still remember any local `.env` values from this worktree so they stay scrubbed if
+            // `.env` is deleted before credentials recover.
+            let _ = build_redact_options(cfg, &project.name, archive, lane, session, true, Some(&mut state.env_cache));
+            return simple_result(session, &project.name, &target.name, ArchiveAction::Failed, Some(err));
+        }
+    }
 
     let prepared = match prepare_session(cfg, &state.scope, target, project, archive, lane, session, store, next_rev, reuse, prior_pr, now, !opts.dry_run, Some(&mut state.env_cache)) {
         Ok(PrepareOutcome::Ready(p)) => p,
@@ -616,8 +643,14 @@ fn archive_eligible<'a>(
     if let Err(e) = upload_prepared(target, &dest_key, &prepared, store, &mut state.backends, opts.force) {
         let err = sanitize_diagnostic(&format!("{e:#}"));
         let _ = store.record_failure(&session.key, &dest_key, &project.name, &err, now);
-        if is_destination_auth_error(&err) {
-            state.blocked_destinations.insert(dest_key, err.clone());
+        match auth_block_scope(&err) {
+            Some(AuthBlockScope::Destination) => {
+                state.blocked_destinations.insert(dest_key, err.clone());
+            }
+            Some(AuthBlockScope::Project) => {
+                state.blocked_projects.insert((dest_key, project.name.clone()), err.clone());
+            }
+            None => {}
         }
         return make_result(session, project, target, ArchiveAction::Failed, next_rev, &prepared, Some(err));
     }
@@ -1567,13 +1600,15 @@ mod tests {
         std::fs::write(proj_dir.join("s2.jsonl"), "{\"type\":\"user\",\"text\":\"two\"}\n").unwrap();
 
         let mut cfg = base_cfg(&claude_home, &root.join("cw"), &root.join("bucket"));
-        // Use S3 with `auth = "env"` and unset env creds (isolated via invalid/empty target) —
-        // verify helper recognizes 401/403 and missing-credential errors, and verify a missing
-        // keychain target fails fast after session 1 without putting session 2 into backoff.
-        assert!(is_destination_auth_error("S3 PUT k failed (401): Unauthorized"));
-        assert!(is_destination_auth_error("S3 PUT k failed (403): SignatureDoesNotMatch"));
-        assert!(is_destination_auth_error("No S3 credentials stored for target \"r2\""));
-        assert!(!is_destination_auth_error("connection reset by peer"));
+        // Verify destination-wide vs per-project auth error classification.
+        assert_eq!(auth_block_scope("S3 PUT k failed (401): Unauthorized"), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("S3 PUT k failed (403): SignatureDoesNotMatch"), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("S3 PUT k failed (403): AccessDenied"), Some(AuthBlockScope::Project));
+        assert_eq!(auth_block_scope("No S3 credentials stored for target \"r2\""), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("running `aws configure export-credentials`: expired"), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("GCS_ACCESS_TOKEN is not set"), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("Google OAuth token refresh failed (400): invalid_grant"), Some(AuthBlockScope::Destination));
+        assert_eq!(auth_block_scope("connection reset by peer"), None);
 
         cfg.transcript_archive.targets[0].provider = ArchiveProvider::S3;
         cfg.transcript_archive.targets[0].bucket = "codealong-test-bucket".into();
@@ -1594,16 +1629,36 @@ mod tests {
         let mut s2 = s1.clone();
         s2.key = "claude:claude:s2".into();
         s2.id = "s2".into();
+        let mut s3 = s1.clone();
+        s3.key = "claude:claude:s3".into();
+        s3.id = "s3".into();
+        std::fs::write(proj_dir.join("s3.jsonl"), "{\"type\":\"user\",\"text\":\"already archived\"}\n").unwrap();
 
-        let mut l = lane(&work.to_string_lossy(), vec![s1, s2]);
+        let mut l = lane(&work.to_string_lossy(), vec![s1, s2, s3.clone()]);
         l.project = "Demo".into();
-        let board = Board { lanes: vec![l], ..Board::default() };
+        let board = Board { lanes: vec![l.clone()], ..Board::default() };
         let store = Store::open(&root.join("archive.sqlite")).unwrap();
         let dest_key = destination_key(&cfg.transcript_archive.targets[0]);
 
+        // Pre-mark s3 as already archived and unchanged: after s1 hits a destination auth error,
+        // s2 (which needs upload) must short-circuit as Failed without entering backoff, while s3
+        // (which is Plan::Skip) must remain Unchanged rather than being falsely reported as Failed.
+        let acc = &cfg.accounts[0];
+        let arch = cfg.projects[0].archive.as_ref().unwrap();
+        let s3_fp = format!(
+            "{}:p={}",
+            harness::adapter(s3.harness).export_fingerprint(acc, &s3).unwrap(),
+            effective_policy_hash(&cfg, arch),
+        );
+        let s3_out = outcome_fingerprint(&l, &s3, None);
+        store
+            .record_success(&s3.key, &dest_key, "Demo", 1, &s3_fp, &s3_out, "snap/m.json", "[{}]", None, None, None, 2_000)
+            .unwrap();
+
         let res = run_with_store(&cfg, &board, None, &RunOptions::default(), &store, 1_000 + 10 * 60_000).unwrap();
         assert_eq!(res.failed, 2);
-        // Only the first session is recorded in backoff; the second was short-circuited in-pass.
+        assert_eq!(res.unchanged, 1, "already-archived unchanged sessions must not be reported as Failed");
+        // Only the first failing session is recorded in backoff; s2 was short-circuited in-pass.
         assert!(store.get_session("claude:claude:s1", &dest_key).unwrap().is_some());
         assert!(store.get_session("claude:claude:s2", &dest_key).unwrap().is_none());
     }
