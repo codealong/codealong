@@ -18,6 +18,9 @@ pub use crate::actions::Pulled;
 use crate::util::{self, words};
 use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
+mod archive_checks;
+use archive_checks::{check_archive_add_folder, check_archive_policy_change, check_archive_policy_text_change};
+
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Caller {
@@ -104,56 +107,6 @@ fn team_caller(c: &Ctx) -> Result<(), String> {
 fn teammates_for(c: &Ctx, running: impl FnOnce() -> Vec<crate::sharing::team::TeamSessions>) -> Vec<crate::model::Lane> {
     if !by_app(c) { return Vec::new(); }
     crate::sharing::teamlanes::lanes(&running()).lanes
-}
-
-/// Captures every project's archive enrollment and scope (`repos` / `folders`) so changing a
-/// project's scope while archiving is enabled is treated as an archive policy change too.
-fn archived_project_policies(cfg: &config::Config) -> Vec<(&str, &[String], &[String], &config::ProjectArchiveCfg)> {
-    cfg.projects
-        .iter()
-        .filter_map(|p| p.archive.as_ref().map(|a| (p.name.trim(), p.repos.as_slice(), p.folders.as_slice(), a)))
-        .collect()
-}
-
-/// Boundary routing groups (`boundary = true`) with their normalized member account sets.
-fn boundary_group_members(cfg: &config::Config) -> Vec<(&str, Vec<&str>)> {
-    cfg.routing
-        .groups
-        .iter()
-        .filter(|g| g.boundary)
-        .map(|g| (g.name.trim(), g.members.iter().map(|m| m.account.trim()).collect()))
-        .collect()
-}
-
-/// Refuses agent/unverified callers from changing `[transcript_archive]` destinations,
-/// per-project archive enrollment/scope, boundary routing membership while archiving is active,
-/// or redaction policy via `save_config` / `save_config_text`.
-fn check_archive_policy_change(c: &Ctx, current: &config::Config, next: &config::Config) -> Result<(), String> {
-    let cur_enrolled = archived_project_policies(current);
-    let next_enrolled = archived_project_policies(next);
-    let boundary_changed = (!cur_enrolled.is_empty() || !next_enrolled.is_empty()) && boundary_group_members(current) != boundary_group_members(next);
-    if current.transcript_archive != next.transcript_archive || cur_enrolled != next_enrolled || boundary_changed {
-        user_only(c, "Only your user can change transcript archive settings.")?;
-    }
-    Ok(())
-}
-
-fn check_archive_add_folder(c: &Ctx, cfg: &config::Config, typed: &str, project: Option<&str>) -> Result<(), String> {
-    let target_name = match project.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => Some(name.to_string()),
-        None => std::path::Path::new(typed.trim()).file_name().map(|n| n.to_string_lossy().into_owned()),
-    };
-    if let Some(name) = target_name {
-        if cfg.projects.iter().any(|p| p.name.trim() == name && p.archive.is_some()) {
-            user_only(c, "Only your user can add folders to a project with transcript archiving enabled.")?;
-        }
-    }
-    Ok(())
-}
-
-fn check_archive_policy_text_change(c: &Ctx, current: &config::Config, text: &str) -> Result<(), String> {
-    let next = config::from_text(text).map_err(words)?;
-    check_archive_policy_change(c, current, &next)
 }
 
 fn open_hosted_session_with(c: &Ctx, cfg: &config::Config, key: &str) -> Result<(), String> {
