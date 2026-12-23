@@ -103,7 +103,7 @@ fn pairs() -> Vec<Pair> {
     let mut pairs = same![
         Session, SessionHostApp, Emblem, PeerTalk, Artifact, Helper, WaitingHelpers, Orchestrator, SessionBot, SessionMode, ContextUse, QueuedMessage, OwnMessage, SessionLimit, ConnectionLost, ApiError, SignedOut, Suggestions, SideAnswer, Raised, AgentSeen, BackgroundTask, RunningIn, SessionOrigin, ChromeTabs, BrowserTab,
         SessionInsight, Finished, DoneKept, DoneAfter, DoneAfterKept, Checks, Label, PrLabel, Pr, StaleApproval, GitInfo, Target, Lane, Cleanup, Lost, Preview, PreviewServer, DeviceTag, TeammateTag, Meter, Usage, SignedInAs, Load, Disk, ProjectSummary, ChromeStatus, AccountInfo, Notice, SessionTarget, Board,
-        TodoHint, TeamAsk, PrItem, LastReview, AutoReview, ReviewPart, PrSession,
+        TodoHint, TeamAsk, AskDraft, PrItem, LastReview, AutoReview, ReviewPart, PrSession,
         PrDeploy,
     ];
     pairs.extend(others());

@@ -20,6 +20,12 @@ export function teamAsksDone(ids: string[]) {
   return serverCall('team_asks_done', { ids });
 }
 
+/** Posts `text`, your bot's draft of a reply to question `id` as the window shows it, as your
+ *  comment on its PR. */
+export function teamAskReply(id: string, text: string) {
+  return serverCall('team_ask_reply', { id, text });
+}
+
 /** Teammates' shared work in a project, or every project's, as lanes beside yours
  *  (sharing/teamlanes.rs), with each person. */
 export function teamLanes(project: string | null) {

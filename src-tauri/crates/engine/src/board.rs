@@ -212,6 +212,9 @@ pub struct PrLinks {
     pub reviewed_elsewhere: HashMap<String, i64>,
     /// What teammates' agents asked you about PRs (sharing/network/requests.rs `open`).
     pub team_asks: HashMap<String, Vec<TeamAsk>>,
+    /// The comments you posted as your reply to one of them, by link (sharing/network/drafts.rs):
+    /// that one is put away as you do, and they answer no other.
+    pub replies: HashSet<String>,
 }
 
 fn plain(s: &str) -> String {

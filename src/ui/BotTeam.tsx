@@ -57,6 +57,9 @@ export interface TeamTabProps {
   team?: TeamBot;
   /** Teammates can ask it (BotDialog.tsx `TeamCanAsk`). */
   asks: ReactNode;
+  /** Whether it drafts your replies to teammates' agents (BotDialog.tsx `AgentsAsk`), yours to set
+   *  on a copy too. */
+  drafts: ReactNode;
   /** The page holds what Save would change. */
   unsaved: boolean;
   now: number;
@@ -65,12 +68,14 @@ export interface TeamTabProps {
 }
 
 /** Its Team tab. */
-export function BotTeam({ bot, project, to, team, asks, unsaved, now, onStop }: TeamTabProps) {
-  if (team) return <Copies team={team} now={now} onStop={onStop} />;
+export function BotTeam({ bot, project, to, team, asks, drafts, unsaved, now, onStop }: TeamTabProps) {
+  const agents = <Part title="When a teammate’s agent asks you">{drafts}</Part>;
+  if (team) return <Copies team={team} now={now} onStop={onStop}>{agents}</Copies>;
   if (bot.shared) return <p className="ca-schedinsp-note">Its team shares it. Reading who has a copy…</p>;
   return (
     <div className="ca-teambot">
       <Part title="Asking your copy">{asks}</Part>
+      {agents}
       {/* Another team's form starts afresh: what's written there was for the one before. */}
       {to && project && <ShareForm key={to.room} bot={bot} project={project} to={to} unsaved={unsaved} />}
     </div>
@@ -188,7 +193,7 @@ export function People({ team, now }: { team: TeamBot; now: number }) {
   );
 }
 
-function Copies({ team, now, onStop }: { team: TeamBot; now: number; onStop: () => void }) {
+function Copies({ team, now, onStop, children }: { team: TeamBot; now: number; onStop: () => void; children: ReactNode }) {
   return (
     <div className="ca-teambot">
       <Part title="Who has a copy" end={team.yours && <button type="button" className="ca-linkbtn" onClick={onStop}>Stop sharing…</button>}>
@@ -196,6 +201,7 @@ function Copies({ team, now, onStop }: { team: TeamBot; now: number; onStop: () 
         <People team={team} now={now} />
         <p>Its schedules stay with whoever made them: yours run on your copy alone.</p>
       </Part>
+      {children}
     </div>
   );
 }

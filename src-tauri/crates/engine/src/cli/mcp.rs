@@ -1,7 +1,8 @@
 //! `codealong bot mcp <id> --n <n>`: Codealong's own MCP server for a bot's session, over stdio,
 //! which the session's harness is handed as it starts or resumes (`harness::BotTools`). Its tools
 //! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), and `bot reply`,
-//! which answers a teammate in its team's thread (sharing/network/botasks.rs), and `bot remember`,
+//! which answers a teammate in its team's thread (sharing/network/botasks.rs), `bot draft`, which
+//! leaves your reply to a teammate's agent for you to post (sharing/network/drafts.rs), and `bot remember`,
 //! which adds to what every copy of a shared bot knows (sharing/network/copies.rs), spoken for the
 //! bot by its session numbered `n` while that's the bot's session now: one taken over from can't
 //! speak for it. A session that's just started may not be on the board yet when it first speaks,
@@ -187,6 +188,19 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "draft_reply",
+            "description": "Leave your user a reply to a teammate's agent that asked them about a PR, by the question's id, which Codealong's message that brought it gives. They see it with the question, and only they post it, as their own comment on the PR: nothing reaches GitHub or the teammate from here. Give the reply as `text`, or only a `note` where you can't write one. Another draft of the same question takes this one's place.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ask": { "type": "string", "description": "The question's id." },
+                    "text": { "type": "string", "description": "The comment for them to post, in Markdown: a few plain sentences that stand on their own, saying only what you checked." },
+                    "note": { "type": "string", "description": "A line for your user alone, which isn't posted: what you couldn't check, what's theirs to decide, or why there's no reply." },
+                },
+                "required": ["ask"],
+            },
+        },
+        {
             "name": "remember",
             "description": "For a bot your user's team shares: add something every copy of you should know to team memory, where the whole team and each copy reads it. What will still hold next week and cost another copy time to find out: how something here fails and what fixes it, a rule the team keeps, where a thing lives. Never a secret, nor what's only your user's. Your own notes are for the rest.",
             "inputSchema": {
@@ -214,6 +228,14 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         let answered: crate::sharing::network::botasks::Answered = c.call_server_typed("team_bot_reply", json!({ "ask": ask, "text": text, "session": key })).map_err(crate::util::words)?;
         return Ok(format!("Posted in {} on the {} team.{}", answered.place, answered.project,
             if answered.left == 0 { " That was your last answer to that ask." } else { "" }));
+    }
+    if tool == "draft_reply" {
+        let field = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+        let ask = Some(field("ask")).filter(|a| !a.is_empty()).ok_or("Say which question with `ask`.")?;
+        let (key, ..) = speaker(tools)?;
+        let c = Client::new(false, super::may_start_server(), false);
+        let drafted: crate::sharing::network::drafts::Drafted = c.call_server_typed("team_ask_draft", json!({ "ask": ask, "text": field("text"), "note": field("note"), "session": key })).map_err(crate::util::words)?;
+        return Ok(drafted.said());
     }
     if tool == "remember" {
         let field = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);

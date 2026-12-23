@@ -85,6 +85,12 @@ pub struct Bot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub team: bool,
+    /// What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
+    /// reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
+    /// a teammate's agent then start its turns, on your accounts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub drafts_replies: bool,
     /// The bot your team shares that this is your copy of (engine sharing/teambots.rs): its name,
     /// emoji and `prompt` are then the team's, as you last accepted them. Set only by sharing it
     /// or adding a copy, never by a save.
@@ -124,6 +130,7 @@ impl Default for Bot {
             may: May { send: true, start: true, wake: false },
             asks_first: false,
             team: false,
+            drafts_replies: false,
             shared: None,
             own: String::new(),
             created_at: 0,
@@ -276,7 +283,7 @@ impl BotTools {
     /// The server's name, which its tools go by (`mcp__codealong-bot__say` in Claude Code).
     pub const SERVER: &'static str = "codealong-bot";
     /// Its tools.
-    pub const TOOLS: [&'static str; 7] = ["say", "ask", "asks", "dismiss_ask", "status", "reply", "remember"];
+    pub const TOOLS: [&'static str; 8] = ["say", "ask", "asks", "dismiss_ask", "status", "reply", "draft_reply", "remember"];
 
     /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
     pub fn of(s: &Session) -> Option<BotTools> {

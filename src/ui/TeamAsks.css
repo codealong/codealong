@@ -54,3 +54,37 @@
   color: var(--alert);
   font: var(--type-meta);
 }
+/* What a bot of yours would have you reply, as it would be posted. */
+.ca-teamask-draft {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding: var(--space-2) 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.ca-teamask-by,
+.ca-teamask-drafting {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-teamask-by > .ca-icon,
+.ca-teamask-drafting > .ca-icon {
+  flex: none;
+  margin-top: 2px;
+}
+.ca-teamask-drafting > span,
+.ca-teamask-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ca-teamask-note {
+  margin: var(--space-1) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font: var(--type-meta);
+}

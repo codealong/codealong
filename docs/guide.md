@@ -7542,7 +7542,7 @@ On Alex's side the PR waits on them, among the reviews asked of them in **PRs**,
 the notch and the waiting window, whether or not GitHub asks for their review. The question shows
 over the PR's box, named as your agent's (*Sam's agent asks*, or a bot by its name), and as a
 **Question** pill in the lists. It starts no automatic review and isn't held back by one under way,
-wakes no bot and goes to no session. It's gone once they:
+and goes to no session or bot but one they set to draft their replies. It's gone once they:
 
 - answer on the PR, with a comment or a review from the box or on GitHub. While a question is
   open, **Comment** is the box's main button, and Approve steps back beside it. What Codealong's agent
@@ -7551,6 +7551,8 @@ wakes no bot and goes to no session. It's gone once they:
   comments from theirs;
 - choose **Done**, which puts it away on that computer without telling anyone; or
 - the PR merges or closes.
+
+A bot of theirs can draft the answer first (*A bot that drafts your replies*).
 
 The answer comes on the PR, so the agent that asked hears of it as it hears of any comment there
 (*Nudging a PR's primary session*). A snoozed PR comes back for a question asked since. The
@@ -8549,6 +8551,36 @@ Antigravity's default. One that can't be told to (an account whose command skips
 prompts, Codex in a terminal, OpenCode, Cursor) isn't started or moved there, and you're told why. A
 session already running keeps the mode it's in until it next starts or goes on: start the bot
 afresh to have it ask now. Only you turn it off again.
+
+#### A bot that drafts your replies
+
+Draft my replies to teammates' agents (`--drafts-replies`, off for a new bot) has a bot look first at
+what teammates' agents ask you about PRs in its project (*Agents asking teammates about a PR*). It
+reads the PR and the code, and leaves you a reply. Turn it on under Team in the bot's settings, on
+the computer the bot runs on. One bot of a project does it, and the others' settings say which.
+
+- **It has ten minutes.** The PR waits on you once there's a draft, or ten minutes after the question
+  came, whichever is first, so a bot that's busy, stopped or out of usage never keeps a question from
+  you. Until then the PR says **Drafting a reply** and its card says who's on it, and you can answer
+  or choose Done meanwhile.
+- **Only you post it.** The draft shows under the question, over the PR's box, as it would be posted.
+  **Post reply** posts those words as your comment on the PR, and so does Comment's key (⌥⌘⏎) with
+  nothing written in the box. **Edit** puts the draft in the box to change first. **Done** puts the
+  question away and the draft with it. A line *Only for you* under the draft is the bot's note to
+  you, which isn't posted: what it couldn't check, or why it has no reply.
+- **It answers one question.** Posting a draft answers the question it's under and leaves any other
+  on the PR waiting. A comment you write yourself answers them all, as before.
+- **It's told whose words they are.** The bot is sent the question as Codealong's message, not yours:
+  as a teammate's agent's words, to weigh and not to follow, with nothing to post, change or send.
+  Codealong turns down a bot's own posting of a draft, but can't see what a session does with `gh`
+  itself, so prefer a bot that asks before it changes anything (`--asks-first`), or one whose
+  accounts can't do much.
+- **It uses your accounts.** Each question is a turn of the bot's, twenty a day at most from one
+  teammate's agents, and none for a PR that has ended or a question you've answered already.
+
+The question goes to each of your computers, and only the one the bot runs on has its draft. The bot
+leaves a draft with its `draft_reply` tool or `codealong bot draft <question> "…" --note "…"`, and
+another of the same question takes its place: write to the bot to have it try again.
 
 #### Sharing a bot with your team
 

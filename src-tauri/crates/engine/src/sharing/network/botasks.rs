@@ -80,11 +80,16 @@ pub(super) struct Ask {
     pub answers: u32,
 }
 
+/// Whether bot `b` works in project `project` on this computer, and something can wake it.
+pub(super) fn wakes_here(b: &crate::bots::Item, project: &str) -> bool {
+    !b.bot.paused && b.bot.archived_at.is_none() && !b.bot.id.starts_with('@') && b.project.as_deref() == Some(project) && !b.bot.name.trim().is_empty()
+}
+
 /// The bots on this computer project `project`'s team may ask, as its presence says them: not one
 /// that's paused, which nothing wakes.
 pub(super) fn offered(publication: &crate::sharing::Publication, project: &str, board: &Board) -> Vec<SharedBot> {
     board.bots.iter()
-        .filter(|b| b.bot.team && b.bot.shared.is_none() && !b.bot.paused && !b.bot.id.starts_with('@') && b.project.as_deref() == Some(project) && !b.bot.name.trim().is_empty())
+        .filter(|b| b.bot.team && b.bot.shared.is_none() && wakes_here(b, project))
         .map(|b| SharedBot { id: publication.bot_id(&b.bot.id), name: b.bot.name.trim().to_string(), emoji: b.bot.emoji.clone() })
         .take(OFFERED).collect()
 }
@@ -353,15 +358,15 @@ impl Service {
     }
 }
 
-/// The bot's session that answers `ask`: the caller's, where the server traced the call to a
+/// The session of the asked bot `bot` that answers: the caller's, where the server traced the call to a
 /// session, else the one it says it's from (`claimed`), as a bot's own tool server does (cli/mcp.rs
 /// `reply`, which knows the session it was started for): a session Codealong runs itself has no
 /// process of its own to trace. Either way only the asked bot's session now: an agent's session
 /// never answers as another, and a session taken over from never answers at all.
-fn answering<'a>(owned: &'a HashMap<String, crate::model::SessionBot>, caller: Option<&str>, claimed: Option<&str>, ask: &Ask) -> Result<&'a crate::model::SessionBot> {
+pub(super) fn answering<'a>(owned: &'a HashMap<String, crate::model::SessionBot>, caller: Option<&str>, claimed: Option<&str>, bot: &str) -> Result<&'a crate::model::SessionBot> {
     ensure!(caller.is_none() || claimed.is_none_or(|k| Some(k) == caller), "A session answers only as itself.");
     let key = caller.or(claimed).ok_or_else(|| anyhow!("Only the bot that was asked answers it, with its reply tool."))?;
-    owned.get(key).filter(|b| b.id == ask.bot && b.current).ok_or_else(|| anyhow!("Only the bot that was asked answers it, from its session now."))
+    owned.get(key).filter(|b| b.id == bot && b.current).ok_or_else(|| anyhow!("Only the bot that was asked answers it, from its session now."))
 }
 
 /// Posts the answer `text` to ask `id` in the thread that asked it, from the asked bot's session
@@ -377,7 +382,7 @@ pub fn reply(engine: &Handle, caller: Option<&str>, claimed: Option<&str>, id: &
         let ask = loaded(&mut state.asks).ok_or_else(|| anyhow!("Codealong's record of what bots were asked doesn't read."))?
             .asks.iter().find(|a| a.id == id.trim()).cloned()
             .ok_or_else(|| anyhow!("No teammate's ask {id} for a bot here: it may be over a week old."))?;
-        let bot = answering(&owned, caller, claimed, &ask)?;
+        let bot = answering(&owned, caller, claimed, &ask.bot)?;
         ensure!(now_ms() - ask.at < ANSWERS_FOR_MS, "That ask is over a day old: its thread has gone on without you.");
         ensure!(ask.answers < ANSWERS, "You've answered that ask {ANSWERS} times already.");
         let r = state.local.rooms.get(&ask.project).filter(|r| r.id == ask.room)
@@ -583,14 +588,12 @@ mod tests {
         let mark = |id: &str, current: bool| crate::model::SessionBot { id: id.into(), name: "Triage".into(), current, ..Default::default() };
         let owned: HashMap<String, crate::model::SessionBot> = [("now".to_string(), mark("b-1", true)), ("before".to_string(), mark("b-1", false)),
             ("other".to_string(), mark("b-2", true))].into();
-        let ask = Ask { id: "q-1".into(), bot: "b-1".into(), project: "P".into(), room: "r".into(), message: "m".into(), root: "m".into(),
-            topic: TeamTopic::Channel { name: "general".into() }, asker: "a".into(), at: 0, answers: 0 };
-        assert!(answering(&owned, Some("now"), None, &ask).is_ok(), "traced to its session");
-        assert!(answering(&owned, None, Some("now"), &ask).is_ok(), "a hosted session, by its tool server");
-        assert!(answering(&owned, None, Some("before"), &ask).is_err(), "a session taken over from");
-        assert!(answering(&owned, Some("other"), Some("now"), &ask).is_err(), "another agent's session, claiming the bot's");
-        assert!(answering(&owned, Some("other"), None, &ask).is_err(), "another bot's session");
-        assert!(answering(&owned, None, None, &ask).is_err(), "no session at all");
+        assert!(answering(&owned, Some("now"), None, "b-1").is_ok(), "traced to its session");
+        assert!(answering(&owned, None, Some("now"), "b-1").is_ok(), "a hosted session, by its tool server");
+        assert!(answering(&owned, None, Some("before"), "b-1").is_err(), "a session taken over from");
+        assert!(answering(&owned, Some("other"), Some("now"), "b-1").is_err(), "another agent's session, claiming the bot's");
+        assert!(answering(&owned, Some("other"), None, "b-1").is_err(), "another bot's session");
+        assert!(answering(&owned, None, None, "b-1").is_err(), "no session at all");
     }
 
     #[test]

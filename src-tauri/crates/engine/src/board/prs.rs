@@ -404,7 +404,7 @@ pub fn apply_review_snoozes(prs: &mut [PrItem], snoozes: &[Snooze], now: i64) {
     }
     for p in prs.iter_mut().filter(|p| (p.asks_you() || p.waits_to_merge) && p.state.is_open()) {
         // A teammate's agent asking since brings it back: you snoozed it before it was asked.
-        let asked = p.team_asks.iter().map(|a| a.at).max();
+        let asked = p.questions().map(|a| a.at).max();
         if let Some(z) = snoozes.iter().find(|z| z.key == p.key && z.until > now && asked.is_none_or(|at| at <= z.at)) {
             p.snoozed_until = Some(z.until);
             p.snoozed_wake = z.wake_on();
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn a_question_asked_since_brings_a_snoozed_pr_back() {
-        let ask = |at: i64| TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at };
+        let ask = |at: i64| TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at, draft: None };
         let links = |at: i64| PrLinks { team_asks: [("o/r#1037".to_string(), vec![ask(at)])].into(), ..PrLinks::default() };
         let snoozed = |at: i64| {
             let mut item = pr_card(&[], &[], "o/r", &HashMap::new(), &pr(PrState::Open, 0), Some("me"), &links(at), &BTreeSet::new());
@@ -902,6 +902,26 @@ mod tests {
         };
         assert!(snoozed(50), "you snoozed it having been asked");
         assert!(!snoozed(200));
+    }
+
+    #[test]
+    fn a_question_your_bot_is_drafting_a_reply_to_waits_on_you_once_it_has() {
+        let card = |holds: bool, review_requested: bool| {
+            let draft = Some(crate::model::AskDraft { bot: "b".into(), name: "Triage".into(), holds, at: 300, text: None, note: None });
+            let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at: 200, draft };
+            let raw = PrRaw { review_requested, requested_at: review_requested.then_some(90), ..pr(PrState::Open, 0) };
+            let mut item = pr_card(&[], &[], "o/r", &HashMap::new(), &raw, Some("me"), &PrLinks { team_asks: [("o/r#1037".to_string(), vec![ask])].into(), ..PrLinks::default() }, &BTreeSet::new());
+            let snooze = Snooze { key: item.key.clone(), at: 100, until: 900, room: false, wake: None };
+            let waits = (item.waits_on_review(), item.waits_since());
+            apply_review_snoozes(std::slice::from_mut(&mut item), &[snooze], 500);
+            assert_eq!(item.team_asks.len(), 1, "it shows on the PR all along");
+            (waits, item.snoozed_until.is_some())
+        };
+        assert!(!card(true, false).0.0);
+        assert_eq!(card(false, false), ((true, 300), false), "since the draft came, not the question");
+        // A review asked of you waits on its own, and stays snoozed until the draft is there.
+        assert_eq!(card(true, true), ((true, 90), true));
+        assert_eq!(card(false, true), ((true, 300), false));
     }
 
     #[test]

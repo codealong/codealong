@@ -80,6 +80,17 @@ pub(super) enum BotCmd {
         #[arg(allow_hyphen_values = true)]
         text: String,
     },
+    /// From a bot's session: leave your user a reply to a teammate's agent that asked them about a PR (a message from Codealong gives the question's id). They see it with the question, and only they post it, as their own comment on the PR. Without a reply, `--note` says why. Another draft of the same question takes this one's place.
+    Draft {
+        /// The question's id, as the message that brought it says it.
+        ask: String,
+        /// The comment for them to post, in Markdown; `-` reads it from stdin.
+        #[arg(allow_hyphen_values = true, required_unless_present = "note")]
+        text: Option<String>,
+        /// A line for your user alone, which isn't posted: what you couldn't check, what's theirs to decide, or why there's no reply.
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
+    },
     /// From the session of a bot your team shares: add something every copy of it should know to team memory, in a sentence or two, which the whole team and each copy reads. Never a secret, nor what's only your user's.
     Remember {
         /// What to know; `-` reads it from stdin.
@@ -95,7 +106,7 @@ pub(super) enum BotCmd {
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
-    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply` and `remember` speak for the bot by its session numbered `--n` while that's the bot's session now.
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply`, `draft_reply` and `remember` speak for the bot by its session numbered `--n` while that's the bot's session now.
     Mcp {
         /// The bot, by its id.
         bot: String,
@@ -233,6 +244,9 @@ pub(super) struct BotOptions {
     /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). What teammates write then steers it on this machine, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) team: Option<bool>,
+    /// Have it draft your user's replies to teammates' agents (a new bot's doesn't), or not (`=no`): what an agent of a teammate's asks your user about a PR in the bot's project goes to it first, and it leaves a reply that only your user posts (`bot draft`). One bot of a project does it, the first set to. Each question is a turn of its own, on your user's accounts, so an agent turns it on only when its user asks.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) drafts_replies: Option<bool>,
     /// Paused: the schedules that wake it are skipped.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
@@ -408,6 +422,15 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             if json { return print_json(&answered); }
             println!("Posted in {} on the {} team{}.", answered.place, answered.project,
                 if answered.left == 0 { ", your last answer to that ask".to_string() } else { String::new() });
+            return Ok(());
+        }
+        BotCmd::Draft { ask, text, note } => {
+            let session = find_me(c)?.0;
+            let text = text.map(|t| message_of(Some(t), None)).transpose()?.unwrap_or_default();
+            let drafted: crate::sharing::network::drafts::Drafted = c.call_server_typed("team_ask_draft",
+                serde_json::json!({"ask": ask, "text": text, "note": note.unwrap_or_default(), "session": session}))?;
+            if json { return print_json(&drafted); }
+            println!("{}", drafted.said());
             return Ok(());
         }
         BotCmd::Remember { text, ask } => {
@@ -776,6 +799,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     if b.asks_first {
         println!("Asks before it changes anything, whatever its account's settings say, as each session starts or goes on: one running since before it was set keeps its mode till then (`codealong bot fresh {}` to have it ask now)", b.slug);
     }
+    if b.drafts_replies {
+        println!("Drafts your replies to teammates' agents: only you post them");
+    }
     if let Some(p) = &item.problem {
         println!("Can't start a session: {p}");
     }
@@ -947,6 +973,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(team) = o.team {
         b.team = team;
+    }
+    if let Some(drafts) = o.drafts_replies {
+        b.drafts_replies = drafts;
     }
     if let Some(paused) = o.paused {
         b.paused = paused;

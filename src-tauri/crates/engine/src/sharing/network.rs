@@ -6,6 +6,7 @@
 pub mod botasks;
 pub mod copies;
 pub mod dashboards;
+pub mod drafts;
 pub mod files;
 pub mod links;
 mod mesh;
@@ -43,6 +44,8 @@ struct State {
     shown: requests::Shown,
     /// The dashboards shared with these teams, from here and by teammates (dashboards.rs).
     dashboards: dashboards::Shares,
+    /// The questions your reply to is on its way to GitHub (drafts.rs `reply`).
+    posting: BTreeSet<String>,
 }
 
 struct Service {

@@ -7,7 +7,7 @@ import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import type { ScheduleItem } from '../types';
 import { closeBotDialog, leaveBotPage, openBotDialog, openBotOf } from '../botDialog';
-import { BotDialog } from './BotDialog';
+import { BotDialog, drafterIn } from './BotDialog';
 import { BotPageHost } from './MainDialogs';
 
 function render(node: ReactNode) {
@@ -90,6 +90,43 @@ describe('Bot settings’ Its work', () => {
     click(byText(el, '[role="tab"]', 'Its work'));
     click(el.querySelector('.ca-botface-trigger'));
     expect(shown).toHaveBeenCalledWith('s-perf');
+  });
+});
+
+describe('drafting your replies to teammates’ agents', () => {
+  const at = (id: string, over = {}) => fx.bot({ id, name: id, project: 'Northwind', draftsReplies: true, ...over });
+
+  it('is one bot of a project’s: the first set to that something can wake here', () => {
+    const bots = [at('paused', { paused: true }), at('gone', { archivedAt: 1 }), at('@mini:b'), at('off', { draftsReplies: undefined }), at('Triage'), at('Second')];
+    expect(drafterIn(bots, 'Northwind', '')).toBe('Triage');
+    expect(drafterIn(bots, 'Northwind', 'Triage')).toBe('Second');
+    expect(drafterIn(bots, 'Kestrel', '')).toBeUndefined();
+    expect(drafterIn(bots, undefined, '')).toBeUndefined();
+  });
+
+  it('is set in its Team tab, saved with the rest, and not while another does it', async () => {
+    const lane = fx.lane({ path: '/Users/me/projects/northwind-app', project: 'Northwind' });
+    const here = fx.bot({ id: 'b-ops', name: 'Ops', folder: lane.path, project: 'Northwind' });
+    const open = async (others: ReturnType<typeof fx.bot>[]) => {
+      engine.answer('file_text', () => new Promise(() => {}));
+      engine.answer('get_config', () => new Promise(() => {}));
+      engine.answer('bot_emoji', ['🛡️']);
+      const el = render(<BotDialog page={{ back: 'Sessions' }} bot={here} board={fx.board({ bots: [here, ...others], lanes: [lane] })} now={fx.NOW} />);
+      await settle();
+      click(byText(el, '[role="tab"]', 'Team'));
+      const label = byText(el, 'label', 'Draft my replies to teammates’ agents')!;
+      return { el, label, box: label.querySelector('input')! };
+    };
+    const taken = await open([at('Triage')]);
+    expect(taken.box.disabled).toBe(true);
+    expect(taken.label.getAttribute('title')).toBe('Triage drafts them for Northwind. Turn that off first.');
+    const free = await open([]);
+    expect(free.box.disabled).toBe(false);
+    act(() => free.box.click());
+    engine.answer('bot_op', () => new Promise(() => {}));
+    click([...free.el.querySelectorAll('button')].find((b) => b.textContent === 'Save'));
+    await settle();
+    expect(engine.sent('bot_op')).toMatchObject([{ op: { op: 'save', bot: { id: 'b-ops', draftsReplies: true } } }]);
   });
 });
 
