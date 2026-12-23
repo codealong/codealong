@@ -170,6 +170,37 @@ describe('the row selected, across a relaunch', () => {
     });
   });
 
+  it('keeps the replacement row selected when Done moves an idle session into the archive', async () => {
+    const idle = { ...below, status: 'idle' as const };
+    const initial = boardOf([idle, top]);
+    const archived = { lane: { ...initial.lanes[0], sessions: [] }, session: { ...idle, archived: true } };
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey(idle) }));
+    stubEngine(initial);
+    engine.answer('session_done', { done: true, message: 'Archived.', at: now + 1 });
+    engine.answer('archived_sessions', { items: [archived], total: 1, nextCursor: null });
+    await withApp(async (c) => {
+      const shown = () => c.querySelector('.ca-sessinsp')?.getAttribute('data-shows-session');
+      expect(shown()).toBe(idle.key);
+      await act(async () => { press('Shift+Cmd+E'); });
+      expect(engine.sent('session_done')).toMatchObject([{ key: idle.key }]);
+      expect(shown()).toBe(top.key);
+      // Once the engine drops it from the live board it can be fetched by key, even with the fold shut.
+      const full = { ...boardOf([top]), rev: 2, generatedAt: now + 2, archivedRev: 1, archivedCounts: { Northwind: 1 } };
+      await act(async () => { engine.emit('board', { rev: full.rev, full }); });
+      await settle();
+      expect(shown()).toBe(top.key);
+      expect(kept().sessions).toBe(rowKey(top));
+      // Opening the fold can't pull it back either. Picking its archived row still opens it.
+      await act(async () => { c.querySelector<HTMLButtonElement>('.ca-archived .ca-bay button')!.click(); });
+      await settle();
+      expect(shown()).toBe(top.key);
+      const saved = document.getElementById('row-' + rowKey(idle))!;
+      await act(async () => { saved.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+      expect(shown()).toBe(idle.key);
+    });
+  });
+
   it('shows the top one in place of a session that has gone since', async () => {
     window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey({ key: 'claude:claude:northwind-gone' }) }));
     stubEngine(board);
