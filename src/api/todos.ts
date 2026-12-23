@@ -202,7 +202,8 @@ export async function pathKinds(paths: string[]): Promise<(PathKind | null)[]> {
 }
 
 /** Where a window loads a kept image from. One a session on another device refers to is that
- *  device's (`from`, its short id), which the engine asks for when it isn't here too
+ *  device's (`from`, its short id; for the picture beside a teammate's session, its key:
+ *  teammates.ts `pictureFrom`), which the engine asks for when it isn't here too
  *  (lib.rs `serve_image`); `again` counts the times it's asked anew after it didn't come, so
  *  WebKit doesn't answer from its first try. A preview serves them from ./images. */
 export function imageUrl(name: string, from: string | null = null, again = 0): string {

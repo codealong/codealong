@@ -25,6 +25,8 @@ use super::{team::*, PublishOptions};
 
 const BATCH: usize = 32;
 const MAX: usize = 8 * 1024 * 1024;
+/// The biggest picture sent or taken for a session: an emblem's is 64 pixels square, a bot's face 256.
+const PICTURE_MAX: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
 static SERVER: OnceLock<Arc<Service>> = OnceLock::new();
 static START: Mutex<Option<(i64, String)>> = Mutex::new(None);
@@ -330,6 +332,17 @@ pub fn page(engine: &Handle, project: &str, member: &str, session: &str, before:
     }
 }
 
+/// The picture beside a teammate's session, asked of the computer that shares it. One that isn't
+/// connected isn't tried: a list of its sessions would wait on it, a picture at a time.
+pub fn picture(engine: &Handle, key: &super::teamlanes::Key) -> Result<codealong_peer::api::Image> {
+    let s = started(engine)?;
+    ensure!(listed(&s, None).iter().any(|f| f.room == key.room && f.owner == key.owner && !f.offline), "Their computer is offline.");
+    match s.ask(&key.owner, ProjectRequest::Picture { room: key.room.clone(), session: key.id.clone() })? {
+        ProjectReply::Picture(image) if image.data.len() <= PICTURE_MAX * 4 / 3 + 4 => Ok(image),
+        _ => bail!("Picture unavailable."),
+    }
+}
+
 fn digest(value: &impl Serialize) -> String {
     use sha2::{Digest, Sha256};
     data_encoding::HEXLOWER.encode(&Sha256::digest(serde_json::to_vec(value).expect("serializable feed")))
@@ -398,6 +411,18 @@ impl Service {
         Ok(page)
     }
 
+    /// A session's picture for a member (`Publication::picture`): the name it's kept under comes from
+    /// the board here, never from who asks.
+    fn picture(&self, actor: &str, id: &str, session: &str) -> Result<codealong_peer::api::Image> {
+        let p = {
+            let mut state = self.lock();
+            let (_, r, _) = state.lookup(id, actor)?;
+            r.publication.clone()
+        };
+        let name = p.picture(config::current()?.as_ref(), &self.engine.board(), session).ok_or_else(|| anyhow!("Picture unavailable."))?;
+        crate::actions::kept_picture(&format!("{}{name}", crate::attachments::IMAGES), PICTURE_MAX).map_err(|e| anyhow!(e))
+    }
+
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
         if let Err(e) = self.witness_claim(actor, &request) {
             // Identity is optional. A bad or stale claim must never prevent
@@ -417,6 +442,9 @@ impl Service {
         }
         if let ProjectRequest::Read { room, session, before } = request {
             return Ok(ProjectReply::Page(self.read(actor, &room, &session, before)?));
+        }
+        if let ProjectRequest::Picture { room, session } = request {
+            return Ok(ProjectReply::Picture(self.picture(actor, &room, &session)?));
         }
         let mut state = self.lock();
         // Only an actual refusal can end membership. A retryable error (for instance,
@@ -459,7 +487,7 @@ impl State {
         let id = match &request {
             ProjectRequest::Enroll { room, .. } | ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
                 | ProjectRequest::Deliver { room, .. } => room.clone(),
-            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } => bail!("Not a hosted request."),
+            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } | ProjectRequest::Picture { .. } => bail!("Not a hosted request."),
         };
         let mut next = self.local.clone();
         let me = &next.me;

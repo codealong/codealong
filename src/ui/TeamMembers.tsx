@@ -70,7 +70,7 @@ function Publish({ project, view: v, change, busy }: Props) {
       onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true, helpers: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
     {opts.activity && <>
-      {option('titles', 'Session titles')}
+      {option('titles', 'Session titles and emblems')}
       {option('conversations', 'Prompt and agent text, including earlier turns')}
       {option('helpers', 'Include helpers started by shared sessions')}
       {opts.titles && option('titlesOnly', 'List your bots’ work and sessions on protected accounts, by title only')}

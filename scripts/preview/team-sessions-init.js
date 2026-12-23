@@ -48,11 +48,11 @@
       if (!lanes.length) {
         var template = window.plainLane(board);
         lanes.push(window.teammateLane(template, {project: 'Kestrel', room: 'Kestrel', owner: 'laptop', person: 'sam', name: 'Sam', repo: 'kestrel/mobile', branch: 'onboarding', sessions: [
-          ['s', 'Review account setup', 'working', 1],
+          ['s', 'Review account setup', 'working', 1, null, null, {picture: 'spool.png', emoji: '🧵', name: 'spool'}],
           ['helper', 'Check sign-in on mobile', 'idle', 2, 'Waiting on Sam', 's']
         ]}));
         lanes.push(window.teammateLane(template, {project: 'Northwind', room: 'Northwind', owner: 'maya', person: 'maya', name: 'Maya', repo: 'northwind/shop', branch: 'billing', sessions: [
-          ['s', 'Verify invoice totals', 'idle', 9, 'Finished, for Maya to look at']
+          ['s', 'Verify invoice totals', 'idle', 9, 'Finished, for Maya to look at', null, {emoji: '🧾', name: 'receipt'}]
         ]}));
         built();
       }

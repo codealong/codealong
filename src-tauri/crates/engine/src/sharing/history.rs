@@ -16,18 +16,32 @@ fn hash(v: &impl Serialize) -> String {
     digest(&serde_json::to_vec(v).expect("project record"))
 }
 
-// Old replicas discard unknown fields before checking the signature. Keep the
-// original activity proof valid through them. A second proof binds the parent
-// links to the full snapshot, same author, admission and revision.
-// Retire the flat proof and helpers stamp once the minimum replica
-// protocol requires helper links and v0.53.0 activity has been migrated.
-fn activity_hashes(feed: &ProjectFeed) -> (String, Option<String>) {
-    if !feed.worktrees.iter().flat_map(|w| &w.sessions).any(|s| s.parent.is_some()) {
-        return (hash(feed), None);
-    }
-    let mut flat = feed.clone();
-    for s in flat.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.parent = None; }
-    (hash(&flat), Some(hash(feed)))
+// Old replicas discard unknown fields before checking the signature, so what a feed gained since is
+// proven apart: `flat` is a feed as the first replicas read it, `helpers` with its parent links, as
+// those from v0.53.0 do, and `emblems` with its emblems too. Each is there only when the feed has
+// what it adds, by the same author, admission and revision.
+// Retire `flat` and the helpers stamp once the minimum replica protocol requires helper links and
+// v0.53.0 activity has been migrated, and the emblems stamp once it requires emblems.
+#[derive(PartialEq)]
+struct Hashes { flat: String, helpers: Option<String>, emblems: Option<String> }
+
+fn activity_hashes(feed: &ProjectFeed) -> Hashes {
+    let sessions = || feed.worktrees.iter().flat_map(|w| &w.sessions);
+    let (parents, emblems) = (sessions().any(|s| s.parent.is_some()), sessions().any(|s| s.emblem.is_some()));
+    let mut older = feed.clone();
+    let mut without = |drop: fn(&mut SharedSession)| {
+        older.worktrees.iter_mut().flat_map(|w| &mut w.sessions).for_each(drop);
+        hash(&older)
+    };
+    let linked = without(|s| s.emblem = None);
+    let flat = without(|s| s.parent = None);
+    Hashes { flat, helpers: parents.then_some(linked), emblems: emblems.then(|| hash(feed)) }
+}
+
+/// How much of a revision a copy of it still has, once passed on by replicas that drop what they
+/// can't read: its emblems came last, so one that has them has the rest.
+fn kept(a: &Activity) -> (bool, bool) {
+    (a.emblems.is_some(), a.helpers.is_some())
 }
 
 // A writer can never choose another writer's post id, even when sending via a third member.
@@ -109,10 +123,11 @@ impl History {
         let old = self.feeds.get(&who);
         if old.is_some_and(|a| a.feed == feed) { return Ok(false); }
         let revision = old.map_or(1, |a| a.proof.revision.saturating_add(1));
-        let (base, full) = activity_hashes(&feed);
-        let proof = Stamp::sign(key, &scope, revision, base);
-        let helpers = full.map(|h| Stamp::sign(key, &format!("{scope}/helpers"), revision, h));
-        self.feeds.insert(who, Activity { feed, proof, helpers });
+        let hashes = activity_hashes(&feed);
+        let proof = Stamp::sign(key, &scope, revision, hashes.flat);
+        let also = |what: &str, h: Option<String>| h.map(|h| Stamp::sign(key, &format!("{scope}/{what}"), revision, h));
+        let (helpers, emblems) = (also("helpers", hashes.helpers), also("emblems", hashes.emblems));
+        self.feeds.insert(who, Activity { feed, proof, helpers, emblems });
         Ok(true)
     }
 
@@ -133,16 +148,18 @@ impl History {
         let scope = activity_scope(id, stream);
         a.proof.verify(&scope)?;
         ensure!(a.proof.revision > 0 && serde_json::to_vec(&a.feed)?.len() <= 384 * 1024, "Invalid activity.");
-        let (base, full) = activity_hashes(&a.feed);
-        ensure!(base == a.proof.hash && full.is_some() == a.helpers.is_some(), "Invalid activity.");
-        if let Some(proof) = &a.helpers {
-            proof.verify(&format!("{scope}/helpers"))?;
-            ensure!(&proof.author == author && proof.revision == a.proof.revision && Some(&proof.hash) == full.as_ref(), "Invalid helper links.");
+        let hashes = activity_hashes(&a.feed);
+        let said = |p: &Option<Stamp>| p.as_ref().map(|p| p.hash.clone());
+        ensure!(hashes == Hashes { flat: a.proof.hash.clone(), helpers: said(&a.helpers), emblems: said(&a.emblems) }, "Invalid activity.");
+        for (what, proof) in [("helpers", &a.helpers), ("emblems", &a.emblems)] {
+            let Some(proof) = proof else { continue };
+            proof.verify(&format!("{scope}/{what}"))?;
+            ensure!(&proof.author == author && proof.revision == a.proof.revision, "Invalid activity.");
         }
         if let Some(old) = self.feeds.get(author) {
             ensure!(old.proof.revision != a.proof.revision || old.proof.hash == a.proof.hash, "Conflicting activity.");
             if old.proof.revision > a.proof.revision ||
-                old.proof.revision == a.proof.revision && (old.helpers.is_some() || a.helpers.is_none()) { return Ok(false); }
+                old.proof.revision == a.proof.revision && kept(old) >= kept(&a) { return Ok(false); }
         }
         self.feeds.insert(author.clone(), a);
         Ok(true)

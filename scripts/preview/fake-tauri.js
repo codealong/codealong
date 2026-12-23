@@ -32,7 +32,7 @@ window.teammateLane = function (template, t) {
     var at = now - s[3] * 60000;
     return Object.assign({}, template.sessions[0], {
       key: key + s[0], id: s[0], shortId: s[0].slice(0, 7), account: '', title: s[1], status: s[2], excerpt: s[4] || null,
-      live: false, pid: null, cwd: '', work: [], name: null, headline: '', detail: null, emblem: undefined,
+      live: false, pid: null, cwd: '', work: [], name: null, headline: '', detail: null, emblem: s[6],
       lastActivity: at, lastPromptAt: at, statusSince: at, startedAt: null, turnEnded: null, inputAt: null,
       replyTail: null, firstPrompt: null, lastPrompt: null, replyHead: null, resumeCommand: null, openTarget: '',
       visitor: null, archived: false, done: null, doneAfter: null, attachCommand: null, remoteControl: null,
