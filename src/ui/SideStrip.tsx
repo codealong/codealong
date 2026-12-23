@@ -32,6 +32,7 @@ import type { PrItem, SideTurn } from '../types';
 import { ImagesFrom } from './DescriptionEditor';
 import { Markdown } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
+import { RunContext } from './RunButton';
 import { heardOf, scrolledUp, YourPrompt, type Heard } from './SessionThread';
 import { WorkingLine } from './Working';
 
@@ -343,8 +344,11 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
         onLoad={scrolls ? (e) => e.target instanceof HTMLImageElement && keepEnd(e.currentTarget, atEnd, heard) : undefined}
       >
         {/* Another machine's session: the images and files its questions and answers name are
-            there, as in its conversation; one kept here shows from here (lib.rs `serve_image`). */}
-        <ImagesFrom.Provider value={shortOf(key)}>{body}</ImagesFrom.Provider>
+            there, as in its conversation; one kept here shows from here (lib.rs `serve_image`).
+            Side conversations stay invisible to the session, so shell blocks here never run for it. */}
+        <RunContext.Provider value={null}>
+          <ImagesFrom.Provider value={shortOf(key)}>{body}</ImagesFrom.Provider>
+        </RunContext.Provider>
       </div>
     </section>
   );

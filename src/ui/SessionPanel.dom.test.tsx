@@ -20,9 +20,13 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
+  unmount();
+});
+
+function unmount() {
   cleanup?.();
   cleanup = null;
-});
+}
 
 function setupEngine() {
   engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
@@ -277,6 +281,221 @@ describe('SessionPanel for a bot', () => {
     act(() => run!.click());
     await settle();
     expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: session.key, folder: '/r/kestrel', text: 'echo hi', block: true })]);
+  });
+
+  it('gives shell blocks in a bot’s yellow ask card Run (both context and question), and keeps non-shell blocks Copy-only', async () => {
+    const session = fx.session({ key: 'claude:claude:spot-bot', account: 'claude', cwd: '/r/spot', status: 'idle', live: true, bot: { id: 'b-spot', slug: 'spotbot', name: 'Spotbot', n: 1, current: true } });
+    const lane = fx.lane({ id: '/r/spot', path: '/r/spot', sessions: [session] });
+    const cmd = '/opt/homebrew/bin/corepack enable && yarn --version';
+    const ctxCmd = 'which yarn';
+    const bot: BotItem = {
+      id: 'b-spot',
+      slug: 'spotbot',
+      name: 'Spotbot',
+      prompt: 'Keep watch.',
+      folder: '/r/spot',
+      account: 'claude',
+      freshAfter: '',
+      quiet: true,
+      paused: false,
+      may: { send: true, start: true, wake: false },
+      createdAt: 0,
+      updatedAt: 0,
+      n: 1,
+      waiting: 0,
+      triggers: [],
+      past: [],
+      runs: [],
+      notes: '/n.md',
+      session: session.key,
+      asks: [
+        {
+          id: 'ask-run',
+          at: fx.NOW - 60_000,
+          text: 'Check first:\n\n```sh\n' + ctxCmd + '\n```',
+          questions: [
+            {
+              question: 'Please run it in your terminal:\n\n```bash\n' + cmd + '\n```\n\nExpected output:\n\n```json\n{"yarn":"4.18.0"}\n```',
+              options: [{ label: 'I ran it' }, { label: 'It didn’t work' }],
+            },
+          ],
+        },
+      ],
+    };
+    engine.answer('bot_conversation', { entries: [], start: 0 });
+    engine.answer('run_command', 'Running');
+    const el = renderPanel([lane], { lane, session, bot, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} });
+    await settle();
+
+    const blocks = [...el.querySelectorAll('.ca-botask-tray .ca-codeblock')];
+    expect(blocks).toHaveLength(3);
+    const ctxRun = blocks[0].querySelector<HTMLButtonElement>('button[aria-label^="Run "]');
+    const qRun = blocks[1].querySelector<HTMLButtonElement>('button[aria-label^="Run "]');
+    expect(ctxRun).not.toBeNull();
+    expect(qRun).not.toBeNull();
+    expect(blocks[2].querySelector('button[aria-label^="Run "]')).toBeNull();
+    expect(blocks[2].querySelector('button[aria-label="Copy"]')).not.toBeNull();
+
+    act(() => qRun!.click());
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: session.key, folder: '/r/spot', text: cmd, block: true })]);
+
+    act(() => ctxRun!.click());
+    await settle();
+    expect(engine.sent('run_command')[1]).toEqual(expect.objectContaining({ key: session.key, folder: '/r/spot', text: ctxCmd, block: true }));
+  });
+
+  it('gives shell blocks in a remote bot’s yellow ask card Run only when its Mac advertises runs', async () => {
+    const key = '@a1b2c3d4e5:claude:claude:spot-remote';
+    const session = fx.session({ key, account: 'claude', cwd: '/Users/me/projects/spot', status: 'idle', live: true, bot: { id: '@a1b2c3d4e5:b-spot', slug: 'spotbot', name: 'Spotbot', n: 1, current: true } });
+    const lane = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/spot', path: '/Users/me/projects/spot', sessions: [session] });
+    const bot: BotItem = {
+      id: '@a1b2c3d4e5:b-spot',
+      slug: 'spotbot',
+      name: 'Spotbot',
+      prompt: 'Keep watch.',
+      folder: '/Users/me/projects/spot',
+      account: 'claude',
+      freshAfter: '',
+      quiet: true,
+      paused: false,
+      may: { send: true, start: true, wake: false },
+      createdAt: 0,
+      updatedAt: 0,
+      n: 1,
+      waiting: 0,
+      triggers: [],
+      past: [],
+      runs: [],
+      notes: '/n.md',
+      session: key,
+      asks: [
+        {
+          id: 'ask-remote',
+          at: fx.NOW - 60_000,
+          questions: [{ question: 'Run this:\n\n```bash\nyarn --version\n```', options: [{ label: 'Done' }] }],
+        },
+      ],
+    };
+    engine.answer('bot_conversation', { entries: [], start: 0 });
+    engine.answer('run_command', 'Running');
+
+    const elCan = renderPanel([lane], {
+      lane,
+      session,
+      bot,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, delegation: true, runs: true }),
+    });
+    await settle();
+    const runBtn = elCan.querySelector<HTMLButtonElement>('.ca-botask-tray .ca-codeblock button[aria-label^="Run on Mac mini"]');
+    expect(runBtn).not.toBeNull();
+    act(() => runBtn!.click());
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key, folder: '/Users/me/projects/spot', text: 'yarn --version', block: true })]);
+
+    unmount();
+    const elOld = renderPanel([lane], {
+      lane,
+      session,
+      bot,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, delegation: true, terminals: true }),
+    });
+    await settle();
+    expect(elOld.querySelector('.ca-botask-tray .ca-codeblock')).not.toBeNull();
+    expect(elOld.querySelector('.ca-botask-tray .ca-codeblock button[aria-label^="Run "]')).toBeNull();
+  });
+});
+
+describe('SessionPanel yellow approval cards and side conversations', () => {
+  it('gives shell blocks in pending question and plan cards Run, while keeping tool-call approval inputs and side conversations Copy-only', async () => {
+    const session = fx.session({ key: 'claude:claude:ask-run', account: 'claude', cwd: '/r/app', status: 'needs', asks: false, live: true });
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [session] });
+
+    // 1. Pending question yellow card.
+    const elQ = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', () => ({
+        id: 'q-1',
+        label: 'Asks you',
+        input: '',
+        questions: [{ question: 'Try running:\n\n```zsh\nnpm test\n```', options: [{ label: 'Passed' }, { label: 'Failed' }] }],
+      }));
+      engine.answer('run_command', 'Running');
+    });
+    await settle();
+    const qRun = elQ.querySelector<HTMLButtonElement>('.ca-composer.is-questions .ca-codeblock button[aria-label^="Run "]');
+    expect(qRun).not.toBeNull();
+    act(() => qRun!.click());
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: session.key, folder: '/r/app', text: 'npm test', block: true })]);
+    unmount();
+
+    // 2. Pending plan yellow card.
+    const elPlan = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', () => ({
+        id: 'plan-1',
+        label: 'Plan',
+        input: 'Steps:\n\n```bash\ncargo test\n```',
+        plan: true,
+      }));
+      engine.answer('run_command', 'Running');
+    });
+    await settle();
+    const planRun = elPlan.querySelector<HTMLButtonElement>('.ca-approval-plan .ca-codeblock button[aria-label^="Run "]');
+    expect(planRun).not.toBeNull();
+    act(() => planRun!.click());
+    await settle();
+    expect(engine.sent('run_command')[1]).toEqual(expect.objectContaining({ key: session.key, folder: '/r/app', text: 'cargo test', block: true }));
+    unmount();
+
+    // 3. Pending Bash tool-call approval keeps Copy alone (Allow runs it), and SideStrip keeps
+    // Copy alone (side conversations stay invisible to the session).
+    const elTool = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', () => ({ id: 'bash-1', label: 'Bash', input: 'rm -rf dist' }));
+      engine.answer('side_get', () => ({
+        id: 'side-1',
+        key: session.key,
+        turns: [{ question: 'How do I check?', answer: 'Run:\n\n```bash\ngit status\n```', done: true }],
+        running: false,
+        ended: false,
+      }));
+    });
+    await settle();
+    const approvalBlock = elTool.querySelector('.ca-composer.is-approval .ca-codeblock');
+    expect(approvalBlock).not.toBeNull();
+    expect(approvalBlock!.querySelector('button[aria-label="Copy"]')).not.toBeNull();
+    expect(approvalBlock!.querySelector('button[aria-label^="Run "]')).toBeNull();
+
+    const sideBlock = elTool.querySelector('.ca-sidestrip .ca-codeblock');
+    expect(sideBlock).not.toBeNull();
+    expect(sideBlock!.querySelector('button[aria-label="Copy"]')).not.toBeNull();
+    expect(sideBlock!.querySelector('button[aria-label^="Run "]')).toBeNull();
+  });
+
+  it('targets the moved copy’s session and folder when running a shell block from its approval card', async () => {
+    const copy = fx.session({ key: 'claude:claude2:moved-copy-q', id: 'moved-copy-q', account: 'claude2', cwd: '/r/copy-wt', status: 'needs', asks: false, live: true });
+    const original = fx.session({ key: 'claude:claude:moved-orig-q', id: 'moved-orig-q', account: 'claude', cwd: '/r/orig-wt', status: 'idle', archived: true, live: false, movedTo: copy.key });
+    const origLane = fx.lane({ id: '/r/orig-wt', path: '/r/orig-wt', sessions: [original] });
+    const copyLane = fx.lane({ id: '/r/copy-wt', path: '/r/copy-wt', sessions: [copy] });
+    const el = renderPanel([origLane, copyLane], { lane: origLane, session: original, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} }, () => {
+      engine.answer('session_pending', (args: Record<string, unknown>) =>
+        args.key === copy.key
+          ? { id: 'q-copy', label: 'Asks you', input: '', questions: [{ question: 'Check:\n\n```sh\necho ok\n```', options: [{ label: 'Yes' }] }] }
+          : null,
+      );
+      engine.answer('run_command', 'Running');
+    });
+    await settle();
+    const runBtn = el.querySelector<HTMLButtonElement>('.ca-composer.is-questions .ca-codeblock button[aria-label^="Run "]');
+    expect(runBtn).not.toBeNull();
+    act(() => runBtn!.click());
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: copy.key, folder: '/r/copy-wt', text: 'echo ok', block: true })]);
   });
 });
 
