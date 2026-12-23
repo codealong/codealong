@@ -43,7 +43,7 @@ pub struct Info {
     #[serde(default)]
     pub board_push: bool,
     /// Whether the server saw for itself that it's this build's app (`seen_as_app`), which makes
-    /// it one of Codealong's own windows (calls.rs `app_only`). Never taken from what it sends.
+    /// it one of Codealong's own windows (calls/who.rs `app_only`). Never taken from what it sends.
     #[serde(skip)]
     pub window: bool,
 }
