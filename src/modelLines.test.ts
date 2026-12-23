@@ -20,7 +20,7 @@ const claude = fx.startAccount({
   models: [{ id: 'fable', label: 'Fable 5.2' }, { id: 'opus', label: 'Opus 5.6' }, { id: 'opus[1m]', label: 'Opus 5.6 (1M context)' }, { id: 'opusplan', label: 'Opus Plan Mode: Opus to plan, Sonnet to build' }],
 });
 const google = fx.startAccount({ name: 'google', harness: 'antigravity', places: PLACES, defaultModel: 'gemini-4-neon-xhigh', models: GEMINI });
-const said = (a: StartAccount, ...rest: [chosen?: string | null, own?: 'default' | 'auto' | 'none']) => accountLines(a, [], ...(rest as [string | null | undefined])).map((l) => [l.label, l.detail, l.model]);
+const said = (a: StartAccount, ...rest: [chosen?: string | null, own?: 'named' | 'auto' | 'none', comesTo?: string | null]) => accountLines(a, [], ...rest).map((l) => [l.label, l.detail, l.model]);
 
 describe('an account’s models as an agent menu lists them', () => {
   it('lists the ones that differ only in their level once, the rest as they are', () => {
@@ -49,6 +49,26 @@ describe('an account’s models as an agent menu lists them', () => {
     expect(said({ ...claude, defaultModel: 'claude-opus-4-8' })[0]).toEqual(['Opus 4.8', 'Default', null]);
     expect(said({ ...claude, defaultModel: null })[0]).toEqual(['Default', 'The one Claude Code starts on', null]);
     expect(said({ ...claude, defaultModel: 'claude-opus-4-8' })).toHaveLength(5);
+  });
+
+  it('asks for the default by its name where asking for none keeps a session on its own model', () => {
+    expect(said(claude, null, 'named', 'fable')).toEqual([
+      ['Fable 5.2', 'Its model', null],
+      ['Opus 5.6 1M', 'Default', 'opus[1m]'],
+      ['Opus 5.6', null, 'opus'],
+      ['Opus Plan Mode', 'Opus to plan, Sonnet to build', 'opusplan'],
+    ]);
+    // One it doesn't list has a line of its own, to go back to.
+    expect(said(claude, 'fable', 'named', 'claude-opus-4-8').slice(0, 3)).toEqual([['Opus 4.8', 'Its model', null], ['Opus 5.6 1M', 'Default', 'opus[1m]'], ['Fable 5.2', null, 'fable']]);
+    // At another level than the default's, it's still its own; the default is a step away.
+    expect(said(google, null, 'named', 'gemini-4-neon-low')[0]).toEqual(['Gemini Neon', 'Its model', null]);
+    expect(said(google, null, 'named', 'claude-opus-5-5-low').slice(0, 2)).toEqual([['Claude Opus 5.5', 'Its model', null], ['Gemini Neon', 'Default', 'gemini-4-neon-xhigh']]);
+  });
+
+  it('knows which lines don’t say their version', () => {
+    const unsaid = (a: StartAccount) => accountLines(a, [], undefined).filter((l) => l.unversioned).map((l) => l.label);
+    expect(unsaid({ ...claude, models: [...claude.models!, { id: 'sonnet[1m]', label: 'Sonnet (1M context)' }] })).toEqual(['Sonnet 1M']);
+    expect(unsaid(google)).toEqual(['Orchestrator (Neon)', 'Gemini Flash (High)']);
   });
 
   it('keeps Auto a line of its own, and leaves the account’s own out where only a name can be asked for', () => {

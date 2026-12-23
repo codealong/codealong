@@ -19,17 +19,20 @@ export function placeIcon(place: StartPlace): string {
 
 /** An account's lines in an agent menu (modelLines.ts `accountLines`), the one `chosen` (an agent
  *  menu's id) checked. `idOf` names what picking a line asks for, where that isn't the account on
- *  the model (a session's move). */
-export function accountOptions(a: StartAccount, models: ModelOption[], chosen: string | null, own: OwnLine = 'default', idOf = (model: string | null) => agentId(a.name, model)): PickerOption[] {
+ *  the model (a session's move), and `comesTo` the model asking for none comes to, where that
+ *  isn't its default. */
+export function accountOptions(a: StartAccount, models: ModelOption[], chosen: string | null, own: OwnLine = 'named', idOf = (model: string | null) => agentId(a.name, model), comesTo?: string | null): PickerOption[] {
   const on = chosen === null ? null : parseAgent(chosen);
   const cant = a.places.length === 0;
   const check = (id: string) => <span className="ca-picker-check">{id === chosen ? <Icon name="check" size={14} /> : null}</span>;
-  return accountLines(a, models, on?.choice === a.name ? on.model : undefined, own).map((l) => {
+  return accountLines(a, models, on?.choice === a.name ? on.model : undefined, own, comesTo).map((l) => {
     const id = idOf(l.model);
     return {
       id,
+      line: l.key,
       lead: check(id),
       text: l.text,
+      unversioned: l.unversioned,
       label: l.label,
       detail: l.detail,
       disabled: cant,
@@ -146,7 +149,7 @@ export function AccountHead({ name, detail, meters, note, now }: { name: string;
  * each with its models, `chosen` checked (`accountOptions`). A line says one thing beside its
  * name, on its line; why is on hover.
  */
-export function agentMenuSections(agents: AgentOption[], accounts: StartAccount[], pick: AutoPick | null, usage: Usage[], models: ModelOption[], now: number, chosen: string | null, autoTitle: string, groups: RoutingGroup[] = [], lanes: Lane[] = [], own: OwnLine = 'default'): PickerSection[] {
+export function agentMenuSections(agents: AgentOption[], accounts: StartAccount[], pick: AutoPick | null, usage: Usage[], models: ModelOption[], now: number, chosen: string | null, autoTitle: string, groups: RoutingGroup[] = [], lanes: Lane[] = [], own: OwnLine = 'named'): PickerSection[] {
   const out: PickerSection[] = [];
   const autoOptions: PickerOption[] = [];
   const lead = <Icon name="sparkles" size={14} />;

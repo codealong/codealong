@@ -12,6 +12,8 @@ export interface Findable {
   text: string;
   /** What finds it after everything called that: what Auto would start. */
   also?: string;
+  /** It's a model whose version isn't known: a version typed may be its own. */
+  unversioned?: boolean;
   disabled?: boolean;
 }
 
@@ -29,6 +31,9 @@ export function findWords(text: string): string[] {
 
 const isNumber = (w: string) => /^\d/.test(w);
 const isVersion = (w: string) => /^[\d.]+$/.test(w);
+
+/** Whether `text` says a version. */
+export const hasVersion = (text: string): boolean => findWords(text).some(isVersion);
 
 /** How well a word typed is one of a line's: 4 the same, 3 its start, 2 a part of it or a version
  *  without its dot, 0 not at all. */
@@ -82,7 +87,6 @@ function best(typed: string, words: string[]): number {
 export function findRank(typed: string[], o: Findable, loose = false): number | null {
   const own = findWords(o.text);
   const also = findWords(o.also ?? '');
-  const unversioned = ![...own, ...also].some(isVersion);
   let rank = 0;
   let found = false;
   for (const w of typed) {
@@ -93,7 +97,7 @@ export function findRank(typed: string[], o: Findable, loose = false): number | 
     } else if (loose && [...own, ...also].some((x) => loosely(w, x))) {
       rank += 5;
       found = true;
-    } else if (!(loose && unversioned && isVersion(w))) {
+    } else if (!(loose && o.unversioned && isVersion(w))) {
       return null;
     }
   }
