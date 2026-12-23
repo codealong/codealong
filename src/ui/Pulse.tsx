@@ -153,7 +153,10 @@ interface LineProps extends Omit<ReturnType<typeof waveform>, 'stops'> {
 }
 
 /** The strip's line in one ink, swelling as SVG plays its frames. An engine can leave those out of
- *  a `<use>`, so each ink draws the line for itself. */
+ *  a `<use>`, so each ink draws the line for itself. Each reading's frames are an element of their
+ *  own (its `key`): given to the one playing the reading before's, WebKit shows them as far along
+ *  as that one had got, mostly its end, until they begin, so beats still behind the dot flashed
+ *  beside it at full height. Until a new one begins, the line is its own `d`, as it is now. */
 function Line({ path, frames, duration, stroke, children }: LineProps) {
   const swell = useRef<SVGAnimateElement>(null);
   const values = frames.join(';');
@@ -164,7 +167,7 @@ function Line({ path, frames, duration, stroke, children }: LineProps) {
     <svg width={STRIP_W} height={TRACE_H} viewBox={`0 0 ${STRIP_W} ${TRACE_H}`}>
       {children}
       <path className="ca-pulse-wave" d={path} stroke={stroke}>
-        {duration > 0 && <animate ref={swell} attributeName="d" begin="indefinite" values={values} dur={`${duration}ms`} fill="freeze" />}
+        {duration > 0 && <animate key={values} ref={swell} attributeName="d" begin="indefinite" values={values} dur={`${duration}ms`} fill="freeze" />}
       </path>
     </svg>
   );

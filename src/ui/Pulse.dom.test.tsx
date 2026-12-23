@@ -324,6 +324,26 @@ describe('the heartbeat', () => {
     expect(runs.map((r) => r.cancelled)).toEqual([false, false]);
   });
 
+  it('swells each reading’s beats by an element of its own, never by handing new frames to one that’s playing', async () => {
+    playable();
+    const one = { at: NOW - BEHIND_MS + 3_000, account: 'atlas', output: 4_000 };
+    engine.answer('pulse', beating({ beats: [one] }));
+    const { host } = await mount();
+    const swells = () => Array.from(host.querySelectorAll('.ca-pulse-wave animate'));
+    const first = swells();
+    const played = first.map((el) => el.getAttribute('values'));
+    expect(first).toHaveLength(2);
+    engine.answer('pulse', beating({ beats: [one, { at: NOW + 1_000, account: 'atlas', output: 4_000 }] }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    const second = swells();
+    expect(second).toHaveLength(2);
+    // WebKit draws new frames as far along as the ones before them had got, until they begin.
+    expect(first.map((el) => el.getAttribute('values'))).toEqual(played);
+    expect(first.some((el) => el.isConnected || second.includes(el))).toBe(false);
+    // Until the new ones begin, the line shows its own path: their first frame.
+    for (const el of second) expect(el.parentElement!.getAttribute('d')).toBe(el.getAttribute('values')!.split(';')[0]);
+  });
+
   it('with no run to play, as with reduced motion, moves at each reading and not between', async () => {
     engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 }] }));
     const { host } = await mount();

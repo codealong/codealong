@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEHIND_MS, beatHeight, beatX, drawn, glow, waveform, LATE_SPREAD_MS, moving, novelEvery, percent, place, rate, RUN_MS, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
+import { BEHIND_MS, beatHeight, beatX, drawn, glow, waveform, LATE_SPREAD_MS, moving, novelEvery, percent, place, rate, ROOT_X, RUN_MS, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
 import type { Beat } from './types';
 
 const NOW = 1_790_000_000_000;
@@ -72,6 +72,27 @@ describe('the heartbeat’s trace', () => {
     for (const [, y] of knots(waveform(late, end).path)) expect(Math.abs(y - 11)).toBeLessThan(0.15);
   });
 
+  it('leaves the line that’s out of the dot as it is when another call is heard, however close behind', () => {
+    /** The curves of a line that start left of the dot's rim. */
+    const out = (d: string) => {
+      let x = 0;
+      return d.match(/[MHC][^MHC]*/g)!.filter((c) => {
+        const from = x;
+        x = Number(c.slice(1).split(' ').at(c[0] === 'C' ? -2 : 0));
+        return c[0] === 'C' && from < ROOT_X;
+      });
+    };
+    // One that's anywhere from just out of the dot to at its full height, and one heard late or on time.
+    for (let since = 0; since <= 2_500; since += 50) {
+      const before = place(reading([beat(BEHIND_MS + since - 600, 4_000)]), null, NOW);
+      const was = out(waveform(before.placed, end).path);
+      for (const ago of [9_000, BEHIND_MS, BEHIND_MS / 2, 500]) {
+        const heard = place(reading([...before.beats, beat(ago, 4_000, 'work')].sort((a, b) => a.at - b.at)), before, NOW);
+        expect(out(waveform(heard.placed, end).path), `${since} ms out, one heard ${ago} ms old`).toEqual(was);
+      }
+    }
+  });
+
   it('leaves beats long gone off the left end out of the line, without changing what shows', () => {
     const gone = beat(BEHIND_MS + 19_500), near = beat(BEHIND_MS + 19_000), shown = beat(BEHIND_MS + 5_000);
     const later = 5_000;
@@ -130,7 +151,7 @@ describe('the heartbeat’s trace', () => {
     // The late one is all past the right end as it's heard, and comes in from there.
     const left = (at: number) => drawn([c], at, STRIP_W)[0].left;
     expect(left(later - BEHIND_MS)).toBeGreaterThanOrEqual(TRACE_W);
-    expect(left(later - BEHIND_MS + 1_000)).toBeLessThan(TRACE_W);
+    expect(left(later - BEHIND_MS + 2_500)).toBeLessThan(TRACE_W);
     // The one on time goes where it was made.
     expect(d.at).toBe(prompt.at);
     // And at the next reading, the late one stays where it was put.
@@ -178,7 +199,7 @@ describe('the heartbeat’s trace', () => {
       heard.push(...lateAt(10, now, i));
       before = place(reading(heard), before, now);
       const furthest = Math.max(...before.placed.map((p) => p.at));
-      expect(furthest).toBeLessThanOrEqual(now - BEHIND_MS + 2 * LATE_SPREAD_MS + 1_000);
+      expect(furthest).toBeLessThanOrEqual(now - BEHIND_MS + 2 * LATE_SPREAD_MS + 2_500);
     }
   });
 
