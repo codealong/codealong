@@ -37,7 +37,8 @@ import { deviceOf, floatingLanes } from '../devices';
 import { useEditorIcons } from '../editors';
 import { followBoard } from '../followBoard';
 import { useSessionHistory } from '../history';
-import { liveOrLatest } from '../lanes';
+import { moveDraft } from '../drafts';
+import { homeOf, liveOrLatest, type Placed } from '../lanes';
 import { useLatest } from '../latest';
 import { useViewKeys } from '../mainKeys';
 import * as menus from '../menus';
@@ -53,7 +54,7 @@ import { reuse } from '../reuse';
 import { repoReviews } from '../repoSettings';
 import type { Board, Lane, PrItem, Session, Todo } from '../types';
 import { useDeviceLanes, useDevices, useObserve } from '../useDevices';
-import { useMoveFollow } from '../useMoveFollow';
+import { MOVE_FOLLOW_WAIT_MS, useMoveFollow } from '../useMoveFollow';
 import { shownSession, useWaitingQueue } from '../useWaitingQueue';
 import { reloadCard } from './cardHost';
 import { dialogUp } from './focusTrap';
@@ -75,6 +76,43 @@ import { useToolDisplaySync } from '../toolDisplay';
  *  windows'. */
 const LOOKED_KEY = 'codealong.sessionHistory:waiting';
 const BOARD_NOTICE = 'waiting-board';
+
+/** Answering one ask can resume a bot as a copy. The old session can leave the board a push
+ *  or two before the new one arrives. Keep the card in place while the bot still has asks,
+ *  then follow its current session even if it's working and absent from the queue. */
+function useWaitingSession(board: Board | null, key: string | null, setKey: React.Dispatch<React.SetStateAction<string | null>>) {
+  const [last, setLast] = useState<Placed | null>(null);
+  const direct = useMemo(() => {
+    if (!board || !key) return null;
+    for (const lane of board.lanes) {
+      const session = lane.sessions.find((s) => s.key === key);
+      if (session) return { lane, session };
+    }
+    return null;
+  }, [board, key]);
+  const previous = last?.session.key === key ? last : null;
+  const bot = previous && board?.bots?.find((b) => b.id === previous.session.bot?.id);
+  const following = !!bot?.asks?.length && bot.archivedAt == null;
+  const current = following && board && bot.session !== key ? homeOf(board.lanes, bot.session) : null;
+  const copy = current?.session.bot?.current && current.session.bot.id === bot?.id && !current.session.archived ? current : null;
+  const holding = following && !direct && !copy;
+
+  useEffect(() => {
+    if (!holding) setLast(direct?.session.bot?.current ? direct : null);
+  }, [direct, holding]);
+  const to = copy?.session.key;
+  useEffect(() => {
+    if (!to || !key) return;
+    moveDraft(key, to);
+    setKey((was) => (was === key ? to : was));
+  }, [key, to, setKey]);
+  useEffect(() => {
+    if (!holding) return;
+    const timer = window.setTimeout(() => setLast(null), MOVE_FOLLOW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [holding, key]);
+  return { replying: copy ?? direct ?? (holding ? previous : null), holding };
+}
 
 export function Waiting() {
   const [engineBoard, setBoard] = useState<Board | null>(null);
@@ -132,14 +170,7 @@ export function Waiting() {
   useObserve(engineBoard, devices, up && !!engineBoard);
 
   // The session shown, while it's on the board or another device's.
-  const replying = useMemo(() => {
-    if (!everywhere || !key) return null;
-    for (const l of everywhere.lanes) {
-      const session = l.sessions.find((x) => x.key === key);
-      if (session) return { lane: l, session };
-    }
-    return null;
-  }, [everywhere, key]);
+  const { replying, holding } = useWaitingSession(everywhere, key, setKey);
   // A PR waiting on your review, or one shown from a session's chip, while the board lists it.
   const reviewing = useMemo(() => (board && key && !replying ? (board.prs.find((p) => p.key === key) ?? null) : null), [board, key, replying]);
   // A todo due, by its row's key, while the board has it, with the changes made here shown at
@@ -430,7 +461,7 @@ export function Waiting() {
   const apps = board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' };
 
   const page = (
-    <div className="ca-waiting" data-tauri-drag-region={replying || reviewing || todoing ? undefined : 'deep'}>
+    <div className="ca-waiting" inert={holding} data-tauri-drag-region={replying || reviewing || todoing ? undefined : 'deep'}>
       {replying ? (
         <SessionCard
           lane={replying.lane}
@@ -454,7 +485,8 @@ export function Waiting() {
             return { session: on ? { ...on, open: () => openSession(on.lane, on.session) } : undefined };
           }}
           autoFocus
-          keys
+          keys={!holding}
+          outgoing={holding}
           queue={way.queue}
           notice={way.notice}
           hotkeys={{ onBack: back, titleBar: true }}
