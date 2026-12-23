@@ -382,7 +382,7 @@ pub fn run(cfg: &Config, board: &Board, archived: Option<&ArchivedIndex>, opts: 
 /// of acting on pre-wait `last_activity` or stale archive settings.
 pub fn run_locked<F>(opts: &RunOptions, load: F) -> Result<ArchiveRunSummary>
 where
-    F: FnOnce() -> Result<(Arc<Config>, Board, Option<ArchivedIndex>)>,
+    F: FnOnce() -> Result<(Arc<Config>, Arc<Board>, Option<Arc<ArchivedIndex>>)>,
 {
     let _pass_guard = if opts.dry_run {
         None
@@ -391,7 +391,7 @@ where
     };
     let (cfg, board, archived) = load()?;
     let store = Store::open_default()?;
-    run_with_store(&cfg, &board, archived.as_ref(), opts, &store, now_ms())
+    run_with_store(&cfg, &board, archived.as_deref(), opts, &store, now_ms())
 }
 
 /// Scope of a short-circuitable auth error within a single archive pass:
@@ -1735,10 +1735,11 @@ mod tests {
         std::fs::write(proj_dir.join("s1.jsonl"), "{\"type\":\"user\",\"text\":\"fresh session\"}\n").unwrap();
         std::fs::write(proj_dir.join("s2.jsonl"), "{\"type\":\"user\",\"text\":\"idle session\"}\n").unwrap();
 
-        let cfg = base_cfg(&claude_home, &root.join("claude-work"), &dest);
+        let mut cfg = base_cfg(&claude_home, &root.join("claude-work"), &dest);
+        cfg.transcript_archive.include_git_diff = true;
         let now = 2_000_000_000i64;
-        let mut l = lane("l1");
-        l.project = "Alpha".into();
+        let mut l = lane("l1", vec![]);
+        l.project = "Demo".into();
         l.path = work.to_string_lossy().into_owned();
         let mut s1 = session("claude:claude:s1");
         s1.id = "s1".into();
@@ -1754,7 +1755,7 @@ mod tests {
         s2.cwd = l.path.clone();
         s2.started_at = Some(now - 3_600_000);
         s2.last_activity = now - 3_600_000;
-        s2.status = Status::Done;
+        s2.status = Status::Idle;
 
         l.sessions = vec![s1, s2];
         let mut board = Board::default();
