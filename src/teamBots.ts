@@ -80,7 +80,7 @@ export function standing(b: TeamBot, bot: Pick<Bot, 'shared'>): 'current' | 'new
 }
 
 /** The names in a list as a sentence has them. */
-function names(list: string[]): string {
+export function names(list: string[]): string {
   return list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }
 

@@ -229,7 +229,7 @@ describe('a live section', () => {
 describe('the menus', () => {
   it('offers Refresh only for a dashboard with a keeper, and the project’s dashboards to show', () => {
     const pins: string[] = [];
-    const can = { listed: [], showing: null, current: 'Northwind', projects: ['Northwind'], show: () => {}, create: () => {}, rename: () => {}, pin: (d: { name: string }, on: boolean) => void pins.push(`${on ? 'pin' : 'unpin'} ${d.name}`), move: () => {}, refresh: () => {}, remove: () => {} };
+    const can = { listed: [], showing: null, current: 'Northwind', projects: ['Northwind'], show: () => {}, create: () => {}, rename: () => {}, pin: (d: { name: string }, on: boolean) => void pins.push(`${on ? 'pin' : 'unpin'} ${d.name}`), share: (d: { name: string }) => void pins.push(`share ${d.name}`), move: () => {}, refresh: () => {}, remove: () => {} };
     const listed = { id: 'd-1', name: 'Security', project: 'Northwind', pinned: false, updatedAt: 0, sections: 1, flagged: 0, stale: 0 };
     const labels = (spec: ReturnType<typeof dashboardMenu>) => spec.map((x) => (typeof x === 'string' ? x : x.label));
     expect(labels(dashboardMenu({ ...listed, id: '@remote:d' }, can))).toEqual(['New dashboard…']);
@@ -240,12 +240,19 @@ describe('the menus', () => {
     run(dashboardMenu(listed, can), 'Pin to sidebar');
     run(dashboardMenu({ ...listed, pinned: true }, can), 'Unpin from sidebar');
     expect(pins).toEqual(['pin Security', 'unpin Security']);
+    // Sharing is offered where its project has a team, and never of a teammate's.
+    const ours = dashboardMenu({ ...listed, team: { kind: 'yours' } }, can);
+    expect(labels(ours)).toContain('Share with Northwind’s team…');
+    run(ours, 'Share with Northwind’s team…');
+    expect(pins).toEqual(['pin Security', 'unpin Security', 'share Security']);
+    expect(labels(dashboardMenu({ ...listed, team: { kind: 'shared' } }, can))).toContain('Stop sharing with the team…');
+    expect(labels(dashboardMenu({ ...listed, id: '@team:r:o:d', team: { kind: 'theirs', by: 'Sam' } }, can))).toEqual(['New dashboard…']);
   });
 
   it('names the project of a dashboard to show that isn’t the window’s, as All projects lists every one', () => {
     const d = (id: string, name: string, project: string) => ({ id, name, project, pinned: false, updatedAt: 0, sections: 1, flagged: 0, stale: 0 });
     const words = (current: string) =>
-      dashboardMenu(null, { listed: [d('d-1', 'Security', 'Northwind'), d('d-2', 'Security', 'Atlas')], showing: 'd-2', current, projects: [], show: () => {}, create: () => {}, rename: () => {}, pin: () => {}, move: () => {}, refresh: null, remove: () => {} }).map((x) =>
+      dashboardMenu(null, { listed: [d('d-1', 'Security', 'Northwind'), d('d-2', 'Security', 'Atlas')], showing: 'd-2', current, projects: [], show: () => {}, create: () => {}, rename: () => {}, pin: () => {}, share: () => {}, move: () => {}, refresh: null, remove: () => {} }).map((x) =>
         typeof x === 'string' ? '-' : `${'checked' in x && x.checked ? '✓ ' : ''}${x.label}`,
       );
     expect(words('All projects')).toEqual(['Security · Northwind', '✓ Security · Atlas', '-', 'New dashboard…']);

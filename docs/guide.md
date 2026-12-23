@@ -3374,7 +3374,7 @@ items count there and nowhere else: a dashboard never puts anything in what wait
 dashboard's menu, or `codealong dashboard new`) makes one. A dashboard's name on its
 bar drops the list of them, to show another with the sidebar folded or open, and a dashboard's menu
 (right-click it in the sidebar or its bar, or ⋯ on its bar) shows another too, refreshes it, renames
-it, moves it to another project or deletes it.
+it, shares it with its project's team (*Team dashboards*), moves it to another project or deletes it.
 
 A dashboard is a list of sections, each of one kind, drawn the same way on every dashboard:
 
@@ -3456,7 +3456,8 @@ linked desktops that both opt in (`sync_dashboards = true` under `[devices]`). E
 in Experimental first. A copy shows its source in the name. Look in the same project name
 or in All projects. The source sends an inventory and only the pages that changed. A third
 authorized computer can pass along a signed copy when the original is away. Its last copy
-can still be read offline. No dashboards go to a project team or a phone this way.
+can still be read offline. No dashboards go to a project team or a phone this way: you share one
+with a team by itself (*Team dashboards*).
 
 This shares all dashboard text, including any sensitive information you or an agent put in
 it. Live views and custom HTML show a placeholder. Keepers, previous versions, author details
@@ -3466,7 +3467,8 @@ Turn sync off to stop new exchanges. Disconnected computers may retain earlier c
 `codealong dashboard` does the rest for agents and people: `list` a project's dashboards (with
 their flagged items and stale sections), `show` one's sections (`--section` one as JSON to change
 and `put` back), `remove` a section, `undo` a write and `history` a section's versions, `order`
-its sections, `rename` it, move it to another `project`, set its `keeper` and `delete` it; `schema`
+its sections, `rename` it, move it to another `project`, set its `keeper` and `delete` it; `list` says
+which ones you share with a team, and a write to one says so too; `schema`
 prints what each kind holds. A dashboard has at most 30 sections, a row of headline numbers 12
 tiles, a list 500 items, and a feed keeps its latest 200 entries.
 
@@ -7523,6 +7525,41 @@ different fields merge independently. If two people edit the same field offline,
 copies settle on the same version when they sync. New members can see earlier edits.
 Use a build with team todos on each computer to plan together.
 
+### Team dashboards
+
+*Dashboards are an experiment (*Dashboards*): each person turns them on to share or see one*
+
+You can share a dashboard with its project's team, for everyone there to read. **Share with …’s
+team…** in its menu says who they are, which of its sections they'd get and which stay with you.
+Read it through first: agents write it, and may have put something in it that's only for you. From
+then on the team's copy follows yours, whoever writes it, within seconds while this computer is
+online. None is shared until you choose it, one at a time, and only you can: an agent that writes a
+dashboard can't share it, but is told when the one it writes is shared.
+
+Teammates find it in their own Dashboards, in the project as they call it, by its name and yours
+(*Security · Sam*), marked **Read only**. They can open its links and pull requests, and start a session of
+their own on an item, which quotes it as what the dashboard says. While your computer is away they
+have its last copy. Their agents aren't given it.
+
+- **What stays with you.** Live sections and custom pages, what a session on an account in a
+  boundary group wrote (*Boundary groups*), who wrote each section and where it's from, earlier
+  versions and the lines drawn from them, its keeper, links to your sessions and todos, and which
+  items are flagged, since a flag is for you.
+- **Shared** on its bar says that the team has it, and a click there, or **Stop sharing with
+  the team…** in its menu, stops it. Moving it to another project stops it too, and so do deleting
+  it, leaving the team, and **Stop sharing my work** in Team settings, which stops them all. Each
+  teammate's copy goes when their computer next hears from yours; what they've read, they've read.
+- **Shared, behind** there says the team has it as it was, and why on hover: a shared
+  dashboard can be up to 1 MB, and one computer shares up to 16 with a team.
+- One in **All projects** has no team: move it to a project first.
+- Your own other computers aren't sent it as the team is: **Sync dashboards with my computers**
+  gives them all of yours (*Dashboards*).
+
+A copy comes from your computer to each teammate's directly, never by way of another member, and
+isn't in the team's history: someone who joins later gets it as it is then. In a team hosted by one
+computer, that computer has to be online as well. Everyone needs a Codealong that knows team
+dashboards; an older one shows none.
+
 ### Discuss work
 
 - Type **@** to choose a teammate: the box lists the teammates whose names start with what
@@ -7614,7 +7651,8 @@ It keeps only the signed withdrawal and delivery details until the host confirms
 retrying even after a restart. Wait for confirmation before rejoining. If you close a team, leave
 this computer running until the other members reconnect and learn that access has ended.
 Membership, sharing choices, saved work and messages live in `project-sharing.json` beside
-the config, and what teammates have asked your bots, for a week, in `team-asks.json`.
+the config, what teammates have asked your bots, for a week, in `team-asks.json`, and your copies
+of teammates' dashboards in `team-dashboards.json`.
 
 
 ## Your other devices
@@ -8738,7 +8776,8 @@ ones no todo uses are cleared after 30 days. The devices this one is linked with
 keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager). Your local
 project-team person identity pin is in `person.json` (its recovery secret stays in the OS secret
 store), and project team memberships, sharing choices, saved offline work and messages are in
-`project-sharing.json`; what teammates asked your bots, for a week, in `team-asks.json`.
+`project-sharing.json`; what teammates asked your bots, for a week, in `team-asks.json`; and your
+copies of the dashboards teammates share in `team-dashboards.json`.
 The server answers on `codealong.sock`; its launchd job is described by `server.plist`, and what
 it prints goes to `server.log` in the logs folder (*Codealong's server*). Antigravity's In
 Codealong sessions log to `agy-acp-<account>.log` there, and each session's own log beside it is

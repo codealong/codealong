@@ -98,6 +98,22 @@ pub struct TeamPresence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub bots: Vec<SharedBot>,
+    /// The dashboards this computer shares with the team (`SharedDashboard`), said as its bots are;
+    /// each teammate's computer then asks this one for those it hasn't as they are now. None until it
+    /// knows, and from a computer before 2026-12-23: a copy kept of one is let go only once its
+    /// computer says it isn't among these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub dashboards: Option<Vec<SharedDashboard>>,
+}
+
+/// A dashboard a computer shares with the team, for teammates to read: by an id that belongs to one
+/// publisher and one project, never the dashboard's own, and the digest of what they'd get of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct SharedDashboard {
+    pub id: String,
+    pub hash: String,
 }
 
 /// A bot its owner lets the team ask: by its name, written `@Name` in a channel or a direct
@@ -225,6 +241,8 @@ pub enum ProjectRequest {
         accepts_identities: bool,
     },
     Read { room: String, session: String, before: Option<u64> },
+    /// A dashboard its own computer says it shares, by its id in `TeamPresence::dashboards`.
+    Dashboard { room: String, id: String },
     Deliver { room: String, messages: Vec<TeamMessage> },
     Leave { room: String },
 }
@@ -252,5 +270,7 @@ pub enum ProjectReply {
         identities: Option<replica::Directory>,
     },
     Page(SharedPage),
+    /// The dashboard as its digest was said: the engine's to read (network/dashboards.rs).
+    Dashboard(String),
     Delivered,
 }

@@ -22,6 +22,7 @@
 
 pub mod check;
 pub mod keepers;
+pub(crate) mod portable;
 #[cfg(test)]
 mod tests;
 
@@ -288,6 +289,9 @@ pub enum Writer {
     Schedule { id: String, name: String },
     /// You: from a window, or a terminal of your own.
     You,
+    /// Whoever wrote it on a teammate's computer, by the teammate's name: what a copy of a dashboard
+    /// a team shares says of every section (sharing/network/dashboards.rs). No file here has one.
+    Teammate { name: String },
 }
 
 impl Writer {
@@ -308,6 +312,7 @@ impl Writer {
             Writer::Session { title, key, .. } => format!("the session {}", if title.is_empty() { key } else { title }),
             Writer::Schedule { name, .. } => format!("the schedule {name}"),
             Writer::You => "you".into(),
+            Writer::Teammate { name } => name.clone(),
         }
     }
 }
@@ -512,8 +517,27 @@ impl Dashboard {
             sections: self.sections.len() as u32,
             flagged: self.sections.iter().map(Section::flagged).sum::<usize>() as u32,
             stale: self.sections.iter().filter(|s| s.stale(now)).count() as u32,
+            team: None,
         }
     }
+}
+
+/// How a dashboard stands with its project's team (sharing/network/dashboards.rs).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashInTeam"))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum InTeam {
+    /// Yours alone, in a project with a team it could be shared with.
+    Yours,
+    /// Yours, and the team has a copy to read; `trouble` says why that isn't as it is now.
+    Shared {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-bindings", ts(optional))]
+        trouble: Option<String>,
+    },
+    /// A teammate's, by their name: this is your copy of it, to read.
+    Theirs { by: String },
 }
 
 /// A dashboard as the sidebar lists it.
@@ -535,6 +559,9 @@ pub struct Listed {
     pub flagged: u32,
     /// How many of its sections are stale.
     pub stale: u32,
+    /// How it stands with its project's team; none for a project with no team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<InTeam>,
 }
 
 /// A change to a dashboard. Each but `Create` names its dashboard by id.
@@ -602,6 +629,10 @@ pub struct Applied {
     pub left: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Written>,
+    /// The project whose team has a copy of it, so what was written goes to them too: said by the
+    /// server, for whoever wrote it (calls.rs `dashboard_op`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 /// What the folder holds: the dashboards that read, as they were made, and the files that don't,
@@ -683,6 +714,12 @@ fn get_in(dir: &Path, id: &str) -> Result<Dashboard> {
     read_as(&file_in(dir, id))?.ok_or_else(|| anyhow!("There's no dashboard {id}."))
 }
 
+/// One dashboard, whole; none once it's gone.
+pub(crate) fn find_in(dir: &Path, id: &str) -> Result<Option<Dashboard>> {
+    check::id(id)?;
+    read_as(&file_in(dir, id))
+}
+
 /// A dashboard's file, read: one whose id isn't its file's name (copied by hand, say) doesn't
 /// read, since a change made to it would go to the dashboard its id names.
 fn read_as(path: &Path) -> Result<Option<Dashboard>> {
@@ -724,7 +761,7 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     if let Op::Delete { .. } = op {
         std::fs::remove_file(&path)?;
         read_again();
-        return Ok(Applied { dashboard: None, id, project: d.project, left: None, replaced: None });
+        return Ok(Applied { dashboard: None, id, project: d.project, left: None, replaced: None, team: None });
     }
     let left = match &op {
         Op::Project { project, .. } if *project != d.project => Some(d.project.clone()),
@@ -745,7 +782,7 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
         // Section writes should reach other computers without evicting the keeper scan.
         REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced })
+    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced, team: None })
 }
 
 fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, pinned: bool, now: i64) -> Result<Applied> {
@@ -763,7 +800,7 @@ fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, pinn
     let _lock = store::lock(&path)?;
     store::save(&path, &d)?;
     read_again();
-    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left: None, replaced: None })
+    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left: None, replaced: None, team: None })
 }
 
 /// The lock that names are given out under, across every dashboard's file.
@@ -1039,6 +1076,12 @@ pub fn changed(applied: &Applied, from: Option<&str>) {
     for project in std::iter::once(&applied.project).chain(applied.left.as_ref()) {
         crate::views::emit("dashboards-changed", &serde_json::json!({ "project": project, "id": applied.id, "from": from }));
     }
+}
+
+/// Tells the windows that copies of other computers' dashboards changed, or how this one's stand with
+/// a team: which of them, and in which project, is theirs to read.
+pub(crate) fn copies_changed() {
+    crate::views::emit("dashboards-changed", &serde_json::json!({ "project": "", "id": "", "from": null }));
 }
 
 /// A value given as text or as a number, kept as text.

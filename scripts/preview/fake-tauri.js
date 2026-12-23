@@ -311,7 +311,7 @@ function dashboardsFor(project) {
       .map(function (d) {
         var flagged = 0;
         d.sections.forEach(function (s) { (s.content.items || []).forEach(function (i) { if (i.flag) flagged++; }); });
-        return { id: d.id, name: d.name, project: d.project, keeper: d.keeper, pinned: !!d.pinned, updatedAt: d.updatedAt, sections: d.sections.length, flagged: flagged, stale: d.sections.filter(function (s) { return dashStale(s, now); }).length };
+        return { id: d.id, name: d.name, project: d.project, keeper: d.keeper, pinned: !!d.pinned, updatedAt: d.updatedAt, sections: d.sections.length, flagged: flagged, stale: d.sections.filter(function (s) { return dashStale(s, now); }).length, team: d.team };
       });
   });
 }

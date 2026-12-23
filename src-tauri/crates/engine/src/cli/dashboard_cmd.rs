@@ -20,7 +20,7 @@ use super::*;
 
 #[derive(Subcommand, Debug)]
 pub(super) enum DashboardCmd {
-    /// A project's dashboards, each with its id, its name, its keeper, how many sections it has, how many of its items are flagged for your user, and how many sections are stale. With --project all, every project's after its own, as the app lists them under All projects.
+    /// A project's dashboards, each with its id, its name, its keeper, how many sections it has, how many of its items are flagged for your user, how many sections are stale, and whether your user shares it with the project's team (only they can, in Codealong). With --project all, every project's after its own, as the app lists them under All projects.
     List(DashAt),
     /// Make a dashboard in a project (the folder's, or --project; `all` for All projects), with no sections yet. Only `new` makes one: every other command turns down a name the project has no dashboard of. --bot or --schedule makes that its keeper, which the app's Refresh wakes or runs. Prints its id.
     New {
@@ -345,7 +345,13 @@ fn say_written(json: bool, out: &dashboards::Applied, section: &str) -> Result<(
     if let Some(r) = &out.replaced {
         line.push_str(&format!(" It replaced what {} wrote {}: `codealong dashboard undo {} {section}` puts that back.", r.by.words(), ago_words(r.at, now_ms()), d.id));
     }
+    line.push_str(&team_words(out.team.as_deref()));
     say(json, out, format!("{line}\n"))
+}
+
+/// What a write to a dashboard its user shares says besides: who else reads it now.
+fn team_words(team: Option<&str>) -> String {
+    team.map(|project| format!(" Your user shares this dashboard with {project}'s team, who read what's on it: keep what's only your user's off it.")).unwrap_or_default()
 }
 
 /// What a section holds, in a few words.
@@ -462,7 +468,8 @@ fn apply_dash(c: &mut Client, op: Op) -> Result<dashboards::Applied> {
 fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
     let project = dash_project(c, at)?.ok_or_else(|| anyhow!("Give --project (or `all`): this folder isn't in a worktree of a project."))?;
     say_unread(&dashboards::scan().unread);
-    let listed = dashboards::list(&project, now_ms());
+    let mut listed = dashboards::list(&project, now_ms());
+    say_teams(c, &project, &mut listed);
     if json {
         return print_json(&listed);
     }
@@ -472,10 +479,26 @@ fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
     }
     let rows = listed
         .iter()
-        .map(|l| vec![l.id.clone(), l.name.clone(), l.project.clone(), keeper_words(l.keeper.as_ref()), l.sections.to_string(), l.flagged.to_string(), l.stale.to_string()])
+        .map(|l| vec![l.id.clone(), l.name.clone(), l.project.clone(), keeper_words(l.keeper.as_ref()), l.sections.to_string(), l.flagged.to_string(), l.stale.to_string(), if shared(l) { "shared" } else { "-" }.into()])
         .collect();
-    println!("{}", table_text(&["ID", "NAME", "PROJECT", "REFRESH", "SECTIONS", "FLAGGED", "STALE"], rows));
+    println!("{}", table_text(&["ID", "NAME", "PROJECT", "REFRESH", "SECTIONS", "FLAGGED", "STALE", "TEAM"], rows));
     Ok(())
+}
+
+fn shared(l: &dashboards::Listed) -> bool {
+    matches!(l.team, Some(dashboards::InTeam::Shared { .. }))
+}
+
+/// Says of each dashboard how it stands with its project's team, which only the server knows; with
+/// none running, or an older one, nothing is said of it.
+fn say_teams(c: &mut Client, project: &str, listed: &mut [dashboards::Listed]) {
+    if c.app.is_none() {
+        return;
+    }
+    let Ok(there) = c.call_server_typed::<Vec<dashboards::Listed>>("dashboards_list", serde_json::json!({ "project": project })) else { return };
+    for l in listed {
+        l.team = there.iter().find(|t| t.id == l.id).and_then(|t| t.team.clone());
+    }
 }
 
 fn dash_show(d: &Dashboard, section: Option<&str>, json: bool) -> Result<()> {
@@ -674,6 +697,12 @@ mod tests {
         assert!(two.contains("2 projects have a dashboard called Security"), "{two}");
         let none = dash_named("Secruity", Some("Northwind"), false, all).unwrap_err().to_string();
         assert!(none.contains("There's no dashboard Secruity in Northwind: there's Security.") && none.contains("Only `codealong dashboard new` makes one"), "{none}");
+    }
+
+    #[test]
+    fn a_write_to_a_dashboard_a_team_has_says_who_reads_it() {
+        assert_eq!(team_words(None), "");
+        assert!(team_words(Some("Northwind")).contains("Northwind's team"));
     }
 
     fn put_args(kind: Option<KindArg>) -> PutArgs {

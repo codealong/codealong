@@ -29,6 +29,8 @@ export interface DashboardsHandle {
   pick: (id: string, project?: string) => void;
   /** Makes a change in the engine, then reads what it kept; rejects with what it said. */
   apply: (op: DashOp) => Promise<DashApplied | null>;
+  /** Reads the list again: how one stands with its team changed here. */
+  again: () => void;
 }
 
 interface Held {
@@ -116,6 +118,8 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
     [readList, readWhole, projectNow, shownNow],
   );
 
+  const again = useCallback(() => readList(projectNow.current), [readList, projectNow]);
+
   const dashboard = whole?.dashboard && whole.dashboard.id === shownId ? whole.dashboard : null;
-  return { listed, read: !!here, error: here?.error ?? whole?.error ?? null, shownId, dashboard, pick, apply };
+  return { listed, read: !!here, error: here?.error ?? whole?.error ?? null, shownId, dashboard, pick, apply, again };
 }
