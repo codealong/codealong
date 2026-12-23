@@ -32,6 +32,7 @@ pub(crate) fn portable(mut d: Dashboard) -> Result<Dashboard> {
                 s.body.content = Content::Note { text: "Open this section on its original computer.".into() };
             }
             Content::Stats { stats } => for stat in stats {
+                stat.by = None;
                 if stat.link.as_deref().is_some_and(|l| !share_link(l)) { stat.link = None; }
             },
             Content::Items { items, .. } => for item in items { item.links.retain(|l| share_link(l)); },

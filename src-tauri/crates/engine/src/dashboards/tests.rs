@@ -117,7 +117,7 @@ fn restoring_puts_an_earlier_version_back_and_keeps_the_one_it_replaced() {
 fn headline_numbers_are_set_one_at_a_time_and_keep_their_history() {
     let d = dir("stats");
     let id = made(&d, "Security");
-    let stat = |label: &str, value: &str| Stat { id: String::new(), label: label.into(), value: value.into(), tone: None, detail: None, link: None, trend: vec![] };
+    let stat = |label: &str, value: &str| Stat { id: String::new(), label: label.into(), value: value.into(), tone: None, detail: None, link: None, trend: vec![], by: None };
     for (n, v) in ["7", "7", "9"].iter().enumerate() {
         apply_in(&d, Op::Stat { id: id.clone(), section: "headline".into(), title: None, stat: stat("Open vulnerabilities", v), by: session("bot") }, T0 + n as i64 * 7 * HOUR).unwrap();
     }
@@ -236,7 +236,7 @@ fn a_headline_numbers_history_is_kept_only_while_a_version_holds_it() {
     // A writer that names its number anew each time: only the ones a kept version holds keep
     // their history.
     for n in 0..20 {
-        let stat = Stat { id: format!("run-{n}"), label: format!("Run {n}"), value: n.to_string(), tone: None, detail: None, link: None, trend: vec![] };
+        let stat = Stat { id: format!("run-{n}"), label: format!("Run {n}"), value: n.to_string(), tone: None, detail: None, link: None, trend: vec![], by: None };
         let body = Body { title: String::new(), width: Width::Auto, source: None, stale_after: None, content: Content::Stats { stats: vec![stat] } };
         put(&d, &id, "headline", body, session("bot"), T0 + n * HOUR).unwrap();
     }
@@ -291,7 +291,7 @@ fn a_headline_number_with_a_label_no_slug_has_keeps_one_tile_and_its_history() {
     let d = dir("non-latin");
     let id = made(&d, "Security");
     for (n, v) in ["97", "98"].iter().enumerate() {
-        let stat = Stat { id: String::new(), label: "稼働率".into(), value: v.to_string(), tone: None, detail: None, link: None, trend: vec![] };
+        let stat = Stat { id: String::new(), label: "稼働率".into(), value: v.to_string(), tone: None, detail: None, link: None, trend: vec![], by: None };
         apply_in(&d, Op::Stat { id: id.clone(), section: "headline".into(), title: None, stat, by: session("bot") }, T0 + n as i64 * HOUR).unwrap();
     }
     let s = get_in(&d, &id).unwrap().sections[0].clone();

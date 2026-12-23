@@ -136,6 +136,9 @@ pub struct TeamView {
     pub queued: Vec<String>,
     pub unread: Vec<String>,
     pub options: PublishOptions,
+    /// How many dashboards this computer shares with the team, whether or not it shares its work.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub dashboards: usize,
     pub local_keys: BTreeMap<String, String>,
     pub error: Option<String>,
 }
@@ -625,7 +628,7 @@ impl Room {
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
             todos, todo_people: self.todo_people(me),
             identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
-            active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
+            active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(), dashboards: self.dashboards.len(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
                 else if let Some(error) = live.error.as_ref().or(live.computer_error.as_ref()).or(live.person_error.as_ref()) { Some(error.clone()) }

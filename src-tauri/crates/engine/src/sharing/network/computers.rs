@@ -104,10 +104,12 @@ impl Local {
         // join request authenticates that key, without a reusable invitation.
         if let Some(r) = self.rooms.get_mut(project) {
             // A fresh grant after turning the option back on. Keep the user's
-            // history and require a fresh publication preview on re-admission.
+            // history and require a fresh publication preview on re-admission,
+            // and each dashboard to be shared again.
             r.revoked = false;
             r.waiting = Some(("Computer".into(), String::new()));
             r.publication = super::super::Publication::new(project);
+            r.dashboards.clear();
             r.computers.parent.as_mut().unwrap().code = None;
             return Ok((None, true));
         }
@@ -233,6 +235,16 @@ mod tests {
         assert_eq!(room.id, id);
         assert_eq!(room.publication.options, PublishOptions::default());
         assert!(room.computers.parent.is_some());
+        // Admitted again after being removed, it publishes nothing it did before.
+        let mut again = local.clone();
+        let r = again.rooms.get_mut("App").unwrap();
+        r.revoked = true;
+        r.publication.options.activity = true;
+        r.dashboards.insert("d-1".into());
+        let anew = Some((me.clone(), peerproto::nonce()));
+        assert!(again.accept_offer(&key, "home", "App", &owner, &id, &owner, false, anew).unwrap().1);
+        let r = &again.rooms["App"];
+        assert!(!r.revoked && !r.publication.options.activity && r.dashboards.is_empty());
         let mut revoked = local.clone();
         revoked.rooms.get_mut("App").unwrap().revoked = true;
         revoked.leave("App", &key).unwrap();

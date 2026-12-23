@@ -245,7 +245,7 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
         DashboardCmd::Stat { dashboard, section, label, value, id, tone, detail, link, title, at } => {
             let d = find_dash(c, &dashboard, &at)?;
             let by = writer(c);
-            let stat = Stat { id: id.unwrap_or_default(), label, value, tone, detail, link, trend: vec![] };
+            let stat = Stat { id: id.unwrap_or_default(), label, value, tone, detail, link, trend: vec![], by: None };
             let out = apply_dash(c, Op::Stat { id: d.id.clone(), section: section.clone(), title, stat, by })?;
             say_written(json, &out, &section)
         }
