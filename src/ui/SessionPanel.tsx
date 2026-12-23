@@ -64,7 +64,7 @@ import { useMessageFork } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
 import { Button, cx, DialogHostContext, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
 import { RepoHere, useRepoOf } from './RepoRefs';
-import { RunContext, runFolder } from './RunButton';
+import { RunContext, runFolder, type RunPlace } from './RunButton';
 import { SessionBlocker } from './SessionBlocker';
 import { SessionHeader, SessionMark, SessionName, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
@@ -577,6 +577,24 @@ function answersHere(copy: unknown, device: SessionPanelProps['device'], away: A
   return !copy && !away && (!device || !!device.delegation);
 }
 
+/** A `RunPlace` retargeted to the moved copy whose approval card `Reply` shows, so commands run
+ *  from it go to the copy in its own folder rather than the archived source session. */
+function runPlaceForCopy(run: RunPlace | undefined, copy: ReturnType<typeof useMovedCopy>, remote: boolean): RunPlace | undefined {
+  if (!copy || !run) return run;
+  const copyFolder = runFolder(copy.lane, copy.session);
+  return {
+    ...run,
+    folder: copyFolder,
+    freshFolder: copyFolder,
+    reusing: false,
+    run: (command, at, block, fresh = false) =>
+      runCommand(copy.session.key, at, command, block, fresh).then((said) => {
+        if (remote) refreshTheirs(copy.session.key);
+        return said;
+      }),
+  };
+}
+
 /** The line over the box: where a session that moved goes on, else a time to put it off till. */
 function OverBox({ session, copy, now, snooze, onShow }: { session: Session; copy: ReturnType<typeof useMovedCopy>; now: number; snooze: ComponentProps<typeof SnoozeSuggestion>['snooze']; onShow: ComponentProps<typeof MovedNote>['onShow'] }) {
   if (copy) return <MovedNote to={copy} onShow={onShow} />;
@@ -631,6 +649,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // One that moved goes on as its copy (`Session.movedTo`), which the engine sends to instead: its
   // box is the copy's, and says so (MovedNote.tsx).
   const copy = useMovedCopy(s);
+  const replyRun = useMemo(() => runPlaceForCopy(run, copy, remoteMachine !== undefined), [run, copy, remoteMachine]);
   const ownActions = copy ? undefined : acts;
   const [moving, setMoving] = useState<{ key: string; to: string | null; model?: string | null; modelLabel?: string | null } | null>(null);
   const ask = (to: string | null, model?: string | null, modelLabel?: string | null) => setMoving({ key, to, model, modelLabel });
@@ -704,31 +723,35 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
           {!inTerminal && listening && <LiveStrip session={s} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={acts} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
+          {/* Shell blocks in pending question, plan, and bot-ask cards run for the session, in its
+              folder, as they do in the conversation above. */}
           {inTerminal ? null : instead ?? (
-            <Reply
-              project={lane.project}
-              session={copy?.session ?? s}
-              terminal={terminal}
-              device={device}
-              runIn={folder ?? undefined}
-              runsUnder={runsOwn}
-              onOpen={openIt}
-              autoFocus={autoFocus && !renaming}
-              keys={keys}
-              draftOnly={reconnecting}
-              onSending={onSending}
-              onSent={onSent}
-              onFailed={onFailed}
-              onAnswered={onAnswered}
-              onNext={goesOn ? onDone : undefined}
-              onAsked={ownActions?.askAside}
-              sayKeys={!!hotkeys}
-              moves={ownActions?.moveAccounts}
-              onMove={copy ? undefined : ask}
-              onFollowMove={ownActions?.followMove}
-              docked={answersHere(copy, device, away) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
-              above={<OverBox session={s} copy={copy} now={now} snooze={acts?.snooze} onShow={header.onShowSession} />}
-            />
+            <RunContext.Provider value={replyRun ?? null}>
+              <Reply
+                project={lane.project}
+                session={copy?.session ?? s}
+                terminal={terminal}
+                device={device}
+                runIn={folder ?? undefined}
+                runsUnder={runsOwn}
+                onOpen={openIt}
+                autoFocus={autoFocus && !renaming}
+                keys={keys}
+                draftOnly={reconnecting}
+                onSending={onSending}
+                onSent={onSent}
+                onFailed={onFailed}
+                onAnswered={onAnswered}
+                onNext={goesOn ? onDone : undefined}
+                onAsked={ownActions?.askAside}
+                sayKeys={!!hotkeys}
+                moves={ownActions?.moveAccounts}
+                onMove={copy ? undefined : ask}
+                onFollowMove={ownActions?.followMove}
+                docked={answersHere(copy, device, away) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+                above={<OverBox session={s} copy={copy} now={now} snooze={acts?.snooze} onShow={header.onShowSession} />}
+              />
+            </RunContext.Provider>
           )}
           {drawerFolder !== null && shownTerminals && (
             <TerminalDrawer
