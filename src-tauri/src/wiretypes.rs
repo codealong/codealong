@@ -142,7 +142,7 @@ fn others() -> Vec<Pair> {
         of!(crate::training: Training),
         of!(crate::resets: Resets, ResetCredit, ResetUsed),
         of!(crate::signin: SignIn),
-        of!(crate::peers: DeviceView, DeviceScreen, ProjectThere),
+        of!(crate::peers: DeviceView, DeviceScreen, CutOff, ProjectThere),
         of!(
             crate::config: AccountCfg, ArchiveAction, ArchiveAuth, ArchiveOverview, ArchiveProjectStatus, ArchiveProvider, ArchiveRunSummary, ArchiveSessionResult, ArchiveTargetCfg, ArchiveTargetStatus, AsideCfg, AsideProfile, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg, ExperimentalCfg, GroupMemberCfg, OwnReviewsCfg, PagingCfg, Profile, ProjectArchiveCfg, ProjectCfg, PullRequestsCfg, RedactMode, RepoCfg, ReviewsCfg, ReviewsPatch,
             RoutingCfg, RoutingGroupCfg, SessionsCfg, SoundsCfg, TranscriptArchiveCfg, VoiceCfg

@@ -208,10 +208,13 @@ export function byHeading(a: SessionItem, b: SessionItem): number {
 /**
  * What a session's panel works through with ⌘⏎, `e` and ⌘]: the sessions listed that wait on you,
  * pinned ones too, Needs you then Your turn, each the longest wait first, as sorting by status
- * lists them and the queue goes through them (queue.ts `byPlace`). Snoozed ones wait their time.
+ * lists them and the queue goes through them (queue.ts `byPlace`). Snoozed ones wait their time,
+ * and one on a device that's away waits for it to be back: nothing can be done to it until then, as
+ * in the bar and the notch (devices.ts `floatingLanes`).
  */
 export function waitingQueue(rows: SessionItem[]): SessionItem[] {
-  return ATTENTION.filter((g) => g.queue).flatMap(({ statuses }) => rows.filter(inGroup(statuses)).sort(byGroupTime));
+  const reached = rows.filter((r) => r.lane.device?.online !== false);
+  return ATTENTION.filter((g) => g.queue).flatMap(({ statuses }) => reached.filter(inGroup(statuses)).sort(byGroupTime));
 }
 
 /**

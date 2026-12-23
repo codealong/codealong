@@ -29,14 +29,14 @@ afterEach(() => {
   globalThis.ResizeObserver = realResizeObserver;
 });
 
-function mount(device: DeviceView): HTMLButtonElement {
+function mount(device: DeviceView, short = false): HTMLButtonElement {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   cleanup = () => {
     act(() => root.unmount());
     host.remove();
   };
-  act(() => root.render(<MachineChip device={device} now={fx.NOW} />));
+  act(() => root.render(<MachineChip device={device} now={fx.NOW} short={short} />));
   const chip = host.querySelector<HTMLButtonElement>('.ca-devbadge')!;
   // jsdom lays nothing out, and the card closes beside what isn't on the page.
   chip.getClientRects = () => [new DOMRect(600, 20, 120, 22)] as unknown as DOMRectList;
@@ -82,6 +82,23 @@ describe('the machine a session is on', () => {
     expect(card()?.textContent).toContain('Connected on your tailnet');
     await click(chip);
     expect(card()).toBeNull();
+  });
+
+  it('says it’s away, and that it connects by itself, with a shorter name in a card, where its title needs the room', async () => {
+    const gone = mini({ online: false, via: null, screen: undefined, lastSeen: fx.NOW - 2 * 60_000 });
+    const chip = mount(gone);
+    expect([chip.className.includes('is-away'), chip.querySelector('.ca-devbadge-away')?.textContent]).toEqual([true, 'away']);
+    expect(chip.getAttribute('aria-label')).toContain('away');
+    await click(chip);
+    expect(card()?.textContent).toContain('Codealong keeps looking for it, and connects by itself.');
+    cleanup!();
+    const small = mount(gone, true);
+    expect(small.className).toContain('is-away');
+    expect(small.querySelector('.ca-devbadge-away')?.textContent).toBe('away');
+    expect(small.textContent!.length).toBeLessThan(chip.textContent!.length);
+    cleanup!();
+    // One that's there and forgot this one is connected: solid, and not away.
+    expect(mount(mini({ linkedBack: false })).className).not.toContain('is-away');
   });
 
   it('opens its screen where the engine says it is, and goes', async () => {

@@ -869,6 +869,20 @@ fn windows_read(name: &str) -> bool {
     name == api::BOT_CONVERSATION || terminals::TYPED.contains(&name) || (READS_TEXT.contains(&name) && ![api::SESSION_LISTEN, api::LISTENING_TAIL, HANDOFF].contains(&name))
 }
 
+/// What a page of a conversation says to another device it goes to: whether one asked from outside
+/// this machine's boundary groups could have it too. Only then does a Mac whose window reads it
+/// keep it for when this one's away (peers/kept.rs).
+pub(crate) const MAY_KEEP: &str = "mayKeep";
+
+/// `page`, for whoever asks `from`, with whether it `may` be kept there (`MAY_KEEP`) where that's
+/// another device.
+fn say_may_keep(mut page: Value, from: &From, may: bool) -> Value {
+    if let (From::Phone | From::Device, Some(m)) = (from, page.as_object_mut()) {
+        m.insert(MAY_KEEP.into(), Value::Bool(may));
+    }
+    page
+}
+
 /// Says in what another Mac is asked whether a window here asks it (`BY_WINDOW`), whatever the
 /// params that came with it said.
 fn say_whose(params: &mut Value, name: &str, from: &From) {
@@ -2503,6 +2517,69 @@ mod tests {
         assert_eq!(here_page.items.len(), 1);
         assert_eq!(here_page.items[0].session.excerpt.as_deref(), Some("Confidential Q4 merger plan"));
 
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// What another Mac reads of a conversation says whether it may keep it (`MAY_KEEP`): not one
+    /// of a session or a bot inside a boundary group, though its windows are let read that. Here
+    /// it isn't said, since nothing is kept.
+    #[test]
+    fn a_page_says_to_another_device_whether_it_may_be_kept_there() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-may-keep-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::a_page_says_to_another_device_whether_it_may_be_kept_there", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let accounts = ["work", "personal"].map(|name| serde_json::from_value(json!({ "name": name, "harness": "claude", "home": format!("~/{name}") })).unwrap());
+        let mut cfg = config::Config { accounts: accounts.into(), ..Default::default() };
+        cfg.routing.groups = vec![config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        }];
+        config::write(&cfg).unwrap();
+        // A session on each account, with a record, and a bot whose session it is.
+        let (mut sessions, mut listed) = (Vec::new(), Vec::new());
+        for account in ["work", "personal"] {
+            let dir = crate::util::home().join(account).join("projects/-x");
+            std::fs::create_dir_all(&dir).unwrap();
+            let said = json!({ "type": "user", "timestamp": "2026-12-06T12:00:00Z", "message": { "role": "user", "content": "Fix the retry" } });
+            std::fs::write(dir.join("s1.jsonl"), format!("{said}\n")).unwrap();
+            let s = crate::model::Session { cwd: "/x".into(), ..crate::model::Session::new(crate::model::Harness::Claude, account, "s1") };
+            let bot = crate::bots::Bot { id: format!("b-{account}"), slug: account.into(), name: account.into(), account: account.into(), ..Default::default() };
+            crate::bots::change_in(&config::support_dir(), |f| {
+                f.bots.push(bot.clone());
+                Ok(())
+            })
+            .unwrap();
+            listed.push(crate::bots::Item { bot, session: Some(s.key.clone()), kept: Some(s.key.clone()), n: 1, ..Default::default() });
+            sessions.push(s);
+        }
+        let engine = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/x", sessions)], bots: listed, ..Default::default() });
+
+        for (account, may) in [("work", false), ("personal", true)] {
+            let key = format!("claude:{account}:s1");
+            for (name, params) in [(api::SESSION_PAGE, json!({ "key": key })), (api::SESSION_NEWER, json!({ "key": key, "after": 0 })), (api::BOT_CONVERSATION, json!({ "bot": format!("b-{account}"), "limit": 0 }))] {
+                let read = answer(&engine, name, params.clone(), true).unwrap_or_else(|e| panic!("{name} {account}: {e}"));
+                assert_eq!(read[MAY_KEEP], json!(may), "{name} {account}");
+                let here = local(&engine, &From::Here, name, &key, params).unwrap();
+                assert!(here.get(MAY_KEEP).is_none(), "{name} {account}");
+            }
+        }
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 

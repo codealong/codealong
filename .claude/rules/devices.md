@@ -139,6 +139,25 @@ The feed is one for the whole Mac, its command included, so it's still veiled, a
 sessions are. A listening with another Mac's ear is held to the group as before (farear.rs
 `may_show`). Asked 2026-12-23: the boundary needn't hold between your own Macs' windows.
 
+## A conversation's last page, kept while its Mac is away
+
+`peers/kept.rs` keeps the newest page of each conversation a window here showed of another Mac's
+(`device-pages/<device short>/<digest>.json` beside config.toml), and `calls.rs` `newest_there` hands
+it to a window, never to the command, when the Mac can't be asked.
+
+- What may be kept is the other Mac's to say, with each page: `actions.rs` `MAY_KEEP` is whether one
+  asked from outside its boundary groups could have it. Without it (a build from before) nothing is
+  kept. A later answer that says no removes what was kept, and only an answer does: a group set up
+  while nobody reads the conversation here leaves its page until it's next read, or its session goes.
+- `prune_pages` runs as a feed is taken in and as a device is unlinked, here or from there. While a
+  device is still reading its own sessions (`loading`) what it lists says nothing, so none goes.
+- `Inner::kept` is locked before the state and never while the state is held.
+- The windows aren't told a page is a kept one: they show whatever is read while the device is away
+  as such (`src/away.ts` `awayOf`), and read on from its `after` once it's back.
+- `DeviceView::cut_off` says this machine is the one that's cut off, and only where that's sure:
+  iroh found no relay, or there's no iroh and Tailscale is missing or stopped, and no device is
+  connected. `linked_back` stays true until a new connection has said (`Conn::heard`).
+
 ## Listening with another Mac's ear
 
 A session on one Mac listens to a meeting heard by another (`crates/engine/src/farear.rs`,

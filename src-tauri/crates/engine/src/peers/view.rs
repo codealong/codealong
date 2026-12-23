@@ -100,6 +100,10 @@ pub struct DeviceView {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub delegation: bool,
+    /// While it's away, that this machine is the one that can't reach any other now, and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub cut_off: Option<CutOff>,
     /// Its sessions' terminals of Codealong's own show and take typing here, as on your phone
     /// (`proto::MAC_TERMINALS`, remote_terminals.rs).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -147,6 +151,33 @@ pub struct DeviceView {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_rev: u64,
+}
+
+/// Why this machine can't reach any other, whatever they're doing.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum CutOff {
+    /// Its devices are reached over its tailnet alone, which it isn't on.
+    Tailnet,
+    /// iroh reaches nothing from here.
+    Internet,
+}
+
+/// Whether this machine is the one that's cut off, for a device that isn't connected: only where
+/// what it reaches the others by says so, and never while one of them is connected (`any`), or
+/// before Tailscale or iroh has said how it is. Otherwise it's the other that's away.
+pub(super) fn cut_off(cfg: &DevicesCfg, tailscale: &str, tailnet_read: bool, iroh: &str, any: bool) -> Option<CutOff> {
+    if any || !cfg.enabled {
+        return None;
+    }
+    match (cfg.iroh, iroh) {
+        // It found no relay as it started, and nothing has come over the tailnet either.
+        (true, "offline") => Some(CutOff::Internet),
+        (true, "online" | "starting" | "off") => None,
+        // iroh is off, or didn't start.
+        _ => (cfg.tailscale && (tailscale == "missing" || (tailscale == "stopped" && tailnet_read))).then_some(CutOff::Tailnet),
+    }
 }
 
 /// A device's name and addresses on your tailnet, for opening its screen.
@@ -307,6 +338,7 @@ impl Inner {
             error: st.error.clone().or_else(|| st.personal.error.clone()).or_else(|| st.tailnet_error.clone()),
             load: None,
         };
+        let cut_off = cut_off(&st.cfg, tailscale, st.tailnet.is_some(), &st.iroh, !st.conns.is_empty());
         let view_of = |l: &Linked| {
             let conn = st.conns.get(&l.key);
             let cached = st.replicas.get(&l.key);
@@ -322,10 +354,12 @@ impl Inner {
                 remote_control: cached.is_some_and(|c| c.replica.device.remote_control),
                 app: conn.map(|c| c.app.clone()).or_else(|| cached.map(|c| c.replica.device.app.clone())).unwrap_or_default(),
                 delegation: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::DELEGATION)),
+                cut_off: cut_off.filter(|_| conn.is_none()),
                 terminals: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_TERMINALS)),
                 runs: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_RUN)),
                 screen: screen_of(l.tailnet, st.tailnet.as_ref()),
-                linked_back: conn.is_none_or(|c| c.linked_there),
+                // Not known until it has said (`Standing`), a moment after it connects.
+                linked_back: conn.is_none_or(|c| !c.heard || c.linked_there),
                 loading: cached.is_some_and(|c| c.replica.device.loading),
                 usage: cached.map(|c| c.display().usage.clone()).unwrap_or_default(),
                 kind: l.kind.clone().unwrap_or_else(|| peerproto::MAC.into()),

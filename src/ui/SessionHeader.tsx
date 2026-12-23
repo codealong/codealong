@@ -42,6 +42,7 @@
 // (the PRs, the todos, the sessions around it) it leaves out, and that line isn't there.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { awayActs, awayOf } from '../away';
 import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
 import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '../format';
@@ -535,9 +536,9 @@ function CameTree({
  *  for one there, with a card that opens its screen (MachineChip.tsx), a teammate's name for
  *  theirs, which opens nowhere here, else its places to open it in, or the one it lives in, none
  *  where it shows already. */
-function OpenSlot({ session: s, lane, device, targets, leads, shownHere, terminal, now, onOpen }: { session: Session; lane: Lane; device: SessionHeaderProps['device']; targets: Target[]; leads: string | null; shownHere: boolean; terminal: string; now: number; onOpen: (target: string) => void }) {
+function OpenSlot({ session: s, lane, device, targets, leads, shownHere, terminal, now, compact, onOpen }: { session: Session; lane: Lane; device: SessionHeaderProps['device']; targets: Target[]; leads: string | null; shownHere: boolean; terminal: string; now: number; compact?: boolean; onOpen: (target: string) => void }) {
   if (lane.teammate) return <TeammateBadge teammate={lane.teammate} />;
-  if (device) return <MachineChip device={device} now={now} />;
+  if (device) return <MachineChip device={device} now={now} short={compact} />;
   if (targets.length > 0) return <OpenInMenu targets={targets} defaultId={leads} onOpen={onOpen} size="sm" variant="secondary" />;
   if (shownHere) return null;
   return (
@@ -545,6 +546,14 @@ function OpenSlot({ session: s, lane, device, targets, leads, shownHere, termina
       {s.hosted ? 'Show in main window' : `Open in ${sessionPlace(s, terminal)}`}
     </Button>
   );
+}
+
+/** Since when it's been as its glyph says; for one at work on a device that can't be reached, that
+ *  it was, rather than a turn counting up that may be long over. */
+function sinceWords(s: Session, away: boolean, now: number): string {
+  if (s.status === 'working' && away) return 'Working when last seen';
+  if (s.status === 'working' && s.statusSince) return `For ${duration(s.statusSince, now)}`;
+  return agoPhrase(s.statusSince || s.lastActivity, now);
 }
 
 export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
@@ -582,7 +591,9 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // Your editor, which comes first of them, when it's shown where it lives.
   const leads = shownHere ? (folder.find((t) => t.id.startsWith('l|editor|'))?.id ?? null) : s.openTarget;
   // Its glyph beside the title says how it stands, so the line under it says only since when.
-  const since = s.statusSince ? (s.status === 'working' ? `For ${duration(s.statusSince, now)}` : agoPhrase(s.statusSince, now)) : agoPhrase(s.lastActivity, now);
+  // What it's doing on a device that can't be reached isn't known: it's as it was last heard of.
+  const away = awayOf(device);
+  const since = sinceWords(s, !!away, now);
   const snoozed = s.snoozedUntil ? ` · snoozed until ${snoozedWords(s, now)}` : '';
   const quiet = s.quiet ? ' · quiet' : '';
   const agentSeen = s.agentSeen ? ' · seen by its agent' : '';
@@ -615,7 +626,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       {s.orchestrator && !s.bot && <OrchestratorOf o={s.orchestrator} now={now} onShow={device ? undefined : onShowSchedule} />}
       {!s.orchestrator && !s.bot && !lineage?.from && !s.helper?.pr && schedule && <FromSchedule schedule={schedule} onShow={onShowSchedule} />}
       <div className="ca-sessinsp-top">
-        <SessionGlyph s={s} size={14} />
+        <SessionGlyph s={s} size={14} still={!!away} />
         <SessionEmblem emblem={s.emblem} of={s.key} size={20} />
         {naming ? (
           <NameField title={s.title} onDone={onRename} />
@@ -626,14 +637,14 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         )}
         {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
         <div className="ca-sessinsp-tools">
-          <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} onOpen={onOpen} />
+          <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} compact={compact} onOpen={onOpen} />
           {besideOpen}
           {toMain && (
             <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={`${toMain.label}: Codealong’s window comes forward on this session`} className="ca-sessinsp-tomain" onClick={toMain.run}>
               Main window
             </Button>
           )}
-          {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" title={keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}
+          {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" disabled={!!away} title={away ? awayActs(away) : keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}
           {onKeep && <Button variant="ghost" size="sm" icon="pin" aria-label="Keep on the desktop" title={keepTitle ?? 'Keep on the desktop: it stays up, here, until you close it. Dragging it by its header, or its edge to make it bigger, keeps it too.'} onClick={onKeep} />}
           {onPopOut && (
             <Button
@@ -723,7 +734,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         <InsightChips session={s} />
         <PeerTalkChips session={s} now={now} onShowSession={onShowSession} onSessionMenu={onSessionMenu} />
         <OtherOwnerChips session={s} prs={prs} todo={current} onShowSession={onShowSession} />
-        <SessionLabels session={s} relabel={actions?.relabel} adds={!compact && !lane.teammate} />
+        <SessionLabels session={s} relabel={away ? undefined : actions?.relabel} adds={!compact && !lane.teammate} />
         {!allTodos && current && (
           <button type="button" className="ca-sessinsp-todo" title={`${current.title || 'Untitled'} · ${TODO_WORD[current.status]}.${onShowTodo ? ' Show the todo.' : ''}`} onClick={() => onShowTodo?.(current)}>
             <TodoGlyph status={current.status} />

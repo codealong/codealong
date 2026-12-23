@@ -3,6 +3,9 @@
 // It opens at the newest and loads older pages as you scroll up, holding your place; new steps
 // come in at the bottom as the session goes on, and the view follows them while you're at the end,
 // stopping as soon as you scroll up, however little.
+// One on another of your devices stays as it was read while nothing reaches that (`away`), or as
+// this Mac kept its last page (peers/kept.rs), else as its last words, with a line at its end that
+// says so (AwayLine.tsx); it's read on from there once the device is back.
 // When a message was said shows under the last of a run of them, not each one, at its right,
 // with what's said of it (Writing, Taken back): your prompt, then the agent's reply, whose earlier
 // messages (between its tool calls) go without. A run ends where the speaker changes, at a note,
@@ -67,8 +70,9 @@
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
 // calls opens to show the ones it finds.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { delivered, inRecord } from '../ahead';
+import { earlierWords, type Away } from '../away';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
 import { putBack } from '../drafts';
@@ -80,6 +84,7 @@ import { rewindTitle } from './EditFrom';
 import { ImagesFrom } from './DescriptionEditor';
 import { PicturesFrom } from './awayPictures';
 import { FollowUpContext } from './Markdown';
+import { AwayLine, LastWords, useCutOff } from './AwayLine';
 import { GROWS_ITSELF, ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
 import { needOf } from '../lanes';
@@ -279,6 +284,42 @@ export function readAgain(failed: ReadFailed, machine: Pick<DeviceTag, 'online' 
   return { failed: { ...failed, away: false, tried: true }, again: true };
 }
 
+/** How many times a conversation's failed read (`failed`, the `failures`th) has been asked for
+ *  again: as its machine comes back (`readAgain`); as it goes away with nothing shown, for the page
+ *  this Mac kept, which the engine gives only then (peers/kept.rs); and with a reload. */
+function useReadAgain(key: string, failed: RefObject<ReadFailed | null>, failures: number, shown: RefObject<boolean>, machine: DeviceTag | undefined, isAway: boolean, reloads: number): number {
+  const [again, setAgain] = useState(0);
+  // Where its machine stands, not its tag, which is another object with each board; and after
+  // each failure, where it stood then.
+  const online = machine && machine.online && !isAway;
+  const seen = machine?.lastSeen ?? null;
+  useEffect(() => {
+    if (!failed.current) return;
+    const next = readAgain(failed.current, online === undefined ? undefined : { online, lastSeen: seen });
+    failed.current = next.failed;
+    if (next.again) setAgain((n) => n + 1);
+  }, [failed, failures, online, seen]);
+  // The kept page is owed once as the machine goes, whether the read then under way fails before
+  // the board says it's away or after. One opened while it's away was given what there is.
+  const wasAway = useRef(isAway);
+  const owed = useRef(false);
+  useEffect(() => {
+    owed.current = isAway && (owed.current || !wasAway.current);
+    wasAway.current = isAway;
+    // What failed as its connection went isn't news: the line at the end says why.
+    if (isAway) clearNotice(`conversation:${key}`);
+    if (!owed.current || !failed.current || shown.current) return;
+    owed.current = false;
+    setAgain((n) => n + 1);
+  }, [key, failed, failures, shown, isAway]);
+  // A reload (reload.ts) reads it again from the start when the last read failed, and otherwise
+  // what's new since (`askNewer`), which leaves the view where it is.
+  useEffect(() => {
+    if (failed.current) setAgain((n) => n + 1);
+  }, [failed, reloads]);
+  return again;
+}
+
 interface SessionThreadProps {
   session: Session;
   now: number;
@@ -289,6 +330,9 @@ interface SessionThreadProps {
   /** The machine it's on, when that's another one (its lane's `device`): a read that failed while
    *  it was away is read again once it's back (`readAgain`). */
   machine?: DeviceTag;
+  /** Why nothing reaches that machine now (away.ts), null while it can be reached: what was read
+   *  stays, or its last page this Mac kept (peers/kept.rs), with a line under it that says so. */
+  away?: Away | null;
   /** Once the first page is laid out, or the record couldn't be read: the peek shows then. */
   onLoaded?: () => void;
   /** The panel's reply area shows what the session waits on (Allow and Deny, or where to answer
@@ -323,11 +367,14 @@ interface SessionThreadProps {
 
 const NO_NOTES: readonly ThreadNote[] = [];
 
-export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind, notes = NO_NOTES, you = 'You' }: SessionThreadProps) {
+export function SessionThread({ session: s, now, onOpen, fallback, machine, away = null, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind, notes = NO_NOTES, you = 'You' }: SessionThreadProps) {
   const [items, setItems] = useState<TranscriptItem[]>([]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
   const [before, setBefore] = useState<number | null>(null);
+  // Where pages further back are read from: none while its machine, which has them, is away.
+  const { isAway, awayNow, cut } = useCutOff(away);
+  const more = isAway ? null : before;
   // `before` as soon as it's set, for laying out pages that must begin where the last ones did.
   const shownBefore = useRef<number | null>(null);
   const placeBefore = useCallback((at: number | null) => {
@@ -335,12 +382,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     setBefore(at);
   }, []);
   // Why the last read failed: shown in the conversation's place when there's nothing else to show.
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ why: string; away: boolean } | null>(null);
   // That read, while no read since has worked, how many have failed, and the reads asked again
   // for it (`readAgain`).
   const failed = useRef<ReadFailed | null>(null);
   const [failures, setFailures] = useState(0);
-  const [again, setAgain] = useState(0);
+  const reloads = useReloads();
+  const again = useReadAgain(s.key, failed, failures, shown, machine, isAway, reloads);
   const [loaded, setLoaded] = useState(false);
   const after = useRef(0);
   const loading = useRef(false);
@@ -493,9 +541,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         loading.current = false;
         failed.current = { at, away: false, tried: failed.current?.tried ?? false };
         setFailures((n) => n + 1);
-        setError(errorText(e));
+        setError({ why: errorText(e), away: awayNow.current });
         setLoaded(true);
-        if (shown.current) reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read “${title.current}” again; what was read before stays`, e));
+        // Away, the line at the end says why, and nothing's wrong with the conversation.
+        if (shown.current && !awayNow.current) reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read “${title.current}” again; what was read before stays`, e));
       });
     // The prompt before the first page, read back a page at a time.
     const lookBack = async (read: number, at: number | null) => {
@@ -511,31 +560,14 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         at = p.before;
       }
     };
-  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, orchestratingNow]);
-
-  // Where its machine stands, not its tag, which is another object with each board; and after
-  // each failure, where it stood then.
-  const online = machine?.online;
-  const seen = machine?.lastSeen ?? null;
-  useEffect(() => {
-    if (!failed.current) return;
-    const next = readAgain(failed.current, online === undefined ? undefined : { online, lastSeen: seen });
-    failed.current = next.failed;
-    if (next.again) setAgain((n) => n + 1);
-  }, [failures, online, seen]);
-  // A reload (reload.ts) reads it again from the start when the last read failed, and otherwise
-  // what's new since (below), which leaves the view where it is.
-  const reloads = useReloads();
-  useEffect(() => {
-    if (failed.current) setAgain((n) => n + 1);
-  }, [reloads]);
+  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, orchestratingNow, awayNow]);
 
   const loadOlder = useCallback(() => {
-    if (loading.current || before == null || !current) return;
+    if (loading.current || more == null || !current) return;
     loading.current = true;
     const read = reading.current;
     const el = scroller.current;
-    const at = before;
+    const at = more;
     pageAt(s.key, at)
       .then((p) => {
         if (read !== reading.current) return;
@@ -549,7 +581,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         if (read === reading.current) loading.current = false;
         seeking.current = null;
       });
-  }, [s.key, before, current, pageAt, placeBefore]);
+  }, [s.key, more, current, pageAt, placeBefore]);
 
   /** Lays out pages read back from where the ones shown begin, nearest first, in one go: the way
    *  back to what ⌘F found. Not while a page is on its way in, which would come in twice. */
@@ -601,11 +633,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         const fresh = new Set(p.items.map((it) => it.cursor));
         setItems((old) => [...old.filter((it) => !fresh.has(it.cursor)), ...p.items]);
       })
-      .catch((e: unknown) => says() && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${title.current}”; it’s asked again as the session goes on`, e)));
-  }, [askStream, follows, title]);
+      .catch((e: unknown) => says() && !awayNow.current && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${title.current}”; it’s asked again as the session goes on`, e)));
+  }, [askStream, follows, title, awayNow]);
+  // And once its machine is back, whatever its feed says changed: what was kept here can be from
+  // long before it went.
   useEffect(() => {
-    if (loaded && !error && current) askNewer();
-  }, [s.lastActivity, s.status, loaded, error, current, askNewer, reloads]);
+    if (loaded && !error && current && !isAway) askNewer();
+  }, [s.lastActivity, s.status, loaded, error, current, isAway, askNewer, reloads]);
   // A panel gone asks nothing more.
   useEffect(() => () => void (newer.current = newerReads('')), []);
 
@@ -622,9 +656,17 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (el.scrollHeight <= el.clientHeight + NEAR_TOP) loadOlder();
   }, [loadOlder, toEnd]);
   useLayoutEffect(place, [items, place]);
+  // Its machine back, the pages before come in above, where you were at the top of what was kept.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (cut && !isAway && el && el.scrollTop < NEAR_TOP) loadOlder();
+  }, [cut, isAway, loadOlder]);
 
   // A read that failed takes the conversation's place only when there's nothing of it to keep.
   const failedView = error !== null && items.length === 0;
+  // With its machine away, or just back and not read yet, that's its last words, which the board
+  // has, and no failure.
+  const lastWords = failedView && (isAway || error.away);
 
   // An image in a prompt takes its room when it loads, after the view was placed, as the pictures
   // and films a call sent you do. One that loads while you're at the end keeps you there, and one
@@ -731,7 +773,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (!el) return;
     const to = promptsIn(el).find((p) => p.key === key);
     if (to) return bringUp(el, to);
-    if (before == null) return;
+    if (more == null) return;
     seeking.current = { key };
     loadOlder();
   };
@@ -749,7 +791,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const from = was ? was.at : dir < 0 && atEnd.current ? Infinity : el.scrollTop + pad;
     const to = dir < 0 ? prompts.filter((p) => p.at < from - 2).pop() : prompts.find((p) => p.at > from + 2);
     if (!to) {
-      if (dir < 0 && before != null) {
+      if (dir < 0 && more != null) {
         seeking.current = { key: null };
         loadOlder();
         return;
@@ -876,6 +918,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const el = scroller.current;
     if (el && follows()) toEnd(el);
   }, [toEnd, follows]);
+  // So does the line that says its machine is away (AwayLine.tsx), as it comes and goes.
+  useLayoutEffect(follow, [isAway, follow]);
   // A message you just sent, or one queued, brings the view to the end, wherever you'd scrolled.
   const yours = showing.length + queued.length;
   const shownSends = useRef(0);
@@ -913,7 +957,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const toolOutputLoader = useToolOutputLoader(s.key);
 
   // ⌘F finds in it as in the rest of the window, and in its pages further back (ThreadFind.tsx).
-  useThreadFind({ key: s.key, scroller, roots: FIND_IN, ready: loaded && current, read: reading.current, before, pageAt, show }, find);
+  useThreadFind({ key: s.key, scroller, roots: FIND_IN, ready: loaded && current, read: reading.current, before: more, pageAt, show }, find);
 
   const renderRow = (r: ThreadRow): ReactNode => {
     if (r.kind === 'turn') return <TurnFoldView key={r.id} row={r} renderRow={renderRow} />;
@@ -970,10 +1014,16 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? you : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
   };
 
+  if (lastWords)
+    return (
+      <LastWords session={s} away={away} reading={!loaded} now={now}>
+        {notes.map((n) => n.node)}
+      </LastWords>
+    );
   if (failedView) {
     return (
       <div className="ca-thread is-fallback">
-        <p className="ca-empty">{error}</p>
+        <p className="ca-empty">{error.why}</p>
         {fallback}
         {/* What the team said about it, which needs none of its record. */}
         {notes.map((n) => n.node)}
@@ -987,7 +1037,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
           <PicturesFrom.Provider value={shortOf(s.key) ? s.key : null}>
           <ThreadToolOutput.Provider value={toolOutputLoader}>
             <ThreadGrows.Provider value={grew}>
-            <div className="ca-thread" ref={scroller} onScroll={onScroll}>
+            <div className={cx('ca-thread', cut && 'is-away')} ref={scroller} onScroll={onScroll}>
               {/* Takes no room: it floats over the top of the view while it has a prompt to show. */}
               <div className="ca-thread-pin">
                 {pinned && (
@@ -1006,7 +1056,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               </div>
               {!loaded && <Reading what="Reading the conversation…" place="session" late />}
               {/* The start of the session says itself: the first prompt is at the top. */}
-              {loaded && before != null && <div className="ca-thread-start">Loading earlier…</div>}
+              {loaded && before != null && <div className="ca-thread-start">{earlierWords(away)}</div>}
               <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} loaded={loaded} render={renderRow} />
               {/* Opening a session Codealong runs itself shows this conversation again: there's
                   nowhere else to look for the message. */}
@@ -1018,7 +1068,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                 active={live}
                 recorded={recorded}
                 now={now}
-                label={s.status === 'working' ? 'Writing' : undefined}
+                label={s.status === 'working' && !away ? 'Writing' : undefined}
                 who={s.account}
                 // Yours on their way are above it.
                 head={startsRun ? now : undefined}
@@ -1029,13 +1079,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {/* Not for one gone silent, which its header speaks for. One that waits on a command
                   you allowed in your terminal, or whose turn is over and waits on a command it left
                   running in the background, says what it waits on. */}
-              {loaded && <SessionActivity session={s} tips={tips} reply={reply} pending={pending != null} onGrow={follow} />}
+              {loaded && !away && <SessionActivity session={s} tips={tips} reply={reply} pending={pending != null} onGrow={follow} />}
               {/* Not for a reply that asks you something: its excerpt is the reply's own question
                   (board.rs `needs_your_answer`), which ends the conversation just above. Nor while
                   the box below shows a call, which says what this would: a harness can hold back
                   the call until it's answered (Claude Code writes a question to its record only
                   then), so the conversation has no line for the box to stand in for. */}
-              {s.status === 'needs' && !pending && s.excerpt && !s.asks && !shownBelow && (
+              {s.status === 'needs' && !pending && s.excerpt && (!s.asks || away) && !shownBelow && (
                 <div className="ca-thread-tool is-asks">
                   <div className="ca-thread-askrow">
                     <span>
@@ -1052,8 +1102,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                   </div>
                 </div>
               )}
+              {loaded && <AwayLine away={away} shown="page" working={s.status === 'working'} now={now} />}
               {/* After the turn that's running, which they wait on. */}
-              <QueuedMessagesList session={s} queue={queue} now={now} answeredBelow={answeredBelow} onMenu={onMenu} />
+              <QueuedMessagesList session={s} queue={queue} now={now} answeredBelow={answeredBelow} away={away} onMenu={onMenu} />
             </div>
           </ThreadGrows.Provider>
           </ThreadToolOutput.Provider>

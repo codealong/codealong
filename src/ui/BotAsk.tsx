@@ -426,9 +426,10 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
   );
 }
 
-/** Inline ask entry inside `BotConversation`: open asks point to the docked tray below; settled
- *  asks collapse to a quiet expandable `ToolLine`-style row. */
-export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'name' | 'archivedAt'>; row: Extract<BotRow, { kind: 'ask' }>; now: number }) {
+/** Inline ask entry inside `BotConversation`: open asks point to the docked tray below, which isn't
+ *  there while the bot's device is `away`; settled asks collapse to a quiet expandable
+ *  `ToolLine`-style row. */
+export function BotAskInline({ bot, row, now, away = false }: { bot: Pick<BotItem, 'id' | 'name' | 'archivedAt'>; row: Extract<BotRow, { kind: 'ask' }>; now: number; away?: boolean }) {
   const { ask, status } = row;
   const key = askKeyOf(ask);
   useBotAskDrafts(bot.id, status === 'open' ? [key] : []);
@@ -453,9 +454,13 @@ export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'nam
         <span className="ca-botask-dot">·</span>
         <span className="ca-botask-conv-count">{qs[0]?.multiSelect ? 'Pick any' : '1 question'}</span>
         <span className="ca-botask-dot">·</span>
-        <button type="button" className="ca-botask-conv-open" onClick={focusAsk}>
-          {drafted.size > 0 ? 'Open · draft saved · answer below ↓' : 'Open · answer below ↓'}
-        </button>
+        {away ? (
+          <span className="ca-botask-conv-count">Open</span>
+        ) : (
+          <button type="button" className="ca-botask-conv-open" onClick={focusAsk}>
+            {drafted.size > 0 ? 'Open · draft saved · answer below ↓' : 'Open · answer below ↓'}
+          </button>
+        )}
         {age && (
           <span className="ca-botask-conv-age" title={absolute(ask.at)}>
             {age}
@@ -490,9 +495,11 @@ export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'nam
         </div>
       )}
       <AskAbout about={ask.about} compact={false} />
-      <button type="button" className="ca-botask-conv-open" onClick={focusAsk}>
-        {drafted.size > 0 ? `Open · ${drafted.size} of ${qs.length} answered · answer below ↓` : 'Open · answer below ↓'}
-      </button>
+      {!away && (
+        <button type="button" className="ca-botask-conv-open" onClick={focusAsk}>
+          {drafted.size > 0 ? `Open · ${drafted.size} of ${qs.length} answered · answer below ↓` : 'Open · answer below ↓'}
+        </button>
+      )}
     </div>
   );
 }

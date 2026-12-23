@@ -321,6 +321,9 @@ describe('waitingQueue', () => {
     const later = item('later', at(24, 12), 'needs', at(24, 11), at(24, 10));
     rows.push({ ...later, session: { ...later.session, snoozedUntil: at(24, 18) } });
     expect(waitingQueue(rows).map((r) => r.session.key)).toEqual(['failed', 'blocked', 'turn-old', 'turn-new']);
+    // Nothing can be done to one on a Mac that's away, which the bar and the notch leave out too.
+    const on = (r: SessionItem, online: boolean): SessionItem => ({ ...r, lane: { ...r.lane, device: { short: 'mini', name: 'Mac mini', color: 'teal', online, lastSeen: null } } });
+    expect(waitingQueue(rows.map((r) => (r.session.key === 'blocked' ? on(r, false) : r.session.key === 'turn-old' ? on(r, true) : r))).map((r) => r.session.key)).toEqual(['failed', 'turn-old', 'turn-new']);
   });
 });
 

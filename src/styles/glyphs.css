@@ -41,6 +41,9 @@
   .ca-g-arc { display: none; animation: none; }
   .ca-g-half { display: inline; }
 }
+/* Working when last heard of, on a device that can't be reached (away.ts). */
+.ca-glyph.is-still .ca-g-arc { display: none; }
+.ca-glyph.is-still .ca-g-half { display: inline; }
 
 /* A todo's box: square, so it never reads as a session's round status glyph. */
 .ca-todoglyph {

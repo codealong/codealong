@@ -5,6 +5,7 @@
 
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { fromCodealong, heldWords, steerAhead, unqueueAhead, useAhead, type Ahead } from '../ahead';
+import { awayActs, type Away } from '../away';
 import type { MenuSpec } from '../contextMenu';
 import { addToDraft } from '../drafts';
 import { editsHeld, removesHeld, sendsHeldNow } from '../harness';
@@ -128,23 +129,27 @@ export interface QueuedMessagesListProps {
   queue: SessionQueueState;
   now: number;
   answeredBelow?: boolean;
+  /** Why nothing reaches its device, which holds them: nothing's done to them until it's back. */
+  away?: Away | null;
   onMenu?: (items: MenuSpec) => void;
 }
 
 /** Held messages waiting on `session`'s running turn, with Send now, Edit and Remove controls,
  *  and recovery when a removal fails after the message left the queue. */
-export function QueuedMessagesList({ session: s, queue, now, answeredBelow = false, onMenu }: QueuedMessagesListProps) {
-  const { sends, queued, removing, aside, unheld, steer, unqueue, edit, clearUnheld } = queue;
+export function QueuedMessagesList({ session: s, queue, now, answeredBelow = false, away = null, onMenu }: QueuedMessagesListProps) {
+  const { sends, queued, aside, unheld, steer, unqueue, edit, clearUnheld } = queue;
   // Hosted ACP sessions hold their queue in Codealong until the current turn ends
   // (never between steps, and without Claude Code's terminal give-all-back quirk).
   const queueHarness = s.hosted ? null : s.harness;
+  const removing = queue.removing || !!away;
+  const says = (does: string) => (away ? awayActs(away) : does);
   return (
     <>
       {queued.map((m) => {
         const words = heldWords(sends, m);
         const noEdit = uneditable(words, aside);
-        const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(queueHarness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
-        const remove = <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />;
+        const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={says(sendsHeldNow(queueHarness))} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
+        const remove = <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={says(removesHeld(queueHarness))} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />;
         const why = unheld?.id === m.id && (
           <div className="ca-thread-askrow" role="alert">
             <span>{unheld.why}</span>
@@ -194,7 +199,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
               (s.steerable || s.hosted) && (
                 <span className="ca-thread-heldacts">
                   {sendNow}
-                  {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(queueHarness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
+                  {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={says(noEdit ?? editsHeld(queueHarness))} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
                   {remove}
                 </span>
               )

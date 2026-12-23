@@ -12,9 +12,9 @@
 // shortcuts (⌘. or Escape twice within `STOP_AGAIN_MS`), suggested replies (`SuggestedReplies`),
 // and mid-turn send-now (`⌃⏎`).
 
-
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
+import { awayOf } from '../away';
 import { shortOf } from '../devices';
 import { refreshTheirs } from '../terminals';
 import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, setSessionDoneAfter, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
@@ -31,7 +31,7 @@ import { switchPlacesFor, type PlaceSwitch } from '../switchPlace';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
-import type { Attachment, DeviceTag, Sent, Session, StartPlace } from '../types';
+import type { Attachment, DeviceView, Sent, Session, StartPlace } from '../types';
 import { bangCommand } from './RunButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { ModeLabel, ModeMenu, nextMode } from './ModeLabel';
@@ -50,10 +50,11 @@ import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
 import { useKeysAlways } from '../keysShown';
 import { Approval, type CallKeys } from './SessionApproval';
+import { SessionAwayFoot } from './AwayBox';
 import { DeviceBadge } from './DeviceBadge';
 import { HostAppFoot } from './HostAppBits';
-import { asideHint, asideTitle, SendButton, sendTitle, TalkButton } from './SendButton';
-import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+import { asideTitle, SendButton, sendTitle, TalkButton } from './SendButton';
+import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
 export { asideHint, asideTitle, sendTitle, TalkButton } from './SendButton';
 
@@ -70,9 +71,8 @@ const STOP_WAIT_MS = 8000;
 /** How long after an Escape in the box a second one stops its turn. */
 const STOP_AGAIN_MS = 2000;
 
-
-/** What the box says of the device a session runs on (DeviceBadge.tsx). */
-type DeviceBadgeTag = Pick<DeviceTag, 'name' | 'color' | 'online' | 'lastSeen'>;
+/** What the box says of the device a session runs on (DeviceBadge.tsx), and whether it's reached. */
+type DeviceBadgeTag = Pick<DeviceView, 'name' | 'color' | 'online' | 'lastSeen' | 'linkedBack' | 'cutOff'>;
 
 interface ComposerProps {
   session: Session;
@@ -86,7 +86,8 @@ interface ComposerProps {
   /** The box is the side conversation's whatever shows: it's in the side conversation's own
    *  window (`SideReply`). */
   onlyAside?: boolean;
-  /** While a bot reconnects, let typing continue without acting on its old session. */
+  /** While a bot reconnects, or nothing reaches its device (AwayBox.tsx), let typing continue
+   *  without acting on its session. */
   draftOnly?: boolean;
   /** The session waits on you (Approval above says for what): what you write waits too. */
   waiting?: boolean;
@@ -140,7 +141,6 @@ interface ComposerProps {
   above?: ReactNode;
 }
 
-
 /** What the box has to say: how something done in it went, or what what's typed will do; or, with
  *  `keys`, only the keys that aren't a chat box's usual ones, which only a window that says its
  *  keys on a strip shows (`ComposerProps.sayKeys`). With `attn`, what the next key does, in amber. */
@@ -153,7 +153,6 @@ interface BoxSays {
   keysOnly?: boolean;
   attn?: boolean;
 }
-
 
 /** Stop control shared by a session's composer and its open side conversation: tracks `stopping`
  *  (with `STOP_WAIT_MS` timeout), double-Escape arming (`STOP_AGAIN_MS`), and the window-wide `⌘.`
@@ -259,6 +258,7 @@ function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) =>
 }
 
 function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside = false, draftOnly, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
+  const away = awayOf(machine);
   // A side conversation shows above the box, in this window and every other, so the box is its.
   const aside = useAside(s.key) || onlyAside;
   // Out in a window of its own, where what's asked of it here shows.
@@ -750,7 +750,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const mentionKey = mention ? `${mention.start}:${mention.name}` : null;
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const [picked, setPicked] = useState(0);
-  const listing = options.length > 0 && closedFor !== mentionKey;
+  const listing = !away && options.length > 0 && closedFor !== mentionKey;
   const at = Math.min(picked, options.length - 1);
   /** Finishes the name at the caret as the option's, with the cursor after it. */
   const complete = (o: SlashOption) => {
@@ -911,13 +911,13 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           ref={box}
           value={text}
           lines={LINES}
-          hint={aside ? asideHint(sideRun.running, keysAlways) : denies === 'question' ? `Or decline it, and write to ${s.account} instead` : denies ? `Or deny it, and tell ${s.account} what to do instead` : replyPlaceholder(s, terminal, way, resumeWhere) + (canStop && keysAlways ? keysIn(' · esc twice or ⌘. stops its turn') : '')}
+          hint={boxHint(s, replyPlaceholder(s, terminal, way, resumeWhere), { away, side: aside ? { running: sideRun.running, keys: keysAlways } : null, denies, stops: canStop && keysAlways })}
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart);
             setPicked(0);
             setEscaped(false);
-            if (note && !note.error) setNote(null);
+            if (note && (!note.error || away)) setNote(null);
           }}
           onSelect={(e) => { setCaret(e.currentTarget.selectionStart); team.onSelect(e); }}
           onBlur={() => { setEscaped(false); team.close(); }}
@@ -1039,7 +1039,8 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           onPaste={paste}
           aria-label={aside ? `Question on the side about ${s.title}` : `Message to ${s.title}`}
         />
-        <div className="ca-composer-footrow" inert={draftOnly}>
+        {away && machine && <SessionAwayFoot away={away} session={s} account={account} machine={machine} place={aside ? null : place} drafted={!empty} problem={note?.error ? note.text : null} box={box} onFailed={(text) => setNote({ text, error: true })} />}
+        {!away && <div className="ca-composer-footrow" inert={draftOnly}>
           {/* What the next Escape does takes this room for the moment it shows, so it reads whole
               in a narrow box, where the note gets only what's left between. */}
           {!saying?.attn && (
@@ -1123,7 +1124,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               }}
             />
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -1176,7 +1177,8 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
+export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly: reconnecting, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
+  const draftOnly = reconnecting || !!awayOf(device);
   const waiting = !draftOnly && !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
   const [call, setCall] = useState<CallKeys | null>(null);

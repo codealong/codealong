@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { editFile, fileText, revealFile, showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
+import { awayHint, awayOf, type Away } from '../away';
 import { closeBotDialog } from '../botDialog';
 import { botActions, botHandle, botPicked, botPlaces, BOT_PREFIX, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
 import { onDraftChange, readDraft, writeDraft } from '../drafts';
@@ -24,6 +25,9 @@ import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import type { Attachment, Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
+import { AwayFoot } from './AwayBox';
+import { AwayLine } from './AwayLine';
+import { DeviceBadge } from './DeviceBadge';
 import { AttachmentStrip } from './DescriptionEditor';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -321,8 +325,9 @@ function useBotDraft(draftKey: string, box: RefObject<HTMLTextAreaElement | null
  *  sessions starts from, so a pick here is saved to it (bots.ts `setBot`), as its settings would.
  *  A pasted or dropped screenshot or file waits in the strip over the words, as in a session's
  *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
- *  it hands a session's. */
-function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report; autoFocus?: boolean }) {
+ *  it hands a session's. While nothing reaches the device it's on (`away`) it keeps what's written
+ *  (AwayBox.tsx). */
+function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { bot: BotItem; device?: DeviceView | null; away: Away | null; usage: Usage[]; lanes: Lane[]; now: number; report: Report; autoFocus?: boolean }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const field = useRef<HTMLDivElement>(null);
   const { text, attached, sending, setText, removeAttachment, mergeAttached, startSend } = useBotDraft(`${BOT_PREFIX}${bot.id}`, box);
@@ -364,7 +369,7 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
     setPicks((p) => picksMade(p, bot, change));
   };
   const send = () => {
-    if (!message || sending) return;
+    if (!message || sending || away) return;
     const inflight = startSend();
     sendToBot(bot, message).then(
       () => {
@@ -386,7 +391,7 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
           className="ca-botbox-text"
           lines={8}
           value={text}
-          hint={`Write to ${bot.name} to start its session`}
+          hint={away ? awayHint(away, false) : `Write to ${bot.name} to start its session`}
           aria-label={`Write to ${bot.name}`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -399,7 +404,8 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
           }}
           onPaste={paste}
         />
-        <div className="ca-composer-footrow">
+        {away && <AwayFoot away={away} drafted={!!message} who={<span className="ca-boxplace ca-botbox-who">{botHandle(bot)}</span>} on={device && <DeviceBadge device={device} now={now} />} box={box} onFailed={(why) => report.error(why)} />}
+        {!away && <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
             {!bot.id.startsWith('@') && <BoxMenu
               kind="place"
@@ -441,7 +447,7 @@ function BotBox({ bot, usage, lanes, now, report, autoFocus }: { bot: BotItem; u
               <Icon name="arrow-up" size={16} stroke={2} />
             </button>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -489,7 +495,8 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
   if (bot.archivedAt != null) return <ArchivedBotPanel bot={bot} archivedAt={bot.archivedAt} schedules={schedules} now={now} report={report} queue={queue} hotkeys={hotkeys} onMenu={onMenu} />;
   const acts = botActions(bot, report, onEdit);
   const said = noSessionWords(bot, now);
-  const unavailable = replyUnavailable(device, true);
+  const away = awayOf(device);
+  const unavailable = away ? null : replyUnavailable(device, true);
   return (
     <aside className="ca-insp ca-sessinsp ca-botinsp" aria-label={`The bot ${bot.name}`}>
       <QueueStrip
@@ -537,19 +544,20 @@ export function BotPanel({ bot, session, lane, device, schedules, now, usage, la
       </header>
       {/* Its conversation lasts across its sessions, and shows while it has none. */}
       {bot.said != null ? (
-        <BotConversation online={device?.online} bot={bot} session={null} now={now} />
+        <BotConversation away={away} bot={bot} session={null} now={now} />
       ) : (
         <div className="ca-thread ca-botinsp-empty">
           <p className="ca-botinsp-said">{bot.starting ? 'Its session is starting.' : 'No session yet: what you write below starts one, from its standing prompt and notes.'}</p>
           {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
+          <AwayLine away={away} shown="page" now={now} />
         </div>
       )}
       {unavailable ? (
         <p className="ca-sessinsp-remote" role="status">{unavailable}</p>
       ) : (
         <>
-          <BotAskOver bot={bot} now={now} />
-          <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} autoFocus={autoFocus} />
+          {!away && <BotAskOver bot={bot} now={now} />}
+          <BotBox bot={bot} device={device} away={away} usage={usage} lanes={lanes} now={now} report={report} autoFocus={autoFocus} />
         </>
       )}
     </aside>

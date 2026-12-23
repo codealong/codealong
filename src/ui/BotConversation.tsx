@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { delivered } from '../ahead';
+import { earlierWords, type Away } from '../away';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
 import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
@@ -19,6 +20,7 @@ import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
+import { AwayLine, saidAt, useCutOff } from './AwayLine';
 import { BotAskInline } from './BotAsk';
 import { inline, Markdown } from './Markdown';
 import { BotTeammates } from './BotTeammates';
@@ -40,7 +42,9 @@ export function revealSessionKey(key: string, lane: string | null | undefined, w
 }
 
 export interface BotConversationProps {
-  online?: boolean;
+  /** Why nothing reaches the device it's on (away.ts): what was read stays, or its last page this
+   *  Mac kept (peers/kept.rs), with a line under it that says so. */
+  away?: Away | null;
   bot: BotItem;
   /** Its session now, none while it has none. */
   session: Session | null;
@@ -53,15 +57,13 @@ export interface BotConversationProps {
   onOpen?: () => void;
 }
 
-export function BotConversation({ bot, session, online, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
+/** What's read of a bot's conversation, for the bot shown now, why the last read didn't work, unless
+ *  its device was away, and the way to a page further back, `adding` being heard as that goes in. */
+function useBotPages(bot: BotItem, isAway: boolean, awayNow: { readonly current: boolean }, adding: () => void) {
   const [shown, setShown] = useState<BotShown | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  // Whether the view is at its end, where what's added brings it along; and how tall it was before
-  // a page further back went in ahead of it, which keeps what was in view where it was.
-  const atEnd = useRef(true);
-  const before = useRef<number | null>(null);
-  // Its last page, read again as it's added to (`said`, which the server watches).
+  const [failed, setFailed] = useState<{ why: string; away: boolean } | null>(null);
+  // Its last page, read again as it's added to (`said`, which the server watches), as its device
+  // goes away, for the page this Mac kept, and as it comes back.
   useEffect(() => {
     let live = true;
     botConversation(bot.id, null, BOT_PAGE).then(
@@ -70,23 +72,33 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
         setShown((was) => withTail(was, bot.id, page));
         setFailed(null);
       },
-      (e: unknown) => live && setFailed(String(e)),
+      (e: unknown) => live && setFailed({ why: String(e), away: awayNow.current }),
     );
     return () => {
       live = false;
     };
-  }, [bot.id, bot.said, online]);
+  }, [bot.id, bot.said, isAway, awayNow]);
   const readEarlier = () => {
     if (!shown) return;
     botConversation(bot.id, shown.start, BOT_PAGE).then(
       (page) => {
-        before.current = scroller.current?.scrollHeight ?? null;
+        adding();
         setShown((was) => (was && was.bot === bot.id ? withEarlier(was, page) : was));
       },
-      (e: unknown) => setFailed(String(e)),
+      (e: unknown) => setFailed({ why: String(e), away: awayNow.current }),
     );
   };
-  const mine = shown?.bot === bot.id ? shown : null;
+  return { mine: shown?.bot === bot.id ? shown : null, failed, readEarlier };
+}
+
+export function BotConversation({ bot, session, away = null, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
+  const { isAway, awayNow, cut } = useCutOff(away);
+  const scroller = useRef<HTMLDivElement>(null);
+  // Whether the view is at its end, where what's added brings it along; and how tall it was before
+  // a page further back went in ahead of it, which keeps what was in view where it was.
+  const atEnd = useRef(true);
+  const before = useRef<number | null>(null);
+  const { mine, failed, readEarlier } = useBotPages(bot, isAway, awayNow, () => (before.current = scroller.current?.scrollHeight ?? null));
   const entries = mine?.entries ?? NONE;
   const queue = useQueuedMessages(session, { userOnly: true });
   const { visibleSends } = queue;
@@ -105,7 +117,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
     if (el && before.current != null) el.scrollTop += el.scrollHeight - before.current;
     before.current = null;
     follow();
-  }, [entries, queue.unheld, follow]);
+  }, [entries, queue.unheld, isAway, follow]);
   const shownSends = useRef(0);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -121,7 +133,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
   return (
     <div
       ref={scroller}
-      className="ca-thread ca-botconv"
+      className={cx('ca-thread', 'ca-botconv', cut && 'is-away')}
       role="log"
       aria-label={`Your conversation with ${bot.name}`}
       onScroll={(e) => {
@@ -129,32 +141,62 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
     >
-      {!!mine && mine.start > 0 && (
-        <button type="button" className="ca-linkbtn ca-botconv-earlier" onClick={readEarlier}>
-          Earlier in the conversation
-        </button>
-      )}
-      {failed && (
-        <p className="ca-botconv-failed" role="alert">
-          Codealong couldn’t read the conversation: {failed}
-        </p>
-      )}
+      {!!mine && mine.start > 0 && <Earlier away={away} onRead={readEarlier} />}
+      {failed && <Unread failed={failed} away={away} session={session} shown={!!mine} now={now} />}
       {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
       {rows.map((r) => (
-        <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
+        <Row key={rowKey(r)} row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
       ))}
       {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
-      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
-      {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} />}
+      {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
+      {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
+      {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}
     </div>
   );
+}
+
+/** The way to the page before what shows, or that it's on its device, which can't be asked now. */
+function Earlier({ away, onRead }: { away: Away | null; onRead: () => void }) {
+  if (away) return <div className="ca-thread-start">{earlierWords(away)}</div>;
+  return (
+    <button type="button" className="ca-linkbtn ca-botconv-earlier" onClick={onRead}>
+      Earlier in the conversation
+    </button>
+  );
+}
+
+/** The conversation couldn't be read: why, or while its device is away, and as it's read once that's
+ *  back, the last words of its `session`, which the board has. What was read already (`shown`)
+ *  stays instead, as it was. */
+function Unread({ failed, away, session, shown, now }: { failed: { why: string; away: boolean }; away: Away | null; session: Session | null; shown: boolean; now: number }) {
+  if (!away && !failed.away)
+    return (
+      <p className="ca-botconv-failed" role="alert">
+        Codealong couldn’t read the conversation: {failed.why}
+      </p>
+    );
+  if (shown) return null;
+  const words = session?.excerpt;
+  return (
+    <>
+      {session && words && <BotSaid entry={{ kind: 'reply', at: saidAt(session), text: words }} now={now} />}
+      <AwayLine away={away} shown={words ? 'words' : 'nothing'} now={now} />
+    </>
+  );
+}
+
+/** What its session does now: its reply to you as it's written, at work on something else, or
+ *  waiting on its helpers. */
+function AtNow({ bot, session, answering, now, onGrow }: { bot: BotItem; session: Session; answering: boolean; now: number; onGrow: () => void }) {
+  if (session.status !== 'working') return waitingOnHelpers(session) ? <Waiting session={session} onGrow={onGrow} /> : null;
+  return answering ? <Answering bot={bot} session={session} now={now} onGrow={onGrow} /> : <AtWork session={session} />;
 }
 
 const NONE: BotEntry[] = [];
 
 const rowKey = (r: BotRow) => (r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind[0]}${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
 
-function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
+function Row({ row, bot, now, away, inSession }: { row: BotRow; bot: BotItem; now: number; away: boolean; inSession: (e: BotEntry) => (() => void) | undefined }) {
   if (row.kind === 'you') {
     if (row.entry.answers && Object.keys(row.entry.answers).length > 0) {
       const answered: TranscriptItem = { at: row.entry.at, kind: 'result', text: '', answers: row.entry.answers, failed: false, cursor: 0, n: 0 };
@@ -166,7 +208,7 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'updates') return <Updates entries={row.entries} now={now} inSession={inSession} />;
-  if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} />;
+  if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} away={away} />;
   return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
 }
 
@@ -386,7 +428,7 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
  *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
  *  stands in for both, there's neither, nor the button. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false, answeredBelow = false, onOpen?: () => void, online?: boolean): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false, answeredBelow = false, onOpen?: () => void, away: Away | null = null): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
   const view = useBotView(s.key);
   const toYou = useToYou(bot && !terminal && view.session ? bot : null, s.key);
   const has = !!bot;
@@ -396,7 +438,7 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
   }, [has, s.key, words, n]);
   if (!bot) return { shown: null, record: true, find: find ?? null };
   if (terminal) return { shown: null, record: false, find: null };
-  if (!view.session) return { shown: <BotConversation online={online} bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} answeredBelow={answeredBelow} onOpen={onOpen} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
+  if (!view.session) return { shown: <BotConversation away={away} bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} answeredBelow={answeredBelow} onOpen={onOpen} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
   return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} />, toYou };
 }
 

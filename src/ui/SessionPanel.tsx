@@ -35,9 +35,10 @@
 // stays as it was, showing the conversation, box and drawer in both places; its header button and
 // menu offer Show its window while one is open.
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import type { AccountLimit } from '../accountLimit';
 import { runCommand } from '../api';
+import { awayActs, awayOf, type Away } from '../away';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
 import { replyUnavailable, shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
@@ -406,6 +407,9 @@ interface QueueStripProps {
   back?: PanelBackTo;
   /** What the strip says at its start where no queue has words for it: when a schedule runs next. */
   say?: string;
+  /** Why nothing reaches the session's device, which keeps what's done to it: its buttons keep
+   *  their places and say so, and Next goes on as ever. */
+  away?: Away | null;
 }
 
 /** The strip's Done button: plain `Done ⇧⌘E` when idle, or a split `Done ⇧⌘E ▾` (showing
@@ -430,11 +434,16 @@ function doneStripAction(session: Session | undefined, actions: SessionActions |
   };
 }
 
+/** One of the strip's buttons while nothing can be done to the session: off, saying why. */
+function awayAction(action: StripAction, away: Away): StripAction {
+  return { ...action, hint: undefined, run: undefined, menu: undefined, title: awayActs(away) };
+}
+
 /** Above a session answered in turn: how the one before went, and the way on to the next (⌘]).
  *  With `hotkeys` it's always there, and has what's commonly done to the session as buttons that
  *  say their keys, the ones the session's menu runs (menus.ts); the keys for back, next and
  *  putting it away are the queue's (queue.ts). */
-export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, buttons: own, of = 'this session', back, say }: QueueStripProps) {
+export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, buttons: own, of = 'this session', back, say, away }: QueueStripProps) {
   const next = queue?.next;
   const [nextKey, nextToo] = queueSigns('next');
   const stripRef = useRef<HTMLDivElement>(null);
@@ -490,7 +499,8 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
     { label: archive?.label === 'Unarchive' ? 'Unarchive' : 'Archive', chord: CHORDS.archive, title: archive?.label ?? 'Archive', run: archive && (() => archive.run()) },
   ];
   // Where the window's keys aren't this session's, its buttons say none (`Hotkeys.noKeys`).
-  const strip = hotkeys?.noKeys && !own ? listed.map((action) => ({ ...action, chord: undefined, keys: undefined })) : listed;
+  const signed = hotkeys?.noKeys && !own ? listed.map((action) => ({ ...action, chord: undefined, keys: undefined })) : listed;
+  const strip = away ? signed.map((action) => awayAction(action, away)) : signed;
   const fit = useFit(stripRef, !!hotkeys, strip.map((action) => `${action.label}:${action.hint ?? ''}`).join('|'));
   if (!hotkeys) {
     if (!notice && !next) return null;
@@ -573,16 +583,29 @@ function runTargetFor(
   return { localFolder, folder, runsOwn, runFolderNow, reusing: !!idleRunner, remoteMachine: remoteRuns ? device?.name : undefined };
 }
 
-/** What stands in a session's reply box's place: a teammate's box for comments, or why nothing
- *  reaches the device it's on from here; none where the box can send. */
-function boxInstead(device: SessionPanelProps['device'], comments: ReactNode): ReactNode {
-  const unavailable = replyUnavailable(device, false);
+/** What stands in a session's reply box's place: a teammate's box for comments, or why the device
+ *  it's on takes no messages from here; none where the box can send, or will once the device is
+ *  back (`away`), which keeps what you write till then (AwayBox.tsx). */
+function boxInstead(device: SessionPanelProps['device'], away: Away | null, comments: ReactNode): ReactNode {
   if (comments) return comments;
+  const unavailable = away ? null : replyUnavailable(device, false);
   return unavailable ? (
     <p className="ca-sessinsp-remote" role="status">
       {unavailable}
     </p>
   ) : null;
+}
+
+/** Whether what a bot asks you is answered from its session's panel here: not once the session goes
+ *  on as its copy, nor on a device that can't be reached or takes no answers from this one. */
+function answersHere(copy: unknown, device: SessionPanelProps['device'], away: Away | null): boolean {
+  return !copy && !away && (!device || !!device.delegation);
+}
+
+/** The line over the box: where a session that moved goes on, else a time to put it off till. */
+function OverBox({ session, copy, now, snooze, onShow }: { session: Session; copy: ReturnType<typeof useMovedCopy>; now: number; snooze: ComponentProps<typeof SnoozeSuggestion>['snooze']; onShow: ComponentProps<typeof MovedNote>['onShow'] }) {
+  if (copy) return <MovedNote to={copy} onShow={onShow} />;
+  return <SnoozeSuggestion session={session} snooze={snooze} now={now} />;
 }
 
 export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, reconnecting, report, ...header }: SessionPanelProps) {
@@ -601,7 +624,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // What the team says about it, and for a teammate's, the box that comments.
   const talk = useSessionTalk(s, lane, now);
   // The box goes under the conversation unless something stands in its place.
-  const instead = boxInstead(device, talk.box);
+  const away = awayOf(device);
+  const instead = boxInstead(device, away, talk.box);
   const replies = !instead;
   // Where the drawer opens a new one: the session's folder here; there, the folder it works in.
   const drawerFolder = localFolder ?? (shownTerminals ? '' : null);
@@ -626,14 +650,16 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   );
   // Moving or handing off to another account asks first in a quick confirmation modal
   // (MoveAccount.tsx), from the account/model selector or from Move… on a turn-blocker card.
-  const moves = header.actions?.moveAccounts;
+  // What's done to it on its device waits while that can't be reached.
+  const acts = away ? undefined : header.actions;
+  const moves = acts?.moveAccounts;
   // One that moved goes on as its copy (`Session.movedTo`), which the engine sends to instead: its
   // box is the copy's, and says so (MovedNote.tsx).
   const copy = useMovedCopy(s);
-  const ownActions = copy ? undefined : header.actions;
+  const ownActions = copy ? undefined : acts;
   const [moving, setMoving] = useState<{ key: string; to: string | null; model?: string | null; modelLabel?: string | null } | null>(null);
   const ask = (to: string | null, model?: string | null, modelLabel?: string | null) => setMoving({ key, to, model, modelLabel });
-  const messageFork = useMessageFork(s, replies ? header.actions : undefined);
+  const messageFork = useMessageFork(s, replies ? acts : undefined);
   // The terminal it runs in, for a session started or resumed in Codealong's own: the panel
   // shows that or its conversation, and the drawer the terminals beside it.
   const home = variant === 'panel' && drawerFolder !== null ? homeTerminalOf(shownTerminals) : null;
@@ -642,7 +668,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
   // asked for, from the header's Session, its menu or a turn's own button, and back from the
   // header's Conversation.
-  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find, inTerminal, replies, openIt, device?.online);
+  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find, inTerminal, replies, openIt, away);
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
   // that its window is open and brings it forward on a click.
@@ -652,7 +678,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
     <SessionFilesHost sessionKey={key} device={device} folder={s.cwd} worktree={lane.path} moved={s.lastActivity} none={!!lane.teammate}>
     <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
-          <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
+          <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} away={away} />
           <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies && !s.hostApp} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
@@ -675,6 +701,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             now={now}
             onOpen={openIt}
             machine={lane.device}
+            away={away}
             onLoaded={onLoaded}
             answeredBelow={replies}
             run={run}
@@ -696,7 +723,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           />}
           {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
           {!inTerminal && listening && <LiveStrip session={s} listening={listening} />}
-          {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
+          {!copy && <SessionBlocker session={s} now={now} actions={acts} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : instead ?? (
             <Reply
               project={lane.project}
@@ -719,8 +746,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               moves={ownActions?.moveAccounts}
               onMove={copy ? undefined : ask}
               onFollowMove={ownActions?.followMove}
-              docked={!copy && (!device || device.delegation) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
-              above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
+              docked={answersHere(copy, device, away) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+              above={<OverBox session={s} copy={copy} now={now} snooze={acts?.snooze} onShow={header.onShowSession} />}
             />
           )}
           {drawerFolder !== null && shownTerminals && (

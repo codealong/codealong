@@ -7,7 +7,7 @@
 use codealong_peer::api::{params, BotChanged, BotConversation, BotEntry, BotEntryKind, BotSent};
 use serde_json::Value;
 
-use super::{boundary_reader_for, cfg, to_value, Call, From};
+use super::{boundary_reader_for, cfg, say_may_keep, to_value, Call, From};
 use crate::bots::{self, voice, Item, Op};
 use crate::config::{support_dir, Config};
 use crate::engine::Handle;
@@ -96,7 +96,12 @@ pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, Strin
     let cfg = cfg()?;
     let (board, archived) = engine.snapshot();
     let reader = boundary_reader_for(&cfg, &board, &archived, c.from);
-    to_value(conversation_in(&support_dir(), &cfg, &board, reader.as_ref(), &p, !reads.without_updates)?)
+    let page = |reader: Option<&crate::boundary::Reader>| conversation_in(&support_dir(), &cfg, &board, reader, &p, !reads.without_updates);
+    // What one from outside every group would be handed is the same page, where it's handed any
+    // (`MAY_KEEP`). Read first, so what's added between the two isn't in a page said to be kept.
+    let outside = matches!(c.from, From::Phone | From::Device).then(|| page(boundary_reader_for(&cfg, &board, &archived, &From::Device).as_ref()).ok()).flatten();
+    let may = outside.is_some();
+    Ok(say_may_keep(to_value(outside.map_or_else(|| page(reader.as_ref()), Ok)?)?, c.from, may))
 }
 
 /// A page of a bot's conversation, as `reader` may have it: none for you (at a window here or

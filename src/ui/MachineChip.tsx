@@ -1,6 +1,7 @@
 // The machine a session is on, when that's another of yours, among its header's tools
 // (SessionHeader.tsx): its color and its whole name, where a row's badge has the short one
-// (DeviceBadge.tsx). Resting the pointer on it, or a click, shows a card (HoverCard.tsx): whether
+// (DeviceBadge.tsx), as this has in a card (`short`), whose title needs the room. Away, it says so,
+// its square hollow. Resting the pointer on it, or a click, shows a card (HoverCard.tsx): whether
 // it's connected, how busy it is, and a button for its screen in macOS's Screen Sharing, which
 // brings up the window already open on it, else opens one (screens.rs). What went wrong is said on
 // the card, since not every window that shows a session has toasts (report.ts `WindowReport`).
@@ -8,7 +9,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { openScreen } from '../api';
-import { connectionWords, screenUnavailable } from '../devices';
+import { connectionWords, deviceLabel, screenUnavailable } from '../devices';
 import { platform } from '../platform';
 import { errorText } from '../report';
 import type { DeviceView } from '../types';
@@ -19,11 +20,12 @@ import { Button, cx } from './primitives';
 /** What a button for a machine's screen does, for its tooltip. */
 export const screenTitle = (name: string): string => `Shows ${name}’s screen in Screen Sharing: the window already open on it, or a new one`;
 
-export function MachineChip({ device: d, now }: { device: DeviceView; now: number }) {
+export function MachineChip({ device: d, now, short = false }: { device: DeviceView; now: number; short?: boolean }) {
   return (
-    <MachineButton name={d.name} label={`On ${d.name}`} className={cx('ca-devbadge is-button', !d.online && 'is-away')} details={(focus, close) => <MachineDetails device={d} now={now} focus={focus} onShown={close} />}>
+    <MachineButton name={d.name} label={`On ${d.name}${d.online ? '' : ', away'}`} className={cx('ca-devbadge is-button', !d.online && 'is-away')} details={(focus, close) => <MachineDetails device={d} now={now} focus={focus} onShown={close} />}>
       <i className={`ca-labeldot is-${d.color}`} aria-hidden="true" />
-      <span className="ca-devbadge-name">{d.name}</span>
+      <span className="ca-devbadge-name">{short ? deviceLabel(d.name) : d.name}</span>
+      {!d.online && <span className="ca-devbadge-away">away</span>}
     </MachineButton>
   );
 }
@@ -105,6 +107,7 @@ export function MachineDetails({ device: d, now, focus, onShown }: { device: Dev
         {d.load && <LoadTag load={d.load} name={d.name} plain />}
       </div>
       <p className="ca-hovercard-meta">{connectionWords(d, now)}</p>
+      {!d.online && <p className="ca-hovercard-meta">Codealong keeps looking for it, and connects by itself.</p>}
       {/* Screen Sharing is macOS's own app. */}
       {platform() === 'mac' &&
         (unavailable ? (
