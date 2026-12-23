@@ -6,6 +6,8 @@
 //! `/tmp`), boundary-group isolation (`include_boundary` defaults to `false`), per-project
 //! repo/account filters, and idle debounce.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Component, PathBuf};
 
 use serde_json::Value;
@@ -28,43 +30,183 @@ pub enum Decision<'a> {
     SkippedNotIdle,
 }
 
+struct LaneScope<'a> {
+    lane: &'a Lane,
+    canonical_path: PathBuf,
+}
+
+struct FolderScope<'a> {
+    project: &'a str,
+    canonical_path: PathBuf,
+}
+
+/// Precomputed canonical lane and configured-folder boundaries for a single archive pass or
+/// `overview()` scan, paired with a per-pass cache of `canonical_or_clean(path)` lookups so
+/// evaluating hundreds of sessions and tens of thousands of transcript tool paths avoids repeating
+/// `dunce::canonicalize` syscalls `O(sessions × tool_calls × lanes)` times.
+pub struct ScopeIndex<'a> {
+    lanes: Vec<LaneScope<'a>>,
+    folders: Vec<FolderScope<'a>>,
+    path_cache: RefCell<HashMap<String, Option<PathBuf>>>,
+}
+
+impl<'a> ScopeIndex<'a> {
+    pub fn new(cfg: &'a Config, board: &'a Board) -> Self {
+        let mut lanes: Vec<LaneScope<'a>> = board
+            .lanes
+            .iter()
+            .filter(|l| l.device.is_none() && !l.path.is_empty())
+            .filter_map(|l| canonical_or_clean(&l.path).map(|canonical_path| LaneScope { lane: l, canonical_path }))
+            .collect();
+        // Sort longest path first so the first `starts_with` match is always the most specific lane.
+        lanes.sort_by(|a, b| b.canonical_path.as_os_str().len().cmp(&a.canonical_path.as_os_str().len()));
+
+        let mut folders = Vec::new();
+        for proj in &cfg.projects {
+            let name = proj.name.trim();
+            for folder in &proj.folders {
+                if let Some(canonical_path) = canonical_or_clean(folder) {
+                    folders.push(FolderScope { project: name, canonical_path });
+                }
+            }
+        }
+        Self { lanes, folders, path_cache: RefCell::new(HashMap::new()) }
+    }
+
+    fn resolve(&self, path: &str) -> Option<PathBuf> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(cached) = self.path_cache.borrow().get(trimmed) {
+            return cached.clone();
+        }
+        let resolved = canonical_or_clean(trimmed);
+        self.path_cache.borrow_mut().insert(trimmed.to_string(), resolved.clone());
+        resolved
+    }
+
+    pub fn evaluate<'c>(&self, cfg: &'c Config, lane: &Lane, session: &Session, now_ms: i64, ignore_idle: bool) -> Decision<'c> {
+        if lane.device.is_some() {
+            return Decision::SkippedRemote;
+        }
+        if lane.hidden || lane.chats || lane.starts_chats || lane.project.is_empty() || lane.project == ELSEWHERE {
+            return Decision::NoConfig;
+        }
+        let Some(project) = cfg.projects.iter().find(|p| p.name.trim() == lane.project.trim()) else {
+            return Decision::NoConfig;
+        };
+        let Some(archive) = project.archive.as_ref() else {
+            return Decision::NoConfig;
+        };
+        if cfg.transcript_archive.target(&archive.target).is_none() {
+            return Decision::NoConfig;
+        }
+        // Boundary-group accounts stay local unless the project explicitly opted in.
+        if !archive.include_boundary && boundary::group_of(cfg, &session.account).is_some() {
+            return Decision::SkippedBoundary;
+        }
+        if !self.contained_in_project(session, project.name.trim(), archive) {
+            return Decision::SkippedOutsideProject;
+        }
+        if !passes_account_filter(&session.account, archive) {
+            return Decision::SkippedFilter("account");
+        }
+        if !passes_repo_filter(lane.repo_slug.as_deref(), archive) {
+            return Decision::SkippedFilter("repo");
+        }
+        if !ignore_idle && !is_ready(cfg, session, now_ms) {
+            return Decision::SkippedNotIdle;
+        }
+        Decision::Eligible { project, archive }
+    }
+
+    pub fn hits_other_project_or_excluded_repo(&self, path: &str, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
+        let Some(target) = self.resolve(path) else {
+            return false;
+        };
+        if let Some(owner) = self.lanes.iter().find(|l| target.starts_with(&l.canonical_path)) {
+            return owner.lane.project.trim() != project_name
+                || owner.lane.chats
+                || owner.lane.hidden
+                || !passes_repo_filter(owner.lane.repo_slug.as_deref(), archive);
+        }
+        self.folders
+            .iter()
+            .any(|f| f.project != project_name && target.starts_with(&f.canonical_path))
+    }
+
+    pub fn path_contained_in_project(&self, path: &str, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
+        if self.resolve(path).is_none() {
+            return false;
+        }
+        !self.hits_other_project_or_excluded_repo(path, project_name, archive)
+    }
+
+    fn contained_in_project(&self, session: &Session, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
+        if session.cwd.trim().is_empty() {
+            return false;
+        }
+        self.path_contained_in_project(&session.cwd, project_name, archive)
+            && session.work.iter().all(|p| self.path_contained_in_project(p, project_name, archive))
+    }
+
+    fn value_paths_contained(&self, val: &Value, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
+        match val {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    if let Value::String(s) = v {
+                        let s = s.trim();
+                        if looks_like_abs_path(s)
+                            && (is_workdir_key(k) || is_filepath_key(k))
+                            && self.hits_other_project_or_excluded_repo(s, project_name, archive)
+                        {
+                            return false;
+                        }
+                    } else if !self.value_paths_contained(v, project_name, archive) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Value::Array(items) => items.iter().all(|v| self.value_paths_contained(v, project_name, archive)),
+            _ => true,
+        }
+    }
+
+    pub fn exported_blobs_contained(&self, blobs: &[ExportedBlob], project_name: &str, archive: &ProjectArchiveCfg) -> bool {
+        for blob in blobs {
+            if !(blob.logical_path.ends_with(".jsonl") || blob.logical_path.ends_with(".json")) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&blob.bytes);
+            if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                if !self.value_paths_contained(&val, project_name, archive) {
+                    return false;
+                }
+                continue;
+            }
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<Value>(trimmed) else { continue };
+                if !self.value_paths_contained(&val, project_name, archive) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Evaluates whether `session` in `lane` should be archived under `cfg` at wall time `now_ms`.
 /// When `ignore_idle` is true (manual `codealong archive run` / backfill), idle debounce is
 /// bypassed while safety gates (project containment, boundary isolation, repo/account filters)
 /// still apply unconditionally.
 pub fn evaluate<'a>(cfg: &'a Config, board: &Board, lane: &Lane, session: &Session, now_ms: i64, ignore_idle: bool) -> Decision<'a> {
-    if lane.device.is_some() {
-        return Decision::SkippedRemote;
-    }
-    if lane.hidden || lane.chats || lane.starts_chats || lane.project.is_empty() || lane.project == ELSEWHERE {
-        return Decision::NoConfig;
-    }
-    let Some(project) = cfg.projects.iter().find(|p| p.name.trim() == lane.project.trim()) else {
-        return Decision::NoConfig;
-    };
-    let Some(archive) = project.archive.as_ref() else {
-        return Decision::NoConfig;
-    };
-    if cfg.transcript_archive.target(&archive.target).is_none() {
-        return Decision::NoConfig;
-    }
-    // Boundary-group accounts stay local unless the project explicitly opted in.
-    if !archive.include_boundary && boundary::group_of(cfg, &session.account).is_some() {
-        return Decision::SkippedBoundary;
-    }
-    if !contained_in_project(cfg, board, session, project.name.trim(), archive) {
-        return Decision::SkippedOutsideProject;
-    }
-    if !passes_account_filter(&session.account, archive) {
-        return Decision::SkippedFilter("account");
-    }
-    if !passes_repo_filter(lane.repo_slug.as_deref(), archive) {
-        return Decision::SkippedFilter("repo");
-    }
-    if !ignore_idle && !is_ready(cfg, session, now_ms) {
-        return Decision::SkippedNotIdle;
-    }
-    Decision::Eligible { project, archive }
+    ScopeIndex::new(cfg, board).evaluate(cfg, lane, session, now_ms, ignore_idle)
 }
 
 /// Canonicalizes `path` (or its longest existing ancestor when the leaf was deleted) and resolves
@@ -119,51 +261,12 @@ pub(crate) fn canonical_or_clean(path: &str) -> Option<PathBuf> {
 /// that `board.rs` already resolved to this project's main checkout lane, or benign `/tmp`
 /// directories) return `false` so they aren't falsely rejected.
 pub fn hits_other_project_or_excluded_repo(cfg: &Config, board: &Board, path: &str, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
-    let Some(target) = canonical_or_clean(path) else {
-        return false;
-    };
-    let owner = board
-        .lanes
-        .iter()
-        .filter(|l| l.device.is_none() && !l.path.is_empty())
-        .filter_map(|l| canonical_or_clean(&l.path).map(|lp| (l, lp)))
-        .filter(|(_, lp)| target.starts_with(lp))
-        .max_by_key(|(_, lp)| lp.as_os_str().len());
-    if let Some((owner, _)) = owner {
-        return owner.project.trim() != project_name || owner.chats || owner.hidden || !passes_repo_filter(owner.repo_slug.as_deref(), archive);
-    }
-    // Also check other projects' configured `folders` even when no active lane exists there yet.
-    for other in &cfg.projects {
-        if other.name.trim() == project_name {
-            continue;
-        }
-        for folder in &other.folders {
-            if let Some(fp) = canonical_or_clean(folder) {
-                if target.starts_with(&fp) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    ScopeIndex::new(cfg, board).hits_other_project_or_excluded_repo(path, project_name, archive)
 }
 
 /// True when `path` is non-empty and does not cross into another project or an excluded repo.
 pub fn path_contained_in_project(cfg: &Config, board: &Board, path: &str, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
-    if canonical_or_clean(path).is_none() {
-        return false;
-    }
-    !hits_other_project_or_excluded_repo(cfg, board, path, project_name, archive)
-}
-
-/// True when the session's `cwd` (non-empty) and every path in `session.work` stay out of other
-/// projects and excluded repos.
-fn contained_in_project(cfg: &Config, board: &Board, session: &Session, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
-    if session.cwd.trim().is_empty() {
-        return false;
-    }
-    path_contained_in_project(cfg, board, &session.cwd, project_name, archive)
-        && session.work.iter().all(|p| path_contained_in_project(cfg, board, p, project_name, archive))
+    ScopeIndex::new(cfg, board).path_contained_in_project(path, project_name, archive)
 }
 
 fn looks_like_abs_path(s: &str) -> bool {
@@ -178,54 +281,12 @@ fn is_filepath_key(k: &str) -> bool {
     matches!(k.to_ascii_lowercase().as_str(), "file_path" | "filepath" | "targetfile" | "absolutepath" | "notebookpath" | "path")
 }
 
-fn value_paths_contained(val: &Value, cfg: &Config, board: &Board, project_name: &str, archive: &ProjectArchiveCfg) -> bool {
-    match val {
-        Value::Object(map) => {
-            for (k, v) in map {
-                if let Value::String(s) = v {
-                    let s = s.trim();
-                    if looks_like_abs_path(s) && (is_workdir_key(k) || is_filepath_key(k)) && hits_other_project_or_excluded_repo(cfg, board, s, project_name, archive) {
-                        return false;
-                    }
-                } else if !value_paths_contained(v, cfg, board, project_name, archive) {
-                    return false;
-                }
-            }
-            true
-        }
-        Value::Array(items) => items.iter().all(|v| value_paths_contained(v, cfg, board, project_name, archive)),
-        _ => true,
-    }
-}
-
 /// Recursively scans every exported JSON/JSONL record for working directories (`cwd`, `Cwd`,
 /// `directory`, `workdir`, `SearchDirectory`) and file paths (`file_path`, `TargetFile`,
 /// `AbsolutePath`, `path`) across all nesting depths and verifies none crossed into another
 /// project or an excluded repo.
 pub fn exported_blobs_contained(cfg: &Config, board: &Board, blobs: &[ExportedBlob], project_name: &str, archive: &ProjectArchiveCfg) -> bool {
-    for blob in blobs {
-        if !(blob.logical_path.ends_with(".jsonl") || blob.logical_path.ends_with(".json")) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&blob.bytes);
-        if let Ok(val) = serde_json::from_str::<Value>(&text) {
-            if !value_paths_contained(&val, cfg, board, project_name, archive) {
-                return false;
-            }
-            continue;
-        }
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(val) = serde_json::from_str::<Value>(trimmed) else { continue };
-            if !value_paths_contained(&val, cfg, board, project_name, archive) {
-                return false;
-            }
-        }
-    }
-    true
+    ScopeIndex::new(cfg, board).exported_blobs_contained(blobs, project_name, archive)
 }
 
 fn passes_account_filter(account: &str, archive: &ProjectArchiveCfg) -> bool {
@@ -431,6 +492,25 @@ mod tests {
             bytes: b"{\"cwd\":\"/work/codealong\"}\n{\"cwd\":\"/tmp/build\"}\n{\"type\":\"tool_use\",\"input\":{\"file_path\":\"/tmp/scratch.log\"}}\n".to_vec(),
         };
         assert!(exported_blobs_contained(&cfg, &board, &[clean_blob], "Codealong", arch));
+    }
+
+    #[test]
+    fn scope_index_matches_longest_prefix_lane_and_caches_path_lookups() {
+        let cfg = test_cfg();
+        let mut parent = lane("/work/codealong", vec![]);
+        parent.project = "Codealong".into();
+        let mut nested_other = lane("/work/codealong/nested-other", vec![]);
+        nested_other.project = "Other".into();
+        let board = Board { lanes: vec![parent.clone(), nested_other], ..Board::default() };
+        let arch = cfg.projects[0].archive.as_ref().unwrap();
+        let idx = ScopeIndex::new(&cfg, &board);
+
+        // Nested lane owned by another project must win over the shorter parent lane.
+        assert!(idx.hits_other_project_or_excluded_repo("/work/codealong/nested-other/file.rs", "Codealong", arch));
+        assert!(!idx.hits_other_project_or_excluded_repo("/work/codealong/src/main.rs", "Codealong", arch));
+        // Repeated lookups reuse the per-pass path cache.
+        assert!(!idx.hits_other_project_or_excluded_repo("/work/codealong/src/main.rs", "Codealong", arch));
+        assert_eq!(idx.path_cache.borrow().len(), 2);
     }
 
     #[test]
