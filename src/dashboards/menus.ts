@@ -12,6 +12,8 @@ export interface DashCan {
   listed: readonly DashListed[];
   /** The one the view shows now; none while another view shows. */
   showing: string | null;
+  /** The project the window shows: a dashboard of another says its own, as in the sidebar. */
+  current: string;
   /** The projects a dashboard can move to. */
   projects: readonly string[];
   show: (id: string) => void;
@@ -30,7 +32,7 @@ export interface DashCan {
  *  project, deleting it. Another computer's copy has none of those. */
 export function dashboardMenu(d: DashListed | null, can: DashCan): MenuSpec {
   return [
-    ...can.listed.map((x) => ({ label: x.name, checked: x.id === can.showing, run: () => can.show(x.id) })),
+    ...can.listed.map((x) => ({ label: x.project === can.current ? x.name : `${x.name} · ${x.project}`, checked: x.id === can.showing, run: () => can.show(x.id) })),
     ...(can.listed.length > 0 ? ['separator' as const] : []),
     { label: 'New dashboard…', run: can.create },
     ...(d && !d.id.startsWith('@')
