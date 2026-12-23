@@ -2531,11 +2531,13 @@ approved one after another with one toast, and the ones waiting on your review o
 
 #### Merging
 
-A PR's panel, and its card in the notch and the waiting window, has GitHub's merge box in the row
-of buttons under its title; so does the card that hovering an
+A PR's panel, and its card in the notch and the waiting window, has GitHub's merge box in its
+header: its buttons at the end of the title's line, where a session's header has Open (under the
+title where the panel is too narrow for both), and where it stands for merging after its pills and
+size; so does the card that hovering an
 open PR's chip or a link to it brings up, at its foot before Open on GitHub, so a session's PR
-merges from the session. It's what you may do now, and under the
-row where it stands for merging when it isn't plainly ready (blocked and why, behind its base,
+merges from the session. It's what you may do now, and
+where it stands for merging when it isn't plainly ready (blocked and why, behind its base,
 conflicts, a draft, in the merge queue, auto-merge on). Merge it with a merge commit, squashed or
 rebased (picked from the button's caret and kept per repo, GitHub's pick for you until then): the
 button asks first in a dialog, as Merge and done does, with the commit's title and message,
@@ -2637,15 +2639,15 @@ apply to the PR (Approve on your own, Snooze when neither your review nor your m
 with what's written in the box at the panel's foot, and their keys work from the box, since ⌘⏎
 elsewhere is the list's; the others work from anywhere in the window while the panel shows the PR,
 one shown in place of a session's too, rather than acting on the row selected. Under it, a short
-header: its number and title, a line of its repo, the worktree that holds it, its branch, author and
+header: its number and title with what merges it (see *Merging*), a line of its repo, the worktree that holds it, its branch, author and
 last update, one of where it stands on GitHub (its pills, the names of any checks that fail, its size
-and its labels, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
+and its labels, and what holds back its merge, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
 behind it](#the-sessions-behind-it)). A PR's row on two lines names one of its sessions by its title,
 its primary one first, and how many more; a todo's row names up to three. The chevron
 beside the title opens its details, and they stay open for the next PR until you close them: the
 whole title, its repo, branch, author, when it was opened and its commits.
 ⇧⌘F (or the button beside the chevron) expands the panel to the whole window, as a session's does
-in Sessions, for reading its description and diffs at the window's width. Under the merge box are
+in Sessions, for reading its description and diffs at the window's width. Under the header are
 its parts as tabs, by whose words they are, which stay at the top as what's under them scrolls
 (← → between them): Description, what its author wrote of it; Changes, its changed files with their
 diffs (each file's name, then its folder, or, with the Tree switch beside the filter, which stays
@@ -4860,7 +4862,7 @@ strip (which has it for the first of its PRs that's ready, so the next waits by 
 whose sessions are all done with isn't left unmerged and unseen. A
 repo whose PRs are no longer read (its worktrees all back on its default branch) has none wait on
 you on its last read's word. Each shows as its card, as a review does, with the
-merge box under its title: merged from there, it leaves and the window goes on (see *Merging*); a
+merge box in its header: merged from there, it leaves and the window goes on (see *Merging*); a
 comment on it leaves it waiting. Snooze (⌃⌘1 to ⌃⌘7, the PR's menu, a few picked together, or
 `codealong pr snooze`) puts one aside until its time, as it does a review, under Snoozed in PRs;
 it's back then if it still waits. They're never first for a repo that puts its reviews first. The

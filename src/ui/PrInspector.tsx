@@ -1,9 +1,10 @@
 // A PR in the right sidebar: a short header first, as a session's is (SessionHeader.tsx): its
-// number and title with the panel's buttons, one line of where it comes from, the worktree that
-// holds it too, one lane of where it stands on GitHub (its pills, the checks that fail, its size and
-// its labels, PrLabels.tsx), and the sessions that worked on it, on this Mac and your others, a line
+// number and title with what merges it (MergeBox.tsx) and the panel's buttons, one line of where
+// it comes from, the worktree that holds it too, one lane of where it stands on GitHub (its pills,
+// the checks that fail, its size and its labels, PrLabels.tsx, and what holds back its merge), and
+// the sessions that worked on it, on this Mac and your others, a line
 // each (PanelSession.tsx `PanelSessions`). Its details, open for every PR once you open them, add
-// the whole title, its times and commits, under the merge box. Then its
+// the whole title, its times and commits, under the header. Then its
 // parts as tabs, one shown at a time, by whose words they are: Description (the author's, as
 // GitHub renders it), Changes (its changed files with their diffs, PrFiles.tsx, which the file
 // count in the header and ⌥⌘F go to) and Reviews (yours first: the agent's, your draft on GitHub,
@@ -12,8 +13,7 @@
 // under them scrolls. A PR opens on the tab it showed last, else on its description, whatever
 // waits on its Reviews tab (asked 2026-12-16: that tab's count and the line over the box say
 // what's there); a window keeps which (`usePrTab`), so the line over its box can show the Reviews
-// tab. Under the header is the merge box's row of buttons
-// (MergeBox.tsx). `PrDetails` is that body on its own, which the panel and a PR's card
+// tab. `PrDetails` is that body on its own, which the panel and a PR's card
 // (PrCard.tsx) each scroll under the strip of what's commonly done to the PR (PrStrip.tsx:
 // Approve, Comment, Snooze, Review with, GitHub) and over the box that reviews it (PrBox.tsx),
 // fixed at their foot; the card's strip works through what waits on you too. GitHub not
@@ -233,7 +233,7 @@ function Unread({ error, reading }: { error: string | undefined; reading: string
   return error ? <p className="ca-form-error">{error}</p> : <p className="ca-empty">{reading}</p>;
 }
 
-/** The PR itself: its header with where it lives on this Mac, the merge box, its details when
+/** The PR itself: its header with the merge box and where it lives on this Mac, its details when
  *  they're open, then its tabs: its description, its files, your review and everyone's. */
 export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
@@ -358,6 +358,8 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
   // GitHub not answering fails its reads together (the details, the merge box's, your review's):
   // that's said once, over the box, and nowhere else (`Unread`).
   const [boxError, setBoxError] = useState<string>();
+  // Where in the header's lane the merge box says where the PR stands.
+  const [standingIn, setStandingIn] = useState<HTMLElement | null>(null);
   const unanswered = [error, yours?.error, boxError].some(githubDidntAnswer);
   useEffect(() => onUnanswered?.(unanswered), [onUnanswered, unanswered]);
   const requested = pr.reviewRequested && prIsOpen(pr);
@@ -388,6 +390,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
           <h3 className="ca-prinsp-title" title={open ? undefined : pr.title}>
             {pr.title}
           </h3>
+          <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} standingIn={standingIn} />
           <div className="ca-prinsp-tools">
             {onMaximize && (
               <Button
@@ -472,6 +475,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
             )}
           </span>
           <PrLabels labels={pr.labels} />
+          <span ref={setStandingIn} className="ca-prinsp-standing" />
         </div>
         <PanelSessions
           key={pr.key}
@@ -488,7 +492,6 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
           onSessionMenu={onSessionMenu}
         />
       </header>
-      <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} />
 
       {open && (
         <dl className="ca-kv ca-prinsp-kv">

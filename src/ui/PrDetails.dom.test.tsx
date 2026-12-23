@@ -102,6 +102,55 @@ describe('a PR’s card saying GitHub didn’t answer', () => {
   });
 });
 
+describe('a PR’s merge box in its header', () => {
+  const box = {
+    id: 'PR_1', head: '0ef4ed2', branch: 'webhook-retries', state: 'OPEN', draft: false, mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: 'APPROVED', canMerge: true, methods: ['squash'], defaultMethod: 'squash',
+    mergeText: { title: 'Merge', body: '' }, squashText: { title: 'Retry failed webhooks', body: '' }, emails: [], defaultEmail: null, canReady: true, canBypass: false, canAuto: false, canStopAuto: false, auto: null,
+    canUpdateBranch: false, queue: false, queued: null, deletesBranch: false, branchRef: 'REF_1', mergedBy: null,
+  };
+  async function header(pr: PrItem, more: Partial<Record<keyof typeof box, unknown>>, look: (el: HTMLElement, menus: () => number) => Promise<void> | void) {
+    engine.answer('pr_detail', () => Promise.reject('not read'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    engine.answer('merge_box', { ...box, ...more });
+    const item = { kind: 'pr' as const, key: pr.key, pr, lane: null, sessions: [], places: [], primary: null };
+    let menus = 0;
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onMenu={() => void menus++} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    await look(el, () => menus);
+    act(() => root.unmount());
+    el.remove();
+  }
+
+  it('says what holds the merge back in the lane of where the PR stands, its buttons on the title’s line', async () => {
+    await header(fx.prItem({ number: 1781 }), { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAuto: true, canBypass: true }, (el) => {
+      expect(el.querySelector('.ca-prinsp-status .ca-merge-standing')?.textContent).toBe('Merging is blockedIt needs an approving review.');
+      expect(el.querySelector('.ca-prinsp-status .ca-merge-bypass')?.textContent).toBe('Bypass the rules');
+      expect(el.querySelector('.ca-prinsp-top .ca-merge-main')?.textContent).toBe('Enable auto-merge');
+      // Nothing of it is left between the header and the tabs.
+      expect(el.querySelector('.ca-prinsp > .ca-merge')).toBeNull();
+      expect(el.querySelector('.ca-prinsp-head')?.nextElementSibling?.className).toBe('ca-prtabs');
+    });
+  });
+
+  // React has a right-click in the dialog go through the header it's opened from, whose answer is
+  // the PR's menu: over the commit's fields it came up in place of theirs.
+  it('leaves a right-click in its dialog alone, though the header has the PR’s menu', async () => {
+    await header(fx.prItem({ number: 1782 }), {}, async (el, menus) => {
+      const rightClick = (at: Element | null) => act(() => void at?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      act(() => el.querySelector<HTMLButtonElement>('.ca-prinsp-top .ca-merge-main > .ca-btn')?.click());
+      const dialog = document.querySelector('.ca-mergedlg');
+      expect(dialog?.querySelector('h2')?.textContent).toBe('Merge #1782');
+      rightClick(dialog?.querySelector('textarea') ?? null);
+      rightClick(dialog?.querySelector('h2') ?? null);
+      expect(menus()).toBe(0);
+      rightClick(el.querySelector('.ca-prinsp-title'));
+      expect(menus()).toBe(1);
+    });
+  });
+});
+
 describe('a merge box on its own', () => {
   it('says GitHub didn’t answer itself, with no details to say it', async () => {
     engine.answer('merge_box', () => Promise.reject(GITHUB_DIDNT_ANSWER));

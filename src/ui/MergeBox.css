@@ -1,7 +1,8 @@
-/* A PR's merge box (MergeBox.tsx): the row of buttons it shares with the window's own, where it
-   stands for merging under it, and the dialog the commit is written in before a merge, which
-   Merge and done… (MergeDone.tsx) shares. The row is panel.css's, the split button
-   Inspector.css's, the fields controls.css's, the dialog dialog.css's. */
+/* A PR's merge box (MergeBox.tsx): where it stands for merging, and the dialog the commit is
+   written in before a merge, which Merge and done… (MergeDone.tsx) shares. In a PR's header its
+   buttons and where it stands are laid out there (PrInspector.css); as a block, its row is
+   panel.css's. The split button is Inspector.css's, the fields controls.css's, the dialog
+   dialog.css's. */
 
 .ca-merge {
   display: grid;

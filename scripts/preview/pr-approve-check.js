@@ -2,7 +2,7 @@
 // PR's card has on its strip (Approve, Comment, Snooze, Review with and GitHub, each saying its key)
 // and Next, through the PRs waiting on your review (useViewQueues.ts); Approve is there for an open PR that isn't yours though your
 // review wasn't asked for, and approves it; Snooze is dimmed with no review asked; the merge box's
-// button leads the row under the PR's title (MergeBox.tsx), the strip having the rest; the PR's
+// button is on the line of the PR's title (MergeBox.tsx), the strip having the rest; the PR's
 // menu has Approve too. An approval GitHub is slow to answer takes what's written out of the box as
 // it goes, and is still on its way after another PR was shown and this one again: Approve is
 // dimmed, and ⌘⏎ in the box sends no second one; refused while another PR shows, the window says
@@ -56,8 +56,8 @@
   var hotkeys = function () { return strip() ? all('.ca-hotkey', strip()).filter(label) : []; };
   var hotkey = function (name) { return hotkeys().filter(function (b) { return label(b) === name; })[0]; };
   var shown = function () { return q('.ca-prinsp .ca-insp-call') && q('.ca-prinsp .ca-insp-call').textContent; };
-  var buttons = function () { return all('.ca-prinsp .ca-insp-actions > .ca-btn, .ca-prinsp .ca-insp-actions > .ca-split > .ca-btn:first-child'); };
-  var merge = function () { return q('.ca-prinsp .ca-insp-actions .ca-merge-main'); };
+  var buttons = function () { return all('.ca-prinsp-top .ca-merge-acts > .ca-btn, .ca-prinsp-top .ca-merge-acts > .ca-split > .ca-btn:first-child'); };
+  var merge = function () { return q('.ca-prinsp-top .ca-merge-acts .ca-merge-main'); };
   var toast = function () { var t = q('.ca-toast:not(.is-busy)'); return t ? t.textContent : ''; };
   var box = function () { return q('.ca-prpanel .ca-prreview-box textarea'); };
   // Writes in the box as typing does, which React hears.
@@ -87,7 +87,7 @@
       check('an open PR that isn’t yours has Approve, though your review wasn’t asked for', !hotkey('Approve').disabled, hotkey('Approve').title);
       check('Approve says ⌘⏎ is the box’s', /from the box\)$/.test(hotkey('Approve').title), hotkey('Approve').title);
       check('Snooze is dimmed with no review asked', hotkey('Snooze').disabled && /isn’t asked for/.test(hotkey('Snooze').title), hotkey('Snooze').title);
-      check('the merge button leads the row under the title, with nothing of the panel’s beside it', buttons()[0] === q('.ca-merge-main > .ca-btn') && !buttons().some(function (b) { return /^(Approve|GitHub|Review with…|Snooze…)$/.test(b.textContent); }), buttons().map(function (b) { return b.textContent; }).join(' | '));
+      check('the merge button is on the title’s line, with nothing of the panel’s beside it', buttons()[0] === q('.ca-merge-main > .ca-btn') && !buttons().some(function (b) { return /^(Approve|GitHub|Review with…|Snooze…)$/.test(b.textContent); }), buttons().map(function (b) { return b.textContent; }).join(' | '));
       hotkey('Approve').click();
       return until(function () { return sent('review_pr').length === 1; }, 3000, 'the approval');
     })
@@ -155,7 +155,7 @@
       press(row(mineN));
       return until(function () { return shown() === mineN && !!merge() && !!hotkey('Approve'); }, 5000, 'your PR’s panel').then(function () {
         check('your own PR’s Approve is dimmed, and says why', hotkey('Approve').disabled && /approve your own/.test(hotkey('Approve').title), hotkey('Approve').title);
-        check('its merge button leads the row', buttons()[0] === q('.ca-merge-main > .ca-btn'), buttons().map(function (b) { return b.textContent; }).join(' | '));
+        check('its merge button is on the title’s line', buttons()[0] === q('.ca-merge-main > .ca-btn'), buttons().map(function (b) { return b.textContent; }).join(' | '));
         return menuOf(row(mineN));
       });
     })
