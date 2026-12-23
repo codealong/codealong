@@ -180,6 +180,24 @@ describe('the file preview', () => {
 });
 
 describe('the preview’s Back and Forward', () => {
+  // What waits to count as looked at does when a test says a moment went by (`linger`), and only
+  // then, however slowly this machine runs it.
+  const waiting = new Map<number, () => void>();
+  beforeEach(() => {
+    waiting.clear();
+    const { setTimeout: set, clearTimeout: clear } = window;
+    let id = 0;
+    vi.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== DWELL_MS) return set(run, ms);
+      waiting.set(--id, run);
+      return id;
+    }) as unknown as typeof window.setTimeout);
+    vi.spyOn(window, 'clearTimeout').mockImplementation(((was: number) => {
+      if (!waiting.delete(was)) clear(was);
+    }) as unknown as typeof window.clearTimeout);
+  });
+  afterEach(() => vi.restoreAllMocks());
+  const linger = () => act(() => [...waiting.values()].forEach((run) => run()));
   const chord = async (keys: string, on: Element = document.activeElement!) => {
     const e = new KeyboardEvent('keydown', { ...keyOf(keys), bubbles: true, cancelable: true });
     act(() => void on.dispatchEvent(e));
@@ -248,19 +266,52 @@ describe('the preview’s Back and Forward', () => {
   it('stop at one the arrows brought up once you’ve looked at it a moment', async () => {
     await openList();
     await click(row('hero.png'));
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      act(() => void dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
-      act(() => void vi.advanceTimersByTime(DWELL_MS));
-    } finally {
-      vi.useRealTimers();
-    }
+    await press('ArrowRight');
+    linger();
     await press('ArrowRight');
     expect(title()).toBe('01-entry.png');
     await chord('Ctrl+-');
     expect(title()).toBe('studio.png');
     await chord('Ctrl+-');
     expect(title()).toBe('hero.png');
+  });
+
+  it('don’t stop at one still on its way from its machine as you went by', async () => {
+    let come: (v: unknown) => void = () => {};
+    engine.answer('session_file_pull', (a: Record<string, unknown>) => {
+      const name = nameOf(a.at as FileAt);
+      return name === 'studio.png' ? new Promise((resolve) => (come = resolve)) : { got: 9, size: 9, path: `/fetched/${name}` };
+    });
+    await panel(MINI);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('hero.png'));
+    await press('ArrowRight');
+    expect([title(), !!q('.ca-fileview-get')]).toEqual(['studio.png', true]);
+    linger();
+    await press('ArrowRight');
+    expect(title()).toBe('01-entry.png');
+    await chord('Ctrl+-');
+    expect(title()).toBe('hero.png');
+    // Come, and looked at, it's a stop as any other.
+    await press('ArrowRight');
+    await act(async () => come({ got: 9, size: 9, path: '/fetched/studio.png' }));
+    await settled();
+    expect(q('.ca-fileview-pic')).not.toBeNull();
+    linger();
+    await press('ArrowRight');
+    await chord('Ctrl+-');
+    expect(title()).toBe('studio.png');
+  });
+
+  it('go on working once what had the keyboard is gone from the same file', async () => {
+    await openList();
+    await click(row('lobby.png'));
+    const ask = q('.ca-fileview-acts button')!;
+    act(() => ask.focus());
+    await click(ask);
+    expect([!!q('.ca-fileview-pic'), document.activeElement]).toEqual([true, dialog()]);
+    await chord('Ctrl+-');
+    expect(title()).toBe('README.md');
   });
 
   it('work from a folder’s filter, which is as you left it', async () => {
