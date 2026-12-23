@@ -915,7 +915,7 @@ scripts/land.sh --no-wait >/dev/null 2>&1
 gh api graphql mergeQueueEntry "number=$(cat "$tmp/pr")" >/dev/null
 gh api graphql mergeQueueEntry "number=$(cat "$tmp/pr")" >/dev/null
 scripts/land.sh --no-wait >"$tmp/out" 2>&1
-echo "asked after once it was put out: $? $(grep -c 'queued again (1 of 4)' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
+echo "asked after once it was put out: $? $(grep -c 'queued again (1 of 12)' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
 echo "and again: $(scripts/land.sh 2>&1 | landed)"
 rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
 # With no runner however often it's asked: it stops, saying that it isn't the change.
@@ -923,7 +923,7 @@ echo wt3 >>docs/wt.md
 step git commit -q -am "waiting: three"
 echo 99 >"$tmp/runnerless"
 scripts/land.sh >"$tmp/out" 2>&1
-echo "never a runner: $? $(grep -c 'queued again' "$tmp/out") $(grep -c 'out 5 times' "$tmp/out") $(grep -c 'gh run view' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
+echo "never a runner: $? $(grep -c 'queued again' "$tmp/out") $(grep -c 'out 13 times' "$tmp/out") $(grep -c 'gh run view' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
 rm -f "$tmp/runnerless" "$tmp/starved" "$tmp/late"
 step cd "$tmp/main"
 scripts/land.sh >"$tmp/out" 2>&1
@@ -1003,7 +1003,7 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'put out twice for want of a runner: 0 2 Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
     'asked after once it was put out: 0 1 (1 queued)',
     'and again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
-    'never a runner: 1 4 1 0 (0 queued)',
+    'never a runner: 1 12 1 0 (0 queued)',
     'from main: 1',
     'main, at the end: waiting: two,waiting: one,resumed: one,stuck: one,trailing: one,shown later: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
     'tags on origin: 0',
