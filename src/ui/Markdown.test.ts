@@ -549,6 +549,9 @@ describe('a review an agent wrote', () => {
   it('shows as written while it’s being written, where it doesn’t read, and in a prompt of yours', () => {
     expect(html('```review-comments\n[{"path":"a.rs"')).toContain('<pre');
     expect(html('```review-comments\n[{"path":"a.rs"}]\n```')).toContain('&quot;path&quot;');
-    expect(html('End with a line:\nVerdict: approve', true)).toContain('Verdict: approve');
+    const quoted = html(REVIEW, true);
+    expect(quoted).toContain('&quot;path&quot;');
+    expect(quoted).toContain('Verdict: request changes');
+    expect(quoted).not.toContain('ca-md-review');
   });
 });

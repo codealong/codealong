@@ -276,7 +276,9 @@ export function blocks(src: string, written = false): Block[] {
           continue;
         }
       }
-      const comments = closed && lang === REVIEW_FENCE ? commentsIn(text) : null;
+      // Not in a prompt, which shows as it was typed: one can quote a review whole, for an agent to
+      // check.
+      const comments = closed && !written && lang === REVIEW_FENCE ? commentsIn(text) : null;
       if (comments) {
         out.push({ kind: 'review', comments, verdict: null });
         continue;

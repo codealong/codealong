@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { commentsIn, commentsSaid, plainReview, verdictOf, withLead } from './reviewReply';
 import { shownText } from './threadFind';
+import replies from './testing/reviewReplies.json';
 
 const REVIEW = 'Two problems.\n\n```review-comments\n[{"path":"b/src/a.rs","line":"12","body":"This panics on `x.y`. Check it first."}]\n```\n\nVerdict: request changes';
+
+// The engine's own test reads the same replies (autoreview.rs `the_windows_read_a_review_as_the_engine_does`),
+// so what a reviewer's conversation shows is what Codealong acts on.
+it.each(replies)('a review reads as the engine reads it: $reply', ({ reply, verdict, comments }) => {
+  expect(verdictOf(reply).verdict).toBe(verdict);
+  const block = /```review-comments\n([\s\S]*?)\n```/.exec(reply);
+  expect((block && commentsIn(block[1])) ?? []).toEqual(comments);
+});
 
 describe('a review’s comments', () => {
   it('are read as the engine reads them', () => {
@@ -20,9 +29,10 @@ describe('a review’s comments', () => {
 
 describe('a review’s verdict', () => {
   it('is its last line', () => {
-    expect(verdictOf('It holds.\n\nVerdict: approve')).toEqual({ words: 'It holds.\n', verdict: 'approve' });
+    expect(verdictOf('It holds.\n\nVerdict: approve')).toEqual({ words: 'It holds.\n\n', verdict: 'approve' });
     expect(verdictOf('Verdict: Request changes.\n')).toEqual({ words: '', verdict: 'request changes' });
-    expect(verdictOf('Verdict: approve\n\nOne more thing.').verdict).toBeNull();
+    // One with words after it stays where it was written.
+    expect(verdictOf('Verdict: approve\n\nOne more thing.')).toEqual({ words: 'Verdict: approve\n\nOne more thing.', verdict: null });
     expect(verdictOf('End with a line `Verdict: approve`').verdict).toBeNull();
     expect(verdictOf('Verdict: it depends').verdict).toBeNull();
   });

@@ -1,0 +1,78 @@
+[
+  {
+    "reply": "Nothing to raise.\n\nVerdict: approve",
+    "verdict": "approve",
+    "comments": []
+  },
+  {
+    "reply": "Fine.\n**Verdict:** approve.",
+    "verdict": "approve",
+    "comments": []
+  },
+  {
+    "reply": "Fine.\n`Verdict: Request-Changes`",
+    "verdict": "request changes",
+    "comments": []
+  },
+  {
+    "reply": "Hm.\nverdict: comment\n",
+    "verdict": "comment",
+    "comments": []
+  },
+  {
+    "reply": "__Verdict: request changes.__",
+    "verdict": "request changes",
+    "comments": []
+  },
+  {
+    "reply": "No verdict here.\nVerdict: maybe",
+    "verdict": null,
+    "comments": []
+  },
+  {
+    "reply": "My verdict: approve",
+    "verdict": null,
+    "comments": []
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[{\"path\":\"b/src/a.rs\",\"line\":\"12\",\"body\":\" This panics. \"},{\"path\":\"src/b.rs\",\"line\":3,\"body\":\"So does this.\"}]\n```\n\nVerdict: request changes",
+    "verdict": "request changes",
+    "comments": [
+      {
+        "path": "src/a.rs",
+        "line": 12,
+        "body": "This panics."
+      },
+      {
+        "path": "src/b.rs",
+        "line": 3,
+        "body": "So does this."
+      }
+    ]
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[]\n```\n\nVerdict: approve",
+    "verdict": "approve",
+    "comments": []
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[{\"path\":\"a.rs\"}]\n```\n\nVerdict: comment",
+    "verdict": "comment",
+    "comments": []
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[{\"path\":\"a.rs\",\"line\":-1,\"body\":\"x\"}]\n```\n\nVerdict: comment",
+    "verdict": "comment",
+    "comments": []
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[{\"path\":\"a.rs\",\"line\":\"1e2\",\"body\":\"x\"}]\n```\n\nVerdict: comment",
+    "verdict": "comment",
+    "comments": []
+  },
+  {
+    "reply": "Two problems.\n\n```review-comments\n[{\"path\":\"a.rs\",\"line\":null,\"body\":\"x\"}]\n```\n\nVerdict: comment",
+    "verdict": "comment",
+    "comments": []
+  }
+]
