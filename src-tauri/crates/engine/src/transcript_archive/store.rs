@@ -16,6 +16,26 @@ use crate::util::{expand, now_ms};
 
 const FILE_NAME: &str = "archive.sqlite";
 
+/// Columns added to `archive.sqlite` after initial dev builds: SQLite adds each missing column in
+/// place without discarding existing `uploaded_blobs` deduplication rows.
+const ADDED: [(&str, &str, &str); 3] = [
+    ("session_archives", "redaction_json", "TEXT"),
+    ("session_archives", "pr_json", "TEXT"),
+    ("session_starts", "policy_hash", "TEXT NOT NULL DEFAULT ''"),
+];
+
+fn add_columns(conn: &Connection) -> Result<()> {
+    for (table, column, kind) in ADDED {
+        let has: bool = conn
+            .query_row("SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get::<_, i64>(0))
+            .map(|n| n > 0)?;
+        if !has {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn canonical_even_if_missing(p: &Path) -> PathBuf {
     if let Ok(c) = dunce::canonicalize(p) {
         return c;
@@ -170,6 +190,7 @@ impl Store {
                 policy_hash TEXT NOT NULL DEFAULT ''
             );",
         )?;
+        add_columns(&conn)?;
         Ok(Self { conn })
     }
 
@@ -477,5 +498,97 @@ mod tests {
         let counts = store.project_counts("Codealong", "r2|s3||b1|v1").unwrap();
         assert_eq!(counts.archived, 1);
         assert_eq!(counts.failed, 0);
+    }
+
+    #[test]
+    fn upgrades_older_schema_without_losing_uploaded_blobs() {
+        let dir = crate::fixtures::scratch("archive-store-upgrade");
+        let path = dir.join("archive.sqlite");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE uploaded_blobs (
+                target TEXT NOT NULL,
+                object_key TEXT NOT NULL,
+                sha256 TEXT NOT NULL,
+                compressed_bytes INTEGER NOT NULL,
+                uploaded_at INTEGER NOT NULL,
+                PRIMARY KEY (target, object_key)
+            );
+            CREATE TABLE session_archives (
+                session_key TEXT NOT NULL,
+                target TEXT NOT NULL,
+                project TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 0,
+                source_fp TEXT NOT NULL DEFAULT '',
+                outcome_fp TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                last_uploaded_at INTEGER,
+                last_error TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                retry_after INTEGER NOT NULL DEFAULT 0,
+                manifest_key TEXT,
+                blobs_json TEXT,
+                git_json TEXT,
+                PRIMARY KEY (session_key, target)
+            );
+            CREATE TABLE session_starts (
+                session_key TEXT PRIMARY KEY,
+                captured_at INTEGER NOT NULL,
+                remote_anchor_sha TEXT,
+                head_sha TEXT,
+                branch TEXT,
+                dirty_files INTEGER NOT NULL DEFAULT 0,
+                diff_stat TEXT,
+                patch_gz BLOB,
+                patch_raw_bytes INTEGER NOT NULL DEFAULT 0,
+                patch_capped INTEGER NOT NULL DEFAULT 0,
+                redactions_json TEXT
+            );",
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO uploaded_blobs (target, object_key, sha256, compressed_bytes, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params!["r2|s3||b1|v1", "v1/project=a/blobs/old.jsonl.gz", "oldsha", 123i64, 1_000i64],
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = Store::open(&path).unwrap();
+        assert!(store.has_blob("r2|s3||b1|v1", "v1/project=a/blobs/old.jsonl.gz").unwrap());
+        store
+            .record_success(
+                "claude:c:1",
+                "r2|s3||b1|v1",
+                "Codealong",
+                1,
+                "fp1",
+                "out1",
+                "snap/rev-0001.manifest.json",
+                "[]",
+                None,
+                Some("{\"totalRedactions\":2}"),
+                Some("{\"number\":42}"),
+                5_000,
+            )
+            .unwrap();
+        let rec = store.get_session("claude:c:1", "r2|s3||b1|v1").unwrap().unwrap();
+        assert_eq!(rec.redaction_json.as_deref(), Some("{\"totalRedactions\":2}"));
+        assert_eq!(rec.pr_json.as_deref(), Some("{\"number\":42}"));
+
+        let start = StoredStartGit {
+            captured_at: 900,
+            remote_anchor_sha: None,
+            head_sha: Some("abc".into()),
+            branch: Some("main".into()),
+            dirty_files: 0,
+            diff_stat: None,
+            patch_gz: None,
+            patch_raw_bytes: 0,
+            patch_capped: false,
+            redactions_json: None,
+            policy_hash: "p2".into(),
+        };
+        store.save_start_if_absent("claude:c:1", &start).unwrap();
+        assert_eq!(store.get_start("claude:c:1").unwrap(), Some(start));
     }
 }

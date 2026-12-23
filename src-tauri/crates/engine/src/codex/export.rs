@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -27,10 +27,17 @@ const INDEX_TTL: Duration = Duration::from_secs(15);
 
 struct AccountRolloutIndex {
     scanned_at: Instant,
+    /// All `rollout-*.jsonl` and `rollout-*.jsonl.zst` files `(file_name, path)` under
+    /// `sessions/` and `archived_sessions/`, shared across `main_rollouts` and `subagent_rollouts`
+    /// so `archive status` doesn't walk thousands of rollout files once per session.
+    rollouts: Vec<(String, PathBuf)>,
     /// Plain `.jsonl` rollout `(path -> (mtime_ms, size, Option<(child_id, parent_id)>))`.
     lineage_by_path: HashMap<PathBuf, (i64, u64, Option<(String, String)>)>,
     /// Direct parent_thread_id -> Vec<(child_id, path)>.
     children_by_parent: HashMap<String, Vec<(String, PathBuf)>>,
+    /// `(dir, mtime)` snapshots collected during the last walk so cache misses only re-walk when
+    /// a rollout directory actually changed on disk.
+    dir_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 fn index_cache() -> &'static Mutex<HashMap<PathBuf, AccountRolloutIndex>> {
@@ -38,21 +45,64 @@ fn index_cache() -> &'static Mutex<HashMap<PathBuf, AccountRolloutIndex>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn main_rollouts(account: &AccountCfg, id: &str) -> Vec<PathBuf> {
+fn dir_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn collect_dir_mtimes(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Option<SystemTime>)>) {
+    out.push((dir.to_path_buf(), dir_mtime(dir)));
+    if depth == 0 || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            collect_dir_mtimes(&e.path(), depth - 1, out);
+        }
+    }
+}
+
+fn any_dir_changed(dir_mtimes: &[(PathBuf, Option<SystemTime>)]) -> bool {
+    dir_mtimes.iter().any(|(d, old)| dir_mtime(d) != *old)
+}
+
+fn match_main_rollouts(rollouts: &[(String, PathBuf)], id: &str) -> Vec<PathBuf> {
     let plain = format!("-{id}.jsonl");
     let zst = format!("-{id}.jsonl.zst");
     let mut out = BTreeSet::new();
-    for root in ["sessions", "archived_sessions"] {
-        walk_files(&account.home_path().join(root), 4, &mut |p| {
-            if p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("rollout-") && (n.ends_with(&plain) || n.ends_with(&zst)))
-            {
-                out.insert(p.to_path_buf());
-            }
-        });
+    for (name, path) in rollouts {
+        if (name.ends_with(&plain) || name.ends_with(&zst)) && path.is_file() {
+            out.insert(path.clone());
+        }
     }
     out.into_iter().collect()
+}
+
+fn ensure_index<'a>(cache: &'a mut HashMap<PathBuf, AccountRolloutIndex>, home: &Path) -> (&'a mut AccountRolloutIndex, bool) {
+    let entry = cache.entry(home.to_path_buf()).or_insert_with(|| AccountRolloutIndex {
+        scanned_at: Instant::now() - INDEX_TTL - Duration::from_secs(1),
+        rollouts: Vec::new(),
+        lineage_by_path: HashMap::new(),
+        children_by_parent: HashMap::new(),
+        dir_mtimes: Vec::new(),
+    });
+    if entry.scanned_at.elapsed() >= INDEX_TTL {
+        refresh_account_index(home, entry);
+        return (entry, true);
+    }
+    (entry, false)
+}
+
+fn main_rollouts(account: &AccountCfg, id: &str) -> Vec<PathBuf> {
+    let home = account.home_path();
+    let Ok(mut cache) = index_cache().lock() else { return Vec::new() };
+    let (entry, just_refreshed) = ensure_index(&mut cache, &home);
+    let mut out = match_main_rollouts(&entry.rollouts, id);
+    if out.is_empty() && !just_refreshed && any_dir_changed(&entry.dir_mtimes) {
+        refresh_account_index(&home, entry);
+        out = match_main_rollouts(&entry.rollouts, id);
+    }
+    out
 }
 
 /// Extracts `(thread_id, parent_thread_id)` from line 1 (`session_meta`) of a plain JSONL rollout.
@@ -77,13 +127,24 @@ fn rollout_lineage(path: &Path) -> Option<(String, String)> {
 
 fn refresh_account_index(home: &Path, entry: &mut AccountRolloutIndex) {
     let mut live_paths = HashSet::new();
+    let mut rollouts: BTreeSet<(String, PathBuf)> = BTreeSet::new();
     let mut children_by_parent: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
+    let mut dir_mtimes = Vec::new();
     for root in ["sessions", "archived_sessions"] {
-        walk_files(&home.join(root), 4, &mut |p| {
-            if !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl")) {
+        let root_path = home.join(root);
+        collect_dir_mtimes(&root_path, 4, &mut dir_mtimes);
+        walk_files(&root_path, 4, &mut |p| {
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else { return };
+            let is_jsonl = name.ends_with(".jsonl");
+            let is_zst = name.ends_with(".jsonl.zst");
+            if !name.starts_with("rollout-") || (!is_jsonl && !is_zst) {
                 return;
             }
             let pb = p.to_path_buf();
+            rollouts.insert((name.to_string(), pb.clone()));
+            if !is_jsonl {
+                return;
+            }
             let Ok(meta) = std::fs::metadata(&pb) else { return };
             let mtime = mtime_ms(&pb).unwrap_or(0);
             let len = meta.len();
@@ -101,8 +162,10 @@ fn refresh_account_index(home: &Path, entry: &mut AccountRolloutIndex) {
             }
         });
     }
+    entry.rollouts = rollouts.into_iter().collect();
     entry.lineage_by_path.retain(|p, _| live_paths.contains(p));
     entry.children_by_parent = children_by_parent;
+    entry.dir_mtimes = dir_mtimes;
     entry.scanned_at = Instant::now();
 }
 
@@ -111,14 +174,7 @@ fn refresh_account_index(home: &Path, entry: &mut AccountRolloutIndex) {
 fn subagent_rollouts(account: &AccountCfg, root_id: &str) -> Vec<(String, PathBuf)> {
     let home = account.home_path();
     let Ok(mut cache) = index_cache().lock() else { return Vec::new() };
-    let entry = cache.entry(home.clone()).or_insert_with(|| AccountRolloutIndex {
-        scanned_at: Instant::now() - INDEX_TTL - Duration::from_secs(1),
-        lineage_by_path: HashMap::new(),
-        children_by_parent: HashMap::new(),
-    });
-    if entry.scanned_at.elapsed() >= INDEX_TTL {
-        refresh_account_index(&home, entry);
-    }
+    let (entry, _) = ensure_index(&mut cache, &home);
     let mut out = Vec::new();
     let mut queue = vec![root_id.to_string()];
     let mut seen = HashSet::from([root_id.to_string()]);
@@ -213,5 +269,16 @@ mod tests {
         s3.id = "t3".into();
         assert!(Codex.export_fingerprint(&account, &s3).is_some());
         assert!(Codex.export_raw(&account, &s3).is_err());
+
+        // A rollout created after the account index was already warmed (even after a prior miss)
+        // is still discovered immediately via the directory mtime check.
+        let mut missing = session("codex:codex:never-existed");
+        missing.id = "never-existed".into();
+        assert!(Codex.export_fingerprint(&account, &missing).is_none());
+
+        std::fs::write(dir.join("rollout-2026-12-22T02-00-00-t4.jsonl"), "{\"type\":\"session_meta\",\"payload\":{\"id\":\"t4\"}}\n").unwrap();
+        let mut s4 = session("codex:codex:t4");
+        s4.id = "t4".into();
+        assert!(Codex.export_fingerprint(&account, &s4).is_some());
     }
 }

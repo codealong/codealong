@@ -134,10 +134,12 @@ fn archive_run(c: &mut Client, project: Option<String>, session: Option<String>,
         Some(s) => Some(resolve_session_key(c, &s)?),
         None => None,
     };
+    // Wait without a fixed client timeout because `--backfill` over hundreds of sessions can take
+    // several minutes; the read still returns immediately if the server finishes or closes.
     let summary: transcript_archive::ArchiveRunSummary = c.call_server_typed_within(
         "archive_run",
         serde_json::json!({ "project": project, "session": session, "dryRun": dry_run, "backfill": backfill, "force": force }),
-        std::time::Duration::from_secs(300),
+        std::time::Duration::ZERO,
     )?;
     if json {
         return print_json(&summary);
