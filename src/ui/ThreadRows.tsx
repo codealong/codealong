@@ -5,7 +5,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
-import { callLine, fileLine, phrasesOf, runsSubagent, whyFailed } from '../callLine';
+import { callLine, fileLine, phrasesOf, runsSubagent, type CallLine } from '../callLine';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useLooked } from '../fileLooks';
 import { absolute, agoPhrase, duration } from '../format';
@@ -231,23 +231,22 @@ function useToolFile({ file: path, cursor, n }: TranscriptItem) {
 }
 
 /** What a call's line says (callLine.ts): a command by what its agent said it's for, with the
- *  command after it, or in its place what went wrong (`why`). */
-function CallWords({ item, why }: { item: TranscriptItem; why: string | null }) {
-  const { words, command, about } = callLine(item);
-  if (!command) return <Rich text={words} now={0} />;
-  if (!about)
+ *  command after it, or in its place what went wrong. */
+function CallWords({ line: { words, command, wrong, about } }: { line: CallLine }) {
+  if (about)
     return (
       <>
-        {words}
-        <code className="ca-ic">{command}</code>
+        <span className="ca-thread-toolabout">
+          <Rich text={words} now={0} />
+        </span>{' '}
+        {wrong ? <span className="ca-thread-toolwhy">{wrong}</span> : command && <code className="ca-thread-toolcmd">{command}</code>}
       </>
     );
+  if (!command) return <Rich text={words} now={0} />;
   return (
     <>
-      <span className="ca-thread-toolabout">
-        <Rich text={words} now={0} />
-      </span>{' '}
-      {why ? <span className="ca-thread-toolwhy">{why}</span> : <code className="ca-thread-toolcmd">{command}</code>}
+      {words}
+      <code className="ca-ic">{command}</code>
     </>
   );
 }
@@ -283,7 +282,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   const outputItem = item.output != null ? item : result?.output != null ? result : undefined;
   const output = outputItem?.output;
   const failed = item.failed || !!result?.failed;
-  const wrong = useMemo(() => (failed ? whyFailed(output) : null), [failed, output]);
+  const line = useMemo(() => callLine(item, result), [item, result]);
   const detail = questions || item.input || output;
   const link = item.link ?? result?.link;
   // The file it read or changed, by its name in the line, which opens it on a click and offers
@@ -293,7 +292,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   const { file } = files;
   const named = item.file && !questions ? fileLine(item, item.file) : null;
   const glyph = callGlyph(item, state, failed, compact);
-  const status = <CallStatus state={state} failed={failed} code={wrong?.code ?? null} finished={!!result || item.output != null} compact={compact} />;
+  const status = <CallStatus state={state} failed={failed} code={line.code} finished={!!result || item.output != null} compact={compact} />;
   const chevron = detail && <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} className="ca-thread-toolchev" />;
   // The file's name as it's called, between the words around it in the line.
   const parts = (name: ReactNode) =>
@@ -344,7 +343,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
         <button type="button" className="ca-thread-toolhead" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)}>
           {glyph}
           <span className={cx('ca-thread-toollabel', !!item.about && 'is-about')}>
-            {named ? parts(<code className="ca-ic">{named.name}</code>) : questions ? <MarkdownLine text={questionsLine(questions)} /> : <CallWords item={item} why={wrong?.line ?? null} />}
+            {named ? parts(<code className="ca-ic">{named.name}</code>) : questions ? <MarkdownLine text={questionsLine(questions)} /> : <CallWords line={line} />}
           </span>
           {status}
           {chevron}
@@ -425,7 +424,7 @@ function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls
   const exposeLast = !compact || lastState === 'running' || lastState === 'asks' || lastState === 'unrun';
   const folded = useMemo(() => (exposeLast ? calls.slice(0, -1) : calls), [calls, exposeLast]);
   const finding = useContext(FindContext);
-  const open = opened ?? (!!finding && folded.some((c) => says(finding, shownText(c.item))));
+  const open = opened ?? (!!finding && folded.some((c) => says(finding, shownText(c.item, c.result))));
   const names = [...new Set(folded.map((c) => c.item.text.split(' · ')[0]))].slice(0, 4).join(', ');
   const failed = folded.filter(callFailed).length;
   return (

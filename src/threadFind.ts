@@ -102,8 +102,9 @@ export function plainOf(markdown: string): string {
 /** What an item shows, as plain text: your prompt (a command you ran with `!` as you typed it), a
  *  reply, another session's message, a note, a tool call's line. A call's output shows only once it's opened, so it isn't
  *  counted, nor is a result, which shows under its call, but for your answers to the questions a
- *  call asked, which show as a message of yours (`answersShown`). */
-export function shownText(it: TranscriptItem): string {
+ *  call asked, which show as a message of yours (`answersShown`). A call's `result`, where it's an
+ *  item of its own, says what went wrong with it, which its line shows. */
+export function shownText(it: TranscriptItem, result?: TranscriptItem): string {
   switch (it.kind) {
     // A reply's Codex directives are drawn (Markdown.tsx), as another session's message's and a
     // prompt's are; Codealong's aren't.
@@ -117,7 +118,7 @@ export function shownText(it: TranscriptItem): string {
     // A call that presented files shows them in its line's place, by what it said of them and
     // their names (ui/ThreadRows.tsx `presentsFiles`).
     case 'tool':
-      return it.sent && !it.failed ? [it.sent.caption, ...it.sent.files.map((f) => /[^/]*\/?$/.exec(f)![0].replace(/\/$/, '') || f)].filter(Boolean).join('\n') : lineOf(it);
+      return it.sent && !it.failed ? [it.sent.caption, ...it.sent.files.map((f) => /[^/]*\/?$/.exec(f)![0].replace(/\/$/, '') || f)].filter(Boolean).join('\n') : lineOf(it, result);
     case 'note':
       return it.text;
     case 'result':
@@ -129,11 +130,12 @@ export function shownText(it: TranscriptItem): string {
 
 /** A call's line as it shows (callLine.ts), without a code span's marks, naming the file the call
  *  worked on as it's called, where its label doesn't name it (filePaths.ts `fileInLine`). */
-function lineOf(it: TranscriptItem): string {
+function lineOf(it: TranscriptItem, result?: TranscriptItem): string {
   const plain = (s: string) => s.replace(/`/g, '');
   if (!it.file) {
-    const { words, command, about } = callLine(it);
-    return plain(words) + (about && command ? ' ' : '') + (command ?? '');
+    const { words, command, wrong, about } = callLine(it, result);
+    const after = wrong ?? command;
+    return plain(words) + (about && after ? ' ' : '') + (after ?? '');
   }
   const { before, name, after } = fileLine(it, it.file);
   return plain(before) + name + plain(after);
@@ -152,9 +154,10 @@ function answersShown(it: TranscriptItem): string[] {
  *  match never runs from one into the next. A result paired with a command you ran (`you` with
  *  `input`) shows its output and status openly (`RanCommand`), so both are counted here too. */
 export function pageHits(pattern: RegExp, items: TranscriptItem[]): number {
+  const results = new Map(items.filter((it) => it.kind === 'result' && it.id).map((it) => [it.id!, it]));
   const ranIds = new Set(items.filter((it) => it.kind === 'you' && it.input != null && it.id).map((it) => it.id!));
   return items.reduce((n, it) => {
-    const texts = it.kind === 'result' ? (it.id && ranIds.has(it.id) ? [it.output ?? '', it.text] : answersShown(it)) : [shownText(it)];
+    const texts = it.kind === 'result' ? (it.id && ranIds.has(it.id) ? [it.output ?? '', it.text] : answersShown(it)) : [shownText(it, it.id ? results.get(it.id) : undefined)];
     return n + texts.reduce((m, text) => m + countIn(pattern, text), 0);
   }, 0);
 }

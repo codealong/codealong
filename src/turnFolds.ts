@@ -148,19 +148,24 @@ export function formatWorked(ms: number): string | null {
   return rem > 0 ? `${hours}h ${rem}m` : `${hours}h`;
 }
 
-/** The failed calls its agent went on from: it said or ran something after them in their turn, as
- *  it did after nearly every one (1,029 of 1,052 in 700 of one Mac's conversations, 2026-12-23).
- *  One its turn stops at, or that the turn under way is still at, isn't. */
+/** The calls its agent went on from: it said or ran something once it had what came of them, in
+ *  their turn, as it did after nearly every one that failed (1,029 of 1,052 in 700 of one Mac's
+ *  conversations, 2026-12-23). One its turn stops at, or that the turn under way is still at,
+ *  isn't, nor is one of several run together that it hadn't gone on from. */
 function gotPast(items: TranscriptItem[]): Set<TranscriptItem> {
   const past = new Set<TranscriptItem>();
+  // Whether it went on after each call's result, by the call's id, where that's an item of its own.
+  const after = new Map<string, boolean>();
   let more = false;
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === 'result' ? hasAnswers(it) : it.kind !== 'agent' && it.kind !== 'tool') more = false;
-    else if (it.kind !== 'result') {
-      if (more) past.add(it);
+    if (it.kind === 'result') {
+      if (hasAnswers(it)) more = false;
+      else if (it.id) after.set(it.id, more);
+    } else if (it.kind === 'agent' || it.kind === 'tool') {
+      if ((it.id ? after.get(it.id) : undefined) ?? more) past.add(it);
       more = true;
-    }
+    } else more = false;
   }
   return past;
 }
@@ -410,9 +415,9 @@ export function turnFoldLabel(row: Extract<ThreadRow, { kind: 'turn' }>): string
 export function turnMatchesFind(rows: ThreadRow[], pattern: RegExp): boolean {
   for (const r of rows) {
     if (r.kind === 'tools') {
-      if (r.calls.some((c) => says(pattern, shownText(c.item)))) return true;
+      if (r.calls.some((c) => says(pattern, shownText(c.item, c.result)))) return true;
     } else if (r.kind === 'item') {
-      if (says(pattern, shownText(r.item))) return true;
+      if (says(pattern, shownText(r.item, r.result))) return true;
     } else if (r.kind === 'turn') {
       if (turnMatchesFind(r.rows, pattern)) return true;
     }
