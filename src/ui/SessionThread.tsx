@@ -72,7 +72,7 @@
 // calls opens to show the ones it finds.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { delivered, inRecord } from '../ahead';
+import { delivered, inRecord, startsNewTurn } from '../ahead';
 import { earlierWords, type Away } from '../away';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
@@ -891,7 +891,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   }, [reply, askNewer, recordedNow, turnNow]);
   useLayoutEffect(() => reply.settle(live ? turnKey : null, recorded), [reply, live, turnKey, recorded]);
   const writes = useSyncExternalStore(reply.subscribe, () => reply.shows(live, recorded));
-  const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
+  // While a new prompt shows below the record, Working and any live reply belong to it.
+  // Unfolding the previous turn here would lay out all its steps until the prompt is read back.
+  const activeInRecord = (active || writes) && !showing.some(startsNewTurn);
+  const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: activeInRecord, undrawn }), [rawRows, toolDisplay, activeInRecord, undrawn]);
   // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
   const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
   const first = fromStart ? items.find((it) => it.kind !== 'note') : undefined;

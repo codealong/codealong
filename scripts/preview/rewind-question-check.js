@@ -60,6 +60,9 @@
       check('and no Fork from here', !menu.some(function (item) { return item.indexOf('Fork from here') === 0; }), menu.join(' | '));
       menuItem('Rewind to these questions…')();
       await until(dialog, 3000, 'no dialog');
+      // A stacking context around the session would leave the resize handle over its dialog.
+      var handle = q('.ca-resizer').getBoundingClientRect();
+      check('the dialog covers the resize handle too', dialog().closest('.ca-scrim').contains(document.elementFromPoint(handle.left + 1, handle.top + 8)));
       check('it opens a dialog named for them', q('.ca-rewinddlg h2').textContent === 'Rewind to these questions', q('.ca-rewinddlg h2').textContent);
       check('which says the session and the files stay', /stays as it is, and so do the files/.test(q('.ca-rewinddlg .ca-dialog-lede').textContent));
       check('asking the first question, with a strip to the other', /Which size\?/.test(shown()) && all('.ca-rewinddlg .ca-question-steps button').length === 2, shown());
