@@ -80,6 +80,11 @@ pub struct Store {
     /// source via `OriginHow::Fork`, without marking the source as moved or blocking sends to it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub kept: std::collections::BTreeSet<String>,
+    /// Forks among `sessions` that copied nothing and began on a first message you wrote in place
+    /// of the session's own (`ForkPoint::First`): their first prompt is yours, whatever started
+    /// the session they're noted as forks of (passon.rs).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub afresh: std::collections::BTreeSet<String>,
     /// Pending handoffs whose target harness picks its own session ID (keyed by `Pending::at`):
     /// once `resolve` matches the new session, either marks it kept or returns a `ResolvedHandover`
     /// so the engine transfers ownership from `from` to the new session.
@@ -360,6 +365,7 @@ impl Store {
         self.unseen.retain(|k| sessions.contains_key(k));
         self.seen.retain(|k| sessions.contains_key(k));
         self.kept.retain(|k| sessions.contains_key(k));
+        self.afresh.retain(|k| sessions.contains_key(k));
         let pending_at: HashSet<i64> = self.pending.iter().map(|p| p.at).collect();
         self.handovers.retain(|at, _| pending_at.contains(at));
         self.ended.retain(|at| pending_at.contains(at));
@@ -626,6 +632,13 @@ pub fn noted_seen(keys: &[String]) {
 pub fn record(key: &str, from: &str, how: OriginHow) {
     if let Err(e) = write_as(key, from, how, false, false) {
         eprintln!("Couldn't note where {key} came from: {e:#}");
+    }
+}
+
+/// Notes that the fork `key` began on a first message you wrote (`Store::afresh`).
+pub fn began_afresh(key: &str) {
+    if let Err(e) = change(|s| s.afresh.insert(key.to_string())) {
+        eprintln!("Couldn't note that {key} began on your message: {e:#}");
     }
 }
 
