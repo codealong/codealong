@@ -56,7 +56,11 @@ export function MachineButton({ name, label, className, beside, details, childre
         aria-haspopup="dialog"
         aria-expanded={card.open}
         aria-label={label}
-        onMouseEnter={card.show}
+        onMouseEnter={() => {
+          // One the pointer opens leaves the focus where you're typing, however the last opened.
+          setByKey(false);
+          card.show();
+        }}
         onMouseLeave={card.hide}
         onClick={(e) => {
           setByKey(e.detail === 0);
