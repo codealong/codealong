@@ -118,6 +118,14 @@ links macOS opens with it) is in `tauri.md`.
   the window hidden (checked 2026-10-10). A hidden window gets no display refreshes either, so a
   scroll's rubber band never springs back there and the two sides look out of step: put the
   window on a screen (transparent, ignoring the mouse) before believing that (2026-10-12).
+- Sending into a working session can make the thread start scrolling, then stop as the
+  prompt reaches the record. In a transparent WKWebView at 110% zoom (2026-12-23), the
+  working glyph, thread and box each had their own panel-sized clip, with a tiled status
+  bar layer the size of the window or larger appearing over them while the thread scrolled.
+  `isolation: isolate` grouped them but still let the panel switch between painting into
+  its parent and having its own backing. With `will-change: opacity` (SessionPanel.css)
+  the same panel layer kept its contents throughout. A transform would also change what
+  fixed children position against. Let a dialog's scrim out of the stacking context.
 - Hover and clicks in a list landing rows below the pointer and staying there with it still
   (2026-10-12, Sessions) mean WebKit hit-tests somewhere other than what it draws: the page's
   pointer or a list's scroll position isn't the app side's. With `[debug] perf_log` on,

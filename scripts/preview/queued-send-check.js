@@ -16,7 +16,7 @@
 // it only names a paste, or while a side conversation has the box. It ends with two messages
 // queued, for the screenshot.
 // @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/queued-send-check.js
-// @fixture-run: PREVIEW_SCHEME=dark PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/queued-send-check.js
+// @fixture-run: PREVIEW_SCHEME=dark PREVIEW_GLASS=1 PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/queued-send-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
@@ -131,7 +131,17 @@
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       return until(function () { return title() === 'Queued A' && !!box(); }, 5000, 'its panel');
     })
-    .then(function () { return send('Also check the docs'); })
+    .then(async function () {
+      // In WebKit a send into a running turn can give the thread a scrollbar and change
+      // which parts of the panel have their own backing. Keep one for the whole panel.
+      var panel = q('.ca-insp.ca-sessinsp');
+      var head = q('.ca-sessinsp-head', panel);
+      var field = box();
+      check('the conversation has its own backing before sending', getComputedStyle(panel).willChange === 'opacity');
+      await send('Also check the docs');
+      check('the same panel keeps its backing through a mid-turn send', panel.isConnected && getComputedStyle(panel).willChange === 'opacity');
+      check('its header and message box stay in place', head && head === q('.ca-sessinsp-head') && field === box());
+    })
     .then(function () {
       check('a message that went says Sent', saying('Also check the docs').says === 'Sent');
       // Its harness holds it: it says so, whatever the session's quiet says.

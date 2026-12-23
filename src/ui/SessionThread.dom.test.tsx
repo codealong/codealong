@@ -794,6 +794,44 @@ describe('SessionThread live reply handing over to its record', () => {
     await settle();
   };
 
+  it('keeps a finished turn folded and a running turn open while a prompt is on its way', async () => {
+    engine.answer('session_page', { items: [item(0, 'you', 'Check the config.'), item(1, 'agent', 'Reading it.'), item(2, 'agent', 'All good.')], before: null, after: 3 });
+    engine.answer('session_stream', () => null);
+    const newer = reads();
+    const idle = session({ key, status: 'idle', live: true });
+    const t = await mount(idle);
+    await newer.answer([], 3);
+    const fold = t.host.querySelector('.ca-thread-turnhead');
+    expect(fold).not.toBeNull();
+
+    const text = 'Check the docs too.';
+    const send: Ahead = { id: 'follow-up', at: Date.now(), doneAt: null, shownAt: null, change: { kind: 'send', key, text, starts: true, working: false } };
+    const steer: Ahead = { id: 'mid-turn', at: send.at + 5000, doneAt: null, shownAt: null, change: { kind: 'send', key, text: 'Include the guide.', starts: true, working: true } };
+    try {
+      act(() => engine.emit('ahead', { from: 'other', put: send }));
+      t.show({ ...idle, status: 'working' });
+      await settle();
+      expect(t.host.querySelector('.ca-thread-said.is-ahead')?.textContent).toContain(text);
+      expect(t.host.querySelector('.ca-thread-turnhead')).toBe(fold);
+      await stream('On it.');
+      expect(said(t.host)).toEqual(['All good.', 'On it.']);
+
+      await newer.answer([{ ...item(3, 'you', text), at: send.at }, item(4, 'agent', 'On it.'), item(5, 'agent', 'Found a typo.')], 6);
+      expect(t.host.querySelector('.ca-thread-said.is-ahead')).toBeNull();
+      expect(t.host.querySelector('.ca-thread-turnhead')).toBe(fold);
+      expect(said(t.host)).toEqual(['All good.', 'On it.', 'Found a typo.']);
+
+      act(() => engine.emit('ahead', { from: 'other', put: steer }));
+      await settle();
+      expect(t.host.querySelector('.ca-thread-said.is-ahead')?.textContent).toContain('Include the guide.');
+      expect(said(t.host)).toEqual(['All good.', 'On it.', 'Found a typo.']);
+    } finally {
+      act(() => engine.emit('ahead', { from: 'other', drop: steer.id }));
+      act(() => engine.emit('ahead', { from: 'other', drop: send.id }));
+      t.done();
+    }
+  });
+
   it('keeps a reply the next one takes the place of until the record’s copy is read, which it reads at once', async () => {
     engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
     engine.answer('session_stream', () => null);

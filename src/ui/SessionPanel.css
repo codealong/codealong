@@ -9,6 +9,14 @@
   overflow: hidden;
 }
 
+/* Keep the panel painted as one layer over the glass. When sending starts or stops the
+   thread scrolling, WebKit otherwise changes the backing under the header and box too.
+   Hint opacity so fixed children still follow the window. A dialog needs to stack above
+   the rest of the window, including the resize handles (App.css). */
+.ca-insp.ca-sessinsp:not(:has(.ca-scrim)) {
+  will-change: opacity;
+}
+
 .ca-win-body.is-panel-max .ca-sessinsp > :not(.ca-composer:is(.is-approval, .is-waiting), .ca-live) {
   padding-inline: max(var(--space-4), (100% - 860px) / 2);
 }
