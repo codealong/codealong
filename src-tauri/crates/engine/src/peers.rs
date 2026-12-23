@@ -3114,6 +3114,25 @@ mod tests {
         }
         a.peers.ask(&short, api::SIDE_GET, json!({ "key": walled }), Duration::from_secs(5)).unwrap();
         assert_eq!((yours(api::SIDE_GET), follows()), (json!(false), false));
+        // One whose command passes on what it's given by hand (`codealong devices ask`), a claim to
+        // be a window among it, as a build that doesn't say `MAC_READS` does.
+        let says = |on: bool| {
+            let mut st = b.peers.0.lock();
+            let knows = &mut st.conns.get_mut(&book).unwrap().knows;
+            knows.retain(|k| k != peerproto::MAC_READS);
+            knows.extend(on.then(|| peerproto::MAC_READS.to_string()));
+        };
+        says(false);
+        for (method, params) in [(api::SESSION_PAGE, json!({ "key": walled })), (api::SIDE_GET, json!({ "key": walled })), (api::BOT_CONVERSATION, json!({ "bot": "b-1" }))] {
+            let mut params = params;
+            params["byWindow"] = json!(true);
+            a.peers.ask(&short, method, params, Duration::from_secs(5)).unwrap();
+            assert_eq!(yours(method), json!(false), "{method}");
+        }
+        let watch = json!({ "key": walled, "id": "t-1", "on": true, "byWindow": true });
+        assert!(a.peers.ask(&short, api::TERMINAL_WATCH, watch, Duration::from_secs(5)).unwrap_err().contains("boundary group"));
+        assert!(!follows() && b.peers.0.lock().by_window.is_empty());
+        says(true);
 
         // Your windows, for the session and for a bot.
         run(&engine, &a.peers, api::SESSION_PAGE, &key, json!({})).unwrap();
@@ -3133,7 +3152,7 @@ mod tests {
         until("what it said since", || came("Still"));
 
         // Unlinked, nothing of that is kept for it.
-        a.peers.unlink(&key_of(&b));
+        a.peers.unlink(&key_of(&b)).unwrap();
         until("the Mini to forget the Book", || b.peers.view().devices.is_empty());
         assert!(!follows() && b.peers.0.lock().by_window.is_empty());
         for m in [&a, &b] {

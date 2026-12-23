@@ -1345,7 +1345,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// inline on `FeedMsg::lanes`. It reads what a bot says along a turn of yours (`proto::BOT_ALONG`):
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21).
 fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN)).map(String::from).collect()
+    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]

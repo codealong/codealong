@@ -859,7 +859,8 @@ fn ask_there(peers: &Peers, req: &Request, from: &From, device: &str, own: &str,
 /// What a Mac says in a read of another's session that one of its windows asks for (`WINDOWS_READ`):
 /// it's you at that Mac, not an agent there, so a boundary group keeps nothing from it, as it keeps
 /// nothing from your phone (peers/answer.rs). One that doesn't say it, the command's or a Mac's from
-/// before, reads as an agent's may.
+/// before, reads as an agent's may, as does one from a Mac that hasn't said its command never sends
+/// this (`proto::MAC_READS`).
 const BY_WINDOW: &str = "byWindow";
 
 /// The reads a Mac's windows make of another Mac's sessions and bots as you do there. Not a
@@ -878,9 +879,10 @@ fn say_whose(params: &mut Value, name: &str, from: &From) {
     }
 }
 
-/// Whether another Mac's request is a read one of its windows asked for (`BY_WINDOW`).
-pub(crate) fn asked_by_window(name: &str, params: &Value) -> bool {
-    windows_read(name) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
+/// Whether another Mac's request is a read one of its windows asked for (`BY_WINDOW`), given what
+/// that Mac's hello says it `knows`.
+pub(crate) fn asked_by_window(name: &str, params: &Value, knows: &[String]) -> bool {
+    windows_read(name) && knows.iter().any(|k| k == codealong_peer::proto::MAC_READS) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
 }
 
 /// Has the images a prompt for another device refers to kept there before it goes
@@ -3412,10 +3414,11 @@ mod tests {
     /// command, by itself or by hand (`device-ask`), nor a request that isn't a window's read.
     #[test]
     fn only_a_window_says_a_read_of_another_mac_is_yours() {
+        let knows = [codealong_peer::proto::MAC_READS.to_string()];
         let said = |name: &str, from: &From, params: Value| {
             let mut params = params;
             say_whose(&mut params, name, from);
-            asked_by_window(name, &params)
+            asked_by_window(name, &params, &knows)
         };
         let agent = From::Command(Some("claude:home:s1".into()));
         for name in [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_PENDING, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_INPUT, api::BOT_CONVERSATION] {
@@ -3423,11 +3426,12 @@ mod tests {
             for from in [&agent, &From::Command(None)] {
                 assert!(!said(name, from, json!({ "key": "k", BY_WINDOW: true })), "{name} from {from:?}");
             }
-            assert!(!asked_by_window(name, &json!({ "key": "k" })), "{name} from a Mac that doesn't say");
+            assert!(!asked_by_window(name, &json!({ "key": "k" }), &knows), "{name} from a Mac that doesn't say");
+            assert!(!asked_by_window(name, &json!({ "key": "k", BY_WINDOW: true }), &[]), "{name} from a Mac whose command may say it");
             assert!(command_may_ask(name, &json!({ "key": "k", BY_WINDOW: true })).unwrap_err().contains("Only Codealong's windows"), "{name}");
         }
         for name in [api::SEARCH, api::ARCHIVED_SESSIONS, api::SESSION_SEND, api::SESSION_LISTEN, api::LISTENING_TAIL, HANDOFF] {
-            assert!(!said(name, &From::Here, json!({})) && !asked_by_window(name, &json!({ BY_WINDOW: true })), "{name}");
+            assert!(!said(name, &From::Here, json!({})) && !asked_by_window(name, &json!({ BY_WINDOW: true }), &knows), "{name}");
         }
     }
 
