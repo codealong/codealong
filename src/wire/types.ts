@@ -7406,7 +7406,12 @@ export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
 
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
 
-export type SharedSession = { id: string, title: string | null, status: Status, at: number, parent?: string, conversation: boolean, };
+export type SharedSession = { id: string, title: string | null, status: Status, at: number, parent?: string, conversation: boolean, 
+/**
+ * What it shows beside its title, as its owner's own machines show it. Its picture is asked of
+ * the publisher by the session (`ProjectRequest::Picture`), never by this name.
+ */
+emblem?: Emblem, };
 
 export type SharedTask = { id: string, title: string, done: boolean, };
 

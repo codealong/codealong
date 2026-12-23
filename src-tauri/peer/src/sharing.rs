@@ -4,7 +4,7 @@
 
 pub mod replica;
 use serde::{Deserialize, Serialize};
-use crate::model::{PrState, Status};
+use crate::model::{Emblem, PrState, Status};
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -45,6 +45,11 @@ pub struct SharedSession {
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub parent: Option<String>,
     pub conversation: bool,
+    /// What it shows beside its title, as its owner's own machines show it. Its picture is asked of
+    /// the publisher by the session (`ProjectRequest::Picture`), never by this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub emblem: Option<Emblem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -243,6 +248,9 @@ pub enum ProjectRequest {
     Read { room: String, session: String, before: Option<u64> },
     /// A dashboard its own computer says it shares, by its id in `TeamPresence::dashboards`.
     Dashboard { room: String, id: String },
+    /// The picture a session's emblem shows (`SharedSession::emblem`). Only a publisher whose feed
+    /// names one is asked, so one from before 2026-12-23, which can't read this, never is.
+    Picture { room: String, session: String },
     Deliver { room: String, messages: Vec<TeamMessage> },
     Leave { room: String },
 }
@@ -272,5 +280,6 @@ pub enum ProjectReply {
     Page(SharedPage),
     /// The dashboard as its digest was said: the engine's to read (network/dashboards.rs).
     Dashboard(String),
+    Picture(crate::api::Image),
     Delivered,
 }

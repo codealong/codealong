@@ -226,6 +226,11 @@ opening a discussion always uses the original project, room, publisher and sessi
 `Lane::teammate`, keyed `team:<room>:<publisher>:<id>`, which no action resolves.
 `session_page` and `session_newer` read such a key's turns through `team_caller` and the same
 `page`, never through `actions::run`. None of these lanes goes on a board or to a device.
+A session's emblem goes in the feed with its title (`SharedSession::emblem`). Its picture is asked
+of its publisher by the session's id (`ProjectRequest::Picture`), which reads the picture's name off
+its own board, and is kept here as another device's is (`actions::fetched_image`). A field added to
+the signed feed needs a proof of its own beside the older ones (`activity_hashes` in
+`sharing/history.rs`): a replica that can't read the field drops it before it checks the signature.
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary
 of published session rows. Never add a session action key to a teammate summary.

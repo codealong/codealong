@@ -216,7 +216,7 @@ mod tests {
     fn only_disclosed_fields_reach_agents_even_for_a_hidden_title() {
         let lane = SharedWorktree {
             id: "private-lane".into(), repo: "shop/web".into(), branch: Some("cart".into()), pr: None,
-            sessions: vec![SharedSession { parent: None, id: "private-session".into(), at: 5, status: Status::Working, title: None, conversation: true }],
+            sessions: vec![SharedSession { parent: None, id: "private-session".into(), at: 5, status: Status::Working, title: None, conversation: true, emblem: None }],
         };
         let feed = TeamSessions {
             owner: "private-endpoint".into(), person: "private-key".into(), room: "private-room".into(),

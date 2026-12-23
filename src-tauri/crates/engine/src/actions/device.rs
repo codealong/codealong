@@ -146,11 +146,17 @@ pub(super) fn image_keep(_engine: &Handle, c: &Call) -> Result<Value, String> {
 /// An image a prompt refers to, for another device to show in the conversation: only one
 /// Codealong kept (`attachments::locate`), so nothing else on this Mac can be read.
 pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
-    use crate::attachments;
     let p: params::ImageRead = c.read()?;
-    let file = p.path.starts_with(attachments::IMAGES).then(|| attachments::locate(&p.path)).flatten().ok_or("That isn't one of Codealong's images.")?;
-    let bytes = kept_image(&file, api::IMAGE_MAX_BYTES)?;
-    serde_json::to_value(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(&p.path).into() }).map_err(words)
+    serde_json::to_value(kept_picture(&p.path, api::IMAGE_MAX_BYTES)?).map_err(words)
+}
+
+/// A kept image (`images/<hash>.<ext>`) as another machine is sent it: one of yours (`image_read`)
+/// or a teammate's (sharing/network.rs `picture`).
+pub fn kept_picture(path: &str, most: usize) -> Result<api::Image, String> {
+    use crate::attachments;
+    let file = path.starts_with(attachments::IMAGES).then(|| attachments::locate(path)).flatten().ok_or("That isn't one of Codealong's images.")?;
+    let bytes = kept_image(&file, most)?;
+    Ok(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(path).into() })
 }
 
 /// A picture a session on another device shows in a reply or sent you (`path`, as the item at
@@ -220,21 +226,30 @@ pub(super) fn whole_picture(path: &str, mut part: impl FnMut(u64) -> Result<api:
 
 /// An image a session on another device refers to (`images/<hash>.<ext>`), for a window here to
 /// show (lib.rs `serve_image`): asked of that device (`api::IMAGE_READ`) and kept here by the
-/// bytes that came (`attachments::keep_image_in`), so it's asked for once. One at a time from
-/// each device (`one_at_a_time`): a conversation's images all load at once, and a device cuts
-/// off one that asks it for too much at once (peers.rs `REQUESTS_MAX`).
-pub fn image_from(engine: &Handle, peers: &Peers, device: &str, path: &str) -> Result<Vec<u8>, String> {
+/// bytes that came, so it's asked for once (`fetched_image`).
+pub fn image_from(engine: &Handle, peers: &Peers, device: &str, path: &str) -> Result<(), String> {
+    fetched_image(device, path, || typed(run_on(engine, peers, api::IMAGE_READ, Some(device), params::ImageRead { path: path.into() })?))
+}
+
+/// Keeps the image `path` names here (`attachments::keep_image_in`), asking the machine that has it
+/// (`whose`: one of yours, or a teammate's) unless it's here already. One at a time from each
+/// (`one_at_a_time`): a conversation's images, or a list's emblems, all load at once, and a machine
+/// cuts off one that asks it for too much at once (peers.rs `REQUESTS_MAX`).
+pub fn fetched_image(whose: &str, path: &str, ask: impl FnOnce() -> Result<api::Image, String>) -> Result<(), String> {
+    fetched_into(&crate::attachments::images_dir(), whose, path, ask)
+}
+
+pub(super) fn fetched_into(images: &std::path::Path, whose: &str, path: &str, ask: impl FnOnce() -> Result<api::Image, String>) -> Result<(), String> {
     use crate::attachments;
-    let turn = one_at_a_time(device);
+    let turn = one_at_a_time(whose);
     let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
     // A window may have had it come while this one waited.
-    if let Some(bytes) = attachments::locate(path).and_then(|f| std::fs::read(f).ok()) {
-        return Ok(bytes);
+    if attachments::locate_in(images, std::path::Path::new(""), path).is_some_and(|f| f.is_file()) {
+        return Ok(());
     }
-    let image: api::Image = typed(run_on(engine, peers, api::IMAGE_READ, Some(device), params::ImageRead { path: path.into() })?)?;
-    let bytes = data_encoding::BASE64.decode(image.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())?;
-    attachments::keep_image_in(&attachments::images_dir(), &bytes).ok_or("That isn't an image a window can show.")?;
-    Ok(bytes)
+    let bytes = data_encoding::BASE64.decode(ask()?.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())?;
+    attachments::keep_image_in(images, &bytes).ok_or("That isn't an image a window can show.")?;
+    Ok(())
 }
 
 /// What a device's images are asked for under, one at a time: a device of its own each, so one

@@ -1,10 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { includePerson, isTeammateKey, isToldTeammate, listsMine, MINE, sameWorkMessage, teamKeyOf, teammateKey, teammateLanes, toggleWhose, WHOSE_START, whosePicked, withTeammates } from './teammates';
+import { includePerson, isTeammateKey, isToldTeammate, listsMine, MINE, pictureFrom, sameWorkMessage, teamKeyOf, teammateKey, teammateLanes, toggleWhose, WHOSE_START, whosePicked, withTeammates } from './teammates';
 import type { Lane } from './types';
 
 const people = new Map([['sam', 'Sam'], ['pat', 'Pat']]);
 const lane = (person: string) => ({ id: `team:r:${person}:w`, teammate: { name: person, person, room: 'r', owner: person, offline: false } }) as unknown as Lane;
 const lanes = [lane('sam'), lane('pat'), { id: '/Users/me/projects/northwind' } as unknown as Lane];
+
+describe('where a session’s picture is asked for', () => {
+  it('is the machine it’s on, a teammate’s computer by the session’s key, and nowhere for one here', () => {
+    expect(pictureFrom('@a1b2c3d4e5:claude:claude:abc')).toBe('a1b2c3d4e5');
+    expect(pictureFrom('team:r1:laptop:s1')).toBe('team:r1:laptop:s1');
+    expect(pictureFrom('claude:claude:abc')).toBeNull();
+  });
+});
 
 describe('whose sessions Sessions lists', () => {
   it('starts with yours alone', () => {

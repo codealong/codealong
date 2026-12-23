@@ -90,6 +90,8 @@ pub struct Record {
 pub struct Activity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helpers: Option<Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emblems: Option<Stamp>,
     pub feed: ProjectFeed,
     pub proof: Stamp,
 }

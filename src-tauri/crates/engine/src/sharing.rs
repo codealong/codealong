@@ -163,6 +163,9 @@ impl Publication {
                     // One listed by its title alone says nothing of the session it works for.
                     parent: s.helper.as_ref().filter(|_| whole).and_then(|h| h.parent.as_ref()).map(|k| self.id("session", k)),
                     conversation: whole && self.options.conversations,
+                    // Picked from what its title and first prompt say, so it goes where titles do. One
+                    // listed by its title alone wears the face of the bot it works for, if any.
+                    emblem: s.emblem.clone().filter(|_| whole && self.options.titles),
                 });
             }
             out.feed.worktrees.push(SharedWorktree {
@@ -268,6 +271,12 @@ impl Publication {
         Ok(self.words(id, page))
     }
 
+    /// The picture a session shows beside its title, by its id here: the one it has now, whatever
+    /// the reader's copy of the feed named. None for a session that isn't shared with its emblem.
+    pub fn picture(&self, cfg: &Config, board: &Board, id: &str) -> Option<String> {
+        self.project_view(cfg, board).feed.session(id)?.emblem.as_ref()?.picture.clone()
+    }
+
     fn words(&self, id: &str, page: transcript::Page) -> SharedPage {
         let turns = page.items.into_iter().filter(|i| matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell)
             .map(|i| SharedTurn {
@@ -352,6 +361,81 @@ mod tests {
         b.lanes[0].sessions[0].archived = true;
         assert!(p.project_view(&cfg, &b).keys.is_empty());
         assert!(p.conversation(&cfg, &b, &sessions[1].id, None).is_err());
+    }
+
+    /// Each change to a feed has its own proof, so a replica from before it checks and passes on
+    /// what it can read, and what it drops comes back from one that kept it.
+    #[test]
+    fn replicas_from_before_emblems_or_helpers_still_carry_a_feed_with_them() {
+        use codealong_peer::sharing::replica::Activity;
+        let (_, mut b, _) = example();
+        let mut helper = session("child");
+        helper.origin = Some(crate::model::SessionOrigin { key: "private-key".into(), how: crate::model::OriginHow::Started });
+        helper.helper = Some(crate::model::Helper { parent: Some("private-key".into()), ..Default::default() });
+        b.lanes[0].sessions.push(helper);
+        b.lanes[0].sessions[0].emblem = Some(crate::model::Emblem { emoji: Some("🦖".into()), picture: None, name: "t rex".into() });
+        let (cfg, _, p) = example();
+        let p = p.preview(&cfg, &b, PublishOptions { activity: true, titles: true, helpers: true, ..Default::default() }).unwrap();
+
+        let secret = iroh::SecretKey::generate();
+        let me = peerproto::key_hex(&secret.public());
+        let mut room = team::Room::create("P", &me, "Alex").unwrap();
+        room.history = Some(Default::default());
+        room.issue(&secret).unwrap();
+        let mut history = room.history.unwrap();
+        let fresh = history.clone();
+        history.publish(&room.id, &secret, p.project_view(&cfg, &b).feed).unwrap();
+        let signed = history.feeds[&me].clone();
+        assert!(signed.helpers.is_some() && signed.emblems.is_some());
+
+        // What a build that never heard of `fields` reads of it, and so passes on.
+        let read_without = |fields: &[&str], proofs: &[&str]| -> Activity {
+            let mut v = serde_json::to_value(&signed).unwrap();
+            for f in proofs { v.as_object_mut().unwrap().remove(*f); }
+            for s in v["feed"]["worktrees"][0]["sessions"].as_array_mut().unwrap() {
+                for f in fields { s.as_object_mut().unwrap().remove(*f); }
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let before_emblems = read_without(&["emblem"], &["emblems"]);
+        let before_helpers = read_without(&["emblem", "parent"], &["emblems", "helpers"]);
+        // The hash each of those builds checks is of the feed as it reads it.
+        let hash = |a: &Activity| codealong_peer::replication::digest(&serde_json::to_vec(&a.feed).unwrap());
+        assert_eq!(before_emblems.helpers.as_ref().unwrap().hash, hash(&before_emblems));
+        assert_eq!(before_helpers.proof.hash, hash(&before_helpers));
+
+        let mut peer = fresh.clone();
+        for a in [&before_helpers, &before_emblems, &signed] { assert!(peer.accept_activity(&room.id, a.clone()).unwrap()); }
+        for a in [&before_helpers, &before_emblems, &signed] { assert!(!peer.accept_activity(&room.id, a.clone()).unwrap()); }
+        assert_eq!(peer.feeds[&me].feed, signed.feed);
+
+        // An emblem changed or added on the way is refused, with or without its proof.
+        let mut changed = signed.clone();
+        changed.feed.worktrees[0].sessions[0].emblem.as_mut().unwrap().name = "other".into();
+        assert!(fresh.clone().accept_activity(&room.id, changed.clone()).is_err());
+        changed.emblems = None;
+        assert!(fresh.clone().accept_activity(&room.id, changed).is_err());
+    }
+
+    #[test]
+    fn an_emblem_goes_where_its_title_does_and_its_picture_is_found_by_the_session() {
+        let (cfg, mut b, mut p) = example();
+        let emblem = crate::model::Emblem { emoji: None, picture: Some("0123456789abcdef.png".into()), name: "spool".into() };
+        b.lanes[0].sessions[0].emblem = Some(emblem.clone());
+        let shown = |p: &Publication, b: &Board| p.project_view(&cfg, b).feed.worktrees[0].sessions[0].clone();
+        let id = shown(&p, &b).id;
+        assert_eq!((shown(&p, &b).emblem, p.picture(&cfg, &b, &id)), (None, None), "not without titles");
+        p.options.titles = true;
+        assert_eq!((shown(&p, &b).emblem, p.picture(&cfg, &b, &id)), (Some(emblem), Some("0123456789abcdef.png".into())));
+        assert_eq!(p.picture(&cfg, &b, "0123456789abcdef.png"), None, "by the session's id alone");
+
+        // One listed by title alone, on a boundary group's account.
+        let mut cfg = cfg.clone();
+        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account": b.lanes[0].sessions[0].account}]})).unwrap());
+        p.options.titles_only = true;
+        let listed = p.project_view(&cfg, &b).feed.worktrees[0].sessions[0].clone();
+        assert!(listed.title.is_some() && listed.emblem.is_none());
+        assert_eq!(p.picture(&cfg, &b, &id), None);
     }
 
     #[test]
