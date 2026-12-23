@@ -3180,7 +3180,7 @@ mod tests {
         assert!(handle.board().bots[0].attached.is_empty());
     }
 
-    /// A bot's ask's merge is asked for only by Codealong's own window (calls.rs `app_only`): not
+    /// A bot's ask's merge is asked for only by Codealong's own window (calls/who.rs `app_only`): not
     /// by an agent's session, a script or a schedule's shell check on this machine, nor a caller
     /// whose process can't be told.
     #[test]
@@ -3237,7 +3237,7 @@ mod tests {
         crate::views::test_gone(named);
     }
 
-    /// The merge box's acts are asked for only by Codealong's own window (calls.rs `app_only`): not
+    /// The merge box's acts are asked for only by Codealong's own window (calls/who.rs `app_only`): not
     /// by an agent's session, a script or a schedule's shell check on this machine, nor a caller
     /// whose process can't be told. Refused before GitHub is asked anything.
     #[test]
