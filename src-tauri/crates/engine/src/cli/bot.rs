@@ -758,7 +758,7 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions"), (b.wakes(), "resume stopped sessions and message ones that skip permission prompts as you")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
     println!("May: {}never review, archive or remove worktrees; merge only on your pick", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
     if b.asks_first {
-        println!("Asks before it changes anything, whatever its account's settings say");
+        println!("Asks before it changes anything, whatever its account's settings say, as each session starts or goes on: one running since before it was set keeps its mode till then (`codealong bot fresh {}` to have it ask now)", b.slug);
     }
     if let Some(p) = &item.problem {
         println!("Can't start a session: {p}");

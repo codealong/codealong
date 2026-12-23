@@ -1617,12 +1617,7 @@ pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s
         Step::Start { spec } => {
             let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
             // A bot's session has its own tools (cli/mcp.rs), numbered as it will be once it shows.
-            // As it's saved now, which the board may be a moment behind.
-            let asks_first = s.bot.is_some() && match crate::bots::load_in(support) {
-                Ok(f) => f.bots.iter().any(|b| b.id == s.id && b.asks_first),
-                Err(_) => board.bots.iter().any(|b| b.bot.id == s.id && b.bot.asks_first),
-            };
-            let tools = s.bot.as_ref().map(|_| crate::bots::tools::BotTools { bot: s.id.clone(), n: super::next_n(track), asks_first });
+            let tools = s.bot.as_ref().map(|_| crate::bots::tools::starting(support, board, &s.id, super::next_n(track)));
             let name = name.and_then(|n| crate::harness::session_name(n).ok());
             match crate::start::start_here_named(engine, &clean, start_author(s, cause), tools.as_ref(), name.as_deref()).map_err(crate::util::words) {
                 Ok(crate::start::Launched { started, named, .. }) => {

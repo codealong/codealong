@@ -18,6 +18,16 @@ pub fn tools_for(key: &str) -> Option<BotTools> {
     tools_in(&super::load().ok()?, &crate::schedules::load_runs().ok()?, key)
 }
 
+/// The tools bot `id`'s next session, numbered `n`, starts with: whether it asks first as bots.json
+/// has it now, which the board may be a moment behind.
+pub(crate) fn starting(support: &std::path::Path, board: &crate::model::Board, id: &str, n: u32) -> BotTools {
+    let asks_first = match super::load_in(support) {
+        Ok(f) => f.bots.iter().any(|b| b.id == id && b.asks_first),
+        Err(_) => board.bots.iter().any(|b| b.bot.id == id && b.bot.asks_first),
+    };
+    BotTools { bot: id.into(), n, asks_first }
+}
+
 pub(super) fn tools_in(bots: &super::File, runs: &Runs, key: &str) -> Option<BotTools> {
     super::sessions(bots, runs).remove(key).filter(|b| b.current).map(|b| BotTools { bot: b.id, n: b.n, asks_first: b.asks_first })
 }
