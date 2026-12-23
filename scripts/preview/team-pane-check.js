@@ -1,6 +1,6 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/team-pane-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/team-pane-check.js
 // The conversation beside Team's Inbox: it shows what its row is, starts afresh for another team's,
-// and a reply goes to the discussion its message is in.
+// and a PR linked in one shows in PRs.
 (async function () {
   function button(name) {
     return all('.ca-teampane button').find(function (b) { return b.getAttribute('aria-label') === name || b.textContent.trim() === name; });
@@ -20,21 +20,10 @@
   await pick('retry change is up');
   await shows('The retry change is up');
   q('.ca-teampane .ca-team-attachment').click();
-  await shows('Does the retry need a test?');
-  q('#ca-team-msg-pr-comment [aria-label="Reply"]').click();
-  await waitFor('#ca-team-reply-pr-comment');
-  var box = q('.ca-teampane textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'It has one');
-  box.dispatchEvent(new Event('input', {bubbles: true}));
-  (await waitFor('.ca-teampane [aria-label="Send"]:enabled')).click();
-  var sent = await waitFor(function () { return window.paneWrites.find(function (w) { return w.change.kind === 'post'; }); });
-  check('a reply on the linked PR goes to the PR’s discussion', sent.change.post.topic.kind === 'pull' && sent.change.post.topic.number === 84 && sent.change.post.reply === 'pr-comment');
-  q('.ca-teampane .ca-panelback').click();
-  await waitFor(function () { return q('#ca-team-msg-pr-comment'); });
-  check('Back goes from its thread to the PR', q('.ca-teampane h2').textContent.includes('#84'));
-  q('.ca-teampane .ca-panelback').click();
-  await shows('The retry change is up');
-  check('and from the PR to the channel', q('.ca-teampane h2').textContent === 'general');
+  await waitFor(function () { return q('.ca-prpanel .ca-insp-call') && q('.ca-prpanel .ca-insp-call').textContent === '#84'; });
+  check('a linked PR shows in PRs, in the panel every PR has', !q('.ca-team-main'));
+  all('.ca-nav').find(function (b) { return b.querySelector('.ca-nav-label') && b.querySelector('.ca-nav-label').textContent === 'Team'; }).click();
+  await waitFor('.ca-team-inbox');
 
   (await waitFor(function () { return viewChoice('Saved', 'Show'); })).click();
   q('.ca-viewmenu-btn').click();

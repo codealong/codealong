@@ -333,6 +333,21 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_an_older_build_makes_on_a_pr_is_neither_shown_nor_counted() {
+        let key = SecretKey::generate();
+        let (me, other) = (peerproto::key_hex(&key.public()), peerproto::key_hex(&SecretKey::generate().public()));
+        let mut room = Room::create("Work", &me, "Sam").unwrap();
+        room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: true });
+        let post = |topic| TeamPost { topic, body: "Does it need a test?".into(), reply: None, mention: vec![], link: None, action: PostAction::Discuss, anchor: None };
+        let pull = TeamTopic::Pull { repo: "northwind/shop".into(), number: 4 };
+        room.post(&other, post(pull.clone()), 1).unwrap();
+        room.post(&other, post(TeamTopic::Channel { name: "general".into() }), 2).unwrap();
+        let view = room.view(&me, &Live::default(), 3);
+        assert_eq!((view.messages.len(), view.unread.len(), room.badge(&me, None, 3)), (1, 1, 1));
+        assert!(room.write(&me, &key, post(pull), 4).is_err(), "a PR is commented on on GitHub");
+    }
+
+    #[test]
     fn hosted_todos_queue_while_asleep_and_rejoining_cannot_inherit_assignments() {
         let key = SecretKey::generate();
         let other = SecretKey::generate();

@@ -1,4 +1,4 @@
-// A linked session or thread keeps its own composer beside the conversation.
+// A thread keeps its own composer beside the conversation.
 // Team administration is a dialog, independent of both panes.
 import { locationOf, online, people, pending, person, personId, threadsOf, topicKey, topicLabel } from '../team';
 import type { TeamMessage } from '../types';
@@ -18,40 +18,25 @@ export type Room = RoomProps & {
 };
 
 export function TeamRoom(props: RoomProps) {
-  const { view: v, place: { to, message, detail }, open } = props;
+  const { view: v, place: { to, message }, open } = props;
   const groups = threadsOf(v);
-  const child = props.place.sideReply && groups.byId.get(props.place.sideReply);
-  const reply = (m: TeamMessage) => {
-    const topic = locationOf(v, m);
-    if (detail && topicKey(topic) === topicKey(detail)) props.detail(detail, m.id);
-    else open(topic, m.id, true);
-  };
+  const reply = (m: TeamMessage) => open(locationOf(v, m), m.id, true);
   const group = message ? groups.byId.get(message) : undefined;
   const thread = typeof to !== 'string' && group && topicKey(locationOf(v, group.root)) === topicKey(to) &&
     (props.place.thread || message !== group.root.id) ? group : undefined;
-  const side = detail || thread;
-  const close = () => detail ? props.detail() : open(to);
-  useEscape(close, !!side && !props.covered);
+  const close = () => open(to);
+  useEscape(close, !!thread && !props.covered);
   if (typeof to === 'string') return null;
   const room: Room = { ...props, groups, reply };
-  const shown = detail ?? to;
-  const threaded = child || (!detail && thread || undefined);
-  // The message the panel was opened at, a reply in the thread as well as its first.
-  const at = child ? child.root.id : threaded && message;
   return <div className="ca-team-layout">
     <div className="ca-team-main">
       <Heading {...room} />
       <TeamThread key={topicKey(to)} {...room} topic={to} focus={group?.root.id ?? message} />
     </div>
-    {side && <aside className="ca-team-detail" aria-label={paneTitle(v, shown, threaded)}>
-      <QueueStrip of="this conversation" back={child ? { label: topicLabel(v, shown), onBack: () => props.detail(detail) } : undefined}
-        buttons={at ? [saveButton(props, at)] : []} hotkeys={{ onClose: close, next: false }} head={paneHead(props, shown, threaded)} />
-      <PaneMeta room={props} thread={threaded} />
-      {detail ? <>
-          <div className="ca-team-context" hidden={!!child}><TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /></div>
-          {child && <TeamThread key={'thread' + child.root.id} {...room} topic={detail} thread={child} />}
-        </> :
-        thread && <TeamThread key={'thread' + thread.root.id} {...room} topic={to} thread={thread} focus={message} />}
+    {thread && <aside className="ca-team-detail" aria-label={paneTitle(v, to, thread)}>
+      <QueueStrip of="this conversation" buttons={message ? [saveButton(props, message)] : []} hotkeys={{ onClose: close, next: false }} head={paneHead(props, to, thread)} />
+      <PaneMeta room={props} thread={thread} />
+      <TeamThread key={'thread' + thread.root.id} {...room} topic={to} thread={thread} focus={message} />
     </aside>}
   </div>;
 }

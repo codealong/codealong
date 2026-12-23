@@ -34,6 +34,7 @@ import { Button, cx } from './ui/primitives';
 import { ProjectTeam, TeamPage, type TeamAsk } from './ui/ProjectTeam';
 import { useTeammateReveal } from './useTeammates';
 import { withTeammates } from './teammates';
+import { useNamedPr } from './useNamedPr';
 import { ProjectSwitcher } from './ui/ProjectSwitcher';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
@@ -366,10 +367,11 @@ export function App() {
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
   const followNew = useRef<(from: string, to: string | null) => void>(() => {});
+  const namedPr = useNamedPr();
   const { selected, botFollowed, shownDrill } = useSelectedRow({
     view, loading, selectedKey, setSelectedKey, visible, drill, setDrill, setBoxFocus, onFollowKey: followNew,
     showArchived: sectionFolds.showArchived,
-    has: { todoItems: lists.todoItems, prRows: lists.prRows, held, activeSessions, archivedSelected, chosenLane, preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id },
+    has: { todoItems: lists.todoItems, prRows: namedPr.among(lists.prRows), held, activeSessions, archivedSelected, chosenLane, preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id },
   });
   useKeepSelection(view, selected?.key);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
@@ -1191,7 +1193,7 @@ export function App() {
     </div>
   );
   return (
-    <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
+    <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} showPull={namedPr.show({ prs: board?.prs, prRowOf: lists.prRowOf, reveal: (r) => reveal.current(r), select: (key) => { prefs.setView('prs'); setDrill(null); setSelectedKey(key); } })} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
       onShow={mainActs.showSessionFromPanel} onShowShared={showShared} ask={teamAsk} asked={teamAsked} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
       <WindowReport.Provider value={report}><MachinesShown devices={devices} usage={board?.usage}>{page}</MachinesShown></WindowReport.Provider>
     </ProjectTeam>

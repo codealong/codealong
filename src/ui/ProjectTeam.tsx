@@ -13,9 +13,9 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { canPost, groupOpen, mine, online, person, personId, pending, sessionKeyOf, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { canPost, groupOpen, mine, online, person, personId, pending, sessionKeyOf, sideChats, teamRowLit, topicKey, unreadFor, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Whose } from './ListBar';
-import { Button, Dialog, Icon, NavItem, Row } from './primitives';
+import { Button, Dialog, Icon, NavItem } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
@@ -37,6 +37,8 @@ interface Props {
   /** Shows a session in Sessions, with what the team says about it in its conversation: one of
    *  yours by its key here, a teammate's by the key it's listed by (teammates.ts). */
   showSession: (key: string) => void;
+  /** Shows a PR in PRs, whose panel is the one view of it. */
+  showPull: (project: string, repo: string, number: number) => void;
   /** A message asked for from outside Team (a bot's post, BotTeammates.tsx), to start once its
    *  team is read. */
   ask: TeamAsk | null;
@@ -67,7 +69,6 @@ interface Context {
   folds: ReadonlyMap<string, boolean>;
   fold: (room: string, open: boolean) => void;
   manage: (p: string, tab?: Tab) => void;
-  pulls: () => void;
   setup: () => void;
   available: boolean;
 }
@@ -107,14 +108,6 @@ export function TodoScope({shared = false}: {shared?: boolean}) {
   </Whose>;
 }
 
-/** Team after PRs' own choices (All, Yours, Others; ListBar.tsx `Whose`): it opens the team's
- *  PRs. None outside a team. */
-export function TeamPullsChoice() {
-  const ctx = useContext(Team);
-  if (!ctx || !(ctx.all ? ctx.joined : ctx.rooms.length)) return null;
-  return <button type="button" aria-pressed={false} title="The team’s PRs, shared PRs among them" onClick={ctx.pulls}>Team</button>;
-}
-
 export function TeamSettingsButton({project}: {project: string}) {
   const ctx = useContext(Team);
   if (!ctx) return null;
@@ -141,7 +134,7 @@ export function usePromptMentions(project: string | undefined, session: string, 
   return {...mentions, share};
 }
 
-export function ProjectTeam({ project, projects, bots, shown, show, personal, homeOf, onShow, onShowShared, onNew, report, ask, asked, children }: Omit<Props, 'draft' | 'showSession'> & {
+export function ProjectTeam({ project, projects, bots, shown, show, personal, showPull, homeOf, onShow, onShowShared, onNew, report, ask, asked, children }: Omit<Props, 'draft' | 'showSession'> & {
   homeOf: (key: string) => Placed | undefined;
   onShow: (lane: Lane, session: Session) => void;
   /** Shows a teammate's session in Sessions, once it's read, by the key it's listed by. */
@@ -164,18 +157,22 @@ export function ProjectTeam({ project, projects, bots, shown, show, personal, ho
   };
   return <ProjectShown.Provider value={project}>
     <ProjectIcons.Provider value={icons}>
-      <Controller shown={shown} show={show} personal={personal} projects={projects} project={project} draft={draft} showSession={showSession} bots={bots} ask={ask} asked={asked} report={report}>{children}</Controller>
+      <Controller shown={shown} show={show} personal={personal} showPull={showPull} projects={projects} project={project} draft={draft} showSession={showSession} bots={bots} ask={ask} asked={asked} report={report}>{children}</Controller>
     </ProjectIcons.Provider>
   </ProjectShown.Provider>;
 }
 
 interface Settings { project: string; tab: Tab }
 
-/** Team's way to open what's asked for, but a session: what's said about one is in its own
- *  conversation in Sessions, so Team shows it there (`show`, by the key it's listed by), and has
- *  no page of its own for one. */
-function sessionsElsewhere(view: TeamView, show: (key: string) => void, open: OpenTeam): OpenTeam {
-  return (to, message, thread) => (typeof to !== 'string' && to.kind === 'session' ? show(sessionKeyOf(view, to)) : open(to, message, thread));
+/** Team's way to open what's asked for, but a session or a PR: what's said about a session is in its
+ *  own conversation in Sessions, and a PR is discussed on GitHub, as its panel in PRs shows, so Team shows it there (a
+ *  session by the key it's listed by), and has no page of its own for either. */
+function workElsewhere(view: TeamView, show: (key: string) => void, showPull: (repo: string, number: number) => void, open: OpenTeam): OpenTeam {
+  return (to, message, thread) => {
+    if (typeof to !== 'string' && to.kind === 'session') return show(sessionKeyOf(view, to));
+    if (typeof to !== 'string' && to.kind === 'pull') return showPull(to.repo, to.number);
+    open(to, message, thread);
+  };
 }
 
 /** Starts the message asked for from outside Team once its team is read: the direct conversation
@@ -250,12 +247,11 @@ function showing(rooms: RoomProps[], chosen: Place | null | undefined, all: bool
   return chosen.peek ? { beside: at } : { current: at };
 }
 
-function Controller({ project: scope, projects, children, bots, draft, shown, show, personal, showSession, ask, asked, report }: Props) {
+function Controller({ project: scope, projects, children, bots, draft, shown, show, personal, showPull, showSession, ask, asked, report }: Props) {
   const all = scope === ALL_PROJECTS;
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
   const [overlay, setOverlay] = useState<Overlay>();
   const [settings, setSettings] = useState<Settings>();
-  const [pulls, setPulls] = useState(false);
   const [adding, setAdding] = useState(false);
   const [list, setList] = useTeamPage(shown);
   // undefined opens the default channel in a single project. null is an explicit return to the list.
@@ -269,16 +265,14 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const scroll = useRef(0);
   // A bot's settings in its place cover it too: nothing under them is read.
   const botPage = isBotPage(useBotDialog());
-  const covered = !!settings || !!overlay || adding || pulls || botPage;
-  const readTeams = shown || pulls;
-  const feeds = useTeamFeeds(scope, names, readTeams, chosen, settings?.project, covered);
+  const covered = !!settings || !!overlay || adding || botPage;
+  const feeds = useTeamFeeds(scope, names, shown, chosen, settings?.project, covered);
   const selected = all ? feeds.joined : names.filter((p) => p === scope);
   const [errors, setErrors] = useState(new Map<string, string>());
   const clear = () => {
     setErrors((m) => m.size ? new Map() : m);
     setOverlay(undefined);
     setSettings(undefined);
-    setPulls(false);
     setAdding(false);
   };
   useEffect(() => {
@@ -316,10 +310,14 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   function roomFor(project: string, view: TeamView): RoomProps {
     const base = {project, room: view.room, to: {kind: 'channel', name: 'general'} as TeamTopic};
     const place = chosen?.room === view.room && chosen.project === project ? chosen : base;
-    const open = sessionsElsewhere(view, (key) => {
+    const open = workElsewhere(view, (key) => {
       clear();
       feeds.stopTyping();
       showSession(key);
+    }, (repo, number) => {
+      clear();
+      feeds.stopTyping();
+      showPull(project, repo, number);
     }, (to, message, thread) => {
       if (to === 'members') return manage(project);
       if (typeof to === 'string') return browse(to);
@@ -347,7 +345,6 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
         writeStored(key, strings, next);
         setSaved((m) => new Map(m).set(key, next));
       },
-      detail: (detail, sideReply) => { feeds.stopTyping(); setPlace({...place, detail, sideReply}); },
       bots: bots ?? [],
       botSessions: botsIn(bots, project).flatMap((b) => b.session && !b.id.startsWith('@') && !b.session.startsWith('@') ? [{key: b.session, name: b.name}] : []),
       onType: (topic) => feeds.onType(view.room, topic),
@@ -382,10 +379,9 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
   return <Team.Provider value={{all, rooms, current, shown, list, badge, page, browse, folds, fold, manage,
-    joined: selected.length, show, personal, pulls: () => setPulls(true),
+    joined: selected.length, show, personal,
     available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
-    {pulls && <TeamPulls rooms={rooms} loading={loading} error={problems.join(' · ')} close={clear} />}
     {shown && overlay && picked.length > 0 && <TeamPicker {...overlay} rooms={picked} error={error(picked[0].project)} close={clear} />}
     {adding && <Dialog lifted foot={null} title="Start or join a team" onClose={clear} className="ca-team ca-team-picker">
       <p>Choose a project.</p>
@@ -412,7 +408,6 @@ export interface RoomProps {
   botSessions: {key: string; name: string}[];
   onType: (topic: TeamTopic) => void;
   place: Place;
-  detail: (to?: Place['detail'], sideReply?: string) => void;
   /** Shows a conversation beside Inbox or Threads, by its row; none puts it away. */
   peek: (row?: {key: string; topic: TeamTopic; message: string; thread: boolean}) => void;
   pick: (picker: Picker) => void;
@@ -542,29 +537,4 @@ function TeamGroup({room, active, all, first, folds, fold}: {room: RoomProps; ac
       {chats.direct.map(({topic, name, id}) => nav(topic, name, <Face view={v} id={id} presence />))}
     </>}
   </>;
-}
-
-// Some shared PRs have no corresponding session or local checkout.
-function TeamPulls({rooms, loading, error, close}: {rooms: RoomProps[]; loading: boolean; error: string; close: () => void}) {
-  const [query, setQuery] = useState('');
-  const groups = rooms.flatMap(({project, view, open}) => {
-    const match = project.toLowerCase().includes(query.trim().toLowerCase());
-    const {pulls} = workOf(view, '', match ? '' : query);
-    return pulls.size ? [<section key={view.room}>
-      <ProjectTag project={project} />
-      {Array.from(pulls, ([key, {repo, pr, owners}]) =>
-        <Row key={key} className="ca-team-row">
-          <Button size="sm" variant="ghost" onClick={() => open({kind: 'pull', repo, number: pr.number})}>
-            {repo} #{pr.number} · {pr.state}</Button>
-          <span>{pr.passed} passed · {pr.failed} failed · {pr.pending} pending</span>
-          {owners.map((o) => person(view, o) + (online(view, o) ? '' : ' · Offline')).join(', ')}
-        </Row>)}
-    </section>] : [];
-  });
-  return <Dialog lifted foot={null} title="Team PRs" onClose={close} className="ca-team ca-team-picker">
-    <input autoFocus type="search" aria-label="Find team PRs" placeholder="Find by project, repo, PR or person" value={query} onChange={(e) => setQuery(e.target.value)} />
-    {error && <p role="alert">{error}</p>}
-    {groups}
-    {loading ? <p>Loading…</p> : !groups.length && <p>{query ? 'No matching PRs.' : 'No shared PRs yet.'}</p>}
-  </Dialog>;
 }

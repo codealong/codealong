@@ -142,7 +142,10 @@ export function sessionKeyOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'
   return t.owner === v.me ? v.localKeys[t.id] ?? '' : teammateKey(v.room, t.owner, t.id);
 }
 
+/** Whether you can write in a conversation. In none about a PR, which is discussed on
+ *  GitHub (the engine shows none, sharing/team.rs `unshown`). */
 export function canPost(view: TeamView, topic: TeamTopic) {
+  if (topic.kind === 'pull') return false;
   if (topic.kind === 'direct') return people(view).some((m) => m.id === topic.to && !mine(view, m.id));
   if (topic.kind === 'channel') return view.channels.includes(topic.name);
   return !!view.members.find((m) => m.id === view.me)?.comment &&

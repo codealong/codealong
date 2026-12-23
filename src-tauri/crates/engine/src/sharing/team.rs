@@ -305,6 +305,13 @@ pub(super) fn token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// What a team's log carries and its windows don't show or count as unread: the records todos and
+/// shared bots are made of, and comments on a PR, which only a build before 2026-12-23 writes. PRs
+/// are discussed on GitHub, where everyone reviewing one reads it.
+fn unshown(m: &TeamMessage) -> bool {
+    super::record(m) || matches!(m.post.topic, TeamTopic::Pull { .. })
+}
+
 impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
@@ -469,6 +476,7 @@ impl Room {
     }
 
     pub fn write(&mut self, me: &str, key: &iroh::SecretKey, post: TeamPost, now: i64) -> Result<()> {
+        ensure!(!matches!(post.topic, TeamTopic::Pull { .. }), "Comment on the PR on GitHub.");
         if self.history.is_none() || matches!(post.topic, TeamTopic::Direct { .. }) {
             return self.post(me, post, now);
         }
@@ -540,7 +548,7 @@ impl Room {
     }
 
     fn unread(&self, me: &str, identity: Option<&super::identity::IdentityView>, message: &TeamMessage) -> bool {
-        if self.seen.contains(&message.id) || super::record(message) { return false; }
+        if self.seen.contains(&message.id) || unshown(message) { return false; }
         // Resolve once per roster, including the user's previous computers.
         // Never hash the directory again for every post on a badge refresh.
         let Some(view) = identity else { return message.author != me };
@@ -613,7 +621,7 @@ impl Room {
             m.author != me || !matches!(m.post.topic, TeamTopic::Direct { .. }) || sent.insert(&m.id)).cloned());
         let mut todos = super::tasks::collect(messages.iter());
         self.resolve_todos(&mut todos);
-        messages.retain(|m| !super::record(m));
+        messages.retain(|m| !unshown(m));
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
         let unread = messages.iter().filter(|m| self.unread(me, identity.as_ref(), m)).map(|m| m.id.clone()).collect();

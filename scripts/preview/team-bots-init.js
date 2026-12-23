@@ -26,7 +26,6 @@
   }
   message('ask', 'one', general, '@Triage did the retry test land?');
   message('answer', 'two', general, 'It did, in checkout_test.', { reply: 'ask', mention: ['one'], anchor: 'codealong.bot/1/0123456789abcdef0123456789abcdef/Triage' });
-  message('pr', 'two', { kind: 'pull', repo: 'northwind/shop', number: 84 }, 'Ready for a look.');
   view.unread = ['answer'];
   window.teamFixture = view;
   mockInvoke({

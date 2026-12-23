@@ -35,7 +35,7 @@ function team(project: string) {
   const show = (scope: string, ask: TeamAsk | null) =>
     act(() =>
       root.render(
-        <ProjectTeam project={scope} projects={projects} shown show={() => {}} personal={() => {}} homeOf={() => undefined} onShow={() => {}} onShowShared={() => {}} onNew={() => {}} report={report} ask={ask} asked={asked}>
+        <ProjectTeam project={scope} projects={projects} shown show={() => {}} personal={() => {}} showPull={() => {}} homeOf={() => undefined} onShow={() => {}} onShowShared={() => {}} onNew={() => {}} report={report} ask={ask} asked={asked}>
           <TeamPage />
         </ProjectTeam>,
       ),

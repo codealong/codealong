@@ -32,6 +32,7 @@ import { errorText, type Report } from '../report';
 import { scheduleBySession, waitingRunsFor } from '../schedules';
 import type * as menus from '../menus';
 import { prSessionsOf, sessionItemOf, unarchived, type ListRow } from '../boardLists';
+import { onlyNamed } from '../teamPrs';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo, Usage } from '../types';
 
@@ -53,6 +54,7 @@ import { botOf, isStandIn, sessionPanelPrs } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
+import { NamedPr } from './NamedPr';
 import { PrPickPanel } from './PrPickPanel';
 import { SessionPickPanel } from './SessionPickPanel';
 import { WorktreePickPanel } from './WorktreePickPanel';
@@ -371,6 +373,9 @@ export function MainPanel(props: MainPanelProps) {
   /** A PR's panel; in PRs, or in place of a session's in Sessions, it can take the whole window
    *  (`max`: whether it does, and the way to switch). */
   const prPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
+    // One only a team's talk names is read from GitHub, and is a PR like any other then.
+    onlyNamed(item.pr) ? <NamedPr key={item.pr.key} item={item} whole={(pr) => wholePrPanel(prRowOf(pr), max, back)} /> : wholePrPanel(item, max, back);
+  const wholePrPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
     drilledPanel(item.key, `PR #${item.pr.number}`) ?? (
     <PeekOnHover.Provider value={peekFromPanel}>
       <PrInspector
