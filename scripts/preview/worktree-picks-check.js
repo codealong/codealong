@@ -75,7 +75,7 @@
       return wait(100);
     })
     .then(function () {
-      check('a click selects one heading', selectedHeads() === '0', selectedHeads());
+      check('a click selects one heading', selectedHeads() === 'broken on purpose', selectedHeads());
       check('and its panel is the worktree’s', !!q('.ca-insp:not(.ca-sessinsp)'));
       press(heading(1), { metaKey: true });
       return until(pickPanel, 3000, 'the pick panel');
