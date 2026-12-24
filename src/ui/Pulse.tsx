@@ -12,15 +12,20 @@
 // slides the strip and swells each incoming beat out of the dot (pulse.ts). The page only
 // draws on readings, and a flat line needs no animation. With reduced motion asked for,
 // the trace moves only as each reading comes.
+//
+// A machine's card (MachineChip.tsx) has the same line (`PulseLine`) and the same readings
+// (`PulseSections`), for this machine or another of yours, asked of it while the card is up
+// (`useMachinePulse`).
 
-import { memo, useId, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { pulse as readPulse, pulseCard, showMain } from '../api';
+import { memo, useCallback, useId, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { devicePulse, devicePulseCard, pulse as readPulse, pulseCard, showMain } from '../api';
 import { agoPhrase, count } from '../format';
 import { loadSentence, loadWorst } from '../machineLoad';
 import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
+import { errorText } from '../report';
 import { money, seriesColor, tokenCount } from '../spend';
 import { modelName } from '../start';
-import type { DeviceView, Load, Pulse as PulseNow, PulseShare } from '../types';
+import type { DeviceView, Load, Pulse as PulseNow, PulseCard, PulseShare } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { LoadTag, OtherMachines, PulseLoad } from './LoadTag';
 import { cx, Icon } from './primitives';
@@ -49,16 +54,23 @@ function useAsked<T>(read: (before: T | null) => Promise<T>, every: number, on: 
   useEffect(() => {
     if (!on) return;
     let live = true;
+    let asking = false;
     let before: T | null = null;
-    const ask = () =>
-      read(before).then(
-        (value) => {
-          before = value;
-          if (live) setGot({ value, error: null });
-        },
-        // The last answer stays, dimmed, and the card says why there's no newer one.
-        (e: unknown) => live && setGot((g) => ({ value: g.value, error: String(e) })),
-      );
+    const ask = () => {
+      // Another machine can take longer to answer than the next ask is away.
+      if (asking) return;
+      asking = true;
+      return read(before)
+        .then(
+          (value) => {
+            before = value;
+            if (live) setGot({ value, error: null });
+          },
+          // The last answer stays, dimmed, and the card says why there's no newer one.
+          (e: unknown) => live && setGot((g) => ({ value: g.value, error: errorText(e) })),
+        )
+        .finally(() => (asking = false));
+    };
     void ask();
     const id = window.setInterval(() => void ask(), every);
     return () => {
@@ -87,6 +99,16 @@ const canRun = () => typeof Element.prototype.animate === 'function';
 /** A reading of the heartbeat, with where its beats go after the reading before. */
 const readPlacing = (before: Placing | null) => readPulse().then((p) => place(p, before, Date.now()));
 
+/** A machine's heartbeat and its card's numbers, read while `on`: this one's, or those of the linked
+ *  one `device` is the short id of. */
+export function useMachinePulse(device: string | null, on: boolean) {
+  const beats = useCallback((before: Placing | null) => (device ? devicePulse(device).then((p) => place(p, before, Date.now())) : readPlacing(before)), [device]);
+  const hour = useCallback(() => (device ? devicePulseCard(device) : pulseCard()), [device]);
+  const { value: now, error } = useAsked(beats, ASK_MS, on);
+  const { value: card, error: cardError } = useAsked(hour, CARD_MS, on);
+  return { now, card, error: error ?? cardError };
+}
+
 export function Pulse({ order, onOpen, load, machines }: Props) {
   const shown = useShown();
   const { value: read, error } = useAsked(readPlacing, ASK_MS, shown);
@@ -111,11 +133,30 @@ export function Pulse({ order, onOpen, load, machines }: Props) {
         onFocus={(e) => e.currentTarget.matches(':focus-visible') && card.show()}
         onBlur={card.hide}
       >
-        <Trace beats={read.placed} order={order} runs={shown} />
-        {level && <Ember beats={read.placed} runs={shown} />}
+        <Line beats={read.placed} order={order} runs={shown} lit={!!level} />
       </button>
       {card.open && <PulseCardView card={card} now={read} error={error} load={load} machines={machines} />}
     </>
+  );
+}
+
+/** The line of a machine's calls and the dot it ends in, `lit` once its load is known. */
+function Line({ beats, order, runs, lit }: TraceProps & { lit: boolean }) {
+  return (
+    <>
+      <Trace beats={beats} order={order} runs={runs} />
+      {lit && <Ember beats={beats} runs={runs} />}
+    </>
+  );
+}
+
+/** The heartbeat to look at, where it isn't a button: on a machine's card, whose words say what it
+ *  shows. */
+export function PulseLine({ now, order, load, stale }: { now: Placing; order: string[]; load?: Load | null; stale: boolean }) {
+  return (
+    <span className={cx('ca-pulse', stale && 'is-stale', load && `is-${loadWorst(load)}`)} aria-hidden="true">
+      <Line beats={now.placed} order={order} runs lit={!!load} />
+    </span>
   );
 }
 
@@ -147,7 +188,7 @@ interface TraceProps {
   runs: boolean;
 }
 
-interface LineProps extends Omit<ReturnType<typeof waveform>, 'stops'> {
+interface InkProps extends Omit<ReturnType<typeof waveform>, 'stops'> {
   stroke: string;
   children?: ReactNode;
 }
@@ -157,7 +198,7 @@ interface LineProps extends Omit<ReturnType<typeof waveform>, 'stops'> {
  *  own (its `key`): given to the one playing the reading before's, WebKit shows them as far along
  *  as that one had got, mostly its end, until they begin, so beats still behind the dot flashed
  *  beside it at full height. Until a new one begins, the line is its own `d`, as it is now. */
-function Line({ path, frames, duration, stroke, children }: LineProps) {
+function Ink({ path, frames, duration, stroke, children }: InkProps) {
   const swell = useRef<SVGAnimateElement>(null);
   const values = frames.join(';');
   useLayoutEffect(() => {
@@ -210,18 +251,18 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
   return (
     <span className="ca-pulse-trace" aria-hidden="true" style={{ width: LINE_W, height: TRACE_H }}>
       <span ref={strip} className="ca-pulse-strip">
-        <Line {...line} stroke={`url(#${ink})`}>
+        <Ink {...line} stroke={`url(#${ink})`}>
           <linearGradient id={ink} gradientUnits="userSpaceOnUse" x1="0" x2={STRIP_W}>
             {stops.map(({ account, x, key }, i) => (
               <stop key={key ?? i} className={key ? 'ca-pulse-beat' : undefined} offset={Math.max(0, Math.min(1, x / STRIP_W))}
                 style={{ stopColor: account ? seriesColor(account, order) : 'var(--line-strong)' }} />
             ))}
           </linearGradient>
-        </Line>
+        </Ink>
       </span>
       <span className="ca-pulse-arm">
         <span ref={arm} className="ca-pulse-strip">
-          <Line {...line} stroke="var(--pulse-color, transparent)" />
+          <Ink {...line} stroke="var(--pulse-color, transparent)" />
         </span>
       </span>
     </span>
@@ -252,6 +293,46 @@ function ModelTokens({ models, total }: { models: PulseShare[]; total: number })
   );
 }
 
+interface SectionsProps {
+  /** The heartbeat as last read; none until it is, or where the machine doesn't say. */
+  now: PulseNow | null;
+  /** What it says of the last hour and day, once that's read. */
+  card: PulseCard | null;
+  /** Why there's no newer reading. */
+  error: string | null;
+  load?: Load | null;
+}
+
+/** A machine's readings, how fast its calls come and write, and the last hour's tokens by model. */
+export function PulseSections({ now: p, card: c, error, load }: SectionsProps) {
+  return (
+    <>
+      {load && <PulseLoad load={load} network={p?.network} />}
+      <div className={cx('ca-pulse-model', load && 'ca-hovercard-sec')}>
+        <div className="ca-pulse-heading">
+          <Icon name="activity-heartbeat" size={16} />Model usage
+          {p && <span className="ca-hovercard-meta">Last minute</span>}
+        </div>
+        {p && (
+          <div className="ca-pulse-rates">
+            <span><strong>{p.perMinute.toLocaleString('en-US')}</strong> calls/min</span>
+            <span><strong>{rate(p.perSecond)}</strong> tokens/s</span>
+          </div>
+        )}
+        {p?.perMinute === 0 && <p className="ca-hovercard-meta">Flatline · {p.lastAt ? `No model calls in the last minute. The last was ${agoPhrase(p.lastAt, Date.now())}.` : 'No model calls yet.'}</p>}
+        {error && (p ? <p className="ca-hovercard-error">Couldn’t read the heartbeat. {error}</p> : <p className="ca-hovercard-meta">{error}</p>)}
+        {c ? (
+          <div className="ca-pulse-hour">
+            <span className="ca-hovercard-meta">Last hour</span>
+            <span>{count(c.hour.calls, 'call')} · {count(c.hour.sessions, 'session')} · {tokenCount(c.hour.output)} tokens written</span>
+          </div>
+        ) : !error && <p className="ca-hovercard-meta">Reading…</p>}
+      </div>
+      {!!c?.models.length && <ModelTokens models={c.models} total={c.hour.output} />}
+    </>
+  );
+}
+
 interface CardProps extends MachineProps {
   card: HoverCardState;
   now: PulseNow;
@@ -262,33 +343,13 @@ interface CardProps extends MachineProps {
 function PulseCardView({ card, now: p, error, load, machines }: CardProps) {
   const { value: c, error: cardError } = useAsked(pulseCard, CARD_MS, true);
   const at = Date.now();
-  const flat = p.perMinute === 0;
   const busiest = c?.busiest;
   const people = typists(p.perSecond);
   const novel = novelEvery(p.perSecond);
   const tolstoy = c ? warAndPeace(c.day.output) : null;
   return (
     <HoverCard card={card} label={load ? 'Heartbeat and machine load' : 'Heartbeat'} className="ca-pulsecard">
-      {load && <PulseLoad load={load} network={p.network} />}
-      <div className={cx('ca-pulse-model', load && 'ca-hovercard-sec')}>
-        <div className="ca-pulse-heading">
-          <Icon name="activity-heartbeat" size={16} />Model usage
-          <span className="ca-hovercard-meta">Last minute</span>
-        </div>
-        <div className="ca-pulse-rates">
-          <span><strong>{p.perMinute.toLocaleString('en-US')}</strong> calls/min</span>
-          <span><strong>{rate(p.perSecond)}</strong> tokens/s</span>
-        </div>
-        {flat && <p className="ca-hovercard-meta">Flatline · {p.lastAt ? `No model calls in the last minute. The last was ${agoPhrase(p.lastAt, at)}.` : 'No model calls yet.'}</p>}
-        {(error || cardError) && <p className="ca-hovercard-error">Couldn’t read the heartbeat. {error ?? cardError}</p>}
-        {c ? (
-          <div className="ca-pulse-hour">
-            <span className="ca-hovercard-meta">Last hour</span>
-            <span>{count(c.hour.calls, 'call')} · {count(c.hour.sessions, 'session')} · {tokenCount(c.hour.output)} tokens written</span>
-          </div>
-        ) : !cardError && <p className="ca-hovercard-meta">Reading…</p>}
-      </div>
-      {!!c?.models.length && <ModelTokens models={c.models} total={c.hour.output} />}
+      <PulseSections now={p} card={c} error={error ?? cardError} load={load} />
       <details className="ca-pulse-more">
         <summary>More details</summary>
         {load && <OtherMachines load={load} others={machines} />}

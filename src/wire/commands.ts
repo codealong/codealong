@@ -45,6 +45,8 @@ export interface ServerCommands {
   decision_keys: { args: Record<string, never>; result: { [key in string]: boolean } };
   delete_worktree: { args: { laneId: string; dryRun: boolean; seen: string }; result: Removal };
   device_link_code: { args: Record<string, never>; result: string };
+  device_pulse: { args: { device: string }; result: Pulse };
+  device_pulse_card: { args: { device: string }; result: PulseCard };
   device_report: { args: { device: string; days: number; account?: string | null; analytics: boolean }; result: DeviceReport };
   device_sign_in: { args: { device: string; account: string }; result: SignInRun };
   device_sign_in_cancel: { args: { device: string; id: string }; result: void };

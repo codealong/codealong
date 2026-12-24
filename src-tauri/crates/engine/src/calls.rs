@@ -319,6 +319,18 @@ calls! {
         Ok(card)
     }
 
+    /// Another machine's heartbeat, for its card (src/ui/MachineChip.tsx), as `pulse` reads this one's.
+    fn device_pulse(c, device: String) -> Result<pulse::Pulse, String> {
+        user_only(c, "See another machine's heartbeat on its card in Codealong.")?;
+        actions::typed(actions::ask_device(&c.peers, api::MACHINE_PULSE, &device, serde_json::json!({}))?)
+    }
+
+    /// What the same card says of that machine's last hour and day, as `pulse_card` says of this one's.
+    fn device_pulse_card(c, device: String) -> Result<pulse::Card, String> {
+        user_only(c, "See another machine's heartbeat on its card in Codealong.")?;
+        actions::typed(actions::ask_device(&c.peers, api::MACHINE_PULSE_CARD, &device, serde_json::json!({}))?)
+    }
+
     /// What one session used and cost, by model, for its panel.
     fn session_tokens(c, key: String) -> Result<ledger::SessionSpent, String> {
         ledger::session(&key).map_err(words)

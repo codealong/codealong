@@ -4,11 +4,17 @@ import { act, engine } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import { platform, setPlatform } from '../platform';
 import * as fx from '../testing/fixtures';
-import type { DeviceView } from '../types';
-import { MachineChip } from './MachineChip';
+import type { DeviceView, Load, Pulse, PulseCard } from '../types';
+import { DeviceBadge } from './DeviceBadge';
+import { MachineChip, MachinesShown } from './MachineChip';
 
 const SCREEN = { host: 'sams-mac-mini.tail1234.ts.net', addresses: ['100.101.1.2'] };
 const mini = (over: Partial<DeviceView> = {}) => fx.deviceView({ name: 'Sam’s Mac mini', online: true, via: 'tailscale', screen: SCREEN, ...over });
+const LOAD: Load = { level: 'busy', perCpu: 1.2, cpus: 10, memoryFree: 75, memoryShort: false };
+/** A call the line still shows, on the page's own clock. */
+const BEATS: Pulse = { beats: [{ at: Date.now() - 9_000, account: 'claude', output: 400 }], perMinute: 7, perSecond: 52, lastAt: fx.NOW - 9_000, asOf: fx.NOW, network: { received: 4_240_000, sent: 310_000 } };
+const SPAN = { calls: 912, sessions: 6, output: 500_000, prompt: 0, cacheRead: 0, api: 0, unpriced: 0 };
+const HOUR: PulseCard = { hour: SPAN, day: SPAN, peakPerSecond: 0, busiest: null, models: [{ key: 'gpt-6.3', output: 500_000 }], plans: [] };
 const was = platform();
 const realResizeObserver = globalThis.ResizeObserver;
 let cleanup: (() => void) | null = null;
@@ -129,5 +135,81 @@ describe('the machine a session is on', () => {
     await click(mount(mini()));
     expect(screenButton()).toBeNull();
     expect(card()?.textContent).not.toMatch(/screen/i);
+  });
+
+  it('has the machine’s own heartbeat and readings on its card, asked of it only while that’s up', async () => {
+    engine.answer('device_pulse', BEATS);
+    engine.answer('device_pulse_card', HOUR);
+    const chip = mount(mini({ load: LOAD }));
+    expect(engine.sent('device_pulse')).toEqual([]);
+    await click(chip);
+    expect(engine.sent('device_pulse')).toEqual([{ device: 'a1b2c3d4e5' }]);
+    expect(engine.sent('device_pulse_card')).toEqual([{ device: 'a1b2c3d4e5' }]);
+    // Never this machine's under its name.
+    expect(engine.sent('pulse')).toEqual([]);
+    const line = card()?.querySelector('.ca-hovercard-head .ca-pulse');
+    expect(line?.classList.contains('is-busy')).toBe(true);
+    expect(line?.querySelectorAll('.ca-pulse-beat')).toHaveLength(1);
+    for (const said of ['Busy', '75% free', 'Network4.2 MB/s down310 KB/s up', '7 calls/min', '52 tokens/s', '912 calls · 6 sessions · 500K tokens written', 'gpt-6.3']) expect(card()?.textContent).toContain(said);
+  });
+
+  it('says to update a machine from before it could answer, with the readings its feed has', async () => {
+    const why = 'Update Codealong on Mac mini to see its model calls here.';
+    engine.answer('device_pulse', () => { throw why; });
+    engine.answer('device_pulse_card', () => { throw why; });
+    await click(mount(mini({ load: LOAD })));
+    expect(card()?.textContent).toContain(why);
+    expect(card()?.textContent).toContain('75% free');
+    expect(card()?.querySelector('.ca-pulse, .ca-hovercard-error')).toBeNull();
+  });
+
+  it('asks nothing of a machine that’s away', async () => {
+    await click(mount(mini({ online: false, via: null, screen: undefined, load: LOAD })));
+    expect(engine.sent('device_pulse')).toEqual([]);
+    expect(card()?.querySelector('.ca-pulse-model, .ca-pulse-load')).toBeNull();
+  });
+});
+
+describe('the machine a row is on', () => {
+  async function rest(inWindow: boolean, plain = false): Promise<HTMLElement> {
+    const device = mini({ load: LOAD });
+    const badge = <DeviceBadge device={device} now={fx.NOW} plain={plain} />;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    act(() => root.render(inWindow ? <MachinesShown devices={fx.devicesView({ devices: [device] })} usage={[]}>{badge}</MachinesShown> : badge));
+    const chip = host.querySelector<HTMLElement>('.ca-devbadge')!;
+    chip.getClientRects = () => [new DOMRect(600, 20, 90, 16)] as unknown as DOMRectList;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        chip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+        await vi.advanceTimersByTimeAsync(400);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    return chip;
+  }
+
+  it('shows the machine’s card as the pointer rests on its chip, in place of a tooltip', async () => {
+    engine.answer('device_pulse', BEATS);
+    engine.answer('device_pulse_card', HOUR);
+    const chip = await rest(true);
+    expect(chip.title).toBe('');
+    expect(card()?.textContent).toContain('Sam’s Mac mini');
+    expect(card()?.textContent).toContain('7 calls/min');
+    expect(screenButton()).not.toBeNull();
+  });
+
+  it('keeps its tooltip where there’s no room for the card, or a dialog would cover it', async () => {
+    expect((await rest(false)).title).toBe('On Sam’s Mac mini');
+    expect(card()).toBeNull();
+    cleanup!();
+    expect((await rest(true, true)).title).toBe('On Sam’s Mac mini');
+    expect(card()).toBeNull();
   });
 });

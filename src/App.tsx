@@ -50,6 +50,7 @@ import { useBoardEdits } from './boards/useBoardEdits';
 import { useDashboardsView, withDashboards } from './dashboards/useDashboardsView';
 import { useBoards } from './boards/useBoards';
 import { ThemeSwitch } from './ui/ThemeSwitch';
+import { MachinesShown } from './ui/MachineChip';
 import { StatusBar } from './ui/StatusBar';
 import { Notices } from './ui/Notices';
 import { noticeId } from './notices';
@@ -1192,7 +1193,7 @@ export function App() {
   return (
     <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
       onShow={mainActs.showSessionFromPanel} onShowShared={showShared} ask={teamAsk} asked={teamAsked} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
-      <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
+      <WindowReport.Provider value={report}><MachinesShown devices={devices} usage={board?.usage}>{page}</MachinesShown></WindowReport.Provider>
     </ProjectTeam>
   );
 }

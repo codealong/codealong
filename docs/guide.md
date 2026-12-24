@@ -3531,9 +3531,8 @@ the theme switch; folded, the rail keeps the first three.
 
 Once another computer of yours is linked ([Your other devices](#your-other-devices)), **Machines**
 comes last: this one, then the others, each with its color. A green dot says it's online; an empty
-one, beside *Offline*, that it isn't. Rest the pointer on one, or click it, for a card that says how
-it's connected or when it was last seen, how busy it is and, for another Mac, **Open screen
-sharing**. They narrow nothing: a view's View menu does that. The folded rail has the others alone,
+one, beside *Offline*, that it isn't. Rest the pointer on one, or click it, for its
+card (*A machine's card* there). They narrow nothing: a view's View menu does that. The folded rail has the others alone,
 each a computer with its color and its dot at the corners.
 
 ### What narrows a view
@@ -7747,9 +7746,18 @@ account and the place as `codealong start` run there would. A start there takes 
 `transcript`, `wait`, `pending`, `label`, `snooze`, `tag` and the rest take one of those keys or its
 id and ask that Mac, as the windows ask it.
 
-**Its screen.** On a Mac, a session on another of your Macs has that Mac's name among the tools in
-its header. Rest the pointer on it, or click it, for a card that says how it's connected, how busy
-it is, and **Open screen sharing**: that brings up the Screen Sharing window already open on it, or
+**A machine's card.** Rest the pointer on a machine's name for its card: in the sidebar's Machines,
+on the chip of a session's or a worktree's row in the main window and the waiting window, and among
+the tools in the header of a session that's on another machine (a click opens it there and in the
+sidebar too). It says how the machine is connected, and has the [heartbeat](#heartbeat)'s line and
+readings for that machine: its CPUs, memory, disk and network, its model calls and tokens over the
+last minute and hour, and the hour's tokens by model. The machine is asked for them every couple of
+seconds while the card is up, and not otherwise. It sends the numbers, the models and which account
+made each call, never which sessions or what they said. One on a build from before this shows what
+it already sends, how busy it is, and says to update it there; one that's away, when it was last
+seen. The quick panel, the bar and pinned cards name a machine in a tooltip instead.
+
+**Its screen.** On a Mac, another Mac's card has **Open screen sharing**: that brings up the Screen Sharing window already open on it, or
 opens one. Its card in Settings › Devices has the same button. It works while both are on your
 tailnet and Screen Sharing is on there (System Settings › General › Sharing); where it's off,
 Codealong says so. The first time, Screen Sharing asks you to sign in to that Mac: have it remember
@@ -7972,7 +7980,7 @@ more is free. A full disk doesn't slow a machine, so it isn't part of the word, 
 quickly something started there gets going. It stops what writes there instead. The dot at the end
 of the [heartbeat](#heartbeat) shows the highest warning from CPUs, memory or disk. Hover over it
 or Tab to it for a bar for each reading. Hover over a bar for the numbers in plain words. Open
-*More details* to see how busy each of your other machines is and the quick panel's key for a
+*More details* to see how busy each of your other machines is (its own card has its readings) and the quick panel's key for a
 calm one when there is one. When the machine a start goes to is strained
 and another that's calm has a checkout of the same GitHub repo (whatever each calls it, a renamed
 repo too; a folder with no GitHub repo by its project and name), or for a general chat any calm

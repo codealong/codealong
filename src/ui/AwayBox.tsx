@@ -48,7 +48,7 @@ export function AwayFoot({ away, drafted, problem, who, on, box, onFailed }: Awa
 interface SessionAwayFootProps extends Pick<AwayFootProps, 'away' | 'drafted' | 'problem' | 'box' | 'onFailed'> {
   session: Session;
   account: StartAccount | undefined;
-  machine: Pick<DeviceView, 'name' | 'color' | 'online' | 'lastSeen'>;
+  machine: Pick<DeviceView, 'name' | 'short' | 'color' | 'online' | 'lastSeen'>;
   /** Where it runs, as its box says it (replyWays.ts `boxPlace`); none for a side conversation's
    *  box, whose copy has a mode and a place of its own. */
   place: ReturnType<typeof boxPlace> | null;

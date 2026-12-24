@@ -1206,6 +1206,16 @@ window.__TAURI_INTERNALS__ = {
         return { cost: sampleReport(board, args.days, args.account), analytics: part };
       });
     }
+    // Another machine's heartbeat, for its card (calls.rs): the board's own, on its accounts.
+    if (cmd === 'device_pulse' || cmd === 'device_pulse_card') {
+      return Promise.all([window.__TAURI_INTERNALS__.invoke('devices'), fetch('./board.json').then(function (r) { return r.json(); })]).then(function (all) {
+        var device = all[0].devices.find(function (d) { return d.short === args.device; });
+        if (!device || !device.online) throw device ? device.name + ' is away.' : 'No such machine.';
+        var board = { lanes: [], usage: device.usage.length ? device.usage : all[1].usage };
+        if (cmd === 'device_pulse_card') return samplePulseCard(board);
+        return Object.assign(samplePulse(board), { network: { received: 48200, sent: 1210000 } });
+      });
+    }
     if (cmd === 'token_report') {
       return Promise.all([fetch('./board.json').then(function (r) { return r.json(); }), optionalJson('./tokens-fixture.json')]).then(function (all) {
         return all[1] || sampleReport(all[0], (args || {}).days || 30, (args || {}).account || null);

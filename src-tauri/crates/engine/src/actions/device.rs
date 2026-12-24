@@ -17,6 +17,35 @@ pub(super) fn ledger_report(engine: &Handle, c: &Call) -> Result<Value, String> 
     to_value(crate::analytics::DeviceReport::for_device(cost, analytics))
 }
 
+/// How long another machine's heartbeat is waited for.
+pub(super) const PULSE_WAIT: Duration = Duration::from_secs(4);
+
+pub(super) fn pulse_is_the_windows(_: &Value) -> Result<(), String> {
+    Err("Another machine's heartbeat is on its card in Codealong.".into())
+}
+
+pub(super) fn pulse_known(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::MACHINE_PULSE, "to see its model calls here."))
+}
+
+/// This machine's heartbeat, for its card on another of yours (calls.rs `device_pulse`). Being asked
+/// keeps its ledger reading calls as they're written, as a window of its own does.
+pub(super) fn machine_pulse(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    for_a_machine(c)?;
+    to_value(crate::pulse::read(now_ms()).map_err(|_| "Couldn't read the token ledger.")?)
+}
+
+/// What the same card says of its last hour and day.
+pub(super) fn machine_pulse_card(engine: &Handle, c: &Call) -> Result<Value, String> {
+    for_a_machine(c)?;
+    let card = crate::pulse::card(now_ms(), &engine.board().usage).map_err(|_| "Couldn't read the token ledger.")?;
+    to_value(card.for_device())
+}
+
+fn for_a_machine(c: &Call) -> Result<(), String> {
+    matches!(c.from, From::Device).then_some(()).ok_or_else(|| "A linked machine asks for this one's heartbeat.".into())
+}
+
 /// A PR's description, reviews, comments and changed files, as this device's `gh` reads them.
 /// With it, your draft review of it, which a review would submit: the device shows it first.
 pub(super) fn pr_detail(_engine: &Handle, c: &Call) -> Result<Value, String> {
