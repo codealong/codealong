@@ -99,7 +99,7 @@ test('ci.yml lands a change without macOS’s tests only when GitHub had no runn
   const gate = runOf(jobBlock(workflows.find((w) => w.name === 'ci.yml')?.text ?? '', 'gate'));
   const went = (results: Record<string, string>) => {
     const env = { EVENT: 'merge_group', PLAN: 'success', SAID: '', UI: 'true success', ENGINE: 'true', LINUX: 'true success', MACOS: 'true success', MACOS_TESTS: 'true', ...results };
-    const ran = spawnSync('bash', ['-e', '-c', gate], { env: { PATH: '/usr/bin:/bin', ...env }, encoding: 'utf8' });
+    const ran = spawnSync('bash', ['--norc', '-e', '-c', gate], { env: { PATH: '/usr/bin:/bin', ...env }, encoding: 'utf8' });
     return [ran.status, /Not tested on macOS/.test(ran.stdout)];
   };
   expect(went({})).toEqual([0, false]);
@@ -117,6 +117,9 @@ test('ci.yml lands a change without macOS’s tests only when GitHub had no runn
   // Filling the cache is no check.
   expect(went({ ...alone, EVENT: 'push', MACOS: 'true abandoned', MACOS_TESTS: 'false' })).toEqual([0, false]);
 });
+
+// Each shell here is asked for `--norc`: with node's pipe for its input and no SHLVL, bash takes
+// itself for one started over a network, and Ubuntu's reads /etc/bash.bashrc, which fails under `-u`.
 
 // A folder of the test's own to run in, gone after. Git goes by it alone: under a hook or a rebase's
 // `--exec` the caller's GIT_DIR names the checkout, whatever folder this is in (land.test.ts); and a
@@ -136,6 +139,7 @@ test('main is owed macOS’s tests once the engine changes without them', { time
   const asked = spawnSync(
     'bash',
     [
+      '--norc',
       '-euc',
       `${OWN_FOLDER}
       git init -q -b main . && git config user.name t && git config user.email t@t
@@ -171,6 +175,7 @@ test('ci.yml’s half-hourly run is of what main is owed on macOS alone', { time
     const ran = spawnSync(
       'bash',
       [
+        '--norc',
         '-euc',
         `${OWN_FOLDER}
       mkdir scripts
