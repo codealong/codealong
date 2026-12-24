@@ -16,6 +16,14 @@ const EARLIER: Record<number, TranscriptPage> = {
   100: { items: [item(0, 'The first lamp.')], before: null, after: 100 },
 };
 
+/** Pages that say "buried" only where it doesn't show, as a quiet run folded away does: more of them
+ *  than React lets one commit lay out (50), then one that shows it. */
+const DEEP = 60;
+const buried = (at: number): TranscriptPage => ({ items: [item(at - 1, at === 1001 ? 'The one not buried.' : 'A buried word.')], before: at === 1001 ? null : at - 1, after: at });
+const pageBefore = (at: number) => (at > 1000 ? buried(at) : EARLIER[at]);
+
+/** Where the pages laid out begin at first. */
+let begins: number;
 /** Lays out the page before what shows, as scrolling up to its top does. */
 let scrolledUp: () => void;
 /** Holds a page asked for back from the window until it's let go, as a busy Mac does. */
@@ -23,11 +31,11 @@ let hold: ((lay: () => void) => void) | null;
 
 function Conversation() {
   const scroller = useRef<HTMLDivElement>(null);
-  const [{ items, before }, setLaid] = useState<{ items: TranscriptItem[]; before: number | null }>({ items: NEWEST, before: 200 });
+  const [{ items, before }, setLaid] = useState<{ items: TranscriptItem[]; before: number | null }>({ items: NEWEST, before: begins });
   // Where the pages asked for so far begin, ahead of the render that lays them out.
-  const from = useRef<number | null>(200);
+  const from = useRef<number | null>(begins);
   const lay = (pages: TranscriptPage[]) => setLaid((was) => ({ items: [...[...pages].reverse().flatMap((p) => p.items), ...was.items], before: pages[pages.length - 1].before }));
-  scrolledUp = () => before !== null && lay([EARLIER[before]]);
+  scrolledUp = () => before !== null && lay([pageBefore(before)]);
   useThreadFind({
     key: 'claude:claude:lamps',
     scroller,
@@ -35,7 +43,7 @@ function Conversation() {
     ready: true,
     read: 1,
     before,
-    pageAt: (_key, at) => Promise.resolve(EARLIER[at]),
+    pageAt: (_key, at) => Promise.resolve(pageBefore(at)),
     show: (pages) => {
       if (pages[0].at !== from.current) return false;
       from.current = pages[pages.length - 1].page.before;
@@ -49,7 +57,7 @@ function Conversation() {
     <div ref={scroller}>
       {items.map((it) => (
         <p key={it.cursor} className="words">
-          {it.text}
+          {it.text === 'A buried word.' ? '…' : it.text}
         </p>
       ))}
     </div>
@@ -57,6 +65,12 @@ function Conversation() {
 }
 
 let root: Root;
+/** Shows the conversation with its pages laid out from `at` on. */
+async function open(at: number) {
+  begins = at;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(() => root.render(<WindowFind><Conversation /></WindowFind>));
+}
 const field = () => document.querySelector<HTMLInputElement>('.ca-findbar input')!;
 const count = () => document.querySelector('.ca-findbar-count')?.textContent;
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -87,8 +101,7 @@ beforeEach(async () => {
   Range.prototype.getBoundingClientRect = () => box;
   Range.prototype.getClientRects = () => boxes;
   document.elementFromPoint = () => null;
-  root = createRoot(document.body.appendChild(document.createElement('div')));
-  await act(() => root.render(<WindowFind><Conversation /></WindowFind>));
+  await open(200);
 });
 
 afterEach(async () => {
@@ -121,6 +134,16 @@ describe('the count, with pages further back', () => {
     hold = null;
     await act(() => lay!());
     await pass(500);
+    expect(count()).toBe('1 of 1');
+  });
+
+  it('goes on back through any number of pages that say it only where it doesn’t show', async () => {
+    await act(() => root.unmount());
+    await open(1000 + DEEP);
+    await find('buried');
+    // A turn a page: `act` draws what a turn asked for only as it ends.
+    for (let page = 0; page < DEEP; page++) await pass(100);
+    expect(document.querySelectorAll('.words').length).toBe(NEWEST.length + DEEP);
     expect(count()).toBe('1 of 1');
   });
 });

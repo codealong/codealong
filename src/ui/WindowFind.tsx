@@ -558,7 +558,10 @@ export function WindowFind({ children }: { children: ReactNode }) {
           // What was laid out says it only where it doesn't show (a call's output): further back.
           s.showing = false;
           show(s.from ? (found.find((h) => same(h, s.from!)) ?? null) : null);
-          return s.source.seek();
+          // In a turn of its own: `shown` is told as a page is committed, and one page after another
+          // laid out in that same commit is a loop to React, which throws at the fiftieth.
+          window.setTimeout(() => seek.current === s && s.source.seek(), 0);
+          return;
         }
         // The match it went back from is gone: it stops where it is.
         seek.current = null;
