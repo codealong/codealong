@@ -1699,6 +1699,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
         let review = Session { cwd: wt.into(), ..Session::new(Harness::Codex, "codex", "rev-42") };

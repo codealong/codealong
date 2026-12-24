@@ -8,6 +8,8 @@ describe('autoReviewWords', () => {
   it('says where the latest round stands, by its commit', () => {
     expect(autoReviewWords(r('reviewing'))).toEqual({ icon: 'eye', says: 'Agent reviewing 309811a', note: null });
     expect(autoReviewWords(r('posted', { comment: 'https://github.com/o/r/pull/7#issuecomment-1' })).says).toBe('Agent reviewed 309811a and commented');
+    // What a provider's flag did to its reviews comes after the round's own words, hiding none.
+    expect(autoReviewWords(r('kept', { flagged: 'OpenAI flagged the conversation of its reviewer.' })).note).toBe('Its review is in its session: posting is off. OpenAI flagged the conversation of its reviewer.');
     expect(autoReviewWords(r('skipped', { note: 'The diff is generated code.' }))).toEqual({ icon: 'circle-dashed', says: 'Agent passed on 309811a', note: 'The diff is generated code.' });
     expect(autoReviewWords(r('failed', { note: 'Its session is gone.', parts: [{ who: 'auto', session: 'codex:codex:x', state: 'failed' }] })).says).toBe('Agent’s review of 309811a didn’t finish');
     // No session ever began: GitHub couldn't be read, or no account could start one.

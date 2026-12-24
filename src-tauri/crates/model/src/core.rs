@@ -620,6 +620,11 @@ pub struct AutoReview {
     /// Why it was skipped or didn't get done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// A provider flagged a conversation that reviewed the PR, or its primary session: who, since
+    /// when, and who reviews it instead, or that this PR's reviews are paused and what ends that
+    /// (autoreview/flags.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged: Option<String>,
     /// How many rounds the PR has had, this one with them.
     pub rounds: usize,
     /// The PR has new commits since this round's: another follows while it waits on your review.

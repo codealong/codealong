@@ -736,6 +736,12 @@ comment?: string | null,
  */
 note?: string | null, 
 /**
+ * A provider flagged a conversation that reviewed the PR, or its primary session: who, since
+ * when, and who reviews it instead, or that this PR's reviews are paused and what ends that
+ * (autoreview/flags.rs).
+ */
+flagged?: string | null, 
+/**
  * How many rounds the PR has had, this one with them.
  */
 rounds: number, 

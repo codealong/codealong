@@ -41,7 +41,7 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, is_
         match board.session(&k) {
             Some((_, s)) if turn_ended(s, p.at) => return Next::Job(Job::Read { pr: pr.clone(), head: r.head.clone(), part: i, session: k, at: p.at }),
             Some((_, s)) if s.status != Status::Working && board.automation_blocked(&k) => {
-                fail(p, "Its provider flagged the conversation, so it wasn't told to carry on.");
+                fail(p, &flags::cut_off_note(s));
                 changed = true;
             }
             Some((_, s)) if p.errored_in(s) => {
@@ -156,10 +156,12 @@ impl Reviewer {
     /// `AT_ONCE` rounds are under way. Nothing for a PR with a job under way, or whose wait after
     /// a try isn't over.
     pub fn due(&mut self, board: &Board, cfg: &ReviewsCfg, now: i64) -> Vec<Job> {
-        self.due_with(board, cfg, &[], &[], &crate::util::home(), now)
+        self.due_with(board, cfg, &Config::default(), &crate::util::home(), now)
     }
 
-    pub fn due_with(&mut self, board: &Board, cfg: &ReviewsCfg, accounts: &[AccountCfg], groups: &[RoutingGroupCfg], home: &Path, now: i64) -> Vec<Job> {
+    /// `due`, with the rest of config.toml (`all`), whose accounts and groups say where a round
+    /// can start.
+    pub fn due_with(&mut self, board: &Board, cfg: &ReviewsCfg, all: &Config, home: &Path, now: i64) -> Vec<Job> {
         // With reviews off, only what was asked for by hand goes on, plus ending stalled
         // automatic rounds whose PR has ended so reviewdone doesn't hold their sessions.
         let settings = &board.repo_settings;
@@ -173,11 +175,13 @@ impl Reviewer {
         let mut under_way = self.parts_under_way();
         under_way.append(&mut self.ended);
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (pr_key(&p.key), p)).collect();
+        let flagged = flags::flagged_here(board);
         // Sessions from starts that didn't name them, once they show; one that doesn't in time
         // fails its part, and its round is taken up again should it show later (`take_up`). And
         // when each session is first seen at work on what it was asked (`Part::begun`).
         for (key, t) in self.store.prs.iter_mut() {
             let pr = listed.get(key).copied();
+            changed |= flags::judge(t, pr, |pr| settings.reviews(cfg, pr).into_owned(), all, board, &flagged, now);
             let on = on_for(pr);
             let failed = t.rounds.last().filter(|r| r.stage == ReviewStage::Failed).map(|r| r.by_hand);
             if let (Some(by_hand), Some(pr)) = (failed, pr) {
@@ -322,7 +326,7 @@ impl Reviewer {
             }
             let t = self.store.prs.get(&key);
             let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
-            if review_seat(board, pr, seat_for(cfg, t, &board.lanes, pr), false).is_none() {
+            if flags::paused(&board.sessions, t) || review_seat(board, pr, flags::keep_off(seat_for(cfg, t, &board.lanes, pr), t, board), false).is_none() {
                 continue;
             }
             if t.is_some_and(|t| t.had_round_of(&head) && !t.retries(&head, board.github_at)) && reply.is_none() {
@@ -336,15 +340,15 @@ impl Reviewer {
             if held_since.is_some_and(|at| now - at < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
                 continue;
             }
-            let seat = seat_in(cfg, t, board, pr, now);
-            if seat_paused(&seat, accounts, groups, home) {
+            let seat = flags::keep_off(seat_in(cfg, t, board, pr, now), t, board);
+            if seat_paused(&seat, &all.accounts, &all.routing.groups, home) {
                 continue;
             }
             let prev_diff_hash = t.filter(|_| reply.is_none()).and_then(Tracked::last_done_diff_hash).map(String::from);
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            let since = since_done(t, &head, reply, &pr.key, &board.machines);
+            let since = flags::since(&seat, t, since_done(t, &head, reply, &pr.key, &board.machines));
             jobs.push(Job::Review { pr: pr.clone(), since, prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.

@@ -213,7 +213,7 @@ export function askOn(accounts: StartAccount[], usage: Usage[], now: number, cho
 
 /** What a PR's card says of Codealong's own review of it (autoreview.rs, `[reviews] auto`): the
  *  latest round in a few words with its icon, then why it didn't go as it would, and that new
- *  commits are reviewed again. `onGitHub`, once your review of the PR there is read (prDraft.ts):
+ *  commits are reviewed again, and what a provider's flag did to its reviews. `onGitHub`, once your review of the PR there is read (prDraft.ts):
  *  a draft that's no longer one was submitted, or thrown away. A review of a PR of yours
  *  (`[reviews.own]`) says where it went back to, by the session's title (`sentTo`), or why it
  *  hasn't, as the engine has it. */
@@ -244,7 +244,7 @@ export function autoReviewWords(r: AutoReview, onGitHub?: { draft: boolean; subm
   // An approval of an earlier commit says what's asked of you once the commits since are read.
   const before = r.approves && (r.behind || r.approves !== r.head) ? r.approves.slice(0, 7) : null;
   const held = r.holds ? (before ? `It approved ${before} before: the PR waits on your sign-off once the agent approves the commits since.` : 'It waits on your review once the agent’s is done.') : before && `It approved ${before} before.`;
-  const note = [why, next, held].filter((x): x is string => !!x).join(' ');
+  const note = [why, next, held, r.flagged].filter((x): x is string => !!x).join(' ');
   if (r.submitted) return { ...submittedWords(r.submitted, at, agent), note: note || null };
   return { icon: r.own && r.sent && r.stage === 'kept' ? 'send' : icon, says, note: note || null };
 }

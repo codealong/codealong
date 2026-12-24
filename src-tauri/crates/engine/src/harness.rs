@@ -355,7 +355,7 @@ pub use limits::Limits;
 mod links;
 pub use links::Links;
 mod models;
-pub use models::Models;
+pub use models::{maker_of, provider_of, Models};
 mod moves;
 pub use moves::{MovesAccounts, MovesFolders};
 mod permissions;

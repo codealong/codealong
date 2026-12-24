@@ -296,6 +296,10 @@ impl crate::harness::Models for ClaudeCode {
     fn default_effort(&self, account: &AccountCfg) -> Option<String> {
         default_effort(account)
     }
+
+    fn maker(&self) -> Option<&'static str> {
+        Some("Anthropic")
+    }
 }
 
 impl crate::harness::Accounts for ClaudeCode {

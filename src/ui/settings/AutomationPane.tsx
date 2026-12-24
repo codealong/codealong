@@ -60,7 +60,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
       <label className="ca-field ca-settings-check">
         <CheckBox checked={sessions.block_flagged_sessions ?? true} onChange={(on) => saveSessions({ block_flagged_sessions: on })} />
         <span>Block automations for flagged sessions</span>
-        <small>When Claude or Codex records a provider refusal or content-policy error, keep that session out of automatic messages, resumes, account moves and PR review follow-ups. The flag stays across later turns. You can still reply yourself.</small>
+        <small>When Claude or Codex records a provider refusal or content-policy error, keep that session out of automatic messages, resumes and account moves. The flag stays across later turns. You can still reply yourself. If it was reviewing a pull request, that pull request’s automatic reviews go to another provider’s account from then on, in a new session, or pause where the reviewer you picked has none; other pull requests aren’t affected. If it’s a pull request’s primary session, that pull request’s reviews and follow-ups pause.</small>
       </label>
       <div className="ca-field">
         <span>When a session hits its usage limit</span>
