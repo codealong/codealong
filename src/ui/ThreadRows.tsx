@@ -527,7 +527,7 @@ function Prompt({ item, children }: { item: TranscriptItem; children: ReactNode 
 }
 
 /** Where something said sits in its conversation, for the pictures and paths in it to be asked for by. */
-function Placed({ cursor, n, children }: { cursor: number; n: number; children: ReactNode }) {
+export function Placed({ cursor, n, children }: { cursor: number; n: number; children: ReactNode }) {
   const at = useMemo(() => ({ cursor, n }), [cursor, n]);
   // One still being written has no place yet to name anything from, nor anything in the record.
   const names = useMemo(() => (path: string) => (cursor > 0 || n > 0 ? { cursor, n, path } : null), [cursor, n]);

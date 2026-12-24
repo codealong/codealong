@@ -9228,3 +9228,6 @@ verdict: Verdict | null, };
 export type YourReview = { draft: GhDraft | null, submitted: GhSubmitted | null, };
 
 export type ZoomStep = "in" | "out" | "actual";
+
+/** The `n` of a `FileAt` in something a bot said, whose `cursor` is when it said it (codealong-peer's `api::BOT_SAID`). */
+export const BOT_SAID = 4294967294;

@@ -178,8 +178,8 @@ describe('what the record has of the turn', () => {
 
   it('has the agent’s latest words since the last prompt, whatever it did after them, and none before it says something', () => {
     // A bot's reply as it's written: what it answered stays as it goes on to its next call.
-    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · npm test'), said('result', 'ok')])).toBe('About two minutes.');
-    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · ls'), said('agent', 'Done.'), said('tool', 'Bash · git status')])).toBe('Done.');
+    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · npm test'), said('result', 'ok')])?.text).toBe('About two minutes.');
+    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · ls'), said('agent', 'Done.'), said('tool', 'Bash · git status')])?.text).toBe('Done.');
     // What it said before what you sent last isn't its answer to it.
     expect(latestWords([said('agent', 'Running the tests.'), said('you', 'ETA?'), said('tool', 'Bash · ls')])).toBeNull();
     expect(latestWords([said('agent', 'Running the tests.'), said('codealong', 'PR news.')])).toBeNull();

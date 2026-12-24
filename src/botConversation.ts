@@ -340,6 +340,13 @@ export function saidOn(bot: Pick<BotItem, 'id'>, session: string | null | undefi
   return shortOf(session || bot.id);
 }
 
+/** What a request about bot `id` names it by where a session's key goes, whether or not it has a
+ *  session now (the engine's bots/mod.rs `stand_in_key`): `@<short>:bot:<id>` for another Mac's. */
+export function botAddress(id: string): string {
+  const short = shortOf(id);
+  return short ? `@${short}:bot:${id.slice(short.length + 2)}` : `bot:${id}`;
+}
+
 /** What a bot's panel shows: its conversation, or its session's record, by the session's key, and
  *  in the record, the words to find (ThreadFind.tsx), from a turn's In the session: its last words,
  *  which its record has. Back to the conversation when another session takes over, whose key is

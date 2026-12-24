@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { botMerge, botOp } from '../api';
 import { pickedMerge } from '../botMerge';
 import { shortOf } from '../devices';
-import { aboutLinks, askHeadlineOf, askKeyOf, botAskDraftKey, draftedQuestions, foldBotAsk, saidOn, selectBotAsk, useBotAskDrafts, useBotAskUi, type BotRow } from '../botConversation';
+import { aboutLinks, askHeadlineOf, askKeyOf, botAskDraftKey, draftedQuestions, foldBotAsk, selectBotAsk, useBotAskDrafts, useBotAskUi, type BotRow } from '../botConversation';
 import { readAnswers, readDraft, writeDraft } from '../drafts';
 import { absolute, ago, agoPhrase, count } from '../format';
 import { REPLY_CHORDS } from '../menus';
@@ -23,10 +23,10 @@ import { errorText } from '../report';
 import { plainOf } from '../threadFind';
 import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../types';
 import { AboutLinks } from './AboutLinks';
-import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
 import { Markdown, MarkdownLine } from './Markdown';
 import { BotTeammates } from './BotTeammates';
+import { BotWords } from './BotWords';
 import { Button, Chip, cx, Icon } from './primitives';
 import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
@@ -326,7 +326,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
 
   return (
     // What it names (a bot, a session, a file, a picture) is on its Mac, which may be another of yours.
-    <ImagesFrom.Provider value={saidOn(bot, active.session)}>
+    <BotWords bot={bot} session={active.session} at={active.at}>
       <div className={cx('ca-composer is-approval is-questions ca-botask-tray', ui.folded && 'is-folded', compact && 'is-compact')} role="group" aria-label={`${bot.name} asks you`}>
         <ActiveAskBody
           key={activeKey}
@@ -373,7 +373,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
           </div>
         )}
       </div>
-    </ImagesFrom.Provider>
+    </BotWords>
   );
 }
 

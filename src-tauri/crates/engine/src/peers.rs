@@ -3793,6 +3793,15 @@ mod tests {
         a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::FOLDER_TREE);
         assert_eq!(under().unwrap_err(), "Update Codealong on Mini to look inside a folder's own folders from here.");
 
+        // What its bot said has its pictures asked for by the bot and when, of a Mac that finds them so.
+        let bots = format!("@{}:bot:b-1", short_of(&key_of(&b)));
+        let of_bots = || crate::actions::run(&engine, &a.peers, api::SENT_FILE, &bots, json!({ "cursor": 20, "n": api::BOT_SAID, "path": "/w/hero.png", "from": 0 }));
+        assert!(of_bots().is_ok());
+        let sent = b.asked.lock().unwrap().iter().rfind(|(m, _)| m == api::SENT_FILE).unwrap().1.clone();
+        assert_eq!((&sent["params"]["key"], &sent["params"]["cursor"], &sent["params"]["n"], &sent["watching"]), (&json!("bot:b-1"), &json!(20), &json!(api::BOT_SAID), &json!(true)), "as you there, not as an agent");
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::BOT_SAID);
+        assert_eq!(of_bots().unwrap_err(), "Update Codealong on Mini to show the pictures in its bots' messages here.");
+
         a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::SESSION_FILES);
         let before = b.asked.lock().unwrap().len();
         for (name, params) in [(api::SESSION_FILES, json!({})), (api::SESSION_FILE_STAT, json!({ "files": [] })), (api::SESSION_FOLDER_LIST, json!({})), (api::SENT_FILE, json!({ "path": "/w/a.png", "asked": true }))] {

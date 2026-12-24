@@ -11,6 +11,7 @@
 import type * as Wire from './wire/types';
 
 export type * from './wire/types';
+export { BOT_SAID } from './wire/types';
 
 /** An open target with an optional editor icon data URL populated by `src/editors.ts`. */
 export type Target = Wire.Target & {

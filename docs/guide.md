@@ -1162,10 +1162,11 @@ and your terminal app follows `[apps] new_terminal`. An image a reply draws from
 (`![chart](/tmp/chart.png)`, a `file://` one, or one from the folder it works in) shows in place: one in
 a folder macOS protects waits for Show image, and a click opens it in the file preview; a web image
 (which the window doesn't fetch) shows as a photo icon and its link to open in the browser. One a
-session on another of your machines draws comes from there and is kept on this Mac; it's named as on
+session on another of your machines draws comes from there and is kept on this Mac, and so does one
+a bot there shows you, in its messages and in what it asks you; it's named as on
 the session's machine until it has come, and says why where it didn't (that machine is away, its
-Codealong is from before 2026-12-15, or the image is in a folder macOS asks about there), with Try
-again. Right-click an image shown in place, one a reply draws, one presented or one in a prompt or a
+Codealong is from before 2026-12-15, or 2026-12-24 for a bot's, or the image is in a folder macOS asks about there), with Try
+again. What a bot said before it moved to another machine keeps only its images' names. Right-click an image shown in place, one a reply draws, one presented or one in a prompt or a
 todo, for Copy image, which puts the picture itself on the clipboard (as PNG and TIFF on a Mac) to
 paste into a message, a document or another session. On your phone an image shows in place too and
 any of the files opens on a tap, read from the session's machine, which checks each file against the

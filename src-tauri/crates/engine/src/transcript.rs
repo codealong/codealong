@@ -326,12 +326,7 @@ pub(crate) fn cited_at(board: &Board, archived: &crate::archived::ArchivedIndex,
     let noted = n == codealong_peer::api::NOTED;
     let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, if noted { 0 } else { cursor / EARLIER })?;
     let lane = board.session(&s.key).or_else(|| archived.get(&s.key)).map(|(l, _)| l.path.clone());
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for root in std::iter::once(s.cwd.clone()).chain(lane).map(PathBuf::from) {
-        if root.is_absolute() && !roots.contains(&root) {
-            roots.push(root);
-        }
-    }
+    let roots = folders_of(&s, lane);
     if noted {
         let files = crate::presented::noted_at(key, cursor);
         return Ok((files.into_iter().map(|path| crate::sentfile::Cited { written: path.clone(), path }).collect(), roots));
@@ -340,6 +335,25 @@ pub(crate) fn cited_at(board: &Board, archived: &crate::archived::ArchivedIndex,
     let mut page = Page { items: items.into_iter().filter(|i| i.n == n).collect(), before: None, after: 0 };
     files_from(&mut page, &s.cwd, &s.key);
     Ok((page.items.first().map(|it| crate::sentfile::cited(it, handed(it), &roots)).unwrap_or_default(), roots))
+}
+
+/// The folders a path the session `s` writes without its start is taken from: the one it works in,
+/// then the top of its worktree (`lane`).
+pub(crate) fn folders_of(s: &Session, lane: Option<String>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in std::iter::once(s.cwd.clone()).chain(lane).map(PathBuf::from) {
+        if root.is_absolute() && !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+/// The paths an agent's words name that aren't an item of a session's record (a bot's,
+/// actions/bots.rs `said_at`), found as `cited_at` finds a reply's.
+pub(crate) fn cited_in(text: &str, roots: &[PathBuf]) -> Vec<crate::sentfile::Cited> {
+    let it = item(0, "agent", text);
+    crate::sentfile::cited(&it, handed(&it), roots)
 }
 
 /// What a teammate may open of the item at `(cursor, n)`: the files a call handed over (`handed_over`)

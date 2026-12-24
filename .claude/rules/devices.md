@@ -188,6 +188,17 @@ A session on one Mac listens to a meeting heard by another (`crates/engine/src/f
 - `peers::tests::what_one_macs_ear_hears_goes_in_order_to_the_mac_whose_session_listens` covers
   the message between two devices; nothing here has run between two real Macs yet.
 
+## What a bot said, and its files
+
+A device reads a file of another Mac only by where a session named it, which that Mac finds again
+in the session's record. A bot's replies, posts and asks are in its own log (`bots/voice.rs`), so
+`api::BOT_SAID` as a `FileAt`'s `n` says `cursor` is when the bot said it, and the key names the
+bot (`@<short>:bot:<id>`) or any session of its; `actions/bots.rs` `said_at` finds it, behind the
+same boundary check as reading the conversation. `proto::BOT_SAID` gates `api::SENT_FILE` alone: a
+Mac from before answers a look-up of one (`api::SESSION_FILE_STAT`) with none, as for any path it
+doesn't find, so a batch with others in it still goes. The windows say which it is in
+`src/ui/BotWords.tsx`. The iPhone app doesn't ask this way yet (2026-12-24).
+
 ## Moving a bot
 
 `proto::BOT_HOME` gates a control request stamped by the receiving connection. The UI and
