@@ -14,7 +14,7 @@ import type { PrTab } from '../agentReview';
 import { barNote, getBoard, prAt, showMain, windowToast, zoomWindows } from '../api';
 import { boardView, lanesAhead, observe, useAhead } from '../ahead';
 import { showContextMenu } from '../contextMenu';
-import { deviceOf, shortOf } from '../devices';
+import { deviceOf, shortOf, withBots } from '../devices';
 import { useEditorIcons } from '../editors';
 import { followBoard, type Following } from '../followBoard';
 import { homeOf } from '../lanes';
@@ -53,7 +53,8 @@ export interface LiveSession {
   tools: ToolDisplay;
   /** The board's PRs, worktrees and todos, for what the header says around the session and for
    *  PR links in the conversation, and its terminals of Codealong's own, for the drawer under its
-   *  box. The last ones stay for the next session shown. */
+   *  box. The last ones stay for the next session shown. Its bots have your other devices' with
+   *  them while the session shown is on one of those. */
   board: CardBoard | null;
   /** The device it's on, when that's another of yours, as your devices last said: whether it's
    *  connected and takes prompts from here (SessionPanel.tsx). */
@@ -89,7 +90,7 @@ export function useLiveSession(told: Told | null, shown: boolean): LiveSession {
   const [engine, setEngine] = useState<Board | null>(null);
   // The theme and zoom as the latest push says, for one the board doesn't list (another device's).
   const [look, setLook] = useState<{ theme: Theme; zoom: number | null } | null>(null);
-  const [board, setBoard] = useState<CardBoard | null>(null);
+  const [own, setBoard] = useState<CardBoard | null>(null);
   // The schedules and the bots for what waits for the session's turn to end (WaitingRuns.tsx).
   const takeBoard = useCallback((b: Board) => setBoard((prev) => reuse(prev, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, starting: b.starting, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, terminals: b.terminals, usage: b.usage, schedules: b.schedules, bots: b.bots, archivedCounts: b.archivedCounts, archivedRev: b.archivedRev })), []);
   const toldNow = useRef(told);
@@ -132,6 +133,9 @@ export function useLiveSession(told: Told | null, shown: boolean): LiveSession {
     if (under && home) setThere({ under, ...home });
   }, [devices]);
   useObserve(engine, devices, up);
+  // Its bot is on its device too, where it's a bot's: what that's at and asks you.
+  const theirs = elsewhere ? devices?.bots : undefined;
+  const board = useMemo(() => own && withBots(own, theirs ?? []), [own, theirs]);
   // What moves the caret in the card's box, while the perf log is on (typingTrace.ts): from the
   // board as it comes, so a kept or side window traces too, and the setting changing while the
   // card is up turns it on or off.

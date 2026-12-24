@@ -33,7 +33,7 @@ import { useKeyPerf } from '../perf';
 import { useTypingTrace } from '../typingTrace';
 import { prCardItem, prSessionsOf } from '../boardLists';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
-import { deviceOf, floatingLanes } from '../devices';
+import { deviceOf, floatingBots, floatingLanes, withBots } from '../devices';
 import { useEditorIcons } from '../editors';
 import { followBoard } from '../followBoard';
 import { useSessionHistory } from '../history';
@@ -176,7 +176,8 @@ export function Waiting() {
   const devices = useDevices(up);
   const deviceLanes = useDeviceLanes(devices, ahead);
   const there = useMemo(() => floatingLanes(engineBoard?.devices, deviceLanes), [engineBoard?.devices, deviceLanes]);
-  const everywhere = useMemo(() => (board && there.length > 0 ? { ...board, lanes: board.lanes.concat(there) } : board), [board, there]);
+  const theirBots = useMemo(() => floatingBots(engineBoard?.devices, devices), [engineBoard?.devices, devices]);
+  const everywhere = useMemo(() => (board && there.length > 0 ? withBots({ ...board, lanes: board.lanes.concat(there) }, theirBots) : board), [board, there, theirBots]);
   // What it knows of the changes ahead of the engine follows the board while it's up.
   useObserve(engineBoard, devices, up && !!engineBoard);
 
