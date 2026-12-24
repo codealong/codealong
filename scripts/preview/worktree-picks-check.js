@@ -1,3 +1,4 @@
+// Throwaway: a comment, so that the browser checks are called for.
 // Checks picking several worktrees by their headings in Sessions grouped by worktree (picks.ts,
 // WorktreePickPanel.tsx, menus.ts `lanesActions`, useListPicks.ts, mainKeys.ts): three worktrees
 // of this Mac's, the first with two sessions whose turns ended, the second with one, the third
