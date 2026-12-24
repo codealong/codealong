@@ -15,6 +15,7 @@ import { dialogUp } from './ui/focusTrap';
 import type { Drill } from './ui/MainPanel';
 import type { PrRowItem } from './ui/PrsView';
 import type { SessionItem } from './ui/SessionsView';
+import { useNamedPr } from './useNamedPr';
 
 /** The bot id a row stands for as the bot itself: its live current session or its stand-in,
  *  never an earlier archived session (`bot.current === false`) opened on purpose. */
@@ -181,13 +182,15 @@ function useListSelection(input: UseSelectedRowInput, followedBotId: string | nu
 
 /** Resolves the selected row for the main window, pins the initial top row once the board loads,
  *  and keeps selection (plus any drilled panel, unsent draft, and composer focus) on a bot when
- *  another of its sessions takes over or briefly drops to its stand-in. */
-export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean; shownDrill: Drill | null } {
-  const { view, loading, selectedKey, setSelectedKey, drill, setDrill, setBoxFocus, onFollowKey } = input;
+ *  another of its sessions takes over or briefly drops to its stand-in. A PR shown by name
+ *  (`showNamedPr`, useNamedPr.ts) can be the one selected with no row of its own. */
+export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow | null; botFollowed: boolean; shownDrill: Drill | null; showNamedPr: ReturnType<typeof useNamedPr>['show'] } {
+  const { view, loading, selectedKey, setSelectedKey, has, drill, setDrill, setBoxFocus, onFollowKey } = input;
+  const { among, show: showNamedPr } = useNamedPr();
   const [followedBot, setFollowedBot] = useState<{ key: string; botId: string } | null>(null);
   const composerFocused = usePanelComposerFocus();
   const followedBotId = view === 'sessions' && selectedKey !== null && followedBot?.key === selectedKey ? followedBot.botId : null;
-  const { selected, selectedSessionKey, sameSession } = useListSelection(input, followedBotId);
+  const { selected, selectedSessionKey, sameSession } = useListSelection({ ...input, has: { ...has, prRows: among(has.prRows) } }, followedBotId);
   const botIdNow = view === 'sessions' ? selectedBotId(selected) : null;
   const selectedRowKey = selected?.key ?? null;
   const botFollowed =
@@ -230,7 +233,7 @@ export function useSelectedRow(input: UseSelectedRowInput): { selected: ListRow 
     }
   }, [loading, view, botFollowed, selectedKey, selectedRowKey, botIdNow, sameSession, followedBot?.key, setSelectedKey, setDrill, setBoxFocus, composerFocused, onFollowKey]);
 
-  return { selected, botFollowed, shownDrill };
+  return { selected, botFollowed, shownDrill, showNamedPr };
 }
 
 /** What says which session the panel shows. */

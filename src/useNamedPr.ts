@@ -17,7 +17,7 @@ interface Window {
 export function useNamedPr() {
   const [named, setNamed] = useState<PrRowItem | null>(null);
   /** The rows a selection may be among: the list's, and the one named. */
-  const among = useCallback((rows: PrRowItem[]) => (named ? [...rows, named] : rows), [named]);
+  const among = useCallback((rows: readonly PrRowItem[]) => (named ? [...rows, named] : rows), [named]);
   const show = ({ prs, prRowOf, reveal, select }: Window) => (project: string, repo: string, number: number) => {
     const pr = boardPr(prs, repo, number);
     if (pr) return reveal({ kind: 'pr', key: pr.key });
