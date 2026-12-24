@@ -773,16 +773,27 @@ standing() {
     }' --jq '.data.repository.pullRequest | [.state, (.mergeQueueEntry.state // "-"), (.mergeCommit.oid // "-"), .id, (if .autoMergeRequest then "set" else "-" end), (.mergeable // "UNKNOWN"), .headRefOid] | join(" ")'
 }
 
+# Whether a run of CI's `gate` passed, which is what lets a change land. GitHub calls the run itself
+# a failure when a job of it got no runner, and `gate` lets macOS's go without (ci.yml).
+gate_passed() {
+  [ "$(gh api "repos/$repo/actions/runs/$1/jobs?per_page=100" --jq 'any(.jobs[]; .name == "gate" and .conclusion == "success")' 2>/dev/null)" = true ]
+}
+
 # The pull request's own run of CI on the commit being landed, as four words: its status, how
-# it came out (or -), its id and its address; nothing while there's none yet. The run, and not
+# it came out (or -; success when its gate passed), its id and its address; nothing while there's
+# none yet. The run, and not
 # the `gate` check by its name: a run started again is still the one run, where the checks of
 # its first go stay listed until the new ones start. And this pull request's (`$1`, its
 # number), which only the run's name says: ci.yml names a pull request's run for it, since a
 # second pull request of this branch at this commit, into another branch than main, has runs
 # of its own that nothing else tells apart.
 own_run() {
-  gh run list --workflow ci.yml --branch "$branch" --commit "$head" --event pull_request --limit 200 --json databaseId,status,conclusion,url,displayTitle \
-    --jq "[.[] | select(.displayTitle | startswith(\"#$1 \"))][0] | select(. != null) | [.status, (if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end), (.databaseId | tostring), .url] | join(\" \")" 2>"$log"
+  local line rest
+  line="$(gh run list --workflow ci.yml --branch "$branch" --commit "$head" --event pull_request --limit 200 --json databaseId,status,conclusion,url,displayTitle \
+    --jq "[.[] | select(.displayTitle | startswith(\"#$1 \"))][0] | select(. != null) | [.status, (if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end), (.databaseId | tostring), .url] | join(\" \")" 2>"$log")" || return 1
+  rest="${line#completed failure }"
+  if [ "$rest" != "$line" ] && gate_passed "${rest%% *}"; then line="completed success $rest"; fi
+  [ -z "$line" ] || echo "$line"
 }
 
 # A pull request that was there already is looked at before anything is pushed to it. One that
@@ -856,18 +867,26 @@ put_out() {
 }
 
 # The run of CI that failed for a pull request since this landing began: the queue's (its
-# branch is named for the pull request), or the pull request's own.
+# branch is named for the pull request), or the pull request's own. Not one whose gate passed.
 failed_run() {
-  gh run list --workflow ci.yml --limit 40 --json databaseId,headBranch,headSha,conclusion,url,createdAt \
-    --jq "[.[] | select(.createdAt >= \"$since\") | select(.conclusion == \"failure\" or .conclusion == \"timed_out\" or .conclusion == \"startup_failure\" or .conclusion == \"cancelled\") | select((.headBranch | test(\"/pr-$1-\")) or .headSha == \"$head\")] | first | select(. != null) | (.databaseId | tostring) + \" \" + .url" 2>/dev/null
+  local runs id url
+  runs="$(gh run list --workflow ci.yml --limit 40 --json databaseId,headBranch,headSha,conclusion,url,createdAt \
+    --jq "[.[] | select(.createdAt >= \"$since\") | select(.conclusion == \"failure\" or .conclusion == \"timed_out\" or .conclusion == \"startup_failure\" or .conclusion == \"cancelled\") | select((.headBranch | test(\"/pr-$1-\")) or .headSha == \"$head\")] | .[] | (.databaseId | tostring) + \" \" + .url" 2>/dev/null)"
+  while read -r id url; do
+    if [ -n "$id" ] && ! gate_passed "$id"; then
+      echo "$id $url"
+      return
+    fi
+  done <<<"$runs"
 }
 
 # The queue's last failed run for a pull request and how many it has had since this landing began,
 # as `id count`, when nothing failed in it but GitHub finding no runner for a job. GitHub gives up
 # on a job no runner has taken in fifteen minutes (macOS's, at busy hours: 9 of the 10 runs that
 # failed the queue on 2026-12-21, .claude/rules/github.md): it's `cancelled` with no runner and no
-# steps, in a run that's a `failure` for the gate's sake. A run that was cancelled itself, by
-# someone or by CI's sweep of the queue's old runs, isn't one of these.
+# steps, in a run that's a `failure` and whose gate failed. A run that was cancelled itself, by
+# someone, by CI's sweep of the queue's old runs or by CI once `ui` failed (ci.yml `stop`), isn't
+# one of these, and as the last one it's what put the pull request out, whatever came before it.
 #
 # A change is queued again for that up to `requeues` times, some three and a half hours of it:
 # four, an hour's, ran out on #1098, which GitHub left without a runner eight times in a row over a
@@ -876,10 +895,10 @@ requeues=12
 no_runner() {
   local line
   line="$(gh run list --workflow ci.yml --event merge_group --limit 100 --json databaseId,headBranch,conclusion,createdAt \
-    --jq "[.[] | select(.createdAt >= \"$since\" and .conclusion == \"failure\" and (.headBranch | test(\"/pr-$1-\")))] | select(length > 0) | \"\(.[0].databaseId) \(length)\"" 2>/dev/null)"
+    --jq "[.[] | select(.createdAt >= \"$since\" and (.headBranch | test(\"/pr-$1-\")) and (.conclusion // \"\") != \"\" and .conclusion != \"success\")] | select(length > 0 and .[0].conclusion == \"failure\") | \"\(.[0].databaseId) \(map(select(.conclusion == \"failure\")) | length)\"" 2>/dev/null)"
   [ -n "$line" ] || return 1
   [ "$(gh api "repos/$repo/actions/runs/${line%% *}/jobs?per_page=100" \
-    --jq '[.jobs[] | select(.name != "gate" and .conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.[]; .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0)' 2>/dev/null)" = true ] || return 1
+    --jq '([.jobs[] | select(.name != "gate" and .conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.[]; .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0)) and (any(.jobs[]; .name == "gate" and .conclusion == "success") | not)' 2>/dev/null)" = true ] || return 1
   echo "$line"
 }
 

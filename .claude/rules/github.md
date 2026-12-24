@@ -248,6 +248,11 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
     11:00 on 2026-12-22 to 02:00 the next day, eight of them one pull request's in a row, all
     macOS's. A run cancelled itself, by CI's sweep of the queue's old runs, can hold such a job
     too, but is `cancelled`. `land.sh` (`no_runner`) queues the first kind again.
+    The run is a `failure` even when the gate let the job go and passed (#1184's queue run, which
+    merged; `main`'s 51662383405, 2026-12-24), so whether a run of CI passed is read from its
+    `gate` job. One query has it for many runs, at 1 point: `resource(url: "<the run's address>")
+    { ... on WorkflowRun { checkSuite { checkRuns(first: 1, filterBy: {checkName: "gate"}) {
+    nodes { conclusion } } } } }`, an alias each (`scripts/watch-main.sh`).
   - The account runs twenty jobs at once, of every workflow together, and a macOS job that waits
     for a runner holds one of them: with 16 jobs running and 4 of macOS's waiting, Linux jobs
     that otherwise start in two seconds waited 53 to 87 (2026-12-24). The browser checks are five

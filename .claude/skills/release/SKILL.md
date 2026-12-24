@@ -33,7 +33,7 @@ git rev-parse origin/main                            # the commit the release wi
 gh run list -R codealong/codealong --workflow ci.yml --commit "$(git rev-parse origin/main)" --json event,status,conclusion,url   # CI's runs on that commit
 gh run list -R codealong/codealong --workflow checks.yml --branch main --event push --limit 3 --json databaseId,status,conclusion,url   # the browser checks' last runs on main
 gh api repos/codealong/codealong/actions/runs/<a run's id>/artifacts --jq '.artifacts[].name'   # tested-<commit>: the commit that run checked
-gh run view <a run's id> -R codealong/codealong --json jobs --jq '.jobs[] | .name + ": " + .conclusion'   # whether its browser checks ran, or were skipped
+gh run view <a run's id> -R codealong/codealong --json jobs --jq '.jobs[] | .name + ": " + .conclusion'   # whether its `gate` passed; whether its browser checks ran, or were skipped
 ```
 
 Say what's there: the last release and whether it's published, any draft still waiting (a draft
@@ -43,8 +43,9 @@ way (CLAUDE.md's *Landing work*), not in the release.
 
 A change reaches `main` through its merge queue, whose run of CI (`ci.yml`: the UI's checks,
 the browser checks for a change to the UI, and the engine's on Linux) it has to
-pass, so the commit being released has a run that passed, its `merge_group` one, unless it got
-there another way, as the last release's version commit did. That run never has all of macOS's
+pass, so the commit being released has a run whose `gate` passed, its `merge_group` one, unless it got
+there another way, as the last release's version commit did. Go by the `gate`: GitHub calls the
+run itself a failure when a job got no runner, though its gate let that go. That run never has all of macOS's
 tests: its `crates (macOS)` job leaves out the engine's own, and is cancelled when GitHub had no
 runner for it. Only a job named `engine (macOS)` runs them all, in the queue's `push` run on
 `main` after a landing that changed the engine (that run checks nothing else, so by itself it
@@ -57,7 +58,7 @@ a run checked is in the name of its `tested-<commit>` artifact, not the commit i
 under, which is only the push that started it.
 
 A release needs three things to have passed on the commit it's made from: a run of CI that ran the
-checks (a `merge_group`, `workflow_dispatch` or `schedule` one); all of macOS's tests, an `engine
+checks (a `merge_group`, `workflow_dispatch` or `schedule` one) and whose `gate` passed; all of macOS's tests, an `engine
 (macOS)` job that succeeded on that commit, or on an earlier one of `main` when the engine hasn't
 changed since (`git diff --name-only <the earlier> <the commit> | xargs scripts/land.sh --plan`
 doesn't say `engine`); and a run of the browser
