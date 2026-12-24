@@ -67,4 +67,11 @@ describe('boundaryOf and boundaryOfGroup', () => {
     expect(emblemsLabel({ ...northwind, emblems: 'emoji' })).toBe('emoji');
     expect(emblemsLabel({ ...northwind, emblems: 'codex-work' })).toBe('codex-work');
   });
+
+  it('prefers a require_commercial boundary when hand-edited boundaries overlap', () => {
+    const loose = boundary('loose', ['atlas-team', 'solo'], { require_commercial: false });
+    const strict = boundary('strict', ['atlas-team', 'kestrel-team'], { require_commercial: true });
+    expect(boundaryOf([loose, strict], 'atlas-team')?.name).toBe('strict');
+    expect(boundaryOfGroup([loose, strict], group('g', ['atlas-team', 'solo']))).toBeUndefined();
+  });
 });

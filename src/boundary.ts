@@ -22,19 +22,24 @@ export function outsideMembers(boundary: BoundaryCfg, signIns: SignIn[]): { acco
 
 const lists = (b: BoundaryCfg, account: string) => (b.accounts ?? []).some((a) => a.trim() === account.trim());
 
-/** The boundary that keeps `account`'s sessions: boundaries are disjoint, so at most one
- *  (boundary.rs `group_of`). */
+/** The boundary that keeps `account`'s sessions: boundaries are disjoint, so at most one.
+ *  If a hand-edited config lists `account` in several, a `require_commercial` boundary wins
+ *  so UI checks fail closed (boundary.rs `group_of`). */
 export function boundaryOf(boundaries: BoundaryCfg[], account: string): BoundaryCfg | undefined {
-  return boundaries.find((b) => lists(b, account));
+  const matches = boundaries.filter((b) => lists(b, account));
+  return matches.find((b) => b.require_commercial) ?? matches[0];
 }
 
 /** The single boundary every member of routing group `group` belongs to, if `group` lists at
- *  least one member and all of them belong to the same boundary (boundary.rs `of_group`). */
+ *  least one member and all of them belong to the same boundary with none straddling another
+ *  (boundary.rs `of_group`). */
 export function boundaryOfGroup(boundaries: BoundaryCfg[], group: RoutingGroupCfg): BoundaryCfg | undefined {
   const members = group.members ?? [];
   if (members.length === 0) return undefined;
   const first = boundaryOf(boundaries, members[0].account);
-  return first && members.every((m) => lists(first, m.account)) ? first : undefined;
+  return first && members.every((m) => lists(first, m.account) && boundaries.filter((b) => lists(b, m.account)).length === 1)
+    ? first
+    : undefined;
 }
 
 /** Short label for a boundary's `emblems` setting, shown on its card in Settings › Boundaries. */
