@@ -802,11 +802,14 @@ fn send_steer_guarded(
 }
 
 /// `text` as the blocks that go into the turn session `key` is taking, with what its harness has
-/// its agent told after a message that isn't yours (`Acp::said_going_in`).
+/// its agent told after a message that isn't yours (`Acp::said_going_in`). Your words that Codealong
+/// carries (said out loud, or passed on) are yours: after a "stop" of yours, it mustn't hear that you
+/// turned nothing down and to carry on.
 fn prompt_going_in(key: &str, text: &str, can_image: bool, images: &Path, files: &Path) -> Value {
     let mut prompt = prompt_blocks_in(text, can_image, images, files);
     let said = || super::slot::above().acp(crate::config::harness_named(key.split(':').next()?)?)?.said_going_in();
-    if let Some(said) = (!queue::is_user_prompt(text)).then(said).flatten() {
+    let yours = queue::is_user_prompt(text) || crate::glance::users_own(text);
+    if let Some(said) = (!yours).then(said).flatten() {
         if let Some(blocks) = prompt.as_array_mut() {
             blocks.push(json!({ "type": "text", "text": said }));
         }
@@ -1950,6 +1953,8 @@ mod tests {
         let said = super::super::slot::above().acp(Harness::Claude).unwrap().said_going_in().unwrap();
         assert_eq!(texts("test-going-in-news", Harness::Claude, claude_steer_caps(), news, QueueAuthor::Codealong), [news, said]);
         assert_eq!(texts("test-going-in-yours", Harness::Claude, claude_steer_caps(), "Use the staging bucket", QueueAuthor::User), ["Use the staging bucket"]);
+        let spoken = format!("{}\nStop, don't push that.", crate::glance::OUT_LOUD);
+        assert_eq!(texts("test-going-in-spoken", Harness::Claude, claude_steer_caps(), &spoken, QueueAuthor::Codealong), [spoken.as_str()], "your words, which Codealong only carries");
         let codex = json!({ STEERS: true, STEERS_PROMPT_REQUIRED: true });
         assert_eq!(texts("test-going-in-codex", Harness::Codex, codex, news, QueueAuthor::Codealong), [news], "Codex cancels nothing for one");
     }
