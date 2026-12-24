@@ -42,20 +42,25 @@ whether `main` is green. Something already wrong on `main` is fixed and landed f
 way (CLAUDE.md's *Landing work*), not in the release.
 
 A change reaches `main` through its merge queue, whose run of CI (`ci.yml`: the UI's checks,
-the browser checks for a change to the UI, and the engine's on macOS and Linux) it has to
+the browser checks for a change to the UI, and the engine's on Linux) it has to
 pass, so the commit being released has a run that passed, its `merge_group` one, unless it got
-there another way, as the last release's version commit did. That run passes without macOS's
-tests when GitHub had no runner for them (its `engine (macOS)` job is cancelled), and CI runs
-them on `main` after a later landing, once there is one: `scripts/macos-owed.sh`, in a
-checkout at the commit, prints why while they're still owed. The queue's own `push` run on a
-commit checks nothing but those, when they're owed. The browser checks a release goes by
+there another way, as the last release's version commit did. That run never has all of macOS's
+tests: its `crates (macOS)` job leaves out the engine's own, and is cancelled when GitHub had no
+runner for it. Only a job named `engine (macOS)` runs them all, in the queue's `push` run on
+`main` after a landing that changed the engine (that run checks nothing else, so by itself it
+says nothing of the commit), a `schedule` run or one started by hand. `scripts/macos-owed.sh`
+says whether they've still to be asked for, not whether they passed: it prints nothing while they
+run, and when they failed. The browser checks a release goes by
 (`checks.yml`) run on `main` after what lands, a run covering everything landed when it
 started, so the last one may be of an older commit, or still going. The commit
 a run checked is in the name of its `tested-<commit>` artifact, not the commit it's listed
 under, which is only the push that started it.
 
-A release needs both to have passed on the commit it's made from: a run of CI that ran the
-checks (a `merge_group`, `workflow_dispatch` or `schedule` one), macOS's tests among them, and a run of the browser
+A release needs three things to have passed on the commit it's made from: a run of CI that ran the
+checks (a `merge_group`, `workflow_dispatch` or `schedule` one); all of macOS's tests, an `engine
+(macOS)` job that succeeded on that commit, or on an earlier one of `main` when the engine hasn't
+changed since (`git diff --name-only <the earlier> <the commit> | xargs scripts/land.sh --plan`
+doesn't say `engine`); and a run of the browser
 checks, of the repository's own (not a fork's pull request from a branch it calls main), that
 checked that commit and whose four `browser checks / set` jobs succeeded: a run that found nothing
 to check since the last one passes with them skipped, which says nothing of the commit by

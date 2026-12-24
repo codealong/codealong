@@ -272,15 +272,24 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   the job's summary have each of the workspace's crates with its seconds and the most memory
   one compiler held (`scripts/build-timings.mjs`, which reads any `cargo --timings` report),
   and the run keeps cargo's own report for a week (`cargo-timings-linux`, `cargo-timings-macos`).
-  On macOS the build is two goes, the engine's library and then its tests: its runner hasn't the
-  memory to build the two side by side.
-- **macOS's tests can come after.** GitHub gives up on a job no runner took in fifteen minutes,
-  and macOS's went so some thirty times a day by 2026-12-23, landings waiting up to six hours.
-  So when only they got no runner, `gate` passes with a warning, the change lands on the
-  interface's and Linux's checks, and `land.sh` says so. At each landing and every half hour CI asks
-  `scripts/macos-owed.sh` whether the engine has changed on `main` since macOS's tests last ran
-  there, and runs them on `main` as it is if so. A run asked for by hand (`land.sh --check`) still
-  fails without them. What only macOS can see can then reach `main`, and turn it red (below).
+  On macOS the build is two goes, the engine's library and then the tests: its runner hasn't the
+  memory to build the engine's two side by side. The jobs all start at once, and a failed `ui`
+  stops the engine's (`stop`), so that a change that can't land doesn't hold a Mac. `main` keeps a
+  cache of the engine's dependencies for each platform, built again after a landing that changes
+  them or once there's a new stable Rust, which every run installs.
+- **Macs are short, so the engine's own tests run on macOS after a change lands.** The queue's
+  macOS job, `crates (macOS)`, builds the engine and runs every other crate's tests; the engine
+  crate's 4,100, 12 of the job's 16 minutes, it leaves to `engine (Linux)`. And GitHub gives up on
+  a job no runner took in fifteen minutes, as macOS's went some thirty times a day by 2026-12-23,
+  landings waiting up to six hours: when only it got no runner, `gate` passes with a warning and
+  the change lands on the interface's and Linux's checks. Either way `land.sh` says so, and `main`
+  is owed all of macOS's tests: the queue's push to `main` asks `scripts/macos-owed.sh` whether
+  the engine has changed there since a job named `engine (macOS)`, which only one that runs them
+  all is, and runs that on `main` as it is if so, one at a time with the latest waiting. A
+  half-hourly run asks too, for when nothing lands after one that got no runner, but GitHub
+  starts scheduled runs hours late. The daily run and one asked for by hand (`land.sh --check`)
+  have all of them, and the latter fails without them. What only macOS can see can then reach
+  `main`, and turn it red (below).
 - **The browser checks run before a change to the windows lands, and on `main` after what
   lands.** How they run is one file both call, `.github/workflows/browser-checks.yml`:
   `scripts/checks.sh --fixture`, the list dealt into four sets across Ubuntu runners over
@@ -318,7 +327,7 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   commit it leaves alone. Any other pull request is
   checked as it's opened and pushed to, for whoever reviews it.
 - **A red `main` is somebody's.** It can still happen: the browser checks failing on a change to
-  the engine, macOS's tests on one that landed without them, a commit pushed past the queue, or
+  the engine, the engine's own tests failing on macOS alone, a commit pushed past the queue, or
   the daily run of everything failing for a
   toolchain or a runner's image that moved. A Codealong schedule watches both workflows' runs
   on `main` with `scripts/watch-main.sh`, which prints each failed one once, and starts (or

@@ -1265,10 +1265,14 @@ caught_up() {
   [ -z "$here" ]
 }
 
-# Whether what landed did without macOS's tests, which GitHub had no runner for (ci.yml `gate`).
-untested_on_macos() {
-  [ "$(gh api "repos/$repo/commits/$landed/check-runs?check_name=engine%20(macOS)" \
-    --jq '[.check_runs[].conclusion] | any(. == "cancelled") and all(. != "success" and . != "failure")' 2>/dev/null)" = true ]
+# What of macOS's tests what landed did without, when it called for them: the engine crate's own as
+# a rule, and all of them when GitHub had no runner (ci.yml `macos_job` and `gate`).
+say_macos() {
+  case "$(gh api "repos/$repo/commits/$landed/check-runs?check_name=crates%20(macOS)" \
+    --jq '[.check_runs[].conclusion] | if any(. == "success") then "part" elif any(. == "cancelled") then "none" else "" end' 2>/dev/null)" in
+    part) echo "On macOS main runs the engine's own tests now it's there; one that fails turns main red (.github/workflows/ci.yml)." ;;
+    none) echo "Not on macOS: GitHub had no runner for its tests, and main runs them once it has one (.github/workflows/ci.yml)." ;;
+  esac
 }
 
 # The end of a landing that's with GitHub: waited for, then this checkout and the main one
@@ -1290,9 +1294,7 @@ see_through() {
   rm -f "$sent" "$reviewed_note"
   echo "Landed: $(short "$landed") is in origin/main. $where"
   echo "Checked on GitHub: $pr_url."
-  if untested_on_macos; then
-    echo "Not on macOS: GitHub had no runner for its tests, and main runs them once it has one (.github/workflows/ci.yml)."
-  fi
+  say_macos
   if [ -n "$reviewed" ]; then
     echo "Reviewed by: $reviewed."
   elif [ -n "$unreviewed" ]; then
