@@ -69,16 +69,28 @@ pub fn lists(b: &BoundaryCfg, account: &str) -> bool {
 }
 
 /// The boundary that keeps `account`'s sessions: boundaries are disjoint, so an account belongs
-/// to at most one.
+/// to at most one. If a hand-edited config lists `account` in several, a `require_commercial`
+/// boundary wins so checks fail closed.
 pub fn group_of<'a>(cfg: &'a Config, account: &str) -> Option<&'a BoundaryCfg> {
-    cfg.boundaries.iter().find(|b| lists(b, account))
+    let mut matches = cfg.boundaries.iter().filter(|b| lists(b, account));
+    let first = matches.next()?;
+    if first.require_commercial {
+        return Some(first);
+    }
+    Some(matches.find(|b| b.require_commercial).unwrap_or(first))
 }
 
 /// The single boundary every member of routing group `g` belongs to, if `g` lists at least one
-/// member and all of them are inside the same boundary.
+/// member and all of them are inside the same boundary (with no member straddling another).
 pub fn of_group<'a>(cfg: &'a Config, g: &RoutingGroupCfg) -> Option<&'a BoundaryCfg> {
     let first = group_of(cfg, g.members.first()?.account.trim())?;
-    g.members.iter().all(|m| lists(first, m.account.trim())).then_some(first)
+    g.members
+        .iter()
+        .all(|m| {
+            let a = m.account.trim();
+            lists(first, a) && cfg.boundaries.iter().filter(|b| lists(b, a)).count() == 1
+        })
+        .then_some(first)
 }
 
 /// Whether a member of boundary `b` qualifies to be inside it now: always when
@@ -87,10 +99,9 @@ pub fn qualifies(b: &BoundaryCfg, commercial_verified: bool) -> bool {
     !b.require_commercial || commercial_verified
 }
 
-/// Whether `account` qualifies for its boundary (if it belongs to one); always true outside any
-/// boundary.
+/// Whether `account` qualifies for every boundary it belongs to; always true outside any boundary.
 pub fn account_qualifies(cfg: &Config, account: &str, commercial_verified: bool) -> bool {
-    group_of(cfg, account).is_none_or(|b| qualifies(b, commercial_verified))
+    cfg.boundaries.iter().filter(|b| lists(b, account)).all(|b| qualifies(b, commercial_verified))
 }
 
 /// Whether `account` is currently inside boundary `b`.
@@ -129,17 +140,17 @@ pub struct Reader {
     pub qualifies: bool,
 }
 
-/// Whether `reader` may have what a session on `account` says.
+/// Whether `reader` may have what a session on `account` says: every boundary listing `account`
+/// must include `reader` and qualify it.
 pub fn may_read(cfg: &Config, reader: Option<&Reader>, account: &str) -> bool {
-    let Some(b) = group_of(cfg, account) else { return true };
     let Some(r) = reader else { return true };
-    lists(b, &r.account) && qualifies(b, r.qualifies)
+    cfg.boundaries.iter().filter(|b| lists(b, account)).all(|b| lists(b, &r.account) && qualifies(b, r.qualifies))
 }
 
 /// Whether a session on `from` may send to one on `to` without the person: text from inside a
-/// boundary may go only to a qualifying member of the same boundary.
+/// boundary may go only to a qualifying member of every boundary keeping `from`.
 pub fn may_send(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool {
-    group_of(cfg, from).is_none_or(|b| lists(b, to) && qualifies(b, to_qualifies))
+    cfg.boundaries.iter().filter(|b| lists(b, from)).all(|b| lists(b, to) && qualifies(b, to_qualifies))
 }
 
 /// Whether a session on `to` is on the same side of the boundaries as one on `from`: in the
@@ -214,14 +225,20 @@ pub fn target_members<'a>(cfg: &'a Config, account_or_group: &'a str) -> Option<
 /// land on any; Auto (empty) is what any start may be given already, no boundary's.
 pub fn reads_for(cfg: &Config, account_or_group: &str, reader: &str, reader_qualifies: bool) -> bool {
     let Some(members) = target_members(cfg, account_or_group) else { return true };
-    members.iter().filter_map(|m| group_of(cfg, m)).all(|b| lists(b, reader) && qualifies(b, reader_qualifies))
+    members
+        .iter()
+        .flat_map(|m| cfg.boundaries.iter().filter(move |b| lists(b, m)))
+        .all(|b| lists(b, reader) && qualifies(b, reader_qualifies))
 }
 
 /// Whether a session started on `account_or_group` (an orchestrator's, a schedule's) may read
 /// what a session on `account` says, wherever among the group's members it lands: each must be in
 /// the boundary and qualify. Auto (empty) and a group of every account may land outside.
 pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, commercial_verified: impl Fn(&str) -> bool) -> bool {
-    let Some(b) = group_of(cfg, account) else { return true };
+    let bs: Vec<&BoundaryCfg> = cfg.boundaries.iter().filter(|b| lists(b, account)).collect();
+    if bs.is_empty() {
+        return true;
+    }
     let on = account_or_group.trim();
     let members: Vec<&str> = if let Some(g) = cfg.routing.groups.iter().find(|x| x.name.trim() == on) {
         if g.members.is_empty() {
@@ -235,14 +252,22 @@ pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, comme
     } else {
         vec![on]
     };
-    !members.is_empty() && members.iter().all(|m| lists(b, m) && qualifies(b, commercial_verified(m)))
+    !members.is_empty() && members.iter().all(|m| bs.iter().all(|b| lists(b, m) && qualifies(b, commercial_verified(m))))
 }
 
 /// The decision model the boundary of `account` lets read its sessions' text: its `decisions` (a
-/// model's name, or `none`), Jev's `jev` when it names none. None for an account in no boundary,
-/// whose sessions go by their project (decisions.rs `for_session`).
+/// model's name, or `none`), Jev's `jev` when it names none. If a hand-edited config lists
+/// `account` in multiple boundaries whose decision models disagree, returns `Some("none")` so no
+/// model reads it. None for an account in no boundary, whose sessions go by their project
+/// (decisions.rs `for_session`).
 pub fn decisions<'a>(cfg: &'a Config, account: &str) -> Option<&'a str> {
-    Some(group_of(cfg, account)?.decisions.as_deref().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("jev"))
+    let mut models = cfg
+        .boundaries
+        .iter()
+        .filter(|b| lists(b, account))
+        .map(|b| b.decisions.as_deref().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("jev"));
+    let first = models.next()?;
+    Some(if models.all(|m| m == first) { first } else { "none" })
 }
 
 /// A boundary presented as an ad-hoc `Usage` routing group when started directly by boundary name.
@@ -262,12 +287,24 @@ pub fn effective_emblem_kind(cfg: &Config, account: &str) -> EmblemKind {
     if cfg.emblems.kind == EmblemKind::Off {
         return EmblemKind::Off;
     }
-    match group_of(cfg, account).and_then(|b| b.emblems.as_deref()).map(str::trim).filter(|s| !s.is_empty()) {
-        Some("none") => EmblemKind::Off,
-        Some("emoji") => EmblemKind::Emoji,
-        Some(_) => EmblemKind::Drawn,
-        None => cfg.emblems.kind,
+    let mut kinds = cfg.boundaries.iter().filter(|b| lists(b, account)).map(|b| {
+        match b.emblems.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some("none") => EmblemKind::Off,
+            Some("emoji") => EmblemKind::Emoji,
+            Some(_) => EmblemKind::Drawn,
+            None => cfg.emblems.kind,
+        }
+    });
+    let Some(mut out) = kinds.next() else { return cfg.emblems.kind };
+    for k in kinds {
+        if k == EmblemKind::Off || out == EmblemKind::Off {
+            return EmblemKind::Off;
+        }
+        if k == EmblemKind::Emoji {
+            out = EmblemKind::Emoji;
+        }
     }
+    out
 }
 
 /// `effective_emblem_kind` for a start target (`account`, routing group, boundary, or Auto):
@@ -310,7 +347,7 @@ pub fn drawing_account_for_target_with<'a>(
     let Some(members) = target_members(cfg, account_or_group) else { return global() };
     let mut touched: Vec<&BoundaryCfg> = Vec::new();
     for m in members {
-        if let Some(b) = group_of(cfg, m) {
+        for b in cfg.boundaries.iter().filter(|b| lists(b, m)) {
             if !touched.iter().any(|x| x.name.trim() == b.name.trim()) {
                 touched.push(b);
             }
@@ -621,6 +658,55 @@ mod tests {
         cfg.boundaries[0].decisions = None;
         cfg.decisions.default = "luna".into();
         assert_eq!(decisions(&cfg, "claude-work"), Some("jev"), "whatever the default is");
+    }
+
+    #[test]
+    fn overlapping_hand_edited_boundaries_fail_closed() {
+        // Hand-edited config with a non-commercial boundary listed before a commercial one,
+        // both containing `claude-work` (which Settings refuses and check_boundaries flags).
+        let mut c = cfg();
+        c.emblems.kind = EmblemKind::Drawn;
+        c.boundaries = vec![
+            BoundaryCfg {
+                name: "loose".into(),
+                accounts: vec!["claude-work".into(), "claude".into()],
+                require_commercial: false,
+                decisions: None,
+                emblems: None,
+            },
+            BoundaryCfg {
+                name: "strict".into(),
+                accounts: vec!["claude-work".into(), "codex-work".into()],
+                require_commercial: true,
+                decisions: Some("none".into()),
+                emblems: Some("none".into()),
+            },
+        ];
+        // `group_of` prefers the commercial boundary; `account_qualifies` requires verification.
+        assert_eq!(group_of(&c, "claude-work").map(|b| b.name.as_str()), Some("strict"));
+        assert!(!account_qualifies(&c, "claude-work", false));
+        assert!(account_qualifies(&c, "claude-work", true));
+        // Reads and sends fail closed: an unverified member cannot read/send, and neither
+        // `claude` (only in `loose`) nor `codex-work` (only in `strict`) may read or receive
+        // from `claude-work`.
+        assert!(!may_read(&c, Some(&reader("claude-work", false)), "claude-work"));
+        assert!(may_read(&c, Some(&reader("claude-work", true)), "claude-work"));
+        assert!(!may_read(&c, Some(&reader("claude", true)), "claude-work"));
+        assert!(!may_read(&c, Some(&reader("codex-work", true)), "claude-work"));
+        assert!(!may_send(&c, "claude-work", "claude-work", false));
+        assert!(may_send(&c, "claude-work", "claude-work", true));
+        assert!(!may_send(&c, "claude-work", "claude", true));
+        assert!(!may_send(&c, "claude-work", "codex-work", true));
+        // Disagreeing decision models fail closed to `"none"`; matching ones agree.
+        assert_eq!(decisions(&c, "claude-work"), Some("none"));
+        c.boundaries[0].decisions = Some("none".into());
+        assert_eq!(decisions(&c, "claude-work"), Some("none"));
+        c.boundaries[0].decisions = Some("jev".into());
+        c.boundaries[1].decisions = None;
+        assert_eq!(decisions(&c, "claude-work"), Some("jev"));
+        // Emblem kind and drawing fail closed across overlapping boundaries.
+        assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Off);
+        assert!(drawing_account_for_target_with(&c, "claude-work", |a| a.harness == "codex", |_| true).is_none());
     }
 
     #[test]
