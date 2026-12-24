@@ -10,7 +10,9 @@
 // Marking seen is checked where the session shown waits on you.
 (function () {
   var head = function () { return document.querySelector('.ca-reply .ca-sessinsp-head'); };
-  var button = function (label) { return document.querySelector('.ca-reply .ca-sessinsp-head button[aria-label="' + label + '"]'); };
+  // One in its header, or in the head over that, which has its ⋯ where the card has one (the
+  // waiting window).
+  var button = function (label) { return document.querySelector('.ca-reply :is(.ca-sessinsp-head, .ca-panelhead) button[aria-label="' + label + '"]'); };
   // Main window, or an Open button that says it goes to the main window in its place.
   var mainLabel = 'Open in main window';
   var toMain = function () { return !!button(mainLabel) !== /in main window/.test(head().querySelector('.ca-sessinsp-tools').textContent); };
@@ -20,7 +22,7 @@
   var said = function (items) { return items.filter(function (i) { return i.text; }).map(function (i) { return i.text + (i.accelerator ? '=' + i.accelerator : ''); }); };
   var has = function (list, text) { return list.some(function (t) { return t === text || t.indexOf(text + '=') === 0; }); };
   // Mark as seen is there for a session with a turn to see, which the header's check says, or the
-  // strip's Seen where the card has the strip (the waiting window) and the header leaves it out.
+  // head's Seen where the card has a head (the waiting window) and the header leaves it out.
   var seenKey = function () { return Array.prototype.filter.call(document.querySelectorAll('.ca-reply .ca-hotkeys .ca-hotkey'), function (b) { return b.textContent.indexOf('Seen') === 0; })[0]; };
   var whole = function (list, seenable) {
     // Snooze reads as Snoozed until … on a session that's snoozed now, as the real board may have.
@@ -35,7 +37,7 @@
       var strip = seenKey();
       seenable = strip ? !strip.disabled : !!button('Mark as seen');
       check('the header keeps to opening it, Main window, the check and ⋯', !button('Snooze') && !button('Snoozed') && !button('Archive') && toMain() && !!button('More'), head().querySelector('.ca-sessinsp-tools').textContent);
-      check('with the strip above, its Seen stands for the check', !strip || !button('Mark as seen'));
+      check('with the head above, its Seen stands for the check', !strip || !button('Mark as seen'));
       button('More').click();
       return wait(200);
     })

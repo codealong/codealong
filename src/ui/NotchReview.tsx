@@ -1,7 +1,7 @@
 // A PR waiting on your review, under the pills of the bar docked in the notch (Notch.tsx), in the
 // place a session takes (NotchSession.tsx): a click on the reviews pill, or on the review's count
 // beside the camera, opens the notch into the PR's card (PrCard.tsx), dark as the notch is, with
-// the strip over its header, its details and the box that reviews it. It works through what waits
+// its head, its details and the box that reviews it. It works through what waits
 // on you with the same keys as a session there, from the same code (queue.ts, useWaitingQueue.ts),
 // the reviews among the sessions in the bar's order (bar.ts `notchRows`): ⌘⏎ approves it and goes
 // on to the next that waits on you, ⌃⌘1 to ⌃⌘7 snooze the review and go on, ⌘] skips, and so on.

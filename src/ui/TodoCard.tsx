@@ -1,16 +1,16 @@
 // A todo that waits on you, as a card: in the notch under its pills (NotchTodo.tsx), where the
 // queue reaches the todos due today or before and, once nothing else waits, the ones ready to
-// start (bar.ts `notchRows`). It's the strip a todo has wherever it shows (TodoStrip.tsx): Start
-// (⌘⏎), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7) and Due…; then the todo as the main window's panel shows it (TodoPanel.tsx), its changes saved as
-// you go through the window's store (todos.ts `useTodoStore`), which shows them at once; then a
-// box that starts a session on it, on the account the agent menu picks (Auto as the quick panel
-// has it, useStartChoice.ts), in the worktree it's linked to, told the todo's prompt and what
-// you write. Done or snoozed, the todo leaves what waits on you at once, in every window
+// start (bar.ts `notchRows`). It's the todo as the main window's panel shows it (TodoPanel.tsx),
+// under the head a todo has wherever it shows (TodoStrip.tsx): Start (⌘⏎), Done (⇧⌘E), Snooze (⌃⌘1
+// to ⌃⌘7) and Due…. Its changes are saved as you go through the window's store (todos.ts
+// `useTodoStore`), which shows them at once; then a box that starts a session on it, on the account
+// the agent menu picks (Auto as the quick panel has it, useStartChoice.ts), in the worktree it's
+// linked to, told the todo's prompt and what you write. Done or snoozed, the todo leaves what waits on you at once, in every window
 // (ahead.ts `todoLeftAhead`), and comes back with why if that fails; started, it leaves once the
 // start went, and a start that fails keeps the card and what you wrote.
 //
 // A todo linked to no worktree has nowhere to start from here: its box says so, and Start (the
-// strip's, the panel's, ⌘⏎) opens the quick panel on it, which asks where.
+// head's, ⌘⏎) opens the quick panel on it, which asks where.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { todoBackAhead, todoLeftAhead } from '../ahead';
@@ -144,7 +144,7 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
   const snooze = todoSnoozeMenu(todo, now, (act) => (asleep ? woken(act) : leaving('snoozed', act.then(() => null))), true);
   const due = menus.dueItem([todo], edit);
   const starting = useStartHere(item.lane, todo, homes, usage, now, lanes, report, sending, () => leaving('started', Promise.resolve(null)));
-  // Start, from the strip, the panel and ⌘⏎: from the box in its worktree, else the quick panel.
+  // Start, from the head and ⌘⏎: from the box in its worktree, else the quick panel.
   const start = () => (item.lane ? starting.start() : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e))));
 
   // ⌘⏎ starts while it shows, the box's key too: one handler, so it's the same wherever the cursor
@@ -168,10 +168,10 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
     return () => window.removeEventListener('keydown', onKey);
   }, [latest]);
 
+  const menu = () => can.todoMenu(edit, () => (launching.has(todo.id) ? report.info('A session is starting on it.') : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e)))));
 
   return (
     <div className="ca-reply ca-todocard" style={cardZoom(zoom)}>
-      <TodoStrip todo={todo} lane={item.lane} actions={{ start, done: todo.status === 'done' || sending ? undefined : done, snooze, due }} sending={sending} queue={queue} notice={notice} hotkeys={hotkeys} />
       <div className="ca-todocard-body">
         <TodoPanel
           item={item}
@@ -182,7 +182,7 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
           projects={projects}
           onRun={runHere}
           onStart={start}
-          onMenu={() => can.todoMenu(edit, () => (launching.has(todo.id) ? report.info('A session is starting on it.') : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e)))))}
+          onMenu={menu}
           onShowTodo={can.showTodo}
           onShowSession={(lane, session) => can.showSession(lane, session)}
           onOpenSession={can.openSession}
@@ -191,9 +191,10 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
           onSessionMenu={can.sessionMenu}
           // Linking, moving and deleting are the main window's, where they can be undone.
           onLinkMenu={() => can.showTodo(todo)}
-          onMoreMenu={() => can.showTodo(todo)}
+          onMoreMenu={menu}
           onLabelMenu={() => can.showTodo(todo)}
           onError={report.error}
+          strip={(head) => <TodoStrip todo={todo} lane={item.lane} actions={{ start, done: todo.status === 'done' || sending ? undefined : done, snooze, due }} sending={sending} queue={queue} notice={notice} hotkeys={hotkeys} head={head} />}
         />
       </div>
       <TodoStartBox boxRef={box} lane={item.lane} starting={starting} />

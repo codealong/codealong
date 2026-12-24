@@ -1,17 +1,18 @@
-// The head of a panel in the main window, level with the head of the list beside it (ListBar.tsx):
-// what the panel shows, by its mark and title, and what's commonly done to it, in one row. It's
-// the strip a card has over it (SessionPanel.tsx `QueueStrip`), with the same actions and keys
-// (`StripAction`): each its icon, with its key beside it where there's room, then ⋯ with what's
-// shown's own menu, what the work is for with its words (Start, Merge and done…), and Next with how
-// many wait after this one, as quiet as the rest: it's there to go on by, seldom what you came for
-// (asked 2026-12-23).
+// The head of what a window shows: of a panel in the main window, level with the head of the list
+// beside it (ListBar.tsx), and of a card that's worked from the keyboard, in the notch and the
+// waiting window. What it shows, by its mark and title, and what's commonly done to it, in one row.
+// A session's, a PR's and a todo's are made in SessionPanel.tsx `QueueStrip`, from the same actions
+// and keys (`StripAction`) in every window: each its icon, with its key beside it where there's
+// room, then ⋯ with what's shown's own menu, what the work is for with its words (Start, Merge and
+// done…), Back where the window has the way there, and Next with how many wait after this one, as
+// quiet as the rest: it's there to go on by, seldom what you came for (asked 2026-12-23).
 //
 // The title is on the one line every page's title is, at its size, so the two read across. How the
 // last one went is said beside it for the moment it's up, so nothing under the head moves as it
 // comes and goes; what there is to know of this one at a glance (when a schedule runs next) is under
 // it. As the panel narrows, the icons' keys go, then the icons (PanelHead.css), and the row stays one
 // line, no key under its icon: tooltips say the keys, which work as ever, and ⋯ has what they do.
-// What waits next, which a card's strip says there, is on Next's tooltip, and read out as it changes.
+// What waits next is on Next's tooltip, and read out as it changes.
 
 import type { ReactNode } from 'react';
 import { below, type MenuSpec } from '../contextMenu';
@@ -20,7 +21,7 @@ import { keysSaid } from '../platform';
 import { drop, type StripAction } from './Hotkey';
 import { cx, headerMenu, Icon, OneLine, PanelBack, type PanelBackTo } from './primitives';
 
-/** What a panel's head says it shows. */
+/** What a head says it shows. */
 export interface PanelHeadOf {
   /** Its status and emblem, ahead of its title. */
   mark?: ReactNode;
@@ -47,6 +48,12 @@ export interface HeadNext {
 
 interface PanelHeadProps extends PanelHeadOf {
   actions?: StripAction[];
+  /** Back to what was looked at before (⌃-), where the window has no other way there: dimmed with
+   *  no `run`. */
+  past?: { keys: string; title: string; run?: () => void };
+  /** It's its window's title bar (the waiting window has no other): it drags the window, and leaves
+   *  room at its start for the window's buttons. */
+  titleBar?: boolean;
   /** Its icons keep their places while none can be done, saying why: its device is away. */
   keepsPlace?: boolean;
   /** What the thing shown is, for the actions' name: `this PR`. */
@@ -101,18 +108,17 @@ function HeadSplit({ action: a, menu }: { action: StripAction; menu: MenuSpec })
 
 function HeadAction({ action: a }: { action: StripAction }) {
   // One with no icon of its own says its words, quietly.
-  if (a.inHead === 'main' || a.inHead === 'go' || !a.headIcon) return <HeadButton action={a} words className={cx(a.inHead === 'go' ? 'is-go' : 'is-plain')} />;
+  if (a.inHead || !a.headIcon) return <HeadButton action={a} words className={cx(a.inHead === 'go' ? 'is-go' : 'is-plain')} />;
   return a.run && a.menu ? <HeadSplit action={a} menu={a.menu} /> : <HeadButton action={a} />;
 }
 
-export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actions = [], keepsPlace, of, back, note, waits, next, onClose, closeTitle = 'Close' }: PanelHeadProps) {
-  const inRow = actions.filter((a) => a.inHead !== 'menu');
-  const worded = (a: StripAction) => a.inHead === 'main' || a.inHead === 'go';
+export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actions = [], keepsPlace, of, back, note, waits, past, next, onClose, closeTitle = 'Close', titleBar }: PanelHeadProps) {
+  const worded = (a: StripAction) => !!a.inHead;
   // With none of them its to do (a teammate's session), they'd only be dimmed.
-  const icons = inRow.filter((a) => !worded(a));
+  const icons = actions.filter((a) => !worded(a));
   const can = keepsPlace || icons.some((a) => a.run || a.menu);
   return (
-    <div className="ca-reply-queue has-keys ca-panelhead" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+    <div className={cx('ca-reply-queue ca-panelhead', titleBar && 'is-titlebar')} data-tauri-drag-region={titleBar ? 'deep' : undefined} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
       {back && <PanelBack back={back} strip />}
       {mark && <span className="ca-panelhead-mark">{mark}</span>}
       <div className="ca-panelhead-who">
@@ -140,9 +146,16 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
             <HeadIcon name="dots" />
           </button>
         )}
-        {inRow.filter(worded).map((a) => (
+        {actions.filter(worded).map((a) => (
           <HeadAction key={a.label} action={a} />
         ))}
+        {past && (
+          <button type="button" className="ca-hotkey is-act is-back" title={past.title} disabled={!past.run} onClick={past.run}>
+            <HeadIcon name="chevron-left" />
+            <span className="ca-sr">Back</span>
+            <kbd>{keysSaid(past.keys)}</kbd>
+          </button>
+        )}
         {next && (
           <button type="button" className="ca-hotkey is-act is-next" title={next.title} disabled={!next.run} onClick={next.run}>
             <span>

@@ -37,7 +37,6 @@ const HEAD: PanelHeadOf = { mark: <i className="mark" />, name: <h3>Export invoi
 const ACTIONS: StripAction[] = [
   { label: 'Merge and done', headIcon: 'merge', inHead: 'go', chord: 'Shift+Cmd+M', title: 'Merge it, then done', run: () => {} },
   { label: 'Seen', headIcon: 'eye', chord: 'Cmd+E', title: 'Mark as seen', run: () => {} },
-  { label: 'Close', inHead: 'menu', title: 'Close its terminal', run: () => {} },
   { label: 'Archive', headIcon: 'archive', title: 'It can’t be archived' },
 ];
 const strip = (props: { actions?: StripAction[]; queue?: Queue; head?: Partial<PanelHeadOf>; notice?: { text: string; error: boolean }; say?: string; back?: { label: string; onBack: () => void } } = {}) =>
@@ -62,12 +61,11 @@ describe('the head of a panel in the main window', () => {
     ]);
   });
 
-  it('gives the way on its words, and leaves what’s only in the menu to ⋯', () => {
+  it('gives the way on its words, and ⋯ its menu', () => {
     const onMenu = vi.fn();
     const el = strip({ head: { onMenu } });
     const go = el.querySelector('.ca-hotkey.is-go');
     expect(said(go?.querySelector('span'))).toBe('Merge and done');
-    expect(bar(el).textContent).not.toContain('Close');
     act(() => click(el.querySelector('.is-more')!));
     expect(onMenu).toHaveBeenCalledWith({ x: expect.any(Number), y: expect.any(Number) });
     act(() => void bar(el).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));

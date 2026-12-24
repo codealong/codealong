@@ -13,6 +13,13 @@ html.is-waiting body {
   overflow: hidden;
   background: var(--surface-raised);
   color: var(--ink);
+  /* What its head leaves at its start for the window's buttons (PanelHead.css `.is-titlebar`). */
+  --buttons-w: 88px;
+}
+/* Elsewhere the window manager's own title bar has them. */
+.is-linux .ca-waiting,
+.is-windows .ca-waiting {
+  --buttons-w: var(--space-3);
 }
 /* Nothing waits on you (QueueEnd.tsx), in the middle of the window. (Before the board is read,
    Tip.tsx Reading fills the window.) */

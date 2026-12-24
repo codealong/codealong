@@ -6,9 +6,9 @@
 // lists every project: ProjectSaid.tsx), and one of the PRs it worked on
 // (each one's card on hover), the latest page on the web it made (ArtifactBits.tsx) and the todo
 // it's on. The rest is in Details and the ⋯ menu. Merge and done… for a PR's primary session is
-// on the strip over it where there's one (SessionPanel.tsx `QueueStrip`), and in its menu. In the
-// main window's panel its title and that ⋯ are in the head over it (`named`, PanelHead.tsx), and
-// the ways to open it are at the end of its first line.
+// in the head over it, and in its menu. Where it has that head (`named`: the main window's panel,
+// the notch and the waiting window, SessionPanel.tsx `QueueStrip`), its title and that ⋯ are there,
+// and the ways to open it are at the end of its first line.
 //
 // Its account (the harness's name alone didn't say which of its accounts) is in the reply box's
 // foot, beside where you write to it (SessionReply.tsx); where there's no box, as for a session on a
@@ -144,11 +144,10 @@ export interface SessionHeaderProps {
   /** The session's actions (menus.ts), as its menu has them: the check marks it seen with them
    *  where the window doesn't say how. */
   actions?: SessionActions;
-  /** The strip or head above has Seen (SessionPanel.tsx `QueueStrip`), so the header leaves out its check:
-   *  where there's no strip (the peek, a kept session, the canvas) the check is the one button. */
-  seenAbove?: boolean;
-  /** The head over the panel names it, with its menu (PanelHead.tsx, `SessionName`): the header
-   *  starts with where it came from and stands, and its tools beside that. */
+  /** The head over it names it, with its menu and what's commonly done to it, Seen among them
+   *  (SessionPanel.tsx `QueueStrip`, `SessionName`): the header starts with where it came from and
+   *  stands, and its tools beside that. Without one (the peek, a kept session) its name, its ⋯ and
+   *  a check that marks it seen are here. */
   named?: boolean;
   /** Keeps the session on the desktop, from the bar's peek or the notch (kept.rs); `keepTitle`
    *  says how, where it isn't the peek's way. */
@@ -242,8 +241,7 @@ export function SessionMark({ session: s, lane, bot, onBot, now, away }: Pick<Se
   );
 }
 
-/** A session's name: at the start of its header, or of the head over its panel in the main window
- *  (PanelHead.tsx). A double-click on it renames it as the window's Rename does (`actions.rename`,
+/** A session's name: at the start of its header, or of the head over it (PanelHead.tsx). A double-click on it renames it as the window's Rename does (`actions.rename`,
  *  there only where its harness keeps names). */
 export function SessionName({ session: s, renaming, onRename, actions }: Pick<SessionHeaderProps, 'session' | 'renaming' | 'onRename' | 'actions'>) {
   if (renaming && onRename) return <NameField title={s.title} onDone={onRename} />;
@@ -595,7 +593,7 @@ function sinceWords(s: Session, away: boolean, now: number): string {
   return agoPhrase(s.statusSince || s.lastActivity, now);
 }
 
-export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, named, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
+export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, named, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
@@ -646,7 +644,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen + doneAfter;
   const naming = !!renaming && !!onRename;
   // Seen where the window says how, else by the session's own action, when it has a turn to see.
-  const seen = seenAbove ? undefined : onSeen ? (seenable(s) ? onSeen : undefined) : actions?.seen?.run;
+  const seen = named ? undefined : onSeen ? (seenable(s) ? onSeen : undefined) : actions?.seen?.run;
   const branch = s.branch ?? lane.branch;
   // Main window, in the windows that show a session as a card: not for a session Codealong runs
   // here, whose Open button goes there already. One on another device has no Open button.

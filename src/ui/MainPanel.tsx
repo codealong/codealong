@@ -329,7 +329,7 @@ export function MainPanel(props: MainPanelProps) {
     <PeekOnHover.Provider value={peekFromPanel}>
       <TodoPanel
         key={item.todo.id}
-        strip={(head) => <TodoStrip todo={item.todo} lane={item.lane} actions={acts} queue={viewQueue} hotkeys={{ nowhere }} head={head} startKey={listed} />}
+        strip={(head) => <TodoStrip todo={item.todo} lane={item.lane} actions={acts} queue={viewQueue} hotkeys={{ nowhere }} head={head} panel startKey={listed} />}
         item={item}
         todos={todoStore.todos}
         onShowTodo={showTodoFromPanel}

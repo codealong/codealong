@@ -1,9 +1,9 @@
-// The strip over a todo, wherever a window shows one: its card in the notch (TodoCard.tsx), and in
-// the main window's Todo and Kanban views (MainPanel.tsx) the head of its panel (PanelHead.tsx),
-// with its title. It's the one a session's card and panel have (SessionPanel.tsx `QueueStrip`), with what's commonly done to a todo in
-// place of a session's: Start, Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, out of what waits until then, its
+// The head of a todo, wherever a window shows one: its card in the notch and the waiting window
+// (TodoCard.tsx) and its panel in the main window's Todo and Kanban views (MainPanel.tsx). It's the
+// one a session has (SessionPanel.tsx `QueueStrip`, PanelHead.tsx), with what's commonly done to a
+// todo in place of a session's: Start, Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, out of what waits until then, its
 // due date as it is) and Due…, each a button that says its key. Done and the snooze times are the
-// strip's keys while it shows, as a PR's are its strip's (PrStrip.tsx); Start's is the window's:
+// head's keys while it shows, as a PR's are its head's (PrStrip.tsx); Start's is the window's:
 // ⌘⏎ in a card, which starts from its box, and ⌘N in the main window, which starts a session for
 // the todo selected (mainKeys.ts).
 //
@@ -45,17 +45,17 @@ interface TodoStripProps {
   queue?: Queue;
   notice?: Notice | null;
   hotkeys: Hotkeys;
-  /** Its panel in the main window, whose head it is (PanelHead.tsx), and whose keys go ahead of the
-   *  list's: what names it there. */
-  head?: PanelHeadOf;
+  /** What names it (TodoPanel.tsx). */
+  head: PanelHeadOf;
+  /** Over its panel in the main window, whose keys go ahead of the list's. */
+  panel?: boolean;
   /** In the main window, ⌘N (the window's key) starts a session for the todo selected in the list,
-   *  which is this one: the strip says it. Not on the canvas, whose todo isn't the list's. */
+   *  which is this one: the head says it. Not on the canvas, whose todo isn't the list's. */
   startKey?: boolean;
   back?: PanelBackTo;
 }
 
-export function TodoStrip({ todo, lane, actions, sending = false, queue, notice, hotkeys, head, startKey = false, back }: TodoStripProps) {
-  const panel = !!head;
+export function TodoStrip({ todo, lane, actions, sending = false, queue, notice, hotkeys, head, panel = false, startKey = false, back }: TodoStripProps) {
   const latest = useLatest(actions);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

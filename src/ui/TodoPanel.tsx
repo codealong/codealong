@@ -191,9 +191,8 @@ interface TodoPanelProps {
   pickDue?: boolean;
   /** The picker opened for `pickDue`. */
   onPickDue?: () => void;
-  /** Its panel's head in the main window (TodoStrip.tsx), which has its title and its menu, and
-   *  starts a session on it; a card has a strip of its own over the card. */
-  strip?: (head: PanelHeadOf) => ReactNode;
+  /** Its head (TodoStrip.tsx), which has its title and its menu, and starts a session on it. */
+  strip: (head: PanelHeadOf) => ReactNode;
 }
 
 export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, onStart, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, onLinkMenu, onMoreMenu, onMenu, onLabelMenu, onError, hint, onDismissHint, suggest = false, projects = [], pickDue = false, onPickDue, strip }: TodoPanelProps) {
@@ -215,18 +214,9 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
 
   return (
     <aside className="ca-insp ca-todoinsp" aria-label="Todo details">
-      {strip?.({ mark, name: <><h3 aria-hidden="true">{todo.title || 'Untitled'}</h3>{name}</>, onMenu: (at) => (at ? onMoreMenu(at) : onMenu?.()), menuTitle: MENU_HAS })}
+      {strip({ mark, name: <><h3 aria-hidden="true">{todo.title || 'Untitled'}</h3>{name}</>, onMenu: (at) => (at ? onMoreMenu(at) : onMenu?.()), menuTitle: MENU_HAS })}
       <div className="ca-insp-body">
       <header className="ca-todoinsp-head" onContextMenu={headerMenu(onMenu)}>
-        {!strip && (
-          <div className="ca-todoinsp-top">
-            {mark}
-            {name}
-            <div className="ca-todoinsp-tools">
-              <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title={MENU_HAS} onClick={(e) => onMoreMenu(below(e.currentTarget))} />
-            </div>
-          </div>
-        )}
         <div className="ca-todoinsp-meta">
           {/* Its section where that says more than the status switch below (Ready, Waiting, In
               review), and when it changed where that's another time than when it was added. */}

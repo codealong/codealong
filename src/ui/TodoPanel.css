@@ -8,23 +8,6 @@
   display: grid;
   gap: 6px;
 }
-.ca-todoinsp-top {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-}
-.ca-todoinsp-top > .ca-todoglyph {
-  flex: none;
-  margin-top: 3px;
-}
-.ca-todoinsp-tools {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  margin: -2px 0 -2px auto;
-}
 /* Its text lines up with a PR's title, the field's padding and border hanging out around it. */
 .ca-todoinsp-title {
   display: block;

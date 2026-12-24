@@ -116,7 +116,7 @@
       var back = backLink();
       check('its card leads back to the session', !!back && at.session.title.indexOf(back.textContent.replace('…', '').trim().slice(0, 12)) === 0, back ? back.textContent : 'no link back');
       var labels = Array.prototype.map.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey'), function (b) { return b.textContent; });
-      check('the strip has the PR’s actions, Snooze dimmed for a review nobody asked of you', labels[0] === 'Approve⌘⏎' && labels[1] === 'Comment⌥⌘⏎' && !!stripButton('Snooze') && stripButton('Snooze').disabled, labels.join('|'));
+      check('the head has the PR’s actions, Snooze dimmed for a review nobody asked of you', labels.join('|').indexOf('Snooze⇧⌘H|Review with⌃⌘R|GitHub⌃⌘G|') === 0 && !!stripButton('Snooze') && stripButton('Snooze').disabled, labels.join('|'));
       var card = document.querySelector('.ca-notch-session .ca-prreview');
       check('the box says a verdict goes back', /approves( again)? and goes back/.test(card.textContent), card.textContent.slice(-300));
       return menuOf(document.querySelector('.ca-notch-session .ca-prreview .ca-prinsp-title'));

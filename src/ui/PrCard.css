@@ -1,5 +1,5 @@
-/* A PR waiting on your review as a card (PrCard.tsx): the strip over it, its details scrolling
-   between, and the box that reviews it at the foot. */
+/* A PR waiting on your review as a card (PrCard.tsx): its head, its details scrolling under it, and
+   the box that reviews it at the foot. */
 
 .ca-prreview {
   display: flex;
@@ -7,14 +7,14 @@
   flex-direction: column;
   min-height: 0;
 }
-/* The details, as the PR panel lays them out, scrolling between the strip and the box. */
+/* The details, as the PR panel lays them out (PrInspector.css), scrolling between the head and the box. */
 .ca-prreview-body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
-  padding: 10px 12px 12px;
+  padding: 0 var(--space-3) var(--space-3);
   overflow: auto;
 }
 /* The box: the verdicts sit at its foot where a reply's Send does, Approve last. */

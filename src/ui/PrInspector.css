@@ -26,23 +26,16 @@
 }
 
 /* Its tabs stay at the top of what scrolls, over what's under them, where the files' filter sticks
-   under them (PrFiles.css). A tab picked there shows from its start, under them. What's stuck is
-   held below the scroller's padding (`--prtabs-inset`, the panel's or a card's), so the bar
-   reaches up over it, its ground hiding what scrolls there. */
+   under them (PrFiles.css). A tab picked there shows from its start, under them. */
 .ca-prinsp {
   --prtabs-h: 33px;
-  --prtabs-inset: 0px;
-}
-.ca-prreview-body.ca-prinsp {
-  --prtabs-inset: 10px;
 }
 .ca-prtabs {
   position: sticky;
-  top: calc(-1 * var(--prtabs-inset));
+  top: 0;
   z-index: var(--z-pinned);
   flex: none;
-  margin: calc(-1 * var(--prtabs-inset)) 0 calc(-1 * var(--space-2));
-  padding-top: var(--prtabs-inset);
+  margin-bottom: calc(-1 * var(--space-2));
   background: var(--prfiles-ground, var(--surface));
 }
 .ca-prtab-panel {
@@ -50,7 +43,7 @@
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  scroll-margin-top: calc(var(--prtabs-inset) + var(--prtabs-h) + var(--space-2));
+  scroll-margin-top: calc(var(--prtabs-h) + var(--space-2));
 }
 .ca-prtab-panel[hidden] {
   display: none;
@@ -59,50 +52,17 @@
   top: var(--prtabs-h);
 }
 .ca-prtab-panel .ca-prfiles-sec {
-  scroll-margin-top: calc(var(--prtabs-inset) + var(--prtabs-h));
+  scroll-margin-top: var(--prtabs-h);
 }
 
-/* Its header, kept to a few lines so the tabs are near the top: the number and title with what
-   merges it and the panel's buttons beside them, as a session's header has them
-   (SessionHeader.css); a line of where it comes from; a lane of where it stands on GitHub; and
-   the sessions on it, a line each (PanelSession.css). With its details open the title is whole, and
-   the rest is under the header. */
+/* Its header, under the head that has its number and title (PanelHead.css), kept to a few lines so
+   the tabs are near the top: a line of where it comes from, with what merges it and the panel's
+   buttons at its end, as a session's header has them (SessionHeader.css); a lane of where it stands
+   on GitHub; and the sessions on it, a line each (PanelSession.css). Its details open under it. */
 .ca-prinsp-head {
   display: grid;
   gap: 6px;
   container: prhead / inline-size;
-}
-.ca-prinsp-top {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-}
-.ca-prinsp-top > .ca-lane-pricon {
-  flex: none;
-  margin-top: 3px;
-}
-.ca-prinsp-top > .ca-insp-call {
-  flex: none;
-  font: var(--type-heading-lg);
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-.ca-prinsp-title {
-  flex: 1 1 0;
-  min-width: 110px;
-  margin: 0;
-  font: var(--type-heading-lg);
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.ca-prinsp-head.is-open .ca-prinsp-title {
-  display: block;
-  overflow: visible;
 }
 /* What merges it (MergeBox.tsx), before the panel's buttons, as a session's Open button is before
    its own. */
@@ -111,7 +71,6 @@
   flex: none;
   align-items: center;
   gap: var(--space-1);
-  margin: -2px 0;
 }
 .ca-merge-acts:empty {
   display: none;
@@ -119,42 +78,16 @@
 .ca-merge-acts .ca-split-caret.ca-btn--sm {
   width: 22px;
 }
-/* Where the title would have no room beside it, it takes a line of its own under the title: two of
-   its buttons in a panel as wide as it opens, one in a panel narrower than that. */
-@container prhead (max-width: 680px) {
-  .ca-prinsp-top:has(> .ca-merge-acts > :nth-child(2)) {
-    flex-wrap: wrap;
-  }
-  .ca-merge-acts:has(> :nth-child(2)) {
-    order: 1;
-    flex: 1 0 100%;
-    flex-wrap: wrap;
-    margin: 2px 0;
-  }
-}
-@container prhead (max-width: 440px) {
-  .ca-prinsp-top {
-    flex-wrap: wrap;
-  }
-  .ca-merge-acts {
-    order: 1;
-    flex: 1 0 100%;
-    margin: 2px 0;
-  }
-}
 .ca-prinsp-tools {
   display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
-  margin: -2px 0 -2px auto;
 }
-/* Under a head that names it (PanelHead.css), its first line has them at its end. */
 .is-named > .ca-prinsp-tools {
   grid-row: 1;
   grid-column: 2;
   align-self: start;
-  margin: 0;
 }
 .is-named > .ca-prinsp-tools + * {
   grid-row: 1;
@@ -167,7 +100,6 @@
   }
 }
 .ca-prinsp-tools > .ca-merge-acts {
-  order: 0;
   flex: 0 1 auto;
   margin: 0 var(--space-1) 0 0;
 }

@@ -15,10 +15,8 @@
 // session is made the primary of a real PR, made ready; the peek's card holds the dialog
 // (SessionCard.tsx), the main window's Sessions App.tsx. In Sessions ⇧⌘M works from the session's
 // box too, as ⇧⌘E does. Its keys are the platform's (PREVIEW_PLATFORM=linux: Ctrl+Shift+M).
-// In the head it keeps its words from 420 to 1100px, the title always with room. On a card's strip
-// it says its words, then its key, wherever they fit, over the same widths, the buttons on one
-// line and inside it, the rest going into ⋯ only once it says no more than its icon
-// (strip-fold-check.js has ⋯); in the notch only that is checked.
+// In the head, a panel's and the notch's alike, it keeps its words from 420 to 1100px, the title
+// always with room; in the notch only that is checked.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/merge-done-check.js
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/merge-done-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/merge-done-check.js
@@ -139,53 +137,7 @@
     return window.__TAURI_INTERNALS__.invoke('get_board').then(function (b) { window.__emit('board', b); });
   };
 
-  // Its words, then its key, show wherever the strip has room for them beside the rest and the
-  // least it keeps for what it says, and only there: at each width the buttons keep to one line
-  // and inside the strip, and what's left out wouldn't have fit. Too narrow for the rest alone,
-  // the last of them go into ⋯ (strip-fold-check.js), and it says what fits beside what's left.
-  var sweep = async function (button) {
-    var stripEl = button.closest('.ca-reply-queue.has-keys');
-    var noteEl = q('.ca-reply-queue-note', stripEl);
-    var shows = function (el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; };
-    var wordsEl = q('span', button);
-    var keyEl = q('kbd', button);
-    var seenWords = false;
-    var seenBare = false;
-    var wrong = null;
-    var widths = [420, 480, 540, 600, 660, 720, 780, 860, 960, 1100];
-    for (var i = 0; i < widths.length && !wrong; i++) {
-      stripEl.style.width = widths[i] + 'px';
-      await wait(120);
-      var buttons = all('.ca-hotkeys .ca-hotkey', stripEl);
-      var tops = buttons.map(function (b) { return Math.round(b.getBoundingClientRect().top); });
-      var end = stripEl.getBoundingClientRect().right - parseFloat(getComputedStyle(stripEl).paddingRight);
-      var over = Math.max.apply(null, buttons.map(function (b) { return b.getBoundingClientRect().right; })) - end;
-      var spare = noteEl.getBoundingClientRect().width - parseFloat(getComputedStyle(noteEl).minWidth);
-      var gap = parseFloat(getComputedStyle(button).columnGap) || 0;
-      var said = (shows(wordsEl) ? 'words ' : '') + (shows(keyEl) ? 'key' : '') || 'icon';
-      wrong = tops.some(function (t) { return t !== tops[0]; }) && said !== 'icon'
-        ? 'the buttons took two lines'
-        : over > 0.5 && said !== 'icon'
-          ? 'the buttons ran ' + over.toFixed(1) + 'px past the strip'
-          : spare < -0.5
-            ? 'what it says has ' + spare.toFixed(1) + 'px less than it keeps'
-            : !shows(wordsEl) && shows(keyEl) && spare >= wordsEl.getBoundingClientRect().width + gap
-              ? 'its words would have fit (' + spare.toFixed(1) + 'px spare)'
-              : !shows(keyEl) && spare >= keyEl.getBoundingClientRect().width + gap
-                ? 'its key would have fit (' + spare.toFixed(1) + 'px spare)'
-                : shows(wordsEl) && !shows(keyEl)
-                  ? 'its words without its key'
-                  : null;
-      if (shows(wordsEl)) seenWords = true;
-      else seenBare = true;
-      if (wrong) check('at ' + widths[i] + 'px the strip says as much of it as fits (' + said + ')', false, wrong);
-    }
-    if (!wrong) check('from ' + widths[0] + ' to ' + widths[widths.length - 1] + 'px the strip says as much of it as fits, on one line', seenWords && seenBare, seenWords ? 'its words never left' : 'its words never showed');
-    stripEl.style.width = '';
-    await wait(120);
-  };
-
-  // In a panel's head (PanelHead.css) its words show at every width a panel has by default or wider,
+  // In the head (PanelHead.css) its words show at every width a panel has by default or wider,
   // on one line with the rest, inside the head, the title with room beside them.
   var headSweep = async function (head) {
     var wrong = null;
@@ -229,7 +181,7 @@
         pill.click();
         await until(function () { return q('.ca-notch.is-session.is-open .ca-notch-session'); }, 5000, 'a click on its pill didn’t open the notch on “' + picked.title + '”');
         var button = await until(function () { return all('.ca-notch-session .ca-hotkeys .ca-hotkey').filter(function (b) { return b.textContent.indexOf('Merge and done') === 0; })[0]; }, 10000, 'no Merge and done on the notch’s strip');
-        await sweep(button);
+        await headSweep(button.closest('.ca-panelhead'));
       } catch (e) {
         return stopped(e);
       }
@@ -264,7 +216,7 @@
         var button = await until(mergeButton, 5000, 'no Merge and done on the strip over “' + picked.title + '”');
         check('its head has it, after what’s done to any session and before Next, saying its key', actionsIn(q('.ca-panelhead')).map(actionWords).slice(-3).join('|') === 'Archive|Merge and done|Next' && button.classList.contains('is-go') && (q('kbd', button) || {}).textContent === (linux ? 'Ctrl+Shift+M' : '⇧⌘M'), actionsIn(q('.ca-panelhead')).map(actionWords).join('|'));
         await headSweep(button.closest('.ca-panelhead'));
-        stripBox = button.closest('.ca-reply-queue.has-keys');
+        stripBox = button.closest('.ca-panelhead');
         if (stripBox) {
           stripBox.style.width = '900px';
           await wait(120);

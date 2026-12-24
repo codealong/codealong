@@ -14,10 +14,9 @@
 // waits on its Reviews tab (asked 2026-12-16: that tab's count and the line over the box say
 // what's there); a window keeps which (`usePrTab`), so the line over its box can show the Reviews
 // tab. `PrDetails` is that body on its own, which the panel and a PR's card
-// (PrCard.tsx) each scroll under the strip of what's commonly done to the PR (PrStrip.tsx:
-// Approve, Comment, Snooze, Review with, GitHub) and over the box that reviews it (PrBox.tsx),
-// fixed at their foot; the card's strip works through what waits on you too. GitHub not
-// answering fails its reads together (its details, the merge box's, your review's), so that's
+// (PrCard.tsx) each scroll under its head, with what's commonly done to the PR (PrStrip.tsx), and
+// over the box that reviews it (PrBox.tsx), fixed at their foot; the head works through what waits
+// on you too. GitHub not answering fails its reads together (its details, the merge box's, your review's), so that's
 // said once, in a card over the box (PrBox.tsx `Unanswered`), as a session's failures are over
 // its reply box; what didn't come says only that it's not read.
 //
@@ -27,7 +26,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
 import type { PrTab } from '../agentReview';
-import { below, showContextMenu } from '../contextMenu';
+import { showContextMenu } from '../contextMenu';
 import { openPrFile, openUrl, prCommentAsks, prDetail } from '../api';
 import { useEditorIcons } from '../editors';
 import { absolute, ago, count } from '../format';
@@ -49,6 +48,7 @@ import { PrFiles, type FileOpener, type FilesFinder } from './PrFiles';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { PrReviewers } from './PrReviewers';
+import type { PanelHeadOf } from './PanelHead';
 import { prActions, PrStrip } from './PrStrip';
 import { BranchLabel, Button, cx, headerMenu, Icon, Tabs, type PanelBackTo } from './primitives';
 import { ProjectPrefix, ProjectSaidHere } from './ProjectSaid';
@@ -157,9 +157,6 @@ export interface PrDetailsProps {
   apps?: Board['apps'];
   /** The repos' team files, for the Reviews tab (AgentReview.tsx). */
   teamFiles?: TeamFile[];
-  /** The head over the panel names it, with its menu (PanelHead.tsx, `PrName`): the header starts
-   *  with where it comes from, and its tools beside that. */
-  named?: boolean;
   /** Told whether GitHub didn't answer its reads, which the box says (PrBox.tsx `Unanswered`). */
   onUnanswered?: (unanswered: boolean) => void;
 }
@@ -223,29 +220,31 @@ export function PrInspector({ report, lanes, usage, reviews, back, queue, nowher
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">
-      <PrStrip pr={pr} actions={actions} box={box} hotkeys={{ nowhere }} queue={queue} back={back} head={{ mark: <PrGlyph pr={pr} />, name: <PrName pr={pr} />, onMenu: details.onMenu, menuTitle: MENU_HAS }} />
+      <PrStrip pr={pr} actions={actions} hotkeys={{ nowhere }} queue={queue} back={back} head={prHead(pr, details.onMenu)} panel />
       <div className="ca-prinsp ca-prpanel-body">
-        <PrDetails {...details} named keys report={report} tabs={tabs} onUnanswered={setUnanswered} />
+        <PrDetails {...details} keys report={report} tabs={tabs} onUnanswered={setUnanswered} />
       </div>
       <PrBoxView pr={pr} box={box} keys={{ approve: keysSaid('⌘⏎'), comment: keysSaid('⌥⌘⏎') }} ownKeys onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
     </aside>
   );
 }
 
-/** What a PR's ⋯ says it has. */
-const MENU_HAS = 'Review with, approve, snooze, pin, copy and more';
-
-/** A PR by its number and title, after its state (`PrGlyph`): at the start of its header, or of the head over its panel in
- *  the main window (PanelHead.tsx). `whole` shows all of a title too long for its room. */
-function PrName({ pr, whole = false }: { pr: PrItem; whole?: boolean }) {
-  return (
-    <>
-      <span className="ca-insp-call">#{pr.number}</span>
-      <h3 className="ca-prinsp-title" title={whole ? undefined : pr.title}>
-        {pr.title}
-      </h3>
-    </>
-  );
+/** What a PR's head says it shows, over its panel and its card (PrCard.tsx) alike: its state, its
+ *  number and title, and its menu. */
+export function prHead(pr: PrItem, onMenu: PrDetailsProps['onMenu']): PanelHeadOf {
+  return {
+    mark: <PrGlyph pr={pr} />,
+    name: (
+      <>
+        <span className="ca-insp-call">#{pr.number}</span>
+        <h3 className="ca-prinsp-title" title={pr.title}>
+          {pr.title}
+        </h3>
+      </>
+    ),
+    onMenu,
+    menuTitle: 'Review with, approve, snooze, pin, copy and more',
+  };
 }
 
 /** What a tab shows in place of the PR's details while it hasn't them: why they couldn't be read,
@@ -258,7 +257,7 @@ function Unread({ error, reading }: { error: string | undefined; reading: string
 
 /** The PR itself: its header with the merge box and where it lives on this Mac, its details when
  *  they're open, then its tabs: its description, its files, your review and everyone's. */
-export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, named, onUnanswered }: PrDetailsProps) {
+export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
   // Its details, open or not as you left them for every PR.
   const [open, setOpen] = useStored(DETAILS_KEY, flag, false);
@@ -404,12 +403,11 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
     else if (/^https?:\/\//.test(href)) void openUrl(href);
   };
 
-  // What merges it, before the panel's buttons, as a session's Open button is before its own: at the
-  // end of the title's line, or of the first one under a head that has the title.
-  const merge = <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} standingIn={standingIn} />;
+  // At the end of the first line under its head: what merges it, before the panel's buttons, as a
+  // session's Open button is before its own.
   const tools = (
     <div className="ca-prinsp-tools">
-      {named && merge}
+      <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} standingIn={standingIn} />
       {onMaximize && (
         <Button
           variant="ghost"
@@ -431,23 +429,13 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
         className={cx('ca-detailsbtn', open && 'is-on')}
         onClick={() => setOpen(!open)}
       />
-      {onMenu && !named && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title={MENU_HAS} onClick={(e) => onMenu(below(e.currentTarget))} />}
     </div>
   );
 
   return (
     <>
-      <header className={cx('ca-prinsp-head', open && 'is-open', named && 'is-named')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
-        {named ? (
-          tools
-        ) : (
-          <div className="ca-prinsp-top">
-            <PrGlyph pr={pr} />
-            <PrName pr={pr} whole={open} />
-            {merge}
-            {tools}
-          </div>
-        )}
+      <header className={cx('ca-prinsp-head', 'is-named', open && 'is-open')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
+        {tools}
         <div className="ca-prinsp-meta">
           <ProjectPrefix project={pr.project} beside={[pr.repo]} />
           <span title={pr.repoSlug}>{pr.repo}</span>
@@ -527,6 +515,8 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
 
       {open && (
         <dl className="ca-kv ca-prinsp-kv">
+          <dt>Title</dt>
+          <dd>{pr.title}</dd>
           <dt>Repo</dt>
           <dd>{pr.repoSlug}</dd>
           <dt>Branch</dt>
