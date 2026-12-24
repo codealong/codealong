@@ -4,8 +4,11 @@
 # the browser checks, as a JSON object a watch takes for one thing (its `id`, a `title`, its `url`, some
 # `text`). A watch starts its session on a line it hasn't printed before, so each failed run is
 # told once, and a run that passes prints nothing. Failed is every way a finished run can be
-# red: a step that failed, a run that timed out, one that couldn't start. A watch's first look
-# only notes what's there, so a run already red when the schedule is made isn't told.
+# red: a step that failed, a run that timed out, one that couldn't start. A run of CI goes by its
+# `gate`, though: GitHub calls one a failure when a job got no runner, and `gate` lets macOS's go
+# without, whose tests main is then owed (scripts/macos-owed.sh). One whose gate can't be read is
+# printed. A watch's first look only notes what's there, so a run already red when the schedule is
+# made isn't told.
 #
 #   codealong schedule add "main is red" --watch scripts/watch-main.sh --every 15m --thread \
 #     --fresh-after 1d --worktree <the main checkout> --prompt-file <what the session is told>
@@ -32,12 +35,34 @@
 # run checks main as it was when the run started, which its plan says and needn't be the
 # commit it's listed under.
 set -euo pipefail
-for workflow in ci.yml checks.yml; do
+
+# A workflow's failed runs on main, each as its id, its address and its line, a tab between.
+failed() {
+  local event how
   for event in push schedule; do
     for how in failure timed_out startup_failure; do
-      gh run list --workflow "$workflow" --branch main --event "$event" --status "$how" --limit 10 \
+      gh run list --workflow "$1" --branch main --event "$event" --status "$how" --limit 10 \
         --json databaseId,headSha,url,createdAt,conclusion,event,workflowName \
-        --jq '.[] | {id: (.databaseId | tostring), title: (.workflowName + " failed on main at " + .headSha[0:8]), url: .url, text: ("Run " + (.databaseId | tostring) + " of " + .workflowName + " (" + .conclusion + ", " + .event + "), started " + .createdAt + " by commit " + .headSha)}'
+        --jq '.[] | [(.databaseId | tostring), .url, ({id: (.databaseId | tostring), title: (.workflowName + " failed on main at " + .headSha[0:8]), url: .url, text: ("Run " + (.databaseId | tostring) + " of " + .workflowName + " (" + .conclusion + ", " + .event + "), started " + .createdAt + " by commit " + .headSha)} | tojson)] | join("\t")' \
+        || return 1
     done
   done
-done
+}
+
+ci="$(failed ci.yml)"
+# Every run's gate in one question, as most of these are old ones, looked at again each time.
+asks=""
+while IFS=$'\t' read -r id url line; do
+  [ -z "$id" ] || asks="$asks r$id: resource(url: \"$url\") { ...gate }"
+done <<<"$ci"
+passed=""
+if [ -n "$asks" ]; then
+  passed="$(gh api graphql -f query="query { $asks } fragment gate on WorkflowRun { databaseId checkSuite { checkRuns(first: 1, filterBy: {checkName: \"gate\", checkType: LATEST}) { nodes { conclusion } } } }" \
+    --jq '.data[] | select(.checkSuite.checkRuns.nodes[0].conclusion == "SUCCESS") | .databaseId' 2>/dev/null)" || passed=""
+fi
+while IFS=$'\t' read -r id url line; do
+  [ -z "$id" ] || grep -qxF "$id" <<<"$passed" || printf '%s\n' "$line"
+done <<<"$ci"
+
+browser="$(failed checks.yml)"
+[ -z "$browser" ] || cut -f3 <<<"$browser"

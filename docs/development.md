@@ -331,7 +331,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   the daily run of everything failing for a
   toolchain or a runner's image that moved. A Codealong schedule watches both workflows' runs
   on `main` with `scripts/watch-main.sh`, which prints each failed one once, and starts (or
-  tells) a session to fix it:
+  tells) a session to fix it. A run of CI whose `gate` passed isn't one, though GitHub calls it a
+  failure when a job got no runner:
 
   ```bash
   codealong schedule add "main is red" --watch scripts/watch-main.sh --every 15m \
