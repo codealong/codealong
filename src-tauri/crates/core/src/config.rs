@@ -273,24 +273,46 @@ pub fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
             }
         }
     }
-    fold_legacy_boundaries(&mut cfg, doc.as_ref());
+    fold_legacy_boundaries(&mut cfg, text);
     Ok(cfg)
 }
 
-/// Folds legacy `[[routing.groups]]` entries with `boundary = true` (read from the parsed TOML
-/// document) into `[[boundaries]]`, leaving the routing groups as plain pools. Nested legacy
-/// boundary groups collapse into their outermost boundary (failing closed to `decisions = "none"`
-/// if an inner group disagreed on its decision model); partly overlapping ones both fold so
-/// `check_boundaries` rejects them.
-fn fold_legacy_boundaries(cfg: &mut Config, doc: Option<&toml_edit::DocumentMut>) {
-    let Some(tables) = doc.and_then(|d| d.get("routing")).and_then(|r| r.get("groups")).and_then(toml_edit::Item::as_array_of_tables) else {
+#[derive(Deserialize, Default)]
+struct LegacyRoutingFile {
+    #[serde(default)]
+    routing: LegacyRouting,
+}
+
+#[derive(Deserialize, Default)]
+struct LegacyRouting {
+    #[serde(default)]
+    groups: Vec<LegacyGroup>,
+}
+
+#[derive(Deserialize, Default)]
+struct LegacyGroup {
+    #[serde(default)]
+    boundary: bool,
+    #[serde(default)]
+    decisions: Option<String>,
+}
+
+/// Folds legacy routing groups with `boundary = true` (whether written as `[[routing.groups]]`
+/// tables or an inline `[routing] groups = [...]` array) into `[[boundaries]]`, leaving the
+/// routing groups as plain pools. Nested legacy boundary groups collapse into their outermost
+/// boundary (failing closed to `decisions = "none"` if an inner group disagreed on its decision
+/// model); partly overlapping ones both fold so `check_boundaries` rejects them.
+fn fold_legacy_boundaries(cfg: &mut Config, text: &str) {
+    let Ok(raw) = toml::from_str::<LegacyRoutingFile>(text) else {
         return;
     };
-    let legacy: Vec<(String, Vec<String>, Option<String>)> = tables
-        .iter()
+    let legacy: Vec<(String, Vec<String>, Option<String>)> = raw
+        .routing
+        .groups
+        .into_iter()
         .zip(cfg.routing.groups.iter())
-        .filter(|(t, _)| t.get("boundary").and_then(toml_edit::Item::as_bool) == Some(true))
-        .map(|(t, g)| {
+        .filter(|(r, _)| r.boundary)
+        .map(|(r, g)| {
             let mut accounts = Vec::new();
             for m in &g.members {
                 let a = m.account.trim();
@@ -298,7 +320,7 @@ fn fold_legacy_boundaries(cfg: &mut Config, doc: Option<&toml_edit::DocumentMut>
                     accounts.push(a.to_string());
                 }
             }
-            let decisions = t.get("decisions").and_then(toml_edit::Item::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let decisions = r.decisions.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
             (g.name.trim().to_string(), accounts, decisions)
         })
         .collect();
@@ -2190,5 +2212,22 @@ members = [{ account = \"claude-work\" }]
         assert!(saved.contains("[[boundaries]]"), "{saved}");
         assert!(!saved.contains("boundary = true"), "{saved}");
         assert_eq!(from_text(&saved).unwrap(), from_text(text).unwrap());
+
+        // Inline array form `[routing]\ngroups = [{ ... }]` folds and migrates the same way.
+        let inline = r#"
+[[accounts]]
+name = "claude-work"
+harness = "claude"
+home = "~/.claude-work"
+
+[routing]
+groups = [{ name = "work", boundary = true, decisions = "none", members = [{ account = "claude-work" }] }]
+"#;
+        let parsed = from_text(inline).unwrap();
+        assert_eq!(parsed.boundaries, vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude-work".into()], require_commercial: true, decisions: Some("none".into()), emblems: None }]);
+        let saved_inline = with_config(inline, &parsed).unwrap();
+        assert!(saved_inline.contains("[[boundaries]]"), "{saved_inline}");
+        assert!(!saved_inline.contains("boundary = true"), "{saved_inline}");
+        assert_eq!(from_text(&saved_inline).unwrap(), parsed);
     }
 }

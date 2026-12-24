@@ -528,12 +528,40 @@ pub(super) fn check_request(group: Option<&str>, boundary: Option<&str>) -> Requ
     }
 }
 
+/// Parses the server's `AccountCheck` JSON, falling back to `local_check` when `--boundary` was
+/// asked against an older server that ignored the `boundary` field and omitted `inBoundary`.
+/// Retire the fallback once servers predating `[[boundaries]]` (v0.60) are gone.
+fn resolve_server_check(
+    v: serde_json::Value,
+    boundary: Option<&str>,
+    local_check: impl FnOnce() -> std::result::Result<AccountCheck, String>,
+) -> std::result::Result<AccountCheck, String> {
+    let c = serde_json::from_value::<AccountCheck>(v).map_err(|e| format!("The server's answer didn't read: {e}"))?;
+    if boundary.is_some() && c.found && c.in_boundary.is_none() {
+        local_check()
+    } else {
+        Ok(c)
+    }
+}
+
+/// Exit code for `codealong account check`: fails closed (1) if a requested `--group` or
+/// `--boundary` is missing or false on a found session.
+fn check_exit_code(check: &AccountCheck, group: Option<&str>, boundary: Option<&str>) -> i32 {
+    if !check.found {
+        return 3;
+    }
+    if (group.is_some() && check.in_group != Some(true)) || (boundary.is_some() && check.in_boundary != Some(true)) {
+        return 1;
+    }
+    0
+}
+
 /// `account check`: the server's answer, or with none, this command's own from the files, the
 /// provider asked here with nothing kept. The exit code says it (`AccountCmd::Check`).
 pub(super) fn account_check(group: Option<&str>, boundary: Option<&str>, json: bool) -> i32 {
     let asked = match crate::os::sock::UnixStream::connect(server::path()) {
         Ok(stream) => match server::ask_on(stream, &check_request(group, boundary), CHECK_WAIT) {
-            Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).map_err(|e| format!("The server's answer didn't read: {e}")),
+            Some(Ok(v)) => resolve_server_check(v, boundary, || account_check_here(group, boundary)),
             // A server older than the request: this command looks for itself.
             Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => account_check_here(group, boundary),
             Some(Err(e)) => Err(e),
@@ -560,11 +588,7 @@ pub(super) fn account_check(group: Option<&str>, boundary: Option<&str>, json: b
     } else {
         print!("{}", check_text(&check, group, boundary));
     }
-    match (check.found, check.in_group, check.in_boundary) {
-        (false, _, _) => 3,
-        (true, Some(false), _) | (true, _, Some(false)) => 1,
-        _ => 0,
-    }
+    check_exit_code(&check, group, boundary)
 }
 
 fn account_check_here(group: Option<&str>, boundary: Option<&str>) -> std::result::Result<AccountCheck, String> {
@@ -739,5 +763,30 @@ mod tests {
         assert!(table.contains("GROUP") && table.contains("authorized") && table.contains("usage, boundary") && table.contains("Acme"), "{table}");
         assert!(table.contains("personal") && table.contains("claude (opus)") && table.contains("auto"), "{table}");
         assert_eq!(group_table(&[], now), "No routing groups configured in config.toml (`[[routing.groups]]`).\n");
+    }
+
+    #[test]
+    fn old_server_reply_without_in_boundary_falls_back_and_fails_closed() {
+        let old_reply = serde_json::json!({
+            "found": true,
+            "how": "process",
+            "session": "claude:personal:s1",
+            "account": "personal",
+            "harness": "claude",
+            "groups": []
+        });
+        let mut fell_back = false;
+        let checked = resolve_server_check(old_reply.clone(), Some("authorized"), || {
+            fell_back = true;
+            Ok(AccountCheck { found: true, account: Some("personal".into()), in_boundary: Some(false), ..AccountCheck::default() })
+        })
+        .unwrap();
+        assert!(fell_back, "must re-check locally when older server omits inBoundary");
+        assert_eq!(checked.in_boundary, Some(false));
+        assert_eq!(check_exit_code(&checked, None, Some("authorized")), 1);
+        // Even if in_boundary were still None, exit code fails closed (1), never 0.
+        let missing: AccountCheck = serde_json::from_value(old_reply).unwrap();
+        assert_eq!(check_exit_code(&missing, None, Some("authorized")), 1);
+        assert_eq!(check_exit_code(&missing, None, None), 0);
     }
 }

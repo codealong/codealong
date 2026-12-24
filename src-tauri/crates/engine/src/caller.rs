@@ -445,18 +445,21 @@ fn account_check_under_adapter(cfg: &Config, account: &str, session: Option<Stri
 }
 
 enum AskedGroup<'c> {
-    Group(&'c crate::config::RoutingGroupCfg),
+    Group(&'c crate::config::RoutingGroupCfg, Option<&'c crate::config::BoundaryCfg>),
     Boundary(&'c crate::config::BoundaryCfg),
 }
 
 /// The routing group or boundary `account check --group` asked about, which config.toml must have.
+/// If a boundary shares the routing group's name, carry both so membership in the boundary is still
+/// enforced even if a hand-edited config added an outside account to the routing group.
 fn group_asked<'c>(cfg: &'c Config, group: Option<&str>) -> std::result::Result<Option<AskedGroup<'c>>, String> {
     let Some(name) = group else { return Ok(None) };
     let want = name.trim();
+    let b = crate::boundary::named(cfg, want);
     if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == want) {
-        return Ok(Some(AskedGroup::Group(g)));
+        return Ok(Some(AskedGroup::Group(g, b)));
     }
-    if let Some(b) = crate::boundary::named(cfg, want) {
+    if let Some(b) = b {
         return Ok(Some(AskedGroup::Boundary(b)));
     }
     Err(format!("There's no routing group or boundary named {name:?} in config.toml."))
@@ -506,7 +509,10 @@ fn check_of(
         in_group: asked_group.map(|g| {
             verified
                 && match g {
-                    AskedGroup::Group(g) => crate::boundary::in_group(cfg, g, &account, qualifies),
+                    AskedGroup::Group(g, same_b) => {
+                        crate::boundary::in_group(cfg, g, &account, qualifies)
+                            && same_b.is_none_or(|b| crate::boundary::in_boundary(b, &account, qualifies))
+                    }
                     AskedGroup::Boundary(b) => crate::boundary::in_boundary(b, &account, qualifies),
                 }
         }),
@@ -763,6 +769,34 @@ pub(crate) mod tests {
         assert!(!none.found && none.session.is_none() && none.in_boundary == Some(false));
         assert!(account_check_for(&cfg, me(), found(), Some("reviewers"), None, signed(true)).is_err(), "a group config.toml doesn't have");
         assert!(account_check_for(&cfg, me(), found(), None, Some("missing"), signed(true)).is_err(), "a boundary config.toml doesn't have");
+
+        // Hand-edited config where routing group `authorized` adds an outside account: fails closed.
+        let drifted = crate::config::load_text(
+            r#"
+[[accounts]]
+name = "claude"
+harness = "claude"
+home = "~/.claude"
+
+[[accounts]]
+name = "claude-work"
+harness = "claude"
+home = "~/.claude-work"
+
+[[boundaries]]
+name = "authorized"
+accounts = ["claude-work"]
+
+[[routing.groups]]
+name = "authorized"
+members = [{ account = "claude-work" }, { account = "claude" }]
+"#,
+        )
+        .unwrap();
+        let outside = account_check_for(&drifted, (Some("claude:claude:k1".into()), Some("process")), Some(("claude".into(), "claude".into())), Some("authorized"), Some("authorized"), signed(true)).unwrap();
+        assert_eq!((outside.in_group, outside.in_boundary), (Some(false), Some(false)), "outside account must not pass --group authorized when boundary authorized exists");
+        let inside = account_check_for(&drifted, me(), found(), Some("authorized"), Some("authorized"), signed(true)).unwrap();
+        assert_eq!((inside.in_group, inside.in_boundary), (Some(true), Some(true)));
     }
 
     /// A Codex session Codealong ran had its guard hook refuse every command that needed a work
