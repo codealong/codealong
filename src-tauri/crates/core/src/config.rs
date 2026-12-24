@@ -273,7 +273,7 @@ pub fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
             }
         }
     }
-    fold_legacy_boundaries(&mut cfg, text);
+    fold_legacy_boundaries(&mut cfg, text)?;
     Ok(cfg)
 }
 
@@ -302,10 +302,8 @@ struct LegacyGroup {
 /// routing groups as plain pools. Nested legacy boundary groups collapse into their outermost
 /// boundary (failing closed to `decisions = "none"` if an inner group disagreed on its decision
 /// model); partly overlapping ones both fold so `check_boundaries` rejects them.
-fn fold_legacy_boundaries(cfg: &mut Config, text: &str) {
-    let Ok(raw) = toml::from_str::<LegacyRoutingFile>(text) else {
-        return;
-    };
+fn fold_legacy_boundaries(cfg: &mut Config, text: &str) -> std::result::Result<(), toml::de::Error> {
+    let raw: LegacyRoutingFile = toml::from_str(text)?;
     let legacy: Vec<(String, Vec<String>, Option<String>)> = raw
         .routing
         .groups
@@ -325,7 +323,7 @@ fn fold_legacy_boundaries(cfg: &mut Config, text: &str) {
         })
         .collect();
     if legacy.is_empty() {
-        return;
+        return Ok(());
     }
     let has_all = |outer: &[String], inner: &[String]| !inner.is_empty() && inner.iter().all(|a| outer.iter().any(|o| o == a));
     fn model_of(d: Option<&str>) -> &str {
@@ -351,6 +349,7 @@ fn fold_legacy_boundaries(cfg: &mut Config, text: &str) {
         let chosen = if conflict { Some("none".into()) } else { decisions.clone() };
         cfg.boundaries.push(BoundaryCfg { name: name.clone(), accounts: accounts.clone(), require_commercial: true, decisions: chosen, emblems: None });
     }
+    Ok(())
 }
 
 /// Searching what was said in sessions (search.rs), not just their titles.
@@ -2229,5 +2228,12 @@ groups = [{ name = "work", boundary = true, decisions = "none", members = [{ acc
         assert!(saved_inline.contains("[[boundaries]]"), "{saved_inline}");
         assert!(!saved_inline.contains("boundary = true"), "{saved_inline}");
         assert_eq!(from_text(&saved_inline).unwrap(), parsed);
+
+        // A malformed legacy `boundary` or `decisions` type fails `from_text` rather than silently
+        // dropping valid legacy boundaries.
+        let malformed_boundary = format!("{text}\n[[routing.groups]]\nname = \"bad\"\nboundary = \"true\"\nmembers = [{{ account = \"claude-work\" }}]\n");
+        assert!(from_text(&malformed_boundary).is_err());
+        let malformed_decisions = format!("{text}\n[[routing.groups]]\nname = \"bad\"\nboundary = true\ndecisions = false\nmembers = [{{ account = \"claude-work\" }}]\n");
+        assert!(from_text(&malformed_decisions).is_err());
     }
 }

@@ -610,7 +610,7 @@ fn resolve_group_with(
     let recent = board.map(|b| recent_sessions(&b.lanes, reviews_only)).unwrap_or_default();
     // Fail closed when a routing group shares a boundary's name or sits inside a commercial boundary.
     let same_b = crate::boundary::named(cfg, group.name.trim());
-    let qualifies = |a: &AccountCfg| crate::boundary::account_qualifies(cfg, &a.name, qualifies_on(board, a, now));
+    let qualifies = |a: &AccountCfg| qualifies_on(board, a, now);
     let in_comm_boundary = same_b.or_else(|| crate::boundary::of_group(cfg, group)).filter(|b| b.require_commercial);
     if let Some(b) = in_comm_boundary.filter(|_| !cfg.accounts.iter().any(|a| (group.members.is_empty() || group.members.iter().any(|m| m.account.trim() == a.name)) && same_b.is_none_or(|sb| crate::boundary::lists(sb, &a.name)) && qualifies(a))) {
         return Some(Err(format!("no member of the boundary {} is on a sign-in that qualifies now (`codealong config check` says why)", b.name.trim())));
@@ -3106,6 +3106,33 @@ members = [{ account = "personal" }, { account = "work" }]
             ..Board::default()
         };
         assert!(resolve_group(&drifted, Some(&b_unverified), "authorized", None, &[], None, None, false, NOW, |_| true).unwrap().is_err());
+
+        // Hand-edited overlap: account listed in a non-commercial boundary first and a commercial
+        // boundary second must still verify commercially when starting on the commercial boundary.
+        let overlapped = config::load_text(
+            r#"
+[[accounts]]
+name = "work"
+harness = "claude"
+home = "/Users/me/.work"
+command = "claude"
+
+[[boundaries]]
+name = "loose"
+require_commercial = false
+accounts = ["work"]
+
+[[boundaries]]
+name = "strict"
+require_commercial = true
+accounts = ["work"]
+"#,
+        )
+        .unwrap();
+        let unverified = Board { sign_ins: vec![signed("work", false)], ..Board::default() };
+        assert!(resolve_group(&overlapped, Some(&unverified), "strict", None, &[], None, None, false, NOW, |_| true).unwrap().is_err());
+        let verified = Board { sign_ins: vec![signed("work", true)], ..Board::default() };
+        assert_eq!(resolve_group(&overlapped, Some(&verified), "strict", None, &[], None, None, false, NOW, |_| true).unwrap().unwrap().account, "work");
     }
 
     #[test]
