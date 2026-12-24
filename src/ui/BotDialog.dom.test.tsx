@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
@@ -10,9 +10,17 @@ import { closeBotDialog, leaveBotPage, openBotDialog, openBotOf } from '../botDi
 import { BotDialog } from './BotDialog';
 import { BotPageHost } from './MainDialogs';
 
+// Each is taken down as its test ends: left up, one with no emoji asks for one a moment after its
+// name settles (BotFacePicker.tsx), by when the last test's page can be gone, which fails the run.
+const roots: Root[] = [];
+afterEach(() => {
+  for (const r of roots.splice(0)) act(() => r.unmount());
+});
+
 function render(node: ReactNode) {
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
+  roots.push(root);
   act(() => root.render(node));
   return el;
 }
