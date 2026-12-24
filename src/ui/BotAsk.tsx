@@ -22,6 +22,7 @@ import { chordPressed } from '../platform';
 import { errorText } from '../report';
 import { plainOf } from '../threadFind';
 import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../types';
+import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
 import { Markdown, MarkdownLine } from './Markdown';
 import { BotTeammates } from './BotTeammates';
@@ -323,52 +324,55 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
   };
 
   return (
-    <div className={cx('ca-composer is-approval is-questions ca-botask-tray', ui.folded && 'is-folded', compact && 'is-compact')} role="group" aria-label={`${bot.name} asks you`}>
-      <ActiveAskBody
-        key={activeKey}
-        bot={bot}
-        ask={active}
-        askKey={activeKey}
-        now={now}
-        compact={compact}
-        keys={trayKeys}
-        moreCount={queued.length}
-        folded={ui.folded}
-        onFold={(on) => foldBotAsk(bot.id, on)}
-        onClosed={onClosed}
-        choicesOnly={choicesOnly}
-        onWrite={onWrite}
-      />
-      {!ui.folded && queued.length > 0 && (
-        <div className="ca-botask-queue" role="list" aria-label="More open asks">
-          {visibleQueued.map((a) => {
-            const key = askKeyOf(a);
-            const drafted = draftedQuestions(bot.id, a).size;
-            const what = queueWhat(a, drafted);
-            return (
-              <button key={key} type="button" className="ca-botask-qrow" role="listitem" onClick={() => selectBotAsk(bot.id, key)}>
-                <Icon name="help" size={13} />
-                <span className="ca-botask-qrow-title">
-                  <MarkdownLine text={askHeadlineOf(a)} />
-                </span>
-                <span className="ca-botask-dot">·</span>
-                <span className={cx('ca-botask-qrow-what', what.begun && 'is-begun')}>{what.label}</span>
-                {now > 0 && (
-                  <span className="ca-botask-qrow-age" title={absolute(a.at)}>
-                    {ago(a.at, now)}
+    // What it names (a bot, a session, a file, a picture) is on its Mac, which may be another of yours.
+    <ImagesFrom.Provider value={shortOf(bot.id)}>
+      <div className={cx('ca-composer is-approval is-questions ca-botask-tray', ui.folded && 'is-folded', compact && 'is-compact')} role="group" aria-label={`${bot.name} asks you`}>
+        <ActiveAskBody
+          key={activeKey}
+          bot={bot}
+          ask={active}
+          askKey={activeKey}
+          now={now}
+          compact={compact}
+          keys={trayKeys}
+          moreCount={queued.length}
+          folded={ui.folded}
+          onFold={(on) => foldBotAsk(bot.id, on)}
+          onClosed={onClosed}
+          choicesOnly={choicesOnly}
+          onWrite={onWrite}
+        />
+        {!ui.folded && queued.length > 0 && (
+          <div className="ca-botask-queue" role="list" aria-label="More open asks">
+            {visibleQueued.map((a) => {
+              const key = askKeyOf(a);
+              const drafted = draftedQuestions(bot.id, a).size;
+              const what = queueWhat(a, drafted);
+              return (
+                <button key={key} type="button" className="ca-botask-qrow" role="listitem" onClick={() => selectBotAsk(bot.id, key)}>
+                  <Icon name="help" size={13} />
+                  <span className="ca-botask-qrow-title">
+                    <MarkdownLine text={askHeadlineOf(a)} />
                   </span>
-                )}
+                  <span className="ca-botask-dot">·</span>
+                  <span className={cx('ca-botask-qrow-what', what.begun && 'is-begun')}>{what.label}</span>
+                  {now > 0 && (
+                    <span className="ca-botask-qrow-age" title={absolute(a.at)}>
+                      {ago(a.at, now)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {hiddenCount > 0 && (
+              <button type="button" className="ca-botask-qrow ca-botask-qmore" onClick={() => setShowAllQueue(true)}>
+                +{hiddenCount} more {hiddenCount === 1 ? 'ask' : 'asks'}
               </button>
-            );
-          })}
-          {hiddenCount > 0 && (
-            <button type="button" className="ca-botask-qrow ca-botask-qmore" onClick={() => setShowAllQueue(true)}>
-              +{hiddenCount} more {hiddenCount === 1 ? 'ask' : 'asks'}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+            )}
+          </div>
+        )}
+      </div>
+    </ImagesFrom.Provider>
   );
 }
 

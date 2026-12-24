@@ -16,12 +16,14 @@ import { botConversation, onHostedStream, sessionPage, sessionStream, showMain }
 import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
+import { shortOf } from '../devices';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { AwayLine, saidAt, useCutOff } from './AwayLine';
 import { BotAskInline } from './BotAsk';
+import { ImagesFrom } from './DescriptionEditor';
 import { inline, Markdown } from './Markdown';
 import { BotTeammates } from './BotTeammates';
 import { linkHost } from './PrLink';
@@ -131,27 +133,30 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   // shows that session, found the same way, from the archive once it's been put away.
   const inSession = (e: BotEntry) => (current(e) ? onShowSession && (() => onShowSession(landingWords(e.text))) : e.session ? () => revealSessionKey(e.session!, bot.worktree, landingWords(e.text)) : undefined);
   return (
-    <div
-      ref={scroller}
-      className={cx('ca-thread', 'ca-botconv', cut && 'is-away')}
-      role="log"
-      aria-label={`Your conversation with ${bot.name}`}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-    >
-      {!!mine && mine.start > 0 && <Earlier away={away} onRead={readEarlier} />}
-      {failed && <Unread failed={failed} away={away} session={session} shown={!!mine} now={now} />}
-      {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
-      {rows.map((r) => (
-        <Row key={rowKey(r)} row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
-      ))}
-      {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
-      {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
-      {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
-      {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}
-    </div>
+    // What's named in it is on its Mac, as in a session's conversation (SessionThread.tsx).
+    <ImagesFrom.Provider value={shortOf(bot.id)}>
+      <div
+        ref={scroller}
+        className={cx('ca-thread', 'ca-botconv', cut && 'is-away')}
+        role="log"
+        aria-label={`Your conversation with ${bot.name}`}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
+        {!!mine && mine.start > 0 && <Earlier away={away} onRead={readEarlier} />}
+        {failed && <Unread failed={failed} away={away} session={session} shown={!!mine} now={now} />}
+        {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
+        {rows.map((r) => (
+          <Row key={rowKey(r)} row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
+        ))}
+        {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
+        {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
+        {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
+        {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}
+      </div>
+    </ImagesFrom.Provider>
   );
 }
 
