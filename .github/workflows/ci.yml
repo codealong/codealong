@@ -24,10 +24,17 @@
 #                  own pushes ran already as their merge_group run, so they skip tests and only
 #                  run non-failing Rust cache warm builds when deps changed or a cache is absent.
 #   schedule       once a day on main, everything: a toolchain or a runner's image that moved.
+#                  And every half hour macOS's engine tests alone, when main is owed them.
 #   workflow_dispatch  everything, on any pushed branch: `gh workflow run ci.yml --ref <branch>`
 #                  (scripts/land.sh --check does it and waits).
 #
-# The public repository's minutes on GitHub's own runners are free, macOS's too.
+# The public repository's minutes on GitHub's own runners are free, macOS's too, but there aren't
+# always any: GitHub gives up on a job no runner took in fifteen minutes, and macOS's went so
+# some thirty times a day on 2026-12-22 and 23, and thirteen in a row the morning after, landings
+# waiting up to six hours on it. So a change lands without macOS's tests when they got no runner
+# (`gate`), the interface's and Linux's having passed, and main is owed them: scripts/macos-owed.sh
+# says when, and the half-hourly run gives them to main as it is then. A failure there is a red
+# main, which is somebody's (scripts/watch-main.sh).
 name: CI
 
 # A pull request's run is named for it. Nothing else GitHub says of a run tells which pull
@@ -43,6 +50,8 @@ on:
     branches: [main]
   schedule:
     - cron: "23 9 * * *"
+    # What main is owed of macOS's tests.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -53,8 +62,8 @@ concurrency:
   # A pull request pushed to again has no use for the run on what it was. Every other run is of
   # a commit that's on main or about to be, and a push's has a group of its own: of several
   # waiting in one group GitHub keeps only the last, and each push is checked for what it
-  # brought.
-  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'one' }}
+  # brought. The daily run and the half-hourly one have a group each, or one would drop the other.
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event.schedule || 'one' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -73,6 +82,7 @@ jobs:
       engine: ${{ steps.plan.outputs.engine }}
       linux: ${{ steps.plan.outputs.linux }}
       macos: ${{ steps.plan.outputs.macos }}
+      macos_tests: ${{ steps.plan.outputs.macos_tests }}
       said: ${{ steps.plan.outputs.said }}
     steps:
       - name: Cancel superseded merge-queue runs
@@ -133,6 +143,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
+          CRON: ${{ github.event.schedule }}
           # What the change is against: a pull request's base, the queue's main, the commit a
           # push moved main from.
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -145,6 +156,7 @@ jobs:
           said=""
           warm_linux=false
           warm_macos=false
+          owed=""
           # A pull request scripts/land.sh opened (its description says so), into main from
           # one of this repository's own branches, can only merge through main's merge queue,
           # whose run checks it: asked for, since without the queue nothing else would.
@@ -180,6 +192,11 @@ jobs:
             if [ "$warm_linux" = true ] || [ "$warm_macos" = true ]; then
               said="$said Warming main Rust caches (linux=$warm_linux, macos=$warm_macos)."
             fi
+          elif [ "$EVENT" = schedule ] && [ "$CRON" != "23 9 * * *" ]; then
+            words=""
+            owed="$(scripts/macos-owed.sh)"
+            said="$owed"
+            [ -n "$said" ] || said="Main is owed none of macOS's tests."
           elif [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
             words="$all"
           elif [ -z "$BASE" ] || ! git fetch -q --no-tags --depth=1 origin "$BASE"; then
@@ -213,7 +230,10 @@ jobs:
           else
             echo "linux=false" >> "$GITHUB_OUTPUT"
           fi
-          if [ "$engine" = true ] || [ "$warm_macos" = true ]; then
+          macos_tests="$engine"
+          [ -z "$owed" ] || macos_tests=true
+          echo "macos_tests=$macos_tests" >> "$GITHUB_OUTPUT"
+          if [ "$macos_tests" = true ] || [ "$warm_macos" = true ]; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
@@ -333,12 +353,13 @@ jobs:
   # The engine on macOS, where most of what it does is: the same macOS as the app is built on.
   # Waits on `ui` so failing UI/convention checks never consume scarce macOS runner slots.
   macos:
-    name: engine (macOS)
+    # Named for what it does: scripts/macos-owed.sh goes by which commits its tests ran on.
+    name: ${{ needs.plan.outputs.macos_tests == 'true' && 'engine (macOS)' || 'cache (macOS)' }}
     needs: [plan, ui]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.macos == 'true' && (needs.ui.result == 'success' || needs.ui.result == 'skipped') }}
-    continue-on-error: ${{ needs.plan.outputs.engine != 'true' }}
+    continue-on-error: ${{ needs.plan.outputs.macos_tests != 'true' }}
     concurrency:
-      group: ${{ needs.plan.outputs.engine != 'true' && 'ci-warm-macos' || format('ci-macos-{0}-{1}', github.event_name, github.run_id) }}
+      group: ${{ needs.plan.outputs.macos_tests != 'true' && 'ci-warm-macos' || format('ci-macos-{0}-{1}', github.event_name, github.run_id) }}
       cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: 90
@@ -347,22 +368,22 @@ jobs:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@v7
-      - if: needs.plan.outputs.engine == 'true'
+      - if: needs.plan.outputs.macos_tests == 'true'
         name: What the tests run
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: brew install tmux
-      - if: needs.plan.outputs.engine == 'true'
+      - if: needs.plan.outputs.macos_tests == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - if: needs.plan.outputs.engine == 'true'
+      - if: needs.plan.outputs.macos_tests == 'true'
         run: npm ci --no-audit --no-fund
-      - if: needs.plan.outputs.engine == 'true'
+      - if: needs.plan.outputs.macos_tests == 'true'
         run: npm run build
-      - if: needs.plan.outputs.engine != 'true'
+      - if: needs.plan.outputs.macos_tests != 'true'
         name: Placeholder dist for cache warm
         run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
       - uses: dtolnay/rust-toolchain@stable
@@ -385,7 +406,7 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         env:
-          ONLY_WARM: ${{ needs.plan.outputs.engine != 'true' && '1' || '' }}
+          ONLY_WARM: ${{ needs.plan.outputs.macos_tests != 'true' && '1' || '' }}
         run: |
           rm -rf "$RUNNER_TEMP/cargo-timings"
           mkdir -p "$RUNNER_TEMP/cargo-timings"
@@ -419,7 +440,9 @@ jobs:
 
   # The one check main's rules name. It passes when the plan was made and every check it
   # called for passed: one that was called for and didn't run is as much a failure as one that
-  # ran and failed.
+  # ran and failed. But for macOS's tests when GitHub had no runner for them, whose result is a
+  # word of its own ("abandoned"; one cancelled says so): main is owed those (above). Asked for by
+  # hand, a run is for what it says, and fails without them.
   gate:
     name: gate
     needs: [plan, ui, linux, macos]
@@ -428,12 +451,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - env:
+          EVENT: ${{ github.event_name }}
           PLAN: ${{ needs.plan.result }}
           SAID: ${{ needs.plan.outputs.said }}
           UI: ${{ needs.plan.outputs.ui }} ${{ needs.ui.result }}
           ENGINE: ${{ needs.plan.outputs.engine }}
           LINUX: ${{ needs.plan.outputs.linux }} ${{ needs.linux.result }}
           MACOS: ${{ needs.plan.outputs.macos }} ${{ needs.macos.result }}
+          MACOS_TESTS: ${{ needs.plan.outputs.macos_tests }}
         run: |
           [ -z "$SAID" ] || echo "$SAID"
           went=0
@@ -455,9 +480,14 @@ jobs:
           held "ui" "$UI"
           if [ "$ENGINE" = true ]; then
             held "engine (Linux)" "$LINUX"
-            held "engine (macOS)" "$MACOS"
           else
             held_warm "engine (Linux)" "$LINUX"
+          fi
+          if [ "$MACOS_TESTS" != true ]; then
             held_warm "engine (macOS)" "$MACOS"
+          elif [ "$MACOS" = "true abandoned" ] && [ "$EVENT" != workflow_dispatch ]; then
+            echo "::warning title=Not tested on macOS::GitHub had no macOS runner to give. macOS's tests run on main once it has one."
+          else
+            held "engine (macOS)" "$MACOS"
           fi
           exit "$went"

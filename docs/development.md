@@ -258,8 +258,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   prints re-review findings while waiting in the queue without holding it up. A change
   whose checks fail is put out of the queue and stays its pull request: `land.sh` names the
   run, `gh run view <id> --log-failed` says why, and landing the fix takes the same pull
-  request. One put out only because GitHub had no runner for a job (macOS's, at busy hours) it
-  queues again itself, up to twelve times. Nothing is built or tested on the Mac, so landings don't wait on each other there.
+  request. One put out only because GitHub had no runner for a job it
+  queues again itself, up to twelve times (for macOS's tests it isn't put out: below). Nothing is built or tested on the Mac, so landings don't wait on each other there.
 - **CI is `.github/workflows/ci.yml`:** the UI's build, linter and unit tests, and `cargo
   test` with warnings as errors on macOS and on Linux, which catches what a Mac can't see
   (code only macOS uses, a test that needed a harness's command line installed, a default
@@ -274,6 +274,13 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   and the run keeps cargo's own report for a week (`cargo-timings-linux`, `cargo-timings-macos`).
   On macOS the build is two goes, the engine's library and then its tests: its runner hasn't the
   memory to build the two side by side.
+- **macOS's tests can come after.** GitHub gives up on a job no runner took in fifteen minutes,
+  and macOS's went so some thirty times a day by 2026-12-23, landings waiting up to six hours.
+  So when only they got no runner, `gate` passes with a warning, the change lands on the
+  interface's and Linux's checks, and `land.sh` says so. Every half hour CI asks
+  `scripts/macos-owed.sh` whether the engine has changed on `main` since macOS's tests last ran
+  there, and runs them on `main` as it is if so. A run asked for by hand (`land.sh --check`) still
+  fails without them. What only macOS can see can then reach `main`, and turn it red (below).
 - **The browser checks run on `main`, after what lands** (`.github/workflows/checks.yml`:
   `scripts/checks.sh --fixture`, the list dealt into four sets across Ubuntu runners over
   persistent headless Chrome workers in `scripts/preview/runner.mjs`, against a Linux debug engine
@@ -305,8 +312,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   queued pull request's branch, and queues again as the new commit; one queued as any other
   commit it leaves alone. Any other pull request is
   checked as it's opened and pushed to, for whoever reviews it.
-- **A red `main` is somebody's.** It can still happen: the browser checks failing on what
-  landed, a commit pushed past the queue, or the daily run of everything failing for a
+- **A red `main` is somebody's.** It can still happen: the browser checks or macOS's tests failing
+  on what landed, a commit pushed past the queue, or the daily run of everything failing for a
   toolchain or a runner's image that moved. A Codealong schedule watches both workflows' runs
   on `main` with `scripts/watch-main.sh`, which prints each failed one once, and starts (or
   tells) a session to fix it:
