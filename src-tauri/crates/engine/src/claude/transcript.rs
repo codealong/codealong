@@ -613,7 +613,7 @@ pub fn parse_lines(head: &str, tail: &str) -> TranscriptInfo {
 /// Claude records classifier refusals as assistant messages with `stop_reason: "refusal"`,
 /// including its synthetic "safeguards flagged this session" API error (2.1.303). A quoted
 /// warning, tool result or a subagent's old inline reply isn't this session being flagged.
-fn flagged(v: &Value) -> bool {
+pub(super) fn flagged(v: &Value) -> bool {
     v.get("type").and_then(Value::as_str) == Some("assistant")
         && v.get("isSidechain").and_then(Value::as_bool) != Some(true)
         && (v.pointer("/message/stop_reason").and_then(Value::as_str) == Some("refusal")

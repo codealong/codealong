@@ -340,9 +340,20 @@ pub(super) fn read(engine: &Handle, session: &str, at: i64) -> Went {
     let Some((_, s)) = board.session(session) else { return Went::Failed("Its session is gone.".into()) };
     // A record that doesn't read now is read again in a moment.
     let Ok(page) = crate::transcript::page(&board, &cfg, session, None, 60) else { return Went::NotYet };
-    let Some(review) = reply_after(&page.items, at, s.last_prompt_at) else {
-        return without_review(s, now_ms());
+    came_to(&page.items, s, at, board.automation_blocked(session), now_ms())
+}
+
+/// What the end of session `s`'s conversation (`items`) comes to as its review of what it was asked
+/// `at`. With its provider's flag keeping automations off it (`flagged`), a turn that ended on the
+/// refusal wrote none: the words are the provider's, which a background Claude Code job shows as
+/// any turn that's over. A review it had written before the flag is read as ever.
+pub(super) fn came_to(items: &[crate::transcript::Item], s: &Session, at: i64, flagged: bool, now: i64) -> Went {
+    let Some(review) = reply_after(items, at, s.last_prompt_at) else {
+        return without_review(s, now);
     };
+    if flagged && items.iter().rfind(|i| i.kind == "agent").is_some_and(|i| i.refused) {
+        return Went::Failed(flags::cut_off_note(s));
+    }
     if let Some(why) = skipped(&review) {
         return Went::Skipped(why);
     }
