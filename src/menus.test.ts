@@ -1162,8 +1162,16 @@ describe('several sessions picked together', () => {
       sessionsActions([busy], can).done?.run();
       await settled();
       expect(ask).toHaveBeenLastCalledWith('claude:c:5', true, undefined, NONE_CHOSEN, false);
-      // All of them working: nothing's asked, and it says so.
+      // One that's stuck is held as a working one is, and stays picked.
       ask.mockClear();
+      said.length = 0;
+      left.length = 0;
+      const stuck = { lane: lane(), session: session({ key: 'claude:c:9', id: 'e9', title: 'Quiet', status: 'needs', stalledSince: 1 }) };
+      sessionsActions([stuck], can).done?.run();
+      expect(ask).not.toHaveBeenCalled();
+      expect(left).toEqual([]);
+      expect(said).toEqual(['“Quiet” is still working. Mark it done again to end that too.']);
+      // All of them working: nothing's asked, and it says so.
       said.length = 0;
       const busy2 = { lane: lane(), session: session({ key: 'claude:c:6', id: 'f6', title: 'Busy too', status: 'working' }) };
       vi.setSystemTime(2_000_000 + DONE_HOLD_MS + 1);

@@ -360,9 +360,9 @@ question, with what removing would lose, off a Rex or tmux terminal or one of it
 terminal it offers the two choices, and that terminal says what would be lost. A question asked by
 an `/exit` you typed yourself is answered the same way, from a terminal Codealong can read. A
 session still working, or one that left a command
-running in the background, isn't ended by surprise: Mark as done says so, and pressed again within
-15 seconds ends that too. A session on another Mac is done there, when that Mac lets its linked
-devices act on its sessions (remote control); otherwise it's only marked seen and archived, and the
+running in the background, isn't ended by surprise, nor is one that's stuck: Mark as done says so
+and stays on it, and pressed again within 15 seconds ends that too. A session on another Mac is
+done there, when that Mac lets its linked devices act on its sessions (remote control); otherwise it's only marked seen and archived, and the
 toast says why its terminal is still open. Here the toast says what was done (clicking it opens the acting or archived session), and its Undo takes it
 out of the archive; the windows that float (the bar, the notch, the waiting window) say only what
 didn't go as asked, such as a terminal left open, since the session leaving their list says the

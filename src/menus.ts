@@ -963,11 +963,12 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   const unarchive = (keys: string[]) => (can.archive ? can.archive(keys, false) : void Promise.all(keys.map((k) => archiveAhead(k, false))).catch((e: unknown) => report.error(errorText(e))));
   const say = (said: { words: string; wrong: boolean }) => said.words && (said.wrong ? report.error(said.words) : report.info(said.words));
   // Mark as done and Archive end them alike, as they end one (menus/done.ts `finishSession`): work
-  // under way holds those it's in, the rest go, and the same again soon after ends the work too.
+  // under way, stuck or not, holds those it's in, which stay picked, the rest go, and the same
+  // again soon after ends the work too.
   const finishAll = (list: Session[], cleanUp: boolean) => {
     const now = Date.now();
     const going = list.map((s) => ({ s, stop: held(s.key, cleanUp, now) }));
-    const working = going.filter((g) => !g.stop && g.s.status === 'working').map((g) => g.s);
+    const working = going.filter((g) => !g.stop && (g.s.status === 'working' || g.s.stalledSince != null)).map((g) => g.s);
     for (const s of working) hold(s.key, cleanUp, now);
     const asked = going.filter((g) => !working.includes(g.s));
     const still = working.length > 0 ? `${titles(working)} ${working.length === 1 ? 'is' : 'are'} still working.` : '';

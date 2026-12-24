@@ -7,9 +7,9 @@
 // menus.ts `sessionsActions`.
 
 import { doneAhead } from '../ahead';
-import { NONE_CHOSEN, type HelpersChosen } from '../api';
+import { NONE_CHOSEN, sessionDone, type HelpersChosen } from '../api';
 import { HARNESS_WORD } from '../harness';
-import { closable, exitsItsOwnWay, unfinished, waitsInBackground } from '../lanes';
+import { closable, exitsItsOwnWay, stuckMidTurn, unfinished, waitsInBackground } from '../lanes';
 import type { SessionCan } from '../menus';
 import { keptByOrchestrator } from '../orchestrators';
 import { errorText } from '../report';
@@ -153,9 +153,10 @@ export function held(key: string, cleanUp: boolean, now: number): boolean {
 export type DoneCan = Pick<SessionCan, 'report' | 'doneHelpers' | 'left' | 'undoDone'>;
 
 /** Marks `s` done, or with `cleanUp` archives it, from its menu, its key or a button. Work under
- *  way holds it, and the same again soon after ends that too: a session that's working is held
- *  here; one that left a command or agents running in the background, by the engine, which says
- *  which. */
+ *  way holds it, and the same again soon after ends that too: a session in a turn, stuck in it or
+ *  not, is held here; one that left a command or agents running in the background, by the engine,
+ *  which says which. The window goes on to the next only once it isn't held, so that asking again
+ *  asks it of this one: gone on already, it was asked of the next (2026-12-24). */
 export function finishSession(s: Session, can: DoneCan, cleanUp = false): void {
   const { report } = can;
   const busy = <T>(label: string, work: Promise<T>) => (report.busy ? report.busy(label, work) : work);
@@ -164,13 +165,18 @@ export function finishSession(s: Session, can: DoneCan, cleanUp = false): void {
     report.info(`${why} ${again(1, cleanUp)}`);
   };
   const stop = held(s.key, cleanUp, Date.now());
-  if (!stop && s.status === 'working' && !waitsInBackground(s)) return holds(`“${s.title}” is still working.`);
+  const leftRunning = waitsInBackground(s) || s.background != null || (s.agents?.length ?? 0) > 0;
+  if (!stop && !leftRunning && (s.status === 'working' || stuckMidTurn(s))) return holds(`“${s.title}” is still working.`);
+  const mayHold = !stop && leftRunning;
+  const goOn = () => can.left?.(cleanUp ? 'archived' : 'done');
   askingOfHelpers([s], can.doneHelpers, (endHelpers) => {
-    can.left?.(cleanUp ? 'archived' : 'done');
-    busy(`${cleanUp ? 'Archiving' : 'Wrapping up'} ${s.title}…`, doneAhead(s.key, stop, undefined, endHelpers, cleanUp))
+    if (!mayHold) goOn();
+    const asked = mayHold ? sessionDone(s.key, stop, endHelpers, cleanUp) : doneAhead(s.key, stop, undefined, endHelpers, cleanUp);
+    busy(`${cleanUp ? 'Archiving' : 'Wrapping up'} ${s.title}…`, asked)
       .then((r) => {
-        if (!r.done) holds(r.message);
-        else if (can.undoDone) can.undoDone(r.message);
+        if (!r.done) return holds(r.message);
+        if (mayHold) goOn();
+        if (can.undoDone) can.undoDone(r.message);
         else if (r.noted) report.info(r.message);
       })
       .catch((e: unknown) => report.error(errorText(e)));
