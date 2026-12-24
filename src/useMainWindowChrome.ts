@@ -9,7 +9,7 @@ import { CODEALONG_REPO } from './improve';
 import { useKeysShown } from './keysShown';
 import { useLatest } from './latest';
 import { useLogo } from './logo';
-import { errorText } from './report';
+import { errorText, reportHow } from './report';
 import type { SnoozeAsk } from './snooze';
 import { useToolDisplaySync } from './toolDisplay';
 import type { Board, Lane, Theme } from './types';
@@ -56,7 +56,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     () =>
       onCheckUpdates(() =>
         void track('Looking for updates…', untilChecked()).then(
-          (v) => (v.state === 'failed' ? report.error : report.info)(checkedSays(v, Date.now())),
+          (v) => reportHow(report, checkedSays(v, Date.now()), v.state === 'failed'),
           (e: unknown) => setToast(errorText(e)),
         ),
       ),
@@ -73,9 +73,9 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   useEffect(() => onUsageMenu(() => setUsageOf({ account: null })), []);
   // Help › Codealong Website opens the website in the browser.
   useEffect(() => onWebsiteMenu(() => void openUrl(WEBSITE).catch((e: unknown) => setToast(errorText(e)))), [setToast]);
-  // How something done in the peek a PR's or todo's panel opened went: a send that didn't go,
-  // which is back in its box (Peek.tsx), as the bar says it for one opened from a pill.
-  useEffect(() => onWindowToast(setToast), [setToast]);
+  // How something done in the peek a PR's or todo's panel opened went (a send that didn't go,
+  // which is back in its box, say: Peek.tsx), as the bar says it for one opened from a pill.
+  useEffect(() => onWindowToast((said) => reportHow(report, said.text, said.wrong)), [report]);
   useEffect(() => onCloseIdle(() => setCloseIdle(true)), []);
   useEffect(() => onCloseStale(() => setCloseStale(true)), []);
   useEffect(() => onCleanUpWorktrees(() => setCleanUpList(true)), []);

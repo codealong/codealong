@@ -271,7 +271,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("talked", collector.collect::<crate::dictation::Talked>()),
         ("terminal-frame", collector.collect::<codealong_engine::terminals::Frame>()),
         ("terminal-windows", "Array<string>".to_string()),
-        ("toast", "string".to_string()),
+        ("toast", "{ text: string; wrong: boolean }".to_string()),
         ("update-status", collector.collect::<crate::updates::View>()),
         ("usage", "null".to_string()),
         ("waiting-hidden", "null".to_string()),

@@ -17,7 +17,7 @@ interface Props {
   lanes: Lane[];
   onClose: () => void;
   /** Called with what was done, for the window's toast. */
-  onDone: (message: string) => void;
+  onDone: (message: string, wrong?: boolean) => void;
 }
 
 /** What removing them did, for the window's toast: the one's own sentence, or how many went and
@@ -28,6 +28,12 @@ export function cleanedSummary(lanes: Lane[], out: (Removal | null)[]): string {
   if (gone === 0) return '';
   const noted = out.filter((r) => r?.removed && r.noted).map((r) => r?.message);
   return [`Removed ${count(gone, 'worktree')}.`, ...noted].join(' ');
+}
+
+/** Whether that says something went wrong: one that went only partly as asked, its teardown having
+ *  failed, or the only one, still there. */
+export function cleanedWrong(out: (Removal | null)[]): boolean {
+  return out.some((r) => r?.noted) || (out.length === 1 && !out[0]?.removed);
 }
 
 export function CleanUpDialog({ lanes, onClose, onDone }: Props) {
@@ -75,12 +81,12 @@ export function CleanUpDialog({ lanes, onClose, onDone }: Props) {
     setRemoving(false);
     const said = cleanedSummary(ready, out);
     if (notDone.length === 0) {
-      onDone(said);
+      onDone(said, cleanedWrong(out));
       onClose();
       return;
     }
     setFailed(notDone);
-    if (said && ready.length > 1) onDone(said);
+    if (said && ready.length > 1) onDone(said, cleanedWrong(out));
   };
 
   const one = lanes.length === 1;

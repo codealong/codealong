@@ -42,7 +42,17 @@ describe('DeleteWorktreeDialog', () => {
     act(() => button('Delete worktree')?.click());
     await settle();
     expect(engine.sent('delete_worktree')[1]).toEqual({ laneId: lane.id, dryRun: false, seen: 'abc123 2 1' });
-    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('Deleted the worktree brave-otter'));
+    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('Deleted the worktree brave-otter'), false);
+    expect(onClose).toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it('says something went wrong of one that went but whose teardown failed', async () => {
+    const { button, onClose, onDone, root } = open(({ dryRun }) => (dryRun ? DRY : { removed: true, message: 'Deleted the worktree brave-otter through the repo’s WorktreeRemove hook, which failed, though: port 3000 still taken.', steps: [], noted: true }));
+    await settle();
+    act(() => button('Delete worktree')?.click());
+    await settle();
+    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('port 3000 still taken'), true);
     expect(onClose).toHaveBeenCalled();
     act(() => root.unmount());
   });

@@ -13,7 +13,7 @@ import { agoPhrase, count } from '../format';
 import { deleteItem } from '../menus/shared';
 import { errorText } from '../report';
 import type { Lane } from '../types';
-import { cleanedSummary } from './CleanUpDialog';
+import { cleanedSummary, cleanedWrong } from './CleanUpDialog';
 import { WAITS } from './CloseIdleDialog';
 import { DeleteWorktreeDialog, WorktreeLost } from './DeleteWorktreeDialog';
 import { Button, CheckBox, Dialog, Icon, Seg } from './primitives';
@@ -114,8 +114,7 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
     }
     setRemoving(false);
     const said = cleanedSummary(chosen, out);
-    // The one picked says itself why it stayed.
-    if (said) onDone(said, notDone.length === chosen.length);
+    if (said) onDone(said, cleanedWrong(out));
     if (notDone.length === 0) {
       onClose();
       return;

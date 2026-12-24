@@ -30,7 +30,7 @@ import { openWhere, where } from './open';
 import type { usePins } from './pins';
 import { bare } from './platform';
 import { notReviewedWords, reviewedWords } from './prDraft';
-import { errorText, type Report } from './report';
+import { errorText, reportHow, type Report } from './report';
 import { itemPrimaryHolds, todoAgent, todoPrompt, type TodoItem, type useTodoStore } from './todos';
 import type { Board, DevicesView, Lane, Pr, PrItem, Session, Todo } from './types';
 import type { Drill } from './ui/MainPanel';
@@ -137,7 +137,7 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
           ),
         Promise.resolve(),
       );
-      void track(`Approving ${count(prs.length, 'PR')}…`, each).then(() => (wrong.length > 0 ? report.error : report.info)([approved > 0 ? `Approved ${count(approved, 'PR')}.` : '', ...wrong].filter(Boolean).join(' ')));
+      void track(`Approving ${count(prs.length, 'PR')}…`, each).then(() => reportHow(report, [approved > 0 ? `Approved ${count(approved, 'PR')}.` : '', ...wrong].filter(Boolean).join(' '), wrong.length > 0));
     },
     [report, track],
   );

@@ -34,6 +34,11 @@ describe('what cleaning up worktrees came to', () => {
     expect(did).toEqual(['info: Removed atlas.', 'closed']);
   });
 
+  it('is that something went wrong when one went but its teardown failed, with the dialog gone', async () => {
+    await cleanUp({ '/r/atlas': removal({ noted: true, message: 'Removed atlas through the repo’s WorktreeRemove hook, which failed, though: port 3000 still taken.' }) });
+    expect(did).toEqual(['error: Removed atlas through the repo’s WorktreeRemove hook, which failed, though: port 3000 still taken.', 'closed']);
+  });
+
   it('is that something went wrong when the only one stayed', async () => {
     await cleanUp({ '/r/atlas': removal({ removed: false, message: 'atlas has changes that aren’t committed.' }) });
     expect(did).toEqual(['error: atlas has changes that aren’t committed.']);

@@ -407,7 +407,7 @@ export interface AppEvents {
   "talked": Talked;
   "terminal-frame": TerminalFrame;
   "terminal-windows": Array<string>;
-  "toast": string;
+  "toast": { text: string; wrong: boolean };
   "update-status": UpdateView;
   "usage": null;
   "waiting-hidden": null;

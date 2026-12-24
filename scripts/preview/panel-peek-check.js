@@ -129,7 +129,7 @@
       })
       .then(function () {
         // What the peek says went wrong, as it asks this window to say it.
-        window.__emit('toast', 'Didn’t send to it, so it’s back in its box: Ghostty said no.');
+        window.__emit('toast', { text: 'Didn’t send to it, so it’s back in its box: Ghostty said no.', wrong: true });
         return until(function () { return q('.ca-toast'); }, 3000, 'the toast');
       })
       .then(function (t) {
@@ -205,7 +205,7 @@
         keep().click();
         return until(function () { return emitted('toast').length > 0; }, 3000, 'the toast').then(function () {
           var t = emitted('toast')[0];
-          check('opened beside the main window, it’s said there as a toast', t.target && (t.target.label || t.target) && JSON.stringify(t.target).indexOf('main') >= 0 && t.payload === 'There’s no room on the desktop.', JSON.stringify(t));
+          check('opened beside the main window, it’s said there as a toast', t.target && (t.target.label || t.target) && JSON.stringify(t.target).indexOf('main') >= 0 && t.payload.text === 'There’s no room on the desktop.' && t.payload.wrong, JSON.stringify(t));
           check('and not on the bar', emitted('bar-note').length === notes);
         });
       });

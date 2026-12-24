@@ -26,7 +26,7 @@ import { closeBotDialog, isBotPage, isBotThere, useBotDialog } from '../botDialo
 import { BotAttachDialog } from './BotAttach';
 import { BotArchiveDialog } from './BotArchive';
 import { BotDeleteDialog } from './BotDelete';
-import type { Report } from '../report';
+import { reportHow, type Report } from '../report';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 import { closeSessionDelete, useSessionDelete } from '../sessionDelete';
 import { SettingsDialog } from './SettingsDialog';
@@ -139,7 +139,7 @@ export function BotDialogHost({ board, devices, report }: { board: Board | null;
 
 export function MainDialogs(p: MainDialogsProps) {
   const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, report } = p;
-  const saidBy = (message: string, wrong = false) => (wrong ? report.error : report.info)(message);
+  const saidBy = (message: string, wrong = false) => reportHow(report, message, wrong);
   const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, cleanUpList, setCleanUpList, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, deleting, setDeleting, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
@@ -193,8 +193,8 @@ export function MainDialogs(p: MainDialogsProps) {
         />
       )}
       {previewLane && <PreviewDialog lane={previewLane} onClose={() => setPreviewFor(null)} />}
-      {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={report.info} />}
-      {deleting && <DeleteWorktreeDialog lane={deleting} onClose={() => setDeleting(null)} onDone={report.info} />}
+      {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={saidBy} />}
+      {deleting && <DeleteWorktreeDialog lane={deleting} onClose={() => setDeleting(null)} onDone={saidBy} />}
       {renamed && <RenameDialog lane={renamed.lane} session={renamed.session} onClose={() => setRenaming(null)} onFailed={report.error} />}
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={report.error} />}
       {mergingDialog}
