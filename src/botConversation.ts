@@ -7,9 +7,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { SLACK_MS as AHEAD_SLACK_MS, type Ahead } from './aheadModel';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
+import { shortOf } from './devices';
 import { onDraftChange, readAnswers, readDraft } from './drafts';
 import { plainOf } from './threadFind';
-import type { BotAsk, BotConversation, BotEntry, Question, Session, TranscriptItem } from './types';
+import type { BotAsk, BotConversation, BotEntry, BotItem, Question, Session, TranscriptItem } from './types';
 
 /** How many of its entries a read brings, and each read further back. */
 export const BOT_PAGE = 120;
@@ -312,7 +313,9 @@ export function suggestedAnswer(s: Pick<Session, 'suggestions' | 'excerpt'>): { 
   return reply ? { pick: reply, why: sug.note ?? null, by } : null;
 }
 
-/** What a post or ask is about (`Entry.about`: keys, ids or links), normalized into bare links. */
+/** What a post or ask is about (`Entry.about`: keys, ids or links), as bare links, which show as
+ *  chips (ui/AboutLinks.tsx): a session, todo, schedule or bot by its link, a PR by its address.
+ *  What's none of those is left out. */
 export function aboutLinks(about: readonly string[] | null | undefined): string[] {
   const out: string[] = [];
   for (const a of about ?? []) {
@@ -331,11 +334,10 @@ export function aboutLinks(about: readonly string[] | null | undefined): string[
   return out;
 }
 
-/** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as
- *  chips: a session, todo, schedule or bot by its link, a PR by its address. What's none of
- *  those is left out. */
-export function aboutText(about: readonly string[] | null | undefined): string {
-  return aboutLinks(about).join(' ');
+/** The Mac the words of a bot are from, by its short id, none for this one: the one its `session`
+ *  ran on as it said them, which a move to another Mac leaves as it was, else the bot's own. */
+export function saidOn(bot: Pick<BotItem, 'id'>, session: string | null | undefined): string | null {
+  return shortOf(session || bot.id);
 }
 
 /** What a bot's panel shows: its conversation, or its session's record, by the session's key, and
