@@ -18,6 +18,7 @@ import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import { enterEndsTalk } from '../talk';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
+import { botAddress } from '../botConversation';
 import { replyUnavailable } from '../devices';
 import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
@@ -38,6 +39,7 @@ import { SessionLink } from './SessionLink';
 import { BotAskOver } from './BotAsk';
 import { ArchivedBotPanel } from './BotArchive';
 import { BotConversation, BotStatus } from './BotConversation';
+import { SessionFilesHost } from './filePreview/SessionFiles';
 import { PrChipCard } from './PrLink';
 
 /** The first lines of a bot's notes, read again when it writes them. */
@@ -523,7 +525,17 @@ const BOT_PR_CHIPS = 3;
  *  opens its settings (where its standing prompt and its work are), its name and what's done to it,
  *  where it works and the dashboards it keeps under that, an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+export function BotPanel(props: BotPanelProps) {
+  const { bot, lane, device } = props;
+  return (
+    // What it names opens as in its session's panel (SessionPanel.tsx), found by the bot itself.
+    <SessionFilesHost sessionKey={botAddress(bot.id)} device={device} folder={bot.folder} worktree={lane.path} moved={bot.said ?? 0}>
+      <NoSessionPanel {...props} />
+    </SessionFilesHost>
+  );
+}
+
+function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
   if (bot.archivedAt != null) return <ArchivedBotPanel bot={bot} archivedAt={bot.archivedAt} schedules={schedules} now={now} report={report} queue={queue} hotkeys={hotkeys} onMenu={onMenu} />;
   const acts = botActions(bot, report, onEdit);

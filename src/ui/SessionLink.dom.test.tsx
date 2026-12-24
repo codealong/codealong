@@ -10,6 +10,13 @@ import { ImagesFrom } from './DescriptionEditor';
 import { Markdown } from './Markdown';
 import { MAX_ARCHIVED_LINKS, resetArchivedLinkCache, usePrLinks } from './PrLink';
 
+// A bot's conversation watches its view's height with ResizeObserver, which jsdom omits.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 let root: Root | null = null;
 let hostEl: HTMLDivElement | null = null;
 
