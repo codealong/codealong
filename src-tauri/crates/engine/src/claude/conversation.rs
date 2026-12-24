@@ -1309,6 +1309,19 @@ mod tests {
         assert!(said(notified).is_empty(), "a background task's notification isn't yours");
     }
 
+    /// Whichever way the turn took it in, a message Codealong put there shows without what it says
+    /// after it, which is for the agent alone.
+    #[test]
+    fn a_message_put_into_a_turn_shows_without_what_codealong_says_after_it() {
+        let news = crate::send::by_codealong("On your PR #7: ken approved it.");
+        let blocks = serde_json::json!([{ "type": "text", "text": news }, { "type": "text", "text": super::super::transcript::CANCELLED_TO_GO_IN }]);
+        let typed = serde_json::json!({ "type": "user", "origin": { "kind": "human" }, "message": { "content": blocks } });
+        let queued = serde_json::json!({ "type": "attachment", "attachment": { "type": "queued_command", "origin": { "kind": "human" }, "prompt": blocks } });
+        for line in [typed, queued] {
+            assert_eq!(conversation_items(&line, 1).into_iter().map(|i| i.text).collect::<Vec<_>>(), [news.clone()], "{line}");
+        }
+    }
+
     /// A prompt sent while you look at an artifact comes after what you were looking at, which
     /// is for the model alone (a message typed in the Claude app went missing from its panel,
     /// 2026-10-26).
