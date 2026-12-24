@@ -123,7 +123,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
   // What's done to schedules from the view's rows, panel and menus.
   const sessionTitle = (key: string) => (homes.get(key) ?? allHomes.get(key))?.session.title ?? null;
   const scheduleDone = (what: Promise<unknown>) => void what.catch((e: unknown) => setToast(errorText(e)));
-  const runSchedule = (x: ScheduleItem) => scheduleDone(scheduleOp({ op: 'run', id: x.id }).then(() => setToast(`“${x.name}” runs in a few seconds.`)));
+  const runSchedule = (x: ScheduleItem) => scheduleDone(scheduleOp({ op: 'run', id: x.id }).then(() => report.info(`“${x.name}” runs in a few seconds.`)));
   // A harness's schedule opens where it lives, by its link, else in its session.
   const openHarness = (h: HarnessSchedule) => {
     const p = h.session ? allHomes.get(h.session) : undefined;
@@ -146,7 +146,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
         run: () => runSchedule(x),
         edit: () => setScheduleEdit(scheduleOf(x)),
         pause: (paused) => pauseSchedule(x, paused),
-        remove: () => scheduleDone(scheduleOp({ op: 'remove', id: x.id }).then(() => setToast(`Deleted “${x.name}”.`))),
+        remove: () => scheduleDone(scheduleOp({ op: 'remove', id: x.id }).then(() => report.info(`Deleted “${x.name}”.`))),
       }),
       at,
     ).catch((e: unknown) => setToast(String(e)));

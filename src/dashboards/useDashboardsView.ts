@@ -16,7 +16,7 @@ import type { Placed } from '../lanes';
 import { prRefOf } from '../prLinks';
 import type { View } from '../mainViews';
 import { ALL_PROJECTS } from '../quick';
-import { errorText } from '../report';
+import { errorText, type Report } from '../report';
 import type { Board, BotItem, Dashboard, DashListed, DashOp, DashSection, ProjectSummary, ScheduleItem } from '../types';
 import { dashboardMenu } from './menus';
 import { linkOf, refreshMessage, sideDashboardsOf } from './model';
@@ -54,7 +54,7 @@ export interface DashboardsViewInput {
   reveal: { readonly current: (r: Reveal) => void };
   pickProject: (name: string) => void;
   open: (lane: Placed['lane'], target: string) => void;
-  setToast: (msg: string) => void;
+  report: Report;
   now: number;
 }
 
@@ -87,7 +87,7 @@ export interface DashboardsView {
   openSession: (p: Placed) => void;
   /** Makes a change, saying `said` once it's made, or what went wrong. */
   apply: (op: DashOp, said?: string) => Promise<unknown>;
-  toast: (msg: string) => void;
+  report: Report;
 }
 
 export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
@@ -95,8 +95,8 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   const [asking, setAsking] = useState<DashAsking | null>(null);
   const bots = i.board?.bots ?? [];
   const schedules = i.board?.schedules ?? [];
-  const failed = (e: unknown) => i.setToast(errorText(e));
-  const apply = (op: DashOp, said?: string) => dash.apply(op).then(() => said && i.setToast(said), failed);
+  const failed = (e: unknown) => i.report.error(errorText(e));
+  const apply = (op: DashOp, said?: string) => dash.apply(op).then(() => said && i.report.info(said), failed);
   const projects = i.projects.map((p) => p.name);
 
   const refresh = (of: { id: string; keeper?: Dashboard['keeper']; name: string }) => {
@@ -104,12 +104,12 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     if (!k) return;
     if (k.kind === 'bot') {
       const bot = bots.find((b) => b.id === k.id);
-      if (!bot) return i.setToast("The bot that keeps this dashboard isn't there any more.");
-      void sendToBot(bot, refreshMessage(of)).then(() => i.setToast(`Asked bot:${bot.slug} to refresh ${of.name}.`), failed);
+      if (!bot) return i.report.error("The bot that keeps this dashboard isn't there any more.");
+      void sendToBot(bot, refreshMessage(of)).then(() => i.report.info(`Asked bot:${bot.slug} to refresh ${of.name}.`), failed);
       return;
     }
     const s = schedules.find((x) => x.id === k.id);
-    void scheduleOp({ op: 'run', id: k.id }).then(() => i.setToast(`“${s?.name ?? 'Its schedule'}” runs in a few seconds.`), failed);
+    void scheduleOp({ op: 'run', id: k.id }).then(() => i.report.info(`“${s?.name ?? 'Its schedule'}” runs in a few seconds.`), failed);
   };
   const showView = () => i.view !== 'dashboards' && i.setView('dashboards');
   const show = (id: string, project: string) => {
@@ -166,7 +166,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     else {
       const home = i.homes.get(l.key);
       if (home) reveal({ kind: 'session', laneId: home.lane.id, key: home.session.key });
-      else i.setToast("That session isn't on the board.");
+      else i.report.error("That session isn't on the board.");
     }
   };
   const start = (prompt: string, of: Dashboard) => void showQuick({ prompt, project: of.project === ALL_PROJECTS ? null : of.project, opener: windowLabel() }).catch(failed);
@@ -204,7 +204,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     reveal,
     openSession: (p) => p.session.openTarget && i.open(p.lane, p.session.openTarget),
     apply,
-    toast: i.setToast,
+    report: i.report,
   };
 }
 

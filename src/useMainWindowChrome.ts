@@ -21,7 +21,7 @@ import { useSettingsAt } from './useSettingsAt';
 import { useZoomReload } from './useZoomReload';
 
 export function useMainWindowChrome(board: Board | null, toasts: ReturnType<typeof useToasts>) {
-  const { setToast, track } = toasts;
+  const { setToast, track, report } = toasts;
 
   // Settings, open at a section; at one account when a usage chip opened it. ⌘, comes back to
   // the section you left, as macOS settings do (useSettingsAt.ts).
@@ -56,11 +56,11 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     () =>
       onCheckUpdates(() =>
         void track('Looking for updates…', untilChecked()).then(
-          (v) => setToast(checkedSays(v, Date.now())),
+          (v) => (v.state === 'failed' ? report.error : report.info)(checkedSays(v, Date.now())),
           (e: unknown) => setToast(errorText(e)),
         ),
       ),
-    [track, setToast],
+    [track, report, setToast],
   );
   useEffect(() => onSetupMenu(() => setSetup(true)), []);
   useEffect(() => {
@@ -90,7 +90,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
 
   // ⌘= ⌘- ⌘0 (mainKeys.ts) and View's zoom items zoom every board window, and ⌘R and View › Reload
   // read again what the window shows, usage too (useZoomReload.ts).
-  const { zoom, reload } = useZoomReload(board, setToast);
+  const { zoom, reload } = useZoomReload(board, report);
 
   // The theme from config.toml, or the one just picked here until the board has it.
   const [pickedTheme, setPickedTheme] = useState<Theme | null>(null);
@@ -121,7 +121,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
 
   // What the usage bar, its notices and Settings ask for an account (accountActs.ts): each says how
   // it went in a toast.
-  const { editConfig, startSignIn, turnOffTraining, resetLimits } = accountActsOf({ setToast, track });
+  const { editConfig, startSignIn, turnOffTraining, resetLimits } = accountActsOf({ report, track });
 
   const openWindow = useCallback(
     (name: string, another = false) => {

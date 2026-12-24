@@ -85,7 +85,7 @@ function toggled(list: string[], item: string, on: boolean): string[] {
   return on ? (list.includes(item) ? list : [...list, item]) : list.filter((x) => x !== item);
 }
 
-export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () => void; onDone: (said: string) => void; onSettings: (section: SettingsSection) => void; now: number }) {
+export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () => void; onDone: (said: string, wrong?: boolean) => void; onSettings: (section: SettingsSection) => void; now: number }) {
   const [view, setView] = useState<SetupView | null>(null);
   const [cfg, setCfg] = useState<ConfigView | null>(null);
   const [picks, setPicks] = useState<SetupPicks | null>(null);
@@ -139,7 +139,7 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
       }
       if (picks.atLogin) await setOpenAtLogin(true).catch((e: unknown) => troubles.push(errorText(e)));
       await finishSetup();
-      onDone(troubles.length > 0 ? `Codealong is set up, but ${troubles.join(' ')}` : 'Codealong is set up.');
+      onDone(troubles.length > 0 ? `Codealong is set up, but ${troubles.join(' ')}` : 'Codealong is set up.', troubles.length > 0);
       onClose();
       if (then) onSettings(then);
     } catch (e) {

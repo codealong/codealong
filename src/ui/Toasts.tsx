@@ -1,5 +1,5 @@
-// The main window's toasts: what went wrong with something you did here (a click puts it away),
-// what's still under way once it takes a moment (opens, starts, a start the quick panel made for
+// The main window's toasts: what went wrong with something you did here, or how it went (a click
+// puts either away; only the first is marked as wrong), what's still under way once it takes a moment (opens, starts, a start the quick panel made for
 // this window), and the way back from an archive or a todo change, yours or a session an agent
 // marked done. One shows at a time, in that order. What goes wrong in the background is a notice
 // instead (notices.ts).
@@ -39,9 +39,15 @@ export function archivedToastTarget(archived: Archived): string | null {
   return archived.keys.length === 1 ? archived.keys[0] : null;
 }
 
+/** What a plain toast says, and whether it's that something went wrong. */
+export interface Said {
+  text: string;
+  wrong: boolean;
+}
+
 export interface ToastState {
-  toast: string | null;
-  /** Says something went wrong, or how something went; null takes it away. */
+  toast: Said | null;
+  /** Says something went wrong; null takes it away. How something went is `report.info`'s. */
   setToast: (message: string | null) => void;
   busy: { id: number; label: string }[];
   /** Shows `label` while `work` takes more than a moment, and gives `work` back. */
@@ -62,7 +68,9 @@ export interface ToastState {
 /** The main window's toasts. A toast goes after six seconds, a way back after eight, counted
  *  again from when the pointer leaves it. */
 export function useToasts(): ToastState {
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setSaid] = useState<Said | null>(null);
+  const setToast = useCallback((message: string | null) => setSaid(message ? { text: message, wrong: true } : null), []);
+  const info = useCallback((message: string) => setSaid(message ? { text: message, wrong: false } : null), []);
   // Opens and starts still waiting on their app: a spinner shows once one takes a moment.
   const [busy, setBusy] = useState<{ id: number; label: string }[]>([]);
   const busySeq = useRef(0);
@@ -80,13 +88,13 @@ export function useToasts(): ToastState {
     work.then(done, done);
     return work;
   }, []);
-  const report = useMemo<Report>(() => ({ error: setToast, info: setToast, busy: track, undo: setTodoUndo }), [track]);
+  const report = useMemo<Report>(() => ({ error: setToast, info, busy: track, undo: setTodoUndo }), [setToast, info, track]);
 
   useEffect(() => {
     if (!toast || held) return;
     const id = window.setTimeout(() => setToast(null), 6000);
     return () => window.clearTimeout(id);
-  }, [toast, held]);
+  }, [toast, held, setToast]);
   useEffect(() => {
     if (!archived || held) return;
     const id = window.setTimeout(() => setArchived(null), 8000);
@@ -113,13 +121,13 @@ export function useToasts(): ToastState {
       window.clearTimeout(timers.get(e.id));
       timers.delete(e.id);
       setBusy((b) => b.filter((x) => x.id !== e.id));
-      if (e.message) setToast(e.message);
+      if (e.message) info(e.message);
     });
     return () => {
       off();
       timers.forEach((t) => window.clearTimeout(t));
     };
-  }, []);
+  }, [info]);
 
   // A session (or batch) an agent marked done or archived from the command (agentdone.rs) leaves
   // the lists with nothing of yours doing it: the toast says which session did, with the way back.
@@ -191,9 +199,9 @@ export function Toasts({
         </Pill>
       )}
       {shown === 'toast' && toast && (
-        <Pill setHeld={setHeld} onClick={() => setToast(null)}>
-          <Icon name="alert" size={14} />
-          <Words text={toast} />
+        <Pill wrong={toast.wrong} setHeld={setHeld} onClick={() => setToast(null)}>
+          <Icon name={toast.wrong ? 'alert' : 'info-circle'} size={14} />
+          <Words text={toast.text} />
         </Pill>
       )}
     </>
@@ -204,10 +212,10 @@ export function Toasts({
  *  through another of the same kind taking its place, which keeps the element and so stays under
  *  the pointer. Taken away for another kind, it can't say the pointer left it, so it lets go as
  *  it goes. */
-function Pill({ busy = false, setHeld, onClick, children }: { busy?: boolean; setHeld: (held: boolean) => void; onClick?: () => void; children: ReactNode }) {
+function Pill({ busy = false, wrong = false, setHeld, onClick, children }: { busy?: boolean; wrong?: boolean; setHeld: (held: boolean) => void; onClick?: () => void; children: ReactNode }) {
   useEffect(() => () => setHeld(false), [setHeld]);
   return (
-    <div className={cx('ca-toast', busy && 'is-busy')} role="status" aria-live={busy ? 'polite' : undefined} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onClick={onClick}>
+    <div className={cx('ca-toast', busy && 'is-busy', wrong && 'is-error')} role="status" aria-live={busy ? 'polite' : undefined} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onClick={onClick}>
       {children}
     </div>
   );

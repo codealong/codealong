@@ -162,7 +162,7 @@ describe('leaving Bot settings', () => {
     engine.answer('file_text', () => new Promise(() => {}));
     engine.answer('get_config', () => new Promise(() => {}));
     engine.answer('bot_emoji', ['🛡️']);
-    const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" setToast={() => {}} onShowSchedule={() => {}} onShowBot={() => {}} onShowSession={(...a) => went.push(a)} />);
+    const el = render(<BotPageHost board={fx.board({ schedules, bots: [bot, other] })} devices={null} now={fx.NOW} back="Sessions" report={{ error: () => {}, info: () => {} }} onShowSchedule={() => {}} onShowBot={() => {}} onShowSession={(...a) => went.push(a)} />);
     act(() => openBotDialog(on));
     await settle();
     return el;

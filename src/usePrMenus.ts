@@ -67,7 +67,7 @@ export function usePrMenus(input: PrMenusInput) {
    *  review page in the Codex app (review.ts). */
   const reviewItems = (pr: Reviewed): MenuAction[] => {
     loadStartOpts();
-    return reviewItemsFor(pr, lanes, startOpts.current?.accounts ?? [], board?.usage ?? [], { error: setToast, info: setToast, busy: track }, undefined, Date.now(), repoReviews(board, pr.repoSlug), startOpts.current?.groups ?? []);
+    return reviewItemsFor(pr, lanes, startOpts.current?.accounts ?? [], board?.usage ?? [], { error: setToast, info: report.info, busy: track }, undefined, Date.now(), repoReviews(board, pr.repoSlug), startOpts.current?.groups ?? []);
   };
   /** A worktree's PR as Review with… needs it: the board's, or what the worktree knows of one
    *  the board doesn't list (on another Mac, say). */

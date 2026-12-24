@@ -117,10 +117,10 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
   const approve = useCallback(
     (pr: PrItem) => {
       reviewAhead(pr, 'approve', '')
-        .then((done) => setToast(reviewedWords('approve', pr.number, done)))
-        .catch((e: unknown) => setToast(errorText(e)));
+        .then((done) => report.info(reviewedWords('approve', pr.number, done)))
+        .catch((e: unknown) => report.error(errorText(e)));
     },
-    [setToast],
+    [report],
   );
 
   /** Approves several PRs as you, one after another, and says how it went. */
@@ -137,9 +137,9 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
           ),
         Promise.resolve(),
       );
-      void track(`Approving ${count(prs.length, 'PR')}…`, each).then(() => setToast([approved > 0 ? `Approved ${count(approved, 'PR')}.` : '', ...wrong].filter(Boolean).join(' ')));
+      void track(`Approving ${count(prs.length, 'PR')}…`, each).then(() => (wrong.length > 0 ? report.error : report.info)([approved > 0 ? `Approved ${count(approved, 'PR')}.` : '', ...wrong].filter(Boolean).join(' ')));
     },
-    [setToast, track],
+    [report, track],
   );
 
   const copy = useCallback(
@@ -147,10 +147,10 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
       if (!text) return;
       navigator.clipboard
         .writeText(text)
-        .then(() => setToast(`Copied the ${what}.`))
-        .catch(() => setToast(`Couldn't copy the ${what}.`));
+        .then(() => report.info(`Copied the ${what}.`))
+        .catch(() => report.error(`Couldn't copy the ${what}.`));
     },
-    [setToast],
+    [report],
   );
 
   const move = useCallback(

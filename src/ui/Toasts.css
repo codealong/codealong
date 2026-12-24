@@ -26,6 +26,9 @@
 }
 .ca-toast .ca-icon {
   flex: none;
+  color: var(--ink-3);
+}
+.ca-toast.is-error .ca-icon {
   color: var(--alert);
 }
 /* Cut short, the whole of it shows over the line as wide as the toast can be (base.css

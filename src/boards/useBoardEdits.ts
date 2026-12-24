@@ -11,7 +11,7 @@ import { refId, type RefKind } from '../canvas/model';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { useLatest } from '../latest';
 import { ALL_PROJECTS } from '../quick';
-import { errorText } from '../report';
+import { errorText, type Report } from '../report';
 import { todoProjects } from '../todos';
 import type { Board, Label, Lane, Todo } from '../types';
 import type { BoardLayout } from '../ui/BoardBar';
@@ -38,7 +38,7 @@ export interface BoardEditsInput {
   projects: { name: string }[];
   pickProject: (name: string) => void;
   setSelectedKey: (key: string | null) => void;
-  setToast: (message: string) => void;
+  report: Report;
   board: Board | null;
   /** Every worktree the window has, and the project's, for what a board's rule can pick. */
   rawLanes: Lane[];
@@ -51,7 +51,7 @@ export interface BoardEditsInput {
 }
 
 export function useBoardEdits(input: BoardEditsInput) {
-  const { boards, applyBoard, boardsOn, view, setView, lastLayout, current, projects, pickProject, setSelectedKey, setToast, board, rawLanes, projectLanes, todoStore, member, allSubjects, now } = input;
+  const { boards, applyBoard, boardsOn, view, setView, lastLayout, current, projects, pickProject, setSelectedKey, report, board, rawLanes, projectLanes, todoStore, member, allSubjects, now } = input;
   const shownBoard = boards.board;
   /** Add to board › for one thing or several of a kind picked together: each of the project's
    *  boards that would show them (under All projects, every project's and each one's own
@@ -103,7 +103,7 @@ export function useBoardEdits(input: BoardEditsInput) {
         boards.pick(b.id, project);
         pickProject(project);
       },
-      (e: unknown) => setToast(errorText(e)),
+      (e: unknown) => report.error(errorText(e)),
     );
   };
   /** A board's menu, or with none the Board view's: the project's boards to show, a new one, and
@@ -122,17 +122,17 @@ export function useBoardEdits(input: BoardEditsInput) {
         // An unpinned one leaves the sidebar but while the Board view shows, which the toast says.
         pin: (x, pinned) =>
           void boards.apply({ op: 'pin', id: x.id, pinned }).then(
-            () => !pinned && setToast(`Unpinned ${x.name}: the sidebar lists it while Board shows.`),
-            (e: unknown) => setToast(errorText(e)),
+            () => !pinned && report.info(`Unpinned ${x.name}: the sidebar lists it while Board shows.`),
+            (e: unknown) => report.error(errorText(e)),
           ),
         move: moveBoard,
         stages: (x) => void applyBoard({ op: 'columns', id: x.id, columns: null }),
         remove: (x) => {
           void applyBoard({ op: 'delete', id: x.id });
-          setToast(`Deleted the board ${x.name}. What was on it stays as it was.`);
+          report.info(`Deleted the board ${x.name}. What was on it stays as it was.`);
         },
       }),
-    ).catch((e: unknown) => setToast(String(e)));
+    ).catch((e: unknown) => report.error(String(e)));
   // A column's menu (KanbanView.tsx): its settings, folding it, moving it, taking it away.
   const columnMenu = (c: { id: string; column: BoardColumn | null }) => {
     if (!shownBoard) return;
@@ -141,7 +141,7 @@ export function useBoardEdits(input: BoardEditsInput) {
       add: () => setColumnEdit({ column: null }),
       set: (next) => void applyBoard({ op: 'columns', id: shownBoard.id, columns: next }),
     });
-    if (spec) void showContextMenu(spec).catch((e: unknown) => setToast(String(e)));
+    if (spec) void showContextMenu(spec).catch((e: unknown) => report.error(String(e)));
   };
   const saveColumn = (fields: Omit<BoardColumn, 'id'>) => {
     if (!shownBoard) return;

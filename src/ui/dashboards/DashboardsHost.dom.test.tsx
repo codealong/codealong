@@ -11,6 +11,9 @@ import { DashboardsHost } from './DashboardsHost';
 
 const listed = (id: string, name: string, over: Partial<DashListed> = {}): DashListed => ({ id, name, project: 'Northwind', pinned: false, updatedAt: 0, sections: 0, flagged: 0, stale: 0, ...over });
 
+/** What the window's toasts said, and whether it was that something went wrong. */
+const said: string[] = [];
+
 const input: DashboardsViewInput = {
   on: true,
   view: 'dashboards',
@@ -24,7 +27,7 @@ const input: DashboardsViewInput = {
   reveal: { current: () => {} },
   pickProject: () => {},
   open: () => {},
-  setToast: () => {},
+  report: { error: (m) => void said.push(`error: ${m}`), info: (m) => void said.push(`info: ${m}`) },
   now: 0,
 };
 
@@ -61,6 +64,7 @@ async function show(all: DashListed[], sections: Dashboard['sections'] = []) {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  said.length = 0;
 });
 
 const name = () => {
@@ -121,11 +125,11 @@ describe('a dashboard and its project’s team', () => {
     expect(document.querySelector('.ca-listbar')?.textContent).not.toContain('Shared');
     await fromMenu('Share with Northwind’s team…');
     expect(engine.sent('dashboard_sharing')).toEqual([{ id: 'd-1' }]);
-    const said = dialog()?.textContent;
-    expect(said).toContain('Sam and Kim, and anyone who joins Northwind’s team later, get a copy to read');
-    expect(said).toContain('Vulnerabilities');
-    expect(said).toContain('Recent work · live sessions');
-    expect(said).toContain('Some of Activity · written in a boundary group');
+    const asks = dialog()?.textContent;
+    expect(asks).toContain('Sam and Kim, and anyone who joins Northwind’s team later, get a copy to read');
+    expect(asks).toContain('Vulnerabilities');
+    expect(asks).toContain('Recent work · live sessions');
+    expect(asks).toContain('Some of Activity · written in a boundary group');
     expect(engine.sent('team_change')).toEqual([]);
 
     engine.answer('dashboards_list', [listed('d-1', 'Security', { team: { kind: 'shared' } })]);
@@ -133,6 +137,7 @@ describe('a dashboard and its project’s team', () => {
     expect(engine.sent('team_change')).toEqual([{ project: 'Northwind', room: 'room-1', change: { kind: 'dashboard', id: 'd-1', shared: true } }]);
     expect(dialog()).toBeNull();
     expect(button('Shared')).toBeTruthy();
+    expect(said).toEqual(['info: Shared Security with Northwind’s team.']);
   });
 
   it('says it’s shared on its bar, where a click stops it', async () => {

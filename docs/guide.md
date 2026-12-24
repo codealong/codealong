@@ -6791,7 +6791,8 @@ the limit it's closest to running out of and the rest on hover; when those don't
 limit's bar and number alone; and then the bar scrolls sideways. A toast (what something you just
 did came to, with its Undo, or what's still under way) is a line in the bar over the end of the
 chips' row, beside its buttons: the chips stay as they are under it, its words are all there over
-it on hover, and it stays while the pointer is on it. A read
+it on hover, and it stays while the pointer is on it. Its icon is red only where something went
+wrong. A read
 that fails keeps the last numbers, dimmed, with why on hover, and they outlast a relaunch (those of
 the last hour). When Claude only turned the read away for asking too often, numbers read in the
 last 20 minutes stay as they are, undimmed. With no numbers to keep the chip says why it has none: *Rate limited* when Claude

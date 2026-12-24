@@ -6,24 +6,24 @@
 import { useCallback, useEffect } from 'react';
 import { onReloadMenu, onZoomMenu, zoomWindows } from './api';
 import { reloadWindow } from './reload';
-import { errorText } from './report';
+import { errorText, type Report } from './report';
 import type { Board } from './types';
 import { setPageZoom, type ZoomStep } from './zoom';
 
-export function useZoomReload(board: Board | null, setToast: (message: string) => void) {
+export function useZoomReload(board: Board | null, report: Report) {
   const zoom = useCallback(
     (step: ZoomStep) => {
       zoomWindows(step)
-        .then((percent) => setToast(`Zoomed to ${percent}%.`))
-        .catch((e: unknown) => setToast(errorText(e)));
+        .then((percent) => report.info(`Zoomed to ${percent}%.`))
+        .catch((e: unknown) => report.error(errorText(e)));
     },
-    [setToast],
+    [report],
   );
   useEffect(() => onZoomMenu(zoom), [zoom]);
   const reload = useCallback(() => {
     reloadWindow({ usage: true });
-    setToast('Reloading…');
-  }, [setToast]);
+    report.info('Reloading…');
+  }, [report]);
   useEffect(() => onReloadMenu(reload), [reload]);
   useEffect(() => setPageZoom(board?.zoom), [board?.zoom]);
   return { zoom, reload };
