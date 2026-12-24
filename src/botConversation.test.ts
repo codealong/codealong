@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Ahead } from './aheadModel';
-import { aboutText, answersYou, backToConversation, botRows, inBotConversation, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
+import { aboutLinks, answersYou, backToConversation, botRows, inBotConversation, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, saidOn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -71,11 +71,20 @@ describe('a bot’s conversation', () => {
     expect(unanswered([entry('you', 1)]).length).toBe(1);
   });
 
-  it('shows what a post is about as links its Markdown draws as chips, leaving out what names nothing', () => {
-    expect(aboutText(['claude:claude:k1', 't-abcdefgh12', 's-abcdefgh12', 'bot:security', 'https://github.com/o/r/pull/61', 'codealong://todo/t-zzzzzzzz00', 'the lodash one'])).toBe(
+  it('shows what a post is about as links drawn as chips, leaving out what names nothing', () => {
+    expect(aboutLinks(['claude:claude:k1', 't-abcdefgh12', 's-abcdefgh12', 'bot:security', 'https://github.com/o/r/pull/61', 'codealong://todo/t-zzzzzzzz00', 'the lodash one']).join(' ')).toBe(
       'codealong://session/claude:claude:k1 codealong://todo/t-abcdefgh12 codealong://schedule/s-abcdefgh12 codealong://bot/security https://github.com/o/r/pull/61 codealong://todo/t-zzzzzzzz00',
     );
-    expect(aboutText(undefined)).toBe('');
+    expect(aboutLinks(undefined)).toEqual([]);
+  });
+
+  it('reads its words as from the Mac its session ran on, which a move leaves as it was', () => {
+    expect(saidOn({ id: '@mini:b-sec' }, '@mini:claude:claude:k1')).toBe('mini');
+    expect(saidOn({ id: '@mini:b-sec' }, 'claude:claude:k0')).toBeNull();
+    expect(saidOn({ id: 'b-sec' }, '@mini:claude:claude:k0')).toBe('mini');
+    // One that doesn't say, its own Mac's.
+    expect(saidOn({ id: '@mini:b-sec' }, '')).toBe('mini');
+    expect(saidOn({ id: 'b-sec' }, undefined)).toBeNull();
   });
 
   it('finds a turn in its session by the start of its last words, as they read once drawn', () => {

@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { delivered } from '../ahead';
 import { earlierWords, type Away } from '../away';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
+import { aboutLinks, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { shortOf } from '../devices';
@@ -21,6 +21,7 @@ import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
+import { AboutLinks } from './AboutLinks';
 import { AwayLine, saidAt, useCutOff } from './AwayLine';
 import { BotAskInline } from './BotAsk';
 import { ImagesFrom } from './DescriptionEditor';
@@ -133,7 +134,8 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   // shows that session, found the same way, from the archive once it's been put away.
   const inSession = (e: BotEntry) => (current(e) ? onShowSession && (() => onShowSession(landingWords(e.text))) : e.session ? () => revealSessionKey(e.session!, bot.worktree, landingWords(e.text)) : undefined);
   return (
-    // What's named in it is on its Mac, as in a session's conversation (SessionThread.tsx).
+    // What's named in it is on its Mac, as in a session's conversation (SessionThread.tsx), or for
+    // what it said before it moved here or there, on the one it was on.
     <ImagesFrom.Provider value={shortOf(bot.id)}>
       <div
         ref={scroller}
@@ -149,7 +151,9 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
         {failed && <Unread failed={failed} away={away} session={session} shown={!!mine} now={now} />}
         {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
         {rows.map((r) => (
-          <Row key={rowKey(r)} row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
+          <ImagesFrom.Provider key={rowKey(r)} value={saidOn(bot, ('entries' in r ? r.entries[0] : r.entry).session)}>
+            <Row row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
+          </ImagesFrom.Provider>
         ))}
         {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
         {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
@@ -222,13 +226,13 @@ function Row({ row, bot, now, away, inSession }: { row: BotRow; bot: BotItem; no
  *  the way to its turn in the session. Who said it goes without saying: everything at the left is
  *  the bot's, as everything at the right is yours. */
 function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onShow?: () => void }) {
-  const about = aboutText(e.about);
+  const about = aboutLinks(e.about);
   const took = e.from != null && e.kind !== 'post' ? Math.max(0, e.at - e.from) : null;
   return (
     <div className={cx('ca-botconv-said', e.failed && 'is-failed')}>
       {e.failed && <p className="ca-botconv-error">{e.kind === 'turn' ? 'This turn ended in an error.' : 'Its turn ended in an error before it was done.'}</p>}
       {e.text && <Markdown text={e.text} className="ca-thread-agent" />}
-      {about && <Markdown text={about} className="ca-botconv-about" />}
+      {about.length > 0 && <AboutLinks links={about} />}
       <BotTeammates about={e.about} />
       <div className="ca-botconv-foot">
         <span title={absolute(e.at)}>{agoPhrase(e.at, now)}</span>

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, engine, settle } from '../testing/dom';
+import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it } from 'vitest';
 import * as fx from '../testing/fixtures';
-import type { BotItem, Lane, Session } from '../types';
-import { sessionLink } from '../codealongLinks';
+import type { BotItem } from '../types';
+import { botLink, sessionLink } from '../codealongLinks';
 import { BotConversation } from './BotConversation';
-import { useCardHost, useLiveSession } from './cardHost';
+import { useCardHost, useLiveSession, type LiveSession } from './cardHost';
 import { SessionCard, type WindowCan } from './SessionCard';
 
 globalThis.ResizeObserver ??= class {
@@ -51,48 +52,77 @@ it('heads a bot’s session as the main window does: its status under its name, 
   el.remove();
 });
 
-it('has what a bot on another of your Macs is at, and its question to answer', async () => {
-  const session = fx.session({ key: '@mini:claude:claude:sec', title: 'Patrol', status: 'idle', bot: { id: '@mini:b-sec', slug: 'patrol', name: 'Patrol', n: 2, current: true } });
-  const lane = fx.lane({ id: '@mini:/r/app', project: 'Northwind', device: { short: 'mini', name: 'Mac mini', color: 'teal', online: true, lastSeen: null }, sessions: [session] });
-  const bot: BotItem = { ...BOT, id: '@mini:b-sec', slug: 'patrol', name: 'Patrol', session: session.key, status: { line: 'Two to go', at: fx.NOW, session: session.key }, asks: [{ id: 'ask-1', at: fx.NOW, title: 'Which release', text: 'As codealong://bot/patrol said.', questions: [{ question: 'Which release goes first?', header: 'Release', options: [{ label: 'The patch' }, { label: 'The minor' }], multiSelect: false }] }] };
-  // This Mac has a bot of the same name, which isn't the one shown.
-  engine.answer('get_board', () => fx.board({ bots: [{ ...BOT, id: 'b-sec', slug: 'patrol', status: { line: 'All quiet', at: fx.NOW, session: '' } }] }));
-  engine.answer('devices', () => fx.devicesView({ devices: [fx.deviceView({ short: 'mini', name: 'Mac mini', online: true, remoteControl: true, delegation: true })], lanes: [lane], bots: [bot] }));
-  engine.answer('bot_op', () => null);
-  function Card({ told }: { told: { lane: Lane; session: Session } }) {
-    const live = useLiveSession(told, true);
-    useCardHost({ sessionKey: told.session.key, live, apps: undefined, terminal: 'Terminal', away: () => {} });
-    return <SessionCard {...around} lane={live.lane!} session={live.session!} board={live.board} device={live.device} there={live.there} />;
-  }
-  const told = { lane, session };
+/** A bot on the Mac mini and its session there; this Mac has a bot of the same name, which isn't the
+ *  one shown, and a session of its own. */
+const PATROL = { id: '@mini:b-sec', slug: 'patrol', name: 'Patrol', n: 2, current: true };
+const there = fx.session({ key: '@mini:claude:claude:sec', id: 'sec', title: 'Patrol', status: 'idle', bot: PATROL });
+const thereLane = fx.lane({ id: '@mini:/r/app', project: 'Northwind', device: { short: 'mini', name: 'Mac mini', color: 'teal', online: true, lastSeen: null }, sessions: [there] });
+const here = fx.session({ key: 'codex:work:here', id: 'here', title: 'Patch the parser' });
+const told = { lane: thereLane, session: there };
+const linked = (over: Partial<BotItem> = {}): BotItem => ({ ...BOT, id: PATROL.id, slug: PATROL.slug, name: PATROL.name, session: there.key, ...over });
+const question = { question: 'Which release goes first?', header: 'Release', options: [{ label: 'The patch' }, { label: 'The minor' }], multiSelect: false };
+
+function linkedMac(bot: BotItem) {
+  engine.answer('get_board', () => fx.board({ lanes: [fx.lane({ id: '/r/parser', sessions: [here] })], bots: [{ ...BOT, slug: 'patrol', status: { line: 'All quiet', at: fx.NOW, session: '' } }] }));
+  engine.answer('devices', () => fx.devicesView({ devices: [fx.deviceView({ short: 'mini', name: 'Mac mini', online: true, remoteControl: true, delegation: true })], lanes: [thereLane], bots: [bot] }));
+}
+/** What a window that shows the bot's session draws (`children`), its links finding what it lists. */
+function Host({ children }: { children: (live: LiveSession) => ReactNode }) {
+  const live = useLiveSession(told, true);
+  useCardHost({ sessionKey: there.key, live, apps: undefined, terminal: 'Terminal', away: () => {} });
+  return children(live);
+}
+const card = (live: LiveSession) => <SessionCard {...around} lane={live.lane!} session={live.session!} board={live.board} device={live.device} there={live.there} />;
+
+async function mount(children: (live: LiveSession) => ReactNode) {
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
-  act(() => root.render(<Card told={told} />));
+  act(() => root.render(<Host>{children}</Host>));
   await settle();
+  return { el, off: () => (act(() => root.unmount()), el.remove()) };
+}
+
+it('has what a bot on another of your Macs is at, and its question to answer', async () => {
+  linkedMac(linked({ status: { line: 'Two to go', at: fx.NOW, session: there.key }, asks: [{ id: 'ask-1', at: fx.NOW, title: 'Which release', questions: [question] }] }));
+  engine.answer('bot_op', () => null);
+  const { el, off } = await mount(card);
 
   expect(el.querySelector('.ca-sessinsp-who > .ca-botconv-status')?.textContent).toBe('Two to go');
   const tray = el.querySelector('.ca-botask-tray')!;
   expect(tray.textContent).toContain('Which release goes first?');
-  // A bot it names is its Mac's, not this Mac's of the same name.
-  expect(tray.querySelector<HTMLAnchorElement>('a.ca-botlink')?.getAttribute('href')).toBe(sessionLink(session.key));
   act(() => tray.querySelector<HTMLButtonElement>('.ca-question-choice')!.click());
   await settle();
   act(() => [...tray.querySelectorAll('button')].find((b) => /Answer/.test(b.textContent ?? ''))!.click());
   await settle();
   // To the bot by its id there, which the engine sends on to its Mac.
-  expect(engine.sent('bot_op').map((a) => (a.op as { op: string; id: string }))).toEqual([expect.objectContaining({ op: 'answer', id: '@mini:b-sec' })]);
+  expect(engine.sent('bot_op').map((a) => a.op)).toEqual([expect.objectContaining({ op: 'answer', id: PATROL.id })]);
+  off();
+});
 
-  // So is one named in its conversation, as the main window shows it.
-  engine.answer('bot_conversation', () => ({ entries: [{ kind: 'reply', at: fx.NOW, text: 'Ask codealong://bot/patrol about it.' }], start: 0, total: 1 }));
-  const Talk = () => {
-    const live = useLiveSession(told, true);
-    useCardHost({ sessionKey: session.key, live, apps: undefined, terminal: 'Terminal', away: () => {} });
-    return <BotConversation bot={bot} session={null} now={fx.NOW} onShowSession={() => {}} />;
-  };
-  act(() => root.render(<Talk />));
-  await settle();
-  expect(el.querySelector<HTMLAnchorElement>('.ca-botconv a.ca-botlink')?.getAttribute('href')).toBe(sessionLink(session.key));
+it('finds what a bot on another of your Macs names on the Mac it means', async () => {
+  const hrefs = (el: Element | null) => [...(el?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'));
+  // In its words, a bot of its Mac's, not this Mac's of the same name; in what it's about, whole
+  // session keys as the engine wrote them for this Mac, and a short id and a name as it did.
+  const words = 'As codealong://bot/patrol said.';
+  const about = [here.key, there.key, 'codealong://session/sec', 'bot:patrol'];
+  const its = sessionLink(there.key);
+  const named = [sessionLink(here.key), its, its, its];
 
-  act(() => root.unmount());
-  el.remove();
+  const bot = linked({ asks: [{ id: 'ask-1', at: fx.NOW, title: 'Which release', text: words, about, questions: [question], session: there.key }] });
+  linkedMac(bot);
+  const shown = await mount(card);
+  expect(hrefs(shown.el.querySelector('.ca-botask-context'))).toEqual([its]);
+  act(() => shown.el.querySelector<HTMLButtonElement>('.ca-botask-more-about')!.click());
+  expect(hrefs(shown.el.querySelector('.ca-botask-tray .ca-botconv-about'))).toEqual(named);
+  shown.off();
+
+  // And in its conversation, where what it said before it moved from this Mac names what's here.
+  const reply = (at: number, session: string) => ({ kind: 'reply', at, text: words, about, session });
+  engine.answer('bot_conversation', () => ({ entries: [reply(fx.NOW - 2, 'claude:claude:before'), reply(fx.NOW - 1, there.key)], start: 0, total: 2 }));
+  const talk = await mount(() => <BotConversation bot={bot} session={null} now={fx.NOW} onShowSession={() => {}} />);
+  const [before, since] = talk.el.querySelectorAll('.ca-botconv-said');
+  expect(hrefs(since.querySelector('.ca-thread-agent'))).toEqual([its]);
+  expect(hrefs(since.querySelector('.ca-botconv-about'))).toEqual(named);
+  expect(hrefs(before.querySelector('.ca-thread-agent'))).toEqual([botLink('patrol')]);
+  talk.off();
 });
