@@ -176,3 +176,16 @@ export function chainFrom<P extends { before: number | null }>(before: number | 
   }
   return { pages, whole: true };
 }
+
+/** Where the pages laid out begin, in which read of which conversation. */
+export interface Began {
+  key: string;
+  read: number;
+  before: number | null;
+}
+
+/** Whether pages further back were laid out since `was`: not a first page coming in, nor another
+ *  read of it or another conversation, whose pages begin where they do. */
+export function wentBack(was: Began, now: Began): boolean {
+  return was.key === now.key && was.read === now.read && was.before !== null && was.before !== now.before;
+}

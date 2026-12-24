@@ -12,7 +12,7 @@
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useLatest } from '../latest';
-import { chainFrom, pageHits } from '../threadFind';
+import { chainFrom, pageHits, wentBack } from '../threadFind';
 import type { TranscriptPage } from '../types';
 import { spansIn } from '../windowFind';
 import { FIND_REVEAL, FindContext, scrollToRange, useWindowFinder, type FindSource, type FoundRange } from './WindowFind';
@@ -214,19 +214,21 @@ export function useThreadFind(host: FindHost, asked?: FindAsk | null): void {
   const reading = partial && !stalled;
   // Told before the find reads the window for a new query (its effects run after this one's), and
   // once SessionThread.tsx has placed the view on pages laid out (its effects run before it).
-  const began = useRef({ key: host.key, read: host.read, before: host.before });
+  const { key, read, before } = host;
+  const began = useRef({ key, read, before });
   useLayoutEffect(() => {
-    const was = began.current;
-    began.current = { key: host.key, read: host.read, before: host.before };
-    const more = was.key === host.key && was.read === host.read && was.before !== null && was.before !== host.before;
-    if (!more && source.earlier === earlier && source.partial === partial && source.reading === reading) return;
+    const now = { key, read, before };
+    const went = wentBack(began.current, now);
+    began.current = now;
+    const same = source.earlier === earlier && source.partial === partial && source.reading === reading;
     source.earlier = earlier;
     source.partial = partial;
     source.reading = reading;
-    if (!more) return finder?.changed();
-    wanted.current = false;
-    finder?.shown(source);
-  }, [finder, source, host.key, host.read, host.before, earlier, partial, reading]);
+    if (went) {
+      wanted.current = false;
+      finder?.shown(source);
+    } else if (!same) finder?.changed();
+  }, [finder, source, key, read, before, earlier, partial, reading]);
 
   // A match brought into view: below the prompt pinned over the top and clear of the bottom, then
   // the conversation itself into view in whatever scrolls around it.
