@@ -56,10 +56,10 @@ export function switchWords(held: HeldBuild): { label: string; title: string } {
 }
 
 /** A toast in this window, when there's one to show it in. */
-function toastHere(text: string) {
+function toastHere(text: string, wrong = true) {
   const here = windowLabel();
   // A toast that can't be shown has nowhere else to go; the button is still there to try again.
-  if (here) windowToast(here, text).catch(() => {});
+  if (here) windowToast(here, { text, wrong }).catch(() => {});
 }
 
 /** Restart to update, and a toast in this window when the update it kept couldn't go in: a
@@ -72,7 +72,7 @@ function restart() {
  *  elsewhere lets relaunch.sh go on, so a toast says what's coming. */
 function switchToHeld() {
   switchBuild().then(
-    () => toastHere('Switching: Codealong quits and opens the new build in a moment.'),
+    () => toastHere('Switching: Codealong quits and opens the new build in a moment.', false),
     (e: unknown) => toastHere(errorText(e)),
   );
 }

@@ -412,7 +412,7 @@ fn add_menu(app: &AppHandle) -> tauri::Result<()> {
             std::thread::spawn(move || {
                 if let Err(why) = restart(&app) {
                     let _ = crate::front::show_main(&app, None);
-                    let _ = app.emit_to("main", "toast", why);
+                    let _ = app.emit_to("main", "toast", serde_json::json!({ "text": why, "wrong": true }));
                 }
             });
             return;

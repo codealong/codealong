@@ -275,7 +275,7 @@ export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, 
   const icons = useEditorIcons(apps);
   const by = anchor ?? sessionKey;
   const say = (message: string, tone: 'error' | 'info') => {
-    if (beside) void windowToast(beside, message);
+    if (beside) void windowToast(beside, { text: message, wrong: tone === 'error' });
     else if (by) void barNote({ key: by, message, tone });
   };
   const report: Report = {

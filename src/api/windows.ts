@@ -456,15 +456,21 @@ export async function barNote(note: BarNote): Promise<void> {
   await emitTo('bar', 'bar-note', note);
 }
 
+/** What one window asks another to say as a toast, and whether it's that something went wrong. */
+export interface ToastAsked {
+  text: string;
+  wrong: boolean;
+}
+
 /** Asks a board window (by its label) to say something as a toast: how something done from the
  *  peek it opened went (Peek.tsx). */
-export async function windowToast(label: string, message: string): Promise<void> {
+export async function windowToast(label: string, said: ToastAsked): Promise<void> {
   if (!inTauri) return;
-  await emitTo(label, 'toast', message);
+  await emitTo(label, 'toast', said);
 }
 
 /** Calls `cb` with what another window asks this one to say as a toast. */
-export function onWindowToast(cb: (message: string) => void): () => void {
+export function onWindowToast(cb: (said: ToastAsked) => void): () => void {
   return onWindowEvent('toast', cb);
 }
 

@@ -5,7 +5,7 @@
 
 import { openConfig, spendReset, stopTraining } from './api';
 import * as menus from './menus';
-import { errorText, type Report } from './report';
+import { errorText, reportHow, type Report } from './report';
 import { afterStop } from './training';
 
 /** `track` shows that work is under way while it takes a moment. */
@@ -21,15 +21,14 @@ export function accountActsOf({ report, track }: { report: Report; track: <T>(la
     track(`Turning off training for ${account}…`, stopTraining(account)).then(
       (after) => {
         const why = afterStop(after);
-        if (why) report.error(why);
-        else report.info(`Training is off for ${account}.`);
+        reportHow(report, why ?? `Training is off for ${account}.`, !!why);
       },
       (e: unknown) => report.error(errorText(e)),
     );
   };
   const resetLimits = (account: string, credit?: string) => {
     track(`Resetting ${account}’s limits…`, spendReset(account, credit)).then(
-      (used) => (used.reset ? report.info : report.error)(used.message),
+      (used) => reportHow(report, used.message, !used.reset),
       (e: unknown) => report.error(errorText(e)),
     );
   };

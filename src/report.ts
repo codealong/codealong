@@ -16,6 +16,12 @@ export interface Report {
   busy?: <T>(label: string, work: Promise<T>) => Promise<T>;
 }
 
+/** Says how something went where the one message can be either: a summary of several, say, some of
+ *  which failed. */
+export function reportHow(report: Report, message: string, wrong: boolean): void {
+  (wrong ? report.error : report.info)(message);
+}
+
 /** The window's `Report`, for what's deep inside it and has no other way to say how a click went:
  *  a file a conversation names (fileActions.tsx). The main window gives its toasts (App.tsx).
  *  Where nothing gives one, what went wrong is said beside what was clicked: the windows that

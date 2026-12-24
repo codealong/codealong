@@ -53,7 +53,7 @@ interface Props {
   lane: Lane;
   onClose: () => void;
   /** Called with what was done, for the window's toast. */
-  onDone: (message: string) => void;
+  onDone: (message: string, wrong?: boolean) => void;
 }
 
 export function DeleteWorktreeDialog({ lane, onClose, onDone }: Props) {
@@ -81,7 +81,7 @@ export function DeleteWorktreeDialog({ lane, onClose, onDone }: Props) {
     try {
       const r = await deleteWorktree(lane.id, false, ready.lost.stamp);
       if (r.removed) {
-        onDone(r.message);
+        onDone(r.message, r.noted);
         onClose();
         return;
       }
