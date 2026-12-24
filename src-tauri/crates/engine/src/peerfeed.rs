@@ -688,8 +688,10 @@ impl Outbox {
             self.usage = Some(snap.usage_hash);
         }
         // A new connection, resumed or not, starts with the whole list: its other side's copy
-        // could be any age.
-        if self.knows_prs && self.prs != Some(snap.prs_hash) {
+        // could be any age. While this machine's first GitHub poll is still running, omit `prs`
+        // so peers keep what they cached from before a restart instead of seeing an empty or
+        // partial startup list.
+        if self.knows_prs && !snap.device.prs_loading && self.prs != Some(snap.prs_hash) {
             msg.prs = Some(snap.prs.clone());
             self.prs = Some(snap.prs_hash);
         }
@@ -1194,7 +1196,7 @@ mod tests {
     }
 
     fn info(name: &str) -> DeviceInfo {
-        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, shares: None, offload_only: false, load: None }
+        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, prs_loading: false, shares: None, offload_only: false, load: None }
     }
 
     #[test]
@@ -2041,5 +2043,71 @@ mod tests {
         let old_page = map_remote_archived_page("mini", &tag, sender_idx.query(&scoped_old), map_lane);
         assert_eq!(old_page.total, 0);
         assert!(old_page.items.is_empty());
+    }
+
+    #[test]
+    fn outbox_withholds_prs_while_prs_loading_and_sends_once_ready() {
+        let mut pr1: crate::model::PrItem = serde_json::from_value(serde_json::json!({
+            "key": "northwind/app#7",
+            "repoSlug": "northwind/app",
+            "repo": "app",
+            "project": "Northwind",
+            "number": 7,
+            "title": "Fix queue",
+            "url": "https://github.com/northwind/app/pull/7",
+            "state": "open",
+            "author": "sam",
+            "mine": false,
+            "reviewRequested": true,
+            "head": "fix-queue",
+            "base": "main",
+            "checks": { "passed": 1, "failed": 0, "pending": 0, "skipped": 0, "failing": [] },
+            "merge": "clean",
+            "additions": 1,
+            "deletions": 0,
+            "changedFiles": 1,
+            "createdAt": 1,
+            "updatedAt": 10,
+            "mergedAt": null,
+            "closedAt": null,
+            "lanes": [],
+            "sessions": []
+        }))
+        .unwrap();
+        pr1.shared_review.would = true;
+
+        let knows = codealong_peer::proto::KNOWS.map(String::from);
+        let ready_board = Board { generated_at: 100, prs: vec![pr1.clone()], lanes: vec![lane("/a", vec![])], ..Board::default() };
+        let mut out_before = Outbox::for_device(&knows);
+        let mut replica = Replica::default();
+        replica.apply(out_before.next(&snapshot(&ready_board, info("Studio"))).unwrap());
+        assert_eq!(replica.prs.len(), 1);
+
+        // Resumed connection after restart: Studio hasn't finished its first GitHub poll yet, so
+        // its board has no PRs and `prs_loading` is true. Outbox omits `prs`, keeping cached PRs.
+        let mut out_resumed = Outbox::for_device(&knows);
+        out_resumed.resume(replica.have());
+        let startup_board = Board { generated_at: 200, prs: vec![], lanes: vec![lane("/a", vec![])], ..Board::default() };
+        let loading_info = DeviceInfo { prs_loading: true, ..info("Studio") };
+        let msg = out_resumed.next(&snapshot(&startup_board, loading_info.clone())).unwrap();
+        assert!(!msg.full && msg.prs.is_none() && msg.device.as_ref().is_some_and(|d| d.prs_loading));
+        replica.apply(msg);
+        assert_eq!(replica.prs.len(), 1, "resumed feed during startup must not wipe cached PRs");
+
+        // Full connection after restart (e.g., after a READS bump): `full: true` with `prs: None`
+        // and `prs_loading: true` also preserves cached PRs until the first GitHub poll finishes.
+        let mut out_full = Outbox::for_device(&knows);
+        let full_loading = out_full.next(&snapshot(&startup_board, loading_info)).unwrap();
+        assert!(full_loading.full && full_loading.prs.is_none());
+        replica.apply(full_loading);
+        assert_eq!(replica.prs.len(), 1, "full feed during startup must preserve cached PRs");
+
+        // Once the first GitHub poll completes (`prs_loading: false`), Outbox sends the full PR
+        // list (including an empty list if all PRs really closed).
+        let after_poll = Board { generated_at: 300, prs: vec![], lanes: vec![lane("/a", vec![])], ..Board::default() };
+        let done_msg = out_full.next(&snapshot(&after_poll, info("Studio"))).unwrap();
+        assert_eq!(done_msg.prs.as_ref().map(Vec::len), Some(0));
+        replica.apply(done_msg);
+        assert!(replica.prs.is_empty(), "empty list replaces cached PRs once first poll finishes");
     }
 }

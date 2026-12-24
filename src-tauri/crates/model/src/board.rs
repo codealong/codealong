@@ -37,6 +37,10 @@ pub struct Board {
     /// view's boardLists.ts `prsRead`).
     #[serde(default)]
     pub github_polled: bool,
+    /// True while the engine is still starting or waiting for its first GitHub poll to end so
+    /// peer feeds hold off on publishing an empty or partial PR list (not sent to windows).
+    #[serde(skip)]
+    pub github_prs_loading: bool,
     /// When each repo's PRs here were last as GitHub had them, by slug (`GhPoll::current`): a
     /// repo whose read fails, or is still on its way, keeps its earlier time, and one polled but
     /// never read has none.
@@ -306,6 +310,7 @@ impl Board {
             loading: self.loading,
             github_at: self.github_at,
             github_polled: self.github_polled,
+            github_prs_loading: self.github_prs_loading,
             github_current: self.github_current.clone(),
             usage: self.usage.clone(),
             training: self.training.clone(),

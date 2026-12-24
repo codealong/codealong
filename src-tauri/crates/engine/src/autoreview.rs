@@ -895,14 +895,19 @@ pub enum Job {
     /// its tab (`close_unseen`). Its PR may no longer be listed. It holds no place among the PR's
     /// jobs, and nothing waits on how it went.
     Close { key: String, session: String, at: i64 },
+    /// An automatic round of the PR `key` (`pr_key`) gave way to another machine (`ELSEWHERE`):
+    /// stop the turn of its reviewer in `session` if it is still running this review turn and has
+    /// not been taken up or written in by the user (`cancel_review`). Holds no place among the
+    /// PR's jobs, and nothing waits on how it went.
+    Cancel { key: String, session: String, asked_at: i64, max_since: i64 },
 }
 
 impl Job {
-    /// The PR it's for; none for a close, which is never told how it went (`told`).
+    /// The PR it's for; none for a close or cancel, which are never told how they went (`told`).
     fn pr(&self) -> Option<&PrItem> {
         match self {
             Job::Review { pr, .. } | Job::Read { pr, .. } | Job::CarryOn { pr, .. } | Job::Verify { pr, .. } | Job::Post { pr, .. } | Job::Send { pr, .. } | Job::SendHeld { pr, .. } | Job::Submit { pr, .. } | Job::Allow { pr, .. } => Some(pr),
-            Job::Close { .. } => None,
+            Job::Close { .. } | Job::Cancel { .. } => None,
         }
     }
 }
@@ -1214,7 +1219,6 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
         .max_by(|a, b| a.0.cmp(&b.0));
     let sticky_key = sticky.map(|(_, k)| k);
     let sticky_done = sticky.map(|((at, _), _)| at);
-    let asked = pr.requested_at.unwrap_or(pr.updated_at);
     let mut line: Vec<((bool, (bool, Rank, LoadLevel, &str)), Option<&'a Machine>)> = seats
         .iter()
         .filter(eligible)
@@ -1225,7 +1229,7 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
         machines
             .others
             .iter()
-            .filter(|m| m.around(now) && m.rank.runs_locally() && m.pr(&pr.key).is_none() && shared::place(m.rank, m.load, &m.key) < mine_place && now - asked < LISTS_WITHIN_MS)
+            .filter(|m| m.around(now) && m.rank.runs_locally() && shared::place(m.rank, m.load, &m.key) < mine_place && waits_for_peer(pr, m, tried, now))
             .map(|m| ((true, shared::place(m.rank, m.load, &m.key)), Some(m))),
     );
     line.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1237,6 +1241,31 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
     line[k % line.len()].1.map(shown)
 }
 
+/// Whether a higher-ranked machine `m` that isn't already eligible for `pr` should still be waited
+/// for: it hasn't listed `pr` yet (within `LISTS_WITHIN_MS`, or while its first GitHub poll is
+/// still running), or its card still reflects `pr` before it became reviewable (still `Draft`
+/// while `pr` is ready, or `!review_requested` while `pr` now requests your review) and it hasn't
+/// tried this commit.
+fn waits_for_peer(pr: &PrItem, m: &Machine, tried: impl Fn(&SharedReview) -> bool, now: i64) -> bool {
+    let Some(c) = m.pr(&pr.key) else {
+        let asked = pr.requested_at.unwrap_or(pr.updated_at);
+        return m.prs_loading || now - asked < LISTS_WITHIN_MS;
+    };
+    let Some(said) = c.shared_review.as_ref() else { return false };
+    if said.would || tried(said) {
+        return false;
+    }
+    if pr.state != PrState::Draft && c.state == PrState::Draft {
+        let ready_at = pr.updated_at.max(pr.requested_at.unwrap_or(0));
+        return now - ready_at < LISTS_WITHIN_MS;
+    }
+    if !pr.mine && pr.review_requested && !c.review_requested && c.state.is_open() {
+        let asked = pr.requested_at.unwrap_or(pr.updated_at);
+        return now - asked < LISTS_WITHIN_MS;
+    }
+    false
+}
+
 /// What this machine's reviews of a PR come to, for which of your machines reviews it
 /// (`reviewer_of`): worked out the same way here from its own reviews and there from its card
 /// (peerfeed.rs). `head` is the commit the PR is at, `would` whether this machine reviews it by
@@ -1244,6 +1273,10 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
 fn shared_review(t: Option<&Tracked>, head: &str, would: bool) -> SharedReview {
     // A review another machine wrote, kept here for a PR of yours (`Round::from`), is that one's.
     let rounds: Vec<&Round> = t.map(|t| t.rounds.iter().filter(|r| r.from.is_none()).collect()).unwrap_or_default();
+    // A round recorded only because `posted_already` found another machine's comment on GitHub
+    // (`parts.is_empty() && comment.is_some()`) ran no reviewer session here, so it still marks
+    // its commit done but must not claim stickiness (`last_done`) for future commits.
+    let found_posted = |r: &&Round| r.parts.is_empty() && r.comment.is_some();
     SharedReview {
         would,
         round: rounds.iter().rev().find(|r| r.head == head).map(|r| Claim {
@@ -1253,7 +1286,7 @@ fn shared_review(t: Option<&Tracked>, head: &str, would: bool) -> SharedReview {
             reply_at: Some(r.reply_at.unwrap_or(r.at)),
             written: Some(matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)),
         }),
-        last_done: rounds.iter().rev().find(|r| claim_state(r.stage, false) == ClaimState::Done).map(|r| r.ended_at.unwrap_or(r.at)),
+        last_done: rounds.iter().rev().find(|r| claim_state(r.stage, false) == ClaimState::Done && !found_posted(r)).map(|r| r.ended_at.unwrap_or(r.at)),
         submitted: t.and_then(submitted_for_you),
         ..SharedReview::default()
     }
@@ -1733,7 +1766,7 @@ impl Reviewer {
             }
             (Job::Submit { .. }, _) => {}
             // Never told (above).
-            (Job::Close { .. }, _) => {}
+            (Job::Close { .. } | Job::Cancel { .. }, _) => {}
             // Allowed or not, what it waits on is looked at again only after a while: what's
             // left to you stays until you answer it, and is noted as left, so a round that makes
             // way for new commits does so rather than offer it again (`next`).
@@ -1909,6 +1942,7 @@ mod tests {
                 Job::Submit { pr, head, verdict, text, .. } => format!("{} {} {}{}", verdict.verb(), pr.number, short(head), text.as_deref().map(|t| format!(" saying {t:?}")).unwrap_or_default()),
                 Job::Allow { pr, session } => format!("allow {} in {session}", pr.number),
                 Job::Close { key, session, .. } => format!("close {key} {session}"),
+                Job::Cancel { key, session, .. } => format!("cancel {key} {session}"),
             })
             .collect()
     }
@@ -4850,7 +4884,7 @@ mod tests {
         };
         let prs = cards.into_iter().map(|(p, would, r)| PrItem { shared_review: said(would, r.as_ref()), auto_review: r, ..p }).collect();
         let prs = crate::peerfeed::pr_cards(&Board { generated_at: NOW, prs, ..Board::default() });
-        Machine { key: STUDIO.into(), name: "Studio".into(), rank, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs, schedules: Default::default() }
+        Machine { key: STUDIO.into(), name: "Studio".into(), rank, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs, schedules: Default::default(), prs_loading: false }
     }
 
     /// A machine's round of commit `head` at `stage`, from `at`.
@@ -5337,7 +5371,7 @@ mod tests {
         let first = studio(Rank::Backup, vec![(fresh.clone(), true, round("reviewing", HEAD, NOW - 600_000))]);
         let b = shown(&r, vec![first.clone()]);
         assert_eq!(b.prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), Some("Studio"));
-        assert!(r.due(&b, &cfg, NOW).is_empty());
+        assert_eq!(kinds(&r.due(&b, &cfg, NOW)), [format!("cancel o/r#7 {S}")]);
         let last = r.store.prs["o/r#7"].rounds.last().unwrap();
         assert_eq!((last.stage, last.note.as_deref()), (ReviewStage::Failed, Some(ELSEWHERE)));
         // Its card shows the other machine's, which nothing here starts again.
@@ -5438,7 +5472,7 @@ mod tests {
     fn seen(key: &str, name: &str, rank: Rank, store: &Store, p: &PrItem) -> Machine {
         let mut prs = vec![p.clone()];
         apply(&mut prs, store, &on(), &Default::default(), &Default::default(), &checkout(), &Machines::default(), NOW);
-        Machine { key: key.into(), name: name.into(), rank, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: crate::peerfeed::pr_cards(&Board { generated_at: NOW, prs, ..Board::default() }), schedules: Default::default() }
+        Machine { key: key.into(), name: name.into(), rank, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: crate::peerfeed::pr_cards(&Board { generated_at: NOW, prs, ..Board::default() }), schedules: Default::default(), prs_loading: false }
     }
 
     fn checkout() -> Vec<Lane> {
@@ -5617,7 +5651,7 @@ mod tests {
             assert_eq!(prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), Some("Laptop"));
             let cards = crate::peerfeed::pr_cards(&Board { generated_at: after, prs, ..Board::default() });
             assert!(cards[0].auto_review.is_none(), "peerfeed omits remote auto_review after handoff");
-            Machine { key: STUDIO.into(), name: "Studio".into(), rank: Rank::First, load: None, online: true, last_seen: Some(after), fed_at: Some(after), prs: cards, schedules: Default::default() }
+            Machine { key: STUDIO.into(), name: "Studio".into(), rank: Rank::First, load: None, online: true, last_seen: Some(after), fed_at: Some(after), prs: cards, schedules: Default::default(), prs_loading: false }
         };
         let mut reply_backup = Reviewer::default();
         let mut reply_board = board(vec![replied.clone()], vec![]);
@@ -5656,6 +5690,7 @@ mod tests {
             fed_at: Some(after),
             prs: crate::peerfeed::pr_cards(&Board { generated_at: after, prs: owner_board.prs.clone(), ..Board::default() }),
             schedules: Default::default(),
+            prs_loading: false,
         };
         let mut backup_board = board(vec![p.clone()], vec![]);
         backup_board.lanes[0].repo_slug = Some("o/r".into());
@@ -5743,7 +5778,7 @@ mod tests {
         assert!(r_solo.due(&solo, &both, NOW).is_empty());
 
         // Another peer does not wait LISTS_WITHIN_MS for a Never machine that hasn't listed the PR.
-        let never_blind = Machine { key: STUDIO.into(), name: "Book".into(), rank: Rank::Never, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: vec![], schedules: Default::default() };
+        let never_blind = Machine { key: STUDIO.into(), name: "Book".into(), rank: Rank::Never, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: vec![], schedules: Default::default(), prs_loading: false };
         assert_eq!(named(reviewer(&PrItem { requested_at: Some(NOW - 10_000), ..ext_pr }, None, true, &machines(Rank::Backup, vec![never_blind]), NOW)), None);
     }
 
@@ -6390,5 +6425,193 @@ mod tests {
         // An in-flight manual `send_now` (`sending_by_hand`) does protect it from eviction.
         r.sending_by_hand.insert("o/r#7".into());
         assert!(r.stale_queued_reviews(&b2, &queued).is_empty());
+    }
+
+    #[test]
+    fn backup_waits_for_higher_ranked_peer_with_stale_draft_or_unrequested_card() {
+        let theirs = Some(("Studio".to_string(), None));
+
+        // 1. Draft -> Ready transition: requested hours ago while Draft, marked Ready 15 s ago.
+        //    Studio still lists it as Draft with `would: false` until its next 60 s GitHub poll.
+        let ready = PrItem { state: PrState::Open, review_requested: true, requested_at: Some(NOW - 3 * 60 * 60_000), updated_at: NOW - 15_000, ..pr(7, HEAD) };
+        let studio_draft = studio(Rank::First, vec![(PrItem { state: PrState::Draft, ..ready.clone() }, false, None)]);
+        assert_eq!(named(reviewer(&ready, None, true, &machines(Rank::Backup, vec![studio_draft.clone()]), NOW)), theirs, "backup waits while peer still sees Draft");
+        // Once Studio catches up to Open and still says `would: false` (e.g. reviews off / no checkout), backup takes it immediately.
+        let studio_opted_out = studio(Rank::First, vec![(ready.clone(), false, None)]);
+        assert_eq!(named(reviewer(&ready, None, true, &machines(Rank::Backup, vec![studio_opted_out]), NOW)), None);
+        // If Studio never updates, backup takes over after LISTS_WITHIN_MS from when it became Ready.
+        assert_eq!(named(reviewer(&ready, None, true, &machines(Rank::Backup, vec![studio_draft.clone()]), NOW - 15_000 + LISTS_WITHIN_MS)), None);
+        // First never waits for Backup.
+        let backup_draft = Machine { rank: Rank::Backup, ..studio_draft };
+        assert_eq!(named(reviewer(&ready, None, true, &machines(Rank::First, vec![backup_draft]), NOW)), None);
+
+        // 2. Open, unrequested -> ReviewRequested 20 s ago: Studio still lists it with `review_requested: false, would: false`.
+        let newly_requested = PrItem { state: PrState::Open, review_requested: true, requested_at: Some(NOW - 20_000), updated_at: NOW - 20_000, ..pr(7, HEAD) };
+        let studio_unrequested = studio(Rank::First, vec![(PrItem { review_requested: false, requested_at: None, ..newly_requested.clone() }, false, None)]);
+        assert_eq!(named(reviewer(&newly_requested, None, true, &machines(Rank::Backup, vec![studio_unrequested.clone()]), NOW)), theirs, "backup waits while peer still sees !review_requested");
+        assert_eq!(named(reviewer(&newly_requested, None, true, &machines(Rank::Backup, vec![studio_unrequested]), NOW - 20_000 + LISTS_WITHIN_MS)), None);
+
+        // 3. Peer already saw PR merged (`!c.state.is_open()`) or already tried (`Failed`) this commit: never wait.
+        let studio_merged = studio(Rank::First, vec![(PrItem { state: PrState::Merged, merged_at: Some(NOW - 5_000), review_requested: false, ..newly_requested.clone() }, false, None)]);
+        assert_eq!(named(reviewer(&newly_requested, None, true, &machines(Rank::Backup, vec![studio_merged]), NOW)), None);
+        let studio_tried = studio(Rank::First, vec![(PrItem { state: PrState::Draft, ..ready.clone() }, false, round("failed", HEAD, NOW - 10_000))]);
+        assert_eq!(named(reviewer(&ready, None, true, &machines(Rank::Backup, vec![studio_tried]), NOW)), None);
+
+        // 4. Own PR moving Draft -> Ready: backup waits while higher-ranked peer still sees Draft.
+        let own_ready = PrItem { state: PrState::Open, updated_at: NOW - 15_000, requested_at: None, ..mine(7, HEAD) };
+        let studio_own_draft = studio(Rank::First, vec![(PrItem { state: PrState::Draft, ..own_ready.clone() }, false, None)]);
+        assert_eq!(named(reviewer(&own_ready, None, true, &machines(Rank::Backup, vec![studio_own_draft]), NOW)), theirs);
+    }
+
+    #[test]
+    fn backup_waits_while_peer_is_still_loading_prs_and_takes_over_after_take_over_ms() {
+        let old_pr = PrItem { requested_at: Some(NOW - LISTS_WITHIN_MS - 60_000), updated_at: NOW - LISTS_WITHIN_MS - 60_000, ..pr(7, HEAD) };
+        let loading_studio = Machine { prs_loading: true, ..studio(Rank::First, vec![]) };
+        // PR is older than LISTS_WITHIN_MS, yet Studio is still completing its first GitHub poll.
+        assert_eq!(named(reviewer(&old_pr, None, true, &machines(Rank::Backup, vec![loading_studio.clone()]), NOW)), Some(("Studio".into(), None)));
+        // Once Studio finishes loading with no card for the PR, backup takes it immediately.
+        let loaded_empty = Machine { prs_loading: false, ..loading_studio.clone() };
+        assert_eq!(named(reviewer(&old_pr, None, true, &machines(Rank::Backup, vec![loaded_empty]), NOW)), None);
+        // Even if `prs_loading` stayed stuck, TAKE_OVER_MS still hands off to the backup.
+        assert_eq!(named(reviewer(&old_pr, None, true, &machines(Rank::Backup, vec![loading_studio]), NOW - LISTS_WITHIN_MS - 60_000 + TAKE_OVER_MS)), None);
+    }
+
+    #[test]
+    fn posted_already_round_marks_commit_done_without_claiming_stickiness() {
+        // Studio actually reviewed HEAD at NOW - 600_000; Backup discovered Studio's comment later
+        // via `posted_already` (`parts: []`, `comment: Some(url)` at NOW - 300_000).
+        let mut r_backup = Reviewer::default();
+        let p_head = pr(7, HEAD);
+        let job = Job::Review { pr: p_head.clone(), head: HEAD.into(), since: None, prev_diff_hash: None, seat: named_seat("", "", "", None), by_hand: false };
+        r_backup.told(&job, Went::Posted("https://github.com/o/r/pull/7#issuecomment-1".into()), NOW - 300_000).unwrap();
+
+        // On HEAD itself, the round still records Done so nobody re-reviews HEAD.
+        let said_head = shared_review(r_backup.store.prs.get("o/r#7"), HEAD, true);
+        assert_eq!(said_head.round.as_ref().map(|c| c.state), Some(ClaimState::Done));
+        assert_eq!(said_head.last_done, None, "posted_already round ran no reviewer here and must not claim stickiness");
+
+        // When NEXT arrives, Studio remains sticky (its real review at NOW - 600_000 beats None) on both machines.
+        let p_next = pr(7, NEXT);
+        let studio_real = reviews(vec![Round {
+            parts: vec![Part { state: PartState::Done, review: Some("LGTM\nVerdict: approve".into()), ..started(AUTO, S, NOW - 610_000) }],
+            comment: Some("https://github.com/o/r/pull/7#issuecomment-1".into()),
+            ..Round::new(HEAD, ReviewStage::Posted, NOW - 600_000)
+        }]);
+        assert_eq!(whose(LAPTOP, Rank::Backup, &r_backup.store, vec![seen(STUDIO, "Studio", Rank::First, &studio_real, &p_next)], &p_next), Some("Studio".into()));
+        assert_eq!(whose(STUDIO, Rank::First, &studio_real, vec![seen(LAPTOP, "Laptop", Rank::Backup, &r_backup.store, &p_next)], &p_next), None);
+    }
+
+    #[test]
+    fn still_for_review_rejects_elsewhere_and_stale_board_does_not_abort_new_round() {
+        let mut cfg = Config::default();
+        cfg.reviews = on();
+        let lanes = || vec![Lane { repo_slug: Some("o/r".into()), ..fixtures::lane("/r", vec![session(Status::Working, NOW)]) }];
+        let fresh = PrItem { requested_at: Some(NOW - 900_000), updated_at: NOW - 900_000, ..pr(7, HEAD) };
+        let studio_first = studio(Rank::First, vec![(fresh.clone(), true, round("reviewing", HEAD, NOW - 600_000))]);
+
+        // 1. `still_for_review` bails on automatic rounds once another machine claims the PR, but
+        //    still permits explicit `by_hand` reviews.
+        let mut prs = vec![fresh.clone()];
+        apply(&mut prs, &Store::default(), &cfg.reviews, &Default::default(), &Default::default(), &lanes(), &machines(Rank::Backup, vec![studio_first.clone()]), NOW);
+        assert_eq!(prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), Some("Studio"));
+        let claimed_board = Board { prs, lanes: lanes(), github_login: Some("gwen".into()), machines: std::sync::Arc::new(machines(Rank::Backup, vec![studio_first.clone()])), ..Board::default() };
+        assert!(execute::still_for_review(&claimed_board, &cfg, &fresh.key, HEAD, false, NOW).is_none());
+        assert!(execute::still_for_review(&claimed_board, &cfg, &fresh.key, HEAD, true, NOW).is_some());
+
+        // 2. A stale board composed before `engine.reviewed()` reloaded the newly recorded round
+        //    (`pr.shared_review.round == None`) must not abort the round as ELSEWHERE.
+        let mut r = Reviewer::default();
+        let mut solo_prs = vec![fresh.clone()];
+        apply(&mut solo_prs, &r.store, &cfg.reviews, &Default::default(), &Default::default(), &lanes(), &Machines::default(), NOW - 1_000);
+        let solo_board = Board { prs: solo_prs, lanes: lanes(), github_login: Some("gwen".into()), ..Board::default() };
+        let start = r.due(&solo_board, &cfg.reviews, NOW - 1_000).pop().unwrap();
+        r.told(&start, Went::Started(vec![started(AUTO, S, NOW - 500)]), NOW).unwrap();
+        // Feed `claimed_board` (which has `shared_review.round == None`, as if composed before `reviewed()`):
+        assert!(r.due(&claimed_board, &cfg.reviews, NOW - 10).is_empty(), "stale board without our UnderWay claim must not abort round");
+        assert_eq!(r.store.prs["o/r#7"].rounds.last().unwrap().stage, ReviewStage::Reviewing);
+
+        // Once the board IS composed with our round recorded, Studio's earlier UnderWay still wins
+        // cleanly, ends our round ELSEWHERE, emits Job::Cancel, and keeps `t.sessions` for reuse.
+        let mut fresh_prs = vec![fresh.clone()];
+        apply(&mut fresh_prs, &r.store, &cfg.reviews, &Default::default(), &Default::default(), &lanes(), &machines(Rank::Backup, vec![studio_first]), NOW + 50);
+        let fresh_board = Board { prs: fresh_prs, lanes: lanes(), github_login: Some("gwen".into()), ..Board::default() };
+        let jobs = r.due(&fresh_board, &cfg.reviews, NOW + 50);
+        assert_eq!(kinds(&jobs), [format!("cancel o/r#7 {S}")]);
+        let round_after = r.store.prs["o/r#7"].rounds.last().unwrap();
+        assert_eq!((round_after.stage, round_after.note.as_deref()), (ReviewStage::Failed, Some(ELSEWHERE)));
+        assert_eq!(r.store.prs["o/r#7"].sessions.get(AUTO).map(String::as_str), Some(S), "session remains kept for the PR's next round");
+        // Next round (`seat_in`) still reuses the cancelled session (not treated as errored).
+        let idle_board = Board { lanes: vec![Lane { repo_slug: Some("o/r".into()), ..fixtures::lane("/r", vec![session(Status::Idle, NOW + 100)]) }], ..Board::default() };
+        assert_eq!(seat_in(&cfg.reviews, r.store.prs.get("o/r#7"), &idle_board, &pr(7, NEXT), NOW + 200).session.as_deref(), Some(S));
+
+        // 3. A manual (`by_hand: true`) round never gives way or emits Job::Cancel.
+        let mut manual = Reviewer::default();
+        let manual_job = Job::Review { pr: fresh.clone(), head: HEAD.into(), since: None, prev_diff_hash: None, seat: named_seat("", "", "", None), by_hand: true };
+        manual.told(&manual_job, Went::Started(vec![started(AUTO, S, NOW - 500)]), NOW).unwrap();
+        let mut manual_prs = vec![fresh];
+        apply(&mut manual_prs, &manual.store, &cfg.reviews, &Default::default(), &Default::default(), &lanes(), &machines(Rank::Backup, vec![studio(Rank::First, vec![(pr(7, HEAD), true, round("reviewing", HEAD, NOW - 600_000))])]), NOW + 50);
+        let manual_board = Board { prs: manual_prs, lanes: lanes(), github_login: Some("gwen".into()), ..Board::default() };
+        assert!(manual.due(&manual_board, &cfg.reviews, NOW + 50).is_empty());
+        assert_eq!(manual.store.prs["o/r#7"].rounds.last().unwrap().stage, ReviewStage::Reviewing);
+    }
+
+    #[test]
+    fn cancel_guards_protect_taken_up_user_prompted_and_moved_on_sessions() {
+        let lane = fixtures::lane("/northwind/app", vec![]);
+        let asked_at = NOW;
+        let max_since = NOW + 2_000;
+        let review_session = || Session {
+            status: Status::Working,
+            live: true,
+            last_prompt: Some("Review pull request #7 in northwind/app, “Fix queue” (https://github.com/northwind/app/pull/7)".into()),
+            last_prompt_at: asked_at + 500,
+            input_at: Some(asked_at + 500),
+            helper: Some(crate::model::Helper { pr: Some("northwind/app#7".into()), yours: false, ..Default::default() }),
+            ..fixtures::session(S)
+        };
+
+        // Unattended automatic review turn for this PR: allowed.
+        let ok = review_session();
+        assert!(execute::can_cancel_review_on_board(&lane, &ok, "northwind/app#7"));
+        assert!(execute::can_cancel_non_hosted(&lane, &ok, "northwind/app#7", asked_at, max_since));
+
+        // Follow-up review prompt (`again_prompt`) and `CARRY_ON`, both stripped past Codealong's
+        // header (as Claude/Codex/OpenCode readers store `last_prompt`, leaving `last_prompt_at`
+        // at round 1 while updating `input_at`) and with the header attached: allowed.
+        let followup_stripped = Session {
+            last_prompt: Some("#7 “Fix queue” has new commits since you reviewed 1111111: it's at 2222222 now.".into()),
+            last_prompt_at: asked_at - 3_600_000,
+            input_at: Some(asked_at + 500),
+            ..review_session()
+        };
+        assert!(execute::can_cancel_non_hosted(&lane, &followup_stripped, "northwind/app#7", asked_at, max_since));
+        let followup = Session { last_prompt: Some(crate::send::by_codealong("#7 “Fix queue” has new commits since you reviewed 1111111: it's at 2222222 now.")), ..review_session() };
+        assert!(execute::can_cancel_non_hosted(&lane, &followup, "northwind/app#7", asked_at, max_since));
+        let carry = Session { last_prompt: Some(crate::start::CARRY_ON.into()), last_prompt_at: asked_at - 3_600_000, input_at: Some(asked_at + 500), ..review_session() };
+        assert!(execute::can_cancel_non_hosted(&lane, &carry, "northwind/app#7", asked_at, max_since));
+
+        // Taken up (`yours: true`) or made own (`helper: None`) or helper of a different PR: refused.
+        let mut yours = review_session();
+        yours.helper.as_mut().unwrap().yours = true;
+        assert!(!execute::can_cancel_review_on_board(&lane, &yours, "northwind/app#7"));
+        assert!(!execute::can_cancel_review_on_board(&lane, &Session { helper: None, ..review_session() }, "northwind/app#7"));
+        let mut other_pr = review_session();
+        other_pr.helper.as_mut().unwrap().pr = Some("northwind/app#8".into());
+        assert!(!execute::can_cancel_review_on_board(&lane, &other_pr, "northwind/app#7"));
+
+        // Queued user/follow-up message, user-typed prompt (even mentioning `#7`), out-loud/given words, or another PR's follow-up: refused.
+        let mut queued = review_session();
+        queued.queued.push(crate::model::QueuedMessage { id: "q1".into(), text: "Also check tests".into(), at: asked_at + 1_000, said: None, from: None, from_key: None, from_side: None, fyi: false, own: None });
+        assert!(!execute::can_cancel_review_on_board(&lane, &queued, "northwind/app#7"));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt: Some("Actually refactor the auth module".into()), ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt: Some("#7 looks wrong, check auth".into()), ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt: Some(crate::glance::out_loud("Review pull request #7 in northwind/app,")), ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt: Some(crate::send::by_codealong("#8 “Other” has new commits")), ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt: None, ..review_session() }, "northwind/app#7", asked_at, max_since));
+
+        // Later external input (`input_at`), later turn (`last_prompt_at`), or ended turn: refused.
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { input_at: Some(max_since + 120_000), ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt_at: max_since + 120_000, ..review_session() }, "northwind/app#7", asked_at, max_since));
+        assert!(!execute::can_cancel_non_hosted(&lane, &Session { status: Status::Idle, ..review_session() }, "northwind/app#7", asked_at, max_since));
     }
 }

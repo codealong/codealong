@@ -1190,7 +1190,7 @@ fn feed_loop(inner: Arc<Inner>) {
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
             let (shares, offload_only) = automations.to_wire();
-            let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(shares), offload_only, load: board.load.clone() };
+            let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, prs_loading: board.loading || board.github_prs_loading, shares: Some(shares), offload_only, load: board.load.clone() };
             let cfg = (needs_veiled_live || needs_inline_veiled).then(|| inner.config().ok()).flatten();
             let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_veiled_live, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
             let proof = replication::seal(&inner, readers, &snap);
@@ -4381,7 +4381,7 @@ mod tests {
             let snap_legacy_only = peerfeed::snapshot_with_archived_for(
                 &host_board.lock().unwrap(),
                 &crate::archived::ArchivedIndex::default(),
-                DeviceInfo { name: "Host".into(), app: APP.into(), remote_control: true, loading: false, shares: None, offload_only: false, load: None },
+                DeviceInfo { name: "Host".into(), app: APP.into(), remote_control: true, loading: false, prs_loading: false, shares: None, offload_only: false, load: None },
                 false,
                 false,
                 true,

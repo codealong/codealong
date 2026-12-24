@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn machine(key: &str, name: &str, rank: Rank, online: bool, list: Vec<SharedSchedule>) -> Machine {
-        Machine { key: key.into(), name: name.into(), rank, load: None, online, last_seen: online.then_some(NOW), fed_at: online.then_some(NOW), prs: Vec::new(), schedules: Shared { list, gone: Vec::new() } }
+        Machine { key: key.into(), name: name.into(), rank, load: None, online, last_seen: online.then_some(NOW), fed_at: online.then_some(NOW), prs: Vec::new(), schedules: Shared { list, gone: Vec::new() }, prs_loading: false }
     }
 
     fn machines(rank: Rank, others: Vec<Machine>) -> Machines {

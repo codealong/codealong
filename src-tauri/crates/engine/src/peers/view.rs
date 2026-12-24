@@ -448,6 +448,7 @@ impl Inner {
                     fed_at: Some(c.fed_at).filter(|t| *t > 0),
                     prs: c.replica.prs.clone(),
                     schedules: c.replica.schedules.clone(),
+                    prs_loading: conn.is_some() && c.replica.device.prs_loading,
                 })
             })
             .collect();

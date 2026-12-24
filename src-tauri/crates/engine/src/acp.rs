@@ -166,6 +166,9 @@ struct Hosted {
     autonomous_at: i64,
     /// The running turn's claim on the prompt it's sending: none between turns.
     turn: Option<Claim>,
+    /// Who started the currently running prompt turn (`start_as`, `adopt_as`, `send_as`), cleared
+    /// when the turn ends or is superseded by queued/steered work.
+    turn_author: Option<QueueAuthor>,
     /// The JSON-RPC id of the in-flight `session/prompt` request once written (`run_turn`), for
     /// server hand-over (`acp/handover.rs`).
     prompt_id: Option<u64>,
@@ -856,6 +859,7 @@ fn start_inner_with_timeout(
     };
     let turn_and_sp = (!prompt.trim().is_empty()).then(|| {
         let turn = begin(&mut hosted);
+        hosted.turn_author = author;
         let sp = queue::StartingPrompt::new(queue::make_as(prompt.to_string(), author), Some(turn.clone()));
         (turn, sp)
     });
@@ -931,7 +935,12 @@ fn adopt_inner(
             if h.running || h.loading > 0 { return Err((anyhow!("It's already starting in Codealong."), true)); }
             let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
             h.loading += 1;
-            (true, was, prompted.then(|| begin(h)))
+            let turn = prompted.then(|| {
+                let t = begin(h);
+                h.turn_author = author;
+                t
+            });
+            (true, was, turn)
         } else {
             let mut hosted = Hosted {
                 account: a.name.clone(), id: id.to_string(), cwd: cwd_s.clone(), loading: 1, adopting: true,
@@ -939,7 +948,11 @@ fn adopt_inner(
                 ..Default::default()
             };
             let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
-            let turn = prompted.then(|| begin(&mut hosted));
+            let turn = prompted.then(|| {
+                let t = begin(&mut hosted);
+                hosted.turn_author = author;
+                t
+            });
             st.sessions.insert(key.clone(), hosted);
             (false, was, turn)
         }
@@ -1225,6 +1238,7 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     let carried_switch_err = h.turn_switch_err.take();
     (h.inherited_switch, h.inherited_applying, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false);
     let turn = begin(h);
+    h.turn_author = author;
     h.turn_switch_err = carried_switch_err;
     if let Some((msg, parts, _)) = held.take() {
         let (deferred_returned, priority) = h.steering.take().map(|s| (s.deferred_returned, s.priority)).unwrap_or_default();
@@ -1435,9 +1449,40 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
+    cancel_with(key, None).map(|_| ())
+}
+
+/// Stops the running turn of `key` only when it is still the prompt turn started by `author`
+/// within `[min_since, max_since]` with no queued or steered follow-up work. Returns `Ok(true)`
+/// when it cancelled the turn, `Ok(false)` when the turn already ended or moved on.
+pub fn cancel_if_authored_turn(key: &str, author: QueueAuthor, min_since: i64, max_since: i64) -> Result<bool> {
+    cancel_with(key, Some((author, min_since, max_since)))
+}
+
+fn cancel_with(key: &str, authored: Option<(QueueAuthor, i64, i64)>) -> Result<bool> {
     let (asked, deferred_close, pause_err) = {
         let sync = lock_turn_sync();
-        let (asked, queue_changed, stopped_turn, deferred_close) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+        let (asked, queue_changed, stopped_turn, deferred_close) = {
+            let mut st = state();
+            if let Some((author, min_since, max_since)) = authored {
+                let matches = st.sessions.get(key).is_some_and(|h| {
+                    h.phase() == Phase::PromptTurn
+                        && h.turn_author == Some(author)
+                        && h.since >= min_since
+                        && h.since <= max_since
+                        && h.teardown == release::TearDown::None
+                        && h.queue.is_empty()
+                        && h.priority_next.is_empty()
+                        && h.steering.is_none()
+                        && h.superseded.is_none()
+                        && h.steer_recovery.is_none()
+                });
+                if !matches {
+                    return Ok(false);
+                }
+            }
+            cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))?
+        };
         let mut pause_err = None;
         if let Some((cancel_id, mark, checked)) = stopped_turn {
             if checked {
@@ -1454,7 +1499,7 @@ pub fn cancel(key: &str) -> Result<()> {
         (asked, deferred_close, pause_err)
     };
     let finish = cancel_finish(key, asked, deferred_close);
-    match pause_err { Some(e) => Err(e), None => finish }
+    match pause_err { Some(e) => Err(e), None => finish.map(|()| true) }
 }
 
 fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(Arc<Agent>, String)>) -> Result<()> {
@@ -1518,6 +1563,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         });
         h.autonomous_busy = false;
         h.set_phase(Phase::Idle);
+        h.turn_author = None;
         (h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying, h.turn_switch_err, h.dispatch_idle, h.since) = (None, None, None, None, (None, None), (None, None), None, false, None, false, at);
         let deferred_close = if asked.is_none() { release::claim_deferred_close(st, key, 0) } else { None };
         return Ok((asked, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some())), deferred_close));
@@ -1534,6 +1580,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     // `run_turn_loop` to clear on write success or recover on write failure, and return only
     // prompts still waiting in `h.queue`.
     h.recovering_cut = None;
+    h.turn_author = None;
     h.cancel_gen = h.cancel_gen.wrapping_add(1);
     let queue_changed = queue::return_waiting(h, queue::unread::Ended::Stopped).0;
     if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
@@ -8505,5 +8552,98 @@ done"#,
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn cancel_if_authored_turn_stops_only_matching_codealong_turn_and_keeps_session_reusable() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cancel-authored-review");
+        let log = dir.join("events.log");
+        let script = format!(
+            r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+      ;;
+    *'"method":"session/new"'*)
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-rev\"}}}}"
+      ;;
+    *'"method":"session/prompt"'*)
+      if printf '%s' "$line" | grep -q 'NEXT_ROUND'; then
+        printf 'NEXT\n' >> '{}'
+        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      else
+        printf 'FIRST:%s\n' "$id" >> '{}'
+        pending_id="$id"
+      fi
+      ;;
+    *'"method":"session/cancel"'*)
+      printf 'CANCELLED\n' >> '{}'
+      if [ -n "$pending_id" ]; then
+        echo "{{\"jsonrpc\":\"2.0\",\"id\":$pending_id,\"result\":{{\"stopReason\":\"cancelled\"}}}}"
+        pending_id=""
+      fi
+      ;;
+  esac
+done"#,
+            log.display(),
+            log.display(),
+            log.display(),
+        );
+        let account = "test-cancel-authored-review";
+        let _ag = stand_in(account, &script, &dir);
+        let a = AccountCfg { name: account.into(), harness: "codex".into(), home: dir.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+
+        let asked_at = now_ms();
+        let (key, _) = start_as(&a, &dir, "Review pull request #7 in northwind/app", None, None, Some(QueueAuthor::Codealong), None, None).unwrap();
+        let max_since = now_ms() + 1_000;
+        wait_until("first review prompt written", 10, || std::fs::read_to_string(&log).unwrap_or_default().contains("FIRST:"));
+
+        // Wrong author or wrong timestamp window does not cancel.
+        assert!(!cancel_if_authored_turn(&key, QueueAuthor::User, asked_at, max_since).unwrap());
+        assert!(!cancel_if_authored_turn(&key, QueueAuthor::Codealong, max_since + 10_000, max_since + 20_000).unwrap());
+        assert!(is_running(&key), "mismatched cancel must leave turn running");
+
+        // A queued prompt protects the running turn from cancellation.
+        let queued = send_as(&a, &key, "User follow-up", None, Some(QueueAuthor::User)).unwrap();
+        let qid = queued.queued.expect("queued while running");
+        assert!(!cancel_if_authored_turn(&key, QueueAuthor::Codealong, asked_at, max_since).unwrap());
+        assert!(is_running(&key));
+        unqueue(&key, &qid).unwrap();
+
+        // Matching Codealong turn with empty queue cancels cleanly, leaves no error, and keeps the
+        // session usable for the PR's next round.
+        assert!(cancel_if_authored_turn(&key, QueueAuthor::Codealong, asked_at, max_since).unwrap());
+        wait_until("cancelled turn settles idle", 10, || !is_running(&key));
+        {
+            let st = state();
+            let h = st.sessions.get(&key).expect("session stays hosted");
+            assert_eq!(h.error, None, "cancelled review turn must not leave an error");
+            assert!(h.not_cut_off.is_some() && h.cut_off.is_none());
+            assert!(h.loaded);
+        }
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("CANCELLED"));
+
+        // Follow-up round on the same session runs to completion.
+        send_as(&a, &key, "NEXT_ROUND", None, Some(QueueAuthor::Codealong)).unwrap();
+        wait_until("next round completes", 10, || std::fs::read_to_string(&log).unwrap_or_default().contains("NEXT") && !is_running(&key));
+
+        // A User-authored turn is never cancelled by Codealong's cancel_if_authored_turn.
+        let u_asked = now_ms();
+        send_as(&a, &key, "User prompt in same session", None, Some(QueueAuthor::User)).unwrap();
+        let u_max = now_ms() + 1_000;
+        wait_until("user turn running", 10, || is_running(&key));
+        assert!(!cancel_if_authored_turn(&key, QueueAuthor::Codealong, u_asked, u_max).unwrap());
+        assert!(is_running(&key), "user-authored turn must never be cancelled");
+
+        cancel(&key).unwrap();
+        wait_until("user turn settled", 10, || !is_running(&key));
+        {
+            let mut st = state();
+            st.sessions.remove(&key);
+            st.agents.remove(account);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

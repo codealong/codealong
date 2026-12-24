@@ -975,6 +975,7 @@ fn prep_prompt_steer_with(h: &mut Hosted, ag: AgentLease, direct: Option<HeldPro
     });
     h.steer_recovery = Some((new_turn.clone(), recovery.clone()));
     h.turn = Some(new_turn.clone());
+    h.turn_author = None;
     h.prompt_id = None;
     Some(PromptSteerPrep { ag, session_id: h.id.clone(), prev_turn, prev_prompt_id, prev_since, prev_cancel_gen, prev_steer_recovery, new_turn, recovery, signal_tx, signal_rx })
 }
