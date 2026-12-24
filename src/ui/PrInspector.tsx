@@ -123,6 +123,9 @@ function placeNote({ lane, holds }: PrPlace, prNumber: number, head: string): st
  *  there does. */
 export interface PrDetailsProps {
   item: PrRowItem;
+  /** The board doesn't list it (NamedPr.tsx). What the engine does by the board's own record of a
+   *  PR isn't offered then: Ask, a file in your editor, and Codealong's reviews. */
+  unlisted?: boolean;
   now: number;
   /** The PR's menu, as its row has it: from the ⋯ button on the title's line, below it, and at
    *  the pointer from a right-click on the header (a PR's card, PrCard.tsx, takes one anywhere
@@ -163,8 +166,9 @@ export interface PrDetailsProps {
 
 /** How the PR's changed files open outside the window: as a diff in the editor that opens one,
  *  at a line in yours where a worktree here holds the PR, and on GitHub. */
-function fileOpener(item: PrRowItem, apps: Board['apps'] | undefined, icons: ReturnType<typeof useEditorIcons>, report: Report, since: string | null): FileOpener {
+function fileOpener(item: PrRowItem, allApps: Board['apps'] | undefined, icons: ReturnType<typeof useEditorIcons>, report: Report, since: string | null, unlisted: boolean): FileOpener {
   const { pr } = item;
+  const apps = unlisted ? undefined : allApps;
   const holds = item.places.find((p) => p.holds);
   const diff = apps?.diffEditor ?? null;
   const yours = holds && apps ? { id: apps.editorId, name: apps.editor } : null;
@@ -215,7 +219,7 @@ export function PrInspector({ report, lanes, usage, reviews, back, queue, nowher
   const { pr } = details.item;
   const tabs = usePrTab(pr);
   const [unanswered, setUnanswered] = useState(false);
-  const box = usePrBox(pr, { report, usage, now: details.now });
+  const box = usePrBox(pr, { report, usage, now: details.now, unlisted: details.unlisted });
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">
@@ -254,7 +258,7 @@ function Unread({ error, reading }: { error: string | undefined; reading: string
 
 /** The PR itself: its header with the merge box and where it lives on this Mac, its details when
  *  they're open, then its tabs: its description, its files, your review and everyone's. */
-export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, named, onUnanswered }: PrDetailsProps) {
+export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, named, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
   // Its details, open or not as you left them for every PR.
   const [open, setOpen] = useStored(DETAILS_KEY, flag, false);
@@ -324,7 +328,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
   const changedSince = reviewed && sinceOn && since?.since?.follows ? since.since : null;
   // Its files open in your editor beside where its branch began, or, showing what changed since
   // your review, beside the commit you reviewed, which the files' own words are of.
-  const opener = report && fileOpener(item, apps, icons, report, changedSince ? reviewed : null);
+  const opener = report && fileOpener(item, apps, icons, report, changedSince ? reviewed : null, unlisted);
   const sinceScope = reviewed
     ? {
         commit: reviewed,

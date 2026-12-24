@@ -141,6 +141,15 @@ describe('a PR’s menu in the main window', () => {
     w.current.prMenu(row(fx.prItem({ ...listed, mine: true })));
     expect(menuWords(await lastMenu())).not.toContain('Approve #7');
   });
+
+  it('has only what its link and GitHub allow for one the board doesn’t list, shown from a team’s talk', async () => {
+    engine.answer('start_options', options());
+    const w = await mount();
+    w.current.prMenu(row(fx.prItem({ repoSlug: 'northwind/shop', number: 418 })));
+    const words = menuWords(await lastMenu());
+    expect(words).toEqual(expect.arrayContaining(['Open on GitHub', 'Review with ›', 'Approve #418', 'Copy link']));
+    for (const its of ['Pin PR', 'Pin to desktop', 'Nudge its session on updates']) expect(words).not.toContain(its);
+  });
 });
 
 describe('a PR’s chip on a worktree or a session', () => {
