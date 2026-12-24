@@ -252,6 +252,10 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
     for a runner holds one of them: with 16 jobs running and 4 of macOS's waiting, Linux jobs
     that otherwise start in two seconds waited 53 to 87 (2026-12-24). The browser checks are five
     jobs of a queue entry's run, four of them side by side.
+  - A scheduled run starts when GitHub gets to it: the 30 daily ones to 2026-12-24, of a cron at
+    09:23 UTC, started 2 to 22 hours late, 10 in the middle, and one of every half hour hadn't
+    started once in the hour after it reached `main`. So what has to happen after a landing goes
+    by the queue's push to `main`, whose run starts at once.
   - A pull request that conflicts with its base (`mergeable: CONFLICTING`) gets no
     `pull_request` run at all, so a wait for its checks never ends.
   - GitHub can also drop the `pull_request` event on a clean, `MERGEABLE` pull request (seen on

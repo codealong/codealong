@@ -71,15 +71,15 @@ dark, cropped to what changed), and the pull request template filled in.
 2. Commit with a descriptive message, and land it with `scripts/land.sh`; its pull request is
    reviewed once it's open (*Review of the pull request*). It pushes your branch as it is and puts
    its pull request in `main`'s merge queue, where GitHub runs the checks your commits call for
-   (`.github/workflows/ci.yml`) on the change as it would land, merges it when they pass, and runs
-   step 3. Nothing is checked on this Mac, so it only waits, for minutes; `scripts/land.sh
-   --check` runs the checks without landing. Never push to `main` by hand (a release's version
-   commit, `scripts/version.sh --push`, is the only exception). Rebase and retest first if your
-   branch doesn't apply on `origin/main`. When the queue puts a pull request out (`gh run view
-   <id> --log-failed` says why) or a fix comes while it's queued, commit on the same branch and
-   run `land.sh` again, which takes it out if queued, pushes the fix and queues it again. The
-   queue rebases, so `main` stays a straight line of copies with ids of their own: report the one
-   `land.sh` prints.
+   (`.github/workflows/ci.yml`) on the change as it would land (the engine crate's own tests on
+   macOS run on `main` after), merges it when they pass, and runs step 3. Nothing is checked on
+   this Mac, so it only waits, for minutes; `scripts/land.sh --check` runs the checks without
+   landing. Never push to `main` by hand (a release's version commit, `scripts/version.sh --push`,
+   is the only exception). Rebase and retest first if your branch doesn't apply on `origin/main`.
+   When the queue puts a pull request out (`gh run view <id> --log-failed` says why) or a fix comes
+   while it's queued, commit on the same branch and run `land.sh` again, which takes it out if
+   queued, pushes the fix and queues it again. The queue rebases, so `main` stays a straight line
+   of copies with ids of their own: report the one `land.sh` prints.
 3. Bring the main checkout up to `origin/main` with `scripts/catch-up-main.sh` (`land.sh` and
    `relaunch.sh` both run it). It only fast-forwards a main checkout on `main`, so uncommitted
    edits touching changed files or local commits stop it; when it couldn't catch up, leave the
