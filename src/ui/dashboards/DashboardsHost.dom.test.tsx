@@ -32,6 +32,19 @@ function Host() {
   return <DashboardsHost v={useDashboardsView(input)} />;
 }
 
+// An item's panel keeps a note to one line by measuring it with ResizeObserver, which jsdom omits.
+const realResizeObserver = globalThis.ResizeObserver;
+beforeEach(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+afterEach(() => {
+  globalThis.ResizeObserver = realResizeObserver;
+});
+
 let root: Root | null = null;
 /** The view over these dashboards, each with `sections`. */
 async function show(all: DashListed[], sections: Dashboard['sections'] = []) {
@@ -157,7 +170,7 @@ describe('a dashboard and its project’s team', () => {
     act(() => document.querySelector<HTMLElement>('.ca-dash-item')?.click());
     await settle();
     expect(document.querySelector('.ca-dash-panel')?.textContent).toContain('Written by Sam');
-    act(() => [...document.querySelectorAll<HTMLButtonElement>('.ca-dash-panel button')].find((b) => b.textContent === 'Start a session on this')?.click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('.ca-dash-panel button')].find((b) => /^Start\b.*\bsession\b/.test(b.textContent ?? ''))?.click());
     await settle();
     const asked = JSON.stringify(engine.sent('show_quick'));
     // Neither its long id nor its owner's name, which is theirs to choose, is outside the quote.
