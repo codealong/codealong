@@ -1,5 +1,6 @@
 /* Markdown as the conversation renders it (Markdown.tsx): headings, lists, quotes, code, tables,
-   links. */
+   links. A PR's description, which GitHub renders (`is-github`), reads the same (asked 2026-12-24):
+   its elements have none of our classes, so a rule for one names the element too. */
 
 /* Markdown from agents (Markdown.tsx). It's something to read, wherever it shows (a reply, a
    review's comments, a meeting's notes), so its words can be selected and copied. */
@@ -13,13 +14,30 @@
 .ca-md > :last-child {
   margin-bottom: 0;
 }
-.ca-md .ca-md-h {
+.ca-md.is-github {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: var(--type-reading);
+}
+.ca-md.is-github :is(p, ul, ol, pre, table, blockquote, h1, h2, h3, h4, h5, h6) {
+  margin: 0 0 8px;
+}
+.ca-md.is-github :is(h1, h2, h3, h4, h5, h6) {
+  font: inherit;
+}
+.ca-md .ca-md-h,
+.ca-md.is-github :is(h1, h2, h3, h4, h5, h6) {
   margin-top: var(--space-3);
   font-weight: 600;
   color: var(--ink);
 }
-.ca-md .ca-md-h:first-child {
+.ca-md .ca-md-h:first-child,
+.ca-md.is-github > :first-child {
   margin-top: 0;
+}
+.ca-md.is-github > :last-child,
+.ca-md.is-github blockquote > :last-child {
+  margin-bottom: 0;
 }
 /* A prompt of yours, kept as you typed it (Markdown.tsx `written`): its lines and their
    indentation, and a blank line's height between paragraphs, as it showed before it was Markdown. */
@@ -39,6 +57,7 @@
 }
 /* A web link in a reply, and in a tool's output (SessionThread.tsx), which isn't Markdown. */
 .ca-md a.ca-md-a,
+.ca-md.is-github a,
 .ca-thread-out a.ca-md-a {
   color: inherit;
   text-decoration: underline;
@@ -48,6 +67,7 @@
   cursor: pointer;
 }
 .ca-md a.ca-md-a:hover,
+.ca-md.is-github a:hover,
 .ca-thread-out a.ca-md-a:hover {
   text-decoration-color: currentColor;
 }
@@ -76,7 +96,8 @@
   color: var(--ink-3);
 }
 
-.ca-md .ca-md-h1 {
+.ca-md .ca-md-h1,
+.ca-md.is-github h1 {
   font-size: 15px;
 }
 .ca-md ul,
@@ -85,6 +106,12 @@
 }
 .ca-md li + li {
   margin-top: 3px;
+}
+.ca-md.is-github li > * {
+  margin-bottom: 0;
+}
+.ca-md.is-github li > p:first-child {
+  margin-top: 0;
 }
 /* What's written under an item's first line: a list nested in it, a paragraph, a code block. Named
    one by one, since an item's own line holds inline elements (code, links, PR chips) too. */
@@ -105,6 +132,27 @@
   font: var(--type-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Inline code there, as `.ca-ic` is (base.css). */
+.ca-md.is-github code {
+  padding: 0 3px;
+  border-radius: var(--radius-xs);
+  background: var(--neutral-tint);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.ca-md.is-github pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+.ca-md.is-github img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+.ca-md.is-github input[type='checkbox'] {
+  margin: 0 6px 0 0;
 }
 .ca-md hr {
   border: 0;
@@ -131,6 +179,13 @@
 }
 /* A wide table scrolls sideways inside the thread rather than pushing it wider. */
 .ca-md .ca-md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* One GitHub renders has no box of its own to scroll in, so it's its own. */
+.ca-md.is-github table {
+  display: block;
+  width: max-content;
   max-width: 100%;
   overflow-x: auto;
 }

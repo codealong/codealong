@@ -2716,21 +2716,22 @@ in the window while the panel shows the PR, one shown in place of a session's to
 on the row selected. Approve (⌘⏎) and Comment (⌥⌘⏎) are in the box at the panel's foot, with what's
 written there, and their keys work from the box, since ⌘⏎ elsewhere is the list's; its card in the
 notch and the waiting window has the same box, whose keys work from anywhere in it. Under the head, a short
-header: a line of its repo, the worktree that holds it, its branch, author and
-last update, with what merges it at its end (see *Merging*), one of where it stands on GitHub (its pills, the names of any checks that fail, its size
+header: a line of when it last moved, its repo, the worktree that holds it, its branch, and its
+author when that isn't you, with what merges it at its end (see *Merging*), one of where it stands on GitHub (its pills, the names of any checks that fail
 and its labels, and what holds back its merge, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
 behind it](#the-sessions-behind-it)). A PR's row on two lines names one of its sessions by its title,
 its primary one first, and how many more; a todo's row names up to three. The chevron
 at the end of its first line opens its details, and they stay open for the next PR until you close them: its repo, branch, author, when it was opened and its commits.
 ⇧⌘F (or the button beside the chevron) expands the panel to the whole window, as a session's does
 in Sessions, for reading its description and diffs at the window's width. Under the header are
-its parts as tabs, by whose words they are, which stay at the top as what's under them scrolls
-(← → between them): Description, what its author wrote of it; Changes, its changed files with their
+its parts as tabs, by whose words they are (← → between them), with how much it changes at the end
+of their line; all of it scrolls under the panel's title, and fades out at the box as a conversation
+does. They are Description, what its author wrote of it, set as a conversation's words are; Changes, its changed files with their
 diffs (each file's name, then its folder, or, with the Tree switch beside the filter, which stays
 as you left it for every PR, the files in a tree of their folders, a folder that holds only a
 folder drawn as one with it as an editor's tree does, each shut and opened again by a click or ⏎
 and saying while it's shut how many files it holds; a filter beside Files changed on every PR, however few
-files it changes, which the file count goes to and which stays under the tabs as the list scrolls,
+files it changes, which how much it changes goes to and which stays at the top as the list scrolls,
 narrows them to the paths holding every word
 typed, `-word` leaving some out, then lists the files whose changes mention the words, which are
 marked in the paths and diffs; ↑ ↓ and ⏎ open one, Escape clears it, ⌥⌘F in the PR's panel or card

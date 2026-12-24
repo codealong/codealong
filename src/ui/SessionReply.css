@@ -13,8 +13,8 @@
 /* Under a session's conversation, the field's own edge is the only one: no rule and no strip of
    room between the conversation and the field, which runs down to it and fades out under its top
    edge (SessionThread.css), with a call to allow, questions to answer or a wait between them. The
-   notch's box is the same, on the notch's black (Notch.css). */
-:is(.ca-thread, .ca-waitingruns, .ca-live, .ca-blocker-stack) + .ca-composer:not(.is-approval, .is-waiting) {
+   notch's box is the same, on the notch's black (Notch.css), and so is a PR's (PrInspector.css). */
+:is(.ca-thread, .ca-prinsp, .ca-waitingruns, .ca-live, .ca-blocker-stack) + .ca-composer:not(.is-approval, .is-waiting) {
   padding-top: 0;
   border-top: 0;
 }

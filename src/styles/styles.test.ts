@@ -331,12 +331,12 @@ describe('the stylesheets', () => {
     '.ca-insp-actions .ca-devbadge': { set: 'font-size: 12px', why: 'a device’s badge among an inspector’s actions: a pixel over the badge’s own size, its height set by its 22px box' },
     '.ca-acct-meters .ca-meter-value': { set: 'font-size: 20px; line-height: 20px', why: 'a usage meter’s figure in an account’s card: the meter’s face, smaller, on a line of its own size' },
     '.ca-side-update': { set: 'font-size: 12.5px; font-weight: 500', why: 'Restart to update, the sidebar’s one call to act: a size of its own between meta and body, on the sidebar’s line' },
-    '.ca-md .ca-md-h': { set: 'font-weight: 600', why: 'a heading in an agent’s Markdown: semibold at the conversation’s size and on its 19px line, so it keeps the reading’s rhythm' },
-    '.ca-md .ca-md-h1': { set: 'font-size: 15px', why: 'a first-level heading in an agent’s Markdown: a panel title’s size, on the conversation’s 19px line' },
+    '.ca-md .ca-md-h, .ca-md.is-github :is(h1, h2, h3, h4, h5, h6)': { set: 'font-weight: 600', why: 'a heading in an agent’s Markdown, or in a PR’s description: semibold at the conversation’s size and on its 19px line, so it keeps the reading’s rhythm' },
+    '.ca-md .ca-md-h1, .ca-md.is-github h1': { set: 'font-size: 15px', why: 'a first-level heading in an agent’s Markdown: a panel title’s size, on the conversation’s 19px line' },
     '.ca-md table': { set: 'font-size: 12px; line-height: 17px', why: 'a table in an agent’s Markdown: a size under the conversation’s, a pixel looser than meta so rows of figures read' },
     '.ca-md th': { set: 'font-weight: 600', why: 'a Markdown table’s header cells: semibold as headings are, in place of the browser’s bold, at the table’s size' },
     '.ca-md math': { set: "font-family: 'STIX Two Math', 'Cambria Math', math; line-height: normal", why: 'native MathML in an agent’s Markdown: the platform math face at the surrounding text’s size, with natural line height so tall fractions and sums aren’t clipped' },
-    '.ca-prbody table': { set: 'font-size: 12px', why: 'a table in a PR’s description: a size under the description’s, on its 19px line' },
+    '.ca-md.is-github code': { set: 'font-family: var(--font-mono); font-size: 0.9em', why: 'inline code in a PR’s description, which GitHub’s HTML gives no class: as .ca-ic is' },
     '.ca-prfile-path mark, .ca-prfolder-name mark, .ca-patch mark': { set: 'font-weight: 600', why: 'what the Files changed filter matched, in a path, a folder of the tree or a diff: semibold at the size of the code it marks' },
   };
   it('write no font family, size, line height or weight by hand around a type style, but the specials listed here', () => {

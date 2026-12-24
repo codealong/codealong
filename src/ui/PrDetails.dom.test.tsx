@@ -164,6 +164,47 @@ describe('a merge box on its own', () => {
   });
 });
 
+describe('a PR’s header', () => {
+  // As a session's says it: when it last moved, then where it is (asked 2026-12-24).
+  async function parts(pr: PrItem) {
+    engine.answer('pr_detail', { bodyHtml: '<h2>Why</h2><p>It was slow.</p>', mergeable: null, commits: 1, reviews: [], requested: [], comments: [], files: [], moreFiles: false });
+    engine.answer('merge_box', () => Promise.reject('not read'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    const item = { kind: 'pr' as const, key: pr.key, pr, lane: null, sessions: [], places: [], primary: null };
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    const said = {
+      where: el.querySelector('.ca-prinsp-meta')?.textContent ?? '',
+      status: el.querySelector('.ca-prinsp-status')?.textContent ?? '',
+      tabs: el.querySelector('.ca-prtabs')?.textContent ?? '',
+      words: el.querySelector('.ca-prbody')?.className,
+    };
+    act(() => root.unmount());
+    el.remove();
+    return said;
+  }
+
+  it('starts with when it last moved, and names its author only when that isn’t you', async () => {
+    const theirs = await parts(fx.prItem({ number: 1795, mine: false, author: 'ana', updatedAt: fx.NOW - 2 * 3600e3 }));
+    expect(theirs.where).toMatch(/^2h ago·/);
+    expect(theirs.where).toMatch(/·by ana$/);
+    const yours = await parts(fx.prItem({ number: 1796, mine: true, updatedAt: fx.NOW - 2 * 3600e3 }));
+    expect(yours.where).not.toMatch(/by /);
+  });
+
+  it('says how much it changes beside its tabs, once', async () => {
+    const said = await parts(fx.prItem({ number: 1797, additions: 7233, deletions: 556, changedFiles: 38 }));
+    expect(said.tabs).toBe('DescriptionChanges38Reviews+7,233 −556');
+    expect(said.status).not.toContain('7,233');
+  });
+
+  it('has its description read as a conversation does', async () => {
+    expect((await parts(fx.prItem({ number: 1798 }))).words?.split(' ')).toEqual(expect.arrayContaining(['ca-md', 'is-github']));
+  });
+});
+
 describe('the tab a PR opens on', () => {
   // It opened on Reviews when the agent's review waited there or someone asked for changes to a
   // PR of yours; now every PR opens on what its author says it does (asked 2026-12-16), and then
