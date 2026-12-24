@@ -2,6 +2,8 @@
 // that typecheck and lint read it, as land.test.ts is.
 // The project has no types for node (the tests are the only code that runs there).
 // @ts-expect-error no @types/node
+import { spawnSync } from 'node:child_process';
+// @ts-expect-error no @types/node
 import { readdirSync, readFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
@@ -79,4 +81,91 @@ test('ci.yml plan cancels superseded merge-queue runs with job-scoped actions: w
   expect(plan).toMatch(/^\s+actions: write$/m);
   expect(plan).toMatch(/Cancel superseded merge-queue runs/);
   expect(plan).toMatch(/actions\/runs\/\$id\/cancel/);
+});
+
+// The shell a job's last step runs, as GitHub runs it: the lines of its `run: |`.
+function runOf(block: string): string {
+  const lines = block.split('\n');
+  const at = lines.map((line) => /^\s+run: \|$/.test(line)).lastIndexOf(true);
+  const indent = indentOf(lines[at]);
+  const body = lines.slice(at + 1).filter((line) => !line.trim() || indentOf(line) > indent);
+  return body.map((line) => line.slice(indent + 2)).join('\n');
+}
+
+// GitHub gave macOS's job no runner some thirty times a day, and a landing waited up to six hours
+// on it (2026-12-23). Only that lets a change land without them: `abandoned`, which 48 of those 48
+// jobs came to, where one that failed or was cancelled says so.
+test('ci.yml lands a change without macOS’s tests only when GitHub had no runner for them', () => {
+  const gate = runOf(jobBlock(workflows.find((w) => w.name === 'ci.yml')?.text ?? '', 'gate'));
+  const went = (results: Record<string, string>) => {
+    const env = { EVENT: 'merge_group', PLAN: 'success', SAID: '', UI: 'true success', ENGINE: 'true', LINUX: 'true success', MACOS: 'true success', MACOS_TESTS: 'true', ...results };
+    const ran = spawnSync('bash', ['-e', '-c', gate], { env: { PATH: '/usr/bin:/bin', ...env }, encoding: 'utf8' });
+    return [ran.status, /Not tested on macOS/.test(ran.stdout)];
+  };
+  expect(went({})).toEqual([0, false]);
+  expect(went({ MACOS: 'true abandoned' })).toEqual([0, true]);
+  for (const result of ['failure', 'cancelled', 'skipped']) expect(went({ MACOS: `true ${result}` })).toEqual([1, false]);
+  // Nothing else goes without a runner, and a run asked for by hand is for what it says.
+  expect(went({ LINUX: 'true abandoned' })).toEqual([1, false]);
+  expect(went({ MACOS: 'true abandoned', LINUX: 'true failure' })).toEqual([1, true]);
+  expect(went({ MACOS: 'true abandoned', EVENT: 'workflow_dispatch' })).toEqual([1, false]);
+  // What main is owed, run alone: red when it fails.
+  const alone = { EVENT: 'schedule', UI: 'false skipped', ENGINE: 'false', LINUX: 'false skipped' };
+  expect(went(alone)).toEqual([0, false]);
+  expect(went({ ...alone, MACOS: 'true failure' })).toEqual([1, false]);
+  expect(went({ ...alone, MACOS: 'true abandoned' })).toEqual([0, true]);
+  // Filling the cache is no check.
+  expect(went({ ...alone, EVENT: 'push', MACOS: 'true abandoned', MACOS_TESTS: 'false' })).toEqual([0, false]);
+});
+
+// main is owed macOS's tests when the engine changed since they last ran there. Asked in a
+// repository made for it, with a stand-in for GitHub that says which commit that was.
+test('main is owed macOS’s tests once the engine changes without them', { timeout: 60_000 }, () => {
+  const scripts: string = fileURLToPath(new URL('../scripts/', import.meta.url));
+  const asked = spawnSync(
+    'bash',
+    [
+      '-euc',
+      `cd "$(mktemp -d)"
+      git init -q -b main . && git config user.name t && git config user.email t@t
+      mkdir -p bin scripts src-tauri/crates/engine/src docs
+      cp "$0/macos-owed.sh" "$0/land.sh" scripts/
+      printf '#!/bin/sh\\n[ "$SAYS" != down ] || exit 1\\necho "$SAYS"\\n' > bin/gh && chmod +x bin/gh
+      export PATH="$PWD/bin:$PATH"
+      commit() { git add -A && git commit -q -m "$1" && git rev-parse HEAD; }
+      tested="$(commit tested)"
+      echo note > docs/guide.md && noted="$(commit note)"
+      echo "docs: $(SAYS="$tested" scripts/macos-owed.sh)"
+      echo '//' > src-tauri/crates/engine/src/lib.rs && changed="$(commit engine)"
+      echo "engine: $(SAYS="$noted" scripts/macos-owed.sh)" | sed "s/$(echo "$noted" | cut -c1-9)/<noted>/"
+      echo "tested: $(SAYS="$changed" scripts/macos-owed.sh)"
+      echo "never: $(SAYS=none scripts/macos-owed.sh)"
+      echo "down: $(SAYS=down scripts/macos-owed.sh 2>/dev/null)"
+      rm -rf "$PWD"`,
+      scripts,
+    ],
+    { encoding: 'utf8' },
+  );
+  expect([asked.status, asked.stderr, asked.stdout.trim().split('\n').map((l: string) => l.trim())]).toEqual([
+    0,
+    '',
+    ['docs:', 'engine: The engine changed since macOS\'s tests last ran, on <noted>.', 'tested:', "never: macOS's tests ran on none of main's last hundred commits.", 'down:'],
+  ]);
+});
+
+// The half-hourly run asks for macOS's tests alone, and only when main is owed them; the daily one
+// for everything.
+test('ci.yml’s half-hourly run is of what main is owed on macOS alone', { timeout: 60_000 }, () => {
+  const plan = runOf(jobBlock(workflows.find((w) => w.name === 'ci.yml')?.text ?? '', 'plan'));
+  const planned = (cron: string, owed: string) => {
+    const ran = spawnSync(
+      'bash',
+      ['-euc', 'cd "$(mktemp -d)"; mkdir scripts; printf "#!/bin/sh\\necho \\"$OWED\\"\\n" > scripts/macos-owed.sh; chmod +x scripts/macos-owed.sh; export GITHUB_OUTPUT="$PWD/out"; bash --noprofile --norc -eo pipefail -c "$0" > /dev/null; grep "=true" out; rm -rf "$PWD"', plan],
+      { env: { PATH: '/usr/bin:/bin', EVENT: 'schedule', CRON: cron, OWED: owed, ACTOR: '', BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind' }, encoding: 'utf8' },
+    );
+    return [ran.stderr, ...ran.stdout.trim().split('\n')];
+  };
+  expect(planned('7,37 * * * *', 'The engine changed.')).toEqual(['', 'macos_tests=true', 'macos=true']);
+  expect(planned('7,37 * * * *', '')).toEqual(['', '']);
+  expect(planned('23 9 * * *', '')).toEqual(['', 'ui=true', 'engine=true', 'linux=true', 'macos_tests=true', 'macos=true']);
 });

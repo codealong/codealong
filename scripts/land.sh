@@ -1241,6 +1241,12 @@ caught_up() {
   [ -z "$here" ]
 }
 
+# Whether what landed did without macOS's tests, which GitHub had no runner for (ci.yml `gate`).
+untested_on_macos() {
+  [ "$(gh api "repos/$repo/commits/$landed/check-runs?check_name=engine%20(macOS)" \
+    --jq '[.check_runs[].conclusion] | any(. == "cancelled") and all(. != "success" and . != "failure")' 2>/dev/null)" = true ]
+}
+
 # The end of a landing that's with GitHub: waited for, then this checkout and the main one
 # caught up, and what happened said for the status line.
 see_through() {
@@ -1260,6 +1266,9 @@ see_through() {
   rm -f "$sent" "$reviewed_note"
   echo "Landed: $(short "$landed") is in origin/main. $where"
   echo "Checked on GitHub: $pr_url."
+  if untested_on_macos; then
+    echo "Not on macOS: GitHub had no runner for its tests, and main runs them once it has one (.github/workflows/ci.yml)."
+  fi
   if [ -n "$reviewed" ]; then
     echo "Reviewed by: $reviewed."
   elif [ -n "$unreviewed" ]; then
