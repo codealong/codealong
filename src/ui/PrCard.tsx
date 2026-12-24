@@ -1,9 +1,9 @@
 // A PR as a card of its own, wherever a window works through what waits on you with a PR among
 // the sessions: under the pills of the bar docked in the notch (NotchReview.tsx) and in the
 // waiting window (Waiting.tsx). It's the PR panel's details
-// (PrInspector.tsx `PrDetails`) with what's the same in both done once: the strip over the header
+// (PrInspector.tsx `PrDetails`) with what's the same in both done once: its head, the panel's too,
 // with what's commonly done to the PR as buttons that say their keys, which work from anywhere in
-// the window (PrStrip.tsx, the panel's strip too), the box at its foot that reviews it, and the
+// the window (PrStrip.tsx), the box at its foot that reviews it, and the
 // PR's menu on a right-click. ⌘⏎ approves it with what's in the box and goes on, as it sends a
 // session's message and goes on; ⌥⌘⏎ comments; ⌃⌘1 to ⌃⌘7 snooze the review; ⌃⌘R starts a review
 // on an account (review.ts); ⌃⌘G opens it on GitHub. Asking for changes is a button in the box,
@@ -13,18 +13,18 @@
 // Any review settles GitHub's request to you, so each of those is how the PR left what waits on
 // you (`can.left`), and the window goes on to the next at once, as it does from a session's
 // message on its way: the review goes to GitHub behind it. One GitHub refuses comes back round
-// (`can.failed`): the PR is back in what waits on you with what you wrote, and the strip says
+// (`can.failed`): the PR is back in what waits on you with what you wrote, and the head says
 // why. A merge from the merge box in its header (MergeBox.tsx `goesOn`) leaves the same way.
 // What you wrote stays with the PR until it goes, so skipping to the next and coming back loses
 // nothing. The box is the PR panel's too (PrBox.tsx), with the line over it saying where the PR's
 // review stands, which shows its Reviews tab; a verdict's keys work from either of its sides.
-// Its ⋯ is the details' own, on the title's line, as the PR panel has it.
+// Its ⋯ is in its head, as the PR panel has it.
 //
 // Those windows show any PR the board lists this way, not only one waiting on your review: a
 // click on a session's PR chip, or on a link to the PR in its conversation, shows the PR's card in
 // the session's place (`from`), as the main window's panel does (MainPanel.tsx `drill`). The card
 // then leads back to the session, and once the PR has left as above, the window goes back to it
-// rather than on to what waits next, saying there how the PR went. Snooze is dimmed on the strip
+// rather than on to what waits next, saying there how the PR went. Snooze is dimmed
 // while your review isn't asked for.
 //
 // A window says only what differs: how it reports, how it opens things and shows them in
@@ -43,7 +43,7 @@ import type { Board, Lane, ReviewsCfg, Session, TeamFile, Usage, Verdict } from 
 import { cardZoom } from '../zoom';
 import { reloadKey, zoomKey } from './cardHost';
 import { PrBoxView, usePrBox } from './PrBox';
-import { PrDetails, usePrTab } from './PrInspector';
+import { PrDetails, prHead, usePrTab } from './PrInspector';
 import type { PrRowItem } from './PrsView';
 import { LEFT, prActions, PrStrip } from './PrStrip';
 import { cx, DialogHostContext, useDialogPlace, type PanelBackTo } from './primitives';
@@ -77,7 +77,7 @@ interface PrCardProps {
   outgoing?: boolean;
   queue?: Queue;
   notice?: Notice | null;
-  /** The strip's own: back, and putting the card away (PrStrip.tsx). */
+  /** The head's own: back, and putting the card away (PrStrip.tsx). */
   hotkeys: Hotkeys;
   /** Puts the cursor in the box. */
   autoFocus?: boolean;
@@ -129,7 +129,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now, leave });
 
   // ⌘= ⌘- ⌘0 zoom the card shown as a session's card, and ⌘R reloads it; the PR's own keys are
-  // its strip's (PrStrip.tsx).
+  // its head's (PrStrip.tsx).
   const reportNow = useLatest(report);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -173,7 +173,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
       }}
     >
       <DialogHostContext.Provider value={dialogHost}>
-        <PrStrip pr={pr} actions={actions} box={box} after={after} queue={queue} notice={notice} hotkeys={hotkeys} outgoing={outgoing} back={back} />
+        <PrStrip pr={pr} actions={actions} queue={queue} notice={notice} hotkeys={hotkeys} outgoing={outgoing} back={back} head={prHead(pr, menu)} />
         <div className="ca-prreview-body ca-prinsp">
           <PrDetails item={item} now={now} onMenu={menu} keys goesOn={goesOn} tabs={tabs} report={report} apps={apps} teamFiles={teamFiles} onShowSession={onShowSession} onOpenSession={onOpenSession} onShowLane={onShowLane} onLaneMenu={onLaneMenu} onSessionMenu={onSessionMenu} onUnanswered={setUnanswered} />
         </div>

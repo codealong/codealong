@@ -7,10 +7,10 @@
 //! floating bar's reviews pill, and the docked bar's pop-out button (Notch.tsx), on what the notch
 //! shows.
 //!
-//! It has no title bar of its own: the strip along the top of what it shows is its title bar
-//! (SessionPanel.tsx `Hotkeys.titleBar`), with the window's buttons where macOS puts them, at its
-//! start, and it drags the window. Its title is still there, unseen, for the Window menu and
-//! Mission Control.
+//! It has no title bar of its own: the head of what it shows (PanelHead.tsx) is its title bar
+//! (SessionPanel.tsx `Hotkeys.titleBar`), with the window's buttons at its start, level with
+//! its title as the main window's are with its bar, and it drags the window. Its own title is still
+//! there, unseen, for the Window menu and Mission Control.
 //!
 //! It's made the first time it's asked for, and closing it only hides it, so the page is up for
 //! the next open. Where it was is kept for the next launch (frames.rs).
@@ -88,8 +88,8 @@ fn make(app: &AppHandle, state: &Waiting) -> Result<()> {
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .visible(false)
         .initialization_script("window.__CODEALONG_WAITING__ = true;");
-    // The card's strip is its title bar.
-    let w = crate::os::windows::overlay_title_bar(w, None).build()?;
+    // The card's head is its title bar, level with the window's buttons (PanelHead.css).
+    let w = crate::os::windows::overlay_title_bar(w, Some((18.0, 20.0))).build()?;
     state.place.restore(&w);
     w.show()?;
     w.set_focus()?;

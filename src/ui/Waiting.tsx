@@ -22,7 +22,7 @@
 // session, and once the PR is merged, reviewed or snoozed the window goes back there rather than
 // on (PrCard.tsx `from`), as the main window's panel does.
 //
-// The window has no title bar (waiting.rs): the card's strip is one, and with nothing shown the
+// The window has no title bar (waiting.rs): the card's head is one, and with nothing shown the
 // whole window drags.
 
 import { useEffect, useMemo, useRef, useState } from 'react';

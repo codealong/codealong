@@ -82,7 +82,7 @@
       check('its card leads back to the session', !!back && back.textContent.trim() === 'Queue A', back ? back.textContent : 'no link back');
       var labels = all('.ca-hotkeys .ca-hotkey').map(function (b) { return b.textContent; });
       var snooze = all('.ca-hotkeys .ca-hotkey').filter(function (b) { return b.textContent.indexOf('Snooze') === 0; })[0];
-      check('the strip has the PR’s actions, Snooze dimmed for a review nobody asked of you', labels[0] === 'Approve⌘⏎' && labels[1] === 'Comment⌥⌘⏎' && !!snooze && snooze.disabled, labels.join('|'));
+      check('the head has the PR’s actions, Snooze dimmed for a review nobody asked of you', labels.join('|').indexOf('Snooze⇧⌘H|Review with⌃⌘R|GitHub⌃⌘G|') === 0 && !!snooze && snooze.disabled, labels.join('|'));
       check('the box says a verdict goes back', /approves( again)? and goes back/.test(q('.ca-prreview').textContent), q('.ca-prreview').textContent.slice(-300));
       backLink().click();
       return onSession('Queue A');

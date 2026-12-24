@@ -118,12 +118,12 @@
       check('the window has room for it and its shadow', Number(windowAtStart.split('x')[1]) >= s.h + 30, windowAtStart);
       var strip = document.querySelector('.ca-notch-session .ca-reply-queue');
       check('the strip counts nothing of what’s left', !q('.ca-reply-queue .ca-chip'), (q('.ca-reply-queue') || {}).textContent);
-      // At the narrowest a session gets, what it says and every button share one line, what it
-      // says cut short there rather than put the buttons on a line of their own.
-      var note = strip.querySelector('.ca-reply-queue-note').getBoundingClientRect();
+      // At the narrowest a session gets, its name and every button share one line, the name cut
+      // short there rather than put the buttons on a line of their own.
+      var note = strip.querySelector('.ca-sessinsp-title').getBoundingClientRect();
       var keysBox = strip.querySelector('.ca-hotkeys').getBoundingClientRect();
       var lastKey = strip.querySelector('.ca-hotkey:last-child').getBoundingClientRect();
-      check('the strip is one line', strip.getBoundingClientRect().height < 34 && Math.abs(note.top + note.height / 2 - (keysBox.top + keysBox.height / 2)) < 4 && lastKey.right <= strip.getBoundingClientRect().right, 'strip ' + Math.round(strip.getBoundingClientRect().width) + ' by ' + Math.round(strip.getBoundingClientRect().height) + ', saying ' + Math.round(note.width) + ' wide');
+      check('its head is one line, the session’s name in it', strip.classList.contains('ca-panelhead') && strip.getBoundingClientRect().height < 46 && note.width >= 80 && Math.abs(note.top + note.height / 2 - (keysBox.top + keysBox.height / 2)) < 1.5 && lastKey.right <= strip.getBoundingClientRect().right, 'strip ' + Math.round(strip.getBoundingClientRect().width) + ' by ' + Math.round(strip.getBoundingClientRect().height) + ', the name ' + Math.round(note.width) + ' wide');
       key({ key: ']', code: 'BracketRight', metaKey: true });
       return until(shows(items[1]), 3000, '⌘] to the next');
     })
@@ -153,7 +153,7 @@
     .then(function () {
       check('⌥↓ steps along the bar, to the ones running too', true);
       var labels = Array.prototype.map.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey:not(.is-more):not(.is-split-more)'), function (b) { return b.textContent; });
-      check('the strip has the common actions with their keys', /^Seen⌘E\|Done⇧⌘E\|Snooze· [^|]+⇧⌘H\|/.test(labels.join('|')) && labels.slice(4).join('|') === 'Archive⌃⌘A|Back⌃-|Next⌘]|esc' && /⌃⌘W$/.test(labels[3]), labels.join('|'));
+      check('the head has the common actions with their keys, back, next and ×', /^Seen⌘E\|Done⇧⌘E\|Snooze · [^|]+⇧⌘H\|Archive⌃⌘A\|Back⌃-\|Next\d*⌘\]\|$/.test(labels.join('|')), labels.join('|'));
       // Nothing to mark seen on one that runs: ⌘E goes on as ⌘] does.
       key({ key: 'e', metaKey: true });
       return until(shows(items[0]), 3000, '⌘E from one running');
@@ -394,21 +394,23 @@
     })
     .then(function () { return wait(600); })
     .then(function () {
-      // The strip's buttons: back to the one looked at before, and away.
+      // The head's buttons: back to the one looked at before, and away.
       key({ key: 'ArrowDown', altKey: true });
       return until(function () { return is('session') && pill(items[2].key) && pill(items[2].key).classList.contains('is-peeked'); }, 3000, 'the next along, to go back from');
     })
     .then(function () { return wait(1200); })
     .then(function () {
       var back = Array.prototype.filter.call(document.querySelectorAll('.ca-notch-session .ca-hotkey'), function (b) { return /^Back/.test(b.textContent); })[0];
-      check('the strip’s Back is there to press', !!back && !back.disabled);
+      check('the head’s Back is there to press', !!back && !back.disabled);
       if (back) back.click();
-      return until(function () { return showing(items[0].key); }, 3000, 'Back on the strip');
+      return until(function () { return showing(items[0].key); }, 3000, 'Back in the head');
     })
     .then(function () {
-      check('the strip’s Back goes to the one looked at before', true);
-      var close = Array.prototype.filter.call(document.querySelectorAll('.ca-notch-session .ca-hotkey'), function (b) { return /^Close⌃⌘W/.test(b.textContent); })[0];
-      check('the strip’s Close is there to press', !!close && !close.disabled, close ? 'disabled' : 'no button');
+      check('the head’s Back goes to the one looked at before', true);
+      return menuOf(q('.ca-notch-session .ca-panelhead'));
+    })
+    .then(function (labels) {
+      check('closing its terminal is in the head’s menu', labels.some(function (l) { return /^Close/.test(l); }), labels.join(' | '));
       var closes = calls('close_session').length;
       key({ key: 'w', metaKey: true, ctrlKey: true });
       return until(function () { return calls('close_session').length === closes + 1; }, 2000, '⌃⌘W').then(function () {
@@ -444,12 +446,12 @@
         .then(function () { check('and the next card comes once the board answers', true); });
     })
     .then(function () {
-      var away = Array.prototype.filter.call(document.querySelectorAll('.ca-notch-session .ca-hotkey'), function (b) { return /esc$/.test(b.textContent); })[0];
+      var away = q('.ca-notch-session .ca-panelhead .ca-hotkey[aria-label="Close"]');
       if (away) away.click();
-      return until(function () { return !is('session'); }, 2000, 'the strip’s ×');
+      return until(function () { return !is('session'); }, 2000, 'the head’s ×');
     })
     .then(function () {
-      check('the strip’s × puts it away', keysCalls()[keysCalls().length - 1] === false);
+      check('the head’s × puts it away', keysCalls()[keysCalls().length - 1] === false);
       return wait(500);
     })
     .then(function () {

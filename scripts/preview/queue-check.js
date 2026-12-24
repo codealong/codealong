@@ -80,7 +80,7 @@
   var title = function () { var t = document.querySelector('.ca-sessinsp-title'); return t ? t.textContent : null; };
   var strip = function () { var t = document.querySelector('.ca-reply-queue-note'); return t ? t.textContent : ''; };
   var box = function () { return document.querySelector('.ca-reply .ca-composer textarea'); };
-  var button = function (label) { return document.querySelector('.ca-reply .ca-sessinsp-head button[aria-label="' + label + '"]'); };
+  var button = function (label) { return document.querySelector('.ca-reply :is(.ca-sessinsp-head, .ca-panelhead) button[aria-label="' + label + '"]'); };
   var empty = function () { var e = document.querySelector('.ca-waiting-empty'); return e ? e.textContent : ''; };
   var called = function (cmd) { return window.__calls.filter(function (c) { return c[0] === cmd; }).length; };
   var on = function (name) { return until(function () { return title() === name; }, 3000).catch(function () {}); };

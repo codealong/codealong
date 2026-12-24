@@ -1,7 +1,8 @@
-/* The head of a panel in the main window (PanelHead.tsx), level with the head of the list beside it
-   (ListBar.css), on the same sheet with nothing drawn between it and what's under it: its mark and
-   title, then what's commonly done to it as icons that say their keys, its menu, and the way on. It
-   ends short of the list's, so what's under it comes close under the title it belongs to. */
+/* The head of a panel in the main window, level with the head of the list beside it (ListBar.css),
+   and of a card in the notch and the waiting window (PanelHead.tsx), on the same sheet with nothing
+   drawn between it and what's under it: its mark and title, then what's commonly done to it as icons
+   that say their keys, its menu, and the way on. It ends short of the list's, so what's under it
+   comes close under the title it belongs to. */
 .ca-reply-queue.ca-panelhead {
   container: panelhead / inline-size;
   height: calc(var(--head-h) - var(--space-2));
@@ -89,6 +90,27 @@
 }
 .ca-panelhead > .ca-panelback.is-strip:hover {
   color: var(--ink);
+}
+
+/* As its window's title bar (the waiting window's), level with the window's buttons, whose middle is
+   26px down (waiting.rs), and clear of them (Waiting.css `--buttons-w`), with what came of a session
+   still hanging from its title. They don't zoom with the card, so these lengths are divided by its
+   zoom (zoom.ts `cardZoom`), which multiplies them back. */
+.ca-reply-queue.ca-panelhead.is-titlebar {
+  --level: calc(26px / var(--card-zoom, 1));
+  height: max(36px, calc(var(--level) + 18px));
+  padding-top: max(0px, calc(var(--level) - 18px));
+  padding-left: calc(var(--buttons-w) / var(--card-zoom, 1));
+}
+.ca-reply-queue.ca-panelhead.is-titlebar:has(> .ca-panelhead-who > .ca-panelhead-under) {
+  height: max(52px, calc(var(--level) + 34px));
+}
+.ca-panelhead.is-titlebar + .ca-sessinsp-head > .ca-sessinsp-tree {
+  margin-left: calc(var(--buttons-w) / var(--card-zoom, 1) - var(--space-3) - 2px);
+}
+/* In a card it keeps to the card's edges, as the box at its foot does (SessionPanel.css). */
+.ca-reply .ca-reply-queue.ca-panelhead:not(.is-titlebar) {
+  padding-left: var(--space-3);
 }
 
 /* Its actions: icons with their keys as plain words, no box round either until it's pointed at. */
@@ -203,6 +225,7 @@
 /* ...then the words' keys, and at the narrowest, every icon but ⋯, and the way on is its icon. */
 @container panelhead (max-width: 440px) {
   .ca-panelhead .ca-hotkey:is(.is-pill, .is-next) > kbd { display: none; }
+  .ca-panelhead .ca-hotkey.is-next { padding: 0 var(--space-1); }
 }
 @container panelhead (max-width: 400px) {
   .ca-hotkeys:has(> .is-more) > .ca-panelhead-acts { display: none; }

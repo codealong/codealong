@@ -50,7 +50,7 @@
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     document.body.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, mods, init)));
   };
-  var strip = function () { return q('.ca-waiting .ca-todocard > .ca-reply-queue'); };
+  var strip = function () { return q('.ca-waiting .ca-todocard .ca-panelhead'); };
   var title = function () { var t = q('.ca-waiting .ca-todocard .ca-todoinsp-title'); return t ? t.value : ''; };
   // A card hears its keys a moment after it's drawn (TodoStrip.tsx's effect), and until then the
   // card before it does: a key pressed as soon as the title changes can snooze the wrong todo. So
@@ -62,12 +62,12 @@
     return listen.apply(window, arguments);
   };
   var shows = function (start) { return function () { return title().indexOf(start) === 0 && title(); }; };
-  var words = function (s) { return all('.ca-hotkeys > .ca-hotkey:not(.is-more)', s).map(function (b) { var w = b.querySelector(':scope > span:not([class])'); return w ? w.textContent.trim() : ''; }).filter(Boolean).join('|'); };
+  var words = function (s) { return actionsIn(s).map(actionWords).filter(Boolean).join('|'); };
   var said = function (s) { var n = q('.ca-reply-queue-note', s); return n ? n.textContent : ''; };
   var op = function (id) { return sent('todo_op').filter(function (a) { return a.op.id === id; }).pop(); };
   var end = function () { return q('.ca-waiting .ca-queue-end'); };
   var dueTomorrow = function () {
-    var due = all('.ca-hotkey', strip()).filter(function (b) { var w = b.querySelector(':scope > span'); return w && w.textContent === 'Due…'; })[0];
+    var due = actionIn(strip(), 'Due…');
     var before = menus();
     due.click();
     return until(function () { return menus() > before; }, 3000, 'the Due… menu').then(function () {
@@ -83,8 +83,8 @@
     .then(function () {
       var s = strip();
       check('it opens on the todo most overdue, as a todo’s card', !!q('.ca-waiting > .ca-todocard'));
-      check('its strip has the todo’s actions, back and next', words(s) === 'Start|Done|Snooze|Due…|Back|Next', words(s));
-      check('the strip is the window’s title bar', s.classList.contains('is-titlebar') && s.getAttribute('data-tauri-drag-region') === 'deep');
+      check('its head has the todo’s actions, back and next', words(s) === 'Done|Snooze|Due…|Start|Back|Next', words(s));
+      check('its head is the window’s title bar', s.classList.contains('is-titlebar') && s.getAttribute('data-tauri-drag-region') === 'deep');
       check('it says the todos due after it', /^3 more waiting · next: Show how long/.test(said(s)), said(s));
       check('its box starts a session on it', !!q('.ca-waiting .ca-todocard-box textarea') || !!q('.ca-waiting .ca-todocard-nowhere'));
       return dueTomorrow().then(function () { return until(shows('Show how long'), 3000, 'a new due date going on to the next todo due'); });

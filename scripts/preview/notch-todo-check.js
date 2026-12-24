@@ -77,8 +77,8 @@
       check('its pill is marked', document.querySelector('.ca-notch-body .ca-hud-pill.is-due').classList.contains('is-peeked'));
       var buttons = Array.prototype.slice.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey:not(.is-more)'));
       var labels = buttons.map(function (b) { return b.textContent; });
-      check('the strip has the todo’s actions', buttons.map(words).filter(Boolean).join('|') === 'Start|Done|Snooze|Due…|Back|Next', labels.join('|'));
-      check('each with its key, as the platform says it', !mac || labels.join('|') === 'Start⌘⏎|Done⇧⌘E|Snooze⌃⌘1–7|Due…|Back⌃-|Next⌘]|esc', labels.join('|'));
+      check('the head has the todo’s actions', actionsIn(q('.ca-notch-session')).map(actionWords).filter(Boolean).join('|') === 'Done|Snooze|Due…|Start|Back|Next', labels.join('|'));
+      check('each with its key, as the platform says it', !mac || labels.join('|') === 'Done⇧⌘E|Snooze⌃⌘1–7|Due…|Start⌘⏎|Back⌃-|Next⌘]|', labels.join('|'));
       var note = (q('.ca-notch-session .ca-reply-queue-note') || {}).textContent || '';
       check('the strip says the ready todo is next, apart from what waits', /^1 ready todo · next: /.test(note), note);
       check('the card has the todo as its panel shows it', !!document.querySelector('.ca-notch-session .ca-todocard .ca-todoinsp'));

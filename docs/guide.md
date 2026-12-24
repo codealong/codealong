@@ -1834,9 +1834,8 @@ with its key where it has one, and Next (⌘]) at its end:
   name when it runs next (*Next run in 2h*, *Next look in 5m* for a watch; *Paused*, *Finished* or *Runs
   when it's fired* where none is coming).
 
-A session's, a PR's or a todo's card in the notch and the waiting window has a strip over it instead,
-with the same actions in words, and a PR's Approve and Comment; it folds the ones it hasn't room for
-into a ⋯ menu at their end, each with its key.
+A session's, a PR's or a todo's card in the notch and the waiting window starts with the same head,
+with Back (⌃-) before Next, and in the notch a × that puts the card away (Escape).
 
 Next stays in the view you're in, so the selection moves down its list: in Sessions it goes through
 the sessions that wait on you, in PRs through the PRs listed that wait on your review or on you to
@@ -2204,7 +2203,7 @@ hand-started reviews and rounds superseded by new commits, another machine, or r
 off), Codealong surfaces a board notice naming the harness and cause; it clears as soon as an
 automatic review on that harness succeeds or is skipped, or once the streak ages past 24 hours.
 
-Review with… on a PR (the head of its panel or the strip over its card, ⌃⌘R, or its menu) starts the same review
+Review with… on a PR (the head of its panel or card, ⌃⌘R, or its menu) starts the same review
 by hand, whatever `[reviews] auto` says: first the reviewer Settings names (Auto's account when it
 names none), then each routing group and account that can run one where reviews run, saying where. It's a round like
 any other, on the PR's card and in its Reviews tab, its review posted where `[reviews] post` says and
@@ -2444,8 +2443,8 @@ lines around it from the PR's diff, and Outdated on one whose line has changed s
 a comment's Edit change them on GitHub at once (⌘⏎ saves, Escape leaves it), and Remove takes a
 comment out on a second click; only you see any of it until it's submitted. A verdict submits the
 draft, its comments and all, as GitHub's Finish your review does, from the box at the foot of the
-PR's panel or card (Request changes, Comment, Approve, and Approve and Comment on the strip over
-them; in the panel ⌘⏎ approves and ⌥⌘⏎ comments from the box, in a card its keys work anywhere).
+PR's panel or card (Request changes, Comment, Approve; in the panel ⌘⏎ approves and ⌥⌘⏎ comments
+from the box, in a card its keys work anywhere).
 What you write there goes before the draft's text, and with nothing written the draft goes as it
 is; a comment or a request for changes needs something to say, which the draft's text or comments
 are. Approve in a PR's menu and on PRs picked together submits your draft the same way, as GitHub's own page does, rather
@@ -2612,7 +2611,7 @@ card that queues the commit you saw (see *Bots*).
 A PR's primary session (see [PRs](#prs)) can merge it and be done with in one go, once GitHub says
 the PR is ready to merge, unless it took the PR over from a helper it started, whose own work isn't
 the PR's (the PR waits on you by itself then: *What waits on you, and in what order*): Merge and
-done (⇧⌘M), at the head of the session's panel or first on the strip over its card, and in its right-click menu after Mark as done, asks first in a dialog that says what happens, with the
+done (⇧⌘M), in the head of the session's panel or card, and in its right-click menu after Mark as done, asks first in a dialog that says what happens, with the
 method kept for the repo (from its menu), GitHub's commit for it, the email it goes under and
 whether the branch goes too. Confirmed, the dialog goes at once, as though GitHub had merged it: the
 PR shows merged and the session done, and the window goes on as from Mark as done. Behind it the
@@ -2691,7 +2690,7 @@ apply to the PR (Snooze when neither your review nor your merge waits on it). Th
 in the window while the panel shows the PR, one shown in place of a session's too, rather than acting
 on the row selected. Approve (⌘⏎) and Comment (⌥⌘⏎) are in the box at the panel's foot, with what's
 written there, and their keys work from the box, since ⌘⏎ elsewhere is the list's; its card in the
-notch and the waiting window has all five on its strip. Under the head, a short
+notch and the waiting window has the same box, whose keys work from anywhere in it. Under the head, a short
 header: a line of its repo, the worktree that holds it, its branch, author and
 last update, with what merges it at its end (see *Merging*), one of where it stands on GitHub (its pills, the names of any checks that fail, its size
 and its labels, and what holds back its merge, wrapping as one), and the sessions that worked on it, a line each (see [The sessions
@@ -4945,8 +4944,8 @@ may write to, and that GitHub isn't about to merge by itself (in the merge queue
 auto-merge on), wait on you as their own kind in the order (`merges`, after the PRs waiting on your
 review by default), by when they last changed, when nothing else brings them to you: none of their
 sessions on this Mac or another online Mac is at work on them (as Fixing in PRs has it), and their
-primary session (see [PRs](#prs)) isn't in what waits on you with Merge and done for them on its
-strip (which has it for the first of its PRs that's ready, so the next waits by itself), so a PR
+primary session (see [PRs](#prs)) isn't in what waits on you with Merge and done for them in its
+head (which has it for the first of its PRs that's ready, so the next waits by itself), so a PR
 whose sessions are all done with isn't left unmerged and unseen. A
 repo whose PRs are no longer read (its worktrees all back on its default branch) has none wait on
 you on its last read's word. Each shows as its card, as a review does, with the
@@ -4971,10 +4970,10 @@ next), or what it waits on you to allow, with Allow and Deny (⌘⏎ allows, ⌘
 its details and a box that reviews it (⌘⏎ approves, ⌥⌘⏎ comments, Review with… starts Codealong's
 review on an account, as below). A click on a session's PR chip, or on a link to a PR in its
 conversation, shows that PR here in the session's place, waiting on your review or not, with a link
-back to the session at the start of its strip; once it's merged, reviewed or snoozed, the window goes back to
+back to the session at the start of its head; once it's merged, reviewed or snoozed, the window goes back to
 the session rather than on, and says there how the PR went. Open in main window, in the PR's menu,
 still opens it in the main window. A todo that's due shows as its card in the notch does, with
-Start (⌘⏎, from the box at its foot), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7) and Due… on its strip, and
+Start (⌘⏎, from the box at its foot), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7) and Due… in its head, and
 each goes on to the next; so does the window when the todo stops waiting while it shows (started
 from the quick panel, done in another window). The box's other side, Ask (or `/side` and a question on Review), puts
 questions about the PR to an agent on a Claude Code or Codex account (Auto's, on its own model and
@@ -4984,10 +4983,9 @@ checkout of the repo here (the PR's own worktree when there is one), and it read
 looks; on Claude Code that includes `gh`'s lookups (a PR, its checks, issues, runs, searches), so it
 can see GitHub as it is now when the checkout here is behind. The answers show above the box as a session's side conversation's do, and are kept to read
 again (N earlier); neither GitHub nor anyone on the PR sees them, and Review keeps its text
-meanwhile. It has no title bar: a strip along the top, with the window's buttons at its start and
-that drags the window, has what's commonly done, with its keys (⌘E marks a finished turn seen, ⌃⌘1
-to ⌃⌘7 snooze, ⌃⌘A archives, ⌃⌘R renames, ⌃⌘P pins it in Sessions), and says how the last one went
-and what the box has to say. Once one is sent a message, allowed, reviewed, marked seen, snoozed or
+meanwhile. It has no title bar: the card's head, with the window's buttons at its start, drags the
+window (*The head of every panel*). ⌘E marks a finished turn seen, ⌃⌘1 to ⌃⌘7 snooze, ⌃⌘A archives,
+⌃⌘R renames and ⌃⌘P pins it in Sessions. Once one is sent a message, allowed, reviewed, marked seen, snoozed or
 archived, the next that waits on you takes its place. ⌘] or ⌥⇧↓ skips to the next (a skipped one
 comes round again after the rest) and ⌘[ or ⌥⇧↑ goes back, ⌥↑ ⌥↓ step along what waits, and ⌃- ⌃⇧-
 go back and forward through the ones you looked at. A message that doesn't go is back in its
@@ -5208,11 +5206,11 @@ session for a todo (their menus pick which); docked in the notch, they open the 
 #### Snooze
 
 **Snooze** (a session's menu on the bar or in Codealong, the peek's ⋯ menu, or a folded pill's menu
-for all of its sessions): **⇧⌘H** (or ⌃⌘8, as before it), a click on the **Snooze · …** button on a
-session's or a PR's strip, or the first line of its Snooze menu (**Auto · …**) is Auto Snooze: it
+for all of its sessions): **⇧⌘H** (or ⌃⌘8, as before it), a click on Snooze in the head of a
+session's or a PR's panel or card, or the first line of its Snooze menu (**Auto · …**) is Auto Snooze: it
 snoozes for as long as what the session or PR waits on is likely to take, and wakes it early when
-that happens. The button's words after Snooze say which (*Snooze · CI*, *· done*, *· 3h*), and the
-menu's line says it whole (*Auto · Until CI finishes*). For a session, the first of these that holds:
+that happens. The button's tooltip says which, and the menu's line too (*Auto · Until CI
+finishes*). For a session, the first of these that holds:
 
 - **What it waits on**: a usage limit, until it lifts (or until its account has room again); a time
   an agent tagged its reply with; checks still running on its PR, until they finish (30 minutes at
@@ -5481,25 +5479,25 @@ waits on you as a session's panel in Sessions does, with the same keys: ⌘⏎ s
 session waits on) and goes on to the next that waits on you, ⌘E marks a finished turn seen and goes
 on (from one that runs it goes on all the same), ⌘] or ⌥⇧↓ skips to the next and ⌘[ or ⌥⇧↑ goes
 back, ⌥↑ ⌥↓ step along the bar's sessions, the running ones too, and ⌃- and ⌃⇧- go back and forward
-through the ones you looked at there. A strip over the header says how the last one went (a
-message that didn't go after ⌘⏎ went on says why there, or on its session's pill once the notch has
-closed), and has what's commonly done to the session as buttons that say their keys, as its
-panel in Sessions has: Merge and done (⇧⌘M) where it applies, Seen (⌘E), Done (⇧⌘E), Snooze (⌃⌘1
-to ⌃⌘7), Close (⌃⌘W), Archive (⌃⌘A), Back (⌃-), Next (⌘]) and × (esc). The PRs waiting on your review,
+through the ones you looked at there. The card's head is its panel's (*The head of the panel*): the
+session's name, and beside it how the last one went (a message that didn't go after ⌘⏎ went on says
+why there, or on its session's pill once the notch has closed), then what's commonly done to it, each
+an icon that says its key, ⋯ with its menu, Back (⌃-), Next (⌘]) with how many wait after this one,
+and × (esc). The PRs waiting on your review,
 your PRs ready to merge and due todos are in that same list, in `[queue] order` (Settings › Queue),
-so the keys go from one to the next. On a review the strip has Approve (⌘⏎, with what's in the box as the review's text), Comment
-(⌥⌘⏎, which needs text), Snooze (⌃⌘1 to ⌃⌘7), Review with (⌃⌘R starts one on the reviewer Settings names, else Auto's; the
-button picks) and GitHub (⌃⌘G); Request changes is a button in the box, with no key, and needs text
-too. Any of those settles GitHub's request to you, so the PR leaves what waits on you and the next
+so the keys go from one to the next. On a review ⌘⏎ approves, with what's in the box as the review's text, and ⌥⌘⏎ comments, which needs
+text; the head has Snooze (⌃⌘1 to ⌃⌘7), Review with (⌃⌘R starts one on the reviewer Settings names,
+else Auto's; the button picks) and GitHub (⌃⌘G); Request changes is a button in the box, with no
+key, and needs text too. Any of those settles GitHub's request to you, so the PR leaves what waits on you and the next
 takes its place at once, in every window (the notch's count, the bar's pill, the mark), the review
-going to GitHub behind it; one GitHub refuses comes back round with what you wrote, and the strip
+going to GitHub behind it; one GitHub refuses comes back round with what you wrote, and the head
 says why. What you wrote stays with the PR until it goes, so
 skipping and coming back loses nothing. ⌘E on a review skips it, as there's nothing to mark seen.
 A click on a session's PR chip, or on a link to a PR in its conversation, shows that PR's card in
 the notch too, in the session's place, whether it waits on your review or not, with a link back to
-the session over its title (⌃- goes back as well). Merged, reviewed or snoozed there, the PR goes
-back to the session rather than on, and the session's strip says how the PR went, as a PR shown
-from a session's panel in the main window leads back to it. Snooze is dimmed on the strip when
+the session at the start of its head (⌃- goes back as well). Merged, reviewed or snoozed there, the PR goes
+back to the session rather than on, and the session's head says how the PR went, as a PR shown
+from a session's panel in the main window leads back to it. Snooze is dimmed when
 neither your review nor your merge waits on the PR, and Open in main window in the PR's menu still opens it in the main
 window. One the queue goes on to later, as a review, leads back nowhere, however you come back to it.
 
@@ -5514,10 +5512,10 @@ first of each (a menu picks among them in the floating bar, where they open the 
 instead). A todo's card has the todo as its panel in Todo shows it, its changes saved as you go, and
 at its foot a box that starts a session on it in the worktree it's linked to, on the account its
 agent menu picks (Auto as the quick panel has it), told the todo and what you write after it: ⌘⏎
-starts it and goes on to the next. Its strip has Start (⌘⏎), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7: out
+starts it and goes on to the next. Its head has Start (⌘⏎), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7: out
 of what waits on you until then, its due date as it was), Due… (another day deals with it for now:
-the card goes on, and one still due comes round again) and Next, and says how many wait on
-you after it apart from the ready todos (*5 more waiting · next: … · then 4 ready todos*). One linked
+the card goes on, and one still due comes round again) and Next, with how many wait on you after it,
+the ready todos apart. One linked
 to no worktree has nowhere to start from there: Start opens the quick panel on it, which asks where.
 The pill of the one shown is marked. Marked seen, snoozed, closed or archived, a session leaves what
 waits on you and the next takes its place. With none left, the end of what waits does (⌘⏎ goes on
@@ -7914,8 +7912,8 @@ session. A question for you stays on the helper.
   Once it's back, the conversation reads on from there, and what comes in above doesn't move what
   you're reading.
 - The reply box stays, with what you'd written in it, and takes more: it's kept as a draft until
-  the device is back, and never sent by itself. Send is off till then, and so are the strip's
-  buttons (Seen, Done, Snooze, Close, Archive), since the device keeps its own sessions. **Next**
+  the device is back, and never sent by itself. Send is off till then, and so are the head's
+  buttons (Seen, Done, Snooze, Archive), since the device keeps its own sessions. **Next**
   goes on, and leaves out sessions on a device that's away, as the bar and the notch do.
 - The device's square in the header is hollow, with *away* after its name. A session that was at
   work says *Working when last seen*, and its time doesn't count up. Labels can't be changed.

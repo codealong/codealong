@@ -21,7 +21,7 @@ import { CopyButton } from './CopyButton';
 import { dialogUp } from './focusTrap';
 import { Button, cx, Icon, PanelBack, SessionGlyph, type PanelBackTo } from './primitives';
 import type { StripAction } from './Hotkey';
-import { QueueStrip, type Hotkeys, type Notice, type Queue } from './SessionPanel';
+import { NoticeStrip, QueueStrip, type Hotkeys, type Notice, type Queue } from './SessionPanel';
 
 export interface StartingPanelProps {
   starting: Starting;
@@ -141,19 +141,13 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
 
   const mark = <SessionGlyph s={{ status: s.stuck ? 'needs' : 'working' }} size={12} />;
   const name = <h2 className="ca-sessinsp-title">{startingTitle(s)}</h2>;
-  // In the main window the strip is the panel's head (PanelHead.tsx), which names it.
-  const named = panel && !!hotkeys;
   const body = (
     <>
-      <QueueStrip
-        queue={queue}
-        notice={notice}
-        hotkeys={hotkeys}
-        buttons={stripButtons}
-        of={s.helper ? 'this helper' : 'this start'}
-        back={hotkeys ? back : undefined}
-        head={named ? { mark, name } : undefined}
-      />
+      {hotkeys ? (
+        <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} buttons={stripButtons} of={s.helper ? 'this helper' : 'this start'} back={back} head={{ mark, name }} />
+      ) : (
+        <NoticeStrip queue={queue} notice={notice} />
+      )}
       <div className="ca-sessinsp-head">
         {!hotkeys && <PanelBack back={back} />}
         <button
@@ -167,8 +161,8 @@ export function StartingPanel({ starting: s, parent, now, variant = 'panel', zoo
           <span className="ca-sessinsp-kin-title">{parent.session.title}</span>
         </button>
         <div className="ca-sessinsp-top">
-          {!named && mark}
-          {!named && name}
+          {!hotkeys && mark}
+          {!hotkeys && name}
           <div className="ca-sessinsp-tools">
             {showTab ? (
               <Button size="sm" variant="secondary" icon="terminal" disabled={busy} title={`Shows its tab in ${terminal}, to answer it there.`} onClick={showTab}>
