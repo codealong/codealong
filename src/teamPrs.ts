@@ -2,6 +2,7 @@
 // stand-in the panel reads the rest of from GitHub (ui/NamedPr.tsx). PRs are listed and discussed as
 // GitHub has them: a team neither lists nor comments on them apart from it.
 
+import { prIndex } from './prLinks';
 import type { PrItem } from './types';
 
 /** A PR's key as two spellings of one compare: GitHub's names don't go by case. */
@@ -20,6 +21,6 @@ export function standIn(project: string, repo: string, number: number): PrItem {
 /** Whether a PR is only its name (`standIn`): every other has the time GitHub says. */
 export const onlyNamed = (pr: Pick<PrItem, 'updatedAt'>) => pr.updatedAt === 0;
 
-/** The board's own PR of that name. */
+/** The board's own PR of that name, or whose page has it: a renamed repo's checkout can keep the old one. */
 export const boardPr = (prs: readonly PrItem[] | undefined, repo: string, number: number) =>
-  prs?.find((p) => p.key.toLowerCase() === pullKey(repo, number));
+  prIndex(prs ?? []).get(pullKey(repo, number));
