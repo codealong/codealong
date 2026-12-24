@@ -201,7 +201,7 @@ describe('a PR’s header', () => {
   });
 
   it('has its description read as a conversation does', async () => {
-    expect((await parts(fx.prItem({ number: 1798 }))).words?.split(' ')).toEqual(expect.arrayContaining(['ca-md', 'is-github']));
+    expect((await parts(fx.prItem({ number: 1798 }))).words?.split(' ')).toEqual(expect.arrayContaining(['ca-md', 'ca-thread-agent', 'is-github']));
   });
 });
 

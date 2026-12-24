@@ -350,6 +350,12 @@ function scroller(el: Element | null): Element | null {
   return null;
 }
 
+/** Whether `el` has scrolled out of sight, above what shows. */
+export function scrolledPast(el: Element | null): boolean {
+  const view = scroller(el);
+  return !!el && !!view && el.getBoundingClientRect().bottom <= view.getBoundingClientRect().top;
+}
+
 /** Takes the cursor to the filter, from outside the list. */
 export interface FilesFinder {
   find: () => void;

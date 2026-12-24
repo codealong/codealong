@@ -218,18 +218,23 @@
 }
 /* A reply of more than a line or two is something to read down: its headings stand apart from the
    words in bold, which lead a paragraph as often, and its lines are cut to a length an eye can
-   follow back, while what's wider than words (a table, code, a card) has the panel's width. */
-.ca-thread-agent .ca-md-h {
+   follow back, while what's wider than words (a table, code, a card) has the panel's width. A PR's
+   description is one too, whose headings GitHub writes (Markdown.css `is-github`). */
+.ca-thread-agent :is(.ca-md-h, h1, h2, h3, h4, h5, h6) {
   margin-top: var(--space-5);
   margin-bottom: 6px;
   font: var(--type-heading-lg);
 }
-.ca-thread-agent .ca-md-h3 {
+.ca-thread-agent :is(.ca-md-h3, h3, h4, h5, h6) {
   margin-top: var(--space-4);
   font: var(--type-heading);
 }
-.ca-thread-agent:has(> :nth-child(2)) > :is(p, ul, ol, blockquote, .ca-md-h) {
+.ca-thread-agent:has(> :nth-child(2)) > :is(p, ul, ol, blockquote, .ca-md-h, h1, h2, h3, h4, h5, h6) {
   max-width: 620px;
+}
+/* GitHub writes an image in a paragraph of its own. */
+.ca-thread-agent.is-github:has(> :nth-child(2)) > p:has(img) {
+  max-width: none;
 }
 .ca-thread-agent li + li {
   margin-top: 5px;
