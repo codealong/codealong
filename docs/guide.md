@@ -1806,8 +1806,9 @@ background job where the session is one; the conversation stays, to go on with l
 apply to the session shown is dimmed in its place. For a PR's primary session, once the PR is ready
 to merge, there's a green Merge and done (⇧⌘M) too. Double-click the name to rename it.
 
-Under the name goes how the last one went (*Release notes: sent*, or why a message didn't go), with
-nothing moving for it (what the box has to say is in the box: *What the box says*). In a narrower
+Beside the name goes how the last one went (*Release notes: sent*, or why a message didn't go), with
+nothing under it moving for it, and cut short where the name needs the room, all of it under the
+pointer (what the box has to say is in the box: *What the box says*). In a narrower
 panel the keys go under their icons, and then the icons go, what they do being in ⋯ and their keys
 working as ever; the name is cut short last, all of it in its tooltip. Clicking a
 session puts the cursor in its box; ⌥↑ ⌥↓ from there move along with the cursor in the next one's

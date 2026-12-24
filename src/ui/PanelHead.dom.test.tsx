@@ -88,10 +88,11 @@ describe('the head of a panel in the main window', () => {
     expect(strip().querySelector<HTMLButtonElement>('.is-next')?.disabled).toBe(true);
   });
 
-  it('says under the title how the last one went, over what it says of this one', () => {
-    expect(said(strip({ say: 'Next run in 2h' }).querySelector('.ca-panelhead-who .ca-reply-queue-note'))).toBe('Next run in 2h');
-    act(() => root!.unmount());
-    const note = strip({ say: 'Next run in 2h', notice: { text: 'Didn’t send', error: true } }).querySelector('.ca-panelhead-who .ca-reply-queue-note');
+  it('says beside the title how the last one went, and under it what there is to know of this one', () => {
+    const el = strip({ say: 'Next run in 2h', notice: { text: 'Didn’t send', error: true } });
+    const next = el.querySelector('.ca-panelhead-under .ca-reply-queue-note');
+    expect([said(next), next?.getAttribute('role')]).toEqual(['Next run in 2h', null]);
+    const note = el.querySelector('.ca-panelhead-name > .ca-reply-queue-note');
     expect([said(note), note?.classList.contains('is-error'), note?.getAttribute('role')]).toEqual(['Didn’t send', true, 'status']);
   });
 

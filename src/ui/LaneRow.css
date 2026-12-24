@@ -207,7 +207,7 @@
 /* The way back from listing them all (LaneRow.tsx `FoldRow`): the thread's end, a chevron where a
    glyph would be, and a link. It isn't a row to select, so it doesn't light up under the pointer. */
 .ca-lane.is-agent.is-fold {
-  min-height: 28px;
+  min-height: 24px;
 }
 body.is-resizing .ca-lane.is-agent.is-fold {
   contain-intrinsic-block-size: auto 28px;
@@ -264,6 +264,14 @@ body.is-resizing .ca-lane.is-agent.is-fold {
   min-height: 32px;
   padding-top: 6px;
   background: var(--surface);
+}
+/* The first of a list has the list's head over it, as a section's has (rows.css .ca-bay). */
+.ca-board-list > .ca-group:first-child > .ca-lane.ca-grouphead,
+.ca-board-list > .ca-bayblock:first-child > .ca-bay-lanes:first-child > .ca-group:first-child > .ca-lane.ca-grouphead,
+.ca-board-list > .ca-sessionlist:first-child > :nth-child(1 of .ca-group, .ca-bayblock) > .ca-lane.ca-grouphead {
+  min-height: 24px;
+  padding-top: 0;
+  padding-bottom: 4px;
 }
 body.is-resizing .ca-lane.ca-grouphead {
   contain-intrinsic-block-size: auto 32px;

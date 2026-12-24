@@ -60,7 +60,7 @@
   };
 
   var title = function () { var t = document.querySelector('.ca-sessinsp-title'); return t ? t.textContent : null; };
-  var strip = function () { var t = document.querySelector('.ca-sessinsp .ca-reply-queue-note'); return t ? t.textContent : ''; };
+  var strip = function () { var t = document.querySelector('.ca-sessinsp .ca-panelhead-name > .ca-reply-queue-note'); return t ? t.textContent : ''; };
   // What the box says, in its foot.
   var note = function () { var t = document.querySelector('.ca-sessinsp .ca-composer-footrow > .ca-composer-note'); return t ? t.textContent : ''; };
   var says = function (what) { return until(function () { return what.test(note()); }, 6000).catch(function () {}); };
@@ -68,7 +68,7 @@
   var row = function (i) { return document.getElementById('row-' + picked[i].lane + '::' + picked[i].key); };
   var on = function (name) { return until(function () { return title() === name; }, 3000).catch(function () {}); };
   // How the head is laid out (PanelHead.css): its title and buttons level with the page's title,
-  // whatever it says, which goes under the title, in the head, and clear of the buttons.
+  // whatever it says, which goes beside the title, clear of the buttons.
   var laidOut = function () {
     var s = q('.ca-sessinsp .ca-panelhead');
     if (!s) return 'no head';
@@ -79,12 +79,15 @@
     var level = page.top + page.height / 2;
     if (Math.abs(keys.top + keys.height / 2 - level) > 1) return 'the buttons moved, ' + (keys.top - head.top) + 'px down';
     if (Math.abs(name.top + name.height / 2 - level) > 1) return 'the title moved, ' + (name.top - head.top) + 'px down';
-    var said = q('.ca-panelhead-who > .ca-reply-queue-note', s);
+    var said = q('.ca-panelhead-name > .ca-reply-queue-note', s);
     if (!said) return 'nothing said';
     var n = said.getBoundingClientRect();
-    if (n.top < name.bottom - 1 || n.bottom > head.bottom + 1) return 'said at ' + n.top + '–' + n.bottom + ', the title ending ' + name.bottom + ' and the head ' + head.bottom;
-    return n.right > keys.left + 1 ? 'under the buttons' : 'under the title';
+    if (n.left < name.right || Math.abs(n.top + n.height / 2 - level) > 1.5) return 'said at ' + n.left + ', ' + n.top + '–' + n.bottom + ', the title ending ' + name.right;
+    return n.right > keys.left + 1 ? 'under the buttons' : 'beside the title';
   };
+  // Where what's under the head starts, which holds still as a notice comes and goes.
+  var under = function () { return q('.ca-sessinsp .ca-sessinsp-head').getBoundingClientRect().top; };
+  var rest = null;
 
   say('panel queue check: waiting for the list');
   until(function () { return picked.length === plan.length && row(0); }, 20000)
@@ -97,6 +100,7 @@
       check('clicking a row puts the cursor in its box', document.activeElement === box());
       check('the strip counts nothing of what’s left', !q('.ca-sessinsp .ca-reply-queue .ca-chip'), q('.ca-sessinsp .ca-reply-queue').textContent);
       check('with nothing to say, the title and its buttons are level with the page’s title', laidOut() === 'nothing said', laidOut());
+      rest = under();
       check('the box’s foot says what ⌘⏎ does in the box', /⌘⏎ send \+ next/.test(note()), note());
       check('and nothing is said under the box', !q('.ca-sessinsp .ca-composer:not(.is-approval) > .ca-composer-note'));
       type(box(), 'Yes, go ahead.');
@@ -106,7 +110,8 @@
     .then(function () {
       check('⌘⏎ sends and goes on to the next', title() === 'Queue B' && calls('send_to_session').length === 1, title());
       check('and says it went', /Queue A: sent/.test(strip()), strip());
-      check('under the title, which stays where it was, as the buttons do', laidOut() === 'under the title', laidOut());
+      check('beside the title, which stays level with the page’s, as the buttons do', laidOut() === 'beside the title', laidOut());
+      check('with nothing under the head moved for it', under() === rest, under() + ', ' + rest + ' before');
       check('the next one’s box has the cursor', document.activeElement === box());
       return until(function () { return document.querySelector('.ca-sessinsp .ca-composer.is-approval'); }, 3000).then(function () { return wait(50); });
     })
@@ -166,6 +171,10 @@
       check('the head has the common actions with their keys', keys.join('|') === 'Seen⌘E|Done⇧⌘E|Snooze⇧⌘H|Archive⌃⌘A|Next⌘]', keys.join('|'));
       key(box(), { key: 'Escape' });
       check('Escape in the box gives the list its keys back', document.activeElement === document.querySelector('[role="listbox"]'), document.activeElement && document.activeElement.className);
+      return until(function () { return !strip(); }, 8000, 'the notice gone');
+    })
+    .then(function () {
+      check('once it’s gone, what’s under the head is where it was', under() === rest, under() + ', ' + rest + ' at first');
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);

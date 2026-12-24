@@ -467,7 +467,10 @@ export function QueueStrip({ queue, notice, hotkeys: keyed, session, actions, on
         keepsPlace={!!away}
         of={of}
         back={back}
-        note={notice ? { ...notice, live: true } : say ? { text: say } : undefined}
+        // What's said of this one (a schedule's next run, counting down by the minute) is read where
+        // it stands, not announced as it changes.
+        under={head.under ?? (say && <OneLine className="ca-reply-queue-note" down text={say} />)}
+        note={notice ?? undefined}
         waits={back ? undefined : queueWords(queue)}
         next={hotkeys.next === false ? undefined : { left: queue?.elsewhere ? undefined : queue?.left, keys: nextKey, title: nextTitle, run: goOn }}
         onClose={hotkeys.onClose}

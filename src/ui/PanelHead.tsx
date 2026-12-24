@@ -6,10 +6,11 @@
 // many wait after this one, as quiet as the rest: it's there to go on by, seldom what you came for
 // (asked 2026-12-23).
 //
-// The title is on the one line every page's title is, at its size, so the two read across; what
-// goes under it takes no room of the title's. The title has the room first. As the panel narrows, the keys go under their icons, then the icons
-// go (PanelHead.css): their keys work as ever, and ⋯ has what they do. Under the title goes how the last one went, or
-// what there is to know at a glance (when a schedule runs next). What waits next, which a card's
+// The title is on the one line every page's title is, at its size, so the two read across. How the
+// last one went is said beside it for the moment it's up, so nothing under the head moves as it
+// comes and goes; what there is to know of this one at a glance (when a schedule runs next) is under
+// it. As the panel narrows, the keys go under their icons, then the icons go (PanelHead.css): their
+// keys work as ever, and ⋯ has what they do. What waits next, which a card's
 // strip says there, is on Next's tooltip, and read out as it changes.
 
 import type { ReactNode } from 'react';
@@ -26,7 +27,7 @@ export interface PanelHeadOf {
   /** Its title (a heading, or the field it's changed in) and what goes right after it: a
    *  schedule's switch. */
   name: ReactNode;
-  /** Under the title, while there's no `note` to say there: a bot's status. */
+  /** Under the title, on a line of its own: a bot's status, when a schedule runs next. */
   under?: ReactNode;
   /** The menu of what's shown, as its row has it: below the ⋯ button, or at the pointer for a
    *  right-click on the head. Without it there's no ⋯. */
@@ -51,8 +52,8 @@ interface PanelHeadProps extends PanelHeadOf {
   /** What the thing shown is, for the actions' name: `this PR`. */
   of: string;
   back?: PanelBackTo;
-  /** Under the title: how the last one went, or what's to know of this one. */
-  note?: { text: string; error?: boolean; live?: boolean };
+  /** Beside the title: how the last one went. */
+  note?: { text: string; error?: boolean };
   /** What waits next, in words, for a screen reader. */
   waits?: string;
   next?: HeadNext;
@@ -108,8 +109,11 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
       {back && <PanelBack back={back} strip />}
       {mark && <span className="ca-panelhead-mark">{mark}</span>}
       <div className="ca-panelhead-who">
-        <div className="ca-panelhead-name">{name}</div>
-        {note?.text ? <OneLine className={cx('ca-reply-queue-note', note.error && 'is-error')} role={note.live ? 'status' : undefined} down text={note.text} /> : under && <div className="ca-panelhead-under">{under}</div>}
+        <div className="ca-panelhead-name">
+          {name}
+          {note?.text && <OneLine className={cx('ca-reply-queue-note', note.error && 'is-error')} role="status" down text={note.text} />}
+        </div>
+        {under && <div className="ca-panelhead-under">{under}</div>}
       </div>
       {!note?.text && waits && (
         <span className="ca-reply-queue-note ca-sr" role="status">

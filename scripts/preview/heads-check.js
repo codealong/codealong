@@ -39,6 +39,22 @@
       tools: tools && keys.length ? tools.getBoundingClientRect().top - Math.max.apply(null, keys) : null,
     };
   };
+  // From the page's title to the words of its list's first heading, whichever kind it is; null where
+  // the list starts with none.
+  var firstGroup = function () {
+    var words = q('.ca-board-list [role="heading"] :is(.ca-bay-count, .ca-grouphead-count)');
+    return words && words.getBoundingClientRect().top - q(LIST).getBoundingClientRect().bottom;
+  };
+  // Groups the view's list from its View menu; false where it has no such choice.
+  var grouped = async function (how) {
+    q('.ca-listbar .ca-viewmenu-btn').click();
+    var pop = await until(function () { return q('.ca-viewmenu-pop'); }, 3000, 'the View menu');
+    var choice = all('.ca-viewmenu-seg[aria-label="Group"] button', pop).filter(function (b) { return b.textContent === how; })[0];
+    if (choice) choice.click();
+    q('.ca-listbar .ca-viewmenu-btn').click();
+    await until(function () { return !q('.ca-viewmenu-pop'); }, 3000, 'the View menu gone');
+    return !!choice;
+  };
   var close = function (what) {
     var s = spacing();
     check(what + ' comes close under its title, with little room over it', s.under >= 1 && s.under <= 12 && s.over <= 14.5, JSON.stringify(s));
@@ -62,11 +78,14 @@
       var list = line(q(LIST));
       first = first || list;
       check(view + ' is named at one size, at one height, as every page is', list.type === first.type && Math.abs(list.y - first.y) < 0.6, JSON.stringify([first, list]));
-      // The first group's heading has the page's head over it, not the room between two groups.
-      var heading = q('.ca-board-list [role="heading"] .ca-bay-count');
-      if (heading) {
-        var gap = heading.getBoundingClientRect().top - q(LIST).getBoundingClientRect().bottom;
-        check(view + '’s first group comes close under it', gap >= 6 && gap <= 18, gap + 'px');
+      var apart = firstGroup();
+      if (apart !== null) check(view + '’s first group comes close under it', apart >= 6 && apart <= 18, apart + 'px');
+      // Grouped by repo, its first heading is another kind (LaneRow.css `.ca-grouphead`).
+      if (apart !== null && (await grouped('Repo'))) {
+        await until(function () { return q('.ca-board-list .ca-grouphead'); }, 3000, view + ' by repo');
+        check('and as close by repo', Math.abs(firstGroup() - apart) < 1.5, firstGroup() + 'px, ' + apart + 'px by status');
+        await grouped('None');
+        await until(function () { return !q('.ca-board-list .ca-grouphead'); }, 3000, view + ' in no groups');
       }
       var title = q(PANEL);
       if (!title) { note(view + ': nothing shows beside it'); continue; }
@@ -80,8 +99,9 @@
       // One with sessions that came of it, which hang from its title.
       var rows = all('.ca-board .ca-lane[id^="row-"]');
       for (var j = 0; j < rows.length && !q('.ca-sessinsp-head > .ca-sessinsp-tree'); j++) {
+        var key = rows[j].id.split('::').slice(1).join('::');
         pick(rows[j]);
-        await wait(150);
+        await until(function () { return all('.ca-sessinsp').some(function (p) { return p.dataset.showsSession === key; }); }, 5000, 'the panel of ' + key);
       }
       check('a session that started others shows', !!q('.ca-sessinsp-head > .ca-sessinsp-tree'));
       close('what came of a session');
