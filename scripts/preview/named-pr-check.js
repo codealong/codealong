@@ -26,6 +26,12 @@
   await waitFor(function () { return /Print gift cards/.test(title()) && /percentage or an amount/.test(text(q('.ca-prpanel .ca-prbody'))); }, 10000, 'the one only GitHub has');
   check('one the board doesn’t have opens there too, with GitHub’s description and its box', !!q('.ca-prpanel .ca-prreview-box') && !all('.ca-prrow').some(function (r) { return /Print gift cards/.test(text(r)); }));
 
+  function sides() { return all('.ca-prpanel .ca-prreview-sides button').map(text).join(); }
+  check('without what only a listed PR can have: Ask', sides() === '');
+  row().dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
+  await waitFor(function () { return title() === window.namedPr.title; });
+  check('which the board’s own has', sides() === 'Review,Ask');
+
   await follow('site');
   await waitFor(function () { return /won’t show you this PR/.test(text(q('.ca-prpanel'))); }, 10000, 'one GitHub won’t show');
   check('one GitHub won’t show you says so', /#61/.test(text(q('.ca-prpanel .ca-insp-call'))) && /kestrel\/site/.test(text(q('.ca-prpanel .ca-prinsp-meta'))));

@@ -86,6 +86,12 @@ export function usePrMenus(input: PrMenusInput) {
   const prMenuSpec = (r: PrRowItem): MenuSpec => {
     const p = r.pr;
     const lane = r.lane;
+    // One the board doesn't list (ui/NamedPr.tsx) can't be pinned, put on a board, nudged for or
+    // reviewed by Codealong, which all go by the board's record of it: no `key` says so.
+    if (!board?.prs.some((x) => x.key === p.key)) {
+      const linked = { ...p, key: undefined };
+      return menus.prMenu(linked, { report, review: reviewItems(linked), approve: mayApprove(p) ? () => approve(p) : undefined });
+    }
     return menus.prMenu(p, {
       report,
       review: reviewItems(p),

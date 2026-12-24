@@ -55,7 +55,7 @@ export const LEFT: Record<Verdict, menus.Left> = { approve: 'approved', comment:
  *  menu run. A verdict goes with what's written on Review. */
 export function prActions(pr: PrItem, box: PrBox, { report, lanes, usage, reviews, now, leave }: PrActionsHost): menus.PrActions {
   const { reviewable, review } = box;
-  const reviewWith = reviewItems(pr, lanes, box.accounts, usage, report, () => leave?.('review started'), now, reviews, box.groups);
+  const reviewWith = reviewItems(box.unlisted ? { ...pr, key: undefined } : pr, lanes, box.accounts, usage, report, () => leave?.('review started'), now, reviews, box.groups);
   return {
     approve: reviewable ? { label: `Approve #${pr.number}`, run: () => review('approve') } : undefined,
     // A comment still goes to a PR that's closed, as from the box.

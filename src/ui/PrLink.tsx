@@ -31,6 +31,7 @@ import { cmd } from '../platform';
 import { prIndex, prRefOf, prTabOf, type PrRef } from '../prLinks';
 import { prNamed, reposOf, type KnownRepo } from '../repoRefs';
 import { nudgeWords, primaryHere, primaryWords, reviewersWords } from '../prStatus';
+import { onReload, useReloads } from '../reload';
 import { errorText, type Report } from '../report';
 import { nudgeAboutFor } from '../repoSettings';
 import type { Board, BotItem, DeviceView, Lane, Pr, PrItem, ScheduleItem, Session, Todo } from '../types';
@@ -120,10 +121,16 @@ interface Fetched {
   item?: PrItem;
   error?: string;
   loading: boolean;
+  /** Which asking it's from: only the latest one's answer is kept. */
+  ask: object;
 }
 const fetched = new Map<string, Fetched>();
 const FRESH_MS = 5 * 60_000;
 const FAILED_MS = 30_000;
+// A reload has each asked again when it next shows, what was read staying up until then.
+onReload(() => {
+  for (const [key, f] of fetched) fetched.set(key, { ...f, at: -Infinity, loading: false });
+});
 /** Max full session keys sent in one batched `archived_sessions` lookup. */
 const ARCHIVED_KEY_BATCH = 100;
 /** Bound on cached archived link entries, lookup checks, and prefix match results. */
@@ -502,11 +509,14 @@ const lanesNow = () => host.lanes;
 function fetchCard(ref: PrRef) {
   const hit = fetched.get(ref.key);
   if (hit && (hit.loading || performance.now() - hit.at < (hit.error ? FAILED_MS : FRESH_MS))) return;
+  const ask = {};
   const done = (f: { item?: PrItem; error?: string }) => {
-    fetched.set(ref.key, { at: performance.now(), loading: false, ...f });
+    // Asked again since, for a reload: that answer is the one to keep.
+    if (fetched.get(ref.key)?.ask !== ask) return;
+    fetched.set(ref.key, { at: performance.now(), loading: false, ask, ...f });
     notify();
   };
-  fetched.set(ref.key, { at: performance.now(), item: hit?.item, loading: true });
+  fetched.set(ref.key, { at: performance.now(), item: hit?.item, loading: true, ask });
   notify();
   prCard(ref.slug, ref.number)
     .then((item) => done({ item }))
@@ -522,7 +532,8 @@ export function usePrTitle(key: string): string | undefined {
  *  link's card is. Nothing before it's asked; `error` where GitHub wouldn't say. */
 export function usePrFromGitHub(slug: string, number: number): Pick<Fetched, 'item' | 'error'> | undefined {
   const key = `${slug}#${number}`.toLowerCase();
-  useEffect(() => fetchCard({ slug, number, key, part: null }), [slug, number, key]);
+  const reloads = useReloads();
+  useEffect(() => fetchCard({ slug, number, key, part: null }), [slug, number, key, reloads]);
   return useSyncExternalStore(subscribe, () => fetched.get(key));
 }
 

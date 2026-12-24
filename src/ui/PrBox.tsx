@@ -113,10 +113,13 @@ export interface PrBoxHost {
   onAsksLeft?: AsksLeft;
   /** Puts the cursor in the box. */
   autoFocus?: boolean;
+  /** The board doesn't list the PR: there's no Ask, which reads it by the board's record. */
+  unlisted?: boolean;
 }
 
 /** What a box holds, and what it does, for the box and a window's keys. */
 export interface PrBox {
+  unlisted: boolean;
   side: BoxSide;
   asking: boolean;
   reviewText: string;
@@ -166,8 +169,9 @@ export interface PrBox {
   tryAgain: () => void;
 }
 
-export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onAsksLeft, autoFocus }: PrBoxHost): PrBox {
-  const [side, setSide] = useState<BoxSide>(() => boxSides.get(pr.key) ?? 'review');
+export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onAsksLeft, autoFocus, unlisted = false }: PrBoxHost): PrBox {
+  const [picked, setSide] = useState<BoxSide>(() => boxSides.get(pr.key) ?? 'review');
+  const side = unlisted ? 'review' : picked;
   const asking = side === 'ask';
   const reviewText = useSyncExternalStore(watchDrafts, () => drafts.get(pr.key) ?? '');
   const setReviewText = (text: string) => setDraft(pr.key, text);
@@ -193,8 +197,8 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     askDrafts.set(pr.key, askText);
   }, [pr.key, askText]);
   useEffect(() => {
-    boxSides.set(pr.key, side);
-  }, [pr.key, side]);
+    boxSides.set(pr.key, picked);
+  }, [pr.key, picked]);
   useEffect(() => {
     if (autoFocus) box.current?.focus();
   }, [autoFocus, pr.key]);
@@ -312,7 +316,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     writeStored(ASK_EFFORT, asText, auto ? '' : (pick.effort ?? ''));
   };
 
-  return { side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, reply, accounts, groups, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
+  return { unlisted, side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, reply, accounts, groups, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
 }
 
 /** The model and effort an open conversation about a PR answers on, as its chip says them; null
@@ -543,7 +547,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
               if (!bare(e)) return;
               // ⏎ asks on Ask, and runs `/side` on Review; ⇧⏎ is a new line.
               const typed = e.currentTarget.value.trim();
-              const command = asking ? null : SIDE_COMMAND.exec(typed);
+              const command = asking || b.unlisted ? null : SIDE_COMMAND.exec(typed);
               if (!asking && !command) return;
               e.preventDefault();
               if (command) {
@@ -554,15 +558,17 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
             aria-label={asking ? `Question about #${pr.number}` : `Review of #${pr.number}`}
           />
           <div className="ca-composer-tools ca-prreview-sides">
-            <Seg
-              label="What the box is for"
-              options={[
-                { id: 'review', label: 'Review', title: 'Write the review that goes to GitHub' },
-                { id: 'ask', label: 'Ask', title: 'Ask an agent about the PR. It reads the PR and its code, changes nothing, and GitHub never sees it.' },
-              ]}
-              value={b.side}
-              onPick={b.switchTo}
-            />
+            {!b.unlisted && (
+              <Seg
+                label="What the box is for"
+                options={[
+                  { id: 'review', label: 'Review', title: 'Write the review that goes to GitHub' },
+                  { id: 'ask', label: 'Ask', title: 'Ask an agent about the PR. It reads the PR and its code, changes nothing, and GitHub never sees it.' },
+                ]}
+                value={b.side}
+                onPick={b.switchTo}
+              />
+            )}
             {asking && !sideShown && earlier.length > 0 && (
               <button type="button" className="ca-linkbtn" title="The questions asked about this PR before, kept by Codealong" onClick={() => showSides(pr.key, { kind: 'list' })}>
                 {earlier.length === 1 ? '1 earlier' : `${earlier.length} earlier`}

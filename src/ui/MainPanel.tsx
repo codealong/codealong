@@ -374,13 +374,14 @@ export function MainPanel(props: MainPanelProps) {
    *  (`max`: whether it does, and the way to switch). */
   const prPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
     // One only a team's talk names is read from GitHub, and is a PR like any other then.
-    onlyNamed(item.pr) ? <NamedPr key={item.pr.key} item={item} whole={(pr) => wholePrPanel(prRowOf(pr), max, back)} /> : wholePrPanel(item, max, back);
-  const wholePrPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
+    onlyNamed(item.pr) ? <NamedPr key={item.pr.key} item={item} whole={(pr) => wholePrPanel(prRowOf(pr), max, back, true)} /> : wholePrPanel(item, max, back);
+  const wholePrPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo, unlisted = false): ReactNode =>
     drilledPanel(item.key, `PR #${item.pr.number}`) ?? (
     <PeekOnHover.Provider value={peekFromPanel}>
       <PrInspector
         key={item.pr.key}
         item={item}
+        unlisted={unlisted}
         now={now}
         report={report}
         lanes={board?.lanes ?? []}
