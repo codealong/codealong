@@ -148,6 +148,13 @@
       }
       check('a session that started others shows', !!q('.ca-sessinsp-head > .ca-sessinsp-tree'));
       close('what came of a session');
+      // Its Details opens under the button, which stays where it is, however narrow the panel.
+      var info = q('.ca-sessinsp-detailsbtn');
+      var was = info.getBoundingClientRect().top;
+      info.click();
+      await until(function () { return q('.ca-sessinsp-head > .ca-kv'); }, 3000, 'its details');
+      check('its Details opens without moving the button', info.getBoundingClientRect().top === was, info.getBoundingClientRect().top + ', ' + was + ' before');
+      info.click();
     }
     done();
   } catch (e) {

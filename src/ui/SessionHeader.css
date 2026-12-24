@@ -91,14 +91,19 @@
     clip-path: inset(50%);
   }
 }
-/* In a panel narrower than any opens, half a line hasn't room for them all: they have one of their
-   own, under the rest, so what came of a session still hangs from its title. */
+/* In the narrowest panel (the main window at its smallest), half a line hasn't room for them all:
+   they have one of their own, under what came of the session, which still hangs from its title, and
+   over the rest, so they stay where they are as what they open grows. */
 @container sessionhead (max-width: 360px) {
   .is-named > .ca-sessinsp-tools {
     order: 1;
     grid-row: auto;
     grid-column: 1 / -1;
-    margin: 0;
+    margin: 3px 0 0;
+  }
+  .is-named > .ca-sessinsp-meta,
+  .is-named > .ca-sessinsp-meta ~ * {
+    order: 2;
   }
   .is-named > .ca-sessinsp-tools + * {
     grid-column: 1 / -1;
