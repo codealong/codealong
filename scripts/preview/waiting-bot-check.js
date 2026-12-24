@@ -22,6 +22,8 @@
   box().focus();
   type(box(), 'Check the release');
   var paused = function () { return q('.ca-composer-footrow[inert]'); };
+  // What can be pressed in its card's head (PanelHead.tsx).
+  var live = function () { return all('.ca-waiting .ca-panelhead .ca-hotkey:enabled'); };
   var replacement = Object.assign({}, first, { key: 'claude:claude:resumed', status: 'working', asks: false });
   bot.kept = replacement.key;
   bot.asks.shift();
@@ -30,7 +32,7 @@
   push();
   await waitFor(function () { return paused() || showing() !== original; });
   check('the next ask and navigation stay live', ask() === 'Sweep decisions' && q('.ca-botask-tray .ca-question-choice:enabled') && q('.ca-hotkey[title^="Next that waits"]:enabled') && !q('.ca-waiting[inert]'), showing());
-  check('the reply box keeps focus and old session actions stop', document.activeElement === box() && paused() && !q('.ca-hotkey.is-foldable:enabled'));
+  check('the reply box keeps focus and old session actions stop', document.activeElement === box() && paused() && live().every(function (b) { return b.matches('.is-back, .is-next'); }), live().map(actionWords).join(', '));
   type(box(), box().value + ' notes too.');
   press(box(), 'Enter');
   check('typing continues without sending to the old session', box().value === 'Check the release notes too.' && sent('send_to_session').length === 0);

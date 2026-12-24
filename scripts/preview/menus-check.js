@@ -6,7 +6,8 @@
 // @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh quick '' scripts/preview/menus-check.js
 // @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh waiting '' scripts/preview/menus-check.js
 // @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh desktop '' scripts/preview/menus-check.js
-// The peek also drops its menu from the header's ⋯ button, which should list the same items.
+// The peek and the waiting window also drop it from ⋯, in the card's header or in the head over it
+// (PanelHead.tsx), which should list the same items.
 (function () {
   var targets = ['.ca-hud [data-key]', '.ca-reply .ca-sessinsp-head', '.ca-quick-scroll [role="option"]', '.ca-desk', '.ca-bay-lanes > *'];
   var labels = function () { return menuLabels().join(' | '); };
@@ -19,8 +20,10 @@
         var right = labels();
         check('a right-click gives its menu', right.length > 0);
         note(right);
-        var more = document.querySelector('.ca-reply .ca-sessinsp-head [aria-label="More"]');
-        if (!more) return;
+        var card = el.closest('.ca-reply');
+        if (!card) return;
+        var more = q(':is(.ca-sessinsp-head, .ca-panelhead) [aria-label="More"]', card);
+        if (!more) return check('its card has ⋯', false);
         var n = menus();
         more.click();
         return until(function () { return menus() > n; }, 3000).then(function () {
