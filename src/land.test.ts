@@ -59,7 +59,7 @@ function run(command: string, args: string[], deadline = WAIT): Promise<Run> {
 
 const land = (args: string[]) => run(script, args);
 
-/** The checks a change to these files calls for: `ui`, `engine`, `checks` (the browser checks), and `code` for one that needs a review. */
+/** The checks a change to these files calls for: `ui`, `engine`, `checks` (the browser checks, on main after it lands), `browser` (the same before it lands), and `code` for one that needs a review. */
 const plan = async (...paths: string[]) => (await land(['--plan', ...paths])).out.trim();
 
 test('the docs alone run no checks and need no review', { timeout: SEVERAL }, async () => {
@@ -89,9 +89,9 @@ test('what the bundle carries of the skill and the plugin runs the engine’s ch
   }
 });
 
-test('the windows’ code runs their checks, the browser’s among them, and needs a review', { timeout: SEVERAL }, async () => {
-  for (const path of ['src/App.tsx', 'src/ui/Quick.css', 'scripts/preview/queue-check.js', 'scripts/checks.sh', 'vite.config.ts', 'index.html']) {
-    expect(await plan(path), path).toBe('ui checks code');
+test('the windows’ code, the browser checks and what runs them have the browser checks before they land, and need a review', { timeout: SEVERAL }, async () => {
+  for (const path of ['src/App.tsx', 'src/ui/Quick.css', 'scripts/preview/queue-check.js', 'scripts/preview/runner.mjs', 'scripts/preview.sh', 'scripts/checks.sh', 'scripts/engine.sh', 'vite.config.ts', 'index.html']) {
+    expect(await plan(path), path).toBe('ui checks browser code');
   }
   // A name with a space, a quote or a tab in it is still the path it is.
   expect(await plan('src-tauri/src/odd "name"\tx.rs')).toBe('ui engine checks code');
@@ -106,17 +106,23 @@ test('a unit test, its stand-ins and a script no page loads run the unit tests a
 test('a change to what’s installed installs it first, as a clean checkout would', { timeout: SEVERAL }, async () => {
   // One of the two changed without the other passes on what's installed here and fails CI's
   // clean install.
-  expect(await plan('package.json')).toBe('ui checks code install');
-  expect(await plan('package-lock.json')).toBe('ui checks code install');
+  expect(await plan('package.json')).toBe('ui checks browser code install');
+  expect(await plan('package-lock.json')).toBe('ui checks browser code install');
 });
 
-test('the engine’s code runs every check: the windows’ tests read it, and the browser checks’ made-up Mac is its', { timeout: SEVERAL }, async () => {
+test('the engine’s code runs every check, the browser’s only once it has landed: the windows’ tests read it, and the browser checks’ made-up Mac is its', { timeout: SEVERAL }, async () => {
   expect(await plan('src-tauri/src/board.rs')).toBe('ui engine checks code');
   expect(await plan('src-tauri/peer/types/src/model.rs')).toBe('ui engine checks code');
+  // With the windows changed beside it, before it lands too.
+  expect(await plan('src-tauri/src/board.rs', 'src/lanes.ts')).toBe('ui engine checks browser code');
 });
 
 test('what the engine’s tests read of the windows’ runs both', { timeout: SEVERAL }, async () => {
-  for (const path of ['src/testing/ruleCases.json', 'src/wire/types.ts', 'src/wire/commands.ts', 'src/wire/harness.ts', 'src/styles/tokens.css', 'src/ui/settings/GeneralPanes.tsx', 'design/tokens.json']) {
+  for (const path of ['src/wire/types.ts', 'src/wire/commands.ts', 'src/wire/harness.ts', 'src/styles/tokens.css', 'src/ui/settings/GeneralPanes.tsx']) {
+    expect(await plan(path), path).toBe('ui engine checks browser code');
+  }
+  // No page loads these, so a landing doesn't wait for the browser checks over them.
+  for (const path of ['src/testing/ruleCases.json', 'src/testing/boardPushes.json', 'src/testing/reviewReplies.json', 'design/tokens.json']) {
     expect(await plan(path), path).toBe('ui engine checks code');
   }
   // The unit tests' own helpers there are no engine test's to read.
@@ -124,10 +130,13 @@ test('what the engine’s tests read of the windows’ runs both', { timeout: SE
 });
 
 test('several files call for what any of them does', { timeout: SEVERAL }, async () => {
-  expect(await plan('docs/guide.md', 'src/menus.ts', '.claude/rules/snapshot.md')).toBe('ui engine checks code');
-  expect(await plan('docs/guide.md', 'src/menus.ts', 'CLAUDE.md')).toBe('ui checks code');
+  expect(await plan('docs/guide.md', 'src/menus.ts', '.claude/rules/snapshot.md')).toBe('ui engine checks browser code');
+  expect(await plan('docs/guide.md', 'src/menus.ts', 'CLAUDE.md')).toBe('ui checks browser code');
   // The checks themselves changed: all of them run, to see they still do.
-  expect(await plan('.github/workflows/ci.yml')).toBe('ui engine checks code');
+  for (const name of ['ci.yml', 'checks.yml', 'browser-checks.yml']) {
+    expect(await plan(`.github/workflows/${name}`), name).toBe('ui engine checks browser code');
+  }
+  expect(await plan('.github/workflows/release.yml')).toBe('ui engine checks code');
   expect(await plan('.github/dependabot.yml')).toBe('code');
 });
 

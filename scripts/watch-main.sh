@@ -20,8 +20,8 @@
 # a runner's image that moved can fail with no commit to blame. (Merge-queue pushes may run
 # non-failing Rust cache-warm builds on main, which `gate` lets through with a warning.) The
 # browser checks
-# (.github/workflows/checks.yml) run on main after what lands, so theirs is the run a landing
-# can turn red. One that was cancelled only made way for a later one. Before there was a watch,
+# (.github/workflows/checks.yml) run on main after what lands, and the queue has them only for a
+# change to the windows, so theirs is the run a landing can turn red. One that was cancelled only made way for a later one. Before there was a watch,
 # a failed run emailed whoever last changed the workflow, and main stayed red until they read
 # it: eight hours on 2026-11-18, with 83 commits landed on top.
 #

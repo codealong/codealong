@@ -248,6 +248,10 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
     11:00 on 2026-12-22 to 02:00 the next day, eight of them one pull request's in a row, all
     macOS's. A run cancelled itself, by CI's sweep of the queue's old runs, can hold such a job
     too, but is `cancelled`. `land.sh` (`no_runner`) queues the first kind again.
+  - The account runs twenty jobs at once, of every workflow together, and a macOS job that waits
+    for a runner holds one of them: with 16 jobs running and 4 of macOS's waiting, Linux jobs
+    that otherwise start in two seconds waited 53 to 87 (2026-12-24). The browser checks are five
+    jobs of a queue entry's run, four of them side by side.
   - A pull request that conflicts with its base (`mergeable: CONFLICTING`) gets no
     `pull_request` run at all, so a wait for its checks never ends.
   - GitHub can also drop the `pull_request` event on a clean, `MERGEABLE` pull request (seen on

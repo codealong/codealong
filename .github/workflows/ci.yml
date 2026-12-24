@@ -6,10 +6,11 @@
 # holds a commit these didn't see. docs/development.md, *Keeping main working*, has the whole of it.
 #
 # Which checks a change calls for is one table, scripts/land.sh `calls_for`, asked here as
-# `--plan`: the docs alone call for none, the windows' code for the UI's, the engine's for both.
-# `gate` is the one check main's rules require: it passes when every check that was called for
-# passed, and so also when none was. The browser checks aren't among them: they take ninety
-# minutes of a runner, and run on main after what lands (checks.yml, which says why).
+# `--plan`: the docs alone call for none, the windows' code for the UI's and the browser checks,
+# the engine's for the UI's and its own. `gate` is the one check main's rules require: it passes
+# when every check that was called for passed, and so also when none was. The browser checks run
+# beside the others, from the start, as browser-checks.yml has them; a change to the engine alone
+# has them on main after it lands (checks.yml).
 #
 #   pull_request   a pull request's own run: everything it calls for, for whoever reviews
 #                  it. Not one scripts/land.sh opened, which says so in its description: from
@@ -23,7 +24,9 @@
 #                  admin's push): everything it calls for, each push by itself. The queue's
 #                  own pushes ran already as their merge_group run, so they skip tests and only
 #                  run non-failing Rust cache warm builds when deps changed or a cache is absent.
-#   schedule       once a day on main, everything: a toolchain or a runner's image that moved.
+#                  Not the browser checks, which checks.yml runs for every push to main.
+#   schedule       once a day on main, everything but the browser checks, whose own daily run is
+#                  checks.yml's: a toolchain or a runner's image that moved.
 #                  And every half hour macOS's engine tests alone, when main is owed them.
 #   workflow_dispatch  everything, on any pushed branch: `gh workflow run ci.yml --ref <branch>`
 #                  (scripts/land.sh --check does it and waits).
@@ -79,6 +82,7 @@ jobs:
       actions: write
     outputs:
       ui: ${{ steps.plan.outputs.ui }}
+      browser: ${{ steps.plan.outputs.browser }}
       engine: ${{ steps.plan.outputs.engine }}
       linux: ${{ steps.plan.outputs.linux }}
       macos: ${{ steps.plan.outputs.macos }}
@@ -152,7 +156,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           NAME: ${{ github.event.repository.name }}
         run: |
-          all="ui engine"
+          all="ui engine browser"
           said=""
           warm_linux=false
           warm_macos=false
@@ -213,6 +217,9 @@ jobs:
             fi
             [ -n "$words" ] || said="Nothing this changes is checked: docs and notes."
           fi
+          # What's on main already has its browser checks from checks.yml, which each push to it
+          # and each day starts by itself.
+          case "$EVENT" in push | schedule) words="${words//browser/}" ;; esac
           echo "${said:-Calls for: $words}"
           echo "said=$said" >> "$GITHUB_OUTPUT"
           engine=false
@@ -256,6 +263,16 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm test
+
+  # The browser checks, for a change to the windows or to the checks: a broken one is put out of
+  # the queue here instead of turning main red. They're the longest wait of a change to the
+  # windows alone, so they wait on nothing but the plan, not on `ui` as the engine's do: a failed
+  # `ui` leaves them holding Linux's runners for some two minutes, and no macOS one.
+  browser:
+    name: browser checks
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
+    uses: ./.github/workflows/browser-checks.yml
 
   # The engine on Linux, which no Mac can build (GTK's system libraries are Linux's): it catches
   # code only macOS uses, a test that needed a harness's command line, a default that's macOS's.
@@ -445,7 +462,7 @@ jobs:
   # hand, a run is for what it says, and fails without them.
   gate:
     name: gate
-    needs: [plan, ui, linux, macos]
+    needs: [plan, ui, browser, linux, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -455,6 +472,7 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           SAID: ${{ needs.plan.outputs.said }}
           UI: ${{ needs.plan.outputs.ui }} ${{ needs.ui.result }}
+          BROWSER: ${{ needs.plan.outputs.browser }} ${{ needs.browser.result }}
           ENGINE: ${{ needs.plan.outputs.engine }}
           LINUX: ${{ needs.plan.outputs.linux }} ${{ needs.linux.result }}
           MACOS: ${{ needs.plan.outputs.macos }} ${{ needs.macos.result }}
@@ -478,6 +496,7 @@ jobs:
             esac
           }
           held "ui" "$UI"
+          held "browser checks" "$BROWSER"
           if [ "$ENGINE" = true ]; then
             held "engine (Linux)" "$LINUX"
           else
