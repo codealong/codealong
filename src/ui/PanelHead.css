@@ -94,8 +94,11 @@
 /* Its actions: icons with their keys as plain words, no box round either until it's pointed at. */
 .ca-panelhead > .ca-hotkeys {
   flex: none;
-  gap: var(--space-1);
+  gap: 0;
   margin: 0;
+}
+.ca-panelhead > .ca-hotkeys > .is-pill {
+  margin: 0 var(--space-1);
 }
 .ca-panelhead-acts {
   display: inline-flex;
@@ -123,15 +126,25 @@
 .ca-panelhead .ca-hotkey.is-act:disabled {
   opacity: 0.32;
 }
-.ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-main {
+/* Snooze and its ⌄ read as one: the ⌄ is close to what it's of, as far from the next icon as any two
+   are, and what's drawn behind them as they're pointed at is behind both. */
+.ca-panelhead .ca-hotkey-split {
   border-radius: var(--radius-pill);
-  padding-right: 3px;
+}
+.ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-main {
+  min-width: 0;
+  padding-right: 0;
 }
 .ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-more {
-  min-width: 14px;
-  padding: 0 2px;
-  border-radius: var(--radius-pill);
+  min-width: 0;
+  padding: 0 7px 0 2px;
   color: var(--ink-3);
+}
+.ca-panelhead .ca-hotkey-split:has(> .ca-hotkey:hover:not(:disabled)) {
+  background: var(--surface-hover);
+}
+.ca-panelhead .ca-hotkey-split > .ca-hotkey:hover:not(:disabled) {
+  background: transparent;
 }
 /* The ones with words: what the work is for, green where it's done and only to merge. */
 .ca-panelhead .ca-hotkey.is-pill {
