@@ -4,7 +4,7 @@
 
 import { agoPhrase } from './format';
 import { unattended } from './lanes';
-import type { Board, DevicesCfg, DeviceView, DevicesView, Lane, Session } from './types';
+import type { Board, BotItem, DevicesCfg, DeviceView, DevicesView, Lane, Session } from './types';
 
 /** The short id of the device a lane id or session key is on; null when it's this device's. */
 export function shortOf(key: string): string | null {
@@ -62,6 +62,19 @@ export function floatingLanes(cfg: DevicesCfg | undefined, lanes: Lane[]): Lane[
   return lanes.filter((l) => l.device?.online);
 }
 
+/** The bots of those devices, which come with their sessions: what each says it's at and asks you
+ *  (`BotCard` in codealong-peer). */
+export function floatingBots(cfg: DevicesCfg | undefined, devices: DevicesView | null): BotItem[] {
+  if (!cfg?.enabled || cfg.in_bar === false) return [];
+  return (devices?.bots ?? []).filter((b) => deviceOf(devices, b.id)?.online);
+}
+
+/** `board` with your other devices' bots (`theirs`) after its own, by ids with their device's
+ *  (`@mini:watch`), as their sessions name them; the same board where there are none. */
+export function withBots<B extends Pick<Board, 'bots'>>(board: B, theirs: readonly BotItem[]): B {
+  return theirs.length === 0 ? board : { ...board, bots: [...(board.bots ?? []), ...theirs] };
+}
+
 /** How many of a device's sessions need you, for its row in the sidebar. */
 export function needsOn(lanes: Lane[], short: string | null): number {
   return countOn(lanes, short, (s) => s.status === 'needs' || s.status === 'error');
@@ -100,7 +113,7 @@ export function machineOf(devices: DevicesView | null | undefined, id: string): 
 export function linkedSessions(board: Board | null, devices: DevicesView | null, there: Lane[]) {
   if (!board || !devices?.enabled) return { board, deviceLanes: there };
   const remote = devices.bots ?? [];
-  const bots = remote.length ? [...(board.bots ?? []), ...remote] : board.bots;
+  const bots = withBots(board, remote).bots;
   const home = devices.me.short;
   const resolve = (address: string) => {
     const short = shortOf(address);

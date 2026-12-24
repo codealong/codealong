@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { connectionWords, deviceLabel, deviceOf, floatingLanes, needsOn, replyUnavailable, screenUnavailable, shortOf, withDevices, workingOn } from './devices';
+import { connectionWords, deviceLabel, deviceOf, floatingBots, floatingLanes, needsOn, replyUnavailable, screenUnavailable, shortOf, withBots, withDevices, workingOn } from './devices';
 import * as fx from './testing/fixtures';
-import { DEVICES_OFF, type DeviceTag, type Lane, type Session } from './types';
+import { DEVICES_OFF, type BotItem, type DeviceTag, type Lane, type Session } from './types';
 
 const session = (key: string, status: Session['status']): Session => fx.session({ key, status });
 const lane = (id: string, sessions: Session[] = []): Lane => fx.lane({ id, sessions });
@@ -49,6 +49,20 @@ describe('your other devices', () => {
     expect(floatingLanes({ ...on, in_bar: false }, lanes)).toEqual([]);
     expect(floatingLanes(DEVICES_OFF, lanes)).toEqual([]);
     expect(floatingLanes(undefined, lanes)).toEqual([]);
+  });
+
+  it('has the connected devices’ bots there with their sessions, after this Mac’s own', () => {
+    const bot = (id: string) => ({ id }) as BotItem;
+    const view = fx.devicesView({ devices: [fx.deviceView({ short: 'm1', online: true }), fx.deviceView({ short: 'm2', online: false })], bots: [bot('@m1:watch'), bot('@m2:watch')] });
+    const on = { ...DEVICES_OFF, enabled: true };
+    expect(floatingBots(on, view).map((b) => b.id)).toEqual(['@m1:watch']);
+    expect(floatingBots({ ...on, in_bar: false }, view)).toEqual([]);
+    expect(floatingBots(undefined, view)).toEqual([]);
+    expect(floatingBots(on, null)).toEqual([]);
+
+    const here = fx.board({ bots: [bot('watch')] });
+    expect(withBots(here, floatingBots(on, view)).bots?.map((b) => b.id)).toEqual(['watch', '@m1:watch']);
+    expect(withBots(here, [])).toBe(here);
   });
 
   it('counts what needs you and what works on each device', () => {
