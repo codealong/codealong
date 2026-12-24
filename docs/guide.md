@@ -2298,8 +2298,8 @@ OpenCode account in the group with no model named) isn't taken for another's. Wi
 that PR's automatic reviews pause, and go on once there is one, once you have the same reviewer
 review it yourself, or with the setting off. The PR's card says who flagged it and since when, and
 who reviews it now or that it's paused. Your other PRs are reviewed as before, by the provider that
-flagged this one too.
-A
+flagged this one too. Only the machine that ran the review keeps to this: another of your linked
+machines that takes the PR after it doesn't know of the flag, and may start that provider. A
 round with nothing at work on it for six hours (its session gone, or a turn it never took) is given
 up on, so it holds no place among the reviews that run at once, and a session that still runs is
 waited on ten minutes at most for a review its ended turn didn't write. A start that couldn't reach
