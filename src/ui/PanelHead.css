@@ -152,6 +152,9 @@
 .ca-panelhead .ca-hotkey > .is-user-check {
   margin-left: -2px;
 }
+.ca-panelhead .ca-hotkey > .is-merge {
+  margin: 0 -1px;
+}
 /* Drawn as rings, its dots are too small to have a middle. */
 .ca-panelhead .ca-hotkey > .is-dots {
   margin: 0 -1px;
@@ -193,7 +196,7 @@
 .ca-panelhead .ca-hotkey-split > .ca-hotkey:hover:not(:disabled) {
   background: transparent;
 }
-/* The ones with words: what the work is for, green where it's done and only to merge. */
+/* The ones with words: what the thing is there for. */
 .ca-panelhead .ca-hotkey.is-pill {
   gap: 7px;
   padding: 0 13px;
@@ -212,14 +215,6 @@
   background: var(--surface-selected);
   color: var(--ink);
 }
-.ca-panelhead .ca-hotkey.is-go {
-  background: var(--pr-open-tint);
-  color: var(--pr-open);
-}
-.ca-panelhead .ca-hotkey.is-go:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pr-open) 12%, var(--pr-open-tint));
-  color: var(--pr-open);
-}
 /* Next, a word as quiet as the icons, and how many wait. */
 .ca-panelhead .ca-hotkey.is-next {
   font: var(--type-body-strong);
@@ -236,10 +231,6 @@
    them, say theirs... */
 @container panelhead (max-width: 780px) {
   .ca-panelhead .ca-hotkey.is-act:not(.is-next) > kbd { display: none; }
-}
-/* ...then the icons beside a way on with words, all but ⋯, whose menu has them... */
-@container panelhead (max-width: 740px) {
-  .ca-hotkeys:has(> .is-go):has(> .is-more) > .ca-panelhead-acts { display: none; }
 }
 /* ...then the last icon goes... */
 @container panelhead (max-width: 560px) {

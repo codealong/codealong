@@ -3,8 +3,8 @@
 // waiting window. What it shows, by its mark and title, and what's commonly done to it, in one row.
 // A session's, a PR's and a todo's are made in SessionPanel.tsx `QueueStrip`, from the same actions
 // and keys (`StripAction`) in every window: each its icon, with its key beside it where there's
-// room, then ⋯ with what's shown's own menu, what the work is for with its words (Start, Merge and
-// done…), Back where the window has the way there, and Next with how many wait after this one, as
+// room (Merge and done's too: asked 2026-12-24), then ⋯ with what's shown's own menu, what the thing
+// is there for with its words (Start, Wake now), Back where the window has the way there, and Next with how many wait after this one, as
 // quiet as the rest: it's there to go on by, seldom what you came for (asked 2026-12-23).
 //
 // The title is on the one line every page's title is, at its size, so the two read across. How the
@@ -109,7 +109,7 @@ function HeadSplit({ action: a, menu }: { action: StripAction; menu: MenuSpec })
 
 function HeadAction({ action: a }: { action: StripAction }) {
   // One with no icon of its own says its words, quietly.
-  if (a.inHead || !a.headIcon) return <HeadButton action={a} words className={cx(a.inHead === 'go' ? 'is-go' : 'is-plain')} />;
+  if (a.inHead || !a.headIcon) return <HeadButton action={a} words />;
   return a.run && a.menu ? <HeadSplit action={a} menu={a.menu} /> : <HeadButton action={a} />;
 }
 

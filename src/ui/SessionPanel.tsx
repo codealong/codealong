@@ -266,8 +266,8 @@ function sessionButtons(session: Session | undefined, actions: SessionActions | 
   // Seen goes on to the next only through the session's own queue.
   const seenGoes = !!queue?.next && hotkeys?.ownQueue !== false;
   return [
-    // Only where there's a PR to merge.
-    ...(mergeDone ? [{ label: 'Merge and done', headIcon: 'merge', inHead: 'go' as const, chord: CHORDS.mergeDone, title: `${mergeDone.label.replace('…', '')}${hotkeys?.noKeys ? '' : ` (${sign('mergeDone')})`}: it merges once you confirm, and then this session is marked done`, run: () => mergeDone.run() }] : []),
+    // Only where there's a PR to merge: first, so the rest stay where they are from one session to the next.
+    ...(mergeDone ? [{ label: 'Merge and done', headIcon: 'merge', chord: CHORDS.mergeDone, title: `${mergeDone.label.replace('…', '')}${hotkeys?.noKeys ? '' : ` (${sign('mergeDone')})`}: it merges once you confirm, and then this session is marked done`, run: () => mergeDone.run() }] : []),
     {
       label: 'Seen',
       headIcon: 'eye',

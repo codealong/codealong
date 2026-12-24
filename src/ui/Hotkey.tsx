@@ -36,8 +36,8 @@ export interface StripAction {
   menuTitle?: string;
   /** Its icon, which says it with its key; without one it says its words. */
   headIcon?: string;
-  /** With its words: the `main` way on, green where that's what the work was for (`go`). */
-  inHead?: 'main' | 'go';
+  /** With its words: the `main` way on, where what's shown is there for it (Start, Wake now). */
+  inHead?: 'main';
 }
 
 /** A split strip button whose primary half runs the default action (Auto snooze) and whose chevron
