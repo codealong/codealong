@@ -118,6 +118,17 @@ test('ci.yml lands a change without macOS’s tests only when GitHub had no runn
   expect(went({ ...alone, EVENT: 'push', MACOS: 'true abandoned', MACOS_TESTS: 'false' })).toEqual([0, false]);
 });
 
+// A folder of the test's own to run in, gone after. Git goes by it alone: under a hook or a rebase's
+// `--exec` the caller's GIT_DIR names the checkout, whatever folder this is in (land.test.ts); and a
+// `cd` to what a failed `mktemp` printed stays in the checkout.
+const OWN_FOLDER = `export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+      git_vars="$(git rev-parse --local-env-vars)" || exit 9
+      unset $git_vars
+      tmp="$(mktemp -d)" || exit 9
+      [ -n "$tmp" ] && [ -d "$tmp" ] || exit 9
+      trap 'rm -rf "$tmp"' EXIT
+      cd "$tmp" || exit 9`;
+
 // main is owed macOS's tests when the engine changed since they last ran there. Asked in a
 // repository made for it, with a stand-in for GitHub that says which commit that was.
 test('main is owed macOS’s tests once the engine changes without them', { timeout: 60_000 }, () => {
@@ -126,7 +137,7 @@ test('main is owed macOS’s tests once the engine changes without them', { time
     'bash',
     [
       '-euc',
-      `cd "$(mktemp -d)"
+      `${OWN_FOLDER}
       git init -q -b main . && git config user.name t && git config user.email t@t
       mkdir -p bin scripts src-tauri/crates/engine/src docs
       cp "$0/macos-owed.sh" "$0/land.sh" scripts/
@@ -140,8 +151,7 @@ test('main is owed macOS’s tests once the engine changes without them', { time
       echo "engine: $(SAYS="$noted" scripts/macos-owed.sh)" | sed "s/$(echo "$noted" | cut -c1-9)/<noted>/"
       echo "tested: $(SAYS="$changed" scripts/macos-owed.sh)"
       echo "never: $(SAYS=none scripts/macos-owed.sh)"
-      echo "down: $(SAYS=down scripts/macos-owed.sh 2>/dev/null)"
-      rm -rf "$PWD"`,
+      echo "down: $(SAYS=down scripts/macos-owed.sh 2>/dev/null)"`,
       scripts,
     ],
     { encoding: 'utf8' },
@@ -160,7 +170,16 @@ test('ci.yml’s half-hourly run is of what main is owed on macOS alone', { time
   const planned = (cron: string, owed: string) => {
     const ran = spawnSync(
       'bash',
-      ['-euc', 'cd "$(mktemp -d)"; mkdir scripts; printf "#!/bin/sh\\necho \\"$OWED\\"\\n" > scripts/macos-owed.sh; chmod +x scripts/macos-owed.sh; export GITHUB_OUTPUT="$PWD/out"; bash --noprofile --norc -eo pipefail -c "$0" > /dev/null; grep "=true" out; rm -rf "$PWD"', plan],
+      [
+        '-euc',
+        `${OWN_FOLDER}
+      mkdir scripts
+      printf '#!/bin/sh\\necho "$OWED"\\n' > scripts/macos-owed.sh && chmod +x scripts/macos-owed.sh
+      export GITHUB_OUTPUT="$PWD/out"
+      bash --noprofile --norc -eo pipefail -c "$0" > /dev/null
+      grep "=true" out || true`,
+        plan,
+      ],
       { env: { PATH: '/usr/bin:/bin', EVENT: 'schedule', CRON: cron, OWED: owed, ACTOR: '', BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind' }, encoding: 'utf8' },
     );
     return [ran.stderr, ...ran.stdout.trim().split('\n')];
