@@ -316,6 +316,9 @@ mod tests {
         assert_eq!((typed_in.source, typed_in.kind, typed_in.mid, typed_in.sender.as_deref(), typed_in.text.as_str()), (Source::Agent, "message", true, Some("codex:codex:t1"), "Two findings."));
         let news = step(&mut st, queued("q5", "human", json!(crate::send::by_codealong("On your PR #7: ken approved it.")))).unwrap();
         assert_eq!((news.source, news.kind, news.mid, news.text.as_str()), (Source::Codealong, "message", true, "On your PR #7: ken approved it."));
+        // What Codealong says after a message it puts into the turn isn't part of it.
+        let steered = json!([{"type": "text", "text": crate::send::by_codealong("On your PR #7: its checks passed.")}, {"type": "text", "text": super::super::transcript::CANCELLED_TO_GO_IN}]);
+        assert_eq!(step(&mut st, queued("q7", "human", steered)).map(|c| (c.source, c.text)), Some((Source::Codealong, "On your PR #7: its checks passed.".into())));
         // Pasted, Claude Code can wrap it in its paste tags: still whoever's it is.
         let pasted = step(&mut st, queued("q6", "human", json!(format!("<pasted_content id=\"9\">\n{agent}\n</pasted_content id=\"9\">")))).unwrap();
         assert_eq!((pasted.source, pasted.sender.as_deref(), pasted.text.as_str()), (Source::Agent, Some("codex:codex:t1"), "Two findings."));

@@ -1577,12 +1577,24 @@ const PASTE_CLOSE: &str = "</pasted_content id=\"";
 /// in a reply, `… for tool use]` after the call it cut short.
 pub(super) const INTERRUPTED: &str = "[Request interrupted";
 
+/// What Codealong says after a message it or another agent puts into a running turn (`Acp::said_going_in`),
+/// a text part of its own, which `prompt_words` leaves out. claude-agent-acp hands Claude Code such a message to take in "now": the
+/// command that's running goes on in the background, and a call of the same step that waits behind it
+/// is cancelled (`toolDenialKind` "cancelled"), its result in these words, which read as your user's no (a
+/// denied call's are "The user doesn't want to proceed with this tool use"). On 2026-12-23 that was 11 calls in five sessions, each
+/// beside a message of Codealong's, and 10 of the 11 times the agent stopped and waited on its user, once
+/// for hours with four approved pull requests to merge.
+pub(super) const CANCELLED_TO_GO_IN: &str = "(If a call of yours was just refused with \"The user doesn't want to take this action right now\", Claude Code cancelled it to let this message into your turn: your user didn't turn it down. Make it again if you still need it, and carry on.)";
+
 /// What a prompt says, or None for a line of Claude Code's own rather than words of yours: empty,
 /// tagged (a command's output, a notification) or an interruption. A paste is yours, so its tags
 /// come off instead, and what was pasted stays where it was, even when it starts with a tag. A
-/// comment sent from an artifact says what the comment does (`comment_in`).
+/// comment sent from an artifact says what the comment does (`comment_in`). What Codealong says after
+/// a message it puts into a turn isn't the message's (`CANCELLED_TO_GO_IN`), however the line keeps it:
+/// a `user` line for one that cancelled a call, most often a `queued_command` attachment.
 pub(super) fn prompt_words(text: &str) -> Option<String> {
     let t = without_context(text).trim();
+    let t = t.strip_suffix(CANCELLED_TO_GO_IN).map_or(t, str::trim_end);
     if let Some(comment) = comment_in(t) {
         return (!comment.is_empty()).then_some(comment);
     }
@@ -1751,17 +1763,7 @@ pub(super) fn comment_quote(text: &str) -> Option<std::ops::Range<usize>> {
     Some(start..end)
 }
 
-/// What Codealong says after a message it or another agent puts into a running turn (`Acp::said_going_in`),
-/// a text part of its own. claude-agent-acp hands Claude Code such a message to take in "now": the
-/// command that's running goes on in the background, and a call of the same step that waits behind it
-/// is cancelled (`toolDenialKind` "cancelled"), its result in these words, which read as your user's no (a
-/// denied call's are "The user doesn't want to proceed with this tool use"). On 2026-12-23 that was 11 calls in five sessions, each
-/// beside a message of Codealong's, and 10 of the 11 times the agent stopped and waited on its user, once
-/// for hours with four approved pull requests to merge.
-pub(super) const CANCELLED_TO_GO_IN: &str = "(If a call of yours was just refused with \"The user doesn't want to take this action right now\", Claude Code cancelled it to let this message into your turn: your user didn't turn it down. Make it again if you still need it, and carry on.)";
-
-/// A prompt line's text, or its text parts joined, without what was put ahead of what you typed
-/// nor what Codealong says after a message it puts into a turn (`CANCELLED_TO_GO_IN`).
+/// A prompt line's text, or its text parts joined, without what was put ahead of what you typed.
 fn prompt_text(v: &Value) -> Option<String> {
     Some(match v.pointer("/message/content")? {
         Value::String(s) => without_context(s).to_string(),
@@ -1769,7 +1771,6 @@ fn prompt_text(v: &Value) -> Option<String> {
             .iter()
             .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
             .filter_map(|i| i.get("text").and_then(Value::as_str))
-            .filter(|t| *t != CANCELLED_TO_GO_IN)
             .map(without_context)
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
