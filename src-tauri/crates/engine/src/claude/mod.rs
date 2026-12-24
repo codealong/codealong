@@ -555,6 +555,10 @@ impl crate::harness::Acp for ClaudeCode {
     fn steer_prompt_required(&self) -> Option<(&'static str, (u64, u64, u64))> {
         Some(("@agentclientprotocol/claude-agent-acp", (0, 81, 2)))
     }
+
+    fn said_going_in(&self) -> Option<&'static str> {
+        Some(transcript::CANCELLED_TO_GO_IN)
+    }
 }
 
 
