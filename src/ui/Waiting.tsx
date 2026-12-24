@@ -420,7 +420,7 @@ export function Waiting() {
       openSession,
       laneMenu: (l) => showMenu(menus.laneMenu(l, { report, open: openHere, reveal: () => revealLane(l), editors: board ? { apps: board.apps, icons } : undefined, desktop: onDesktop })),
       sessionMenu: (l, s) => showMenu(sessionMenu(l, s)),
-      todoMenu: (edit, start) => showMenu(menus.todoMenu(todo, { report, start, reveal: () => void showMain({ kind: 'todo', id: todo.id }), edit, desktop: onDesktop })),
+      todoMenu: (card) => showMenu(menus.todoMenu(todo, { report, ...card, reveal: () => void showMain({ kind: 'todo', id: todo.id }), desktop: onDesktop })),
     };
   };
 

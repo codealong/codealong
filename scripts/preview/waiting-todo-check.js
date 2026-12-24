@@ -1,7 +1,7 @@
 // Checks the todos due in the waiting window (Waiting.tsx, quick.ts `windowRows`), with only four
 // sample todos waiting, due ones put first in your order (`[queue] order`): the window opens on the
 // one most overdue, as its card (TodoCard.tsx) with the strip a todo has (TodoStrip.tsx) as the
-// window's title bar, saying the next; a new due date from Due… goes on to the next due; one marked
+// window's title bar, saying the next, its ⋯ having what its icons do once they've no room; a new due date from Due… goes on to the next due; one marked
 // done in another window while it shows stays, what's written in its box with it, until the
 // engine's board has it done, and then the window goes on; ⌃⌘1 snoozes the next and goes on; and
 // the last given another day leaves the window saying nothing waits, which it still says once the
@@ -87,6 +87,19 @@
       check('its head is the window’s title bar', s.classList.contains('is-titlebar') && s.getAttribute('data-tauri-drag-region') === 'deep');
       check('it says the todos due after it', /^3 more waiting · next: Show how long/.test(said(s)), said(s));
       check('its box starts a session on it', !!q('.ca-waiting .ca-todocard-box textarea') || !!q('.ca-waiting .ca-todocard-nowhere'));
+      // As narrow as the window gets with its card zoomed, the head hasn't room for its icons: what
+      // they do is in ⋯.
+      q('.ca-waiting').style.width = '416px';
+      var gone = !q('.ca-panelhead-acts', s).getClientRects().length;
+      var before = menus();
+      q('.is-more', s).click();
+      return until(function () { return menus() > before; }, 3000, 'the menu from ⋯').then(function () {
+        var has = function (word) { return menuLabels().some(function (l) { return l.indexOf(word) === 0; }); };
+        check('at its narrowest its icons go, and ⋯ has Done, Snooze and Due date', gone && has('Done') && has('Snooze') && has('Due date'), (gone ? '' : 'the icons are there: ') + menuLabels().join(' | '));
+        q('.ca-waiting').style.width = '';
+      });
+    })
+    .then(function () {
       return dueTomorrow().then(function () { return until(shows('Show how long'), 3000, 'a new due date going on to the next todo due'); });
     })
     .then(function () {

@@ -102,16 +102,7 @@ export function NotchTodo({ todoKey, now, queue, notice, onBack, keys, onKeys, o
           openSession: (lane, session) => host.open(lane, session.openTarget),
           laneMenu: (l) => show(menus.laneMenu(l, { report, open: host.open, reveal: () => host.showLane(l), editors, desktop: onDesktop })),
           sessionMenu: (l, s) => show(menus.sessionMenu(l, s, sessionCan(l, s))),
-          todoMenu: (edit, start) =>
-            show(
-              menus.todoMenu(todo, {
-                report,
-                start,
-                reveal: () => host.showTodo(todo),
-                edit,
-                desktop: onDesktop,
-              }),
-            ),
+          todoMenu: (card) => show(menus.todoMenu(todo, { report, ...card, reveal: () => host.showTodo(todo), desktop: onDesktop })),
         }}
         queue={queue}
         notice={notice}

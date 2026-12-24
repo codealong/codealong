@@ -242,12 +242,14 @@ export function SessionMark({ session: s, lane, bot, onBot, now, away }: Pick<Se
 }
 
 /** A session's name: at the start of its header, or of the head over it (PanelHead.tsx). A double-click on it renames it as the window's Rename does (`actions.rename`,
- *  there only where its harness keeps names). */
+ *  there only where its harness keeps names). In a head that's its window's title bar (the waiting window's), a double-click
+ *  anywhere else on it zooms the window, as Tauri's drag script does for a title bar, so a name that
+ *  can be renamed is left out of what drags. */
 export function SessionName({ session: s, renaming, onRename, actions }: Pick<SessionHeaderProps, 'session' | 'renaming' | 'onRename' | 'actions'>) {
   if (renaming && onRename) return <NameField title={s.title} onDone={onRename} />;
   const rename = actions?.rename;
   return (
-    <h3 className="ca-sessinsp-title" title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
+    <h3 className="ca-sessinsp-title" data-tauri-drag-region={rename && 'false'} title={rename ? `${s.title}\nDouble-click to rename it` : s.title} onDoubleClick={rename && (() => rename.run())}>
       {s.title}
     </h3>
   );
