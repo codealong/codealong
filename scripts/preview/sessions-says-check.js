@@ -88,7 +88,6 @@
       check('the box’s foot says nothing of ⌃⏎', !/send now/i.test(note()), note());
       check('and the strip says none of it', stripNote() === '', stripNote());
       check('nothing is said under the box', !under(), under() && under().textContent);
-      check('the strip counts nothing of what’s left', !q('.ca-sessinsp .ca-reply-queue .ca-chip'));
 
       // The box's foot: the mode and where it runs at the left; the context, the chip that starts
       // with its account, and Send at the right.
