@@ -418,7 +418,7 @@ pub fn found(board: &Board, file: &File, s: &Schedule, team: &[TeamSessionSummar
             out.push(Found {
                 id: format!("waits:{}:{}", x.key, x.status_since.unwrap_or(x.last_activity)),
                 title: format!("“{}” {what}", x.title),
-                text: if reads(&x.account) { x.excerpt.clone().unwrap_or_default() } else { String::new() },
+                text: x.excerpt.as_deref().filter(|_| reads(&x.account)).map(|e| crate::board::excerpt_at(e, now)).unwrap_or_default(),
                 ..Found::default()
             });
         }
@@ -609,13 +609,16 @@ mod tests {
     fn finds_what_waits_on_you_and_not_a_finished_turn() {
         let file = File { schedules: vec![orch("web", Some("Web"))], ..File::default() };
         let s = &file.schedules[0];
-        let asks = session("asks", Status::Needs, NOW - 1000);
+        let quiet = Some(crate::board::stalled_excerpt(NOW - 131 * 60_000, None));
+        let asks = Session { excerpt: quiet, ..session("asks", Status::Needs, NOW - 1000) };
         let failed = session("failed", Status::Error, NOW - 2000);
         let ended = session("ended", Status::Unread, NOW - 60 * 60_000);
         let working = session("working", Status::Working, NOW - 1000);
         // A main checkout, where two agents at once aren't news.
         let board = Board { lanes: vec![Lane { origin: crate::model::Origin::Main, ..lane("Web", "/w", vec![asks, failed, ended, working]) }], ..Board::default() };
         assert_eq!(ids(found(&board, &file, s, &[], NOW, &[])), vec![format!("waits:claude:claude:asks:{}", NOW - 1000), format!("waits:claude:claude:failed:{}", NOW - 2000)]);
+        // What one says is in words, not the mark the windows count a live time up from.
+        assert_eq!(found(&board, &file, s, &[], NOW, &[])[0].text, "No activity for 2h 11m");
     }
 
     #[test]
