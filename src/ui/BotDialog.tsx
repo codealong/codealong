@@ -176,6 +176,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   const [busy, setBusy] = useState(false);
   const choices = useBotChoices(board, devices, draft, linked);
   const { worktree } = choices;
+  const other = drafterIn(board.bots, worktree?.project, draft.id);
   const nameRef = useRef<HTMLInputElement>(null);
   // A new one is named first; one there is takes the keyboard as a page does.
   const isNew = !bot && !adding;
@@ -299,12 +300,12 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
           unsaved={!!bot && unsaved(bot)}
           now={now}
           project={worktree?.project}
-          other={drafterIn(board.bots, worktree?.project, draft.id)}
+          other={other}
           draft={draft}
           setDraft={setDraft}
           onStop={() => setAsking('stop')}
           work={() => bot && (linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />)}
-          settings={<BotSettings bot={bot} shared={!!adding || !!bot?.shared} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} now={now} onMove={setMoving} />}
+          settings={<BotSettings bot={bot} shared={!!adding || !!bot?.shared} other={other} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} now={now} onMove={setMoving} />}
         />
       </div>
     </Dialog>
@@ -375,6 +376,8 @@ interface BotSettingsProps {
   /** It's a copy of a bot the team shares: what's written here is what you add to the team's
    *  instructions (BotTeam.tsx `SharedInstructions`), for it alone. */
   shared: boolean;
+  /** Another bot that drafts your replies where it would work (`DraftsReplies`). */
+  other?: string;
   draft: Bot;
   setDraft: Dispatch<SetStateAction<Bot>>;
   choices: ReturnType<typeof useBotChoices>;
@@ -388,7 +391,7 @@ interface BotSettingsProps {
 
 /** Its Settings tab, all a new one has: where it starts, on what and with which standing prompt, how
  *  long a session goes on, what it keeps watch over and what it may do. */
-function BotSettings({ bot, shared, draft, setDraft, choices, watch, linked, devices, now, onMove }: BotSettingsProps) {
+function BotSettings({ bot, shared, other, draft, setDraft, choices, watch, linked, devices, now, onMove }: BotSettingsProps) {
   const { worktree } = choices;
   return (
     <>
@@ -462,7 +465,7 @@ function BotSettings({ bot, shared, draft, setDraft, choices, watch, linked, dev
         )}
         <BotMay draft={draft} setDraft={setDraft} />
         {!bot && !shared && <TeamCanAsk draft={draft} setDraft={setDraft} project={worktree?.project} />}
-        {!bot && <DraftsReplies draft={draft} setDraft={setDraft} project={worktree?.project} />}
+        {!bot && <DraftsReplies draft={draft} setDraft={setDraft} project={worktree?.project} other={other} />}
       </div>
     </>
   );

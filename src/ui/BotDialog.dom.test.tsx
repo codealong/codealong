@@ -128,6 +128,21 @@ describe('drafting your replies to teammates’ agents', () => {
     await settle();
     expect(engine.sent('bot_op')).toMatchObject([{ op: { op: 'save', bot: { id: 'b-ops', draftsReplies: true } } }]);
   });
+
+  it('is offered as you make one, not while another bot does it there', async () => {
+    const lane = fx.lane({ path: '/Users/me/projects/northwind-app', project: 'Northwind' });
+    const making = async (bots: ReturnType<typeof fx.bot>[]) => {
+      engine.answer('get_config', () => new Promise(() => {}));
+      engine.answer('bot_emoji', ['🛡️']);
+      const el = render(<BotDialog page={{ back: 'Sessions' }} bot={null} folder={lane.path} board={fx.board({ bots, lanes: [lane] })} now={fx.NOW} />);
+      await settle();
+      return byText(el, 'label', 'Draft my replies to teammates’ agents')!;
+    };
+    const taken = await making([at('Triage')]);
+    expect(taken.querySelector('input')!.disabled).toBe(true);
+    expect(taken.getAttribute('title')).toBe('Triage drafts them for Northwind. Turn that off first.');
+    expect((await making([at('Triage', { project: 'Kestrel' })])).querySelector('input')!.disabled).toBe(false);
+  });
 });
 
 describe('leaving Bot settings', () => {

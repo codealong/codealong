@@ -637,6 +637,11 @@ export type AskDraft = {
  */
 bot: string, name: string, 
 /**
+ * The session of its that wrote what's below, whose boundary group keeps it in (boundary.rs
+ * `veil_drafts`).
+ */
+session?: string, 
+/**
  * It's at work on it: the question waits on you only once it's done, or has had its time.
  */
 holds?: boolean, 

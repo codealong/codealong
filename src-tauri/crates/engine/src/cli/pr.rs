@@ -523,6 +523,34 @@ mod tests {
         assert_eq!(agent_review(&mut c, "o/r#8", &store(None)).unwrap(), None, "none was written of it");
     }
 
+    /// What a bot drafted for you, with its note to you, is on its PR for whoever may read the bot's
+    /// session that wrote it, and cut for a session outside its boundary group, though that one's gone.
+    #[test]
+    fn pr_show_has_a_bots_draft_and_note_only_for_whoever_may_read_its_session() {
+        use super::super::tests::{boundary_cfg, session};
+        let (plain, inside) = ("claude:claude:plain", "claude:claude-work:inside");
+        let on = |key: &str, account: &str| crate::model::Session { account: account.into(), ..session(key, false, None) };
+        let lanes = vec![crate::fixtures::lane("/work/atlas", vec![on(plain, "claude"), on(inside, "claude-work")])];
+        // What `me` is shown of a draft the session `by` wrote: whose question it is, always, and its reply and note.
+        let shown = |me: Option<&str>, cfg: crate::config::Config, by: Option<&str>| {
+            let mut pr = pr_item(crate::model::PrState::Open, false);
+            pr.team_asks = serde_json::from_value(json!([{ "id": "q", "project": "Atlas", "from": "Sam", "text": "Why five?", "at": 1, "draft": { "bot": "b-1", "name": "Triage", "session": by, "at": 2, "text": "It backs off.", "note": "Unsure." } }])).unwrap();
+            let board = Board { lanes: lanes.clone(), prs: vec![pr], ..Board::default() };
+            let mut c = Client::over_server(crate::engine::Handle::over(board), Some(cfg), me);
+            let pr = serde_json::to_value(find_pr(c.board().unwrap(), "o/r#7").unwrap()).unwrap();
+            let ask = &pr["teamAsks"][0];
+            assert_eq!((ask["text"].as_str(), ask["draft"]["name"].as_str()), (Some("Why five?"), Some("Triage")));
+            (ask["draft"]["text"].as_str().map(String::from), ask["draft"]["note"].as_str().map(String::from))
+        };
+        let (all, none) = ((Some("It backs off.".to_string()), Some("Unsure.".to_string())), (None, None));
+        assert_eq!(shown(Some(plain), boundary_cfg(), Some(plain)), all, "written outside any");
+        assert_eq!(shown(Some(plain), boundary_cfg(), Some(inside)), none, "written inside one its reader isn't in");
+        assert_eq!(shown(Some(plain), boundary_cfg(), Some("claude:claude-work:gone")), none, "though its session is gone");
+        assert_eq!(shown(Some(plain), boundary_cfg(), None), none, "nothing says whose it is");
+        assert_eq!(shown(None, boundary_cfg(), Some(inside)), all, "you, in a terminal of your own");
+        assert_eq!(shown(Some(plain), crate::config::Config::default(), None), all, "no boundary to keep it in");
+    }
+
     /// A watch the file still has holds only while the board has it, or where this command picks
     /// the session told: the session it picked may have been archived since.
     #[test]

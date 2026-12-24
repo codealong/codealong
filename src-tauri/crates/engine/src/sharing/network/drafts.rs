@@ -44,6 +44,8 @@ pub struct Kept {
     given: i64,
     /// When it last wrote a draft or its word on it; none while it's at it.
     at: Option<i64>,
+    /// The session that wrote them, by its key: they're its words (boundary.rs `veil_drafts`).
+    session: Option<String>,
     text: Option<String>,
     note: Option<String>,
     /// The comment your reply was posted as.
@@ -79,11 +81,11 @@ impl Room {
     pub(super) fn with_draft(&self, ask: TeamAsk, by: Option<&Drafter>, now: i64) -> TeamAsk {
         let until = ask.at + HOLD_MS;
         let draft = match (self.drafts.get(&ask.id), by) {
-            (Some(k), _) if k.at.is_some() => Some(AskDraft { bot: k.bot.clone(), name: k.name.clone(), holds: false, at: k.at.unwrap_or_default(), text: k.text.clone(), note: k.note.clone() }),
+            (Some(k), _) if k.at.is_some() => Some(AskDraft { bot: k.bot.clone(), name: k.name.clone(), session: k.session.clone(), holds: false, at: k.at.unwrap_or_default(), text: k.text.clone(), note: k.note.clone() }),
             (kept, Some(b)) => {
                 let (bot, name) = kept.map_or((&b.id, &b.name), |k| (&k.bot, &k.name));
                 // One never given (its PR not read in time) says nothing of a bot once it's yours.
-                (now < until || kept.is_some()).then(|| AskDraft { bot: bot.clone(), name: name.clone(), holds: now < until, at: if now < until { ask.at } else { until }, text: None, note: None })
+                (now < until || kept.is_some()).then(|| AskDraft { bot: bot.clone(), name: name.clone(), session: None, holds: now < until, at: if now < until { ask.at } else { until }, text: None, note: None })
             }
             _ => None,
         };
@@ -241,7 +243,7 @@ pub fn draft(engine: &Handle, caller: Option<&str>, claimed: Option<&str>, id: &
 fn write(owned: &HashMap<String, crate::model::SessionBot>, caller: Option<&str>, claimed: Option<&str>, kept: &mut Kept, text: &str, note: &str, now: i64) -> Result<()> {
     botasks::answering(owned, caller, claimed, &kept.bot)?;
     let some = |t: &str| (!t.is_empty()).then(|| t.to_string());
-    (kept.at, kept.text, kept.note) = (Some(now), some(text), some(note));
+    (kept.at, kept.session, kept.text, kept.note) = (Some(now), caller.or(claimed).map(String::from), some(text), some(note));
     Ok(())
 }
 
@@ -419,7 +421,7 @@ mod tests {
         assert!(ask.waits(), "it's yours as soon as there's a draft");
         assert_eq!(ask.since(), NOW + 9);
         let d = ask.draft.unwrap();
-        assert_eq!((d.text.as_deref(), d.note), (Some("The provider backs off."), None));
+        assert_eq!((d.text.as_deref(), d.note, d.session.as_deref()), (Some("The provider backs off."), None, Some("now")), "with the session whose words they are");
         assert!(only(requests::all(&l, &board(&l, vec![]), NOW + 10)).draft.is_some(), "kept though its bot drafts no more");
     }
 
@@ -456,7 +458,7 @@ mod tests {
         let r = l.rooms.get_mut("Kestrel").unwrap();
         let plain = serde_json::to_value(&*r).unwrap();
         assert!(plain.get("drafts").is_none());
-        r.drafts.insert(id(1), Kept { bot: "b-1".into(), name: "Triage".into(), given: NOW, at: Some(NOW), text: Some("Because.".into()), note: None, posted: None });
+        r.drafts.insert(id(1), Kept { bot: "b-1".into(), name: "Triage".into(), given: NOW, at: Some(NOW), text: Some("Because.".into()), ..Kept::default() });
         let back: Room = serde_json::from_value(serde_json::to_value(&*r).unwrap()).unwrap();
         assert_eq!(back.drafts, r.drafts);
         assert!(serde_json::from_value::<Room>(plain).unwrap().drafts.is_empty());
