@@ -95,7 +95,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                         if !t.is_empty() {
                             // What ended its turn, which Claude Code writes as a reply of the agent's.
                             let failed = v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
-                            out.push(Item { failed, ..item(at, "agent", t) });
+                            out.push(Item { failed, refused: super::transcript::flagged(v), ..item(at, "agent", t) });
                         }
                     }
                     Some("tool_use") => {
@@ -1424,6 +1424,22 @@ mod tests {
         name_commands(&path, &mut newer.items);
         assert_eq!((newer.items[0].text.as_str(), newer.items[0].cursor), ("/goal the parser's tests pass", page.items[1].cursor));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A review is read by it (autoreview's `came_to`); a window draws a reply as an error only
+    /// where Claude Code wrote it as one.
+    #[test]
+    fn a_reply_a_refusal_ended_is_marked_apart_from_an_error() {
+        let line = |error: bool, stop: &str, text: &str| serde_json::json!({ "type": "assistant", "isApiErrorMessage": error, "message": { "model": "claude-opus-5-5", "stop_reason": stop, "content": [{ "type": "text", "text": text }] } });
+        for (v, marks) in [
+            (line(true, "refusal", "API Error: Opus 5.5's safeguards flagged this message."), (true, true)),
+            (line(false, "refusal", "I'll start with the lock."), (false, true)),
+            (line(true, "stop_sequence", "API Error: 529 Overloaded."), (true, false)),
+            (line(false, "end_turn", "Opus 5.5's safeguards flagged this message, says the log."), (false, false)),
+        ] {
+            let items = conversation_items(&v, 10);
+            assert_eq!(items.iter().map(|i| (i.failed, i.refused)).collect::<Vec<_>>(), [marks], "{v}");
+        }
     }
 
     #[test]

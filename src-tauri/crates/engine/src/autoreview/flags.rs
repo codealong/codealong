@@ -13,7 +13,7 @@
 //! `out` says which providers are out, and everything else asks it. A flagged primary session
 //! pauses its PR's reviews by itself (`review_seat`), and nothing here goes round that.
 
-use super::execute::review_place;
+use super::execute::{kept_session, review_place};
 use super::*;
 use crate::config::SessionsCfg;
 use crate::harness::provider_of;
@@ -163,8 +163,15 @@ pub(super) fn keep_off(mut seat: Seat, t: Option<&Tracked>, board: &Board) -> Se
 /// `seat` keeps off that provider: the session that takes over reviews the whole pull request, as a
 /// first review does, rather than going by that one's findings.
 pub(super) fn since(seat: &Seat, t: Option<&Tracked>, since: Option<String>) -> Option<String> {
-    let of_flagged = |head: &str| t.is_some_and(|t| t.last_done().filter(|r| r.head == head).is_some_and(|r| r.parts.iter().any(|p| t.flags.iter().any(|f| !f.lifted && p.session.as_deref() == Some(f.session.as_str())))));
+    let of_flagged = |head: &str| t.is_some_and(|t| t.last_done().is_some_and(|r| r.head == head) && done_unflagged(t).is_none());
     since.filter(|head| seat.without.is_empty() || !of_flagged(head))
+}
+
+/// The PR's last round that came to a review, unless a conversation its provider flagged wrote it:
+/// what the reviewer that took over writes first is no follow-up to it, for its verifier either.
+pub(super) fn done_unflagged(t: &Tracked) -> Option<&Round> {
+    let flagged = |p: &Part| t.flags.iter().any(|f| !f.lifted && p.session.as_deref() == Some(f.session.as_str()));
+    t.last_done().filter(|r| !r.parts.iter().any(flagged))
 }
 
 /// The providers the verifier of the last round's review `part` is kept off. None for a review
@@ -196,10 +203,11 @@ pub(super) fn can_start(cfg: &Config) -> impl Fn(&AccountCfg) -> bool + '_ {
     move |a| review_place(a, cfg.reviews.start).is_some() && crate::harness::of(a).is_some_and(|h| h.cli_unavailable(a, &home).is_none())
 }
 
-/// Whether a round of `seat`'s has no session to go on in, and no account to start one on, with
-/// its providers out (`Seat::without`).
+/// Whether a round of `seat`'s has no session to go on in (`kept_session`, as `ask` picks it: one
+/// on an account at its usage cap is no use), and no account to start one on, with its providers
+/// out (`Seat::without`).
 pub(super) fn nobody_takes(cfg: &Config, board: &Board, pr: &PrItem, seat: &Seat, now: i64) -> bool {
-    if seat.session.is_some() || seat.without.is_empty() {
+    if seat.without.is_empty() || kept_session(board, cfg, seat, now).is_some() {
         return false;
     }
     // Only Auto goes by the project its worktree is of.
@@ -281,6 +289,7 @@ pub(super) fn opener_words(s: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autoreview::execute::came_to;
     use crate::autoreview::tests::{board, mine, on, own, pr, started, HEAD, MAKER, NEXT, NOW};
     use crate::config::{BoundaryCfg, GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
     use crate::fixtures;
@@ -377,6 +386,58 @@ mod tests {
         }
     }
 
+    /// A Claude Code job whose turn a refusal ended is idle, as after any turn, with the refusal
+    /// for its last words.
+    #[test]
+    fn a_refusal_is_no_review() {
+        let (reviews, cfg) = (by_group(on()), config(&[("claude", "claude", ""), ("codex", "codex", "")]));
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD)], vec![]);
+        let job = due(&mut r, &b, &reviews, &cfg, NOW).pop().expect("a first round");
+        r.told(&job, Went::Started(vec![started("reviewers", CLAUDE, NOW)]), NOW).unwrap();
+        let s = Session { flagged: true, live: true, status: Status::Unread, last_activity: NOW + 50_000, last_prompt_at: NOW, ..fixtures::session(CLAUDE) };
+        b.lanes[0].sessions.push(s.clone());
+        let read = due(&mut r, &b, &reviews, &cfg, NOW + 60_000).pop().unwrap();
+        assert!(matches!(&read, Job::Read { session, .. } if session == CLAUDE), "its turn is over: {read:?}");
+
+        let said = |text: &str, refused: bool| crate::transcript::Item { refused, ..crate::transcript::item(NOW + 40_000, "agent", text) };
+        let refusal = [said("I'll start with the lock.", false), said("API Error: Opus 5.5's safeguards flagged this message.", true)];
+        let came = |items: &[crate::transcript::Item], flagged: bool| came_to(items, &s, NOW, flagged, NOW + 60_000);
+        assert!(matches!(came(&[said("Sound.\nVerdict: approve", false)], true), Went::Read { .. }), "one written before the flag is read");
+        assert!(matches!(came(&refusal, false), Went::Read { .. }), "nothing changes with the setting off");
+        let went = came(&refusal, true);
+        assert_eq!(went, Went::Failed("Anthropic flagged the conversation, so it wasn't told to carry on.".into()));
+
+        r.told(&read, went, NOW + 60_000).unwrap();
+        due(&mut r, &b, &reviews, &cfg, NOW + 61_000);
+        let job = due(&mut r, &b, &reviews, &cfg, LATER).pop().expect("the same commit, on another provider");
+        assert_eq!(starts_on(&cfg, &b, &job).as_deref(), Ok("codex"));
+    }
+
+    /// The account that took over has room for as long as its own cap says, not the usual one.
+    #[test]
+    fn the_one_that_took_over_pauses_at_its_usage_cap_and_goes_on_once_it_has_room() {
+        let (reviews, mut cfg) = (by_group(on()), config(&[("codex", "codex", ""), ("claude", "claude", "")]));
+        let (mut r, mut b) = flagged(pr(7, HEAD), &reviews, &cfg);
+        let job = due(&mut r, &b, &reviews, &cfg, LATER).pop().unwrap();
+        r.told(&job, Went::Started(vec![started("reviewers", CLAUDE, LATER)]), LATER).unwrap();
+        r.store.prs.get_mut("o/r#7").unwrap().rounds.last_mut().unwrap().stage = ReviewStage::Kept;
+        b.lanes[0].sessions.push(Session { status: Status::Idle, last_activity: LATER + 60_000, last_prompt_at: LATER, live: false, ..fixtures::session(CLAUDE) });
+        b.prs[0].head_oid = Some(NEXT.into());
+        cfg.accounts[1].usage_cap = Some(70);
+        let used = |percent: f64| {
+            let meter = crate::model::Meter { key: "week".into(), label: "Week".into(), window: "week".into(), percent, resets_at: Some(NOW + 100 * HOUR), severity: crate::model::Severity::Normal, model: None };
+            vec![crate::model::Usage { account: "claude".into(), harness: Harness::Claude, plan: None, meters: vec![meter], as_of: Some(NOW), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None }]
+        };
+        b.usage = used(75.0);
+        due(&mut r, &b, &reviews, &cfg, NOW + 3 * HOUR);
+        assert!(due(&mut r, &b, &reviews, &cfg, NOW + 5 * HOUR).is_empty(), "no round that couldn't start");
+        assert!(card(&r, &b, &reviews, NOW + 5 * HOUR).flagged.unwrap().contains("are paused"));
+        b.usage = used(20.0);
+        let jobs = due(&mut r, &b, &reviews, &cfg, NOW + 6 * HOUR);
+        assert!(matches!(jobs.as_slice(), [Job::Review { head, seat, .. }] if head == NEXT && seat.session.as_deref() == Some(CLAUDE)), "{jobs:?}");
+    }
+
     #[test]
     fn with_no_other_provider_the_reviews_of_that_pr_alone_pause() {
         for members in [&[("codex", "codex", "")][..], &[("codex", "codex", ""), ("codex-2", "codex", "")], &[("codex", "codex", ""), ("cursor", "cursor", "gpt-5.5")]] {
@@ -467,7 +528,7 @@ mod tests {
     /// another provider's verifier.
     #[test]
     fn an_earlier_review_of_the_flagged_session_isnt_handed_on() {
-        let (reviews, cfg) = (by_group(on()), config(&[("codex", "codex", ""), ("claude", "claude", "")]));
+        let (reviews, cfg) = (by_group(ReviewsCfg { verify: true, ..on() }), config(&[("codex", "codex", ""), ("claude", "claude", "")]));
         let (mut r, mut b) = flagged(pr(7, HEAD), &reviews, &cfg);
         // It reviewed the first commit, and was flagged at the next.
         let t = r.store.prs.get_mut("o/r#7").unwrap();
@@ -487,6 +548,11 @@ mod tests {
         // Its own review is what its later rounds go by.
         let at = NOW + 5 * HOUR;
         r.told(&job, Went::Started(vec![started("reviewers", CLAUDE, at)]), at).unwrap();
+        b.lanes[0].sessions.push(Session { status: Status::Unread, last_activity: at + 60_000, last_prompt_at: at, live: false, ..fixtures::session(CLAUDE) });
+        let read = due(&mut r, &b, &reviews, &cfg, at + 61_000).pop().unwrap();
+        r.told(&read, Went::Read { review: "A lock is missing.\nVerdict: request changes".into(), agent: "Claude Code".into() }, at + 62_000).unwrap();
+        let verify = due(&mut r, &b, &reviews, &cfg, at + 63_000).pop().unwrap();
+        assert!(matches!(verify, Job::Verify { is_rereview: false, .. }), "nor is its first review verified as a follow-up: {verify:?}");
         let t = r.store.prs.get_mut("o/r#7").unwrap();
         assert_eq!(verifiers_without(&b.sessions, Some(t), 0), Some(vec!["OpenAI".into()]));
         t.rounds.last_mut().unwrap().stage = ReviewStage::Kept;

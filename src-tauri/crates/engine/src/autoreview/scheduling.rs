@@ -279,7 +279,7 @@ impl Reviewer {
             let is_rereview = self.store.prs.get(&key).and_then(|t| {
                 let r = t.rounds.last()?;
                 // Retire the local-history fallback once no reviewing round predates `since`.
-                r.since.as_deref().or_else(|| t.done_head()).map(|h| h != r.head || !r.by_hand)
+                r.since.as_deref().or_else(|| flags::done_unflagged(t).map(|r| r.head.as_str())).map(|h| h != r.head || !r.by_hand)
             }).unwrap_or(false);
             if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
                 // That machine's round of this commit came first: this one's gives way, and its
