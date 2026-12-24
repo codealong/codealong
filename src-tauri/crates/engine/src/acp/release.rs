@@ -1,9 +1,9 @@
 //! Closing or releasing a hosted session from Codealong's ACP adapter.
 //!
 //! When a session is loaded in an adapter that advertises `sessionCapabilities.close`
-//! (`claude-agent-acp`, `agy acp`) and lets go of the session on close (not `codex-acp`, whose
-//! shared app-server keeps the thread's lock), `session/close` tears down its in-process query
-//! and per-session worker subprocess while leaving the harness's on-disk transcript intact:
+//! (`claude-agent-acp`, `agy acp`, or `codex-acp` launched with `thread_unload_delay_secs = 0`)
+//! and lets go of the session on close, `session/close` tears down its in-process query / loaded
+//! thread and per-session workers while leaving the harness's on-disk transcript intact:
 //!
 //! - `close` / `close_when_idle` keep the session in Codealong's hosted map and `hosted.json` so
 //!   it leaves `live` (freeing its worker on archive, Mark as done, Close idle sessions,
@@ -12,18 +12,25 @@
 //! - `release` drops the session from Codealong's hosted map and `hosted.json` too so
 //!   `acp::overlay` stops marking it hosted and `start::switch_place` can resume it elsewhere.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use serde_json::json;
 
 use super::queue::QueueAuthor;
 use super::remember::lock_turn_sync;
-use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, retire_if_stale, send_or_carry_on, set, state, Agent, CarriedOn, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
+use super::{check_not_handing_over, hosted_file_of, key_of, notify, retire_if_stale, send_or_carry_on, set, state, Agent, CarriedOn, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
 use crate::config::AccountCfg;
 use crate::model::Harness;
 use crate::store;
+
+/// How long `release`, `finish_close`, and `teardown_fresh` wait for an adapter's asynchronous
+/// post-`session/close` unload (Codex's `thread/unsubscribe` with `thread_unload_delay_secs = 0`)
+/// to release its exclusive lock file. Usually ~50–200 ms; generous enough for slow MCP teardown.
+const UNLOCK_WAIT: Duration = Duration::from_secs(10);
+const UNLOCK_POLL: Duration = Duration::from_millis(25);
 
 /// Exclusive lifecycle / teardown operation currently holding `Hosted` so concurrent sends,
 /// switches, releases, or idle dispatches serialize cleanly, and idle recovery only defers behind
@@ -105,32 +112,65 @@ pub fn send_live_if(
     }
 }
 
-/// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
-/// worker without keeping an on-disk lock (`agy acp --process-per-session`, `claude-agent-acp`).
-/// Whether a session `harness`'s ACP adapter picked up still holds its on-disk lock after
-/// `session/close` (`Acp::holds_lock_after_close`).
-fn holds_lock_after_close(harness: Harness) -> bool {
-    super::slot::above().acp(harness).is_some_and(|a| a.holds_lock_after_close())
+/// Whether a session `ag` picked up still holds its on-disk lock after `session/close`
+/// (`Acp::holds_lock_after_close`).
+fn holds_lock_after_close(harness: Harness, ag: &Agent) -> bool {
+    super::slot::above().acp(harness).is_some_and(|a| a.holds_lock_after_close(ag.told.as_ref(), ag.packages.as_deref()))
 }
 
-pub fn can_close(key: &str, harness: Harness) -> bool {
-    if holds_lock_after_close(harness) {
-        return false;
+/// On-disk writer lock for session `id` when `ag`'s harness frees its lock asynchronously right
+/// after `session/close` returns (`Acp::session_lock_file`).
+fn lock_file_of(ag: &Agent, id: &str) -> Option<PathBuf> {
+    let (harness, home) = ag.who.as_ref()?;
+    super::slot::above().acp(*harness)?.session_lock_file(home, id)
+}
+
+/// Waits up to `wait` for `path` to no longer be exclusively locked by another process.
+fn wait_for_unlock(path: &Path, wait: Duration) -> bool {
+    wait_for_unlock_with(path, wait, crate::procs::held_exclusively)
+}
+
+fn wait_for_unlock_with(path: &Path, wait: Duration, mut held: impl FnMut(&Path) -> bool) -> bool {
+    if !held(path) {
+        return true;
     }
+    let deadline = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(UNLOCK_POLL);
+        if !held(path) {
+            return true;
+        }
+    }
+    !held(path)
+}
+
+fn ensure_unlocked(ag: &Agent, id: &str, wait: Duration) -> Result<()> {
+    if let Some(path) = lock_file_of(ag, id) {
+        if !wait_for_unlock(&path, wait) {
+            let word = ag.who.as_ref().map(|(h, _)| h.word()).unwrap_or("Its agent");
+            bail!("{word}'s Codealong agent didn't let go of this session's lock in time. Try again in a moment.");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
+/// worker without keeping an on-disk lock (`agy acp --process-per-session`, `claude-agent-acp`,
+/// or `codex-acp` launched with `thread_unload_delay_secs = 0`).
+pub fn can_close(key: &str, harness: Harness) -> bool {
     let st = state();
     let Some(h) = st.sessions.get(key) else { return false };
-    h.held && !h.teardown.is_active() && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close"))
+    h.held && !h.teardown.is_active() && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && !holds_lock_after_close(harness, a))
 }
 
 /// Whether `key` can be closed while idle and still picked back up seamlessly on the next prompt
 /// (`can_close`, plus the adapter offers `session/resume` or `session/load`).
 pub fn can_hibernate(key: &str, harness: Harness) -> bool {
-    if holds_lock_after_close(harness) {
-        return false;
-    }
     let st = state();
     let Some(h) = st.sessions.get(key) else { return false };
-    h.held && !h.teardown.is_active() && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && (a.can("resume") || a.can("load")))
+    h.held
+        && !h.teardown.is_active()
+        && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && (a.can("resume") || a.can("load")) && !holds_lock_after_close(harness, a))
 }
 
 /// Closes session `key` in its ACP adapter while keeping it hosted in Codealong (`hosted.json`),
@@ -138,13 +178,13 @@ pub fn can_hibernate(key: &str, harness: Harness) -> bool {
 /// while a turn or permission prompt is active.
 pub fn close(key: &str, harness: Harness) -> Result<bool> {
     check_not_handing_over()?;
-    if holds_lock_after_close(harness) {
-        return Ok(false);
-    }
     let (ag, id) = {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return Ok(false) };
+        if st.agents.get(&h.account).is_some_and(|a| holds_lock_after_close(harness, a)) {
+            return Ok(false);
+        }
         if h.teardown.is_active() {
             bail!("It's being archived.");
         }
@@ -154,7 +194,7 @@ pub fn close(key: &str, harness: Harness) -> Result<bool> {
         if !h.held {
             return Ok(false);
         }
-        let Some(ag) = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() else { return Ok(false) };
+        let Some(ag) = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close") && !holds_lock_after_close(harness, a)).cloned() else { return Ok(false) };
         let id = h.id.clone();
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
@@ -174,14 +214,15 @@ pub fn close_when_idle(key: &str) {
     if check_not_handing_over().is_err() {
         return;
     }
-    if harness_of(key).is_none_or(holds_lock_after_close) {
-        return;
-    }
+    let Some(harness) = harness_of(key) else { return };
     let claimed = {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return };
         if h.teardown.is_active() {
+            return;
+        }
+        if st.agents.get(&h.account).is_some_and(|a| holds_lock_after_close(harness, a)) {
             return;
         }
         // A session still being resumed/loaded (`h.loading > 0`) isn't `held` yet; record the
@@ -271,14 +312,12 @@ pub(super) fn claim_deferred_close(st: &mut State, key: &str, expected_loading: 
 /// the session `loaded = false, teardown = TearDown::Closing` so nothing races in before
 /// `finish_close`.
 pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, String)> {
-    if harness_of(key).is_none_or(holds_lock_after_close) {
-        return None;
-    }
+    let harness = harness_of(key)?;
     let h = st.sessions.get(key)?;
     if !h.held || h.teardown.is_active() || h.running || !h.permissions.is_empty() {
         return None;
     }
-    let ag = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned()?;
+    let ag = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close") && !holds_lock_after_close(harness, a)).cloned()?;
     let id = h.id.clone();
     if let Some(h) = st.sessions.get_mut(key) {
         h.loaded = false;
@@ -287,11 +326,15 @@ pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, Stri
     Some((ag, id))
 }
 
-/// Completes a claimed `close` / `close_when_idle` / deferred close: sends `session/close` and
-/// clears `held` on success, or restores `teardown = TearDown::None` (keeping `held = true`) on
-/// error so a retry still closes it.
+/// Completes a claimed `close` / `close_when_idle` / deferred close: sends `session/close`, waits
+/// for any asynchronous post-close writer lock to drop, and clears `held` on success, or restores
+/// `teardown = TearDown::None` (keeping `held = true`) on error so a retry still closes it.
 pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
-    if let Err(e) = send_close(ag, id) {
+    finish_close_with_wait(ag, key, id, UNLOCK_WAIT)
+}
+
+fn finish_close_with_wait(ag: &Arc<Agent>, key: &str, id: &str, unlock_wait: Duration) -> Result<()> {
+    if let Err(e) = send_close(ag, id).and_then(|()| ensure_unlocked(ag, id, unlock_wait)) {
         set(key, |h| {
             h.teardown = TearDown::None;
         });
@@ -392,7 +435,10 @@ fn check_lasting(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if !h.returned.is_empty() {
         bail!("Codealong still holds unsent prompts to put back in this session's reply box: open the session first so they aren't lost.");
     }
-    if h.held && alive(st, &h.account) && holds_lock_after_close(harness) {
+    let keeps_lock = st.agents.get(&h.account).is_some_and(|a| {
+        a.client.is_writable() && (holds_lock_after_close(harness, a) || (lock_file_of(a, &h.id).is_some() && !a.can("close")))
+    });
+    if h.held && keeps_lock {
         bail!("{}'s Codealong agent holds this session's lock while it runs, so another terminal or its app can't write to it.", harness.word());
     }
     Ok(())
@@ -416,11 +462,16 @@ pub fn can_release(key: &str, harness: Harness) -> Result<()> {
     check_releasable(&st, h, harness)
 }
 
-/// Closes session `key` in its ACP adapter (where loaded and supported), drops it from Codealong's
-/// hosted map, and removes it from `hosted.json`. Returns whether the session was hosted here.
+/// Closes session `key` in its ACP adapter (where loaded and supported), waits for any
+/// asynchronous post-close writer lock to clear, drops it from Codealong's hosted map, and
+/// removes it from `hosted.json`. Returns whether the session was hosted here.
 pub fn release(key: &str, harness: Harness) -> Result<bool> {
+    release_with_wait(key, harness, UNLOCK_WAIT)
+}
+
+fn release_with_wait(key: &str, harness: Harness, unlock_wait: Duration) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, account, id, hosted_file) = {
+    let (ag, lock_file, account, id, hosted_file) = {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return Ok(false) };
@@ -428,36 +479,48 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         let account = h.account.clone();
         let id = h.id.clone();
         let hosted_file = h.remembered.then(|| hosted_file_of(h)).flatten();
+        let existing = st.agents.get(&account);
+        let lock_file = existing.and_then(|a| lock_file_of(a, &id));
         // Gate on `h.held` (as `delete_held` does), not `h.loaded`: a failed `session/close` or
         // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
         // session in the adapter instead of dropping it locally while the adapter holds it.
-        let close = if h.held { st.agents.get(&account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
-        // Keep the session reserved (`teardown = TearDown::Releasing`) across both `session/close`
-        // and `unremember_in` so a failed `hosted.json` removal can be retried cleanly without
-        // letting `switch_place` launch the session elsewhere while `hosted.json` still claims it.
+        let close = if h.held { existing.filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
+        // Keep the session reserved (`teardown = TearDown::Releasing`) across `session/close`,
+        // post-close unlock waiting, and `unremember_in` so a failure can be retried cleanly
+        // without letting `switch_place` launch the session elsewhere while still locked or hosted.
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
             h.teardown = TearDown::Releasing;
             h.config_owner.0.invalidate();
         }
-        (close, account, id, hosted_file)
+        (close, lock_file, account, id, hosted_file)
     };
 
-    if let Some(ag) = ag {
-        let closed = send_close(&ag, &id);
-        drop(ag);
-        if let Err(e) = closed {
-            set(key, |h| {
-                h.teardown = TearDown::None;
-                h.reset_config_owner();
-            });
-            notify(Change::Board);
-            super::handover::on_close_finished(key);
-            retire_if_stale(&account);
-            return Err(e);
+    let closed = match ag {
+        Some(ag) => {
+            let r = send_close(&ag, &id);
+            drop(ag);
+            r
         }
-        set(key, |h| h.held = false);
+        None => Ok(()),
     }
+    .and_then(|()| match lock_file {
+        Some(path) if !wait_for_unlock(&path, unlock_wait) => {
+            bail!("{}'s Codealong agent didn't let go of this session's lock in time. Try moving it again in a moment.", harness.word())
+        }
+        _ => Ok(()),
+    });
+    if let Err(e) = closed {
+        set(key, |h| {
+            h.teardown = TearDown::None;
+            h.reset_config_owner();
+        });
+        notify(Change::Board);
+        super::handover::on_close_finished(key);
+        retire_if_stale(&account);
+        return Err(e);
+    }
+    set(key, |h| h.held = false);
 
     {
         let _sync = lock_turn_sync();
@@ -606,9 +669,9 @@ pub(super) fn teardown_fresh(
         }
         return true;
     }
-    let holds_lock = holds_lock_after_close(harness);
+    let holds_lock = holds_lock_after_close(harness, ag);
     let close_attempted = !holds_lock && ag.can("close");
-    if close_attempted && send_close(ag, id).is_ok() {
+    if close_attempted && send_close(ag, id).is_ok() && ensure_unlocked(ag, id, UNLOCK_WAIT).is_ok() {
         let mut st = state();
         if st.sessions.get(&key).is_some_and(|h| h.teardown == TearDown::Starting) {
             st.sessions.remove(&key);
@@ -864,6 +927,112 @@ mod tests {
         st.agents.remove(acct);
         drop(st);
         drop(ag);
+    }
+
+    #[test]
+    fn release_and_close_work_for_codex_adapter_with_immediate_unload_and_wait_for_lock() {
+        let acct = "test-rel-codex-unlock";
+        let key_rel = "codex:test-rel-codex-unlock:t-rel";
+        let key_close = "codex:test-rel-codex-unlock:t-close";
+        let dir = store::test_dir("acp-release-codex-unlock");
+        let home = dir.join("codex-home");
+        let locks_dir = home.join("thread-writer-locks");
+        std::fs::create_dir_all(&locks_dir).unwrap();
+        let lock_rel = locks_dir.join("t-rel.lock");
+        let lock_close = locks_dir.join("t-close.lock");
+        std::fs::write(&lock_rel, b"").unwrap();
+        std::fs::write(&lock_close, b"").unwrap();
+
+        let calls = dir.join("calls.log");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> '{}'; id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; done"#,
+            calls.display()
+        );
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &script]);
+        let log = std::fs::File::create(dir.join("log")).unwrap();
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        let ag = Arc::new(Agent {
+            account: acct.into(),
+            who: Some((Harness::Codex, home.clone())),
+            packages: Some(super::super::package_stamp()),
+            told: Some(super::super::start_mode::told_for(Some(Harness::Codex), true)),
+            client,
+            caps: Mutex::new(json!({ "sessionCapabilities": { "close": {}, "resume": {} } })),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key_rel.into(), Hosted { account: acct.into(), id: "t-rel".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+            st.sessions.insert(key_close.into(), Hosted { account: acct.into(), id: "t-close".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, ..Default::default() });
+        }
+
+        // Current managed Codex adapter advertises close, hibernate, and release.
+        assert!(can_close(key_rel, Harness::Codex));
+        assert!(can_hibernate(key_rel, Harness::Codex));
+        assert!(can_release(key_rel, Harness::Codex).is_ok());
+        assert!(can_release_later(key_rel, Harness::Codex).is_ok());
+
+        // Without `sessionCapabilities.close`, `check_lasting` refuses even with the launch stamp.
+        *ag.caps.lock().unwrap() = json!({});
+        assert!(can_release(key_rel, Harness::Codex).unwrap_err().to_string().contains("lock"));
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {}, "resume": {} } });
+
+        // Hold an exclusive OS lock on `t-rel.lock`: a zero-wait release must fail cleanly, keep
+        // `key_rel` hosted and `held: true` so retry still works, and never hand off while locked.
+        let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock_rel).unwrap();
+        holder.try_lock().unwrap();
+        let err = release_with_wait(key_rel, Harness::Codex, Duration::ZERO).unwrap_err().to_string();
+        assert!(err.contains("didn't let go of this session's lock"), "{err}");
+        {
+            let st = state();
+            let h = st.sessions.get(key_rel).expect("session must stay hosted while lock is still held");
+            assert!(h.held && !h.teardown.is_active());
+        }
+
+        // Drop the exclusive lock and retry: `release` sends `session/close` and removes the session.
+        let _ = holder.unlock();
+        drop(holder);
+        assert!(release(key_rel, Harness::Codex).unwrap());
+        assert!(!state().sessions.contains_key(key_rel));
+
+        // Same for `close` / `finish_close`: rolls back on timeout while locked, then succeeds once unlocked.
+        let close_holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock_close).unwrap();
+        close_holder.try_lock().unwrap();
+        state().sessions.get_mut(key_close).unwrap().teardown = TearDown::Closing;
+        let err = finish_close_with_wait(&ag, key_close, "t-close", Duration::ZERO).unwrap_err().to_string();
+        assert!(err.contains("didn't let go of this session's lock"), "{err}");
+        {
+            let st = state();
+            let h = st.sessions.get(key_close).unwrap();
+            assert!(h.held && !h.teardown.is_active());
+        }
+        let _ = close_holder.unlock();
+        drop(close_holder);
+        assert!(close(key_close, Harness::Codex).unwrap());
+        {
+            let st = state();
+            let h = st.sessions.get(key_close).expect("closed Codex session stays hosted for resume");
+            assert!(!h.held && !h.loaded && !h.teardown.is_active() && h.remembered);
+        }
+
+        // `wait_for_unlock_with` returns immediately when unlocked and loops until unlocked.
+        assert!(wait_for_unlock_with(&lock_rel, Duration::ZERO, |_| false));
+        assert!(!wait_for_unlock_with(&lock_rel, Duration::ZERO, |_| true));
+        let mut checks = 0;
+        assert!(wait_for_unlock_with(&lock_rel, Duration::from_secs(5), |_| {
+            checks += 1;
+            checks < 3
+        }));
+        assert_eq!(checks, 3);
+
+        let mut st = state();
+        st.sessions.remove(key_close);
+        st.agents.remove(acct);
+        drop(st);
+        drop(ag);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

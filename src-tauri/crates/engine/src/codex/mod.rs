@@ -902,26 +902,62 @@ impl crate::harness::Chrome for Codex {
     }
 }
 
+/// Merges `thread_unload_delay_secs = 0` into `CODEX_CONFIG` JSON so `codex-acp`'s
+/// `session/close` (`thread/unsubscribe`) unloads the thread and releases
+/// `<CODEX_HOME>/thread-writer-locks/<id>.lock` immediately instead of waiting 60 s.
+fn codex_config_with_immediate_unload(existing: Option<&str>) -> String {
+    let mut map = existing
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    map.insert("thread_unload_delay_secs".into(), serde_json::json!(0));
+    Value::Object(map).to_string()
+}
+
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {
     fn launch(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
         let program = crate::acp::package_program("codex-acp", crate::model::Harness::Codex)?;
-        Ok((program, vec![("CODEX_HOME".into(), account.home_path().to_string_lossy().into_owned())]))
+        let existing = std::env::var("CODEX_CONFIG").ok();
+        Ok((
+            program,
+            vec![
+                ("CODEX_HOME".into(), account.home_path().to_string_lossy().into_owned()),
+                ("CODEX_CONFIG".into(), codex_config_with_immediate_unload(existing.as_deref())),
+            ],
+        ))
     }
 
-    /// codex-acp's own app-server keeps the thread's writer lock even after `session/close`
-    /// (1.13.1, checked 2026-10-11), so another terminal or the Codex app can't write to a thread
-    /// it loaded while that adapter runs.
-    fn holds_lock_after_close(&self) -> bool {
-        true
+    /// Marks managed `codex-acp` launches that set `CODEX_CONFIG={"thread_unload_delay_secs":0}`
+    /// so pre-handover adapters started without it retire once idle and stay conservative until
+    /// then.
+    fn launch_stamp(&self) -> Option<Value> {
+        Some(serde_json::json!({ "thread_unload_delay_secs": 0 }))
     }
 
-    /// codex-acp's app-server keeps every thread it loaded until it exits, each with the MCP
-    /// servers the account's config.toml lists (`codealong browser mcp` among them, ~75 MB with
-    /// its chrome-devtools-mcp), and some threads nobody can close: after a new session's first
-    /// turn, codex-acp starts an ephemeral thread in its folder to write its title and never
-    /// unsubscribes it (`TitleGenerator`, 1.13.1 and 2.13.0, checked 2026-12-08). Retired when
-    /// idle, it lets go of them all; the next use starts it again and loads the session back.
+    /// codex-acp's `session/close` sends `thread/unsubscribe`, which by default leaves the thread
+    /// loaded (and `<CODEX_HOME>/thread-writer-locks/<id>.lock` held) for 60 s (checked 2026-10-11
+    /// on 1.13.1 and 2026-12-08 on 0.169). Starting `codex-acp` (>= 2.14.1 with `@openai/codex`
+    /// >= 0.177.3) with `CODEX_CONFIG={"thread_unload_delay_secs":0}` unloads the thread and drops
+    /// its writer lock in ~50–200 ms across `session/new`, `session/resume`, and `session/fork`
+    /// (checked 2026-12-24). Pre-handover adapters lacking that launch stamp, custom `acp`
+    /// commands, and older packages still keep the lock.
+    fn holds_lock_after_close(&self, told: Option<&Value>, packages: Option<&str>) -> bool {
+        let launched = told.and_then(|t| t.get("launch")) == self.launch_stamp().as_ref();
+        let current_pkgs = crate::acp::package_at_least(packages, "@agentclientprotocol/codex-acp", (2, 14, 1))
+            && crate::acp::package_at_least(packages, "@openai/codex", (0, 177, 3));
+        !(launched && current_pkgs)
+    }
+
+    fn session_lock_file(&self, home: &Path, id: &str) -> Option<PathBuf> {
+        Some(home.join("thread-writer-locks").join(format!("{id}.lock")))
+    }
+
+    /// codex-acp starts an ephemeral thread in a new session's folder to write its title and never
+    /// unsubscribes it (`TitleGenerator`, 1.13.1 and 2.13.0, checked 2026-12-08), keeping its MCP
+    /// servers (`codealong browser mcp` among them, ~75 MB with its chrome-devtools-mcp) running
+    /// until exit. Retired when idle, it lets go of them all; the next use starts it again and
+    /// loads the session back.
     fn retire_idle_after(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(15 * 60))
     }
@@ -1959,5 +1995,56 @@ mod tests {
         });
         assert!(!called);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codex_acp_launch_sets_immediate_unload_and_gates_lock_release() {
+        use crate::harness::Acp as _;
+
+        // Pure JSON merge preserves other keys and forces thread_unload_delay_secs = 0.
+        assert_eq!(
+            serde_json::from_str::<Value>(&codex_config_with_immediate_unload(None)).unwrap(),
+            serde_json::json!({ "thread_unload_delay_secs": 0 })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&codex_config_with_immediate_unload(Some(
+                r#"{"model_provider":"custom","thread_unload_delay_secs":60}"#
+            )))
+            .unwrap(),
+            serde_json::json!({ "model_provider": "custom", "thread_unload_delay_secs": 0 })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&codex_config_with_immediate_unload(Some("not-json"))).unwrap(),
+            serde_json::json!({ "thread_unload_delay_secs": 0 })
+        );
+
+        // `Codex::launch` passes CODEX_HOME and CODEX_CONFIG with thread_unload_delay_secs = 0.
+        let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/tmp/codex-home".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let (_, env) = Codex.launch(&account).unwrap();
+        assert!(env.iter().any(|(k, v)| k == "CODEX_HOME" && v == "/tmp/codex-home"));
+        let cfg_raw = env.iter().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).expect("CODEX_CONFIG env");
+        let cfg: Value = serde_json::from_str(cfg_raw).unwrap();
+        assert_eq!(cfg["thread_unload_delay_secs"], serde_json::json!(0));
+
+        // Lock-release gating requires BOTH the launch stamp AND verified package versions.
+        let with_launch = serde_json::json!({ "clientCapabilities": {}, "launch": Codex.launch_stamp().unwrap() });
+        let without_launch = serde_json::json!({ "fs": {} });
+        let current = "@agentclientprotocol/claude-agent-acp@0.114.0,@agentclientprotocol/codex-acp@2.14.1,@openai/codex@0.177.3";
+        let newer = "@agentclientprotocol/codex-acp@2.15.0,@openai/codex@0.178.0";
+        let old_acp = "@agentclientprotocol/codex-acp@1.13.1,@openai/codex@0.177.3";
+        let old_codex = "@agentclientprotocol/codex-acp@2.14.1,@openai/codex@0.169.0";
+
+        assert!(!Codex.holds_lock_after_close(Some(&with_launch), Some(current)));
+        assert!(!Codex.holds_lock_after_close(Some(&with_launch), Some(newer)));
+        assert!(Codex.holds_lock_after_close(Some(&without_launch), Some(current)), "pre-handover adapter without launch stamp stays locked");
+        assert!(Codex.holds_lock_after_close(None, Some(current)));
+        assert!(Codex.holds_lock_after_close(Some(&with_launch), None), "custom acp command without managed package stamp stays locked");
+        assert!(Codex.holds_lock_after_close(Some(&with_launch), Some(old_acp)));
+        assert!(Codex.holds_lock_after_close(Some(&with_launch), Some(old_codex)));
+
+        assert_eq!(
+            Codex.session_lock_file(Path::new("/codex-home"), "t-1"),
+            Some(PathBuf::from("/codex-home/thread-writer-locks/t-1.lock"))
+        );
     }
 }

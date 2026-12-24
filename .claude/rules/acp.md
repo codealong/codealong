@@ -194,7 +194,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
 - `@agentclientprotocol/codex-acp` 2.14.1 runs `codex app-server` from `@openai/codex` (`^0.177.3`,
   pinned in `acp/install.rs` `OVERRIDES` to `0.177.3` so older Codex versions don't get refused
   models — 0.156.1 refused GPT-6.2-Astra on 2026-11-17; 0.169.0 refused GPT-6.3-Astra on
-  2026-12-11), with `CODEX_HOME` (`codex/mod.rs`, `Acp::launch`). A model Codex's own terminal
+  2026-12-11), with `CODEX_HOME` and `CODEX_CONFIG={"thread_unload_delay_secs":0}` (`codex/mod.rs`,
+  `Acp::launch`, `Acp::launch_stamp`) so `session/close` (`thread/unsubscribe`) unloads the thread
+  and drops `<CODEX_HOME>/thread-writer-locks/<id>.lock` in ~50–200 ms instead of holding it for
+  60 s (`acp/release.rs` waits for the exclusive lock to drop before handing off to a terminal or
+  app; pre-handover adapters without that launch stamp, custom `acp` commands, and older packages
+  stay conservative until retired). A model Codex's own terminal
   offers and a session in Codealong refuses that way wants a newer override. `CODEX_PATH` would run
   another Codex instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no

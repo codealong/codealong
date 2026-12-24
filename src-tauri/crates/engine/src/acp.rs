@@ -83,6 +83,7 @@ use start_mode::start_mode;
 use turn::run_turn;
 use turn::{abandon, abandon_with, begin, finish_turn_fields, resume_turn, run_turn_as, run_turn_loop, TurnStart};
 pub use steer::{answered_aside, can_steer, note_answered_aside, steer, steer_aside_if, steer_held_queues, steer_into, steer_queued, steer_waited, waited_turns, Waited, LONG_WAIT_MS};
+pub(crate) use steer::package_at_least;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -621,7 +622,8 @@ fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<S
         rpc::Heard::Line(msg) => hear(&of, link, msg),
         rpc::Heard::Closed(_) => stopped(&of, link),
     })?;
-    Ok(Arc::new(Agent { told: Some(start_mode::told_for(who.as_ref().map(|(h, _)| *h))), account: account.to_string(), who, packages, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }))
+    let launched = packages.is_some();
+    Ok(Arc::new(Agent { told: Some(start_mode::told_for(who.as_ref().map(|(h, _)| *h), launched)), account: account.to_string(), who, packages, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }))
 }
 
 /// The login shell's PATH, and where OpenCode's installer puts it, which only an interactive
@@ -1802,30 +1804,34 @@ done"#,
     /// earlier build told otherwise is stale, to be restarted once it's idle.
     #[test]
     fn a_claude_session_is_opened_so_a_stop_spares_its_background_agents() {
-        let agent_of = |who: Option<Harness>, told: Option<Value>| {
+        let agent_of = |who: Option<Harness>, packages: Option<&str>, told: Option<Value>| {
             let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
             cmd.args(["-c", "cat >/dev/null"]);
             let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
-            Agent { account: "a".into(), who: who.map(|h| (h, PathBuf::from("/h"))), packages: None, told, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }
+            Agent { account: "a".into(), who: who.map(|h| (h, PathBuf::from("/h"))), packages: packages.map(String::from), told, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }
         };
-        let claude = agent_of(Some(Harness::Claude), Some(start_mode::told_for(Some(Harness::Claude))));
+        let claude = agent_of(Some(Harness::Claude), None, Some(start_mode::told_for(Some(Harness::Claude), false)));
         for params in [session_params(&claude, Path::new("/w"), None, None), session_params(&claude, Path::new("/w"), Some("s1"), None)] {
             assert_eq!(params["_meta"], json!({ "claudeCode": { "options": { "perTaskStopAffordance": true } } }));
         }
         assert!(!claude.caps_stale());
-        assert!(agent_of(Some(Harness::Claude), Some(client_capabilities())).caps_stale(), "told by a build that opened sessions without it");
+        assert!(agent_of(Some(Harness::Claude), None, Some(client_capabilities())).caps_stale(), "told by a build that opened sessions without it");
         // A fork from a message (`fork`) is opened with them too, beside where it forks.
         let mut fork = session_params(&claude, Path::new("/w"), Some("s1"), None);
         start_mode::add_meta(&mut fork, fork_point("msg_1"));
         assert_eq!((fork["_meta"]["claudeCode"]["options"]["perTaskStopAffordance"].clone(), fork["_meta"]["jetbrains"]["air"]["fork"]["messageId"].clone()), (json!(true), json!("msg_1")));
 
-        let codex = agent_of(Some(Harness::Codex), Some(client_capabilities()));
+        let codex = agent_of(Some(Harness::Codex), None, Some(client_capabilities()));
         assert!(session_params(&codex, Path::new("/w"), None, None).get("_meta").is_none());
         let mut fork = session_params(&codex, Path::new("/w"), Some("s1"), None);
         start_mode::add_meta(&mut fork, fork_point("msg_1"));
         assert_eq!(fork["_meta"], fork_point("msg_1"));
-        assert!(!codex.caps_stale());
-        assert_eq!(start_mode::told_for(None), client_capabilities());
+        assert!(!codex.caps_stale(), "custom acp command without managed packages keeps plain capabilities");
+        let stamp = package_stamp();
+        let codex_managed = agent_of(Some(Harness::Codex), Some(&stamp), Some(start_mode::told_for(Some(Harness::Codex), true)));
+        assert!(!codex_managed.caps_stale());
+        assert!(agent_of(Some(Harness::Codex), Some(&stamp), Some(client_capabilities())).caps_stale(), "managed Codex adapter started without launch stamp is stale");
+        assert_eq!(start_mode::told_for(None, false), client_capabilities());
     }
 
     impl std::fmt::Debug for AgentLease {

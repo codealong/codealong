@@ -76,6 +76,13 @@ fn semver_at_least(version: &str, min: (u64, u64, u64)) -> bool {
     tuple > min || (tuple == min && !has_pre)
 }
 
+/// Whether a managed package version stamp (`name@version,name@version,…`) contains `pkg_name`
+/// at version `>= min`.
+pub(crate) fn package_at_least(packages: Option<&str>, pkg_name: &str, min: (u64, u64, u64)) -> bool {
+    let prefix = format!("{pkg_name}@");
+    packages.is_some_and(|stamp| stamp.split(',').filter_map(|p| p.trim().strip_prefix(&prefix)).any(|v| semver_at_least(v, min)))
+}
+
 /// Records synthetic steering capability flags (`STEERS`, `STEERS_PROMPT_REQUIRED`,
 /// `STEERS_PROMPT_REQUIRED_VERIFIED`) on `caps` from an adapter's `initialize` response.
 pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
@@ -129,14 +136,7 @@ pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harn
     let Some((pkg_name, min_ver)) = harness.and_then(|h| super::slot::above().acp(h)?.steer_prompt_required()) else {
         return;
     };
-    let prefix = format!("{pkg_name}@");
-    let verified_pkg = packages.is_some_and(|stamp| {
-        stamp
-            .split(',')
-            .filter_map(|p| p.trim().strip_prefix(&prefix))
-            .any(|v| semver_at_least(v, min_ver))
-    });
-    if verified_pkg {
+    if package_at_least(packages, pkg_name, min_ver) {
         if let Some(c) = caps.as_object_mut() {
             c.insert(STEERS_PROMPT_REQUIRED.into(), Value::Bool(true));
             c.insert(STEERS_PROMPT_REQUIRED_VERIFIED.into(), Value::Bool(true));
