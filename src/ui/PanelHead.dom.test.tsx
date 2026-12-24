@@ -80,6 +80,8 @@ describe('the head of a panel in the main window', () => {
     const next = el.querySelector<HTMLButtonElement>('.is-next')!;
     expect(said(next.querySelector('b'))).toBe('3');
     expect(next.title).toContain('Fix the footer');
+    // A narrow head hasn't room for its key, so the tooltip says it.
+    expect(next.title).toContain(said(next.querySelector('kbd')));
     // Read out, not drawn: the tooltip has it for the pointer.
     expect(said(el.querySelector('.ca-reply-queue-note.ca-sr[role="status"]'))).toBe('3 more waiting · next: Fix the footer');
     act(() => click(next));

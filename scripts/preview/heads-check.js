@@ -1,8 +1,10 @@
 // Checks a page's title and its panel's read across: in every view one size and weight, on one
 // line at one height, however wide the panel is and whatever is said under the title
 // (ListBar.css, PanelHead.css), that Next is as quiet as the actions beside it, with nothing
-// drawn behind it, and that what's under a title comes close under it, a session's helpers above
-// all, and a list's first group under the page's, with little room over either (asked 2026-12-23).
+// drawn behind it, that the head's buttons keep to its one line from wide to narrow, no key under
+// its icon, a key that isn't shown being in its tooltip, and that what's under a title comes close
+// under it, a session's helpers above all, and a list's first group under the page's, with little
+// room over either (asked 2026-12-23).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/heads-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=980,700 scripts/preview.sh sessions '' scripts/preview/heads-check.js
 (async function () {
@@ -21,8 +23,8 @@
   var LIST = '.ca-listtitle > span';
   var PANEL = '.ca-panelhead-name > :is(h2, h3)';
   var pick = function (row) { row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
-  // The room over the title and from its line to the first words or glyph at the panel's left under
-  // it, and between the head's keys and the ways to open it, which are at the right.
+  // The room over the title and from its line to the first words or glyph (a button, to its edge) at
+  // the panel's left under it, and between the head's keys and the ways to open it, which are at the right.
   var spacing = function () {
     var head = q('.ca-panelhead'), body = head.nextElementSibling;
     var title = q(PANEL).getBoundingClientRect(), left = head.getBoundingClientRect().left;
@@ -30,7 +32,7 @@
       var says = el.tagName.toLowerCase() === 'svg' || [].some.call(el.childNodes, function (n) { return n.nodeType === 3 && n.nodeValue.trim(); });
       var r = el.getBoundingClientRect();
       return says && r.width > 1 && r.height > 1 && r.left < left + 80;
-    }).map(function (el) { return el.getBoundingClientRect().top; });
+    }).map(function (el) { return (el.closest('.ca-btn') || el).getBoundingClientRect().top; });
     var tools = q('.ca-sessinsp-tools, .ca-prinsp-tools', body);
     var keys = all('kbd', head).filter(function (k) { return k.getClientRects().length; }).map(function (k) { return k.getBoundingClientRect().bottom; });
     return {
@@ -59,6 +61,21 @@
     var s = spacing();
     check(what + ' comes close under its title, with little room over it', s.under >= 1 && s.under <= 12 && s.over <= 14.5, JSON.stringify(s));
     check('and its buttons clear of the head’s keys', s.tools === null || s.tools >= 4, JSON.stringify(s));
+  };
+  // What of the head's buttons isn't on its title's line at the width it has, or null.
+  var offLine = function () {
+    var middle = function (el) { var r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    var level = middle(q(PANEL));
+    var wrong = null;
+    all('.ca-panelhead .ca-hotkeys .ca-hotkey').filter(function (b) { return b.getClientRects().length; }).forEach(function (b) {
+      var name = b.getAttribute('aria-label') || b.textContent;
+      all('.ca-icon, span:not(.ca-sr), kbd', b).filter(function (el) { return el.getClientRects().length; }).forEach(function (el) {
+        if (Math.abs(middle(el) - level) > 2.5) wrong = wrong || name + ' has its ' + el.tagName.toLowerCase() + ' ' + (middle(el) - level).toFixed(1) + 'px off the line';
+      });
+      var key = q('kbd', b);
+      if (key && !key.getClientRects().length && b.title.indexOf(key.textContent) < 0) wrong = wrong || name + ' says its key nowhere';
+    });
+    return wrong;
   };
   try {
     await until(function () { return q('.ca-lane[id^="row-"]'); }, 20000, 'no session rows');
@@ -94,6 +111,13 @@
       check('on one line', title.getBoundingClientRect().height < 30, title.getBoundingClientRect().height + 'px');
       var next = q('.ca-panelhead .is-next');
       check('with nothing drawn behind Next', !!next && getComputedStyle(next).backgroundColor === 'rgba(0, 0, 0, 0)', next && getComputedStyle(next).backgroundColor);
+      var head = q('.ca-panelhead'), off = null;
+      [1200, 900, 760, 700, 600, 500, 420, 360, 300].forEach(function (w) {
+        head.style.width = w + 'px';
+        off = off || (offLine() && w + 'px: ' + offLine());
+      });
+      head.style.width = '';
+      check('and its buttons on that one line, however narrow, their keys beside them or in their tooltips', !off && !offLine(), off || offLine());
       close('what ' + view + '’s panel shows');
       if (view !== 'Sessions') continue;
       // One with sessions that came of it, which hang from its title.

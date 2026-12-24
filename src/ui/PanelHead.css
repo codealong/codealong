@@ -117,12 +117,7 @@
   border: 0;
   background: none;
   color: var(--ink-3);
-}
-.ca-panelhead .ca-hotkey.is-pill > kbd {
   font: var(--type-caption-strong);
-}
-@container panelhead (min-width: 780.1px) {
-  .ca-panelhead .ca-hotkey.is-act > kbd { font: var(--type-caption-strong); }
 }
 /* What it can't do now stays in its place, faint, so the row holds still from one to the next. */
 .ca-panelhead .ca-hotkey.is-act:disabled {
@@ -176,28 +171,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Narrower, the title keeps its room. First the icons' keys go under them, small, and the ones with
-   no key keep level with the rest while keys show (keysShown.ts)... */
+/* Narrower, the title keeps its room, and the row stays one line, never a key under its icon (asked
+   2026-12-23). First the icons' keys go, to their tooltips, and only the ones with words, Next among
+   them, say theirs... */
 @container panelhead (max-width: 780px) {
-  .ca-panelhead .ca-hotkey.is-act {
-    flex-direction: column;
-    gap: 2px;
-    padding: 0 3px;
-  }
-  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkey.is-act:not(:has(> kbd)),
-  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .is-split-more {
-    padding-bottom: var(--space-3);
-  }
-  /* Beside a button with words, Next stays on its line. */
-  .ca-panelhead .ca-hotkeys:has(> .is-pill) > .is-next {
-    flex-direction: row;
-    gap: 5px;
-  }
+  .ca-panelhead .ca-hotkey.is-act:not(.is-next) > kbd { display: none; }
 }
 /* ...then the icons beside a way on with words, all but ⋯, whose menu has them... */
 @container panelhead (max-width: 740px) {
   .ca-hotkeys:has(> .is-go):has(> .is-more) > .ca-panelhead-acts { display: none; }
-  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkeys:has(> .is-go) > .ca-hotkey.is-more { padding-bottom: 0; }
 }
 /* ...then the last icon goes... */
 @container panelhead (max-width: 560px) {
@@ -207,11 +189,10 @@
 }
 /* ...then the words' keys, and at the narrowest, every icon but ⋯, and the way on is its icon. */
 @container panelhead (max-width: 440px) {
-  .ca-panelhead .ca-hotkeys:has(> .is-pill) > :is(.is-pill, .is-next) > kbd { display: none; }
+  .ca-panelhead .ca-hotkey:is(.is-pill, .is-next) > kbd { display: none; }
 }
 @container panelhead (max-width: 400px) {
   .ca-hotkeys:has(> .is-more) > .ca-panelhead-acts { display: none; }
-  :root[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkeys > .ca-hotkey.is-more { padding-bottom: 0; }
 }
 @container panelhead (max-width: 340px) {
   .ca-panelhead .ca-hotkey.is-pill:has(> .ca-icon) { padding: 0 10px; }
@@ -223,7 +204,6 @@
 @container panelhead (max-width: 1100px) {
   .is-linux .ca-panelhead .ca-hotkey.is-act > kbd,
   .is-windows .ca-panelhead .ca-hotkey.is-act > kbd { display: none; }
-  :is(.is-linux, .is-windows)[data-keys] .ca-panelhead:has(.ca-panelhead-acts .is-act > kbd) .ca-hotkey:is(.is-act, .is-split-more) { padding-bottom: 0; }
 }
 @container panelhead (max-width: 700px) {
   .is-linux .ca-panelhead .ca-hotkey.is-pill > kbd,

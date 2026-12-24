@@ -457,7 +457,7 @@ export function QueueStrip({ queue, notice, hotkeys: keyed, session, actions, on
       </div>
     );
   }
-  const nextTitle = next ? `Next that waits on you: ${next.title}. ${nextToo} goes on too, and ${queueSigns('back')[0]} back` : (hotkeys.nowhere ?? 'Nothing else waits on you');
+  const nextTitle = next ? `Next that waits on you: ${next.title}. ${nextKey} goes on, as ${nextToo} does, and ${queueSigns('back')[0]} goes back` : (hotkeys.nowhere ?? 'Nothing else waits on you');
   const goOn = next && queue ? () => queue.onNext() : undefined;
   if (head) {
     return (
