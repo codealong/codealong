@@ -85,11 +85,12 @@
   check('a copy is what opens or is saved', !!q('.ca-fileview-tools [aria-label="Open locally"]') && !q('.ca-fileview-tools [aria-label="Reveal in Finder"]'));
   q('.ca-fileview-tools [aria-label=Close]').click();
 
-  const before = window.teamFileAsks.length;
+  // Asked of hers alone: Sam's README, still being drawn as its preview closes, asks for its picture.
+  const hers = () => window.teamFileAsks.filter((a) => a.key === 'team:Northwind:maya:s');
   choose(rowOf('Verify invoice totals'));
   await waitFor(MAYAS.trim());
-  await waitFor(() => window.teamFileAsks.length > before);
+  await waitFor(() => hers().length > 0);
   await wait(300);
-  check('one shared without its files is asked once, and has none', !q(MAYAS + '.ca-fileschip') && window.teamFileAsks.slice(before).every((a) => a.n === undefined && !a.files && !a.at));
+  check('one shared without its files is asked once, and has none', !q(MAYAS + '.ca-fileschip') && hers().length === 1 && hers().every((a) => a.n === undefined && !a.files && !a.at), JSON.stringify(hers()));
   done();
 })().catch(stopped);

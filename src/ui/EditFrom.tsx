@@ -5,7 +5,7 @@
 // The session itself carries on as it was, and the files stay as they are: only the conversation
 // goes back.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { shortOf } from '../devices';
 import { useLatest } from '../latest';
 import { REPLY_CHORDS, type SessionActions } from '../menus';
@@ -174,8 +174,9 @@ export function RewindDialog({ session: s, answered, questions, onRewind, onClos
   const answer = () => (p.next !== null ? p.go(p.next) : fork());
   const latest = useLatest(answer);
   // Wherever the keyboard is in the dialog, which takes it itself as it opens. The box for your
-  // own answer takes ⌘⏎ first, and leaves it to the input method while it composes.
-  useEffect(() => {
+  // own answer takes ⌘⏎ first, and leaves it to the input method while it composes. From the commit
+  // that shows it, as Escape is (`useEscape`).
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !chordPressed(REPLY_CHORDS.send, e)) return;
       e.preventDefault();

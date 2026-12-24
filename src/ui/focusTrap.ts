@@ -3,7 +3,7 @@
 // before gets it back when the dialog closes. `Dialog` in primitives.tsx uses it. The window's
 // own keys, heard on the window itself, ask `dialogUp` and leave the keyboard to it.
 
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 import { held, typed } from '../platform';
 
 const STOPS = 'a[href], button, input, select, textarea, [tabindex]';
@@ -74,17 +74,25 @@ export function tabStop<T>(stops: readonly T[], active: T | null, back: boolean)
   return null;
 }
 
+/** Gives a dialog the keyboard, unless something in it has it. */
+function takeKeyboard(box: HTMLElement | null): void {
+  if (box && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
+}
+
 /** Traps the keyboard in `ref`'s element while it's mounted. The element takes the keyboard
  *  itself when nothing in it asked for it (`autoFocus`), so it needs a `tabIndex` of -1. */
 export function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
   // What had the keyboard before, read as the dialog first renders: by the time an effect runs,
   // a field in it that focuses itself already has it.
   const [before] = useState(() => (typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)));
+  // In the commit that shows it, so a key pressed as it comes up is the dialog's, not what's behind
+  // it's; and again below, where something closing as it opened (a menu) took the keyboard back.
+  useLayoutEffect(() => takeKeyboard(ref.current), [ref]);
   useEffect(() => {
     const box = ref.current;
     if (!box) return;
     traps.push(box);
-    if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    takeKeyboard(box);
     // After the page's own handlers, so a field that uses Tab itself keeps it.
     const onKey = (e: KeyboardEvent) => {
       if (traps[traps.length - 1] !== box) return;

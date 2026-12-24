@@ -15,7 +15,7 @@
 // dialog stays. It's heard on the document after the page's own handlers, so a field that uses
 // Escape itself (a name being typed, a turn to stop) gets it first and says so by taking it.
 
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { held } from '../platform';
 
 export interface DismissOptions {
@@ -77,11 +77,13 @@ function pushEscape(entry: Open): () => void {
 }
 
 /** Escape closes it, while `when`: the one opened last when several are up. A dialog's part of
- *  `useDismiss`, for what a press outside doesn't close the same way. */
+ *  `useDismiss`, for what a press outside doesn't close the same way. From the commit that shows it:
+ *  heard only once passive effects ran, an Escape pressed as it came up (on a busy Mac) went to
+ *  what's behind it, and it stayed. */
 export function useEscape(onClose: () => void, when = true): void {
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!when) return;
     return pushEscape({ close: () => close.current() });
   }, [when]);
