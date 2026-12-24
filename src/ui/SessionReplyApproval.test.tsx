@@ -19,7 +19,7 @@ function renderReply(
   const root = createRoot(host);
   const onOpen = vi.fn();
   act(() => {
-    const device = deviceName ? { name: deviceName, color: 'teal', online: true, lastSeen: null, linkedBack: true } : null;
+    const device = deviceName ? { name: deviceName, short: 'a1b2c3d4e5', color: 'teal', online: true, lastSeen: null, linkedBack: true } : null;
     root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove, onAnswered }));
   });
   return {

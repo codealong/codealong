@@ -12,7 +12,7 @@ import type { DeviceTag, FileAt, FileEntry, PathKind, SessionFiles } from '../..
 import { ImagesFrom } from '../DescriptionEditor';
 import { FilePreview } from './FilePreview';
 
-export type FilesDevice = Pick<DeviceTag, 'name' | 'color' | 'online' | 'lastSeen'>;
+export type FilesDevice = Pick<DeviceTag, 'name' | 'short' | 'color' | 'online' | 'lastSeen'>;
 
 /** A file to open: where its session names it, with what's known of it already. */
 export interface PreviewAsk {

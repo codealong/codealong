@@ -416,6 +416,18 @@ export async function pulseCard(): Promise<PulseCard> {
   return serverCall('pulse_card');
 }
 
+/** `pulse` of the linked machine `device` is the short id of, asked of it. */
+export async function devicePulse(device: string): Promise<Pulse> {
+  if (!inTauri) throw new Error('The heartbeat needs the app.');
+  return serverCall('device_pulse', { device });
+}
+
+/** `pulseCard` of the same. */
+export async function devicePulseCard(device: string): Promise<PulseCard> {
+  if (!inTauri) throw new Error('The heartbeat needs the app.');
+  return serverCall('device_pulse_card', { device });
+}
+
 /** What one session used and cost, by model. */
 export async function sessionTokens(key: string): Promise<SessionSpent> {
   if (!inTauri) throw new Error('The token ledger needs the app.');

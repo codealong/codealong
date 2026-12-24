@@ -12,9 +12,9 @@
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
-  cursor: pointer;
 }
-.ca-pulse:hover { background: var(--neutral-tint); }
+button.ca-pulse { cursor: pointer; }
+button.ca-pulse:hover { background: var(--neutral-tint); }
 .ca-pulse:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .ca-pulse.is-stale .ca-pulse-trace { opacity: .5; }
 .ca-pulse-trace {
@@ -109,6 +109,13 @@
 }
 .ca-pulse-network strong { font: var(--type-heading-sm); color: var(--ink); }
 .ca-pulsecard .ca-hovercard-sec { padding-top: var(--space-3); }
+/* This card starts with its readings. On a machine's (MachineChip.tsx) they come under what it is. */
+.ca-machinecard > .ca-pulse-load,
+.ca-machinecard > .ca-pulse-model:not(.ca-hovercard-sec) {
+  margin-top: 6px;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
 .ca-pulse-rates, .ca-pulse-hour { display: flex; align-items: baseline; flex-wrap: wrap; color: var(--ink-2); }
 .ca-pulse-rates { margin: var(--space-1) 0; gap: var(--space-4); }
 .ca-pulse-rates strong { font: var(--type-title); color: var(--ink); }

@@ -1,15 +1,19 @@
-/* The card on the machine a session is on (MachineChip.tsx): its name and how busy it is, how it's
-   connected, and its screen. */
+/* A machine's card (MachineChip.tsx): its name and heartbeat, how it's connected, its screen, and the
+   heartbeat's own readings (Pulse.css). */
 
-/* Over HoverCard.css's width, which comes later in the sheet. */
-.ca-hovercard.ca-machinecard {
+/* Over HoverCard.css's width, which comes later in the sheet. One that's away has only words. */
+.ca-hovercard.ca-machinecard.is-away {
   width: 260px;
+}
+/* The line's own height, so it comes in without moving what's under it. */
+.ca-machinecard .ca-hovercard-head {
+  min-height: 22px;
 }
 .ca-machinecard-name {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  font: var(--type-body-strong);
+  font: var(--type-heading-lg);
 }
 .ca-machinecard-screen {
   justify-self: start;

@@ -58,6 +58,7 @@ import { MOVE_FOLLOW_WAIT_MS, useMoveFollow } from '../useMoveFollow';
 import { shownSession, useWaitingQueue } from '../useWaitingQueue';
 import { reloadCard } from './cardHost';
 import { dialogUp } from './focusTrap';
+import { MachinesShown } from './MachineChip';
 import { PrCard, type CameFrom, type PrWindowCan } from './PrCard';
 import { showPrTab } from './PrInspector';
 import { usePrLinks } from './PrLink';
@@ -578,7 +579,7 @@ export function Waiting() {
   // What waits comes from every project, so a session says its project before its worktree.
   return (
     <ProjectShown.Provider value={ALL_PROJECTS}>
-      <ProjectIcons.Provider value={projectIcons}>{page}</ProjectIcons.Provider>
+      <ProjectIcons.Provider value={projectIcons}><MachinesShown devices={devices} usage={board?.usage}>{page}</MachinesShown></ProjectIcons.Provider>
     </ProjectShown.Provider>
   );
 }

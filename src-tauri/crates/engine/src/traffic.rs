@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::os::system::{self, Traffic};
 
@@ -21,7 +21,7 @@ const WINDOW_MS: i64 = 10_000;
 const APART_MS: i64 = 1_000;
 
 /// What the machine receives and sends, in bytes a second.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseNetwork"))]
 #[serde(rename_all = "camelCase")]

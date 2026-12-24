@@ -2,14 +2,13 @@
 // one, then the others in the order Settings has them, each with its color, its name and whether
 // it's online. On the sidebar folded to its rail, the others alone, as a computer with its color and
 // that at its corners: this one is always online. Resting on one or clicking it shows the card its
-// chip in a session's header has (MachineChip.tsx): how it's connected or when it was last seen, how
-// busy it is, and its screen. They narrow nothing: which machines a list shows is in its View menu
+// chips have (MachineChip.tsx): how it's connected or when it was last seen, its screen, and its
+// heartbeat with how busy it is. They narrow nothing: which machines a list shows is in its View menu
 // (ViewFilters.tsx). Linked phones and tablets aren't among them, since they run no sessions.
 
 import { deviceLabel } from '../devices';
 import type { DevicesView, DeviceView, Load } from '../types';
-import { LoadTag } from './LoadTag';
-import { MachineButton, MachineDetails } from './MachineChip';
+import { MachineButton } from './MachineChip';
 import { cx, Icon } from './primitives';
 
 export interface SideMachinesProps {
@@ -38,7 +37,7 @@ export function SideMachines({ devices, load, now, rail = false }: SideMachinesP
   return (
     <>
       <div className="ca-label ca-side-label">Machines</div>
-      <MachineButton name={name} label={`${name}, this machine, online`} className="ca-nav ca-sidemachine" beside details={() => <Here name={name} load={load} />}>
+      <MachineButton name={name} label={`${name}, this machine, online`} className="ca-nav ca-sidemachine" device={null} load={load} now={now} beside>
         <Icon name="device-desktop" size={14} />
         <span className="ca-nav-label">{deviceLabel(name)}</span>
         {devices.me.name && <span className="ca-nav-note">This machine</span>}
@@ -55,10 +54,11 @@ function Machine({ device: d, now, rail }: { device: DeviceView; now: number; ra
   return (
     <MachineButton
       name={d.name}
+      device={d}
+      now={now}
       label={`${d.name}, ${d.online ? 'online' : 'offline'}`}
       className={cx(rail ? 'ca-rail-btn' : 'ca-nav', 'ca-sidemachine', !d.online && 'is-offline')}
       beside
-      details={(focus, close) => <MachineDetails device={d} now={now} focus={focus} onShown={close} />}
     >
       {rail ? (
         <span className="ca-sidemachine-icon">
@@ -75,18 +75,5 @@ function Machine({ device: d, now, rail }: { device: DeviceView; now: number; ra
         </>
       )}
     </MachineButton>
-  );
-}
-
-/** This machine's card. */
-function Here({ name, load }: { name: string; load?: Load | null }) {
-  return (
-    <>
-      <div className="ca-hovercard-head">
-        <span className="ca-machinecard-name">{name}</span>
-        {load && <LoadTag load={load} name={name} plain />}
-      </div>
-      <p className="ca-hovercard-meta">This machine</p>
-    </>
   );
 }

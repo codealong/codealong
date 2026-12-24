@@ -72,7 +72,7 @@ const STOP_WAIT_MS = 8000;
 const STOP_AGAIN_MS = 2000;
 
 /** What the box says of the device a session runs on (DeviceBadge.tsx), and whether it's reached. */
-type DeviceBadgeTag = Pick<DeviceView, 'name' | 'color' | 'online' | 'lastSeen' | 'linkedBack' | 'cutOff'>;
+type DeviceBadgeTag = Pick<DeviceView, 'name' | 'short' | 'color' | 'online' | 'lastSeen' | 'linkedBack' | 'cutOff'>;
 
 interface ComposerProps {
   session: Session;

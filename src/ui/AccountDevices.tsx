@@ -33,7 +33,7 @@ export function AccountOnMacs({ mine, macs, now }: { mine: AccountKey; macs: Dev
           const blocked = signInBlocked(device);
           return (
             <span key={device.key} className="ca-acct-mac" title={who ?? undefined}>
-              <DeviceBadge device={device} now={now} />
+              <DeviceBadge device={device} now={now} plain />
               <span className={cx('ca-acct-mac-state', ok === false && 'is-attn', ok === null && 'is-none')}>{words}</span>
               {account && ok === false && SIGNS_IN_ELSEWHERE.includes(account.harness) && (
                 <Button variant="ghost" size="sm" className="ca-acct-mac-signin" disabled={!!blocked} title={blocked ?? `Signs ${account.account} in on ${device.name}: you sign in on the provider’s page here`} onClick={() => setSigning({ device, account: account.account })}>
@@ -77,7 +77,7 @@ function ElsewhereRow({ e, now, busy, onAdd }: { e: Elsewhere; now: number; busy
           <span className="ca-ucard-plan">{[HARNESS_WORD[account.harness], account.plan].filter(Boolean).join(' · ')}</span>
           <span className="ca-acct-elsewhere-macs">
             {e.macs.map((m) => (
-              <DeviceBadge key={m.key} device={m} now={now} />
+              <DeviceBadge key={m.key} device={m} now={now} plain />
             ))}
           </span>
         </div>

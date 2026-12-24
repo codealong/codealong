@@ -58,6 +58,13 @@ pub const SEARCH: &str = "search";
 pub const ARCHIVED_SESSIONS: &str = "archived-sessions";
 /// One computer's local ledger summaries, on demand while the Analytics window is open.
 pub const LEDGER_REPORT: &str = "ledger-report";
+/// A machine's heartbeat, for its card on another: its last couple of minutes' model calls and its
+/// network's rate, asked every couple of seconds while the card is up. It takes nothing and answers
+/// the engine's `pulse::Pulse`.
+pub const MACHINE_PULSE: &str = "machine-pulse";
+/// What the same card says of the machine's last hour and day, answering the engine's `pulse::Card`,
+/// without the session it's busiest with.
+pub const MACHINE_PULSE_CARD: &str = "machine-pulse-card";
 pub const START_OPTIONS: &str = "start-options";
 pub const START: &str = "start";
 /// Where `codealong start` run on the device would start a session, and on what
@@ -398,7 +405,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 99] = [
+pub const REQUESTS: [(&str, Reach); 101] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -426,6 +433,8 @@ pub const REQUESTS: [(&str, Reach); 99] = [
     (SEARCH, Reach::Read),
     (ARCHIVED_SESSIONS, Reach::Read),
     (LEDGER_REPORT, Reach::Read),
+    (MACHINE_PULSE, Reach::Read),
+    (MACHINE_PULSE_CARD, Reach::Read),
     (START_OPTIONS, Reach::Read),
     (START_PICK, Reach::Read),
     (SHELL_COMMANDS, Reach::Read),

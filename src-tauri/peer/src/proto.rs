@@ -231,6 +231,9 @@ pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
 pub const LEDGER_REPORT: &str = "ledger-report-1";
+/// A machine's word that it answers `api::MACHINE_PULSE` and `api::MACHINE_PULSE_CARD`: one from
+/// before has no such requests.
+pub const MACHINE_PULSE: &str = "machine-pulse-1";
 /// A Mac's word that it answers `api::SENT_FILE` for a picture an agent's reply shows, named by
 /// the path the reply writes (`params::SentFile::path`): a device asks one by path only when it
 /// says so, since one from before reads only `file` and finds none.
@@ -262,7 +265,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 43] = [SESSION_FILES, FOLDER_TREE, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_READS];
+pub const KNOWS: [&str; 44] = [SESSION_FILES, FOLDER_TREE, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

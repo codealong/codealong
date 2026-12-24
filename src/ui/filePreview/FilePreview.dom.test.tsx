@@ -23,7 +23,7 @@ const BUNDLES: FileBundle[] = [
 ];
 const INSIDE = [file(`${DIR}/eye-level/cameras.json`, { size: 1200 }), file(`${DIR}/eye-level/01-entry.png`), file(`${DIR}/eye-level/02-desks.png`)];
 const KEY = '@9f8e7d6c5b:claude:claude:northwind-1';
-const MINI = { name: 'Kestrel mini', color: 'teal' as const, online: true, lastSeen: null };
+const MINI = { name: 'Kestrel mini', short: 'a1b2c3d4e5', color: 'teal' as const, online: true, lastSeen: null };
 const TEXTS: Record<string, string> = { 'README.md': '# Views\n\n![Hero](hero.png)\n\nSizes are in `rooms.json`, and `gone.json` went.', 'cameras.json': '{\n  "eye": 1.55\n}\n' };
 
 const nameOf = (at: FileAt) => (at.entry || at.asset || at.path).split('/').filter(Boolean).pop()!;

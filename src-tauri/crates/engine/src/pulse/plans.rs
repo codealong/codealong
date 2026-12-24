@@ -19,7 +19,7 @@ const STEP: i64 = 5 * MINUTE_MS;
 // Allow for a late five-minute poll. A longer break leaves a gap in the chart.
 const MAX_GAP: i64 = STEP + 90_000;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulsePlan"))]
 #[serde(rename_all = "camelCase")]

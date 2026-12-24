@@ -2092,6 +2092,8 @@ mod tests {
             answer: Box::new(move |method, params, watching| {
                 a.lock().unwrap().push((method.to_string(), json!({ "params": params, "watching": watching })));
                 match method {
+                    "machine-pulse" => Ok(json!(crate::pulse::Pulse { per_minute: 3, network: Some(Default::default()), ..Default::default() })),
+                    "machine-pulse-card" => Ok(json!(crate::pulse::Card::default())),
                     "ledger-report" => Ok(json!({ "cost": crate::ledger::Report::default(), "analytics": null })),
                     "archived-sessions" => {
                         let query: crate::archived::ArchivedQuery = serde_json::from_value(params).map_err(|e| e.to_string())?;
@@ -3821,6 +3823,29 @@ mod tests {
         a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::LEDGER_REPORT);
         assert!(ask().unwrap_err().contains("Update Codealong on Mini"));
         assert_eq!(b.asked.lock().unwrap().iter().filter(|(method, _)| method == "ledger-report").count(), 1);
+    }
+
+    #[test]
+    fn a_machines_heartbeat_is_asked_only_of_one_that_knows_to_answer() {
+        use codealong_peer::api;
+        let a = device("Book", vec![]);
+        let b = device("Mini", vec![]);
+        join(&a, &b);
+        link(&a, &b);
+        let short = short_of(&key_of(&b)).to_string();
+        let ask = |name| crate::actions::ask_device(&a.peers, name, &short, json!({}));
+        let beats: crate::pulse::Pulse = crate::actions::typed(ask(api::MACHINE_PULSE).unwrap()).unwrap();
+        assert_eq!((beats.per_minute, beats.network), (3, Some(Default::default())));
+        crate::actions::typed::<crate::pulse::Card>(ask(api::MACHINE_PULSE_CARD).unwrap()).unwrap();
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::MACHINE_PULSE);
+        let before = b.asked.lock().unwrap().len();
+        for name in [api::MACHINE_PULSE, api::MACHINE_PULSE_CARD] {
+            assert_eq!(ask(name).unwrap_err(), "Update Codealong on Mini to see its model calls here.");
+        }
+        assert_eq!(b.asked.lock().unwrap().len(), before, "nothing went to the older machine");
+        for m in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&m.dir);
+        }
     }
 
     #[test]

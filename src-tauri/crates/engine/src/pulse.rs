@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use anyhow::Result;
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::prices::Price;
 
@@ -79,7 +79,7 @@ pub fn written(paths: impl IntoIterator<Item = PathBuf>, now: i64) {
 }
 
 /// One model call.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Beat {
@@ -91,7 +91,7 @@ pub struct Beat {
 }
 
 /// The heartbeat: the calls of the last `BEATS_MS` and how fast they're coming.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Pulse {
@@ -113,7 +113,7 @@ pub struct Pulse {
 }
 
 /// What the calls over a span came to.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseSpan"))]
 #[serde(rename_all = "camelCase")]
@@ -132,7 +132,7 @@ pub struct Span {
 }
 
 /// A share of what was written: a session's or a model's.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseShare"))]
 #[serde(rename_all = "camelCase")]
@@ -143,7 +143,7 @@ pub struct Share {
 }
 
 /// The session that's written the most lately.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseBusiest"))]
 #[serde(rename_all = "camelCase")]
@@ -158,7 +158,7 @@ pub struct Busiest {
 }
 
 /// What the heartbeat's card says of the last hour and day.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseCard"))]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +174,14 @@ pub struct Card {
     pub models: Vec<Share>,
     /// Consumption of the five-hour limits in the last hour.
     pub plans: Vec<plans::Plan>,
+}
+
+impl Card {
+    /// As another machine of yours is sent it, for this one's card there: without the session it's
+    /// busiest with, whose title and key are this machine's, and the plans, which came with its feed.
+    pub fn for_device(self) -> Self {
+        Card { busiest: None, plans: Vec::new(), ..self }
+    }
 }
 
 /// Read the heartbeat and keep the ledger following writes while the window asks.
@@ -340,5 +348,8 @@ mod tests {
         assert_eq!(c.models, [Share { key: "claude-opus-5-5".into(), output: 12_000 }, Share { key: "gpt-6.3".into(), output: 3_000 }]);
         // Priced as the Analytics window prices them: Opus 5.5's two calls at its list prices.
         assert!(c.hour.api > 0.0 && c.day.api > c.hour.api, "{} {}", c.hour.api, c.day.api);
+        // Another machine is sent the numbers and models, not which session was busy.
+        let sent = c.clone().for_device();
+        assert_eq!((&sent.hour, &sent.models, sent.busiest), (&c.hour, &c.models, None));
     }
 }

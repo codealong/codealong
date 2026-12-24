@@ -436,6 +436,9 @@ const REQUESTS: &[Request] = &[
         knows: |_| Some((codealong_peer::proto::LEDGER_REPORT, "to include it in Analytics.")),
         ..ANY
     },
+    // Asked every few seconds while its card is up: a late answer is worth less than the next one.
+    Request { name: api::MACHINE_PULSE, here: machine_pulse, command: pulse_is_the_windows, wait: Some(PULSE_WAIT), knows: pulse_known, ..ANY },
+    Request { name: api::MACHINE_PULSE_CARD, here: machine_pulse_card, command: pulse_is_the_windows, wait: Some(PULSE_WAIT), knows: pulse_known, ..ANY },
     Request { name: api::ARCHIVED_SESSIONS, here: archived_sessions, wait: Some(Duration::from_secs(4)), ..ANY },
     Request { name: api::ROUTE, here: route, ..ANY },
     Request { name: api::START_OPTIONS, here: start_options, ..ANY },
@@ -1757,6 +1760,16 @@ mod tests {
         let shared: crate::analytics::DeviceReport = typed(answer(&engine, api::LEDGER_REPORT, report, false).unwrap()).unwrap();
         assert_eq!(shared.cost.days.len(), 7);
         assert!(shared.analytics.is_none());
+        // Its heartbeat is read as its report is: by your other machines' windows, never the command.
+        for name in [api::MACHINE_PULSE, api::MACHINE_PULSE_CARD] {
+            assert_eq!(api::reach(name), Some(Reach::Read));
+            assert!(command_may_ask(name, &json!({})).is_err());
+            assert!(answer(&engine, name, json!({}), true).is_err());
+        }
+        let beats: crate::pulse::Pulse = typed(answer(&engine, api::MACHINE_PULSE, json!({}), false).unwrap()).unwrap();
+        assert!(beats.beats.is_empty());
+        let card: crate::pulse::Card = typed(answer(&engine, api::MACHINE_PULSE_CARD, json!({}), false).unwrap()).unwrap();
+        assert_eq!(card, crate::pulse::Card::default());
         let err = answer(&engine, FORK_TERMINAL, json!({ "key": "claude:claude:abc" }), false).unwrap_err();
         assert!(err.contains("doesn't know how to"), "{err}");
         let err = answer(&engine, "session-launch-rockets", json!({}), true).unwrap_err();
