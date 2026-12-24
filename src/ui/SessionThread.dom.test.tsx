@@ -153,12 +153,13 @@ describe('SessionThread brief', () => {
   });
 
   it('shows another session’s, by whose it is, and leaves a session of yours as it was', async () => {
-    const helper = await mount('claude:claude:brief-helper', { helper: { parent: 'claude:claude:gone' } }, 'Check the diff.');
+    const helper = await mount('claude:claude:brief-helper', { helper: { parent: 'claude:claude:gone' }, origin: { key: 'claude:claude:gone', how: 'started' } }, 'Check the diff.');
     expect(helper.host.querySelector('.ca-msgcard.is-brief .ca-msgcard-title')?.textContent).toBe('Brief from another session');
     expect(helper.host.querySelector('.ca-msgcard.is-brief .ca-msgcard-body')?.textContent).toContain('Check the diff.');
     expect(bubbles(helper.host)).toEqual(['And the docs?']);
     helper.close();
-    const yours = await mount('claude:claude:brief-none', {}, REVIEW);
+    // One you started and put under a bot is a helper of the bot's, with a prompt of yours.
+    const yours = await mount('claude:claude:brief-none', { helper: { parent: 'bot:b-1' } }, REVIEW);
     expect(yours.host.querySelector('.ca-msgcard')).toBeNull();
     expect(bubbles(yours.host).length).toBe(2);
     yours.close();

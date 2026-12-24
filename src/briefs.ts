@@ -25,6 +25,7 @@ export function briefOf(s: Pick<Session, 'helper' | 'origin'>, opening: Transcri
     const m = REVIEW.exec(opening.text);
     return m ? { by: 'codealong', pr: { number: Number(m[1]), title: m[2], url: m[3] }, files: [...new Set(opening.text.match(FILE) ?? [])] } : null;
   }
-  const from = s.helper?.parent ?? (s.origin?.how === 'started' ? s.origin.key : null);
-  return from ? { by: 'session', key: from } : null;
+  // By who started it, not whose helper it is now: one you started and then put under a bot is the
+  // bot's helper, with your own prompt, and one that was another session's keeps that one's brief.
+  return s.origin?.how === 'started' ? { by: 'session', key: s.origin.key } : null;
 }

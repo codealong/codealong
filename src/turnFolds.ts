@@ -218,6 +218,8 @@ const isBoundary = (r: ThreadRow): boolean =>
 const boundaryAt = (r: ThreadRow): number => (r.kind === 'answers' ? r.result.at : r.kind === 'item' ? r.item.at : 0);
 
 const isPinnedInTurn = (r: ThreadRow, zen: boolean): boolean => {
+  // The error that ended a turn stays in view in zen, as a failed call does.
+  if (zen && r.kind === 'item' && r.item.kind === 'agent' && r.item.failed) return true;
   if (r.kind !== 'item' || r.item.kind !== 'tool') return false;
   const call = { item: r.item, result: r.result };
   return isPinnedCall(call) || (zen && callFailed(call));

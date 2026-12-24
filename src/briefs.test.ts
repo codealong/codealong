@@ -20,14 +20,18 @@ describe('briefOf', () => {
   });
 
   it('is the session’s that started it, a helper of its or not', () => {
-    expect(briefOf({ helper: { parent: PARENT } }, you('Check the diff.'))).toEqual({ by: 'session', key: PARENT });
+    expect(briefOf({ helper: { parent: PARENT }, origin: { key: PARENT, how: 'started' } }, you('Check the diff.'))).toEqual({ by: 'session', key: PARENT });
+    // Put under a bot since, it's still the brief of the session that wrote it.
+    expect(briefOf({ helper: { parent: 'bot:b-1' }, origin: { key: PARENT, how: 'started' } }, you('Check the diff.'))).toEqual({ by: 'session', key: PARENT });
     expect(briefOf({ origin: { key: PARENT, how: 'started' } }, you('Take the API.'))).toEqual({ by: 'session', key: PARENT });
   });
 
   it('is no one’s but yours elsewhere', () => {
     expect(briefOf({}, you(REVIEW))).toBeNull();
     expect(briefOf({ origin: { key: PARENT, how: 'fork' } }, you('Go on.'))).toBeNull();
-    const helper = { helper: { parent: PARENT } };
+    // One you started, then put under a bot.
+    expect(briefOf({ helper: { parent: 'bot:b-1' } }, you('Look into the lag.'))).toBeNull();
+    const helper = { origin: { key: PARENT, how: 'started' as const } };
     expect(briefOf(helper, undefined)).toBeNull();
     expect(briefOf(helper, { ...you('On it.'), kind: 'agent' })).toBeNull();
     expect(briefOf(helper, you('ls', { input: 'ls' }))).toBeNull();

@@ -127,6 +127,14 @@ describe('foldTurns', () => {
     const items = [step('you', { at: MIN }), call('a'), step('agent', { at: 2 * MIN, text: 'Sizing is done.' }), call('b'), step('agent', { at: 3 * MIN, text: 'API Error: 529 Overloaded.', failed: true })];
     const rows = foldTurns(rowsOf(items, 'folded'), { mode: 'folded', active: false });
     expect(rows.map((r) => (r.kind === 'item' ? r.item.text : r.kind))).toEqual(['you', 'turn', 'Sizing is done.', 'Bash · `ls`', 'API Error: 529 Overloaded.']);
+
+    // Zen keeps it in view too, with words before it or none.
+    const shown = (its: TranscriptItem[]) => foldTurns(rowsOf(its, 'zen'), { mode: 'zen', active: false }).flatMap((r) => (r.kind === 'turn' && r.hidden ? [] : r.kind === 'item' ? [r.item.text] : [r.kind]));
+    const [you, tool, words, , error] = items;
+    expect(shown(items)).toEqual(['you', 'Sizing is done.', 'API Error: 529 Overloaded.']);
+    expect(shown([you, tool, words, error])).toEqual(['you', 'Sizing is done.', 'API Error: 529 Overloaded.']);
+    expect(shown([you, tool, error])).toEqual(['you', 'API Error: 529 Overloaded.']);
+    expect(shown([you, error])).toEqual(['you', 'API Error: 529 Overloaded.']);
   });
 
   it('says when under the calls that follow an agent’s last words, not between the two', () => {
