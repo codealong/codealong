@@ -400,6 +400,9 @@ pub struct GhPoll {
     /// A poll has ended since the search first answered, so every answer that poll brought is
     /// in: the search and each repo's read, which come at once and in any order.
     polled: bool,
+    /// At least one poll has finished (whether it succeeded or failed): until then, peer feeds
+    /// hold off on replacing peers' cached PR lists with an empty or partial startup list.
+    ended_once: bool,
     login: Option<String>,
     schedule: Schedule,
     names: Names,
@@ -446,6 +449,7 @@ impl GhPoll {
             current: HashMap::new(),
             searched: false,
             polled: false,
+            ended_once: false,
             login: None,
             schedule: Schedule::default(),
             names: Names::default(),
@@ -602,6 +606,11 @@ impl GhPoll {
     /// none. A repo whose read fails then is left to bring its reviews when it answers.
     pub fn polled(&self) -> bool {
         self.polled
+    }
+
+    /// Whether the first GitHub poll has ended, whether it succeeded or failed.
+    pub fn ended_once(&self) -> bool {
+        self.ended_once
     }
 
     /// When each repo's PRs here were last as GitHub had them, by slug (`current`), with the
@@ -769,6 +778,7 @@ impl GhPoll {
                 // The board says so at once (sounds.rs counts reviews from then).
                 let ready = !self.polled && self.search_answered();
                 self.polled |= ready;
+                self.ended_once = true;
                 // A glance was answered, and what it didn't have read stands: nothing is wrong
                 // with that now, and a repo that's no longer polled isn't either.
                 let (glanced, heard) = std::mem::take(&mut self.heard);
@@ -793,6 +803,7 @@ impl GhPoll {
     pub fn took_all(&mut self, asked: Vec<String>) {
         self.asked_slugs = asked;
         self.polled |= self.search_answered();
+        self.ended_once = true;
     }
 
     /// The search for the PRs that wait on your review has answered, and its last answer
@@ -1947,5 +1958,22 @@ mod tests {
         assert_eq!(snapshot.merged_heads(), &HashSet::from(["c3".to_string()]));
         assert!(github::kept_heads(&file).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ended_once_flips_on_first_poll_end_even_when_search_failed() {
+        let now = clock();
+        let mut gh = quiet();
+        assert!(!gh.ended_once() && !gh.polled());
+        // Failed first poll still marks `ended_once` so peers don't wait forever, while leaving
+        // `polled` false and `on_event` returning false (matching its existing board contract).
+        gh.on_event(Event::Requested(Err(Failure::SignedOut), None), &[], now);
+        assert!(!gh.on_event(Event::PollEnded, &[], now));
+        assert!(gh.ended_once() && !gh.polled());
+
+        // One-shot snapshots (`took_all`) also mark `ended_once`.
+        let mut snap = quiet();
+        snap.took_all(vec![]);
+        assert!(snap.ended_once());
     }
 }

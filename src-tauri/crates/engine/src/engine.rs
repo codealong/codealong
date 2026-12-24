@@ -405,6 +405,7 @@ fn starting_board_from(cfg: &Config) -> Board {
     let shortcuts = cfg.shortcuts_in_use();
     Board {
         loading: true,
+        github_prs_loading: true,
         theme: cfg.appearance.theme,
         zoom: cfg.appearance.zoom,
         glass: cfg.appearance.glass,
@@ -1692,7 +1693,10 @@ impl Engine {
         // The repos to clone are known once the search has answered and what GitHub calls the
         // repos here has been asked (`GhPoll::names_known`).
         let searched = matches!(event, ghpoll::Event::Requested(..) | ghpoll::Event::RepoNames(..));
-        if self.github.on_event(event, &self.seeds, Now::real()) {
+        // Even if the first poll failed, finishing it clears `Board::github_prs_loading` so peers
+        // stop holding their cached startup PR list.
+        let first_end = matches!(event, ghpoll::Event::PollEnded) && !self.github.ended_once() && self.seeds.iter().any(|s| s.repo_slug.is_some());
+        if self.github.on_event(event, &self.seeds, Now::real()) || first_end {
             self.mark_dirty("github");
         }
         if searched {

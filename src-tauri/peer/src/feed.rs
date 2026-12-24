@@ -29,6 +29,10 @@ pub struct DeviceInfo {
     /// Its first scan hasn't finished.
     #[serde(default)]
     pub loading: bool,
+    /// Its first GitHub poll hasn't finished yet, so its PR list isn't ready to replace what
+    /// peers kept from before it restarted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prs_loading: bool,
     /// Where it stands among your machines for the automations they share, so that one of them
     /// runs each (a review of a PR that asks for yours): none from a phone, which runs nothing,
     /// and from machines before 2026-10-22, which share none and run their own.
@@ -205,7 +209,12 @@ impl Replica {
 
     pub fn apply(&mut self, msg: FeedMsg) {
         if msg.full {
-            *self = Replica { reads: READS, ..Replica::default() };
+            // A restarting peer connecting before its first GitHub poll omits `prs` and marks
+            // `prs_loading`: keep what it last told us until its first poll brings the whole list.
+            let prs = (msg.prs.is_none() && msg.device.as_ref().is_some_and(|d| d.prs_loading))
+                .then(|| std::mem::take(&mut self.prs))
+                .unwrap_or_default();
+            *self = Replica { reads: READS, prs, ..Replica::default() };
         }
         for id in &msg.gone {
             self.hashes.remove(id);
@@ -508,5 +517,67 @@ mod tests {
 
         let older: DeviceInfo = serde_json::from_str(r#"{"name":"Mini","app":"0.31.1","shares":"first"}"#).unwrap();
         assert!(!older.offload_only && older.shares == Some(Rank::First));
+    }
+
+    #[test]
+    fn prs_loading_preserves_cached_prs_across_full_feed_and_defaults_false_for_older_builds() {
+        let plain = DeviceInfo { name: "Studio".into(), app: "0.41.0".into(), shares: Some(Rank::First), ..Default::default() };
+        assert!(!serde_json::to_string(&plain).unwrap().contains("prsLoading"));
+        let loading = DeviceInfo { prs_loading: true, ..plain.clone() };
+        let loading_json = serde_json::to_string(&loading).unwrap();
+        assert!(loading_json.contains(r#""prsLoading":true"#), "{loading_json}");
+        let older: DeviceInfo = serde_json::from_str(r#"{"name":"Studio","app":"0.39.0"}"#).unwrap();
+        assert!(!older.prs_loading);
+
+        let card = |n: u64| crate::pr::PrCard {
+            key: format!("northwind/app#{n}"),
+            repo: "northwind/app".into(),
+            project: "Northwind".into(),
+            number: n,
+            title: format!("PR {n}"),
+            url: String::new(),
+            state: crate::model::PrState::Open,
+            author: None,
+            mine: false,
+            waits: true,
+            review_requested: true,
+            requested_by: None,
+            requested_at: None,
+            snoozed_until: None,
+            snoozed_wake: None,
+            pinned: false,
+            head: "b".into(),
+            base: None,
+            checks: Default::default(),
+            merge: Default::default(),
+            additions: 0,
+            deletions: 0,
+            changed_files: 0,
+            created_at: 0,
+            updated_at: 0,
+            merged_at: None,
+            closed_at: None,
+            sessions: Vec::new(),
+            session_lanes: Vec::new(),
+            helper_parents: Vec::new(),
+            helper_parent_lanes: Vec::new(),
+            primary: None,
+            primary_by: None,
+            labels: Vec::new(),
+            auto_review: None,
+            shared_review: None,
+            turn: None,
+        };
+        let mut replica = Replica::default();
+        replica.apply(FeedMsg { rev: 1, full: true, device: Some(plain.clone()), prs: Some(vec![card(1), card(2)]), ..Default::default() });
+        assert_eq!(replica.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2]);
+        // Full reconnect while the sender's first GitHub poll is still running keeps cached PRs.
+        replica.apply(FeedMsg { rev: 1, full: true, device: Some(loading), prs: None, ..Default::default() });
+        assert_eq!(replica.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2]);
+        assert!(replica.device.prs_loading);
+        // Once the first poll completes, the sender replaces the PR list whole.
+        replica.apply(FeedMsg { rev: 2, device: Some(plain), prs: Some(vec![card(2), card(3)]), ..Default::default() });
+        assert_eq!(replica.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [2, 3]);
+        assert!(!replica.device.prs_loading);
     }
 }

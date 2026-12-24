@@ -64,7 +64,7 @@ pub(super) fn readers(st: &State, due: &[(String, u64)]) -> Vec<String> {
 }
 
 pub(super) fn seal(inner: &Inner, readers: Vec<String>, snap: &Snapshot) -> Option<Checkpoint> {
-    if !(2..=64).contains(&readers.len()) || snap.device.loading { return None; }
+    if !(2..=64).contains(&readers.len()) || snap.device.loading || snap.device.prs_loading { return None; }
     let s = snap.veiled.as_deref().unwrap_or(snap);
     let hash = board_hash(&s.lanes, &s.prs, &s.usage);
     Some(Checkpoint::sign(&inner.me.get()?.secret, readers, s.generated_at, hash))

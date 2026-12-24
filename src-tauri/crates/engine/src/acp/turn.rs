@@ -26,6 +26,7 @@ pub(super) fn begin(h: &mut Hosted) -> Claim {
     h.autonomous_busy = false;
     h.close_after_turn = false;
     h.turn = Some(turn.clone());
+    h.turn_author = None;
     h.prompt_id = None;
     // After the last turn's begin, cut-off, cancel and end, within a millisecond too (`note_turn`).
     h.since = next_note_id(h, now_ms().max(h.cut_off.map_or(0, |c| c.saturating_add(1))));
@@ -60,6 +61,7 @@ pub(super) fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, O
             true
         } else {
             h.set_phase(Phase::Idle);
+            h.turn_author = None;
             (h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying, h.turn_switch_err, h.recovering_cut) = (None, None, None, None, (None, None), (None, None), None, false, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
             if let Some(((was_claimed, was_claimed_turn), was_shown, fallback_cut)) = cut_restore {
@@ -119,6 +121,7 @@ pub(super) fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>
     if cut_mid_work { (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (began, None, None, None, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying) = (None, None, (None, None), (None, None), None, false); }
     (h.prompt_id, h.tool, h.calls, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, Default::default(), None, false, None);
+    h.turn_author = None;
     permissions::clear_for_turn(h, turn, cut);
     h.text.clear();
     h.error = match r {
@@ -300,6 +303,7 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
                     let next_since = next_note_id(h, now);
                     h.since = next_since;
                     h.set_phase(Phase::PromptTurn);
+                    h.turn_author = None;
                     (h.cut_off, h.not_cut_off) = (None, None);
                     h.turn = Some(next_claim.clone());
                     (Some((text, None, next_claim, next_since)), None, handover::IdleAction::None)

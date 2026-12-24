@@ -127,6 +127,28 @@ fn round_holds_place(r: &Round, board: &Board, now: i64, include_cut_off: bool) 
         })
 }
 
+/// Cancel jobs for the reviewing parts of an automatic round that just gave way to another
+/// machine (`ELSEWHERE`).
+fn cancels_for(key: &str, r: &Round) -> Vec<Job> {
+    r.parts
+        .iter()
+        .filter(|p| p.reviewing())
+        .filter_map(|p| {
+            let session = p.session.clone()?;
+            let asked_at = p.last_asked();
+            let max_since = if p.carried_on.is_empty() { r.at.saturating_add(1_000) } else { asked_at.saturating_add(120_000) };
+            Some(Job::Cancel { key: key.to_string(), session, asked_at, max_since })
+        })
+        .collect()
+}
+
+/// Whether `board` was composed with round `r` already recorded as `UnderWay` on `pr`: an
+/// earlier board from before `engine.reviewed()` reloaded `reviews.json` hadn't weighed this
+/// machine's claim yet, so its `elsewhere` must not abort the newly started round.
+fn board_saw_round(pr: &PrItem, r: &Round) -> bool {
+    pr.shared_review.round.as_ref().is_some_and(|c| c.head == r.head && c.state == ClaimState::UnderWay && c.at == r.at)
+}
+
 impl Reviewer {
     /// The jobs due now, at `now` (ms), with reviews on as `cfg` says. A round under way goes on
     /// (`next`); a PR that waits on your review at a commit no round has had is to be reviewed,
@@ -256,8 +278,10 @@ impl Reviewer {
                 r.since.as_deref().or_else(|| t.done_head()).map(|h| h != r.head || !r.by_hand)
             }).unwrap_or(false);
             if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
-                // That machine's round of this commit came first: this one's gives way.
-                if elsewhere && !r.by_hand && r.head == head {
+                // That machine's round of this commit came first: this one's gives way, and its
+                // active reviewer turn is cancelled if still running this review.
+                if elsewhere && !r.by_hand && r.head == head && board_saw_round(pr, r) {
+                    jobs.extend(cancels_for(&key, r));
                     end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
                     changed = true;
                     continue;

@@ -56,6 +56,9 @@ pub struct Machine {
     pub prs: Vec<PrCard>,
     /// The schedules it shares, each with whether it can run it and what it has run.
     pub schedules: Shared,
+    /// Its first GitHub poll hasn't finished yet since it started (`DeviceInfo::prs_loading`),
+    /// while it's connected: its PR list isn't complete yet.
+    pub prs_loading: bool,
 }
 
 impl Machine {
@@ -123,7 +126,7 @@ mod tests {
     use super::*;
 
     fn mk(online: bool, last_seen: Option<i64>, load: Option<LoadLevel>) -> Machine {
-        Machine { key: "aa".into(), name: "Mini".into(), rank: AutomationsRank::First, load, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared::default() }
+        Machine { key: "aa".into(), name: "Mini".into(), rank: AutomationsRank::First, load, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared::default(), prs_loading: false }
     }
 
     #[test]

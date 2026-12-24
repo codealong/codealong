@@ -934,6 +934,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         loading,
         github_at,
         github_polled: false,
+        github_prs_loading: false,
         github_current: Default::default(),
         usage: Vec::new(),
         training: Vec::new(),

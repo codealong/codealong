@@ -231,6 +231,21 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
     }
 }
 
+/// Whether `board` still has PR `key` at `head` due to be reviewed on this machine: for an
+/// automatic round, still wanted here and not claimed by another machine (`auto_review.machine`).
+pub(super) fn still_for_review<'a>(board: &'a Board, cfg: &Config, key: &str, head: &str, by_hand: bool, now: i64) -> Option<&'a PrItem> {
+    let pr = board.prs.iter().find(|p| p.key == key)?;
+    if pr.head_oid.as_deref() != Some(head) {
+        return None;
+    }
+    if by_hand {
+        return own::reviewable_state(pr.state).then_some(pr);
+    }
+    let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
+    let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
+    (!elsewhere && wanted_here(&reviews, board, pr, now)).then_some(pr)
+}
+
 /// Starts a round: reads the PR, then asks the reviewer (`ask`). One asked for `by_hand` starts
 /// whatever `[reviews] auto` says, while the PR is open or merged, and reviews a commit reviewed
 /// already. Automatic rounds whose normalized diff matches `prev_diff_hash` skip without starting
@@ -242,12 +257,8 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
         Ok(c) => c,
         Err(e) => return Went::NotStarted(format!("{e:#}")),
     };
-    let Some(pr) = board.prs.iter().find(|p| p.key == pr.key) else { return Went::Later };
+    let Some(pr) = still_for_review(&board, &cfg, &pr.key, head, by_hand, now_ms()) else { return Went::Later };
     let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
-    let still = if by_hand { own::reviewable_state(pr.state) } else { wanted_here(&reviews, &board, pr, now_ms()) };
-    if pr.head_oid.as_deref() != Some(head) || !still {
-        return Went::Later;
-    }
     let Some(seat) = review_seat(&board, pr, seat.clone(), by_hand) else { return Went::Later };
     let login = board.github_login.clone().unwrap_or_else(|| "you".into());
     let (md, diff, detail) = match crate::github::for_reading(pr) {
@@ -276,8 +287,9 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
         Err(e) => return Went::NotStarted(e),
     };
     let fresh = engine.board();
-    let Some(seat) = review_seat(&fresh, pr, seat, by_hand) else { return Went::Later };
-    let parts = vec![ask(engine, &fresh, &cfg, pr, head, since, &login, &files, &seat)];
+    let Some(fresh_pr) = still_for_review(&fresh, &cfg, &pr.key, head, by_hand, now_ms()) else { return Went::Later };
+    let Some(seat) = review_seat(&fresh, fresh_pr, seat, by_hand) else { return Went::Later };
+    let parts = vec![ask(engine, &fresh, &cfg, fresh_pr, head, since, &login, &files, &seat)];
     match diff_hash {
         Some(diff_hash) => Went::StartedDiff { parts, diff_hash },
         None => Went::Started(parts),
@@ -372,6 +384,90 @@ pub(super) fn allow(engine: &Handle, session: &str) -> Went {
     match crate::harness::adapter(s.harness).allow_for_review(&crate::harness::Ctx::of(&account), s) {
         Ok(allowed) => Went::Allowed(allowed),
         Err(e) => Went::Failed(format!("{e:#}")),
+    }
+}
+
+/// Who asked when an automatic review turn is cancelled after another machine claimed the commit.
+const CANCELLED_FOR_ELSEWHERE: &str = "Codealong (another machine reviewed this commit)";
+
+/// Whether `s` on `lane` is still an unattended automatic review helper of PR `key` (`pr_key`),
+/// never taken up by the user (`Helper::yours` / made own) and with nothing queued behind it.
+pub(super) fn can_cancel_review_on_board(lane: &Lane, s: &Session, key: &str) -> bool {
+    lane.device.is_none()
+        && s.visitor.is_none()
+        && !s.archived
+        && s.queued.is_empty()
+        && s.helper.as_ref().is_some_and(|h| !h.yours && h.pr.as_deref() == Some(key))
+}
+
+/// Whether `prompt` (a harness's recorded `last_prompt`, already stripped past Codealong's header
+/// by `send::past_sender_lines`, or raw with the header still attached) is Codealong's own review
+/// prompt or carry-on for PR `key` (`slug#number`), and never the user's own words.
+pub(super) fn is_review_prompt_for(prompt: &str, key: &str) -> bool {
+    if crate::glance::users_own(prompt) {
+        return false;
+    }
+    let Some((slug, number)) = key.rsplit_once('#') else { return false };
+    let said = crate::glance::from_codealong(prompt).unwrap_or(prompt).trim_start();
+    let said = said.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(said, str::trim_start);
+    if opens_review_of(said, slug, number) {
+        return true;
+    }
+    let num = format!("#{number} “");
+    said.starts_with(&num)
+        || said.starts_with(&format!("Review {num}"))
+        || said.starts_with(&format!("The author replied on {num}"))
+        || said.starts_with(crate::start::CARRY_ON)
+}
+
+/// Whether a non-hosted session `s` on `lane` can be safely interrupted when its automatic review
+/// round of `key` gives way: still an unattended helper of `key`, running a turn, with its last
+/// prompt still this round's Codealong review prompt and its latest input (`input_at` for
+/// follow-ups sent via `by_codealong`, which leave `last_prompt_at` at the first round, or
+/// `last_prompt_at` on the first round) within this round's start window.
+pub(super) fn can_cancel_non_hosted(lane: &Lane, s: &Session, key: &str, asked_at: i64, max_since: i64) -> bool {
+    let latest_input = s.input_at.unwrap_or(s.last_prompt_at).max(s.last_prompt_at);
+    can_cancel_review_on_board(lane, s, key)
+        && s.host_app.is_none()
+        && crate::harness::turn_running(s)
+        && s.last_prompt.as_deref().is_some_and(|p| is_review_prompt_for(p, key))
+        && latest_input >= asked_at - 60_000
+        && latest_input <= max_since + 60_000
+}
+
+/// Stops the running turn of an automatic review session whose round gave way (`ELSEWHERE`),
+/// leaving the session alive and usable for the PR's next round. Never stops a session taken up or
+/// written in by its user, or one working on something else by then.
+pub(super) fn cancel_review(engine: &Handle, key: &str, session: &str, asked_at: i64, max_since: i64) {
+    let board = engine.board();
+    if let Some((lane, s)) = board.session(session) {
+        if !can_cancel_review_on_board(lane, s, key) {
+            return;
+        }
+    }
+    if crate::acp::hosts(session) {
+        let title = board.session(session).map(|(_, s)| s.title.clone()).unwrap_or_default();
+        let res = crate::stops::noted_if(crate::stops::Stop::Stop, session, &title, CANCELLED_FOR_ELSEWHERE, || {
+            crate::acp::cancel_if_authored_turn(session, crate::acp::QueueAuthor::Codealong, asked_at, max_since).map(|stopped| (stopped, stopped))
+        });
+        if let Err(e) = res {
+            eprintln!("codealong: couldn't stop superseded review {session} of {key}: {e:#}");
+        }
+        return;
+    }
+    let Some((lane, s)) = board.session(session) else { return };
+    if !can_cancel_non_hosted(lane, s, key, asked_at, max_since) {
+        return;
+    }
+    let Ok(cfg) = crate::config::current() else { return };
+    let Ok((s, account)) = crate::harness::find(&board, &cfg, session) else { return };
+    let adapter = crate::harness::adapter(s.harness);
+    let ctx = crate::harness::Ctx::of(&account);
+    if !adapter.interrupts(&ctx, s) {
+        return;
+    }
+    if let Err(e) = crate::stops::noted(crate::stops::Stop::Stop, session, &s.title, CANCELLED_FOR_ELSEWHERE, || adapter.interrupt(&ctx, s)) {
+        eprintln!("codealong: couldn't stop superseded review {session} of {key}: {e:#}");
     }
 }
 
@@ -1033,10 +1129,14 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
             close_unseen(engine, key, session, *at);
             Went::Later
         }
+        Job::Cancel { key, session, asked_at, max_since } => {
+            cancel_review(engine, key, session, *asked_at, *max_since);
+            Went::Later
+        }
     }))
     .unwrap_or_else(|_| Went::Failed("It stopped partway.".into()));
-    // Nothing waits on a close, and it says nothing of the reviews' notice.
-    if matches!(job, Job::Close { .. }) {
+    // Nothing waits on a close or cancel, and neither says anything of the reviews' notice.
+    if matches!(job, Job::Close { .. } | Job::Cancel { .. }) {
         return;
     }
     let said = reviewer.lock().unwrap_or_else(|e| e.into_inner()).told(&job, went, now_ms());
