@@ -2248,6 +2248,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
         // An old finished review from another removed worktree must not come back.
@@ -2273,6 +2274,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
 
@@ -2363,6 +2365,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
         let pending_new = Session {

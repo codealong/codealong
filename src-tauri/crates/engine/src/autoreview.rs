@@ -145,6 +145,7 @@ use crate::transcript::Item;
 use crate::util::{now_ms, DAY_MS};
 
 mod execute;
+mod flags;
 mod format;
 mod own;
 mod project;
@@ -610,6 +611,14 @@ pub struct Tracked {
     /// reset consecutive-handback streaks (`own::session_send_capped`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The providers' flags on conversations that reviewed the PR, which keep them out of its
+    /// automatic reviews (flags.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<flags::Flag>,
+    /// No account of another provider than those can take its reviews, as of the last board: they
+    /// pause (`flags::paused`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_other: bool,
 }
 
 impl Tracked {
@@ -651,15 +660,20 @@ impl Tracked {
         self.rounds.iter().any(|r| r.head == head && !gave_way(r))
     }
 
+    /// Its last round that came to a review.
+    fn last_done(&self) -> Option<&Round> {
+        self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept))
+    }
+
     /// The commit its last review that got done was of, for what changed since: a round that
     /// didn't get done read nothing to start from.
     fn done_head(&self) -> Option<&str> {
-        self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).map(|r| r.head.as_str())
+        self.last_done().map(|r| r.head.as_str())
     }
 
     /// Normalized diff fingerprint of the latest completed review round (`diff_fingerprint`).
     fn last_done_diff_hash(&self) -> Option<&str> {
-        self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).and_then(|r| r.diff_hash.as_deref())
+        self.last_done().and_then(|r| r.diff_hash.as_deref())
     }
 
     /// Takes its latest round up again in the session it gave up on, which went on after: the
@@ -711,10 +725,15 @@ impl Tracked {
     /// (`past_error`); or it never started for want of GitHub (`Round::unreached`), and GitHub has
     /// answered since, at `answered` (`Board::github_at`). Any answer will do: what failed was
     /// the network, and a repo's own time (`github_current`) stays as it was once the repo is no
-    /// longer read, while the search for the reviews asked of you still answers for its PRs.
+    /// longer read, while the search for the reviews asked of you still answers for its PRs. One a
+    /// provider's flag ended (`flagged_out`) isn't counted, and is followed by a round on another
+    /// provider each time: every flag leaves one provider fewer.
     fn retries(&self, head: &str, answered: Option<i64>) -> bool {
         let reply = self.rounds.last().and_then(|r| r.reply_at).unwrap_or(0);
-        let mut of = self.rounds.iter().filter(|r| r.head == head && r.reply_at.unwrap_or(0) == reply && !gave_way(r));
+        let mut of = self.rounds.iter().filter(|r| r.head == head && r.reply_at.unwrap_or(0) == reply && !gave_way(r) && !self.flagged_out(r));
+        if self.rounds.last().is_some_and(|r| r.head == head && !r.by_hand && self.flagged_out(r)) {
+            return true;
+        }
         let again = |r: &Round| r.errored() || (r.unreached() && answered.is_some_and(|t| t > r.ended_at.unwrap_or(r.at)));
         self.rounds.last().is_some_and(|r| r.head == head && !r.by_hand && again(r)) && of.next().is_some() && of.next().is_none()
     }
@@ -748,6 +767,9 @@ pub struct Seat {
     /// The account whose reviewer's turn of this commit stopped with an error (`past_error`): Auto
     /// or the routing group starts on another where one can.
     pub instead_of: Option<String>,
+    /// The providers that flagged a review of the PR (`flags::keep_off`): it starts on another's
+    /// account, or not at all.
+    pub without: Vec<String>,
 }
 
 /// The reviewer `cfg` names, with its session for the PR in `t`.
@@ -760,7 +782,7 @@ fn named_seat(account: &str, model: &str, effort: &str, t: Option<&Tracked>) -> 
     let (account, model, effort) = (some(account), some(model), some(effort));
     let at = effort.as_deref().map(|e| format!("at {e}"));
     let who = [Some(account.as_deref().unwrap_or(AUTO)), model.as_deref(), at.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    Seat { session: t.and_then(|t| t.sessions.get(&who).cloned()), who, account, model, effort, avoid: None, instead_of: None }
+    Seat { session: t.and_then(|t| t.sessions.get(&who).cloned()), who, account, model, effort, avoid: None, instead_of: None, without: Vec::new() }
 }
 
 /// The harness that wrote `pr`: its primary session's here, else what its commit trailer or
@@ -798,8 +820,12 @@ fn session_at_limit(board: &Board, accounts: &[AccountCfg], key: &str, model: Op
 /// (`start::pick_from_group`), so another model's limit doesn't count: a session of it was
 /// refused, it needs signing in again, or its meters are at its usage cap.
 fn account_at_limit(board: &Board, accounts: &[AccountCfg], account: &str, model: Option<&str>, now: i64) -> bool {
-    let all = crate::start::all_sessions(&board.lanes);
-    if crate::start::refused_accounts(&all, now).contains(account) {
+    at_limit(board, accounts, &crate::start::refused_accounts(&crate::start::all_sessions(&board.lanes), now), account, model)
+}
+
+/// `account_at_limit`, with the accounts whose sessions were `refused` known.
+fn at_limit(board: &Board, accounts: &[AccountCfg], refused: &HashSet<String>, account: &str, model: Option<&str>) -> bool {
+    if refused.contains(account) {
         return true;
     }
     let a = accounts.iter().find(|a| a.name == account);
@@ -839,18 +865,13 @@ fn past_error(mut seat: Seat, t: Option<&Tracked>, board: &Board) -> Seat {
     seat
 }
 
-const FLAGGED_REVIEW: &str = "Automatic reviews and follow-ups are paused because a session was flagged by its provider. You can start or send a review yourself, or change Settings › Automation.";
-
-fn review_blocked(lanes: &[Lane], sessions: &crate::config::SessionsCfg, pr: &PrItem, seat: &Seat) -> bool {
-    origin(lanes, pr).is_some_and(|(_, s)| sessions.blocks(s))
-        || seat.session.as_deref().and_then(|key| crate::board::home(lanes, key)).is_some_and(|(_, s)| sessions.blocks(s))
-}
-
-/// Automatic rounds leave flagged conversations alone. A review asked for by hand can start
-/// afresh without continuing the flagged reviewer or messaging the PR's flagged opener.
+/// Automatic rounds leave flagged conversations alone: none starts for a PR whose primary session
+/// is flagged, nor goes to a reviewer flagged since the round was due, whose provider the next
+/// look rules out (`flags::judge`). A review asked for by hand can start afresh without
+/// continuing the flagged reviewer or messaging the PR's flagged primary session.
 fn review_seat(board: &Board, pr: &PrItem, mut seat: Seat, by_hand: bool) -> Option<Seat> {
     let reviewer_blocked = seat.session.as_deref().is_some_and(|k| board.automation_blocked(k));
-    if !by_hand && review_blocked(&board.lanes, &board.sessions, pr, &seat) {
+    if !by_hand && (reviewer_blocked || origin(&board.lanes, pr).is_some_and(|(_, s)| board.sessions.blocks(s))) {
         return None;
     }
     if reviewer_blocked { seat.session = None; }
@@ -1055,7 +1076,7 @@ fn origin<'a>(lanes: &'a [Lane], pr: &PrItem) -> Option<(&'a Lane, &'a Session)>
 
 /// Pre-indexed local, non-visitor, unarchived sessions by key, sharing the single `origin_with`
 /// rule across `LaneIndex` (`apply`) and `own::nest_own` without making `nest_own` build
-/// `HomeIndex` or `local_repos`.
+/// `local_repos`.
 #[derive(Default)]
 pub(super) struct LocalSessions<'a>(HashMap<&'a str, (&'a Lane, &'a Session)>);
 
@@ -1840,10 +1861,10 @@ mod tests {
     use crate::fixtures;
     use crate::model::{Checks, Merge};
 
-    const NOW: i64 = 1_800_000_000_000;
-    const S: &str = "claude:claude:rev";
-    const HEAD: &str = "1111111aaaa";
-    const NEXT: &str = "2222222bbbb";
+    pub(super) const NOW: i64 = 1_800_000_000_000;
+    pub(super) const S: &str = "claude:claude:rev";
+    pub(super) const HEAD: &str = "1111111aaaa";
+    pub(super) const NEXT: &str = "2222222bbbb";
 
     thread_local! {
         static AFTER_SLOT_COUNT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
@@ -1907,11 +1928,11 @@ mod tests {
         }
     }
 
-    fn board(prs: Vec<PrItem>, sessions: Vec<Session>) -> Board {
+    pub(super) fn board(prs: Vec<PrItem>, sessions: Vec<Session>) -> Board {
         Board { prs, lanes: vec![fixtures::lane("/r", sessions)], github_login: Some("gwen".into()), ..Board::default() }
     }
 
-    fn on() -> ReviewsCfg {
+    pub(super) fn on() -> ReviewsCfg {
         ReviewsCfg { auto: true, verify: false, ..ReviewsCfg::default() }
     }
 
@@ -1923,7 +1944,7 @@ mod tests {
         at(S, status, last_activity)
     }
 
-    fn started(who: &str, key: &str, when: i64) -> Part {
+    pub(super) fn started(who: &str, key: &str, when: i64) -> Part {
         Part::asked(who, Some(key.into()), None, when)
     }
 
@@ -1986,7 +2007,7 @@ mod tests {
         let a = prs[0].auto_review.as_ref().unwrap();
         assert_eq!(a.stage, ReviewStage::Skipped);
         assert!(!a.holds && !a.behind);
-        assert_eq!(a.note.as_deref(), Some(FLAGGED_REVIEW));
+        assert_eq!((a.note.as_deref(), a.flagged.clone()), (None, Some(flags::opener_words(&b.lanes[0].sessions[0]))));
         b.sessions.block_flagged_sessions = false;
         apply(&mut prs, &Store::default(), &own(), &b.sessions, &Default::default(), &b.lanes, &Default::default(), NOW);
         assert_eq!(prs[0].auto_review.as_ref().unwrap().stage, ReviewStage::Queued);
@@ -2004,14 +2025,17 @@ mod tests {
         apply(&mut prs, &r.store, &on(), &b.sessions, &Default::default(), &b.lanes, &Default::default(), NOW + 64_000);
         let a = prs[0].auto_review.as_ref().unwrap();
         assert!(!a.holds && !a.behind, "a paused next round must not hide the PR from its user");
-        assert_eq!(a.note.as_deref(), Some(FLAGGED_REVIEW));
+        assert!(a.flagged.as_deref().is_some_and(|f| f.starts_with("Anthropic flagged the conversation of its reviewer (") && f.contains("this pull request, and no other, are paused")), "{:?}", a.flagged);
         r.store.prs.values_mut().next().unwrap().rounds.last_mut().unwrap().note = Some("It found nothing to raise.".into());
         apply(&mut prs, &r.store, &on(), &b.sessions, &Default::default(), &b.lanes, &Default::default(), NOW + 64_000);
-        assert_eq!(prs[0].auto_review.as_ref().unwrap().note.as_deref(), Some(format!("It found nothing to raise. {FLAGGED_REVIEW}").as_str()));
+        let a = prs[0].auto_review.as_ref().unwrap();
+        assert_eq!(a.note.as_deref(), Some("It found nothing to raise."), "the round's own words stay");
+        assert!(a.flagged.is_some());
         let mut off = on();
         off.auto = false;
         apply(&mut prs, &r.store, &off, &b.sessions, &Default::default(), &b.lanes, &Default::default(), NOW + 64_000);
-        assert_eq!(prs[0].auto_review.as_ref().unwrap().note.as_deref(), Some("It found nothing to raise."));
+        let a = prs[0].auto_review.as_ref().unwrap();
+        assert_eq!((a.note.as_deref(), a.flagged.as_deref()), (Some("It found nothing to raise."), None), "nothing is paused with reviews off");
     }
 
     #[test]
@@ -2366,15 +2390,15 @@ mod tests {
     }
 
     /// The session that opened PR 7 of yours.
-    const MAKER: &str = "claude:claude:maker";
+    pub(super) const MAKER: &str = "claude:claude:maker";
 
     /// PR `n` of yours at `head`, opened by `MAKER`.
-    fn mine(n: u64, head: &str) -> PrItem {
+    pub(super) fn mine(n: u64, head: &str) -> PrItem {
         PrItem { mine: true, author: Some("gwen".into()), review_requested: false, requested_at: None, primary: Some(MAKER.into()), ..pr(n, head) }
     }
 
     /// Reviews of your own PRs on, and nothing else.
-    fn own() -> ReviewsCfg {
+    pub(super) fn own() -> ReviewsCfg {
         ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 0, ..Default::default() }, ..ReviewsCfg::default() }
     }
 
@@ -2427,7 +2451,7 @@ mod tests {
         round.parts = vec![started(AUTO, S, NOW), started(AUTO, "codex:codex:linked", NOW)];
         let mut next = Round::new(NEXT, ReviewStage::Failed, NOW + 1);
         next.parts = vec![Part::failed(AUTO, "no account".into(), NOW + 1)];
-        let tracked = |sessions: BTreeMap<String, String>| Tracked { sessions, rounds: vec![round.clone(), next.clone()], origin: None };
+        let tracked = |sessions: BTreeMap<String, String>| Tracked { sessions, rounds: vec![round.clone(), next.clone()], origin: None, ..Tracked::default() };
         let store = Store { prs: [("o/r#7".to_string(), tracked(BTreeMap::new()))].into() };
         let board_with = |pr: PrItem| {
             let reviews = [review(S, &opens), review("codex:codex:kept", &opens), review("codex:codex:guessed", &opens), review("codex:codex:linked", "Investigate (https://github.com/o/r/pull/7)")];
@@ -3159,10 +3183,10 @@ mod tests {
         let mut t = Tracked::default();
         t.sessions.insert("claude opus".into(), S.into());
         let named = seat(&cfg(" claude ", "opus"), Some(&t));
-        assert_eq!(named, Seat { who: "claude opus".into(), account: Some("claude".into()), model: Some("opus".into()), effort: None, session: Some(S.into()), avoid: None, instead_of: None });
+        assert_eq!(named, Seat { who: "claude opus".into(), account: Some("claude".into()), model: Some("opus".into()), effort: None, session: Some(S.into()), avoid: None, instead_of: None, without: Vec::new() });
         // Another reviewer starts afresh; Auto is named for what it is.
         assert_eq!(seat(&cfg("claude", ""), Some(&t)).session, None);
-        assert_eq!(seat(&cfg("", ""), None), Seat { who: AUTO.into(), account: None, model: None, effort: None, session: None, avoid: None, instead_of: None });
+        assert_eq!(seat(&cfg("", ""), None), Seat { who: AUTO.into(), account: None, model: None, effort: None, session: None, avoid: None, instead_of: None, without: Vec::new() });
         assert_eq!(seat(&cfg("", "opus"), None).who, "auto opus");
         // Its effort is in its name, as its model is: another effort is another session.
         let at = seat(&ReviewsCfg { effort: " xhigh ".into(), ..cfg("claude", "opus") }, Some(&t));
@@ -4082,7 +4106,7 @@ mod tests {
     #[test]
     fn a_round_reads_the_changes_since_the_last_review_that_got_done() {
         let round = |stage: ReviewStage, head: &str| Round::new(head, stage, NOW);
-        let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None };
+        let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None, ..Tracked::default() };
         let made_way = Round { note: Some(MADE_WAY.into()), ..round(ReviewStage::Failed, NEXT) };
         assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", None, "o/r#7", &Default::default()), None);
         assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", None, "o/r#7", &Default::default()).as_deref(), Some(HEAD));
@@ -4799,7 +4823,7 @@ mod tests {
         round.parts = vec![started(AUTO, "claude:claude:first", NOW)];
         let mut next = Round::new(NEXT, ReviewStage::Reviewing, NOW + 1);
         next.parts = vec![started(AUTO, S, NOW + 1), Part::failed(AUTO, "no account".into(), NOW + 1)];
-        let tracked = Tracked { sessions: [(AUTO.to_string(), S.to_string())].into(), rounds: vec![round, next], origin: None };
+        let tracked = Tracked { sessions: [(AUTO.to_string(), S.to_string())].into(), rounds: vec![round, next], origin: None, ..Tracked::default() };
         let store = Store { prs: [("o/r#7".to_string(), tracked), ("o/r#8".to_string(), Tracked::default())].into() };
         let got = reviewers(&store, &[]);
         assert_eq!(got.len(), 2);
@@ -4835,7 +4859,7 @@ mod tests {
         let long = |end: &str| format!("{}/{}{end}", "o".repeat(39), "r".repeat(100));
         let cut = asked(&PrItem { repo_slug: long("a"), ..pr(7, HEAD) });
         assert!(cut.ends_with('…'), "{cut}");
-        let tracked = || Tracked { sessions: BTreeMap::new(), rounds: vec![Round::new(HEAD, ReviewStage::Failed, NOW)], origin: None };
+        let tracked = || Tracked { sessions: BTreeMap::new(), rounds: vec![Round::new(HEAD, ReviewStage::Failed, NOW)], origin: None, ..Tracked::default() };
         let store_of = |ends: &[&str]| Store { prs: ends.iter().map(|end| (format!("{}#7", long(end)), tracked())).collect() };
         let late = [stray("codex:codex:cut", &cut, NOW + 5)];
         assert_eq!(reviewers(&store_of(&["a"]), &late).get("codex:codex:cut").copied(), Some(format!("{}#7", long("a")).as_str()));
@@ -5902,6 +5926,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
         let main = crate::board::LaneSeed {
@@ -5997,6 +6022,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             },
         );
         let pending_s = Session {
@@ -6039,19 +6065,19 @@ mod tests {
         let mut store = Store::default();
         let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
         // Two failures aren't a streak yet.
-        store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)], origin: None });
-        store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)], origin: None });
+        store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)], origin: None, ..Tracked::default() });
+        store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)], origin: None, ..Tracked::default() });
         // Another harness succeeding and a benign MADE_WAY round neither break nor trigger a streak.
-        store.prs.insert("o/r#3".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("codex:kestrel:c"), None, "reviewers", None, NOW - 1_800_000)], origin: None });
-        store.prs.insert("o/r#4".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:d"), None, "reviewers", Some(MADE_WAY), NOW - 1_200_000)], origin: None });
+        store.prs.insert("o/r#3".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("codex:kestrel:c"), None, "reviewers", None, NOW - 1_800_000)], origin: None, ..Tracked::default() });
+        store.prs.insert("o/r#4".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:d"), None, "reviewers", Some(MADE_WAY), NOW - 1_200_000)], origin: None, ..Tracked::default() });
         assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
 
         // A third failure with the same reason triggers a notice for Cursor alone.
-        store.prs.insert("o/r#5".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:e"), None, "reviewers", Some("Its session is gone."), NOW - 600_000)], origin: None });
+        store.prs.insert("o/r#5".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:e"), None, "reviewers", Some("Its session is gone."), NOW - 600_000)], origin: None, ..Tracked::default() });
         // Another machine's imported failure isn't counted here.
         let mut remote = round(ReviewStage::Failed, Some("cursor:cursor:r"), None, "reviewers", Some("Its session is gone."), NOW - 500_000);
         remote.from = Some("Studio".into());
-        store.prs.insert("o/r#6".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![remote], origin: None });
+        store.prs.insert("o/r#6".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![remote], origin: None, ..Tracked::default() });
 
         let said = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(said.len(), 1);
@@ -6065,7 +6091,7 @@ mod tests {
         // A hand-started review (`by_hand: true`) neither triggers nor clears an automatic streak.
         let mut manual_ok = round(ReviewStage::Kept, Some("cursor:cursor:hand-ok"), None, "reviewers", None, NOW - 200_000);
         manual_ok.by_hand = true;
-        store.prs.insert("o/r#6b".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![manual_ok], origin: None });
+        store.prs.insert("o/r#6b".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![manual_ok], origin: None, ..Tracked::default() });
         let still_said = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(still_said.len(), 1);
         assert_eq!(still_said[0].key, "review-streak:cursor");
@@ -6074,18 +6100,18 @@ mod tests {
         for i in 0..3 {
             let mut m = round(ReviewStage::Failed, Some("cursor:cursor:m"), None, "reviewers", Some("Its session is gone."), NOW - (3 - i) * 60_000);
             m.by_hand = true;
-            manual_only.prs.insert(format!("o/r#{}", 30 + i), Tracked { sessions: BTreeMap::new(), rounds: vec![m], origin: None });
+            manual_only.prs.insert(format!("o/r#{}", 30 + i), Tracked { sessions: BTreeMap::new(), rounds: vec![m], origin: None, ..Tracked::default() });
         }
         assert!(failure_streak_notices(&manual_only, &accounts, NOW).is_empty(), "hand-started failures don't claim automatic reviews keep failing");
 
         // A succeeding automatic review on Cursor clears the streak immediately.
-        store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)], origin: None });
+        store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)], origin: None, ..Tracked::default() });
         assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
 
         // A pending-only failure streak is attributed through `accounts`.
         for (i, n) in [10, 11, 12].into_iter().enumerate() {
             let p = Pending { lane: "/Users/me/projects/northwind".into(), account: "kestrel".into(), at: NOW - (3 - i as i64) * 60_000 };
-            store.prs.insert(format!("o/r#{n}"), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, None, Some(p), "reviewers", Some(NEVER_SHOWED), NOW - (3 - i as i64) * 60_000)], origin: None });
+            store.prs.insert(format!("o/r#{n}"), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, None, Some(p), "reviewers", Some(NEVER_SHOWED), NOW - (3 - i as i64) * 60_000)], origin: None, ..Tracked::default() });
         }
         let codex = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(codex.len(), 1);
@@ -6117,6 +6143,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             });
         }
         let routed_said = failure_streak_notices(&routed, &accounts, NOW);
@@ -6151,6 +6178,7 @@ mod tests {
                     reply_at: None,
                 }],
                 origin: None,
+                ..Tracked::default()
             });
         }
         let multi_said = failure_streak_notices(&multi, &accounts, NOW);
@@ -6197,18 +6225,19 @@ mod tests {
             effort: None,
         };
         let cfg = ReviewsCfg { auto: true, account: "cursor".into(), ..ReviewsCfg::default() };
+        let all = Config { accounts: vec![cursor], ..Config::default() };
         let b = board(vec![pr(7, HEAD)], vec![]);
         let mut rev = Reviewer::default();
 
         // While switched: no job is dispatched and no failed round is recorded for HEAD.
-        let paused = rev.due_with(&b, &cfg, std::slice::from_ref(&cursor), &[], &home, NOW);
+        let paused = rev.due_with(&b, &cfg, &all, &home, NOW);
         assert!(paused.is_empty(), "expected deferred review while switched, got {paused:?}");
         assert!(rev.store.prs.is_empty(), "must not record a failed round while deferred");
 
         // Once switched back to legacy cursor-agent, the exact same HEAD starts automatically.
         std::fs::remove_file(&cli_link).unwrap();
         crate::os::files::symlink(&prev_bin, &cli_link).unwrap();
-        let resumed = rev.due_with(&b, &cfg, std::slice::from_ref(&cursor), &[], &home, NOW + 60_000);
+        let resumed = rev.due_with(&b, &cfg, &all, &home, NOW + 60_000);
         assert!(matches!(resumed.as_slice(), [Job::Review { head, by_hand: false, .. }] if head == HEAD), "expected HEAD to start after restore, got {resumed:?}");
 
         let _ = std::fs::remove_dir_all(&home);

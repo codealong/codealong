@@ -1515,7 +1515,7 @@ impl automate::Automation for AutoreviewAutomation {
         let queued_reviews = acp::queued_review_refs();
         let (due, stale) = {
             let mut r = lock_automation(&self.0, self.name())?;
-            let due = r.due_with(board, &board.reviews, &cfg.accounts, &cfg.routing.groups, &crate::util::home(), board.generated_at);
+            let due = r.due_with(board, &board.reviews, &cfg, &crate::util::home(), board.generated_at);
             let stale = if queued_reviews.is_empty() {
                 std::collections::HashSet::new()
             } else {

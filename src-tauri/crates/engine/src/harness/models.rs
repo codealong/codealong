@@ -7,6 +7,7 @@ use codealong_peer::api::ModelOption;
 
 use super::Base;
 use crate::config::AccountCfg;
+use crate::model::Harness;
 
 /// The models and effort levels a start or a switch can ask for.
 pub trait Models: Base {
@@ -53,5 +54,78 @@ pub trait Models: Base {
     /// (Claude Code's `settings.json` `effortLevel`, Codex's `config.toml` `model_reasoning_effort`).
     fn default_effort(&self, _account: &AccountCfg) -> Option<String> {
         None
+    }
+
+    /// The company that makes the models it runs, for a harness that runs its own maker's. None
+    /// for one that runs other companies' too, where only the model's name says (`maker_of`).
+    fn maker(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// The companies whose models harnesses run, each with how its models' names begin.
+const MAKERS: [(&str, &[&str]); 9] = [
+    ("Anthropic", &["claude", "fable", "opus", "sonnet", "haiku"]),
+    ("OpenAI", &["gpt", "chatgpt", "codex", "o1", "o3", "o4"]),
+    ("Google", &["gemini", "gemma"]),
+    ("xAI", &["grok"]),
+    ("Cursor", &["composer"]),
+    ("DeepSeek", &["deepseek"]),
+    ("Moonshot AI", &["kimi"]),
+    ("Alibaba", &["qwen"]),
+    ("Z.ai", &["glm"]),
+];
+
+/// The company that makes `model`, by a word of its name (`gemini-4-neon-xhigh`,
+/// `openrouter/anthropic/claude-opus-5-5`, `opus[1m]`). None when no word says, or two disagree.
+pub fn maker_of(model: &str) -> Option<&'static str> {
+    let model = model.to_lowercase();
+    let is = |word: &str, name: &str| word.strip_prefix(name).is_some_and(|rest| rest.chars().next().is_none_or(|c| c.is_ascii_digit()));
+    let mut makers = MAKERS.iter().filter(|(_, names)| model.split(|c: char| !c.is_alphanumeric()).any(|w| names.iter().any(|n| is(w, n)))).map(|(maker, _)| *maker);
+    makers.next().filter(|_| makers.next().is_none())
+}
+
+/// The provider a session of `harness` on `model` runs on, whose rules its conversation goes by:
+/// the company that makes the model, whichever harness runs it, else the one whose models are all
+/// the harness runs (`Models::maker`). So Antigravity on a Claude model is Anthropic's, as Claude
+/// Code is. None when neither says: a Cursor or OpenCode session whose model isn't known.
+pub fn provider_of(harness: Harness, model: Option<&str>) -> Option<&'static str> {
+    model.and_then(maker_of).or_else(|| super::adapter(harness).maker())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_models_name_says_who_makes_it() {
+        for (model, maker) in [
+            ("claude-opus-5-5-high", Some("Anthropic")),
+            ("opus[1m]", Some("Anthropic")),
+            ("openrouter/anthropic/claude-sonnet-5.6", Some("Anthropic")),
+            ("gpt-5.5-codex", Some("OpenAI")),
+            ("GPT5", Some("OpenAI")),
+            ("o3-mini", Some("OpenAI")),
+            ("gemini-4-neon-xhigh", Some("Google")),
+            ("composer-2", Some("Cursor")),
+            ("deepseek-r1-distill-qwen-32b", None),
+            ("octopus", None),
+            ("auto", None),
+            ("", None),
+        ] {
+            assert_eq!(maker_of(model), maker, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_sessions_provider_is_its_models_maker_whichever_harness_runs_it() {
+        assert_eq!(provider_of(Harness::Claude, None), Some("Anthropic"));
+        assert_eq!(provider_of(Harness::Codex, None), Some("OpenAI"));
+        assert_eq!(provider_of(Harness::Antigravity, Some("claude-opus-5-5-high")), Some("Anthropic"));
+        assert_eq!(provider_of(Harness::Antigravity, Some("gemini-4-neon-xhigh")), Some("Google"));
+        assert_eq!(provider_of(Harness::Cursor, Some("gpt-5.5")), Some("OpenAI"));
+        for h in [Harness::Antigravity, Harness::Cursor, Harness::Opencode] {
+            assert_eq!(provider_of(h, None), None, "{h:?} runs more than one company's");
+        }
     }
 }

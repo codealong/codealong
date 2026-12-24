@@ -170,6 +170,10 @@ impl crate::harness::Models for Codex {
     fn default_effort(&self, account: &AccountCfg) -> Option<String> {
         crate::codex::models::default_effort(&account.home_path())
     }
+
+    fn maker(&self) -> Option<&'static str> {
+        Some("OpenAI")
+    }
 }
 
 

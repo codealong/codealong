@@ -96,6 +96,11 @@ pub(super) fn reviewer_place(cfg: &Config, board: &Board, seat: &Seat, avoid: Op
     };
     let asked = seat.account.as_deref().map(str::trim).filter(|a| !a.is_empty());
     let (name, model, effort) = match asked {
+        // Another provider's than those that flagged a review of the PR, or none.
+        _ if !seat.without.is_empty() => {
+            let picked = flags::taker(cfg, board, seat, avoid, project, flags::can_start(cfg), now_ms()).ok_or_else(|| format!("no account of another provider than {} can start a review {}", seat.without.join(" and "), start_words(start)))?;
+            (picked.account, seat.model.clone().or(picked.model), seat.effort.clone().or(picked.effort))
+        }
         None => {
             let picked = pick(AUTO).ok_or_else(|| format!("no account can start a review {}; Settings › Automation says where reviews start", start_words(start)))?;
             (picked.account, seat.model.clone().or(picked.model), seat.effort.clone().or(picked.effort))
@@ -289,6 +294,10 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
     let fresh = engine.board();
     let Some(fresh_pr) = still_for_review(&fresh, &cfg, &pr.key, head, by_hand, now_ms()) else { return Went::Later };
     let Some(seat) = review_seat(&fresh, fresh_pr, seat, by_hand) else { return Went::Later };
+    // The last account another provider had for it may have come to its limit meanwhile.
+    if !by_hand && flags::nobody_takes(&cfg, &fresh, fresh_pr, &seat, now_ms()) {
+        return Went::Later;
+    }
     let parts = vec![ask(engine, &fresh, &cfg, fresh_pr, head, since, &login, &files, &seat)];
     match diff_hash {
         Some(diff_hash) => Went::StartedDiff { parts, diff_hash },
@@ -646,19 +655,24 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     let pr = board.prs.iter().find(|p| p.key == key).ok_or_else(|| anyhow::anyhow!("Codealong doesn't list {key}."))?;
     let head = pr.head_oid.clone().ok_or_else(|| anyhow::anyhow!("GitHub didn't say which commit {key} is at."))?;
     let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
-    let store: Store = crate::store::read(&path(), WHAT)?.unwrap_or_default();
+    let mut store: Store = crate::store::read(&path(), WHAT)?.unwrap_or_default();
+    let now = now_ms();
+    if let Some(t) = store.prs.get_mut(&pr_key(key)) {
+        flags::judge(t, Some(pr), |_| reviews.clone().into_owned(), cfg, board, &flags::flagged_here(board), now);
+    }
     let t = store.prs.get(&pr_key(key));
     let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
-    let since = since_done(t, &head, reply, &pr.key, &board.machines);
-    let now = now_ms();
-    // Paused for a flagged session before the kept reviewer is passed over for an error or its
-    // limit, as `due` has it.
-    let kept = seat_for(&reviews, t, &board.lanes, pr);
-    if review_seat(board, pr, kept.clone(), false).is_none() {
+    // Paused for a flag before the kept reviewer is passed over for an error or its limit, as
+    // `due` has it.
+    let kept = flags::keep_off(seat_for(&reviews, t, &board.lanes, pr), t, board);
+    let since = flags::since(&kept, t, since_done(t, &head, reply, &pr.key, &board.machines));
+    let flagged = origin(&board.lanes, pr).filter(|(_, s)| board.sessions.blocks(s)).map(|(_, s)| flags::opener_words(s));
+    let flagged = flagged.or_else(|| flags::words(&board.sessions, t, now).filter(|_| flags::paused(&board.sessions, t)));
+    if flagged.is_some() {
         let on = if pr.mine { reviews.own.auto } else { reviews.auto };
-        return Ok(Plan { wanted: false, on, stands: pr.auto_review.clone(), since, posted: None, goes_on: None, start: PlannedStart { who: kept.who, spec: None, start: None, problem: Some(FLAGGED_REVIEW.into()) } });
+        return Ok(Plan { wanted: false, on, stands: pr.auto_review.clone(), since, posted: None, goes_on: None, start: PlannedStart { who: kept.who, spec: None, start: None, problem: flagged } });
     }
-    let seat = review_seat(board, pr, seat_in(&reviews, t, board, pr, now), false).unwrap_or(kept);
+    let seat = flags::keep_off(seat_in(&reviews, t, board, pr, now), t, board);
     let (md, diff, detail) = crate::github::for_reading(pr)?;
     let stands = pr.auto_review.clone();
     let runs_here = board.machines.runs_locally();
@@ -984,10 +998,17 @@ pub fn review_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str, accoun
         let t = r.store.prs.get(&k);
         let seat = match account.map(str::trim).filter(|a| !a.is_empty()) {
             Some(a) => named_seat(a, "", "", t),
-            None => past_error(seat_for(&reviews, t, &board.lanes, pr), t, &board),
+            None => {
+                // Another provider's than one that flagged a review of it, where one can.
+                let mut seat = flags::keep_off(past_error(seat_for(&reviews, t, &board.lanes, pr), t, &board), t, &board);
+                if flags::nobody_takes(&cfg, &board, pr, &seat, now_ms()) {
+                    seat.without.clear();
+                }
+                seat
+            }
         };
         let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
-        let since = since_done(t, &head, reply, &pr.key, &board.machines);
+        let since = flags::since(&seat, t, since_done(t, &head, reply, &pr.key, &board.machines));
         let job = Job::Review { pr: pr.clone(), head, since, prev_diff_hash: None, seat, by_hand: true };
         r.busy.insert(k.clone());
         job
@@ -1119,7 +1140,10 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Review { pr, head, since, prev_diff_hash, seat, by_hand } => review(engine, pr, head, since.as_deref(), prev_diff_hash.as_deref(), seat, *by_hand),
         Job::Read { session, at, .. } => read(engine, session, *at),
         Job::CarryOn { pr, session, model, effort, .. } => carry_on(engine, pr, session, model.as_deref(), effort.as_deref()),
-        Job::Verify { pr, head, review, is_rereview, .. } => Went::Verified(verify::run_verify(engine, pr, head, review, *is_rereview)),
+        Job::Verify { pr, head, part, review, is_rereview } => {
+            let without = flags::verifiers_without(&engine.board().sessions, reviewer.lock().unwrap_or_else(|e| e.into_inner()).store.prs.get(&pr_key(&pr.key)), *part);
+            Went::Verified(without.and_then(|without| verify::run_verify(engine, pr, head, review, *is_rereview, &without)))
+        }
         Job::Post { pr, head, review, agent, round, by_hand, reply } => post(engine, pr, head, review, agent, *round, *by_hand, *reply),
         Job::Send { .. } => send(engine, &job, false),
         Job::SendHeld { pr, head, session, handbacks } => send_held(engine, pr, head, session, *handbacks),

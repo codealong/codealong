@@ -17,7 +17,7 @@ use crate::engine::Handle;
 use crate::model::{Board, PrItem};
 use crate::side::RunsOn;
 
-use super::{clean, numbered, short, skipped, verdict_of, AUTO};
+use super::{clean, flags, named_seat, numbered, short, skipped, verdict_of, Seat, AUTO};
 
 /// Maximum number of `(pr_key, head) -> (md, numbered_diff)` readings kept in memory so a
 /// verification pass reuses what `execute::review` already fetched instead of hitting GitHub twice.
@@ -58,11 +58,18 @@ pub(super) fn take_or_fetch_reading(pr_key: &str, head: &str, fetch: impl FnOnce
 pub(super) const TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Picks the account and optional model for the verifier pass: `[reviews] verify_account` (or
-/// routing group) when set, else a roomy enabled account whose harness supports `fresh_side`.
-pub(super) fn pick_account<'a>(cfg: &'a Config, board: &Board, reviews: &ReviewsCfg, project: Option<&str>) -> Option<(&'a AccountCfg, Option<String>)> {
+/// routing group) when set, else a roomy enabled account whose harness supports `fresh_side`; of
+/// another provider than those `without` names, which flagged a review of the PR (flags.rs), or
+/// none.
+pub(super) fn pick_account<'a>(cfg: &'a Config, board: &Board, reviews: &ReviewsCfg, project: Option<&str>, without: &[String]) -> Option<(&'a AccountCfg, Option<String>)> {
     let can = |a: &AccountCfg| !a.disabled && crate::harness::of(a).is_some_and(|h| h.supports_fresh_side());
     let model = Some(reviews.verify_model.trim()).filter(|m| !m.is_empty()).map(String::from);
     let asked = Some(reviews.verify_account.trim()).filter(|a| !a.is_empty());
+    if !without.is_empty() {
+        let seat = Seat { without: without.to_vec(), ..named_seat(&reviews.verify_account, &reviews.verify_model, "", None) };
+        let p = flags::taker(cfg, board, &seat, None, project, can, crate::util::now_ms())?;
+        return Some((cfg.accounts.iter().find(|a| a.name == p.account)?, model.or(p.model)));
+    }
     let (name, picked_model) = match asked {
         Some(n) if cfg.routing.groups.iter().any(|g| g.name == n) => {
             let p = crate::start::resolve_group(cfg, Some(board), n, project, &[], model.as_deref(), None, true, crate::util::now_ms(), &can)?.ok()?;
@@ -147,7 +154,7 @@ fn verify_dir(pr: &PrItem, head: &str) -> PathBuf {
 /// Runs the verification pass on `raw_review` for `pr` at `head`. Returns `Some(verified_review)`
 /// when verification succeeds and produces a valid review, or `None` to fail open and keep
 /// `raw_review` untouched.
-pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &str, is_rereview: bool) -> Option<String> {
+pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &str, is_rereview: bool, without: &[String]) -> Option<String> {
     if clean(raw_review) || skipped(raw_review).is_some() {
         return None;
     }
@@ -160,7 +167,7 @@ pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &
     }
     let lane = crate::side::pr_lane(&board, pr);
     let project = lane.as_ref().map(|(l, _)| l.project.as_str()).filter(|p| !p.is_empty());
-    let (account, model) = pick_account(&cfg, &board, &reviews, project)?;
+    let (account, model) = pick_account(&cfg, &board, &reviews, project, without)?;
     let (md, numbered_diff) = take_or_fetch_reading(&pr.key, head, || {
         let (md, diff, _) = crate::github::for_reading(pr).ok()?;
         Some((md, numbered(&diff)))

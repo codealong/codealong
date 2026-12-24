@@ -2135,9 +2135,11 @@ later turns and app restarts while the conversation's records retain it.
 Settings › Automation › **Block automations for flagged sessions** is on by default
 (`[sessions] block_flagged_sessions = true`). It blocks Codealong's automatic messages (including
 PR news and helper reports), other agents' messages, automatic resumes and usage-limit account
-moves and agent-initiated forks. PR review automation pauses when its opener or reviewer is
-flagged; a review already written is still collected and kept. A manual review can start with a
-fresh reviewer. You can still reply, send a review, resume or move a session yourself. Turning the
+moves and agent-initiated forks. A flagged session that was reviewing a pull request hands that
+pull request's automatic reviews to another provider (see *Automatic reviews*), and a flagged
+primary session pauses its pull request's reviews and follow-ups; other pull requests aren't
+affected by either. A review already written is still collected and kept. A manual review can start
+with a fresh reviewer. You can still reply, send a review, resume or move a session yourself. Turning the
 setting off allows automation again without removing the badge. Codealong can detect only signals the harness records; it does not control
 a harness's own automation.
 
@@ -2282,7 +2284,22 @@ over even when no other review starts, as none does once you've answered the PR'
 One that stops so after
 new commits came in says why as it leaves them to the next round, and no round is handed to a
 session whose turn stopped on such an error: the next commit's starts afresh the same way, as an
-agent that gave up may take nothing typed into it. A
+agent that gave up may take nothing typed into it. When a provider flags the conversation of a PR's
+reviewer (see *Flagged sessions*), that provider is out of that PR's automatic reviews from then on:
+the review it cut off and the rounds after it go to an account of another provider, in a new session
+that reviews the whole pull request afresh and is given nothing of the flagged conversation. The
+draft is verified by no account of that provider either, and one the flagged session wrote is kept
+without being verified. Another account of the same provider is never tried. Only the accounts the
+reviewer Settings names may start on are (its routing group's members, or any for Auto), by the
+group's own order and its boundary group's rules, and only one that can start a review now, signed
+in and with room. The provider is the company that makes the model: a member that runs Antigravity
+on a Claude model is Anthropic's, as Claude Code is, and one whose model can't be told (a Cursor or
+OpenCode account in the group with no model named) isn't taken for another's. With no such account,
+that PR's automatic reviews pause, and go on once there is one, once you have the same reviewer
+review it yourself, or with the setting off. The PR's card says who flagged it and since when, and
+who reviews it now or that it's paused. Your other PRs are reviewed as before, by the provider that
+flagged this one too.
+A
 round with nothing at work on it for six hours (its session gone, or a turn it never took) is given
 up on, so it holds no place among the reviews that run at once, and a session that still runs is
 waited on ten minutes at most for a review its ended turn didn't write. A start that couldn't reach

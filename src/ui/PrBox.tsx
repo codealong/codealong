@@ -344,7 +344,7 @@ function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: 
   const at = yours?.review.at ?? null;
   const when = at != null ? agoPhrase(at, now) : null;
   const again = againFor(pr);
-  const why = again ? pr.autoReview?.note : null;
+  const why = again ? [pr.autoReview?.note, pr.autoReview?.flagged].filter(Boolean).join(' ') : null;
   const pill = since ? sinceWords(since, changed?.since ?? null) : null;
   const reAsked = reAskedWords(pr, now);
   return (

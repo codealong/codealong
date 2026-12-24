@@ -91,7 +91,11 @@
   var submitted = null;
   var prUrl = null;
   var paused = null;
-  var PAUSED_NOTE = 'Automatic reviews and follow-ups are paused because a session was flagged by its provider. You can start or send a review yourself, or change Settings › Automation.';
+  // As autoreview/flags.rs words them.
+  var OPENER_FLAGGED = "Anthropic flagged this pull request's primary session, so its automatic reviews and follow-ups, and no other pull request's, are paused until Block automations for flagged sessions is off (Settings › Automation). You can still start or send a review yourself.";
+  var REVIEWER_FLAGGED = 'OpenAI flagged the conversation of its reviewer (8:12 AM)';
+  var PAUSED = REVIEWER_FLAGGED + ', and no account of another provider can take over, so automatic reviews of this pull request, and no other, are paused. They go on once one can, once you have the same reviewer review it yourself, or with Block automations for flagged sessions off (Settings › Automation).';
+  var TAKEN_OVER = REVIEWER_FLAGGED + ", so claude reviews this pull request from then on. Other pull requests aren't affected.";
   var shownBoard = null;
   var HAND_OFF = 'Handing reviews back is off: send it from here.';
   var yours = null;
@@ -184,7 +188,7 @@
       }
       if (open[4]) {
         Object.assign(open[4], { state: 'open', mine: false, reviewRequested: true, snoozedUntil: null });
-        open[4].autoReview = { stage: 'skipped', head: '7777777aaaa', parts: [], at: now, rounds: 0, holds: false, behind: false, note: PAUSED_NOTE };
+        open[4].autoReview = { stage: 'skipped', head: '7777777aaaa', parts: [], at: now, rounds: 0, holds: false, behind: false, flagged: PAUSED };
         paused = '#' + open[4].number;
       }
       board.pinnedPrs = [];
@@ -374,10 +378,10 @@
         var sendTo = all('.ca-prinsp-auto .ca-linkbtn').filter(function (b) { return /^Send to “/.test(b.textContent); })[0];
         check('it says why its review hasn’t gone back, and offers to send it to its primary session', !!sendTo && q('.ca-prinsp-auto-note').textContent === HAND_OFF, all('.ca-prinsp-auto .ca-linkbtn').map(function (b) { return b.textContent; }).join(', '));
         var yourPr = shownBoard.prs.filter(function (pr) { return pr.key === yoursKey; })[0];
-        yourPr.autoReview.note = HAND_OFF + ' ' + PAUSED_NOTE;
+        yourPr.autoReview.flagged = OPENER_FLAGGED;
         shownBoard.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (s.key === yourPr.primary) s.flagged = true; }); });
         window.__emit('board', JSON.parse(JSON.stringify(shownBoard)));
-        await until(function () { return q('.ca-prinsp-auto-note').textContent === HAND_OFF + ' ' + PAUSED_NOTE; }, 3000, 'flagged review note');
+        await until(function () { return q('.ca-prinsp-auto-note').textContent === HAND_OFF + ' ' + OPENER_FLAGGED; }, 3000, 'flagged review note');
         sendTo = all('.ca-prinsp-auto .ca-linkbtn').filter(function (b) { return /^Send to “/.test(b.textContent); })[0];
         check('a provider flag keeps the earlier note and still offers a deliberate Send', !!sendTo && q('.ca-prinsp-auto-note').textContent.indexOf(HAND_OFF) === 0, auto().textContent);
         press(sendTo);
@@ -391,9 +395,15 @@
         press(row(paused));
         await until(function () { return !!tab('Reviews'); }, 3000, 'paused review tabs');
         press(tab('Reviews'));
-        await until(function () { return auto() && /flagged by its provider/.test(auto().textContent); }, 3000, 'paused review explanation');
-        check('a blocked review explains the pause without promising another round', q('.ca-prinsp-auto-note').textContent === PAUSED_NOTE && !/to come|once they settle|once this/.test(auto().textContent), auto().textContent);
+        await until(function () { return auto() && /are paused/.test(auto().textContent); }, 3000, 'paused review explanation');
+        check('a blocked review explains the pause without promising another round', q('.ca-prinsp-auto-note').textContent === PAUSED && !/to come|once they settle|once this/.test(auto().textContent), auto().textContent);
         check('a blocked review remains in the request for your review', !/Agent reviewing/.test(row(paused).textContent), row(paused).textContent);
+        // Another provider's account takes it over: the review it wrote says so after its own words.
+        var takenPr = shownBoard.prs.filter(function (pr) { return '#' + pr.number === paused; })[0];
+        takenPr.autoReview = { stage: 'kept', head: '7777777aaaa', parts: [{ who: 'reviewers', session: 'claude:claude:new', state: 'done' }], at: Date.now(), rounds: 2, holds: false, behind: false, flagged: TAKEN_OVER };
+        window.__emit('board', JSON.parse(JSON.stringify(shownBoard)));
+        await until(function () { return auto() && /Agent reviewed 7777777/.test(auto().textContent); }, 3000, 'the review that took over');
+        check('one another provider took over says who flagged it and who reviews it', q('.ca-prinsp-auto-note').textContent === 'Its review is in its session: posting is off. ' + TAKEN_OVER, q('.ca-prinsp-auto-note').textContent);
       }
 
       // Review with, on the strip over the panel, starts the same review by hand (review_pr_now):

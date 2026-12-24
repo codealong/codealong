@@ -87,14 +87,15 @@ pub fn reviewers<'a>(store: &'a Store, sessions: &[Session]) -> HashMap<String, 
 /// machine's next round to be of newer commits than its last round's (`AutoReview::behind`), and
 /// no round of that commit was had (`had_round_of`), which none would start again: not once its
 /// reviews are turned off, or its branch is back at a commit reviewed before. The next round
-/// starting takes it off the list too.
+/// starting takes it off the list too, and one its provider flagged isn't on it, as the next round
+/// goes to another (flags.rs).
 pub fn to_come(store: &Store, behind: impl Fn(&str) -> Option<String>) -> HashSet<&str> {
     store
         .prs
         .iter()
         .filter(|(pr, t)| behind(pr).is_some_and(|head| !t.had_round_of(&head)))
         .filter_map(|(_, t)| Some((t, t.rounds.last().filter(|r| made_way(r))?)))
-        .flat_map(|(t, r)| r.parts.iter().filter_map(|p| p.session.as_deref()).filter(move |k| t.sessions.values().any(|s| s == k)))
+        .flat_map(|(t, r)| r.parts.iter().filter_map(|p| p.session.as_deref()).filter(move |k| t.sessions.values().any(|s| s == k) && !t.flags.iter().any(|f| f.session == *k)))
         .collect()
 }
 
@@ -237,7 +238,6 @@ pub(super) fn brought_back(pr: &PrItem, s: &codealong_peer::pr::Submitted) -> bo
 /// during board compose.
 pub(super) struct LaneIndex<'a> {
     local: LocalSessions<'a>,
-    home: crate::board::HomeIndex<'a>,
     local_repos: HashSet<String>,
 }
 
@@ -253,7 +253,7 @@ impl<'a> LaneIndex<'a> {
                 local.insert_lane(l);
             }
         }
-        Self { local, home: crate::board::HomeIndex::new(lanes), local_repos }
+        Self { local, local_repos }
     }
 
     pub(super) fn origin(&self, pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
@@ -263,14 +263,6 @@ impl<'a> LaneIndex<'a> {
     pub(super) fn has_checkout(&self, pr: &PrItem) -> bool {
         self.local_repos.contains(&pr.repo_slug.to_ascii_lowercase())
     }
-
-    pub(super) fn home(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
-        self.home.get(key)
-    }
-}
-
-fn review_blocked_with(sessions: &crate::config::SessionsCfg, orig: Option<(&Lane, &Session)>, seat: &Seat, idx: &LaneIndex<'_>) -> bool {
-    orig.is_some_and(|(_, s)| sessions.blocks(s)) || seat.session.as_deref().and_then(|key| idx.home(key)).is_some_and(|(_, s)| sessions.blocks(s))
 }
 
 /// Each PR's automatic review, for its card, from reviews.json (`Store`): its latest round, else
@@ -282,7 +274,10 @@ fn review_blocked_with(sessions: &crate::config::SessionsCfg, orig: Option<(&Lan
 /// it to you, so what waits on you is only what you can act on: a PR the agent approved before
 /// its author pushed again is held for the new commits' review like any other, its approval
 /// (`approved`) kept for its card to say. A PR of yours is never held: it says where its review
-/// went back to, or why it hasn't, and whether its primary session can be sent it now.
+/// went back to, or why it hasn't, and whether its primary session can be sent it now. A provider's
+/// flag, on its primary session or on a conversation that reviewed it, says what it did to the
+/// PR's reviews (flags.rs); its reviews are paused by the first, and by the second only with
+/// nobody to take them over.
 pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &crate::config::SessionsCfg, settings: &crate::teamfile::RepoSettings, lanes: &[Lane], machines: &Machines, now: i64) {
     if prs.is_empty() {
         return;
@@ -294,8 +289,8 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         let t = store.prs.get(&pr_key(&pr.key));
         let orig = idx.origin(pr);
         let has_co = idx.has_checkout(pr);
-        let seat = seat_for_with(cfg, t, pr, || orig.map(|(_, o)| o.harness).or(pr.authored_by));
-        let blocked = review_blocked_with(sessions, orig, &seat, &idx);
+        let opener = orig.map(|(_, s)| s).filter(|s| sessions.blocks(s));
+        let blocked = opener.is_some() || flags::paused(sessions, t);
         let stopped = blocked || own::capped(pr, t, cfg.own.max_rounds);
         let wants_review = wanted_with(cfg, pr, || orig.is_some());
         let wanted = wants_review && !stopped;
@@ -326,7 +321,10 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
             continue;
         }
         let approves = t.filter(|_| wants(cfg, pr)).and_then(approved);
-        let paused = blocked && (wants_review || (own && cfg.own.send));
+        let flagged = match opener {
+            Some(s) => (wants_review || (own && cfg.own.send)).then(|| flags::opener_words(s)),
+            None => (wants_review || here).then(|| flags::words(sessions, t, now)).flatten(),
+        };
         let holds = runs_here
             && wanted
             && !own
@@ -342,7 +340,8 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
                 parts: parts_of(r),
                 at: r.ended_at.unwrap_or(r.at),
                 comment: r.comment.clone().or_else(|| t.rounds.iter().rev().find_map(|r| r.comment.clone())),
-                note: round_note(r, pr, cfg, machines, &head, owned, orig.is_some(), paused),
+                note: flags::beside(round_note(r, pr, cfg, machines, &head, owned, orig.is_some(), opener.is_some()), flagged.as_deref()),
+                flagged,
                 suggests: round_verdict(r),
                 approves: approves.map(str::to_string),
                 submitted: r.submitted.as_ref().filter(|s| s.failed.is_none()).map(|s| s.verdict),
@@ -357,7 +356,7 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
                 machine: None,
                 replaced: t.replaced(),
             }),
-            None if wants_review || here => Some(AutoReview { stage: if blocked { ReviewStage::Skipped } else { ReviewStage::Queued }, head, parts: Vec::new(), at: since, comment: None, note: blocked.then(|| FLAGGED_REVIEW.into()), rounds: 0, behind: false, holds, own, sent: None, sent_at: None, sendable: None, suggests: None, approves: None, submitted: None, submitted_at: None, machine: None, replaced: Vec::new() }),
+            None if wants_review || here => Some(AutoReview { stage: if blocked { ReviewStage::Skipped } else { ReviewStage::Queued }, head, parts: Vec::new(), at: since, comment: None, note: None, flagged, rounds: 0, behind: false, holds, own, sent: None, sent_at: None, sendable: None, suggests: None, approves: None, submitted: None, submitted_at: None, machine: None, replaced: Vec::new() }),
             None => None,
         };
     }
@@ -393,6 +392,7 @@ pub(super) fn elsewhere(head: &str, m: &Machine, r: Option<&codealong_peer::pr::
         at,
         comment: None,
         note: None,
+        flagged: None,
         rounds: 1,
         behind: of != head,
         holds,
@@ -433,22 +433,21 @@ pub(super) fn not_submitted(s: &Submission) -> Option<String> {
     })
 }
 
-/// Note shown on a PR's automatic review card for its latest round, including any boundary-group
-/// pause notice.
+/// Note shown on a PR's automatic review card for its latest round.
 fn round_note(r: &Round, pr: &PrItem, cfg: &ReviewsCfg, machines: &Machines, head: &str, owned: bool, has_origin: bool, paused: bool) -> Option<String> {
-    let note = if pr.mine && !owned && !has_origin {
+    if pr.mine && !owned && !has_origin {
         own::note(r, pr, machines)
     } else if pr.mine {
         back_note(r, cfg, head, paused)
     } else {
         r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone())
-    };
-    if paused { Some(note.map_or_else(|| FLAGGED_REVIEW.into(), |n| format!("{n} {FLAGGED_REVIEW}"))) } else { note }
+    }
 }
 
 /// Why a review of a PR of yours hasn't gone back to its session, while it hasn't: what the
 /// round says (it found nothing to raise, the PR ended), else that sending is off, it was given
-/// up on, the PR moved on, or it waits for its session.
+/// up on, the PR moved on, or it waits for its session, which nothing is sent while its provider's
+/// flag has it `paused`.
 pub(super) fn back_note(r: &Round, cfg: &ReviewsCfg, head: &str, paused: bool) -> Option<String> {
     if r.note.is_some() || r.stage != ReviewStage::Kept {
         return r.note.clone();
@@ -627,9 +626,6 @@ mod tests {
             assert_eq!(idx.origin(&pr).map(|(l, s)| (&l.id, &s.key)), linear);
             assert_eq!(local.origin(&pr).map(|(l, s)| (&l.id, &s.key)), linear);
             assert_eq!(idx.has_checkout(&pr), has_checkout(&lanes, &pr));
-        }
-        for key in ["claude:k:a", "claude:k:arch", "claude:k:rem", "claude:k:missing"] {
-            assert_eq!(idx.home(key).map(|(l, s)| (&l.id, &s.key)), crate::board::home(&lanes, key).map(|(l, s)| (&l.id, &s.key)));
         }
     }
 

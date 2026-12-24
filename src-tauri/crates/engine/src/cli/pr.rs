@@ -242,7 +242,8 @@ fn review_line(r: &crate::model::AutoReview, head: Option<&str>) -> String {
         (None, ReviewStage::Failed) => format!("Agent's review of {at} didn't start"),
     };
     let who: String = r.parts.iter().map(|x| x.session.as_ref().map_or_else(|| format!(", {}", x.who), |s| format!(", {} in {s}", x.who))).collect();
-    let note = r.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default();
+    let said: Vec<&str> = [r.note.as_deref(), r.flagged.as_deref()].into_iter().flatten().collect();
+    let note = if said.is_empty() { String::new() } else { format!(": {}", said.join(" ")) };
     let signoff = match r.approves.as_deref() {
         Some(a) if head != Some(a) => format!(" (it approved {} before)", a.get(..7).unwrap_or(a)),
         Some(_) if !r.holds => " (it waits on your sign-off)".to_string(),
@@ -569,7 +570,7 @@ mod tests {
     fn says_where_a_prs_agent_review_stands_as_its_card_does() {
         use crate::model::{AutoReview, PartState, ReviewPart, ReviewStage};
         let part = ReviewPart { who: "reviewers".into(), session: Some("cursor:cursor:c1".into()), state: PartState::Done, note: None };
-        let r = AutoReview { stage: ReviewStage::Drafted, head: "1c1706be2657c978".into(), parts: vec![part], at: 0, comment: None, note: None, rounds: 1, behind: false, holds: false, own: false, sent: None, sent_at: None, sendable: None, suggests: None, approves: None, submitted: None, submitted_at: None, machine: None, replaced: Vec::new() };
+        let r = AutoReview { stage: ReviewStage::Drafted, head: "1c1706be2657c978".into(), parts: vec![part], at: 0, comment: None, note: None, flagged: None, rounds: 1, behind: false, holds: false, own: false, sent: None, sent_at: None, sendable: None, suggests: None, approves: None, submitted: None, submitted_at: None, machine: None, replaced: Vec::new() };
         let at = Some("1c1706be2657c978");
         assert_eq!(review_line(&r, at), "Agent drafted a review of 1c1706b, reviewers in cursor:cursor:c1");
         // A draft submitted for you keeps its stage, and says what it went as.
@@ -585,6 +586,9 @@ mod tests {
         // One whose session never began didn't start, and says why.
         let failed = AutoReview { stage: ReviewStage::Failed, parts: vec![ReviewPart { session: None, state: PartState::Failed, ..r.parts[0].clone() }], note: Some("Its session never showed up.".into()), ..r.clone() };
         assert_eq!(review_line(&failed, at), "Agent's review of 1c1706b didn't start, reviewers: Its session never showed up.");
+        // What a provider's flag did to its reviews comes after the round's own words.
+        let flagged = AutoReview { note: Some("It found nothing to raise.".into()), flagged: Some("OpenAI flagged a review of it.".into()), ..r.clone() };
+        assert_eq!(review_line(&flagged, at), "Agent drafted a review of 1c1706b, reviewers in cursor:cursor:c1: It found nothing to raise. OpenAI flagged a review of it.");
         // Another machine's review says which machine's it is.
         let theirs = AutoReview { stage: ReviewStage::Reviewing, parts: Vec::new(), machine: Some("Studio".into()), ..r.clone() };
         assert_eq!(review_line(&theirs, at), "Agent reviewing 1c1706b on Studio");
