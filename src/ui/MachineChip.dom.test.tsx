@@ -18,6 +18,8 @@ const HOUR: PulseCard = { hour: SPAN, day: SPAN, peakPerSecond: 0, busiest: null
 const was = platform();
 const realResizeObserver = globalThis.ResizeObserver;
 let cleanup: (() => void) | null = null;
+/** The mounted chip's machine, as the next push has it. */
+let again: (device: DeviceView) => void = () => {};
 
 beforeEach(() => {
   setPlatform('mac');
@@ -42,7 +44,8 @@ function mount(device: DeviceView, short = false): HTMLButtonElement {
     act(() => root.unmount());
     host.remove();
   };
-  act(() => root.render(<MachineChip device={device} now={fx.NOW} short={short} />));
+  again = (next) => act(() => root.render(<MachineChip device={next} now={fx.NOW} short={short} />));
+  again(device);
   const chip = host.querySelector<HTMLButtonElement>('.ca-devbadge')!;
   // jsdom lays nothing out, and the card closes beside what isn't on the page.
   chip.getClientRects = () => [new DOMRect(600, 20, 120, 22)] as unknown as DOMRectList;
@@ -161,6 +164,16 @@ describe('the machine a session is on', () => {
     expect(card()?.textContent).toContain(why);
     expect(card()?.textContent).toContain('75% free');
     expect(card()?.querySelector('.ca-pulse, .ca-hovercard-error')).toBeNull();
+  });
+
+  it('puts the heartbeat away with the rest when the machine drops off while its card is up', async () => {
+    engine.answer('device_pulse', BEATS);
+    engine.answer('device_pulse_card', HOUR);
+    await click(mount(mini({ load: LOAD })));
+    expect(card()?.querySelector('.ca-pulse')).not.toBeNull();
+    again(mini({ online: false, via: null, screen: undefined, lastSeen: fx.NOW, load: null }));
+    expect(card()?.textContent).toContain('Codealong keeps looking for it');
+    expect(card()?.querySelector('.ca-pulse, .ca-pulse-model, .ca-pulse-load')).toBeNull();
   });
 
   it('asks nothing of a machine that’s away', async () => {

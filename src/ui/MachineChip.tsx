@@ -112,7 +112,7 @@ export function MachineCard({ card, focus = false, name, device: d, load = d?.lo
       <div className="ca-hovercard-head">
         {d && <i className={`ca-labeldot is-${d.color}`} aria-hidden="true" />}
         <span className="ca-machinecard-name">{name}</span>
-        {pulse.now && <PulseLine now={pulse.now} order={order} load={load} stale={!!pulse.error} />}
+        {up && pulse.now && <PulseLine now={pulse.now} order={order} load={load} stale={!!pulse.error} />}
       </div>
       <p className="ca-hovercard-meta">{d ? connectionWords(d, now) : 'This machine'}</p>
       {!up && <p className="ca-hovercard-meta">Codealong keeps looking for it, and connects by itself.</p>}
