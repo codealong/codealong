@@ -185,6 +185,16 @@ pub fn left_running_excerpt(cmd: Option<&str>) -> String {
     }
 }
 
+/// A session's excerpt for an agent or a terminal, which show it once as it stands: the live time in
+/// it (`{for:<ms>}`, which the windows count up themselves, format.ts `withTimes`) as it is at `now`.
+pub fn excerpt_at(excerpt: &str, now: i64) -> String {
+    let Some((before, rest)) = excerpt.split_once("{for:") else { return excerpt.to_string() };
+    match rest.split_once('}').and_then(|(ms, after)| Some((ms.parse::<i64>().ok()?, after))) {
+        Some((since, after)) => format!("{before}{}{after}", crate::exhausted::in_words(now - since)),
+        None => excerpt.to_string(),
+    }
+}
+
 /// A session's excerpt when a busy turn has been silent past its stall threshold.
 pub fn stalled_excerpt(since: i64, cmd: Option<&str>) -> String {
     match cmd {
@@ -220,6 +230,16 @@ mod tests {
         assert_eq!(left_running_excerpt(None), "Left a command running");
         assert_eq!(stalled_excerpt(1234, Some("gcloud auth login")), "Stuck on `gcloud auth login` for {for:1234}");
         assert_eq!(stalled_excerpt(1234, None), "No activity for {for:1234}");
+    }
+
+    #[test]
+    fn an_excerpts_live_time_goes_to_an_agent_in_words() {
+        let now = 10 * 3_600_000;
+        assert_eq!(excerpt_at(&stalled_excerpt(now - 131 * 60_000, None), now), "No activity for 2h 11m");
+        assert_eq!(excerpt_at(&stalled_excerpt(now - 12 * 60_000, Some("atlas login")), now), "Stuck on `atlas login` for 12m");
+        for said in ["Bash · `npm test`", "Edits `{for:x}`", "Reads {for:"] {
+            assert_eq!(excerpt_at(said, now), said);
+        }
     }
 
     #[test]

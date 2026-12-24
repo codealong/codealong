@@ -89,6 +89,11 @@ pub(super) struct SessionRow {
     said: Option<String>,
 }
 
+/// A session's excerpt as the command says it, its live time in words.
+fn excerpt_now(s: &Session) -> Option<String> {
+    s.excerpt.as_deref().map(|e| crate::board::excerpt_at(e, now_ms()))
+}
+
 pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRow {
     SessionRow {
         key: s.key.clone(),
@@ -99,7 +104,7 @@ pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRo
         live: s.live,
         archived: s.archived,
         title: s.title.clone(),
-        excerpt: s.excerpt.clone(),
+        excerpt: excerpt_now(s),
         headline: s.headline.clone(),
         cwd: s.cwd.clone(),
         worktree: lane.id.clone(),
@@ -1161,7 +1166,7 @@ pub(super) fn session_wait(c: &mut Client, a: &SessionWaitArgs, json: bool) -> R
                     Ok(got) => reply_since(&items.insert(got)[..], since).is_some(),
                     Err(_) => false,
                 });
-                let out = |ended: bool, reply: Option<String>| WaitOut { session: key.clone(), status: s.status, ended, waits_on_user: seen_now == Seen::OnUser, reply, excerpt: s.excerpt.clone(), last_prompt_at: s.last_prompt_at };
+                let out = |ended: bool, reply: Option<String>| WaitOut { session: key.clone(), status: s.status, ended, waits_on_user: seen_now == Seen::OnUser, reply, excerpt: excerpt_now(&s), last_prompt_at: s.last_prompt_at };
                 match seen_now {
                     Seen::Going => {}
                     Seen::OnUser => return print_wait(&s, out(false, None), json),
@@ -1192,7 +1197,7 @@ fn print_wait(s: &Session, out: WaitOut, json: bool) -> Result<()> {
         return print_json(&out);
     }
     if out.waits_on_user {
-        let what = s.excerpt.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+        let what = excerpt_now(s).map(|e| format!(": {e}")).unwrap_or_default();
         println!("“{}” waits on your user{what}. They answer it in Codealong; wait again after.", s.title);
         return Ok(());
     }

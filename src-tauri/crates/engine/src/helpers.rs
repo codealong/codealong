@@ -538,7 +538,7 @@ impl Reporter {
                         // A bot isn't told its helper waits on you: you see the helper in Needs
                         // you, and its bot's telling you so again is noise (bots/voice.rs).
                         None if bots_own(&parent) => None,
-                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| reads(&parent, &s.account)))),
+                        None => Some(News::OnUser(s.excerpt.as_deref().filter(|_| reads(&parent, &s.account)).map(|e| crate::board::excerpt_at(e, now)))),
                     },
                     _ => None,
                 };
@@ -1421,6 +1421,17 @@ mod tests {
         r.told(&jobs[0], true, NOW);
         // Still waiting: not again.
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Working), rev(Status::Needs, 50, 60)]), NOW).is_empty());
+    }
+
+    /// A session was sent the windows' own mark for a live time, "No activity for {for:1798121620480}"
+    /// (2026-12-24).
+    #[test]
+    fn a_helper_gone_quiet_is_told_with_how_long_in_words() {
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![boss(Status::Working), rev(Status::Working, 10, 20)]), NOW);
+        let quiet = Session { excerpt: Some(crate::board::stalled_excerpt(NOW - 131 * 60_000, None)), ..rev(Status::Needs, 10, 30) };
+        let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Working), quiet]), NOW);
+        assert!(words(&jobs[0].notes).ends_with("waits on your user: No activity for 2h 11m"), "{}", words(&jobs[0].notes));
     }
 
     #[test]

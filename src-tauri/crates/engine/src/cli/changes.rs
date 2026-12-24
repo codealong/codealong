@@ -96,6 +96,7 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
     let sight = ch::Sight { board, team: team.as_deref(), sessions: !board.loading, prs: from_app && board.github_polled, todos, me: me.as_deref(), project: project.as_deref(), skip: &skip };
     let (mut out, look) = ch::compare(&sight, earlier.as_ref(), since_ms, now);
     ch::untagged_and_unsuggested(&mut out, &crate::tags::current().gone, &crate::suggestions::current().gone);
+    out.sessions.iter_mut().for_each(|r| r.excerpt = r.excerpt.take().map(|e| crate::board::excerpt_at(&e, now)));
     out.cursor = ch::keep(look)?;
     notes.append(&mut out.notes);
     out.notes = notes;
