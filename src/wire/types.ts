@@ -1561,9 +1561,10 @@ asksFirst?: boolean,
  */
 team?: boolean, 
 /**
- * What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
- * reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
- * a teammate's agent then start its turns, on your accounts.
+ * What agents on its project's team ask you about a PR goes to it first, whichever project of
+ * yours the PR is in, and it drafts the reply, which only you post (sharing/network/drafts.rs).
+ * Off for a new bot, since the words of a teammate's agent then start its turns, on your
+ * accounts.
  */
 draftsReplies?: boolean, 
 /**
@@ -1926,9 +1927,10 @@ asksFirst?: boolean,
  */
 team?: boolean, 
 /**
- * What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
- * reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
- * a teammate's agent then start its turns, on your accounts.
+ * What agents on its project's team ask you about a PR goes to it first, whichever project of
+ * yours the PR is in, and it drafts the reply, which only you post (sharing/network/drafts.rs).
+ * Off for a new bot, since the words of a teammate's agent then start its turns, on your
+ * accounts.
  */
 draftsReplies?: boolean, 
 /**

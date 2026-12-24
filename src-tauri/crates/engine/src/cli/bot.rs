@@ -244,7 +244,7 @@ pub(super) struct BotOptions {
     /// Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on the team who writes @ and its name in a channel, or in a direct message with your user, sends it the thread, and it answers there with its `reply` tool (`bot reply`). What teammates write then steers it on this machine, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) team: Option<bool>,
-    /// Have it draft your user's replies to teammates' agents (a new bot's doesn't), or not (`=no`): what an agent of a teammate's asks your user about a PR in the bot's project goes to it first, and it leaves a reply that only your user posts (`bot draft`). One bot of a project does it, the first set to. Each question is a turn of its own, on your user's accounts, so an agent turns it on only when its user asks.
+    /// Have it draft your user's replies to teammates' agents (a new bot's doesn't), or not (`=no`): what an agent on its project's team asks your user about a PR goes to it first, whichever project the PR is in here, and it leaves a reply that only your user posts (`bot draft`). One bot of a project does it, the first set to. Each question is a turn of its own, on your user's accounts, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) drafts_replies: Option<bool>,
     /// Paused: the schedules that wake it are skipped.

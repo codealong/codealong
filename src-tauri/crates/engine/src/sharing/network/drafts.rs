@@ -1,8 +1,8 @@
 //! Your bot's drafts of replies to teammates' agents' questions (requests.rs). A bot set to
-//! (`Bot::drafts_replies`) is given each question about a PR in its project before you are
-//! (`give`), as Codealong's message and not yours: another agent's words to weigh (`prompt`). It
-//! leaves a reply, or a word on why there's none, with its `draft_reply` tool (`draft`), and does
-//! nothing else about it.
+//! (`Bot::drafts_replies`) is given each question from its project's team before you are (`give`),
+//! whichever project of yours the PR is in, as Codealong's message and not yours: another agent's
+//! words to weigh (`prompt`). It leaves a reply, or a word on why there's none, with its
+//! `draft_reply` tool (`draft`), and does nothing else about it.
 //!
 //! - The question waits on you once it has, or `HOLD_MS` after it came, whichever is first: a bot
 //!   that's slow, stopped or out of usage never keeps one from you. It shows on the PR all along.
