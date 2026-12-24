@@ -56,7 +56,10 @@
   check('its conversation is read by its team key', !!read);
   await waitFor(function () { return q('.ca-sessinsp .ca-thread') && q('.ca-sessinsp .ca-thread').textContent.includes('account flow is wired up'); });
   check('the panel is the session’s own, with their name where Open in goes', !!q('.ca-sessinsp-tools .ca-devbadge.is-teammate') && !all('.ca-sessinsp-tools button').some(function (b) { return /^Open/.test(b.textContent); }));
-  check('and their emblem beside its title', q('.ca-sessinsp-top > .ca-emblem')?.title === 'spool');
+  // Its emoji, shown when the picture doesn't load, has the same tooltip.
+  var beside = function () { return q('.ca-sessinsp .ca-panelhead-mark > .ca-emblem'); };
+  await waitFor(function () { return beside()?.naturalWidth === 64; }, null, 'the picture beside its title');
+  check('and their emblem beside its title', beside().title === 'spool');
   check('their prompt says whose it is', q('.ca-sessinsp .ca-thread').textContent.includes('Sam'));
   check('a comment shows in the conversation', !!q('.ca-sessinsp .ca-comment') && q('.ca-sessinsp .ca-comment').textContent.includes('invite step'));
   check('nothing to send its agent', !all('.ca-sessinsp textarea').some(function (t) { return /^Message to/.test(t.getAttribute('aria-label') || ''); }));
