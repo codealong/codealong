@@ -49,13 +49,10 @@ pub(crate) fn cited(it: &Item, handed: Vec<String>, roots: &[PathBuf]) -> Vec<Ci
     out
 }
 
-/// What of an item a teammate may open, `roots` as `cited` has them: the files a call handed over, by
-/// name (`named`), and the pictures your prompt or the agent's reply shows, by the path it's written
-/// with, which they read there. Never the rest `cited` finds: a reply can name any file there is.
-pub(crate) fn shared(it: &Item, roots: &[PathBuf]) -> Vec<Cited> {
-    if it.kind == "tool" {
-        return it.sent.as_ref().filter(|_| !it.failed).map(|sent| named(&sent.files)).unwrap_or_default();
-    }
+/// The pictures something said shows, your prompt or the agent's reply, `roots` as `cited` has them:
+/// what a teammate may open of it, by the path it's written with, which they read there. Never the
+/// rest `cited` finds: a reply can name any file there is.
+pub(crate) fn shown(it: &Item, roots: &[PathBuf]) -> Vec<Cited> {
     if !crate::transcript::said(it) {
         return Vec::new();
     }
@@ -208,28 +205,27 @@ mod tests {
 
     #[test]
     fn a_teammate_may_open_what_was_handed_over_and_what_shows_and_nothing_else_named() {
-        let written = |it: &Item| shared(it, &[PathBuf::from("/w/shop")]).into_iter().map(|c| (c.written, c.path)).collect::<Vec<_>>();
+        let pairs = |found: Vec<Cited>| found.into_iter().map(|c| (c.written, c.path)).collect::<Vec<_>>();
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         let say = |kind: &'static str, text: &str| crate::transcript::item(1, kind, text);
 
         // Names tell two apart with no more of the way there than that takes, and a folder keeps its slash.
         let files = ["/w/shop/out/light/hero.png", "/w/shop/out/dark/hero.png", "/w/shop/out/tour.mp4", "/w/shop/renders/"].map(String::from).to_vec();
-        let call = Item { sent: Some(codealong_peer::api::SentFiles { files: files.clone(), caption: None }), file: Some("/w/shop/.env".into()), ..say("tool", "Bash") };
-        assert_eq!(written(&call), [
+        assert_eq!(pairs(named(&files)), [
             pair("light/hero.png", "/w/shop/out/light/hero.png"), pair("dark/hero.png", "/w/shop/out/dark/hero.png"),
             pair("tour.mp4", "/w/shop/out/tour.mp4"), pair("renders/", "/w/shop/renders/"),
         ]);
-        assert!(shared(&Item { failed: true, ..call.clone() }, &[]).is_empty());
-        assert!(shared(&Item { sent: None, ..call }, &[]).is_empty(), "nor the file a call worked on");
+        let call = Item { sent: Some(codealong_peer::api::SentFiles { files, caption: None }), file: Some("/w/shop/.env".into()), ..say("tool", "Bash") };
+        assert!(shown(&call, &[]).is_empty(), "a call's are its outcome's to say, and never the file it worked on");
 
         let reply = say("agent", "Done: ![before](/w/shop/a.png) and ![after](img/b.png). The key is in `/w/shop/.env`, see [the config](/w/shop/config.toml), `src/pay.rs` and [notes](notes.md).");
-        assert_eq!(written(&reply), [pair("/w/shop/a.png", "/w/shop/a.png"), pair("img/b.png", "/w/shop/img/b.png")]);
+        assert_eq!(pairs(shown(&reply, &[PathBuf::from("/w/shop")])), [pair("/w/shop/a.png", "/w/shop/a.png"), pair("img/b.png", "/w/shop/img/b.png")]);
         assert!(!cited(&reply, Vec::new(), &[]).is_empty(), "which your own machines open");
 
         let prompt = say("you", "Like this ![Pasted image](images/0123456789abcdef.png), with [crash.log](files/0123456789abcdef/crash.log) and /w/shop/secret.txt");
-        assert_eq!(shared(&prompt, &[]).into_iter().map(|c| c.written).collect::<Vec<_>>(), ["images/0123456789abcdef.png"]);
-        assert!(shared(&Item { withdrawn: true, ..prompt }, &[]).is_empty(), "nor of one they don't read");
-        assert!(shared(&say("peer", "![x](/w/shop/a.png)"), &[]).is_empty());
+        assert_eq!(shown(&prompt, &[]).into_iter().map(|c| c.written).collect::<Vec<_>>(), ["images/0123456789abcdef.png"]);
+        assert!(shown(&Item { withdrawn: true, ..prompt }, &[]).is_empty(), "nor of one they don't read");
+        assert!(shown(&say("peer", "![x](/w/shop/a.png)"), &[]).is_empty());
     }
     use crate::transcript::item;
 

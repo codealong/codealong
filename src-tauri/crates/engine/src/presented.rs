@@ -288,14 +288,40 @@ fn note_near(notes: &[Note], at: i64) -> Option<Note> {
 
 // ---- All a session presented ----
 
+/// How a call came out, as the result its record keeps apart from it says.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Outcome {
+    failed: bool,
+    at: i64,
+}
+
+/// How the calls whose results are among `items` came out, by the calls' ids.
+pub(crate) fn outcomes(items: &[Item]) -> BTreeMap<String, Outcome> {
+    let results = items.iter().filter(|i| i.kind == "result");
+    results.filter_map(|i| Some((i.id.clone()?, Outcome { failed: i.failed, at: i.at }))).collect()
+}
+
+/// When a call was over, for one that did what it was for: once its result is in the record, or, for
+/// a harness that keeps the output on the call, once that's there. None while it runs or waits to be
+/// allowed, and for one refused or gone wrong. What a teammate may open of a call's files goes by it.
+pub(crate) fn finished(call: &Item, result: Option<&Outcome>) -> Option<i64> {
+    match result {
+        _ if call.failed => None,
+        Some(r) => (!r.failed).then_some(r.at),
+        None => call.output.as_ref().map(|_| call.at),
+    }
+}
+
 /// A call that presented files, as its session's record has it.
 #[derive(Clone, Debug)]
-struct Call {
+pub(crate) struct Call {
     id: Option<String>,
-    cursor: u64,
-    n: u32,
+    pub cursor: u64,
+    pub n: u32,
     at: i64,
-    sent: SentFiles,
+    pub sent: SentFiles,
+    /// When it was over (`finished`).
+    done: Option<i64>,
 }
 
 /// What's been read of a session's record: its calls that presented files, oldest first, and
@@ -304,17 +330,32 @@ struct Call {
 struct Read {
     calls: Vec<Call>,
     after: u64,
+    /// How calls not read yet came out: a record is first read back from its end.
+    outcomes: BTreeMap<String, Outcome>,
 }
 
 impl Read {
     /// Takes a page in: its calls that presented files, but for those that failed, a call read
     /// before among them whose result came since. `older`: it comes before what's been read.
     fn take(&mut self, page: Page, older: bool) {
-        let failed: Vec<&str> = page.items.iter().filter(|i| i.failed).filter_map(|i| i.id.as_deref()).collect();
-        let fails = |id: &Option<String>| id.as_deref().is_some_and(|id| failed.contains(&id));
-        self.calls.retain(|c| !fails(&c.id));
-        let calls = page.items.iter().filter(|i| i.kind == "tool" && !i.failed && !fails(&i.id));
-        let calls: Vec<Call> = calls.filter_map(|i| Some(Call { id: i.id.clone(), cursor: i.cursor, n: i.n, at: i.at, sent: i.sent.clone()? })).collect();
+        for (id, came) in outcomes(&page.items) {
+            // The latest is what counts, and going back, that one was read first.
+            if older {
+                self.outcomes.entry(id).or_insert(came);
+            } else {
+                self.outcomes.insert(id, came);
+            }
+        }
+        let outcome = |id: &Option<String>| id.as_ref().and_then(|id| self.outcomes.get(id));
+        self.calls.retain_mut(|c| {
+            let came = outcome(&c.id);
+            c.done = c.done.or_else(|| came.filter(|o| !o.failed).map(|o| o.at));
+            !came.is_some_and(|o| o.failed)
+        });
+        let calls = page.items.iter().filter(|i| i.kind == "tool" && !i.failed && !outcome(&i.id).is_some_and(|o| o.failed));
+        let calls: Vec<Call> = calls.filter_map(|i| Some(Call { id: i.id.clone(), cursor: i.cursor, n: i.n, at: i.at, sent: i.sent.clone()?, done: finished(i, outcome(&i.id)) })).collect();
+        // A message still being written is read again, its calls as they are now.
+        self.calls.retain(|c| !page.items.iter().any(|i| (i.cursor, i.n) == (c.cursor, c.n)));
         if older {
             self.calls.splice(0..0, calls);
         } else {
@@ -324,7 +365,7 @@ impl Read {
 }
 
 /// Who a session's list is read for, each seeing as far back into the sessions it was copied from as
-/// they may (transcript.rs `presented_with`, `presented_alone`).
+/// they may (transcript.rs `presented_with`, `handed_over`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reader {
     You,
@@ -344,6 +385,23 @@ const PAGE: usize = 400;
 /// All the session `key` presented, oldest first: `back` reads a page of its record before a
 /// place (its end with none), and `newer` what came after one.
 pub fn of_session(key: &str, reader: Reader, back: impl Fn(Option<u64>, usize) -> Result<Page>, newer: impl Fn(u64) -> Result<Page>) -> Result<Vec<FileBundle>> {
+    Ok(bundles(calls_of(key, reader, back, newer)?, &notes_of(key)))
+}
+
+/// The calls that handed files over, for a teammate: only those that are over and went right, each
+/// at the time it was.
+pub(crate) fn handed_over(key: &str, back: impl Fn(Option<u64>, usize) -> Result<Page>, newer: impl Fn(u64) -> Result<Page>) -> Result<Vec<Call>> {
+    let calls = calls_of(key, Reader::Teammate, back, newer)?;
+    Ok(calls.into_iter().filter_map(|c| Some(Call { at: c.done?, ..c })).collect())
+}
+
+/// `calls` (`handed_over`) as a list, with what a script presented: its note was made as it ran.
+pub(crate) fn listed(key: &str, calls: Vec<Call>) -> Vec<FileBundle> {
+    bundles(calls, &notes_of(key))
+}
+
+/// The calls of the session `key` that presented files, as `of_session` reads them.
+fn calls_of(key: &str, reader: Reader, back: impl Fn(Option<u64>, usize) -> Result<Page>, newer: impl Fn(u64) -> Result<Page>) -> Result<Vec<Call>> {
     let slot = (key.to_string(), reader);
     let was = READS.lock().unwrap_or_else(|e| e.into_inner()).get(&slot).cloned();
     let mut read = was.clone().unwrap_or_default();
@@ -363,13 +421,15 @@ pub fn of_session(key: &str, reader: Reader, back: impl Fn(Option<u64>, usize) -
             }
         }
     }
+    // Every call there is has been read: one still to come has its result after it.
+    read.outcomes.clear();
     let mut kept = READS.lock().unwrap_or_else(|e| e.into_inner());
     if kept.len() >= READS_KEPT && !kept.contains_key(&slot) {
         kept.pop_first();
     }
     kept.insert(slot, read.clone());
     drop(kept);
-    Ok(bundles(read.calls, &notes_of(key)))
+    Ok(read.calls)
 }
 
 /// A session's calls and the notes none of them accounts for, by time, each file looked up.
@@ -469,9 +529,31 @@ mod tests {
         assert_eq!(captions(of_session(key, Reader::You, |_, _| panic!("read already"), then).unwrap()), ["one", "two"]);
     }
 
+    /// Read back over pages that part calls from their results, then on as results come in.
+    #[test]
+    fn a_teammate_is_told_of_a_call_only_once_its_over_and_went_right() {
+        let sent = |id: &str, cursor: u64| Item { id: Some(id.into()), cursor, sent: Some(SentFiles { files: vec![format!("/w/{id}.png")], caption: Some(id.into()) }), ..item(cursor as i64, "tool", "SendUserFile") };
+        let result = |id: &str, cursor: u64, failed: bool| Item { id: Some(id.into()), cursor, failed, ..item(cursor as i64, "result", "") };
+        // One whose harness keeps its output on the call, as it is before and after.
+        let own = |output: Option<&str>| Item { id: None, output: output.map(String::from), ..sent("own", 50) };
+        let pages = |before: Option<u64>, _: usize| Ok(match before {
+            None => Page { items: vec![result("done", 30, false), result("refused", 31, true), sent("waits", 40), own(None)], before: Some(30), after: 60 },
+            Some(_) => Page { items: vec![sent("done", 10), sent("refused", 11)], before: None, after: 0 },
+        });
+        let key = "claude:northwind:tells-a-teammate";
+        let told = |calls: Vec<Call>| calls.into_iter().map(|c| (c.sent.caption.unwrap(), c.at)).collect::<Vec<_>>();
+        let said = |id: &str, at: i64| (id.to_string(), at);
+        assert_eq!(told(handed_over(key, pages, |_| panic!("not read yet")).unwrap()), [said("done", 30)]);
+        let on = |items: Vec<Item>| told(handed_over(key, |_, _| panic!("read already"), move |after| Ok(Page { items: items.clone(), before: None, after })).unwrap());
+        assert_eq!(on(vec![own(Some("Shown"))]), [said("done", 30), said("own", 50)]);
+        assert_eq!(on(vec![result("waits", 70, true)]), [said("done", 30), said("own", 50)], "refused");
+        assert_eq!(on(vec![sent("later", 80)]).len(), 2);
+        assert_eq!(on(vec![result("later", 90, false)]).last(), Some(&said("later", 90)), "at the time it was over");
+    }
+
     #[test]
     fn a_note_no_call_accounts_for_is_listed_by_itself() {
-        let call = Call { id: None, cursor: 7, n: 1, at: 100_000, sent: SentFiles { files: vec!["/w/a.png".into(), "/w/b.png".into()], caption: None } };
+        let call = Call { id: None, cursor: 7, n: 1, at: 100_000, sent: SentFiles { files: vec!["/w/a.png".into(), "/w/b.png".into()], caption: None }, done: None };
         let note = |at: i64, f: &str| Note { at, files: vec![f.into()], caption: Some("From a script".into()) };
         let got = bundles(vec![call], &[note(50_000, "/w/early.png"), note(101_000, "/w/b.png")]);
         assert_eq!(got.iter().map(|b| (b.cursor, b.n)).collect::<Vec<_>>(), [(50_000, NOTED), (7, 1)]);

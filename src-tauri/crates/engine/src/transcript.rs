@@ -301,13 +301,14 @@ pub fn presented_with(board: &Board, archived: &crate::archived::ArchivedIndex, 
     Ok(bundles)
 }
 
-/// What the session `key` presented itself, for a teammate who reads its conversation: nothing from
-/// a session it was copied from.
-pub(crate) fn presented_alone(board: &Board, cfg: &Config, key: &str) -> Result<Vec<codealong_peer::api::FileBundle>> {
+/// The calls of the session `key` that handed files over, for a teammate who reads its conversation:
+/// none that waits, failed or was refused (presented.rs `finished`), nor any from a session it was
+/// copied from.
+pub(crate) fn handed_over(board: &Board, cfg: &Config, key: &str) -> Result<Vec<crate::presented::Call>> {
     let (s, account) = find(board, cfg, key)?;
     let (ctx, a) = (Ctx::of(&account), adapter(s.harness));
     let with_files = |page: Result<Page>| page.map(|mut page| { files_from(&mut page, &s.cwd, &s.key); page });
-    crate::presented::of_session(key, crate::presented::Reader::Teammate, |before, limit| with_files(a.conversation(&ctx, s, before, limit)), |after| with_files(a.conversation_after(&ctx, s, after)))
+    crate::presented::handed_over(key, |before, limit| with_files(a.conversation(&ctx, s, before, limit)), |after| with_files(a.conversation_after(&ctx, s, after)))
 }
 
 /// The paths the item at `(cursor, n)` names, as its session's own record says, which are what
@@ -337,8 +338,8 @@ pub(crate) fn cited_at(board: &Board, archived: &crate::archived::ArchivedIndex,
     Ok((page.items.first().map(|it| crate::sentfile::cited(it, handed(it), &roots)).unwrap_or_default(), roots))
 }
 
-/// What a teammate may open of the item at `(cursor, n)` (sentfile/cited.rs `shared`): far less than
-/// `cited_at`, and of the session's own record alone, as they read its conversation.
+/// What a teammate may open of the item at `(cursor, n)`: the files a call handed over (`handed_over`)
+/// or the pictures something said shows (sentfile/cited.rs `shown`), far less than `cited_at`, and of the session's own record alone, as they read its conversation.
 pub(crate) fn shared_at(board: &Board, cfg: &Config, key: &str, (cursor, n): (u64, u32)) -> Result<Vec<crate::sentfile::Cited>> {
     if n == codealong_peer::api::NOTED {
         return Ok(crate::sentfile::named(&crate::presented::noted_at(key, cursor)));
@@ -354,7 +355,13 @@ pub(crate) fn shared_at(board: &Board, cfg: &Config, key: &str, (cursor, n): (u6
     let roots = [Some(s.cwd.clone()), board.session(key).map(|(l, _)| l.path.clone())];
     let roots: Vec<PathBuf> = roots.into_iter().flatten().map(PathBuf::from).filter(|r| r.is_absolute()).collect();
     let page = shown(page, key, false);
-    Ok(page.items.iter().find(|i| i.cursor == cursor && i.n == n).map(|i| crate::sentfile::shared(i, &roots)).unwrap_or_default())
+    let Some(it) = page.items.iter().find(|i| i.cursor == cursor && i.n == n) else { return Ok(Vec::new()) };
+    if it.kind == "tool" {
+        // How it came out can be on a line of its own, anywhere after it.
+        let call = handed_over(board, cfg, key)?.into_iter().find(|c| (c.cursor, c.n) == (cursor, n));
+        return Ok(call.map(|c| crate::sentfile::named(&c.sent.files)).unwrap_or_default());
+    }
+    Ok(crate::sentfile::shown(it, &roots))
 }
 
 /// Whether an item is something you or the agent said, which is what a teammate reads of a

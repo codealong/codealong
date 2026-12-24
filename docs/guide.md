@@ -7422,7 +7422,8 @@ in a team you've shared conversations with for a while too. With it on, teammate
 
 - the pictures your prompts and your agents' replies show;
 - the files and folders your agents handed you (`codealong present`, Claude Code's SendUserFile),
-  by name, never by where they are on your computer.
+  by name, never by where they are on your computer, and only once the call that names them went
+  right: one that failed, that you refused, or that waits for you to allow it hands over nothing.
 
 Everything else a conversation mentions stays yours: a path in a reply, the file a call changed, a
 link, a file you attached to a prompt, or what a page they can open names in turn. In a folder they

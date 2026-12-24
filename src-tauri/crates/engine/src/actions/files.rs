@@ -180,7 +180,7 @@ pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// names it gives them, and never where they are. A page's own pictures and links aren't among them,
 /// nor is one macOS asks about first: its question would come up on this screen, for nobody.
 pub(crate) fn for_a_teammate(board: &crate::model::Board, cfg: &config::Config, key: &str, ask: FilesAsk) -> FilesAnswer {
-    told(ask, || transcript::presented_alone(board, cfg, key), |at| transcript::shared_at(board, cfg, key, at)).unwrap_or_else(FilesAnswer::No)
+    told(ask, || transcript::handed_over(board, cfg, key).map(|calls| crate::presented::listed(key, calls)), |at| transcript::shared_at(board, cfg, key, at)).unwrap_or_else(FilesAnswer::No)
 }
 
 fn told(ask: FilesAsk, all: impl Fn() -> anyhow::Result<Vec<api::FileBundle>>, find: impl Fn((u64, u32)) -> anyhow::Result<Vec<sentfile::Cited>>) -> Result<FilesAnswer, String> {
@@ -549,6 +549,54 @@ mod tests {
         (Board { lanes: vec![lane], ..Board::default() }, toml::from_str(&account).unwrap(), key)
     }
 
+    /// A call Claude Code made and what came of it are lines of their own: one you refused, or that
+    /// still waits for you, handed nothing over, whoever knows where it is in the record.
+    #[test]
+    fn a_teammate_opens_no_file_of_a_call_that_waits_or_was_refused() {
+        use crate::model::{Board, Harness, Lane, Session};
+        let dir = crate::fixtures::scratch("shared-calls");
+        let work = dunce::canonicalize(&dir).unwrap().join("app");
+        std::fs::create_dir_all(&work).unwrap();
+        let record = dir.join("claude/projects/-x/abc.jsonl");
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let line = |second: u32, role: &str, part: Value| json!({ "type": role, "uuid": format!("u{second}"), "cwd": work, "timestamp": format!("2026-12-23T10:00:{second:02}.000Z"), "message": { "role": role, "content": [part] } });
+        let call = |second: u32, id: &str| {
+            std::fs::write(work.join(format!("{id}.txt")), id).unwrap();
+            line(second, "assistant", json!({ "type": "tool_use", "id": id, "name": "SendUserFile", "input": { "files": [format!("{id}.txt")] } }))
+        };
+        let result = |second: u32, id: &str, failed: bool| line(second, "user", json!({ "type": "tool_result", "tool_use_id": id, "content": "said", "is_error": failed }));
+        let mut lines = vec![call(1, "shown"), result(2, "shown", false), call(3, "refused"), result(4, "refused", true), call(5, "waits")];
+        let write = |lines: &[Value]| std::fs::write(&record, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        write(&lines);
+        let session = Session { cwd: work.to_string_lossy().into_owned(), ..Session::new(Harness::Claude, "northwind", "abc") };
+        let key = session.key.clone();
+        let board = Board { lanes: vec![Lane { sessions: vec![session], ..Lane::new(&work.to_string_lossy(), "Northwind", "app") }], ..Board::default() };
+        let cfg: config::Config = toml::from_str(&format!("[[accounts]]\nname = \"northwind\"\nharness = \"claude\"\nhome = {:?}\n", dir.join("claude").to_string_lossy())).unwrap();
+
+        // Where every call is, as someone who saw each go by would know.
+        let places = transcript::page(&board, &cfg, &key, None, 50).unwrap().items.into_iter().filter(|i| i.kind == "tool").map(|i| (i.cursor, i.n)).collect::<Vec<_>>();
+        assert_eq!(places.len(), 3);
+        let opens = |which: usize, id: &str| {
+            let at = FileAt { cursor: places[which].0, n: places[which].1, path: format!("{id}.txt"), ..Default::default() };
+            let FilesAnswer::Look(found) = for_a_teammate(&board, &cfg, &key, FilesAsk::Look(vec![at.clone()])) else { panic!() };
+            let read = matches!(for_a_teammate(&board, &cfg, &key, FilesAsk::Part { at, from: 0 }), FilesAnswer::Part(_));
+            assert_eq!(found[0].is_some(), read);
+            read
+        };
+        // Your own machines open whatever a call names, so it's how it came out that keeps these.
+        let mut yours = Citations::of_session((Arc::new(board.clone()), Default::default()), Arc::new(cfg.clone()), &From::Device, &key);
+        let named = ["shown", "refused", "waits"].iter().zip(&places).map(|(id, p)| FileAt { cursor: p.0, n: p.1, path: work.join(format!("{id}.txt")).to_string_lossy().into_owned(), ..Default::default() }).collect::<Vec<_>>();
+        assert_eq!(yours.stat(&named).unwrap().iter().filter(|f| f.is_some()).count(), 3);
+        let listed = || {
+            let FilesAnswer::All(all) = for_a_teammate(&board, &cfg, &key, FilesAsk::All) else { panic!() };
+            all.bundles.into_iter().flat_map(|b| b.files).map(|f| f.path).collect::<Vec<_>>()
+        };
+        assert_eq!((opens(0, "shown"), opens(1, "refused"), opens(2, "waits"), listed()), (true, false, false, vec!["shown.txt".to_string()]));
+        lines.push(result(6, "waits", false));
+        write(&lines);
+        assert_eq!((opens(2, "waits"), opens(1, "refused"), listed()), (true, false, vec!["shown.txt".to_string(), "waits.txt".into()]), "and once you let it");
+    }
+
     /// The same record another of your machines opens a named file from, below.
     #[test]
     fn a_teammate_opens_the_pictures_a_record_shows_and_not_the_files_it_names() {
@@ -581,7 +629,7 @@ mod tests {
         let (board, cfg, key) = aside_session(&dir.join("aside"), &work, "See `pages/index.html`.");
         let page = transcript::page_with(&board, &Default::default(), &cfg, &key, None, 20, |_| Ok(())).unwrap();
         let item = &page.items[0];
-        let mut files = Citations { board: Arc::new(board), archived: Default::default(), cfg: Arc::new(cfg), from: &From::Device, key: &key, read: BTreeMap::new() };
+        let mut files = Citations::of_session((Arc::new(board), Default::default()), Arc::new(cfg), &From::Device, &key);
         let mut pull = |asset: &str| files.part(params::SentFile {
             cursor: item.cursor, n: item.n, file: u32::MAX, path: "pages/index.html".into(), asset: asset.into(), ..Default::default()
         });

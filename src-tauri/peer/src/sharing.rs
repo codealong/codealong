@@ -295,8 +295,9 @@ pub enum ProjectRequest {
     /// The picture a session's emblem shows (`SharedSession::emblem`). Only a publisher whose feed
     /// names one is asked, so one from before 2026-12-23, which can't read this, never is.
     Picture { room: String, session: String },
-    /// Something about a shared conversation's files. A publisher that doesn't share them refuses,
-    /// and one from before 2026-12-23 can't read this: either way there are none to show.
+    /// Something about a shared conversation's files. Asked of any publisher, with no word from it
+    /// first that it knows this, on purpose: one that doesn't share them refuses, one from before
+    /// 2026-12-23 can't read it and drops this one connection, and either way there are none to show.
     Files { room: String, session: String, ask: FilesAsk },
     Deliver { room: String, messages: Vec<TeamMessage> },
     Leave { room: String },
