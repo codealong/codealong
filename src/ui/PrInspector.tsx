@@ -1,16 +1,16 @@
 // A PR in the right sidebar: a short header first, as a session's is (SessionHeader.tsx): its
-// number and title with what merges it (MergeBox.tsx) and the panel's buttons, one line of where
-// it comes from, the worktree that holds it too, one lane of where it stands on GitHub (its pills,
-// the checks that fail, its size and its labels, PrLabels.tsx, and what holds back its merge), and
+// number and title with what merges it (MergeBox.tsx) and the panel's buttons, one line of when it
+// last moved and where it comes from, the worktree that holds it too, one lane of where it stands on
+// GitHub (its pills, the checks that fail and its labels, PrLabels.tsx, and what holds back its merge), and
 // the sessions that worked on it, on this Mac and your others, a line
 // each (PanelSession.tsx `PanelSessions`). Its details, open for every PR once you open them, add
 // the whole title, its times and commits, under the header. Then its
 // parts as tabs, one shown at a time, by whose words they are: Description (the author's, as
-// GitHub renders it), Changes (its changed files with their diffs, PrFiles.tsx, which the file
-// count in the header and ⌥⌘F go to) and Reviews (yours first: the agent's, your draft on GitHub,
+// GitHub renders it, in a conversation's type, Markdown.css), Changes (its changed files with their
+// diffs, PrFiles.tsx, which how much it changes, at the end of the tabs' line, and ⌥⌘F go to) and Reviews (yours first: the agent's, your draft on GitHub,
 // AgentReview.tsx; then everyone's, each person's verdict with what they wrote, PrReviewers.tsx).
-// In PRs the panel can take the whole window (⇧⌘F, App.tsx). The tabs stay at the top as what's
-// under them scrolls. A PR opens on the tab it showed last, else on its description, whatever
+// In PRs the panel can take the whole window (⇧⌘F, App.tsx). All of it scrolls under the head, the
+// tabs too, and fades out under the box as a conversation does (asked 2026-12-24). A PR opens on the tab it showed last, else on its description, whatever
 // waits on its Reviews tab (asked 2026-12-16: that tab's count and the line over the box say
 // what's there); a window keeps which (`usePrTab`), so the line over its box can show the Reviews
 // tab. `PrDetails` is that body on its own, which the panel and a PR's card
@@ -267,24 +267,10 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
 
   const { tab } = tabs;
   const bar = useRef<HTMLDivElement>(null);
-  const panels = useRef<Record<PrTab, HTMLDivElement | null>>({ description: null, changes: null, review: null });
-  // A tab picked while the tabs are stuck at the top shows from its start, under them.
-  const fromTop = useRef(false);
-  const pick = (to: PrTab) => {
-    const at = bar.current?.getBoundingClientRect();
-    const view = bar.current?.parentElement?.getBoundingClientRect();
-    fromTop.current = !!at && !!view && at.top - view.top < 2 && (bar.current?.parentElement?.scrollTop ?? 0) > 0;
-    tabs.pick(to);
-  };
+  // A tab shown from outside the bar (the line over the box) comes into view from its start, under
+  // the bar, which scrolls with it.
   useLayoutEffect(() => {
-    if (!fromTop.current) return;
-    fromTop.current = false;
-    panels.current[tab]?.scrollIntoView({ block: 'start' });
-  }, [tab]);
-  // A tab shown from outside the bar (the line over the box) comes into view from its start.
-  useLayoutEffect(() => {
-    if (tabs.shown > 0) panels.current[tab]?.scrollIntoView({ block: 'start' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tabs.shown counts external show requests; including tab would scroll on ordinary tab switches
+    if (tabs.shown > 0) bar.current?.scrollIntoView({ block: 'start' });
   }, [tabs.shown]);
   // Your review on GitHub, read while its tab shows, and for a draft the agent made.
   const yours = useYourReview(pr, tab === 'review' || pr.autoReview?.stage === 'drafted');
@@ -385,6 +371,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
   const unanswered = [error, yours?.error, boxError].some(githubDidntAnswer);
   useEffect(() => onUnanswered?.(unanswered), [onUnanswered, unanswered]);
   const requested = pr.reviewRequested && prIsOpen(pr);
+  const size = `+${pr.additions.toLocaleString('en-US')} −${pr.deletions.toLocaleString('en-US')}`;
 
   // Where it lives: the worktree that holds it on the line of where it comes from, and the sessions
   // on it, wherever they are, under the header.
@@ -437,8 +424,12 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
       <header className={cx('ca-prinsp-head', 'is-named', open && 'is-open')} onContextMenu={headerMenu(onMenu && (() => onMenu()))}>
         {tools}
         <div className="ca-prinsp-meta">
-          <ProjectPrefix project={pr.project} beside={[pr.repo]} />
-          <span title={pr.repoSlug}>{pr.repo}</span>
+          <span title={`Opened ${absolute(pr.createdAt)}, updated ${absolute(pr.updatedAt)}`}>{ago(pr.updatedAt, now)} ago</span>
+          <span aria-hidden="true">·</span>
+          <span className="ca-prinsp-repo" title={pr.repoSlug}>
+            <ProjectPrefix project={pr.project} beside={[pr.repo]} />
+            <span>{pr.repo}</span>
+          </span>
           <span aria-hidden="true">·</span>
           {home && (
             <>
@@ -457,10 +448,12 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
               </span>
             </>
           )}
-          <span aria-hidden="true">·</span>
-          <span>by {pr.mine ? 'you' : (pr.author ?? 'unknown')}</span>
-          <span aria-hidden="true">·</span>
-          <span title={`Opened ${absolute(pr.createdAt)}, updated ${absolute(pr.updatedAt)}`}>updated {ago(pr.updatedAt, now)} ago</span>
+          {!pr.mine && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>by {pr.author ?? 'unknown'}</span>
+            </>
+          )}
         </div>
         <div className="ca-prinsp-status">
           {reviewSnoozed(pr) ? (
@@ -484,16 +477,6 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
           )}
           {/* The pills say a failing check over the ones still running: these say they run. */}
           {pr.checks.pending > 0 && pr.checks.failed > 0 && <span className="ca-meta">{pr.checks.pending} running</span>}
-          <span className="ca-meta ca-prinsp-size">
-            +{pr.additions.toLocaleString('en-US')} −{pr.deletions.toLocaleString('en-US')} in{' '}
-            {detail ? (
-              <button type="button" className="ca-linkbtn ca-prinsp-files" title="Go to the files, under Changes" onClick={() => files.current?.find()}>
-                {pr.changedFiles} {pr.changedFiles === 1 ? 'file' : 'files'}
-              </button>
-            ) : (
-              `${pr.changedFiles} ${pr.changedFiles === 1 ? 'file' : 'files'}`
-            )}
-          </span>
           <PrLabels labels={pr.labels} />
           <span ref={setStandingIn} className="ca-prinsp-standing" />
         </div>
@@ -544,7 +527,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
           label={`#${pr.number}`}
           idBase={idBase}
           value={tab}
-          onPick={pick}
+          onPick={tabs.pick}
           tabs={[
             { id: 'description', label: 'Description', title: 'What its author says it does' },
             { id: 'changes', label: 'Changes', count: pr.changedFiles, title: keysIn('The files it changes, with their diffs (⌥⌘F filters them)') },
@@ -557,23 +540,31 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
             },
           ]}
         />
+        {/* How much it changes, by the count of its files, and the way to them. */}
+        {detail ? (
+          <button type="button" className="ca-linkbtn ca-prinsp-size ca-prinsp-files" title="Go to the files, under Changes" onClick={() => files.current?.find()}>
+            {size}
+          </button>
+        ) : (
+          <span className="ca-prinsp-size">{size}</span>
+        )}
       </div>
 
-      <div ref={(el) => void (panels.current.description = el)} className="ca-prtab-panel" role="tabpanel" id={`${idBase}-description`} aria-labelledby={`${idBase}-description-tab`} hidden={tab !== 'description'}>
+      <div className="ca-prtab-panel" role="tabpanel" id={`${idBase}-description`} aria-labelledby={`${idBase}-description-tab`} hidden={tab !== 'description'}>
         <section className="ca-insp-sec" aria-label="Description">
           {detail && error && !githubDidntAnswer(error) && <p className="ca-form-error">{error}</p>}
           {!detail && <Unread error={error} reading="Loading…" />}
           {!detail && !error && <Tip place="pr" className="ca-prinsp-tip" />}
           {detail &&
             (detail.bodyHtml.trim() ? (
-              <div className="ca-prbody" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
+              <div className="ca-prbody ca-md is-github" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
             ) : (
               <p className="ca-empty">No description.</p>
             ))}
         </section>
       </div>
 
-      <div ref={(el) => void (panels.current.changes = el)} className="ca-prtab-panel" role="tabpanel" id={`${idBase}-changes`} aria-labelledby={`${idBase}-changes-tab`} hidden={tab !== 'changes'}>
+      <div className="ca-prtab-panel" role="tabpanel" id={`${idBase}-changes`} aria-labelledby={`${idBase}-changes-tab`} hidden={tab !== 'changes'}>
         {detail ? (
           <PrFiles
             key={pr.key}
@@ -583,7 +574,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
             total={changedSince ? changedSince.files.length : pr.changedFiles}
             more={changedSince ? changedSince.moreFiles : detail.moreFiles}
             keys={keys}
-            onShow={() => pick('changes')}
+            onShow={() => tabs.pick('changes')}
             opener={opener}
             since={sinceScope}
           />
@@ -594,7 +585,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
         )}
       </div>
 
-      <div ref={(el) => void (panels.current.review = el)} className="ca-prtab-panel" role="tabpanel" id={`${idBase}-review`} aria-labelledby={`${idBase}-review-tab`} hidden={tab !== 'review'}>
+      <div className="ca-prtab-panel" role="tabpanel" id={`${idBase}-review`} aria-labelledby={`${idBase}-review-tab`} hidden={tab !== 'review'}>
         <PrReview pr={pr} detail={detail} now={now} yours={yours} sessions={item.sessions} onShowSession={onShowSession} teamFiles={teamFiles} others={reviewers && reviewers.length > 0} />
         {detail && reviewers ? (
           <PrReviewers reviewers={reviewers} detail={detail} asks={asking} open={stillOpen} now={now} />

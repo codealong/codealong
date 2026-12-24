@@ -25,34 +25,55 @@
   padding-inline: max(var(--space-4), (100% - 1120px) / 2);
 }
 
-/* Its tabs stay at the top of what scrolls, over what's under them, where the files' filter sticks
-   under them (PrFiles.css). A tab picked there shows from its start, under them. */
-.ca-prinsp {
-  --prtabs-h: 33px;
+/* What's scrolled under the box at the foot fades out over the padding there, as a conversation does
+   (SessionThread.css), so no rule parts the two. The strip its scrollbar draws over is left out. */
+.ca-prinsp:has(+ :is(.ca-composer, .ca-blocker-stack, .ca-teamasks)) {
+  -webkit-mask:
+    linear-gradient(#000, #000) right / var(--space-3) 100% no-repeat,
+    linear-gradient(to top, transparent, #000 var(--space-4));
+  mask:
+    linear-gradient(#000, #000) right / var(--space-3) 100% no-repeat,
+    linear-gradient(to top, transparent, #000 var(--space-4));
 }
+
+/* Its tabs, round as the head's buttons are, on a line with how much it changes. They scroll with
+   the header they're at the foot of (asked 2026-12-24), and only the files' filter stays at the top
+   of what's under them (PrFiles.css). */
 .ca-prtabs {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-pinned);
+  container: prtabs / inline-size;
+  display: flex;
   flex: none;
-  margin-bottom: calc(-1 * var(--space-2));
-  background: var(--prfiles-ground, var(--surface));
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-prtabs > .ca-tabs {
+  flex: 0 1 auto;
+  gap: 2px;
+  border-bottom: 0;
+}
+.ca-prtabs .ca-tab {
+  height: 28px;
+  margin-bottom: 0;
+  padding: 0 11px;
+  border-bottom: 0;
+  border-radius: var(--radius-pill);
+}
+.ca-prtabs .ca-tab.is-on {
+  background: var(--neutral-tint);
+}
+@container prtabs (max-width: 360px) {
+  .ca-prtabs .ca-tab { padding: 0 9px; }
+  .ca-prtabs > .ca-prinsp-size { display: none; }
 }
 .ca-prtab-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  scroll-margin-top: calc(var(--prtabs-h) + var(--space-2));
 }
 .ca-prtab-panel[hidden] {
   display: none;
-}
-.ca-prtab-panel .ca-prfiles-top {
-  top: var(--prtabs-h);
-}
-.ca-prtab-panel .ca-prfiles-sec {
-  scroll-margin-top: var(--prtabs-h);
 }
 
 /* Its header, under the head that has its number and title (PanelHead.css), kept to a few lines so
@@ -148,11 +169,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Its repo, after its project, as a session's worktree is said in its header. */
+.ca-prinsp-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-code);
+}
 .ca-prinsp-base {
   font: var(--type-code);
   color: var(--ink-2);
 }
-/* Where it stands: its review, its pills, the checks that fail, its size and its labels, then what
+/* Where it stands: its review, its pills, the checks that fail and its labels, then what
    holds back its merge, a chip's gap apart and wrapping as one lane. The failing checks and the labels keep their own
    look (Inspector.css, PrLabels.css) but not a line of their own. */
 .ca-prinsp-status {
@@ -188,106 +217,17 @@
 .ca-prinsp-status .ca-tag {
   margin-left: 0;
 }
+/* How much it changes, at the end of its tabs' line where there's room. */
 .ca-prinsp-size {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-/* The file count goes to the files. */
-.ca-prinsp-files {
-  font: inherit;
-  color: inherit;
-  text-decoration: underline dotted var(--line-strong);
-  text-underline-offset: 3px;
 }
 .ca-prinsp-files:hover {
   color: var(--ink);
-  text-decoration-color: currentColor;
-}
-/* GitHub's rendering of the description, whose words can be selected and copied. */
-.ca-prbody {
-  overflow-wrap: anywhere;
-  font: var(--type-reading);
-  color: var(--ink);
-  -webkit-user-select: text;
-  user-select: text;
-}
-.ca-prbody > :first-child {
-  margin-top: 0;
-}
-.ca-prbody > :last-child {
-  margin-bottom: 0;
-}
-.ca-prbody p,
-.ca-prbody ul,
-.ca-prbody ol,
-.ca-prbody pre,
-.ca-prbody table,
-.ca-prbody blockquote {
-  margin: 0 0 10px;
-}
-.ca-prbody h1,
-.ca-prbody h2,
-.ca-prbody h3,
-.ca-prbody h4 {
-  margin: 14px 0 6px;
-  font: var(--type-heading);
-}
-.ca-prbody ul,
-.ca-prbody ol {
-  padding-left: var(--space-5);
-}
-.ca-prbody a {
-  color: var(--unread);
-  text-decoration: none;
-}
-.ca-prbody a:hover {
-  text-decoration: underline;
-}
-.ca-prbody code {
-  padding: 1px 4px;
-  border-radius: var(--radius-xs);
-  background: var(--neutral-tint);
-  font: var(--type-code);
-}
-/* A long line of code wraps, as in a conversation (Markdown.css), rather than putting a scroll
-   bar under the block. */
-.ca-prbody pre {
-  white-space: pre-wrap;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-}
-.ca-prbody pre code {
-  padding: 0;
-  background: none;
-}
-.ca-prbody img {
-  max-width: 100%;
-  height: auto;
-  border-radius: var(--radius-sm);
-}
-/* A wide table scrolls sideways in a box of its own, as GitHub's does, and its words stay whole:
-   the description's overflow-wrap: anywhere would squeeze a column to a letter (Markdown.css). */
-.ca-prbody table {
-  display: block;
-  width: max-content;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.ca-prbody th,
-.ca-prbody td {
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  overflow-wrap: normal;
-}
-.ca-prbody blockquote {
-  padding-left: 10px;
-  border-left: 3px solid var(--line-strong);
-  color: var(--ink-2);
-}
-.ca-prbody input[type='checkbox'] {
-  margin: 0 6px 0 0;
 }
 
 /* A tip under Loading… while the description comes from GitHub (Tip.tsx). */

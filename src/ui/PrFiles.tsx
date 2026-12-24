@@ -7,7 +7,7 @@
 // diffs. ↑ ↓ pick a file, ⏎ opens or closes it, Escape clears the filter, then leaves it; while
 // it filters, the files it lists open and close together. ⌥⌘F goes to the filter where the
 // window says so (`keys`) and it's for the PR's panel or card (findKeys.ts), and so does a click
-// on the file count over the details (`FilesFinder`), each showing the tab first (`onShow`).
+// on how much the PR changes, beside its tabs (`FilesFinder`), each showing the tab first (`onShow`).
 // What's typed is kept for each PR while the window shows another. Where the PR has had commits
 // since your last review of it, a switch beside the heading shows only what changed since
 // (`SinceScope`, since.ts), which the pill beside the line over its box turns on.

@@ -18,7 +18,7 @@
 // submitted it and shows what the agent wrote (pr_agent_reviews, stubbed), the reviews of the
 // latest three reviews a click away, each with its age, and a `+` for the rest, which wrap, an
 // earlier one saying whose and when, including a second review of the same commit.
-// The file count goes to Changes. The next
+// How much it changes goes to Changes. The next
 // PR's review didn't start: its Reviews tab says why in red with
 // Try again beside it, as the line over its box does, saying why on hover; each tries it again
 // (review_pr_again). The
@@ -223,8 +223,8 @@
       check('it opens on Description, though the agent’s review waits on Reviews', shownTab() === 'Description' && hidden(auto()) && !hidden(q('.ca-prinsp [aria-label="Description"]')), shownTab());
       press(tab('Reviews'));
       await until(function () { return shownTab() === 'Reviews' && !hidden(auto()); }, 2000, 'Reviews never showed');
-      var fileCount = q('.ca-prinsp .ca-prinsp-files') || q('.ca-prinsp .ca-prinsp-size');
-      check('Changes counts its files', !!tabCount('Changes') && fileCount.textContent.indexOf(tabCount('Changes') + ' file') >= 0, tabCount('Changes') + ' / ' + fileCount.textContent);
+      var size = q('.ca-prtabs .ca-prinsp-size');
+      check('Changes counts its files, and their line says how much they change', /^\d+$/.test(tabCount('Changes')) && /^\+[\d,]+ −[\d,]+$/.test(size.textContent), tabCount('Changes') + ' / ' + size.textContent);
       var says = q('.ca-prinsp-auto-says').textContent;
       check('it says the round and its commit', says === 'Agent drafted a review of 309811a', says);
       await until(function () { return !!q('.ca-agentrev-draft'); }, 5000, 'your draft on GitHub never showed');
@@ -326,8 +326,8 @@
       await until(function () { return /^Of 309811a/.test(q('.ca-agentrev-byline').textContent); }, 3000, 'the earlier review never showed');
       check('an earlier review of the same commit says whose and when', /^Of 309811a, 3h ago, by Codex, gpt-5\.5/.test(q('.ca-agentrev-byline').textContent) && all('.ca-agentrev-comment').length === 0 && /An earlier review/.test(q('.ca-agentrev-body').textContent), q('.ca-agentrev-byline').textContent);
       press(q('.ca-prinsp .ca-prinsp-files'));
-      await until(function () { return shownTab() === 'Changes'; }, 3000, 'the file count didn’t go to Changes');
-      check('the file count goes to Changes, and its files show', !hidden(q('.ca-prinsp .ca-prfiles-sec')) && hidden(auto()), shownTab());
+      await until(function () { return shownTab() === 'Changes'; }, 3000, 'how much it changes didn’t go to Changes');
+      check('how much it changes goes to Changes, and its files show', !hidden(q('.ca-prinsp .ca-prfiles-sec')) && hidden(auto()), shownTab());
       press(tab('Description'));
       await until(function () { return shownTab() === 'Description'; }, 2000, 'Description never showed');
       check('Description shows its description', shownTab() === 'Description' && !hidden(q('.ca-prinsp [aria-label="Description"]')), shownTab());

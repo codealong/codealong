@@ -1,5 +1,5 @@
 // Checks the filter over a PR's changed files (PrFiles.tsx, prFiles.ts), on its card in the
-// waiting window: each row says the file's name, then its folder; the file count under Checks and
+// waiting window: each row says the file's name, then its folder; how much the PR changes, beside its tabs, and
 // reviews goes to the filter; words narrow the list to the paths that hold them all, marked, and
 // `-word` leaves some out; the files whose changes mention the words come after, under their own
 // heading with how many lines do; ↑ ↓ pick a file and ⏎ opens it, its code in its language's
@@ -69,7 +69,7 @@
       return wait(100);
     })
     .then(function () {
-      check('the file count goes to the filter', document.activeElement === input());
+      check('how much it changes goes to the filter', document.activeElement === input());
       return filter('team -spec');
     })
     .then(function () {
