@@ -212,6 +212,10 @@
         var r = renames().pop();
         check('⏎ renames it', r && r.key === shown.key && r.name === NAME, JSON.stringify(r));
         check('and the session stays', title() === NAME, title());
+        // The head is the window's title bar, where Tauri's drag script zooms the window on a
+        // double-click (drag.js, which goes by the nearest element that says).
+        var says = function (el) { return el.closest('[data-tauri-drag-region]').getAttribute('data-tauri-drag-region'); };
+        check('its head drags the window, but for its name', says(heading().parentNode) === 'deep' && says(heading()) === 'false', says(heading().parentNode) + ' / ' + says(heading()));
         // A double-click on its name makes it the field again; Escape leaves it.
         dblclick(heading());
         return until(field, 2000);

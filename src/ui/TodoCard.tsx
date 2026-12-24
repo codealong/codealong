@@ -52,10 +52,10 @@ export interface TodoCardCan {
    *  menu (menus.ts). */
   laneMenu: (lane: Lane) => void;
   sessionMenu: (lane: Lane, session: Session) => void;
-  /** The todo's own menu, its changes going as the card's do (`edit`), and its Start session…
-   *  the quick panel on it, as every window's is, held while a start from a card is on its way
-   *  (`start`). */
-  todoMenu: (edit: menus.TodoEdit, start: () => void) => void;
+  /** The todo's own menu, its changes going as the card's do (`edit`), its Start session… the
+   *  quick panel on it, as every window's is, held while a start from a card is on its way
+   *  (`start`), and the card's Snooze, which a narrow head hasn't room for (`snooze`). */
+  todoMenu: (can: Required<Pick<menus.TodoCan, 'edit' | 'start' | 'snooze'>>) => void;
 }
 
 // The todos a start is on its way for, whichever card asked: its card can be left and come back
@@ -168,7 +168,8 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
     return () => window.removeEventListener('keydown', onKey);
   }, [latest]);
 
-  const menu = () => can.todoMenu(edit, () => (launching.has(todo.id) ? report.info('A session is starting on it.') : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e)))));
+  const quick = () => (launching.has(todo.id) ? report.info('A session is starting on it.') : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e))));
+  const menu = () => can.todoMenu({ edit, start: quick, snooze });
 
   return (
     <div className="ca-reply ca-todocard" style={cardZoom(zoom)}>

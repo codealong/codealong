@@ -573,6 +573,9 @@ export interface TodoCan {
   reveal?: () => void;
   /** Changing its status, waiting, due date, labels and project, as far as the window can. */
   edit?: TodoEdit;
+  /** Snooze's times (snooze.ts `todoSnoozeMenu`), where a head shows it that can be too narrow for
+   *  its own Snooze (PanelHead.css). */
+  snooze?: MenuGroup;
   /** What's on the desktop, as `ref:key`, for Pin to desktop. */
   desktop?: ReadonlySet<string>;
   /** Add to board, and Remove from board on the board it's on. */
@@ -585,7 +588,7 @@ export interface TodoCan {
 }
 
 /** A todo's menu: starting a session for it, opening its session, showing it; its status,
- *  waiting, review, due date, labels and project; pinning it; copying it; archiving it; deleting
+ *  waiting and review; snoozing it, its due date, labels and project; pinning it; copying it; archiving it; deleting
  *  it. */
 export function todoMenu(t: Todo, can: TodoCan): MenuSpec {
   const { report, edit } = can;
@@ -596,7 +599,8 @@ export function todoMenu(t: Todo, can: TodoCan): MenuSpec {
       ...(s ? [{ label: `Open ${s.session.account}: ${s.session.title.slice(0, 48)}`, run: s.open }] : []),
       ...(can.reveal ? [{ label: 'Open in main window', run: can.reveal }] : []),
     ],
-    edit ? [...statusItems([t], edit), ...waitingItems([t], edit, report), ...reviewItems([t], edit), 'separator', dueItem([t], edit), ...labelsItems(t, edit), ...projectItems(t, edit)] : [],
+    edit ? [...statusItems([t], edit), ...waitingItems([t], edit, report), ...reviewItems([t], edit)] : [],
+    [...some(can.snooze), ...(edit ? [dueItem([t], edit), ...labelsItems(t, edit), ...projectItems(t, edit)] : [])],
     can.desktop ? [desktopItem('todo', t.id, can.desktop, report)] : [],
     can.boards ?? [],
     [copyPromptItem([t], report), ...some(copyItem('Copy todo ID', t.id, 'todo ID', report))],
@@ -643,7 +647,7 @@ export function scheduleMenu(s: Pick<Schedule, 'id' | 'name' | 'paused'>, can: S
 
 /** The todo panel's ⋯ menu: what the panel has no control for, and `snooze`, which a narrow panel's
  *  head hasn't room for (PanelHead.css). */
-export function todoPanelMenu(t: Todo, can: Pick<TodoCan, 'report' | 'edit' | 'archive' | 'remove'> & { snooze?: MenuGroup }): MenuSpec {
+export function todoPanelMenu(t: Todo, can: Pick<TodoCan, 'report' | 'edit' | 'snooze' | 'archive' | 'remove'>): MenuSpec {
   const { report, edit } = can;
   return sections(
     some(can.snooze),

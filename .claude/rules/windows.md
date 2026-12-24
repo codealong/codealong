@@ -151,7 +151,7 @@ links macOS opens with it) is in `tauri.md`.
   tao's `traffic_light_position(x, y)` moves the close button to x and their middle to y − 2, and
   does it again on every redraw (`inset_traffic_lights`; measured in a plain AppKit window on
   2026-10-07). The page draws under them and gets the clicks there but on the buttons, so it
-  drags the window itself (`data-tauri-drag-region`): `waiting.rs`, `src/ui/SessionPanel.css`
+  drags the window itself (`data-tauri-drag-region`): `waiting.rs`, `src/ui/PanelHead.css`
   (`.is-titlebar`), `src/ui/MainBar.tsx` (`ca-win-bar`).
 - The peek: hover shows it without the keyboard, a click gives it the keyboard, it watches the
   pointer to close, keeps a thin margin on the bar's side, and is dragged from the engine:

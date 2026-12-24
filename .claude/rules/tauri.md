@@ -49,7 +49,10 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
   slow goes through `app_commands.rs` (`blocking`, which says why; tauri-macros 2.6), and errors go to a
   window as `util::words`.
 - Transparent windows need `macOSPrivateApi` in tauri.conf.json and the `macos-private-api`
-  feature. `data-tauri-drag-region="deep"` drags from anywhere inside except controls.
+  feature. `data-tauri-drag-region="deep"` drags from anywhere inside except controls, and a
+  double-click there zooms the window (its `drag.js`): what takes a double-click of its
+  own says `"false"` there (SessionHeader.tsx `SessionName`), unless its tag, role or `tabindex`
+  makes it a control.
 - The menu bar item is Tauri's tray (tauri 2.13.0, tray-icon 0.27.0): `menubar.rs` (module
   header). Its calls wait for the main thread when made from another. tray-icon draws an image at
   its pixels over the scale it's given, at most 22 points tall (0.25 drew every image 18 points

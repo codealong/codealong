@@ -35,7 +35,6 @@
 
   say('card head check: waiting for a card');
   until(function () { return head() && q('.is-more', head()); }, 20000, 'no head over a session or a PR')
-    .then(function () { return wait(300); })
     .then(async function () {
       var root = q('.ca-waiting');
       var widths = [1100, 960, 820, 760, 700, 640, 580, 520];
@@ -44,7 +43,6 @@
       var least = 99;
       for (var i = 0; i < widths.length && !wrong; i++) {
         root.style.width = widths[i] + 'px';
-        await wait(120);
         wrong = standing(head());
         most = Math.max(most, icons(head()).length);
         least = Math.min(least, icons(head()).length);
@@ -52,7 +50,6 @@
       }
       if (!wrong) check('from ' + widths[0] + ' to ' + widths[widths.length - 1] + 'px the head is one line, its name with room, icons going as it narrows', least < most, least + ' to ' + most + ' icons');
       root.style.width = '';
-      await wait(120);
 
       var name = q('.ca-panelhead-name > h3', head()).getBoundingClientRect();
       var next = head().nextElementSibling;

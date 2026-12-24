@@ -12,6 +12,7 @@ import { openLabel } from './open';
 import { noteVoice } from './listening';
 import { setPlatform } from './platform';
 import type { Report } from './report';
+import { todoSnoozeMenu } from './snooze';
 import { rememberResumed, resumedIn } from './start';
 import { startAccountsNow } from './startAccounts';
 import * as fx from './testing/fixtures';
@@ -1792,6 +1793,21 @@ describe('the todo menus', () => {
     const back = todoMenu({ ...t, review: { note: '', since: 1 } }, { report, start: noop, edit });
     pick(back, 'Back to in progress');
     expect(ops[ops.length - 1]).toEqual({ op: 'update', id: 't1', patch: { review: null } });
+  });
+
+  it('has the Snooze of the head it’s dropped from, which a narrow one hasn’t room for', () => {
+    const t = fx.todo();
+    const { edit } = editing([t]);
+    const snooze = todoSnoozeMenu(t, Date.now(), noop);
+    const menu = todoMenu(t, { report, start: noop, edit, snooze });
+    expect(labels(menu).slice(labels(menu).indexOf('Snooze ›') - 1)).toEqual(['-', 'Snooze ›', 'Due date ›', 'Labels ›', 'Move to project ›', '-', 'Copy as prompt', 'Copy todo ID', '-', 'Archive todo']);
+    // The panel's ⋯ in the main window leads with it.
+    expect(labels(todoPanelMenu(t, { report, snooze })).slice(0, 2)).toEqual(['Snooze ›', '-']);
+    // Snoozed already, it can be woken there.
+    const asleep = { ...t, snoozedUntil: Date.now() + 3_600_000 };
+    const woken = todoMenu(asleep, { report, start: noop, edit, snooze: todoSnoozeMenu(asleep, Date.now(), noop) });
+    const group = labels(woken).find((l) => l.startsWith('Snoozed until')) ?? '';
+    expect(labels(submenu(woken, group.replace(' ›', '')))).toContain('Wake now');
   });
 
   it('leaves out what a window can’t change: a desktop card has its status and due date', () => {
