@@ -264,8 +264,6 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
 
 export interface BotAskOverProps {
   bot: BotItem | undefined;
-  /** Fallback bot when `bot` isn't passed separately (e.g. `header.bot` in the main panel). */
-  fallbackBot?: BotItem;
   /** The session shown, or omitted/null in `BotPanel` when the bot has no current session. */
   session?: Session | null;
   now?: number;
@@ -280,8 +278,7 @@ export interface BotAskOverProps {
 /** Docked open-asks tray over a bot's composer while the bot has one or more open asks:
  *  renders in the Main Window (with or without a current session), Waiting Window, Notch, and Peek,
  *  and over a bot's face on the desktop. */
-export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, compact = false, keys = false, choicesOnly = false, onWrite }: BotAskOverProps) {
-  const bot = directBot ?? fallbackBot;
+export function BotAskOver({ bot, session, now = 0, compact = false, keys = false, choicesOnly = false, onWrite }: BotAskOverProps) {
   const botId = bot?.id ?? '';
   const ui = useBotAskUi(botId);
   const [closedKeys, setClosedKeys] = useState<string[]>([]);

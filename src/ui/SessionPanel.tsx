@@ -46,7 +46,7 @@ import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
-import type { BotItem, Sent, Session, TerminalGlance } from '../types';
+import type { Sent, Session, TerminalGlance } from '../types';
 import type { Report } from '../report';
 import type { WaitingRun } from '../schedules';
 import { WaitingRuns } from './WaitingRuns';
@@ -129,9 +129,6 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** What waits for its turn to end (schedules.ts `waitingRunsFor`), under its conversation with
    *  Send now and Drop (WaitingRuns.tsx), where the window reports what came of them. */
   waiting?: readonly WaitingRun[];
-  /** The bot whose session it is, where a card shows it (the notch, the waiting window, the peek):
-   *  its question to you, while it's open, goes over the box (BotAsk.tsx). */
-  botAsk?: BotItem;
   /** The bot still takes answers, but the session taking over its conversation hasn't arrived. */
   reconnecting?: boolean;
   report?: Report;
@@ -602,7 +599,7 @@ function OverBox({ session, copy, now, snooze, onShow }: { session: Session; cop
   return <SnoozeSuggestion session={session} snooze={snooze} now={now} />;
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, reconnecting, report, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, reconnecting, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -749,7 +746,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
                 moves={ownActions?.moveAccounts}
                 onMove={copy ? undefined : ask}
                 onFollowMove={ownActions?.followMove}
-                docked={answersHere(copy, device, away) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+                docked={answersHere(copy, device, away) ? <BotAskOver bot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
                 above={<OverBox session={s} copy={copy} now={now} snooze={acts?.snooze} onShow={header.onShowSession} />}
               />
             </RunContext.Provider>
