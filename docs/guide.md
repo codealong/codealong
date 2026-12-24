@@ -2293,8 +2293,9 @@ without being verified. Another account of the same provider is never tried. Onl
 reviewer Settings names may start on are (its routing group's members, or any for Auto), by the
 group's own order and its boundary group's rules, and only one that can start a review now, signed
 in and with room. The provider is the company that makes the model: a member that runs Antigravity
-on a Claude model is Anthropic's, as Claude Code is, and one whose model can't be told (a Cursor or
-OpenCode account in the group with no model named) isn't taken for another's. With no such account,
+on a Claude model is Anthropic's, as Claude Code is, and one whose model can't be told (a Cursor
+account with no model named in the group, or any OpenCode one, which Codealong starts on its own
+model) isn't taken for another's. With no such account,
 that PR's automatic reviews pause, and go on once there is one, once you have the same reviewer
 review it yourself, or with the setting off. The PR's card says who flagged it and since when, and
 who reviews it now or that it's paused. Your other PRs are reviewed as before, by the provider that

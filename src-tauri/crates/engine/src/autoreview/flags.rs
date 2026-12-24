@@ -188,13 +188,14 @@ pub(super) fn beside(note: Option<String>, flagged: Option<&str>) -> Option<Stri
     note.filter(|n| flagged.is_none() || !n.ends_with(CUT_OFF))
 }
 
-/// Whether account `a` on `model` (its own for none) is another provider's than all of `without`.
-/// One whose provider can't be told (a Cursor or OpenCode account whose model isn't named) isn't:
+/// Whether account `a` on `model` (its own for none, and where its harness takes none from Codealong,
+/// which would start it on its own all the same) is another provider's than all of `without`. One
+/// whose provider can't be told (a Cursor account whose model isn't named, any OpenCode one) isn't:
 /// it may well be the one that flagged the review.
 fn another(a: &AccountCfg, model: Option<&str>, without: &[String]) -> bool {
     let Some(h) = crate::harness::of(a) else { return false };
-    let own = || h.default_model(a);
-    without.is_empty() || provider_of(h.harness(), model.map(String::from).or_else(own).as_deref()).is_some_and(|p| !without.iter().any(|o| o.is_empty() || o == p))
+    let runs = model.filter(|_| h.takes_model()).map(String::from).or_else(|| h.default_model(a));
+    without.is_empty() || provider_of(h.harness(), runs.as_deref()).is_some_and(|p| !without.iter().any(|o| o.is_empty() || o == p))
 }
 
 /// Whether an account can start a review where `[reviews] start` says now.
@@ -301,8 +302,10 @@ mod tests {
     /// Once the branch has held still long enough for another round (`own::quiet_ms`).
     const LATER: i64 = NOW + HOUR;
 
+    /// Its command is a wrapper of yours, which is never looked for (`harness::missing_program`): it
+    /// can start sessions whatever is installed here.
     fn account(name: &str, harness: &str) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: harness.into(), home: format!("/Users/me/.{name}"), command: Some(harness.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+        AccountCfg { name: name.into(), harness: harness.into(), home: format!("/Users/me/.{name}"), command: Some(format!("my-{harness}")), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     /// The accounts of `members` (`name`, `harness`, the group's model for it), in the group
@@ -481,6 +484,9 @@ mod tests {
         assert_eq!(take(&cfg, "reviewers", &[""]), None, "one that can't be told could be any of them");
         // A harness that runs others' models, with none named, may run the flagged one's.
         let cfg = config(&[("codex", "codex", ""), ("cursor", "cursor", "")]);
+        assert_eq!(take(&cfg, "reviewers", &["OpenAI"]), None);
+        // So may one Codealong starts on no model, whatever the group names for it.
+        let cfg = config(&[("codex", "codex", ""), ("opencode", "opencode", "gemini-4-neon-xhigh")]);
         assert_eq!(take(&cfg, "reviewers", &["OpenAI"]), None);
         // An account outside the group is never one, nor any other where Settings names one.
         let mut cfg = config(&[("codex", "codex", "")]);
