@@ -518,11 +518,16 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   loaded ("thread … already has an active writer"), nor one codex-acp holds for a session
   Codealong runs, even after its `session/close`; codex-acp's `session/delete` archives it
   through its own app-server and lets go of it (`codex/mod.rs` `archive`, `acp::delete_held`;
-  checked 2026-10-11). codex-acp's `session/close` is a `thread/unsubscribe`: 0.169's app-server
-  unloads a thread 60 s after its last subscriber lets go (`thread/closed`), stopping its MCP
-  servers and deleting its `thread-writer-locks/<id>.lock`, and only then may another app-server
-  archive it; `thread/archive` from the server that has it loaded unloads it at once (checked
-  2026-12-08 on a made-up CODEX_HOME). Each loaded thread runs its own copy of every MCP server
+  checked 2026-10-11). codex-acp's `session/close` is a `thread/unsubscribe`: by default Codex's
+  app-server unloads a thread 60 s after its last subscriber lets go (`thread/closed`), stopping its
+  MCP servers and deleting its `thread-writer-locks/<id>.lock`, and only then may another app-server
+  archive or resume it; `thread/archive` from the server that has it loaded unloads it at once
+  (checked 2026-12-08 on 0.169 on a made-up CODEX_HOME). Starting `codex-acp` (2.14.1, `@openai/codex`
+  0.177.3) with `CODEX_CONFIG={"thread_unload_delay_secs":0}` forwards that per-thread override into
+  `thread/start`, `thread/resume`, and `thread/fork` (overriding `config.toml`), so `session/close`
+  unloads the thread and deletes `thread-writer-locks/<id>.lock` in ~50–200 ms while `codex-acp`
+  stays running for other sessions (`codex/mod.rs` `Acp::launch`, `Acp::holds_lock_after_close`,
+  `Acp::session_lock_file`; checked 2026-12-24 on a made-up CODEX_HOME). Each loaded thread runs its own copy of every MCP server
   config.toml lists, children of the app-server in the thread's folder with none of its
   environment, which live as long as the thread stays loaded.
 - codex-acp (1.13.1, and 2.13.0 still, checked 2026-12-08) names a new session itself: after its

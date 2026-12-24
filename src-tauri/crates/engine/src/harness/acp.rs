@@ -4,7 +4,7 @@
 //! acp.rs branches on which harness it is. What only some adapters need has a default here
 //! rather than on `Adapter`, which every harness carries.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -16,11 +16,30 @@ pub trait Acp: Sync {
     /// own `acp` in config.toml comes before this.
     fn launch(&self, account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String>;
 
+    /// Launch-time configuration `launch` passes to a managed adapter (Codex's
+    /// `CODEX_CONFIG={"thread_unload_delay_secs":0}`), folded into `Agent::told` so an adapter
+    /// started by an earlier build without it is marked stale and retired once idle
+    /// (`acp/start_mode.rs`). None for harnesses without launch-level config.
+    fn launch_stamp(&self) -> Option<Value> {
+        None
+    }
+
     /// Whether a session the adapter picked up still holds its on-disk lock after
     /// `session/close`, so another terminal or its app can't take it over while the adapter
-    /// process keeps running (`acp::release`).
-    fn holds_lock_after_close(&self) -> bool {
+    /// process keeps running (`acp::release`). Receives the running adapter's `told` stamp and
+    /// managed package stamp so harnesses whose unlock depends on launch config and package
+    /// versions (Codex) stay conservative for pre-handover, custom, or older adapters.
+    fn holds_lock_after_close(&self, _told: Option<&Value>, _packages: Option<&str>) -> bool {
         false
+    }
+
+    /// Path to the on-disk writer lock that an adapter frees asynchronously right after
+    /// `session/close` returns (Codex's `<CODEX_HOME>/thread-writer-locks/<id>.lock`), so
+    /// `acp::release` and `acp::close` wait for the exclusive lock to drop before handing the
+    /// session off to a terminal or app (`start::switch_place`). None when `session/close` is
+    /// synchronous or the harness uses no per-session lock file.
+    fn session_lock_file(&self, _home: &Path, _id: &str) -> Option<PathBuf> {
+        None
     }
 
     /// How long the adapter may sit unused before it's retired (`acp::spawn_idle_retirer`), for

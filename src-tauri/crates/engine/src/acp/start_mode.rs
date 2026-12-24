@@ -22,14 +22,27 @@ use crate::model::{Harness, ModeKind};
 
 /// What Codealong tells an adapter of `harness`, which it goes by for as long as it runs
 /// (`Agent::told`): its `initialize`'s `clientCapabilities`, with the `_meta` every session it
-/// opens carries (`with_session_meta`) where its harness gives one, so an adapter started by a
-/// build that opened sessions otherwise is restarted once it's idle and its sessions are opened
-/// again as this build opens them.
-pub(super) fn told_for(harness: Option<Harness>) -> Value {
+/// opens carries (`with_session_meta`) where its harness gives one, and for a managed launch
+/// (`launched`, i.e. `Acp::launch` ran rather than a custom `acp` command) its harness's
+/// `Acp::launch_stamp`, so an adapter started by a build that launched or opened sessions
+/// otherwise is restarted once it's idle.
+pub(super) fn told_for(harness: Option<Harness>, launched: bool) -> Value {
     let caps = client_capabilities();
-    match harness.and_then(|h| super::slot::above().acp(h).and_then(|a| a.session_meta())) {
-        Some(sessions) => serde_json::json!({ "clientCapabilities": caps, "sessions": sessions }),
-        None => caps,
+    let sessions = harness.and_then(|h| super::slot::above().acp(h).and_then(|a| a.session_meta()));
+    let launch = launched.then(|| harness.and_then(|h| super::slot::above().acp(h).and_then(|a| a.launch_stamp()))).flatten();
+    match (sessions, launch) {
+        (None, None) => caps,
+        (sessions, launch) => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("clientCapabilities".into(), caps);
+            if let Some(s) = sessions {
+                obj.insert("sessions".into(), s);
+            }
+            if let Some(l) = launch {
+                obj.insert("launch".into(), l);
+            }
+            Value::Object(obj)
+        }
     }
 }
 

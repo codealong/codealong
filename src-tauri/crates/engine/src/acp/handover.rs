@@ -799,7 +799,7 @@ impl Agent {
 
     /// Whether this adapter was told otherwise than this build tells one (`start_mode::told_for`).
     pub(super) fn caps_stale(&self) -> bool {
-        self.told.as_ref() != Some(&super::start_mode::told_for(self.who.as_ref().map(|(harness, _)| *harness)))
+        self.told.as_ref() != Some(&super::start_mode::told_for(self.who.as_ref().map(|(harness, _)| *harness), self.packages.is_some()))
     }
 
     /// Whether this adapter was launched on an older managed npm package stamp.
@@ -1526,7 +1526,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
             unreattached.push((h.account, std::mem::take(&mut h.sessions), snap));
             continue;
         }
-        let stale_told = h.told.as_ref() != Some(&super::start_mode::told_for(h.who.as_ref().map(|(harness, _)| *harness)));
+        let stale_told = h.told.as_ref() != Some(&super::start_mode::told_for(h.who.as_ref().map(|(harness, _)| *harness), h.packages.is_some()));
         let stale_packages = h.packages.as_deref().is_some_and(|was| was != expected_packages);
         if stale_told || stale_packages {
             let reason = if stale_told {
@@ -3234,7 +3234,7 @@ done
         handed[0].packages = Some(super::super::package_stamp());
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
         // As this build tells a Claude Code adapter, so it's taken over rather than restarted.
-        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude)));
+        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude), true));
         assert!(handed[0].sessions[0].priority_next.is_empty(), "priority_next must stay empty on wire so PR #367 rollback doesn't double-dispatch");
         assert_eq!(handed[0].sessions[0].priority_next_ids, vec![prio.id.clone()]);
         let (stdin_fd, stdout_fd, lifeline_fd) = (handed[0].stdin_fd, handed[0].stdout_fd, handed[0].lifeline_fd);
@@ -3334,7 +3334,7 @@ done
         handed[0].packages = Some("@agentclientprotocol/claude-agent-acp@0.63.0".into());
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
         // As this build tells a Claude Code adapter, so it's taken over rather than restarted.
-        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude)));
+        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude), true));
         state().sessions.remove(&key);
         drop(ag);
 
