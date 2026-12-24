@@ -62,7 +62,7 @@ export function usePrAsks(pr: PrItem, report: Report, onLeft?: AsksLeft): PrAsks
     if (!text || posting) return;
     setError('');
     setPosting(ask.id);
-    teamAskReply(ask.id, text)
+    teamAskReply(ask.id, pr.key, text)
       .then(
         () => {
           setAway((a) => [...a, ask.id]);

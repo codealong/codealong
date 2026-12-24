@@ -41,7 +41,7 @@ describe('a PR’s box with a bot’s draft of a reply over it', () => {
     expect(b.filled()).toEqual(['Post reply']);
     expect(b.note()).toContain('⌥⌘⏎ posts the draft reply');
     await b.comment();
-    expect(engine.sent('team_ask_reply')).toEqual([{ id: 'q1', text: DRAFT }]);
+    expect(engine.sent('team_ask_reply')).toEqual([{ id: 'q1', pr: 'northwind/shop#1', text: DRAFT }]);
     expect(engine.sent('review_pr')).toEqual([]);
   });
 

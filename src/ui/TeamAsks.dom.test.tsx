@@ -77,12 +77,12 @@ describe('what a teammate’s agent asks about a PR', () => {
   it('shows a bot’s draft as it would be posted, its note apart, and posts just those words', async () => {
     const sent: unknown[] = [];
     engine.answer('team_ask_reply', (args: unknown) => void sent.push(args));
-    const s = shown({ number: 12, teamAsks: [ask({ draft: draft({ note: 'I couldn’t check the provider’s docs.' }) })] });
+    const s = shown({ key: 'northwind/shop#12', number: 12, teamAsks: [ask({ draft: draft({ note: 'I couldn’t check the provider’s docs.' }) })] });
     expect(s.el.querySelector('.ca-teamask-draft .ca-teamask-text')?.textContent).toBe('Five is on purpose: `retry.rs` stops at the hour.');
     expect(s.el.querySelector('.ca-teamask-note')?.textContent).toBe('Only for you: I couldn’t check the provider’s docs.');
     expect(s.button('Answer')).toBeUndefined();
     await s.press('Post reply');
-    expect(sent).toEqual([{ id: 'q1', text: 'Five is on purpose: `retry.rs` stops at the hour.' }]);
+    expect(sent).toEqual([{ id: 'q1', pr: 'northwind/shop#12', text: 'Five is on purpose: `retry.rs` stops at the hour.' }]);
     expect(s.words()).toEqual([]);
     expect(s.onDone).toHaveBeenCalledExactlyOnceWith('commented on');
     expect(s.report.info).toHaveBeenCalledWith('Replied to Sam’s agent on #12.');

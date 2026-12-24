@@ -177,6 +177,13 @@ fn named<'a>(open: &'a Open, id: &str) -> Result<(&'a String, &'a TeamAsk)> {
         .ok_or_else(|| anyhow!("No question {id} waits on your user: it's been answered, put away or asked anew. There's nothing to draft."))
 }
 
+/// The open question `id` on PR `pr`, the one your window showed it on: its id is its sender's to
+/// say, and unique only in its own team, so by that alone a reply could go to another PR.
+fn asked_on<'a>(open: &'a Open, pr: &str, id: &str) -> Result<&'a TeamAsk> {
+    open.asks.get(&pr_key(pr)).and_then(|asks| asks.iter().find(|a| a.id == id))
+        .ok_or_else(|| anyhow!("That question has been answered or put away."))
+}
+
 /// Whether a draft says something, and no more than you'd read.
 fn check(text: &str, note: &str) -> Result<()> {
     ensure!(!text.is_empty() || !note.is_empty(), "Give the reply to post as the text, or a note on why there's none.");
@@ -247,21 +254,19 @@ fn write(owned: &HashMap<String, crate::model::SessionBot>, caller: Option<&str>
     Ok(())
 }
 
-/// Posts `text`, a draft as your window showed it, as your comment on the PR question `id` is
-/// about, which answers that question. One at a time for a question, whatever windows show it.
-pub fn reply(engine: &Handle, id: &str, text: &str) -> Result<()> {
+/// Posts `text`, a draft as your window showed it under question `id` on PR `pr`, as your comment
+/// there, which answers that question. One at a time for a question, whatever windows show it.
+pub fn reply(engine: &Handle, id: &str, pr: &str, text: &str) -> Result<()> {
     let text = text.trim();
     ensure!(!text.is_empty(), "There's nothing to post.");
     let s = started(engine)?;
-    let (project, pr) = {
+    let project = {
         let mut state = s.lock();
-        let open = s.asked_now(&state.local);
-        let (pr, ask) = open.asks.iter().find_map(|(pr, asks)| asks.iter().find(|a| a.id == id).map(|a| (pr, a)))
-            .ok_or_else(|| anyhow!("That question has been answered or put away."))?;
+        let project = asked_on(&s.asked_now(&state.local), pr, id)?.project.clone();
         ensure!(state.posting.insert(id.to_string()), "Your reply is on its way.");
-        (ask.project.clone(), pr.clone())
+        project
     };
-    let sent = requests::parts(&pr).and_then(|(slug, number)| crate::github::comment(slug, number, text));
+    let sent = requests::parts(pr).and_then(|(slug, number)| crate::github::comment(slug, number, text));
     let mut state = s.lock();
     state.posting.remove(id);
     let url = sent?;
@@ -435,6 +440,19 @@ mod tests {
         assert_eq!(named(&open, "000000000002").unwrap().1.id, id(2));
         assert!(named(&open, "0000").is_err(), "too short to say which");
         assert!(named(&open, "999999999999").unwrap_err().to_string().contains("answered"));
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_pr_its_question_was_shown_on_though_another_teams_has_its_id() {
+        let mut l = local(1);
+        let mut other = l.rooms["Kestrel"].clone();
+        other.direct[0].post.link = Some(TeamTopic::Pull { repo: "northwind/ledger".into(), number: 9 });
+        l.rooms.insert("Atlas".into(), other);
+        let open = requests::all(&l, &Board::default(), NOW);
+        assert_eq!(asked_on(&open, "Northwind/Shop#1", &id(1)).unwrap().project, "Kestrel");
+        assert_eq!(asked_on(&open, "northwind/ledger#9", &id(1)).unwrap().project, "Atlas");
+        assert!(asked_on(&open, "northwind/shop#2", &id(1)).is_err(), "asked on neither");
+        assert!(asked_on(&open, "northwind/shop#1", &id(2)).is_err());
     }
 
     #[test]

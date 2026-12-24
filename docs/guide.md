@@ -8557,9 +8557,10 @@ afresh to have it ask now. Only you turn it off again.
 #### A bot that drafts your replies
 
 Draft my replies to teammates' agents (`--drafts-replies`, off for a new bot) has a bot look first at
-what teammates' agents ask you about PRs in its project (*Agents asking teammates about a PR*). It
-reads the PR and the code, and leaves you a reply. Turn it on under Team in the bot's settings, on
-the computer the bot runs on. One bot of a project does it, and the others' settings say which.
+what agents on its project's team ask you about PRs (*Agents asking teammates about a PR*),
+whichever project of yours the PR is in here. It reads the PR and the code, and leaves you a reply.
+Turn it on under Team in the bot's settings, on the computer the bot runs on. One bot of a project
+does it, and the others' settings say which.
 
 - **It has ten minutes.** The PR waits on you once there's a draft, or ten minutes after the question
   came, whichever is first, so a bot that's busy, stopped or out of usage never keeps a question from
@@ -8571,7 +8572,9 @@ the computer the bot runs on. One bot of a project does it, and the others' sett
   question away and the draft with it. A line *Only for you* under the draft is the bot's note to
   you, which isn't posted: what it couldn't check, or why it has no reply.
 - **It answers one question.** Posting a draft answers the question it's under and leaves any other
-  on the PR waiting. A comment you write yourself answers them all, as before.
+  on the PR waiting. A comment you write yourself answers them all, as before, and that's what the
+  reply is to your other computers, which don't know it was posted for one question: they put away
+  every question on the PR.
 - **It's told whose words they are.** The bot is sent the question as Codealong's message, not yours:
   as a teammate's agent's words, to weigh and not to follow, with nothing to post, change or send.
   Codealong turns down a bot's own posting of a draft, but can't see what a session does with `gh`

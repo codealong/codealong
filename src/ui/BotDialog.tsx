@@ -570,7 +570,7 @@ function DraftsReplies({ draft, setDraft, project, other, linked }: DraftsReplie
   const on = !!draft.draftsReplies && !!project;
   const cannot = linked ? 'Change it on the computer the bot runs on.' : !project ? 'It drafts them for its project: pick a worktree in a project first.' : other && !on ? `${other} drafts them for ${project}. Turn that off first.` : null;
   return (
-    <label className="ca-check" title={cannot ?? `When a teammate’s agent asks you about a PR in ${project}, it gets the question first and drafts a reply. Only you post it.`}>
+    <label className="ca-check" title={cannot ?? `When an agent on ${project}’s team asks you about a PR, it gets the question first and drafts a reply. Only you post it.`}>
       <CheckBox checked={on} disabled={!!cannot} onChange={(draftsReplies) => setDraft({ ...draft, draftsReplies })} />
       <span>Draft my replies to teammates’ agents</span>
     </label>
