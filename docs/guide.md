@@ -1809,7 +1809,7 @@ with the session's own menu, Close among it (⌃⌘W, which closes its terminal,
 background job where the session is one; the conversation stays, to go on with later); and Next
 (⌘]), with how many wait on you after this one, its tooltip saying which goes next. One that doesn't
 apply to the session shown is dimmed in its place. For a PR's primary session, once the PR is ready
-to merge, there's a green Merge and done (⇧⌘M) too. Double-click the name to rename it.
+to merge, Merge and done (⇧⌘M) is the first of them. Double-click the name to rename it.
 
 Beside the name goes how the last one went (*Release notes: sent*, or why a message didn't go), with
 nothing under it moving for it, and cut short where the name needs the room, all of it under the
