@@ -46,9 +46,9 @@ the browser checks for a change to the UI, and the engine's on macOS and Linux) 
 pass, so the commit being released has a run that passed, its `merge_group` one, unless it got
 there another way, as the last release's version commit did. That run passes without macOS's
 tests when GitHub had no runner for them (its `engine (macOS)` job is cancelled), and CI runs
-them on `main` within the half hour or as soon as there is one: `scripts/macos-owed.sh`, in a
+them on `main` after a later landing, once there is one: `scripts/macos-owed.sh`, in a
 checkout at the commit, prints why while they're still owed. The queue's own `push` run on a
-commit checks nothing and says nothing of it. The browser checks a release goes by
+commit checks nothing but those, when they're owed. The browser checks a release goes by
 (`checks.yml`) run on `main` after what lands, a run covering everything landed when it
 started, so the last one may be of an older commit, or still going. The commit
 a run checked is in the name of its `tested-<commit>` artifact, not the commit it's listed
