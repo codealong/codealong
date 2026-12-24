@@ -1,12 +1,13 @@
-/* The head of a panel in the main window (PanelHead.tsx), as tall as the head of the list beside it
+/* The head of a panel in the main window (PanelHead.tsx), level with the head of the list beside it
    (ListBar.css), on the same sheet with nothing drawn between it and what's under it: its mark and
-   title, then what's commonly done to it as icons that say their keys, its menu, and the way on. */
+   title, then what's commonly done to it as icons that say their keys, its menu, and the way on. It
+   ends short of the list's, so what's under it comes close under the title it belongs to. */
 .ca-reply-queue.ca-panelhead {
   container: panelhead / inline-size;
-  height: var(--head-h);
+  height: calc(var(--head-h) - var(--space-2));
   box-sizing: border-box;
   gap: var(--space-2);
-  padding: 0 var(--space-3) 0 var(--space-4);
+  padding: var(--space-2) var(--space-3) 0 var(--space-4);
   border-bottom: 0;
   background: transparent;
 }
@@ -51,8 +52,12 @@
   color: var(--ink);
   font: var(--type-heading-xl);
 }
-/* Under the title, in what the head has left there, so the title stays on its line: how the last one
-   went, or what's to know at a glance. */
+/* Under the title, how the last one went, or what's to know at a glance: the head is a line taller
+   for it, below, so the title stays where it is. */
+.ca-reply-queue.ca-panelhead:has(> .ca-panelhead-who > :is(.ca-reply-queue-note, .ca-panelhead-under)) {
+  height: calc(var(--head-h) + var(--space-2));
+  padding-bottom: var(--space-4);
+}
 .ca-panelhead-who > :is(.ca-reply-queue-note, .ca-panelhead-under) {
   position: absolute;
   top: 100%;
@@ -262,8 +267,8 @@
 .ca-panelhead + .ca-insp-body {
   padding-top: 0;
 }
-/* A bot's face and the status under its name come down nearly to the head's foot. */
-.ca-panelhead:has(.ca-botmark) + .ca-sessinsp-head {
+/* A bot's face comes down to the head's foot, where nothing under its name has made that lower. */
+.ca-panelhead:has(.ca-botmark):not(:has(.ca-panelhead-under, .ca-panelhead-who > .ca-reply-queue-note)) + .ca-sessinsp-head {
   padding-top: var(--space-2);
 }
 .is-named {

@@ -160,6 +160,12 @@
   grid-row: 1;
   grid-column: 1;
 }
+/* Clear of the head's keys where those are under its icons, as a session's are. */
+@container prhead (max-width: 776px) {
+  .is-named > .ca-prinsp-tools {
+    margin: 3px 0 -3px;
+  }
+}
 .ca-prinsp-tools > .ca-merge-acts {
   order: 0;
   flex: 0 1 auto;
@@ -172,6 +178,7 @@
   .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > :nth-child(2)) + * {
     grid-row: auto;
     grid-column: 1 / -1;
+    margin-bottom: 0;
   }
   .ca-prinsp-tools:has(> .ca-merge-acts > :nth-child(2)) > .ca-merge-acts {
     margin-right: auto;
@@ -182,6 +189,7 @@
   .is-named > .ca-prinsp-tools:has(> .ca-merge-acts > *) + * {
     grid-row: auto;
     grid-column: 1 / -1;
+    margin-bottom: 0;
   }
   .is-named > .ca-prinsp-tools > .ca-merge-acts {
     margin-right: auto;

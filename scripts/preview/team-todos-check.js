@@ -39,7 +39,7 @@
   check('the team’s todos are Todo’s: Todo lit, and no Todos or Planning under Team', lit() === 'Todo' &&
     !all('.ca-side .ca-team-sub').some(function (b) {return /Todos|Planning/.test(b.textContent);}));
   // One row, as the head of every list and panel is (ListBar.css, PanelHead.css).
-  check('the team’s bar is as tall as every list’s', bar.getBoundingClientRect().height === 60, String(bar.getBoundingClientRect().height));
+  check('the team’s bar is as tall as every list’s', bar.getBoundingClientRect().height === 52, String(bar.getBoundingClientRect().height));
   check('wide Team toolbar keeps both filters beside the switch, on the right', filtersFit(false));
   for (var width of [500, 450]) {
     list.style.flex = '0 0 ' + width + 'px';
@@ -142,7 +142,7 @@
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
   var personal = q('.ca-listbar');
   check('Mine has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
-  check('its bar is as tall as every list’s', personal.getBoundingClientRect().height === 60, String(personal.getBoundingClientRect().height));
+  check('its bar is as tall as every list’s', personal.getBoundingClientRect().height === 52, String(personal.getBoundingClientRect().height));
   var gap = personal.querySelector('[aria-label="Whose todos"]').getBoundingClientRect().left - personal.querySelector('.ca-listbar-add').getBoundingClientRect().right;
   check('New todo is right before the switch', gap >= 0 && gap <= 16, gap + 'px between');
   check('Mine is the one picked', q('[aria-label="Whose todos"] [aria-pressed="true"]').textContent === 'Mine');

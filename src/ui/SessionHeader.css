@@ -76,6 +76,13 @@
   grid-row: 1;
   grid-column: 1;
 }
+/* Where the head's keys are under its icons (PanelHead.css), they keep clear of those, and what's
+   beside and under them stays where it is. */
+@container sessionhead (max-width: 776px) {
+  .is-named > .ca-sessinsp-tools {
+    margin: 3px 0 -3px;
+  }
+}
 @container sessionhead (max-width: 540px) {
   .is-named .ca-sessinsp-tools .ca-split-main > span {
     position: absolute;
@@ -85,11 +92,15 @@
   }
 }
 /* In a panel narrower than any opens, half a line hasn't room for them all: they have one of their
-   own, over the rest. */
+   own, under the rest, so what came of a session still hangs from its title. */
 @container sessionhead (max-width: 360px) {
-  .is-named > .ca-sessinsp-tools,
-  .is-named > .ca-sessinsp-tools + * {
+  .is-named > .ca-sessinsp-tools {
+    order: 1;
     grid-row: auto;
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .is-named > .ca-sessinsp-tools + * {
     grid-column: 1 / -1;
   }
 }

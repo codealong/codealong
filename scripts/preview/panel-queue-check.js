@@ -67,16 +67,18 @@
   var box = function () { return document.querySelector('.ca-sessinsp .ca-composer textarea'); };
   var row = function (i) { return document.getElementById('row-' + picked[i].lane + '::' + picked[i].key); };
   var on = function (name) { return until(function () { return title() === name; }, 3000).catch(function () {}); };
-  // How the head is laid out (PanelHead.css): its buttons in the middle of it, whatever it says,
-  // which goes under the title, in the head, and clear of the buttons.
+  // How the head is laid out (PanelHead.css): its title and buttons level with the page's title,
+  // whatever it says, which goes under the title, in the head, and clear of the buttons.
   var laidOut = function () {
     var s = q('.ca-sessinsp .ca-panelhead');
     if (!s) return 'no head';
     var head = s.getBoundingClientRect();
     var keys = q('.ca-hotkeys', s).getBoundingClientRect();
     var name = q('.ca-sessinsp-title', s).getBoundingClientRect();
-    if (Math.abs(keys.top + keys.height / 2 - (head.top + head.height / 2)) > 1) return 'the buttons moved, ' + (keys.top - head.top) + 'px down';
-    if (Math.abs(name.top + name.height / 2 - (head.top + head.height / 2)) > 1) return 'the title moved, ' + (name.top - head.top) + 'px down';
+    var page = q('.ca-listtitle').getBoundingClientRect();
+    var level = page.top + page.height / 2;
+    if (Math.abs(keys.top + keys.height / 2 - level) > 1) return 'the buttons moved, ' + (keys.top - head.top) + 'px down';
+    if (Math.abs(name.top + name.height / 2 - level) > 1) return 'the title moved, ' + (name.top - head.top) + 'px down';
     var said = q('.ca-panelhead-who > .ca-reply-queue-note', s);
     if (!said) return 'nothing said';
     var n = said.getBoundingClientRect();
@@ -94,7 +96,7 @@
     .then(function () {
       check('clicking a row puts the cursor in its box', document.activeElement === box());
       check('the strip counts nothing of what’s left', !q('.ca-sessinsp .ca-reply-queue .ca-chip'), q('.ca-sessinsp .ca-reply-queue').textContent);
-      check('with nothing to say, the title and its buttons are in the middle of the head', laidOut() === 'nothing said', laidOut());
+      check('with nothing to say, the title and its buttons are level with the page’s title', laidOut() === 'nothing said', laidOut());
       check('the box’s foot says what ⌘⏎ does in the box', /⌘⏎ send \+ next/.test(note()), note());
       check('and nothing is said under the box', !q('.ca-sessinsp .ca-composer:not(.is-approval) > .ca-composer-note'));
       type(box(), 'Yes, go ahead.');

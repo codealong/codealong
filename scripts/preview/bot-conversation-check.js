@@ -39,6 +39,7 @@
       check('its face is ahead of its name, larger than a session’s emblem', !!face && at(face).width >= 36 && at(face).right <= at(titleEl).left && Math.abs(at(face).top + at(face).bottom - at(titleEl).top - at(titleEl).bottom) < 3, said());
       check('its status is under its name', !!statusEl && /2 at work · 1 asks you/.test(statusEl.textContent) && under(), said());
       check('and clear of what’s under the head', at(statusEl).bottom <= at(q('.ca-sessinsp-head', panel).firstElementChild).top, said());
+      check('which comes close under it', at(q('.ca-sessinsp-tree', panel)).top - at(statusEl).bottom <= 8, said());
       var origStatus = statusEl.textContent, origTitle = titleEl.textContent;
       statusEl.textContent = '2 at work · 1 asks you · a PR to review · next sweep 9:00 · nothing else until the morning';
       check('a long status takes no room of its name’s, nor of the head’s buttons', titleEl.scrollWidth <= titleEl.clientWidth && under(), said());
