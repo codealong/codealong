@@ -15,8 +15,8 @@
 #
 # A change reaches main through its merge queue, whose run of CI (.github/workflows/ci.yml) it
 # has to pass first, so CI's own failing runs on main are of what got there another way (a
-# release's version commit, an admin's push), of macOS's tests where a change landed without them
-# (scripts/macos-owed.sh), and the daily run of everything, which a toolchain or
+# release's version commit, an admin's push), of macOS's tests, which a change to the engine lands
+# without some or all of (scripts/macos-owed.sh), and the daily run of everything, which a toolchain or
 # a runner's image that moved can fail with no commit to blame. (Merge-queue pushes may run
 # non-failing Rust cache-warm builds on main, which `gate` lets through with a warning.) The
 # browser checks

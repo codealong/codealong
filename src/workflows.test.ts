@@ -64,17 +64,25 @@ function jobBlock(text: string, id: string): string {
   return lines.slice(start, end).join('\n');
 }
 
-// Engine jobs (especially macOS, whose hosted runner pool is capacity-constrained) wait for the
-// ~1-minute `ui` check so failing typecheck/lint/convention runs evict from the merge queue fast
-// without occupying engine runners, while still running when `ui` is skipped (e.g. cache warms).
-test('ci.yml gates engine jobs on ui passing or being skipped', () => {
+// The engine's jobs start beside `ui`, which is some two minutes off every landing that has both,
+// and a failed `ui` stops them, so that a change that can't land doesn't hold a macOS runner. It
+// still can't land: `gate` needs `ui`, and runs in a run that was cancelled. On main a run that
+// cancelled itself would go unsaid, as scripts/watch-main.sh asks after no cancelled ones.
+test('ci.yml starts the engine’s jobs beside ui, and stops them when it fails', () => {
   const ci = workflow('ci.yml');
-  for (const job of ['linux', 'macos']) {
-    const block = jobBlock(ci, job);
-    expect(block).toMatch(/^\s+needs: \[plan, ui\]$/m);
-    expect(block).toMatch(/needs\.ui\.result == 'success' \|\| needs\.ui\.result == 'skipped'/);
-    expect(block).toMatch(/!cancelled\(\)/);
-  }
+  for (const job of ['linux', 'macos']) expect(jobBlock(ci, job)).toMatch(/^    needs: plan$/m);
+  const stop = jobBlock(ci, 'stop');
+  expect(stop).toMatch(/^    needs: \[plan, ui\]$/m);
+  expect(/^    if: (.*)$/m.exec(stop)?.[1]).toBe(
+    "${{ !cancelled() && needs.ui.result == 'failure' && needs.plan.outputs.engine == 'true' && github.ref != 'refs/heads/main' }}",
+  );
+  expect(stop).toMatch(/^      actions: write$/m);
+  expect(stop).toMatch(/actions\/runs\/\$GITHUB_RUN_ID\/cancel/);
+  const gate = jobBlock(ci, 'gate');
+  expect(gate).toMatch(/^    needs: \[plan, ui, /m);
+  expect(gate).toMatch(/^    if: always\(\)$/m);
+  const watch = readFileSync(fileURLToPath(new URL('../scripts/watch-main.sh', import.meta.url)), 'utf8') as string;
+  expect(watch).toMatch(/for how in failure timed_out startup_failure;/);
 });
 
 // GitHub Actions has no merge_group `destroyed` trigger, so superseded merge-queue runs would keep
@@ -88,12 +96,14 @@ test('ci.yml plan cancels superseded merge-queue runs with job-scoped actions: w
   expect(plan).toMatch(/actions\/runs\/\$id\/cancel/);
 });
 
-// The shell a job's last step runs, as GitHub runs it: the lines of its `run: |`.
+// The shell the last of a job's steps to have any runs, as GitHub runs it: the lines of its `run: |`.
 function runOf(block: string): string {
   const lines = block.split('\n');
   const at = lines.map((line) => /^\s+run: \|$/.test(line)).lastIndexOf(true);
   const indent = indentOf(lines[at]);
-  const body = lines.slice(at + 1).filter((line) => !line.trim() || indentOf(line) > indent);
+  const after = lines.slice(at + 1);
+  const end = after.findIndex((line) => line.trim() && indentOf(line) <= indent);
+  const body = end === -1 ? after : after.slice(0, end);
   return body.map((line) => line.slice(indent + 2)).join('\n');
 }
 
@@ -121,6 +131,10 @@ test('ci.yml lands a change without macOS’s tests only when GitHub had no runn
   expect(went({ ...alone, MACOS: 'true abandoned' })).toEqual([0, true]);
   // Filling the cache is no check.
   expect(went({ ...alone, EVENT: 'push', MACOS: 'true abandoned', MACOS_TESTS: 'false' })).toEqual([0, false]);
+  // It makes way for a later landing's, which leaves main owed: no failure of main's. Nothing else does.
+  expect(went({ ...alone, EVENT: 'push', OWED: 'true', MACOS: 'true cancelled' })).toEqual([0, true]);
+  expect(went({ ...alone, EVENT: 'push', OWED: 'true', MACOS: 'true failure' })).toEqual([1, false]);
+  expect(went({ EVENT: 'push', MACOS: 'true cancelled' })).toEqual([1, false]);
 });
 
 // Each shell here is asked for `--norc`: with node's pipe for its input and no SHLVL, bash takes
@@ -136,6 +150,114 @@ const OWN_FOLDER = `export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/nu
       [ -n "$tmp" ] && [ -d "$tmp" ] || exit 9
       trap 'rm -rf "$tmp"' EXIT
       cd "$tmp" || exit 9`;
+
+// What the plan calls for, as the lines of its output, with stand-ins for what it asks:
+// scripts/macos-owed.sh prints $OWED, Rust's own site has $RUST for its stable compiler (none,
+// it doesn't answer), and GitHub keeps the caches whose keys are in $CACHES.
+function planOf(env: Record<string, string>): string[] {
+  const ran = spawnSync(
+    'bash',
+    [
+      '--norc',
+      '-euc',
+      `${OWN_FOLDER}
+      mkdir scripts bin
+      printf '#!/bin/sh\\necho "$OWED"\\n' > scripts/macos-owed.sh
+      cat > bin/curl <<'SH'
+#!/bin/sh
+[ -n "$RUST" ] || exit 6
+printf '[pkg.cargo]\\nversion = "0.0.1 (aaaaaaaaa 2020-01-01)"\\n\\n[pkg.rustc]\\nversion = "%s"\\n\\n[pkg.rustc.target.x]\\nversion = "no"\\n' "$RUST"
+SH
+      cat > bin/gh <<'SH'
+#!/bin/sh
+case "$*" in
+  *actions/caches*) key="\${2##*&key=}"; key="\${key%%&*}"; for kept in $CACHES; do case "$kept" in "$key"*) echo 1; exit ;; esac; done; echo 0 ;;
+esac
+SH
+      chmod +x scripts/macos-owed.sh bin/curl bin/gh
+      export PATH="$PWD/bin:$PATH" GITHUB_OUTPUT="$PWD/out" RUNNER_TEMP="$PWD"
+      bash --noprofile --norc -eo pipefail -c "$0" > /dev/null
+      cat out`,
+      runOf(jobBlock(workflow('ci.yml'), 'plan')),
+    ],
+    { env: { PATH: '/usr/bin:/bin', CRON: '', OWED: '', RUST: '', CACHES: '', ACTOR: '', BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind', ...env }, encoding: 'utf8' },
+  );
+  expect([ran.status, ran.stderr]).toEqual([0, '']);
+  return ran.stdout.trim().split('\n');
+}
+const QUEUE_PUSH = { EVENT: 'push', ACTOR: 'github-merge-queue[bot]' };
+
+// What macOS's job runs of cargo's tests under the name the plan gives it: its last step, over a
+// cargo that only says what it was asked for.
+function macosTests(job: string): string[] {
+  const step = runOf(jobBlock(workflow('ci.yml'), 'macos')).replaceAll('/usr/bin/time', '/no/time');
+  const ran = spawnSync(
+    'bash',
+    [
+      '--norc',
+      '-euc',
+      `${OWN_FOLDER}
+      mkdir bin && printf '#!/bin/sh\\necho "cargo $*" >> "$ASKED"\\n' > bin/cargo && printf '#!/bin/sh\\n' > bin/node && chmod +x bin/*
+      export PATH="$PWD/bin:$PATH" ASKED="$PWD/asked" RUNNER_TEMP="$PWD/temp" CARGO_TARGET_DIR="$PWD/target" GITHUB_STEP_SUMMARY="$PWD/summary"
+      bash --noprofile --norc -e -c "$0" > /dev/null 2>&1
+      cat asked`,
+      step,
+    ],
+    { env: { PATH: '/usr/bin:/bin', JOB: job }, encoding: 'utf8' },
+  );
+  expect([ran.status, ran.stderr]).toEqual([0, '']);
+  return (ran.stdout as string).trim().split('\n').filter((line) => !line.includes('--no-run'));
+}
+
+// The queue's macOS job leaves out the engine crate's own tests, which main has after. Were that
+// ever counted as all of them, they'd run on macOS once a day and a release could go out without:
+// so the job's name says which it is, the step goes by that name, and scripts/macos-owed.sh asks
+// after the one name whose job leaves nothing out.
+test('only a macOS job that runs every test is called what main’s debt is paid by', () => {
+  expect(jobBlock(workflow('ci.yml'), 'macos')).toMatch(/^    name: \$\{\{ needs\.plan\.outputs\.macos_job \}\}$/m);
+  expect(jobBlock(workflow('ci.yml'), 'macos')).toMatch(/^          JOB: \$\{\{ needs\.plan\.outputs\.macos_job \}\}$/m);
+  expect(jobBlock(workflow('ci.yml'), 'plan')).toMatch(/^      macos_job: \$\{\{ steps\.plan\.outputs\.macos_job \}\}$/m);
+  const paidBy = /checkName: "([^"]*)"/.exec(readFileSync(fileURLToPath(new URL('../scripts/macos-owed.sh', import.meta.url)), 'utf8') as string)?.[1];
+  const all = ['cargo test --locked --lib'];
+  const jobOf = (env: Record<string, string>) => planOf(env).find((line) => line.startsWith('macos_job='))?.slice('macos_job='.length) ?? '';
+  const starts = {
+    queue: jobOf({ EVENT: 'merge_group' }),
+    'pull request': jobOf({ EVENT: 'pull_request' }),
+    'by hand': jobOf({ EVENT: 'workflow_dispatch' }),
+    daily: jobOf({ EVENT: 'schedule', CRON: '23 9 * * *' }),
+    'past the queue': jobOf({ EVENT: 'push', ACTOR: 'someone' }),
+    'after a landing': jobOf({ ...QUEUE_PUSH, OWED: 'The engine changed.' }),
+    'half-hourly': jobOf({ EVENT: 'schedule', CRON: '7,37 * * * *', OWED: 'The engine changed.' }),
+    'nothing owed': jobOf(QUEUE_PUSH),
+  };
+  for (const [start, job] of Object.entries(starts)) {
+    const ran = macosTests(job);
+    expect(job === paidBy, `${start}: ${job} runs ${ran}`).toBe(ran.join() === all.join());
+    // The queue's alone leaves some out, and those are the engine crate's own.
+    if (start === 'queue') expect(ran).toEqual(['cargo test --locked --lib --workspace --exclude codealong-engine']);
+    else expect(ran, start).toEqual(start === 'nothing owed' ? [] : all);
+  }
+});
+
+// Main keeps a cache of the engine's dependencies for each platform, of one Rust. A new stable one
+// finds none of them: the plan was satisfied with the old version's, and Linux's job took 14
+// minutes for 6 until the daily run (2026-12-24).
+test('main’s Rust caches are built again once there’s a new stable Rust', () => {
+  const ci = workflow('ci.yml');
+  for (const job of ['linux', 'macos']) {
+    expect(stepsUsing(jobBlock(ci, job), 'dtolnay/rust-toolchain').join()).toMatch(/^\s+id: rust$/m);
+    expect(stepsUsing(jobBlock(ci, job), 'Swatinem/rust-cache').join()).toMatch(/^\s+key: \$\{\{ steps\.rust\.outputs\.cachekey \}\}$/m);
+  }
+  const warms = (env: Record<string, string>) => planOf({ ...QUEUE_PUSH, ...env }).filter((line) => /^(linux|macos)=true$/.test(line));
+  const RUST = '1.101.0 (4fe83d837 2026-12-22)';
+  // As the actions name them: the toolchain's `cachekey`, then the job, the system and hashes.
+  const kept = (rust: string, job: string) => `v0-rust-${rust}-${job}-Any-x64-4cb35139-b7093677`;
+  expect(warms({ RUST, CACHES: `${kept('202612224fe8', 'linux')} ${kept('202612224fe8', 'macos')}` })).toEqual([]);
+  expect(warms({ RUST, CACHES: `${kept('202612224fe8', 'linux')} ${kept('20261110aaaa', 'macos')}` })).toEqual(['macos=true']);
+  expect(warms({ RUST, CACHES: `${kept('20261110aaaa', 'linux')} ${kept('20261110aaaa', 'macos')}` })).toEqual(['linux=true', 'macos=true']);
+  // Rust's site not answering is no news of a new one.
+  expect(warms({ CACHES: '' })).toEqual([]);
+});
 
 // main is owed macOS's tests when the engine changed since they last ran there. Asked in a
 // repository made for it, with a stand-in for GitHub that says which commit that was.
@@ -172,31 +294,45 @@ test('main is owed macOS’s tests once the engine changes without them', { time
   ]);
 });
 
-// The half-hourly run asks for macOS's tests alone, and only when main is owed them; the daily one
-// for everything.
-test('ci.yml’s half-hourly run is of what main is owed on macOS alone', { timeout: 60_000 }, () => {
-  const plan = runOf(jobBlock(workflows.find((w) => w.name === 'ci.yml')?.text ?? '', 'plan'));
-  const planned = (cron: string, owed: string) => {
-    const ran = spawnSync(
-      'bash',
-      [
-        '--norc',
-        '-euc',
-        `${OWN_FOLDER}
-      mkdir scripts
-      printf '#!/bin/sh\\necho "$OWED"\\n' > scripts/macos-owed.sh && chmod +x scripts/macos-owed.sh
-      export GITHUB_OUTPUT="$PWD/out"
-      bash --noprofile --norc -eo pipefail -c "$0" > /dev/null
-      grep "=true" out || true`,
-        plan,
-      ],
-      { env: { PATH: '/usr/bin:/bin', EVENT: 'schedule', CRON: cron, OWED: owed, ACTOR: '', BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind' }, encoding: 'utf8' },
-    );
-    return [ran.stderr, ...ran.stdout.trim().split('\n')];
+// GitHub starts scheduled runs hours late, so the queue's push to main asks for what main is owed,
+// and the half-hourly run after it: macOS's tests alone, and only when they're owed. The daily one
+// asks for everything.
+test('a landing’s push and the half-hourly run are of what main is owed on macOS alone', { timeout: 60_000 }, () => {
+  const called = (env: Record<string, string>) => planOf(env).filter((line) => line.endsWith('=true'));
+  const half = { EVENT: 'schedule', CRON: '7,37 * * * *' };
+  for (const asks of [half, QUEUE_PUSH]) {
+    expect(called({ ...asks, OWED: 'The engine changed.' })).toEqual(['macos_tests=true', 'owed=true', 'macos=true']);
+    expect(called(asks)).toEqual([]);
+  }
+  expect(called({ EVENT: 'schedule', CRON: '23 9 * * *' })).toEqual(['ui=true', 'engine=true', 'linux=true', 'macos_tests=true', 'macos=true']);
+  // One at a time, the latest waiting: landings close together take one of GitHub's Macs between them.
+  expect(jobBlock(workflow('ci.yml'), 'macos')).toMatch(/needs\.plan\.outputs\.owed == 'true' && 'ci-owed-macos'/);
+});
+
+// What the script makes of GitHub's answer, by the jq it hands gh, where there's a jq to run it.
+const jq = spawnSync('jq', ['--version']).status === 0;
+test.skipIf(!jq)('main is owed macOS’s tests by the job that runs them all, once it ends or while it goes', () => {
+  const script = readFileSync(fileURLToPath(new URL('../scripts/macos-owed.sh', import.meta.url)), 'utf8') as string;
+  const asks = /checkName: "([^"]*)"/.exec(script)?.[1];
+  const filter = /--jq '([^']*)'/.exec(script)?.[1] ?? '';
+  type Run = { name: string; status: string; conclusion: string | null };
+  // The commit of main it takes them to have run on last, of the newest first.
+  const tested = (...history: Run[][]) => {
+    const nodes = history.map((runs, i) => ({ oid: `c${i}`, checkSuites: { nodes: [{ checkRuns: { nodes: runs.filter((run) => run.name === asks) } }] } }));
+    const answer = { data: { repository: { ref: { target: { history: { nodes } } } } } };
+    return (spawnSync('jq', ['-r', filter], { input: JSON.stringify(answer), encoding: 'utf8' }).stdout as string).trim();
   };
-  expect(planned('7,37 * * * *', 'The engine changed.')).toEqual(['', 'macos_tests=true', 'macos=true']);
-  expect(planned('7,37 * * * *', '')).toEqual(['', '']);
-  expect(planned('23 9 * * *', '')).toEqual(['', 'ui=true', 'engine=true', 'linux=true', 'macos_tests=true', 'macos=true']);
+  const ended = (name: string, conclusion: string): Run => ({ name, status: 'COMPLETED', conclusion });
+  const before = [ended('engine (macOS)', 'SUCCESS')];
+  expect(tested([], before)).toBe('c1');
+  // The queue's run of the newest commit, which left the engine's own out, whatever it came to.
+  for (const conclusion of ['SUCCESS', 'FAILURE', 'CANCELLED']) expect(tested([ended('crates (macOS)', conclusion)], before)).toBe('c1');
+  expect(tested([ended('cache (macOS)', 'SUCCESS')], before)).toBe('c1');
+  for (const conclusion of ['SUCCESS', 'FAILURE', 'TIMED_OUT']) expect(tested([ended('engine (macOS)', conclusion)], before)).toBe('c0');
+  // Made way for, or no runner.
+  expect(tested([ended('engine (macOS)', 'CANCELLED')], before)).toBe('c1');
+  for (const status of ['QUEUED', 'PENDING', 'IN_PROGRESS']) expect(tested([{ name: 'engine (macOS)', status, conclusion: null }], before)).toBe('c0');
+  expect(tested([ended('crates (macOS)', 'SUCCESS')])).toBe('none');
 });
 
 // The queue's run and main's have the same browser checks: the jobs are browser-checks.yml's, which
