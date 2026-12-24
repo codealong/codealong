@@ -233,7 +233,9 @@ A conversation's files go only while `PublishOptions::files` is on too (`Publica
 stay out of the feed. The turns then carry their place in the record, and the page what calls handed
 over, by name. A window asks for them as for another device's, by `FileAt`, and
 `ProjectRequest::Files` is answered by the same reader (`actions::for_a_teammate`), over
-`transcript::shared_at`: never widen that to `cited_at`, which finds every path a reply names. Never
+`transcript::shared_at`: never widen that to `cited_at`, which finds every path a reply names. A call's files count only
+once it's over and went right (presented.rs `finished`): its result is a line of its own in most
+records, so the call alone never says. Never
 answer with a path, `asked`, a page's own assets or a record's error. A field added to
 the signed feed needs a proof of its own beside the older ones (`activity_hashes` in
 `sharing/history.rs`): a replica that can't read the field drops it before it checks the signature.

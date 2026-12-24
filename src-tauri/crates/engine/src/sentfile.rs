@@ -22,7 +22,7 @@ mod cited;
 mod folder;
 pub mod html;
 
-pub(crate) use cited::{cited, named, shared, Cited};
+pub(crate) use cited::{cited, named, shown, Cited};
 pub use folder::{entry_of, find, list, look_up, tree, within};
 
 /// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on

@@ -272,8 +272,15 @@ impl Publication {
             bail!("Conversation unavailable.");
         }
         let key = view.keys.get(id).ok_or_else(|| anyhow::anyhow!("Conversation unavailable."))?;
-        let page = transcript::page(board, cfg, key, before, 50).map_err(|_| anyhow::anyhow!("Conversation unavailable."))?;
-        Ok(self.words(id, page))
+        let read = |before| transcript::page(board, cfg, key, before, 50).map_err(|_| anyhow::anyhow!("Conversation unavailable."));
+        let page = read(before)?;
+        let mut shared = self.words(id, &page);
+        if self.options.files {
+            // A call whose result starts this page is at the end of the one before.
+            let earlier = if starts_in_a_call(&page.items) { page.before.map(|at| read(Some(at))).transpose()?.map(|p| p.items) } else { None };
+            shared.files = handed_over(&earlier.unwrap_or_default(), &page.items);
+        }
+        Ok(shared)
     }
 
     /// The picture a session shows beside its title, by its id here: the one it has now, whatever
@@ -291,26 +298,36 @@ impl Publication {
         view.keys.get(id).cloned()
     }
 
-    fn words(&self, id: &str, page: transcript::Page) -> SharedPage {
-        let files = if self.options.files { handed_over(&page.items) } else { Vec::new() };
-        let turns = page.items.into_iter().filter(transcript::said)
+    fn words(&self, id: &str, page: &transcript::Page) -> SharedPage {
+        let turns = page.items.iter().filter(|i| transcript::said(i))
             .map(|i| SharedTurn {
                 id: self.id("turn", &format!("{id}.{}.{}.{}", i.cursor, i.n, i.text)),
                 at: i.at, agent: i.kind == "agent", text: crate::util::truncate(&i.text, 16384),
                 place: self.options.files.then_some((i.cursor, i.n)),
             }).collect();
-        SharedPage { turns, before: page.before, files }
+        SharedPage { turns, before: page.before, files: Vec::new() }
     }
 }
 
-/// The files the calls among `items` handed over, but for those that failed.
-fn handed_over(items: &[transcript::Item]) -> Vec<SharedFiles> {
-    let failed: BTreeSet<&str> = items.iter().filter(|i| i.failed).filter_map(|i| i.id.as_deref()).collect();
-    items.iter().filter(|i| !i.earlier && !i.id.as_deref().is_some_and(|id| failed.contains(id))).filter_map(|i| {
-        let files: Vec<String> = crate::sentfile::shared(i, &[]).into_iter().map(|c| c.written).collect();
-        let sent = i.sent.as_ref().filter(|_| i.kind == "tool" && !files.is_empty())?;
+/// Whether a result among `items` is of a call that isn't.
+fn starts_in_a_call(items: &[transcript::Item]) -> bool {
+    let calls: BTreeSet<&str> = items.iter().filter(|i| i.kind != "result").filter_map(|i| i.id.as_deref()).collect();
+    items.iter().any(|i| i.kind == "result" && i.id.as_deref().is_some_and(|id| !calls.contains(id)))
+}
+
+/// The files handed over on a page, by the calls that were over on it (presented.rs `finished`), each
+/// at the time it was: whoever reads on by time hasn't seen it, however long it waited. `earlier` is
+/// the page before, for a call of it whose result is on this one; it's on this one alone.
+fn handed_over(earlier: &[transcript::Item], page: &[transcript::Item]) -> Vec<SharedFiles> {
+    let outcomes = crate::presented::outcomes(page);
+    let calls = earlier.iter().map(|i| (i, false)).chain(page.iter().map(|i| (i, true)));
+    calls.filter(|(i, _)| i.kind == "tool" && !i.earlier).filter_map(|(i, here)| {
+        let result = i.id.as_ref().and_then(|id| outcomes.get(id));
+        let at = crate::presented::finished(i, result).filter(|_| here || result.is_some())?;
+        let sent = i.sent.as_ref()?;
+        let files: Vec<String> = crate::sentfile::named(&sent.files).into_iter().map(|c| c.written).collect();
         let caption = sent.caption.as_deref().map(|c| crate::util::clip(c, 2000));
-        Some(SharedFiles { at: i.at, place: (i.cursor, i.n), sent: codealong_peer::api::SentFiles { files, caption } })
+        (!files.is_empty()).then(|| SharedFiles { at, place: (i.cursor, i.n), sent: codealong_peer::api::SentFiles { files, caption } })
     }).collect()
 }
 
@@ -447,24 +464,16 @@ mod tests {
     #[test]
     fn files_go_with_a_conversation_only_once_theyre_shared_too() {
         use crate::transcript::{item, Item, Page};
-        use codealong_peer::api::SentFiles;
         let (cfg, b, mut p) = example();
         p.options = PublishOptions { activity: true, titles: true, conversations: true, ..Default::default() };
         let id = p.project_view(&cfg, &b).keys.into_keys().next().unwrap();
-        let handed = |id: &str, file: &str| Item { id: Some(id.into()), sent: Some(SentFiles { files: vec![file.into()], caption: Some("Look".into()) }), cursor: 40, n: 1, ..item(7, "tool", "Bash") };
-        let page = || Page { before: None, after: 0, items: vec![
-            Item { cursor: 20, ..item(6, "you", "Draw it") }, handed("c1", "/w/shop/out/hero.png"), handed("c2", "/w/shop/out/never.png"),
-            Item { id: Some("c2".into()), failed: true, ..item(8, "result", "") }, Item { cursor: 60, ..item(9, "agent", "Drawn.") },
-        ] };
-        let without = p.words(&id, page());
-        assert!(without.files.is_empty() && without.turns.iter().all(|t| t.place.is_none()));
+        let page = || Page { before: None, after: 0, items: vec![Item { cursor: 20, ..item(6, "you", "Draw it") }, Item { cursor: 60, ..item(9, "agent", "Drawn.") }] };
+        let without = p.words(&id, &page());
+        assert!(without.turns.iter().all(|t| t.place.is_none()));
         assert_eq!(p.files_of(&cfg, &b, &id), None);
-        assert!(!serde_json::to_string(&without).unwrap().contains("hero"));
 
         p.options.files = true;
-        let with = p.words(&id, page());
-        assert_eq!(with.turns.iter().map(|t| t.place).collect::<Vec<_>>(), [Some((20, 0)), Some((60, 0))]);
-        assert_eq!(with.files, [SharedFiles { at: 7, place: (40, 1), sent: SentFiles { files: vec!["hero.png".into()], caption: Some("Look".into()) } }], "by name, and not a call that failed");
+        assert_eq!(p.words(&id, &page()).turns.iter().map(|t| t.place).collect::<Vec<_>>(), [Some((20, 0)), Some((60, 0))]);
         assert_eq!(p.files_of(&cfg, &b, &id).as_deref(), Some("private-key"));
         // They go with the conversation, and stop with it.
         p.options.conversations = false;
@@ -472,6 +481,29 @@ mod tests {
         // A team that shared conversations before files could be shares none until it's chosen.
         let before: PublishOptions = serde_json::from_str(r#"{"activity":true,"titles":true,"conversations":true,"todos":false}"#).unwrap();
         assert!(!before.files && !Publication::new("P").sessions(&cfg, &b).unwrap().options.files);
+    }
+
+    #[test]
+    fn a_page_has_the_files_of_the_calls_that_were_over_on_it() {
+        use crate::transcript::{item, Item};
+        use codealong_peer::api::SentFiles;
+        let call = |id: &str, cursor: u64| Item { id: Some(id.into()), sent: Some(SentFiles { files: vec![format!("/w/shop/out/{id}.png")], caption: Some("Look".into()) }), cursor, n: 1, ..item(cursor as i64, "tool", "Bash") };
+        let result = |id: &str, at: i64, failed: bool| Item { id: Some(id.into()), failed, ..item(at, "result", "") };
+        let shown = |earlier: &[Item], page: &[Item]| handed_over(earlier, page).into_iter().map(|f| (f.sent.files.join(" "), f.place, f.at)).collect::<Vec<_>>();
+        let is = |name: &str, cursor: u64, at: i64| (name.to_string(), (cursor, 1), at);
+
+        let page = [call("hero", 40), call("refused", 50), call("waits", 60), result("hero", 70, false), result("refused", 71, true)];
+        assert_eq!(shown(&[], &page), [is("hero.png", 40, 70)], "by name, when it was over, and none that waits or was refused");
+        // Its result on the next page, it's on that one and not on this.
+        let next = [result("waits", 90, false), item(95, "agent", "Drawn.")];
+        assert!(starts_in_a_call(&next) && !starts_in_a_call(&page));
+        assert_eq!(shown(&page, &next), [is("waits.png", 60, 90)]);
+        assert!(shown(&page, &[result("waits", 90, true)]).is_empty());
+        // One whose harness keeps the output on the call is over once it's there.
+        let own = Item { id: None, ..call("own", 80) };
+        assert!(shown(&[], &[own.clone()]).is_empty());
+        let over = Item { output: Some("Shown".into()), ..own };
+        assert_eq!((shown(&[], &[over.clone()]), shown(&[over.clone()], &[]).len(), shown(&[], &[Item { failed: true, ..over }]).len()), (vec![is("own.png", 80, 80)], 0, 0));
     }
 
     #[test]
@@ -640,9 +672,9 @@ mod tests {
                 transcript::Item { earlier: true, ..transcript::item(4, "agent", "private") }],
             before: Some(1), after: 10,
         };
-        let first = p.words("s", page("a\nb"));
+        let first = p.words("s", &page("a\nb"));
         assert_eq!(first.turns.len(), 1);
         assert_eq!(first.turns[0].text, "a\nb");
-        assert_ne!(first.turns[0].id, p.words("s", page("next")).turns[0].id);
+        assert_ne!(first.turns[0].id, p.words("s", &page("next")).turns[0].id);
     }
 }

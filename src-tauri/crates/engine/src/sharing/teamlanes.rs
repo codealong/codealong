@@ -175,20 +175,21 @@ fn emblem(e: &Emblem) -> Option<Emblem> {
 
 /// A teammate's shared turns as a page of a conversation, their prompts and their agent's
 /// replies, with the files it handed over between them; with `after`, a time, only what came after
-/// it, for reading on. A turn's place is the one its publisher gives, by which its files are asked
+/// it, for reading on, and what came at it, which takes its own place again: parts of one message have
+/// one time, and can come in later than others. A turn's place is the one its publisher gives, by which its files are asked
 /// for, and where it gives none, as it does only with files, its time.
 pub fn page(p: SharedPage, after: Option<u64>) -> WirePage {
     let time = |at: i64| at.max(0) as u64;
     let turns = p.turns.iter().enumerate().map(|(n, t)| {
         let place = t.place.unwrap_or((time(t.at), n as u32));
-        (t.at, place, serde_json::json!({ "kind": if t.agent { "agent" } else { "you" }, "text": t.text, "id": t.id }))
+        (t.at, place, t.place.is_some(), serde_json::json!({ "kind": if t.agent { "agent" } else { "you" }, "text": t.text, "id": t.id }))
     });
     // A call that's over: its files show in place of its line (ThreadRows.tsx `presentsFiles`).
-    let files = p.files.iter().map(|f| (f.at, f.place, serde_json::json!({ "kind": "tool", "text": "Showed files", "output": "", "sent": f.sent })));
-    let mut said: Vec<_> = turns.chain(files).filter(|(at, ..)| after.is_none_or(|a| time(*at) > a)).collect();
-    if !p.files.is_empty() { said.sort_by_key(|(_, place, _)| *place); }
+    let files = p.files.iter().map(|f| (f.at, f.place, true, serde_json::json!({ "kind": "tool", "text": "Showed files", "output": "", "sent": f.sent })));
+    let mut said: Vec<_> = turns.chain(files).filter(|(at, _, placed, _)| after.is_none_or(|a| time(*at) > a || *placed && time(*at) == a)).collect();
+    if !p.files.is_empty() { said.sort_by_key(|(_, place, ..)| *place); }
     let newest = said.iter().map(|(at, ..)| time(*at)).max();
-    let items = said.into_iter().filter_map(|(at, (cursor, n), mut item)| {
+    let items = said.into_iter().filter_map(|(at, (cursor, n), _, mut item)| {
         for (name, value) in [("at", at.into()), ("cursor", cursor.into()), ("n", n.into())] { item[name] = value; }
         Some(WireItem { item: serde_json::from_value(item).ok()?, shell: false, cwd: None, file: None })
     }).collect();
@@ -297,8 +298,12 @@ mod tests {
         let all = page(p.clone(), None);
         assert_eq!(all.items.iter().map(|i| (i.item.kind.as_str(), i.item.cursor, i.item.n)).collect::<Vec<_>>(), [("you", 100, 0), ("tool", 200, 1), ("agent", 300, 0)]);
         assert_eq!((all.items[1].item.sent.as_ref(), all.items[1].item.output.as_deref(), all.after), (Some(&sent), Some(""), 30));
-        // Reading on goes by time, whatever the places are.
-        assert_eq!(page(p, Some(10)).items.iter().map(|i| i.item.cursor).collect::<Vec<_>>(), [200, 300]);
+        // Reading on goes by time, whatever the places are: a call that waited comes once it's over,
+        // though what came after it was read, and so does the rest of a message read in part.
+        let cursors = |p: SharedPage, after: u64| page(p, Some(after)).items.iter().map(|i| i.item.cursor).collect::<Vec<_>>();
+        assert_eq!((cursors(p.clone(), 11), cursors(p.clone(), 30)), (vec![200, 300], vec![300]));
+        let waited = SharedPage { files: vec![SharedFiles { at: 40, ..p.files[0].clone() }], ..p };
+        assert_eq!(cursors(waited, 31), [200]);
     }
 
     #[test]
