@@ -1,6 +1,8 @@
 /* Markdown as the conversation renders it (Markdown.tsx): headings, lists, quotes, code, tables,
-   links. A PR's description, which GitHub renders (`is-github`), reads the same (asked 2026-12-24):
-   its elements have none of our classes, so a rule for one names the element too. */
+   links. A PR's description, which GitHub renders (`is-github`), reads as a reply does (asked
+   2026-12-24): it has a reply's class (`.ca-thread-agent`, SessionThread.css) for its type, headings,
+   tables and width, and since its elements have none of our classes, a rule for one here names the
+   element too. */
 
 /* Markdown from agents (Markdown.tsx). It's something to read, wherever it shows (a reply, a
    review's comments, a meeting's notes), so its words can be selected and copied. */
@@ -14,19 +16,10 @@
 .ca-md > :last-child {
   margin-bottom: 0;
 }
-.ca-md.is-github {
-  overflow-wrap: anywhere;
-  color: var(--ink);
-  font: var(--type-reading);
-}
-.ca-md.is-github :is(p, ul, ol, pre, table, blockquote, h1, h2, h3, h4, h5, h6) {
+.ca-md.is-github :is(p, ul, ol, pre, table, blockquote) {
   margin: 0 0 8px;
 }
-.ca-md.is-github :is(h1, h2, h3, h4, h5, h6) {
-  font: inherit;
-}
-.ca-md .ca-md-h,
-.ca-md.is-github :is(h1, h2, h3, h4, h5, h6) {
+.ca-md .ca-md-h {
   margin-top: var(--space-3);
   font-weight: 600;
   color: var(--ink);
@@ -96,8 +89,7 @@
   color: var(--ink-3);
 }
 
-.ca-md .ca-md-h1,
-.ca-md.is-github h1 {
+.ca-md .ca-md-h1 {
   font-size: 15px;
 }
 .ca-md ul,

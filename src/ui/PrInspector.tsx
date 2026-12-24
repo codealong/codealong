@@ -44,7 +44,7 @@ import { PrBoxView, usePrBox } from './PrBox';
 import { MergeBox, type MergeGoesOn } from './MergeBox';
 import { LaneName } from './LaneName';
 import { PanelSessions, type ShowSession } from './PanelSession';
-import { PrFiles, type FileOpener, type FilesFinder } from './PrFiles';
+import { PrFiles, scrolledPast, type FileOpener, type FilesFinder } from './PrFiles';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { PrReviewers } from './PrReviewers';
@@ -272,6 +272,12 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
   useLayoutEffect(() => {
     if (tabs.shown > 0) bar.current?.scrollIntoView({ block: 'start' });
   }, [tabs.shown]);
+  // The files, gone to from far down another tab, come into view from their start as well: the panel
+  // keeps how far it had scrolled, which would be partway down their list. With the bar in view, or
+  // the files showing already, nothing moves (PrFiles.tsx `find` sees to its filter).
+  const showFiles = () => {
+    if (tab !== 'changes') (scrolledPast(bar.current) ? tabs.show : tabs.pick)('changes');
+  };
   // Your review on GitHub, read while its tab shows, and for a draft the agent made.
   const yours = useYourReview(pr, tab === 'review' || pr.autoReview?.stage === 'drafted');
   const draft = yours?.review?.draft;
@@ -557,7 +563,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
           {!detail && !error && <Tip place="pr" className="ca-prinsp-tip" />}
           {detail &&
             (detail.bodyHtml.trim() ? (
-              <div className="ca-prbody ca-md is-github" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
+              <div className="ca-prbody ca-md ca-thread-agent is-github" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
             ) : (
               <p className="ca-empty">No description.</p>
             ))}
@@ -574,7 +580,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
             total={changedSince ? changedSince.files.length : pr.changedFiles}
             more={changedSince ? changedSince.moreFiles : detail.moreFiles}
             keys={keys}
-            onShow={() => tabs.pick('changes')}
+            onShow={showFiles}
             opener={opener}
             since={sinceScope}
           />
