@@ -1,0 +1,161 @@
+# How the browser checks run on GitHub (scripts/checks.sh --fixture: the runs tagged
+# `// @fixture-run:` in each check's header, in headless Chrome over the engine's debug build on
+# a made-up Mac): the one definition of it, for the two workflows that call it.
+#
+#   ci.yml       before a change to the windows, or to the checks themselves, lands: in the merge
+#                queue's run, on the change as it would land.
+#   checks.yml   on main after anything lands that they read, the engine's changes too, and once
+#                a day.
+#
+# When they run is each caller's to say (scripts/land.sh `calls_for`). What's here is Linux's
+# alone: macOS's runners are the ones GitHub runs short of. The full list runs in parallel across
+# four Ubuntu runners over persistent headless Chrome workers (scripts/preview/runner.mjs)
+# against the Linux debug engine (`--snapshot --fixture` runs as if on macOS via os::AsIf).
+name: Browser checks (called)
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: The commit to check; without one, the commit the calling run is of.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # The engine the checks run: a headless debug build (`codealong-engine`, no Tauri/GTK/WebKit/dist),
+  # made once on Linux (where `--snapshot --fixture` runs as if on macOS via os::AsIf) and kept for
+  # as long as the engine crates and lockfile are what it was built from (scripts/engine.sh goes by
+  # the same) and how it's built hasn't changed, so a change to the windows or desktop shell builds
+  # nothing.
+  engine:
+    name: the checks' engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+      RUSTFLAGS: -C link-arg=-fuse-ld=lld
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - id: built-from
+        run: |
+          tree="$({
+            for p in src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/crates src-tauri/peer src-tauri/vt design/tokens.json; do
+              git rev-parse "HEAD:$p"
+            done
+          } | sha256sum | cut -d' ' -f1)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@v6
+        with:
+          path: .preview/engine
+          key: checks-engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.built-from.outputs.tree }}-${{ hashFiles('.cargo/**', 'scripts/engine.sh', 'scripts/target-dir.sh') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        name: Linker for headless engine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lld
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: false
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> ../../target"
+          # A debug build of the headless engine: a cache of its own, which main's runs write.
+          key: checks-headless
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: scripts/engine.sh
+        run: scripts/engine.sh
+      # Not from the merge queue: what's kept on its branches, made for one run, no other run can
+      # read, and each would push one main's runs can read out of GitHub's 10 GiB.
+      - if: steps.kept.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')
+        uses: actions/cache/save@v6
+        with:
+          path: .preview/engine
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checks-engine
+          path: .preview/engine/codealong
+          retention-days: 1
+
+  # The list's checks dealt into four sets, a Linux runner each, over persistent headless Chrome
+  # workers (scripts/preview/runner.mjs).
+  checks:
+    name: set
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v8
+        with:
+          name: checks-engine
+          path: .preview/engine
+      - name: scripts/checks.sh --fixture, this set's checks
+        shell: bash
+        env:
+          SET: ${{ matrix.set }}
+        run: |
+          set -o pipefail
+          chmod +x .preview/engine/codealong
+          all_names="$(scripts/checks.sh --list-fixture)"
+          names="$(printf '%s\n' "$all_names" | awk -v set="$SET" 'NR % 4 == set % 4')"
+          echo "This set: $(echo $names)"
+          export PREVIEW_BIN="$PWD/.preview/engine/codealong"
+          # shellcheck disable=SC2086
+          if scripts/checks.sh --fixture --listed --jobs=4 "--results=$RUNNER_TEMP/runs.tsv" $names; then
+            exit 0
+          fi
+          # A check that failed is run again, by itself, reusing the already-prepared build and
+          # snapshots (--prepared). Failing again, it fails this job; passing, it's unsteady on
+          # this runner and warned of on the run.
+          again="$(awk -F'\t' '$1 != "PASS" { print $2 }' "$RUNNER_TEMP/runs.tsv" | sort -u)"
+          if [ -z "$again" ]; then
+            echo "The checks failed without saying which."
+            exit 1
+          fi
+          echo "Run again by themselves: $(echo $again)"
+          # How the second run comes out is read from its results, run by run (a check has
+          # several: the notch, the peek…): the same run failing both times is a failure, and
+          # any other that failed once is unsteady, in whichever of the two.
+          # shellcheck disable=SC2086
+          scripts/checks.sh --fixture --prepared --listed --jobs=1 "--results=$RUNNER_TEMP/again.tsv" $again || true
+          if [ ! -s "$RUNNER_TEMP/again.tsv" ]; then
+            echo "The second run said nothing of how it went."
+            exit 1
+          fi
+          twice="$(awk -F'\t' 'NR == FNR { if ($1 != "PASS") first[$2 FS $3] = $4 ": " $5; next } $1 != "PASS" && (($2 FS $3) in first) { print $2 " (" $4 "): " $5 }' "$RUNNER_TEMP/runs.tsv" "$RUNNER_TEMP/again.tsv")"
+          awk -F'\t' '
+            NR == FNR { if ($1 != "PASS") first[$2 FS $3] = $2 " (" $4 "): " $5; else passed[$2 FS $3] = 1; next }
+            $1 == "PASS" && (($2 FS $3) in first) { print "::warning title=An unsteady browser check::" first[$2 FS $3] " -- failed, and passed when run again by itself" }
+            $1 != "PASS" && (($2 FS $3) in passed) { print "::warning title=An unsteady browser check::" $2 " (" $4 "): " $5 " -- passed, and failed when run again by itself" }
+          ' "$RUNNER_TEMP/runs.tsv" "$RUNNER_TEMP/again.tsv"
+          if [ -n "$twice" ]; then
+            echo "Failed both times:"
+            printf '%s\n' "$twice"
+            exit 1
+          fi

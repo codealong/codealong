@@ -41,19 +41,19 @@ older than `main` is stale: offer to delete it, with its tag, once the new one i
 whether `main` is green. Something already wrong on `main` is fixed and landed first, the usual
 way (CLAUDE.md's *Landing work*), not in the release.
 
-A change reaches `main` through its merge queue, whose run of CI (`ci.yml`: the UI's checks
-and the engine's on macOS and Linux) it has to pass, so the commit being released has a run
-that passed, its `merge_group` one, unless it got there another way, as the last release's
-version commit did. The queue's own `push` run on a commit checks nothing and says nothing of
-it. The browser checks (`checks.yml`) run on `main` after what lands, a run covering everything
-landed when it started, so the last one may be of an older commit, or still going. The commit
+A change reaches `main` through its merge queue, whose run of CI (`ci.yml`: the UI's checks,
+the browser checks for a change to the UI, and the engine's on macOS and Linux) it has to
+pass, so the commit being released has a run that passed, its `merge_group` one, unless it got
+there another way, as the last release's version commit did. The queue's own `push` run on a
+commit checks nothing and says nothing of it. The browser checks a release goes by
+(`checks.yml`) run on `main` after what lands, a run covering everything landed when it started, so the last one may be of an older commit, or still going. The commit
 a run checked is in the name of its `tested-<commit>` artifact, not the commit it's listed
 under, which is only the push that started it.
 
 A release needs both to have passed on the commit it's made from: a run of CI that ran the
 checks (a `merge_group`, `workflow_dispatch` or `schedule` one), and a run of the browser
 checks, of the repository's own (not a fork's pull request from a branch it calls main), that
-checked that commit and whose four `browser checks` jobs succeeded: a run that found nothing
+checked that commit and whose four `browser checks / set` jobs succeeded: a run that found nothing
 to check since the last one passes with them skipped, which says nothing of the commit by
 itself. When in doubt start one, which always runs them. Start the one that's missing (`gh workflow run ci.yml
 -R codealong/codealong --ref main`, the same for `checks.yml`; each prints its link, which

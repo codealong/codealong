@@ -31,8 +31,9 @@ they don't say:
 - `scripts/checks.sh --fixture` is the gate: it runs the `// @fixture-run:` lines declared in
   each `scripts/preview/*-check.js` header against the engine's made-up Mac (`src-tauri/crates/engine/src/fixture.rs`,
   `codealong --snapshot --fixture`), which is the same everywhere, so a failure there is the
-  code's. GitHub runs it on `main` after what lands (`.github/workflows/checks.yml`), where a
-  failure is a red `main`; before a change to the UI lands, run the checks that cover it
+  code's. GitHub runs it before a change to the UI or the checks lands, where a failure puts it
+  out of the merge queue, and on `main` after anything it reads lands
+  (`.github/workflows/checks.yml`), where one is a red `main`; before landing such a change, run the checks that cover it
   (`scripts/checks.sh --fixture <names>`) rather than the whole set, which loads a busy Mac for
   half an hour (`--jobs=6` runs its sets side by side; `gh workflow run checks.yml --ref <branch>`
   runs it on a pushed branch instead). A new check is written to pass there

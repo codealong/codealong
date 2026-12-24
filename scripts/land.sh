@@ -94,11 +94,15 @@ usage() {
 
 # Which checks a changed file calls for, one word to a line: `ui` (build, lint, unit tests),
 # `engine` (cargo test, on macOS and on Linux), `checks` (the browser checks on the made-up
-# Mac, which run on main after a landing), `code` (not docs and notes alone) and `install` (what's
-# installed changed). CI asks this table (.github/workflows/ci.yml and checks.yml, through
-# --plan), so it's the one place that says. The lists err
-# towards running a check: each side's tests read some of the other's files, named here with
-# what reads them.
+# Mac, on main after a landing), `browser` (the same ones before it lands, in the merge queue's
+# run), `code` (not docs and notes alone) and `install` (what's installed changed). CI asks this
+# table (.github/workflows/ci.yml and checks.yml, through --plan), so it's the one place that
+# says. The lists err towards running a check: each side's tests read some of the other's files,
+# named here with what reads them.
+#
+# `browser` is the part of `checks` a landing waits for: a change to the windows' code, to what
+# they're built from, to the checks or to what runs them. The engine's own code calls for
+# `checks` alone, on main after it lands.
 calls_for() {
   case "$1" in
     # Docs nothing tests or builds. CLAUDE.md, the rules and the skills aren't among them.
@@ -133,7 +137,15 @@ calls_for() {
     # (wiretypes.rs, board.rs, windowfeed.rs), the reviews both read (autoreview.rs), the tokens
     # (geometry.rs, quick.rs) and Settings (emblems.rs). The rest of src/testing/ is the unit tests' own (their stand-in for the
     # engine, their page), which no engine test reads.
-    src/wire/* | src/testing/ruleCases.json | src/testing/boardPushes.json | src/testing/reviewReplies.json | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx | design/*)
+    src/wire/* | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx)
+      echo engine
+      echo ui
+      echo checks
+      echo browser
+      echo code
+      ;;
+    # The rest of that, which no page loads: the pages have the tokens from tokens.css.
+    src/testing/ruleCases.json | src/testing/boardPushes.json | src/testing/reviewReplies.json | design/*)
       echo engine
       echo ui
       echo checks
@@ -143,6 +155,14 @@ calls_for() {
     # repo's own team review config (teamfile.rs).
     skills/* | plugin/* | .claude-plugin/* | .codealong/*)
       echo engine
+      echo code
+      ;;
+    # How the browser checks run, on main and in the queue.
+    .github/workflows/browser-checks.yml | .github/workflows/checks.yml | .github/workflows/ci.yml)
+      echo ui
+      echo engine
+      echo checks
+      echo browser
       echo code
       ;;
     # The checks themselves: all of them, to see they still run.
@@ -158,6 +178,7 @@ calls_for() {
     package.json | package-lock.json)
       echo ui
       echo checks
+      echo browser
       echo code
       echo install
       ;;
@@ -170,6 +191,7 @@ calls_for() {
     scripts/preview/* | scripts/preview.sh | scripts/checks.sh | scripts/engine.sh)
       echo ui
       echo checks
+      echo browser
       echo code
       ;;
     # The other scripts, which the unit tests cover some of.
@@ -181,13 +203,14 @@ calls_for() {
     *)
       echo ui
       echo checks
+      echo browser
       echo code
       ;;
   esac
 }
 
 # The checks for a list of paths on stdin, a NUL after each as git writes them (a name can
-# hold anything else), as a line of words: "ui engine checks code", or "" for none.
+# hold anything else), as a line of words: "ui engine checks browser code", or "" for none.
 plan_of() {
   local path word words wants="" out=""
   while IFS= read -r -d '' path; do
@@ -196,7 +219,7 @@ plan_of() {
     words="$(calls_for "$path")" || return 1
     wants="$wants ${words//$'\n'/ }"
   done
-  for word in ui engine checks code install; do
+  for word in ui engine checks browser code install; do
     case " $wants " in *" $word "*) out="$out $word" ;; esac
   done
   echo "${out# }"

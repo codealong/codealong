@@ -260,10 +260,10 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   run, `gh run view <id> --log-failed` says why, and landing the fix takes the same pull
   request. One put out only because GitHub had no runner for a job (macOS's, at busy hours) it
   queues again itself, up to twelve times. Nothing is built or tested on the Mac, so landings don't wait on each other there.
-- **CI is `.github/workflows/ci.yml`:** the UI's build, linter and unit tests, and `cargo
-  test` with warnings as errors on macOS and on Linux, which catches what a Mac can't see
-  (code only macOS uses, a test that needed a harness's command line installed, a default
-  that's macOS's). Which of them a change calls for is one table, `land.sh`'s `calls_for` by
+- **CI is `.github/workflows/ci.yml`:** the UI's build, linter and unit tests, the browser
+  checks (the next point), and `cargo test` with warnings as errors on macOS and on Linux, which
+  catches what a Mac can't see (code only macOS uses, a test that needed a harness's command
+  line installed, a default that's macOS's). Which of them a change calls for is one table, `land.sh`'s `calls_for` by
   the files it changes (`scripts/land.sh --plan <path…>` says which; `src/land.test.ts` pins
   it), and `gate` is the one check `main` requires: it passes when everything called for
   passed. `scripts/land.sh --check` runs all of it on your branch without landing. The
@@ -274,19 +274,24 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   and the run keeps cargo's own report for a week (`cargo-timings-linux`, `cargo-timings-macos`).
   On macOS the build is two goes, the engine's library and then its tests: its runner hasn't the
   memory to build the two side by side.
-- **The browser checks run on `main`, after what lands** (`.github/workflows/checks.yml`:
+- **The browser checks run before a change to the windows lands, and on `main` after what
+  lands.** How they run is one file both call, `.github/workflows/browser-checks.yml`:
   `scripts/checks.sh --fixture`, the list dealt into four sets across Ubuntu runners over
   persistent headless Chrome workers in `scripts/preview/runner.mjs`, against a Linux debug engine
-  whose `--snapshot --fixture` runs as if on macOS via `os::AsIf`). They run post-merge so one run
-  covers everything landed since the last green run without delaying every merge-queue entry. One
-  run goes at a time, and while it does only the latest one waiting stays, so each covers
-  everything landed since the last that passed, and a failure names that stretch. A check that
-  fails there is run again by itself (`--prepared`, reusing the build and snapshots): failing again
-  it fails the run, as one a change broke does; passing, it's unsteady on that runner and is warned
-  of on the run with what it said, somebody's to find the cause of, and not a red `main`. CI
+  whose `--snapshot --fixture` runs as if on macOS via `os::AsIf`. The merge queue's run has all
+  of them for a change to the windows' code (`src/`, less what no page loads), to what they're
+  built from, or to the checks and what runs them (`calls_for`'s `browser`), beside its other
+  jobs, and `gate` fails with them: the change is put out of the queue. A change to the engine
+  alone doesn't wait for them, though they read its board: it has them in `main`'s run
+  (`.github/workflows/checks.yml`), which is of everything that lands. One run goes at a time
+  there, and while it does only the latest one waiting stays, so each covers everything landed
+  since the last that passed, and a failure names that stretch. A check that fails, in either,
+  is run again by itself (`--prepared`, reusing the build and snapshots): failing again it fails
+  the run, as one a change broke does; passing, it's unsteady on that runner and is warned
+  of on the run with what it said, somebody's to find the cause of, and holds nothing up. CI
   runners are slower than a local Mac, so a check that reads a state the moment it can, or assumes
-  instant layout/animation timing, is what flakes there (`.claude/rules/preview.md`). So a landing
-  can still turn `main` red there, which is the next point's to catch.
+  instant layout/animation timing, is what flakes there (`.claude/rules/preview.md`). A change to
+  the engine can still turn `main` red, which is somebody's to fix (below).
   Before landing, run the checks that cover what you changed (`scripts/checks.sh --fixture
   <names>`); `gh workflow run checks.yml --ref <branch>` runs the whole list on a pushed branch.
 - **What that takes on GitHub**, set once in the repository's settings: a merged branch is
@@ -305,8 +310,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   queued pull request's branch, and queues again as the new commit; one queued as any other
   commit it leaves alone. Any other pull request is
   checked as it's opened and pushed to, for whoever reviews it.
-- **A red `main` is somebody's.** It can still happen: the browser checks failing on what
-  landed, a commit pushed past the queue, or the daily run of everything failing for a
+- **A red `main` is somebody's.** It can still happen: the browser checks failing on a change to
+  the engine, a commit pushed past the queue, or the daily run of everything failing for a
   toolchain or a runner's image that moved. A Codealong schedule watches both workflows' runs
   on `main` with `scripts/watch-main.sh`, which prints each failed one once, and starts (or
   tells) a session to fix it:
@@ -388,9 +393,9 @@ would have done. `scripts/checks.sh --fixture` runs the ones tagged `// @fixture
 check's header against a made-up Mac the engine prints (`codealong
 --snapshot --fixture`, `src-tauri/crates/engine/src/fixture.rs`: three projects under `/Users/me`, sessions in
 every state, PRs, todos), which is the same on every machine, so a failure there is the change's.
-GitHub runs the list on `main` after what lands (*Keeping main working*); before a UI change
-lands, run the checks that cover it (`scripts/checks.sh --fixture <names>`), not all of it.
-`PREVIEW_FIXTURE=1 scripts/preview.sh …` takes screenshots of
+GitHub runs the list before a UI change lands, and on `main` after anything they read does
+(*Keeping main working*); before landing one, run the checks that cover it
+(`scripts/checks.sh --fixture <names>`), not all of it. `PREVIEW_FIXTURE=1 scripts/preview.sh …` takes screenshots of
 the same board, with nothing of yours in them (they're written to `.preview/fixture`, where the
 made-up Mac's build and snapshots are kept apart from yours). The other checks still need a real
 board, and fail on one for want of data: `scripts/checks.sh --base <names>` runs each failure
@@ -882,7 +887,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src/` | The React UI, built from the design system's components and tokens; `lanes.ts` groups the board and mirrors the engine's status rules for the age filter; `pins.ts` keeps the pinned lists; `history.ts` the sessions you looked at, for going back and forward (and `boardHistory.ts` the boards); `ahead.ts` shows sessions marked seen, archived, renamed or sent a message at once, in every window, until a board shows it; `prStatus.ts` and `ui/PrPills.tsx` say where a PR stands and which PRs are your move; `bar.ts`, `ui/Bar.tsx` and `ui/Notch.tsx` lay out the bar, floating or in the notch; `ui/Picker.tsx` is the quick panel's filterable menus, `ui/FieldPicker.tsx` one opened from a form's field, and `ui/pickerOptions.tsx` worktrees and sessions as their options; `ui/SettingsDialog.tsx` and `ui/AccountsSection.tsx` are Settings |
 | `scripts/preview.sh` | Headless preview against real data, or the made-up Mac's (`PREVIEW_FIXTURE=1`), for screenshots and scripted checks |
 | `scripts/checks.sh`, `scripts/preview/runner.mjs` | Runs the browser checks over persistent headless Chrome workers (`runner.mjs`): the `// @fixture-run:` ones against the made-up Mac as a gate (`--fixture`), any on real data, and a real-data failure again on the base commit's UI to tell data from a change (`--base`). `src/checks.test.ts` and `src/runner.test.ts` test them over stand-ins |
-| `scripts/installers.sh`, `scripts/licenses.sh`, `.github/workflows/` | Multi-platform CI and releases: merge-queue CI gate (`ci.yml`), post-merge sharded fixture browser checks (`checks.yml`), macOS/Linux/Windows releases (`release.yml`, `installers.sh`), and `cargo-about` third-party license generation (`licenses.sh`) |
+| `scripts/installers.sh`, `scripts/licenses.sh`, `.github/workflows/` | Multi-platform CI and releases: merge-queue CI gate (`ci.yml`), sharded fixture browser checks (`browser-checks.yml`), which it calls for UI changes and `checks.yml` on `main` after landings, macOS/Linux/Windows releases (`release.yml`, `installers.sh`), and `cargo-about` third-party license generation (`licenses.sh`) |
 | `src/ui/PanelHead.tsx`, `src/ui/Hotkey.tsx`, `src/ui/ListBar.tsx` | The heads things start with, on one line: a panel's in the main window and a card's in the notch and the waiting window (`PanelHead.tsx`), with what's done there and its keys (`Hotkey.tsx`), and a list's, with its View menu and find (`ListBar.tsx`) |
 | `src/styles/` | The stylesheets: `app.css` is the index, only `@import`s in cascade order with `tokens.css` first; the files several components share sit beside it (base elements, glyphs, cards, controls, chips, rows, nav, menus, trees, the dialog and panel shells), and each component's own styles next to it (`src/ui/Sidebar.css`). `styles.test.ts` keeps each class in one file, every styled class one the UI renders, and every file in the index once |
 | `scripts/preview/style-diff.mjs` | Records every scene's computed styles before and after a change to the stylesheets and compares them |
