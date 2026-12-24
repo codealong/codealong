@@ -98,7 +98,7 @@
     })
     .then(function () {
       check('clicking a row puts the cursor in its box', document.activeElement === box());
-      check('the strip counts nothing of what’s left', !q('.ca-sessinsp .ca-reply-queue .ca-chip'), q('.ca-sessinsp .ca-reply-queue').textContent);
+      check('Next says how many wait after this one', nextSays() === String(plan.length - 1), nextSays());
       check('with nothing to say, the title and its buttons are level with the page’s title', laidOut() === 'nothing said', laidOut());
       rest = under();
       check('the box’s foot says what ⌘⏎ does in the box', /⌘⏎ send \+ next/.test(note()), note());

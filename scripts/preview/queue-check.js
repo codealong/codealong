@@ -90,7 +90,7 @@
     .then(function () { return on('Queue A'); })
     .then(function () {
       check('it opens on the longest wait', title() === 'Queue A', title());
-      check('the strip counts nothing of what’s left', !q('.ca-reply-queue .ca-chip'), (q('.ca-reply-queue') || {}).textContent);
+      check('Next says how many wait after this one', nextSays() === String(plan.length - 1), nextSays());
       check('the box has the cursor', document.activeElement === box());
       key(window, { key: ']', code: 'BracketRight', metaKey: true });
       return on('Queue B');

@@ -117,7 +117,7 @@
       check('says the shape with the session in it', Math.abs(s.h - card.bottom) < 1 && s.w >= 560, JSON.stringify(s) + ' card to ' + card.bottom);
       check('the window has room for it and its shadow', Number(windowAtStart.split('x')[1]) >= s.h + 30, windowAtStart);
       var strip = document.querySelector('.ca-notch-session .ca-reply-queue');
-      check('the strip counts nothing of what’s left', !q('.ca-reply-queue .ca-chip'), (q('.ca-reply-queue') || {}).textContent);
+      check('Next says how many wait after this one, the running one not among them', nextSays() === String(items.filter(function (i) { return i.group !== 'working'; }).length - 1), nextSays());
       // At the narrowest a session gets, its name and every button share one line, the name cut
       // short there rather than put the buttons on a line of their own.
       var note = strip.querySelector('.ca-sessinsp-title').getBoundingClientRect();

@@ -245,6 +245,8 @@
     return words && words.firstChild ? words.firstChild.textContent.split(' · ')[0].trim() : '';
   };
   window.actionIn = function (over, words) { return window.actionsIn(over).filter(function (b) { return window.actionWords(b) === words; })[0]; };
+  // How many Next in the head says wait after what's shown, as it's drawn; '' where it says none.
+  window.nextSays = function () { return (window.q('.ca-panelhead .is-next b') || {}).textContent || ''; };
   // The first two of some elements drawn over one another, in words, or null: buttons on a line that
   // hasn't room for them all.
   window.overlap = function (els) {

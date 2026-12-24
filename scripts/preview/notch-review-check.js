@@ -95,7 +95,7 @@
       check('takes the keyboard', keysCalls().join() === 'true', keysCalls().join());
       check('the cursor is in its box', document.activeElement && document.activeElement.tagName === 'TEXTAREA' && !!document.activeElement.closest('.ca-prreview-box'));
       check('the reviews pill is marked', reviewsPill().classList.contains('is-peeked'));
-      check('the strip counts nothing of what’s left', !q('.ca-reply-queue .ca-chip'), (q('.ca-reply-queue') || {}).textContent);
+      check('Next says how many wait after this one, the sessions among them', nextSays() === String(items.length + prs.length - 1), nextSays());
       var labels = Array.prototype.map.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey:not(.is-more):not(.is-split-more)'), function (b) { return b.textContent; });
       check('the head has the PR’s actions with their keys, back, next and ×', /^Snooze · [^|]+⇧⌘H\|Review with⌃⌘R\|GitHub⌃⌘G\|Back⌃-\|Next\d*⌘\]\|$/.test(labels.join('|')), labels.join('|'));
       check('the card has the details', !!document.querySelector('.ca-notch-session .ca-prreview-body .ca-insp-sec'));
