@@ -119,6 +119,8 @@ test('ci.yml lands a change without macOS’s tests only when GitHub had no runn
   expect(went(alone)).toEqual([0, false]);
   expect(went({ ...alone, MACOS: 'true failure' })).toEqual([1, false]);
   expect(went({ ...alone, MACOS: 'true abandoned' })).toEqual([0, true]);
+  // One that made way for a later one isn't red; a landing's own, cancelled, still is (above).
+  expect(went({ ...alone, EVENT: 'push', MACOS: 'true cancelled' })).toEqual([0, false]);
   // Filling the cache is no check.
   expect(went({ ...alone, EVENT: 'push', MACOS: 'true abandoned', MACOS_TESTS: 'false' })).toEqual([0, false]);
 });
@@ -172,30 +174,36 @@ test('main is owed macOS’s tests once the engine changes without them', { time
   ]);
 });
 
-// The half-hourly run asks for macOS's tests alone, and only when main is owed them; the daily one
-// for everything.
-test('ci.yml’s half-hourly run is of what main is owed on macOS alone', { timeout: 60_000 }, () => {
+// A landing's push and the half-hourly run ask for macOS's tests alone, and only when main is owed
+// them; the daily one for everything.
+test('ci.yml runs what main is owed on macOS alone, at a landing and every half hour', { timeout: 60_000 }, () => {
   const plan = runOf(jobBlock(workflows.find((w) => w.name === 'ci.yml')?.text ?? '', 'plan'));
-  const planned = (cron: string, owed: string) => {
+  const planned = (cron: string, owed: string, event = 'schedule', actor = '') => {
     const ran = spawnSync(
       'bash',
       [
         '--norc',
         '-euc',
         `${OWN_FOLDER}
-      mkdir scripts
-      printf '#!/bin/sh\\necho "$OWED"\\n' > scripts/macos-owed.sh && chmod +x scripts/macos-owed.sh
+      mkdir bin scripts
+      printf '#!/bin/sh\\necho "$OWED"\\n' > scripts/macos-owed.sh
+      printf '#!/bin/sh\\necho 1\\n' > bin/gh
+      chmod +x scripts/macos-owed.sh bin/gh
+      export PATH="$PWD/bin:$PATH"
       export GITHUB_OUTPUT="$PWD/out"
       bash --noprofile --norc -eo pipefail -c "$0" > /dev/null
       grep "=true" out || true`,
         plan,
       ],
-      { env: { PATH: '/usr/bin:/bin', EVENT: 'schedule', CRON: cron, OWED: owed, ACTOR: '', BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind' }, encoding: 'utf8' },
+      { env: { PATH: '/usr/bin:/bin', EVENT: event, CRON: cron, OWED: owed, ACTOR: actor, BASE: '', LANDING: 'false', OWNER: 'acme', NAME: 'northwind' }, encoding: 'utf8' },
     );
     return [ran.stderr, ...ran.stdout.trim().split('\n')];
   };
   expect(planned('7,37 * * * *', 'The engine changed.')).toEqual(['', 'macos_tests=true', 'macos=true']);
   expect(planned('7,37 * * * *', '')).toEqual(['', '']);
+  // The queue's own push, too: GitHub started the daily run seven hours late (2026-12-24).
+  expect(planned('', 'The engine changed.', 'push', 'github-merge-queue[bot]')).toEqual(['', 'macos_tests=true', 'macos=true']);
+  expect(planned('', '', 'push', 'github-merge-queue[bot]')).toEqual(['', '']);
   expect(planned('23 9 * * *', '')).toEqual(['', 'ui=true', 'engine=true', 'linux=true', 'macos_tests=true', 'macos=true']);
 });
 

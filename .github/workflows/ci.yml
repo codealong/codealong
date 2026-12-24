@@ -27,7 +27,8 @@
 #                  Not the browser checks, which checks.yml runs for every push to main.
 #   schedule       once a day on main, everything but the browser checks, whose own daily run is
 #                  checks.yml's: a toolchain or a runner's image that moved.
-#                  And every half hour macOS's engine tests alone, when main is owed them.
+#                  And every half hour macOS's engine tests alone, when main is owed them, as at
+#                  the queue's own pushes.
 #   workflow_dispatch  everything, on any pushed branch: `gh workflow run ci.yml --ref <branch>`
 #                  (scripts/land.sh --check does it and waits).
 #
@@ -36,7 +37,8 @@
 # some thirty times a day on 2026-12-22 and 23, and thirteen in a row the morning after, landings
 # waiting up to six hours on it. So a change lands without macOS's tests when they got no runner
 # (`gate`), the interface's and Linux's having passed, and main is owed them: scripts/macos-owed.sh
-# says when, and the half-hourly run gives them to main as it is then. A failure there is a red
+# says when, asked at each of the queue's pushes to main and every half hour (GitHub starts what's
+# timed hours late at times), and that run gives them to main as it is then. A failure there is a red
 # main, which is somebody's (scripts/watch-main.sh).
 name: CI
 
@@ -193,6 +195,8 @@ jobs:
             if [ "$deps_changed" = true ] || ! has_cache 'v0-rust-macos-'; then
               warm_macos=true
             fi
+            owed="$(scripts/macos-owed.sh)"
+            said="$said${owed:+ $owed}"
             if [ "$warm_linux" = true ] || [ "$warm_macos" = true ]; then
               said="$said Warming main Rust caches (linux=$warm_linux, macos=$warm_macos)."
             fi
@@ -376,7 +380,9 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.macos == 'true' && (needs.ui.result == 'success' || needs.ui.result == 'skipped') }}
     continue-on-error: ${{ needs.plan.outputs.macos_tests != 'true' }}
     concurrency:
-      group: ${{ needs.plan.outputs.macos_tests != 'true' && 'ci-warm-macos' || format('ci-macos-{0}-{1}', github.event_name, github.run_id) }}
+      # What main is owed runs once at a time, and of those waiting GitHub keeps the last, which is
+      # of everything landed by then.
+      group: ${{ needs.plan.outputs.macos_tests != 'true' && 'ci-warm-macos' || needs.plan.outputs.engine != 'true' && 'ci-macos-owed' || format('ci-macos-{0}-{1}', github.event_name, github.run_id) }}
       cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: 90
@@ -506,6 +512,8 @@ jobs:
             held_warm "engine (macOS)" "$MACOS"
           elif [ "$MACOS" = "true abandoned" ] && [ "$EVENT" != workflow_dispatch ]; then
             echo "::warning title=Not tested on macOS::GitHub had no macOS runner to give. macOS's tests run on main once it has one."
+          elif [ "$MACOS" = "true cancelled" ] && [ "$ENGINE" != true ]; then
+            echo "engine (macOS): a later run tests what main is owed."
           else
             held "engine (macOS)" "$MACOS"
           fi

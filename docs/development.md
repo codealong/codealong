@@ -277,7 +277,7 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
 - **macOS's tests can come after.** GitHub gives up on a job no runner took in fifteen minutes,
   and macOS's went so some thirty times a day by 2026-12-23, landings waiting up to six hours.
   So when only they got no runner, `gate` passes with a warning, the change lands on the
-  interface's and Linux's checks, and `land.sh` says so. Every half hour CI asks
+  interface's and Linux's checks, and `land.sh` says so. At each landing and every half hour CI asks
   `scripts/macos-owed.sh` whether the engine has changed on `main` since macOS's tests last ran
   there, and runs them on `main` as it is if so. A run asked for by hand (`land.sh --check`) still
   fails without them. What only macOS can see can then reach `main`, and turn it red (below).

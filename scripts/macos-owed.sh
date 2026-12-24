@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Says whether the engine's tests are owed to main on macOS: prints why when they are, and nothing
 # when they aren't. A change that calls for them lands without them when GitHub has no macOS runner
-# to give in fifteen minutes (.github/workflows/ci.yml `gate`), and ci.yml asks this every half hour,
-# to run them on main as it is then once there's a runner.
+# to give in fifteen minutes (.github/workflows/ci.yml `gate`), and ci.yml asks this at each
+# landing and every half hour, to run them on main as it is then once there's a runner.
 #
 # They're owed when the engine's code changed (scripts/land.sh --plan) since the last commit of main
 # they ran on to the end, in the merge queue's run of it or on main. One they failed on counts as
