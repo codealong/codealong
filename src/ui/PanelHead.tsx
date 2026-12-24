@@ -64,6 +64,13 @@ interface PanelHeadProps extends PanelHeadOf {
 
 const signsOf = (a: StripAction) => a.keys ?? (a.chord && chordSigns(a.chord));
 
+/** An icon in the row, all of one weight: the eye is drawn larger, or as wide and only two thirds as
+ *  tall as the rest, it looks small beside them. */
+function HeadIcon({ name }: { name: string }) {
+  const size = name === 'eye' ? 20 : 18;
+  return <Icon name={name} size={size} stroke={29 / size} />;
+}
+
 /** A button in the head: an icon and its key, or with `words`, its label too. */
 function HeadButton({ action: a, words = false, className }: { action: Pick<StripAction, 'label' | 'title' | 'menu' | 'run' | 'keys' | 'chord' | 'headIcon' | 'hint'>; words?: boolean; className?: string }) {
   const keys = signsOf(a);
@@ -72,7 +79,7 @@ function HeadButton({ action: a, words = false, className }: { action: Pick<Stri
   const run = a.run ?? (a.menu && drop(a.menu));
   return (
     <button type="button" className={cx('ca-hotkey', words ? 'is-pill' : 'is-act', className)} title={title} disabled={!run} onClick={(e) => run?.(e.currentTarget)}>
-      {a.headIcon && <Icon name={a.headIcon} size={words ? 15 : 17} stroke={words ? 2 : 1.7} />}
+      {a.headIcon && (words ? <Icon name={a.headIcon} size={15} stroke={2} /> : <HeadIcon name={a.headIcon} />)}
       <span className={words ? undefined : 'ca-sr'}>{a.hint ? `${a.label} · ${a.hint}` : a.label}</span>
       {keys && <kbd>{keysSaid(keys)}</kbd>}
     </button>
@@ -130,7 +137,7 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
         )}
         {onMenu && (
           <button type="button" className="ca-hotkey is-act is-more" aria-label="More" aria-haspopup="menu" title={menuTitle} onClick={(e) => onMenu(below(e.currentTarget))}>
-            <Icon name="dots" size={17} />
+            <HeadIcon name="dots" />
           </button>
         )}
         {inRow.filter(worded).map((a) => (
@@ -147,7 +154,7 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
         )}
         {onClose && (
           <button type="button" className="ca-hotkey is-act" aria-label="Close" title={closeTitle} onClick={onClose}>
-            <Icon name="x" size={17} />
+            <HeadIcon name="x" />
           </button>
         )}
       </div>
