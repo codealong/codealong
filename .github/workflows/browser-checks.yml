@@ -52,11 +52,14 @@ jobs:
             done
           } | sha256sum | cut -d' ' -f1)"
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      # The scripts in the key are the ones engine.sh goes by: a kept engine whose stamp
+      # (engine-state.py) isn't the one it works out would be built again below, without the
+      # linker and Zig, which are only fetched when none is kept.
       - id: kept
         uses: actions/cache/restore@v6
         with:
           path: .preview/engine
-          key: checks-engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.built-from.outputs.tree }}-${{ hashFiles('.cargo/**', 'scripts/engine.sh', 'scripts/target-dir.sh') }}
+          key: checks-engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.built-from.outputs.tree }}-${{ hashFiles('.cargo/**', 'scripts/engine.sh', 'scripts/engine-state.py', 'scripts/target-dir.sh') }}
       - if: steps.kept.outputs.cache-hit != 'true'
         name: Linker for headless engine
         run: |

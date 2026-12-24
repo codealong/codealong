@@ -90,7 +90,7 @@ test('what the bundle carries of the skill and the plugin runs the engine’s ch
 });
 
 test('the windows’ code, the browser checks and what runs them have the browser checks before they land, and need a review', { timeout: SEVERAL }, async () => {
-  for (const path of ['src/App.tsx', 'src/ui/Quick.css', 'scripts/preview/queue-check.js', 'scripts/preview/runner.mjs', 'scripts/preview.sh', 'scripts/checks.sh', 'scripts/engine.sh', 'vite.config.ts', 'index.html']) {
+  for (const path of ['src/App.tsx', 'src/ui/Quick.css', 'scripts/preview/queue-check.js', 'scripts/preview/runner.mjs', 'scripts/preview.sh', 'scripts/checks.sh', 'scripts/engine.sh', 'scripts/engine-state.py', 'scripts/target-dir.sh', 'vite.config.ts', 'index.html']) {
     expect(await plan(path), path).toBe('ui checks browser code');
   }
   // A name with a space, a quote or a tab in it is still the path it is.

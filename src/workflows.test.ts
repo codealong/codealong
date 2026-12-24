@@ -214,15 +214,28 @@ test('the browser checks have one definition, called by the queue’s run and by
   expect(on).toEqual(['ubuntu-24.04', 'ubuntu-24.04']);
 });
 
+// engine.sh builds again when the stamp of the engine it's given isn't the one it works out, and the
+// linker and Zig are only there when none was kept: so what it goes by is in the kept one's key.
+test('the engine kept for the browser checks is kept by the scripts engine.sh goes by', () => {
+  const engine = readFileSync(fileURLToPath(new URL('../scripts/engine.sh', import.meta.url)), 'utf8') as string;
+  const key = /^\s+key: checks-engine-.*$/m.exec(workflow('browser-checks.yml'))?.[0] ?? '';
+  for (const script of ['scripts/engine-state.py', 'scripts/target-dir.sh']) {
+    expect(engine).toContain(script);
+    expect(key).toContain(`'${script}'`);
+  }
+  expect(key).toContain("'scripts/engine.sh'");
+});
+
 // A run on main vouches for a commit only by the copy of the checks that commit has, which is both
 // files' now.
 test('main’s run checks its own commit when either file that says how it runs has changed since', () => {
   expect(workflow('checks.yml')).toMatch(/git diff --quiet "\$GITHUB_SHA" HEAD -- \.github\/workflows\/checks\.yml \.github\/workflows\/browser-checks\.yml;/);
 });
 
+// As GitHub runs a step's `shell: bash`.
 function bash(script: string, env: Record<string, string>): { status: number | null; out: string } {
   // @ts-expect-error no @types/node
-  const ran = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  const ran = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
   return { status: ran.status, out: `${ran.stdout}${ran.stderr}` };
 }
 
