@@ -251,7 +251,8 @@
   // by its box, which an icon like ‹ fills only a third of; or null. Each is as far from the next as
   // any two are, each key as far from its icon, Snooze's ⌄ close to what it's of, and the words
   // stand level with the icons by the middle of their capitals. One with a fill of its own (Merge
-  // and done) is left out, and what it parts isn't measured across it.
+  // and done) is left out, and what it parts isn't measured across it: where that leaves no two side
+  // by side (a narrow head with one, whose other icons ⋯ has), nothing is uneven.
   window.uneven = function (head) {
     var shows = function (el) { return el.getClientRects().length > 0; };
     var ends = function (rects) { return { left: Math.min.apply(null, rects.map(function (r) { return r.left; })), right: Math.max.apply(null, rects.map(function (r) { return r.right; })) }; };
@@ -305,7 +306,7 @@
       var least = gaps[0], most = gaps[gaps.length - 1];
       if (most.gap - least.gap > 3) wrong = wrong || most.of + ' is ' + most.gap.toFixed(1) + 'px, ' + least.of + ' ' + least.gap.toFixed(1) + 'px';
     });
-    return wrong || (between.length ? null : 'fewer than two buttons to measure');
+    return wrong;
   };
   // The first two of some elements drawn over one another, in words, or null: buttons on a line that
   // hasn't room for them all.
