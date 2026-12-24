@@ -248,6 +248,34 @@ describe('the row selected, across a relaunch', () => {
     });
   });
 
+  // Asked 2026-12-24: two stuck helpers couldn't be marked done. The window went on to the next as the
+  // engine held each, so pressing again, as the toast says to, landed on another session.
+  it.each([
+    ['stuck in its turn', 'northwind-stuck', { stalledSince: now - 7_200_000 }, 0],
+    ['stuck on what it left running', 'northwind-polls', { stalledSince: now - 7_200_000, background: 'gh run watch' }, 1],
+  ])('stays on a session %s that Done is held on, so that Done again ends that one', async (_, id, over, asksFirst) => {
+    const stuck = { ...at(`antigravity:antigravity:${id}`, 'Waits on the queue', 90_000), status: 'needs' as const, ...over };
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey(stuck) }));
+    stubEngine(boardOf([stuck, top]));
+    engine.answer('session_done', (a: Record<string, unknown>) => (a.stop ? { done: true, message: 'Done.', at: now + 1 } : { done: false, message: '“Waits on the queue” is still at it.' }));
+    await withApp(async (c) => {
+      const shown = () => c.querySelector('.ca-sessinsp')?.getAttribute('data-shows-session');
+      const done = async () => {
+        await act(async () => { press('Shift+Cmd+E'); });
+        await settle();
+      };
+      expect(shown()).toBe(stuck.key);
+      await done();
+      expect(shown()).toBe(stuck.key);
+      expect(engine.sent('session_done')).toHaveLength(asksFirst);
+      await done();
+      expect(engine.sent('session_done').at(-1)).toMatchObject({ key: stuck.key, stop: true });
+      expect(engine.sent('session_done').map((a) => a.key)).not.toContain(top.key);
+      expect(shown()).toBe(top.key);
+    });
+  });
+
   it.each([true, false])('keeps the New session draft focused when the session behind it is archived (replacement %s)', async (replacement) => {
     const remaining = replacement ? [top] : [];
     const initial = boardOf([below, ...remaining]);
