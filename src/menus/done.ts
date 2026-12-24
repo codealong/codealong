@@ -148,6 +148,31 @@ export function held(key: string, cleanUp: boolean, now: number): boolean {
   return at !== undefined && now - at <= DONE_HOLD_MS;
 }
 
+/** Whether its turn left a command or agents running in the background, which hold Mark as done
+ *  whatever its status (idle.rs `ending`): a server that's up behind a reply you've read, say. */
+export function leftRunning(s: Pick<Session, 'live' | 'background' | 'agents'>): boolean {
+  return s.live && (s.background != null || (s.agents?.length ?? 0) > 0);
+}
+
+/** Their titles, as a sentence lists them. */
+function titles(list: Session[]): string {
+  const said = list.map((s) => `“${s.title}”`);
+  return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : (said[0] ?? '');
+}
+
+/** Of sessions marked done or archived together, the ones their work under way holds, which stay
+ *  picked so that asking again is asked of them, and what to say of those (`still`): at work or
+ *  stuck in a turn, or with something left running, as the engine would hold each. */
+export function heldByWork(list: Session[]): { kept: Session[]; still: string } {
+  const working = list.filter((s) => s.status === 'working' || stuckMidTurn(s));
+  const behind = list.filter((s) => !working.includes(s) && leftRunning(s));
+  const still = [
+    working.length > 0 ? `${titles(working)} ${working.length === 1 ? 'is' : 'are'} still working.` : '',
+    behind.length > 0 ? `${titles(behind)} left something running in the background.` : '',
+  ];
+  return { kept: [...working, ...behind], still: still.filter(Boolean).join(' ') };
+}
+
 /** What a window lets Mark as done and Archive do for one session: say how it went, ask about its
  *  helpers, go on from the session as it leaves, and offer an undo (`SessionCan`). */
 export type DoneCan = Pick<SessionCan, 'report' | 'doneHelpers' | 'left' | 'undoDone'>;
@@ -165,9 +190,9 @@ export function finishSession(s: Session, can: DoneCan, cleanUp = false): void {
     report.info(`${why} ${again(1, cleanUp)}`);
   };
   const stop = held(s.key, cleanUp, Date.now());
-  const leftRunning = waitsInBackground(s) || s.background != null || (s.agents?.length ?? 0) > 0;
-  if (!stop && !leftRunning && (s.status === 'working' || stuckMidTurn(s))) return holds(`“${s.title}” is still working.`);
-  const mayHold = !stop && leftRunning;
+  const behind = leftRunning(s) || waitsInBackground(s);
+  if (!stop && !behind && (s.status === 'working' || stuckMidTurn(s))) return holds(`“${s.title}” is still working.`);
+  const mayHold = !stop && behind;
   const goOn = () => can.left?.(cleanUp ? 'archived' : 'done');
   askingOfHelpers([s], can.doneHelpers, (endHelpers) => {
     if (!mayHold) goOn();

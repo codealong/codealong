@@ -1171,7 +1171,22 @@ describe('several sessions picked together', () => {
       expect(ask).not.toHaveBeenCalled();
       expect(left).toEqual([]);
       expect(said).toEqual(['“Quiet” is still working. Mark it done again to end that too.']);
+      // So is one whose turn is over that left a command running, as the engine would hold it: only
+      // the finished one leaves the pick, so that asking again is asked of the one held.
+      said.length = 0;
+      undone.length = 0;
+      const serving = { lane: lane(), session: session({ key: 'claude:c:10', id: 'e10', title: 'Dev server', status: 'idle', live: true, background: 'npm run dev' }) };
+      sessionsActions([a, serving], can).done?.run();
+      await settled();
+      expect(ask.mock.calls.map(([key, stop]) => [key, stop])).toEqual([['claude:c:1', false]]);
+      expect(left).toEqual([['done', ['claude:c:1']]]);
+      expect(undone).toEqual([[['claude:c:1'], 'Done with 1 session. “Dev server” left something running in the background. Mark it done again to end that too.']]);
+      ask.mockClear();
+      sessionsActions([serving], can).done?.run();
+      await settled();
+      expect(ask).toHaveBeenLastCalledWith('claude:c:10', true, undefined, NONE_CHOSEN, false);
       // All of them working: nothing's asked, and it says so.
+      ask.mockClear();
       said.length = 0;
       const busy2 = { lane: lane(), session: session({ key: 'claude:c:6', id: 'f6', title: 'Busy too', status: 'working' }) };
       vi.setSystemTime(2_000_000 + DONE_HOLD_MS + 1);

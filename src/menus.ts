@@ -37,7 +37,7 @@ import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
-import { again, askingOfHelpers, finishSession, held, helpersChosen, hold, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
+import { again, askingOfHelpers, finishSession, held, heldByWork, helpersChosen, hold, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
 
 export * from './menus/shared';
 export * from './menus/chords';
@@ -912,12 +912,6 @@ export interface SessionsActions {
   takes: Record<'carryOn' | 'stop' | 'seen' | 'unread' | 'snooze' | 'close' | 'done' | 'archive', number>;
 }
 
-/** Their titles, as a sentence lists them. */
-function titles(list: Session[]): string {
-  const said = list.map((s) => `“${s.title}”`);
-  return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : (said[0] ?? '');
-}
-
 /** Does `work` to each in turn (with where it is in `list`), each once the one before is done:
  *  closing a terminal or typing into one goes through the terminal app, which takes one at a
  *  time. Says how each went. */
@@ -968,14 +962,13 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   const finishAll = (list: Session[], cleanUp: boolean) => {
     const now = Date.now();
     const going = list.map((s) => ({ s, stop: held(s.key, cleanUp, now) }));
-    const working = going.filter((g) => !g.stop && (g.s.status === 'working' || g.s.stalledSince != null)).map((g) => g.s);
-    for (const s of working) hold(s.key, cleanUp, now);
-    const asked = going.filter((g) => !working.includes(g.s));
-    const still = working.length > 0 ? `${titles(working)} ${working.length === 1 ? 'is' : 'are'} still working.` : '';
-    if (asked.length === 0) return report.info(`${still} ${again(working.length, cleanUp)}`);
-    askingOfHelpers(asked.map((g) => g.s), can.doneHelpers, (endHelpers) => finishThese(asked, working, still, endHelpers, cleanUp));
+    const { kept, still } = heldByWork(going.filter((g) => !g.stop).map((g) => g.s));
+    for (const s of kept) hold(s.key, cleanUp, now);
+    const asked = going.filter((g) => !kept.includes(g.s));
+    if (asked.length === 0) return report.info(`${still} ${again(kept.length, cleanUp)}`);
+    askingOfHelpers(asked.map((g) => g.s), can.doneHelpers, (endHelpers) => finishThese(asked, kept.length, still, endHelpers, cleanUp));
   };
-  const finishThese = (asked: { s: Session; stop: boolean }[], working: Session[], still: string, endHelpers: HelpersChosen, cleanUp: boolean) => {
+  const finishThese = (asked: { s: Session; stop: boolean }[], kept: number, still: string, endHelpers: HelpersChosen, cleanUp: boolean) => {
     can.left?.(cleanUp ? 'archived' : 'done', asked.map((g) => g.s.key));
     // They all show as done at once, and the engine ends them one after another.
     let before: Promise<unknown> | undefined;
@@ -991,7 +984,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
       const finished = out.filter((o) => o.ok?.done);
       const heldBack = out.filter((o) => o.ok && !o.ok.done);
       for (const o of heldBack) hold(o.s.key, cleanUp, Date.now());
-      const waits = working.length + heldBack.length;
+      const waits = kept + heldBack.length;
       const words = [
         finished.length > 0 ? `${cleanUp ? 'Archived' : 'Done with'} ${count(finished.length, 'session')}.` : '',
         ...finished.filter((o) => o.ok?.noted).map((o) => o.ok?.message ?? ''),
