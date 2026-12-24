@@ -801,6 +801,19 @@ fn send_steer_guarded(
     send_steer_guarded_if(ag, key, session_id, text, orig_turn, orig_prompt_id, orig_cancel_gen, steer_id, use_prompt_required, timeout, images, files, guard, None)
 }
 
+/// `text` as the blocks that go into the turn session `key` is taking, with what its harness has
+/// its agent told after a message that isn't yours (`Acp::said_going_in`).
+fn prompt_going_in(key: &str, text: &str, can_image: bool, images: &Path, files: &Path) -> Value {
+    let mut prompt = prompt_blocks_in(text, can_image, images, files);
+    let said = || super::slot::above().acp(crate::config::harness_named(key.split(':').next()?)?)?.said_going_in();
+    if let Some(said) = (!queue::is_user_prompt(text)).then(said).flatten() {
+        if let Some(blocks) = prompt.as_array_mut() {
+            blocks.push(json!({ "type": "text", "text": said }));
+        }
+    }
+    prompt
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send_steer_guarded_if(
     ag: &Arc<Agent>,
@@ -818,7 +831,7 @@ fn send_steer_guarded_if(
     guard: Option<RollbackGuard>,
     pre_write: Option<&dyn Fn() -> bool>,
 ) -> SteerWire {
-    let prompt = prompt_blocks_in(text, ag.can("image"), images, files);
+    let prompt = prompt_going_in(key, text, ag.can("image"), images, files);
     let params = if use_prompt_required {
         json!({
             "sessionId": session_id,
@@ -1918,6 +1931,27 @@ mod tests {
         assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![pq1.id.as_str()]);
         drop(st);
         cleanup(acct_pr, &key_pr, &dir_pr);
+    }
+
+    /// Claude Code cancels a call that waits behind the running one to take a message in, in words
+    /// that read as its user's no, so a message that isn't yours says so (2026-12-23: 10 agents
+    /// stopped there and waited).
+    #[test]
+    fn a_message_not_yours_says_a_call_it_cancels_wasnt_turned_down() {
+        let news = "[Codealong · PR news · not from your user; reply here]\nOn your PR #7 “Pin the northwind lockfile”: its checks passed.";
+        let texts = |acct: &str, harness: Harness, caps: Value, text: &str, author: QueueAuthor| {
+            let (dir, key) = setup(acct, harness, &steer_script("injected"), caps);
+            let id = queue::enqueue(state().sessions.get_mut(&key).unwrap(), text.into(), Some(author)).id;
+            steer_queued(&account(acct, harness.config()), &key, &id, None).unwrap();
+            let sent: Value = serde_json::from_str(&heard(&dir)[0]).unwrap();
+            cleanup(acct, &key, &dir);
+            sent.pointer("/params/prompt").unwrap().as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let said = super::super::slot::above().acp(Harness::Claude).unwrap().said_going_in().unwrap();
+        assert_eq!(texts("test-going-in-news", Harness::Claude, claude_steer_caps(), news, QueueAuthor::Codealong), [news, said]);
+        assert_eq!(texts("test-going-in-yours", Harness::Claude, claude_steer_caps(), "Use the staging bucket", QueueAuthor::User), ["Use the staging bucket"]);
+        let codex = json!({ STEERS: true, STEERS_PROMPT_REQUIRED: true });
+        assert_eq!(texts("test-going-in-codex", Harness::Codex, codex, news, QueueAuthor::Codealong), [news], "Codex cancels nothing for one");
     }
 
     #[test]

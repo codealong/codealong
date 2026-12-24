@@ -1751,7 +1751,17 @@ pub(super) fn comment_quote(text: &str) -> Option<std::ops::Range<usize>> {
     Some(start..end)
 }
 
-/// A prompt line's text, or its text parts joined, without what was put ahead of what you typed.
+/// What Codealong says after a message it or another agent puts into a running turn (`Acp::said_going_in`),
+/// a text part of its own. claude-agent-acp hands Claude Code such a message to take in "now": the
+/// command that's running goes on in the background, and a call of the same step that waits behind it
+/// is cancelled (`toolDenialKind` "cancelled"), its result in these words, which read as your user's no (a
+/// denied call's are "The user doesn't want to proceed with this tool use"). On 2026-12-23 that was 11 calls in five sessions, each
+/// beside a message of Codealong's, and 10 of the 11 times the agent stopped and waited on its user, once
+/// for hours with four approved pull requests to merge.
+pub(super) const CANCELLED_TO_GO_IN: &str = "(If a call of yours was just refused with \"The user doesn't want to take this action right now\", Claude Code cancelled it to let this message into your turn: your user didn't turn it down. Make it again if you still need it, and carry on.)";
+
+/// A prompt line's text, or its text parts joined, without what was put ahead of what you typed
+/// nor what Codealong says after a message it puts into a turn (`CANCELLED_TO_GO_IN`).
 fn prompt_text(v: &Value) -> Option<String> {
     Some(match v.pointer("/message/content")? {
         Value::String(s) => without_context(s).to_string(),
@@ -1759,6 +1769,7 @@ fn prompt_text(v: &Value) -> Option<String> {
             .iter()
             .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
             .filter_map(|i| i.get("text").and_then(Value::as_str))
+            .filter(|t| *t != CANCELLED_TO_GO_IN)
             .map(without_context)
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
@@ -2324,6 +2335,13 @@ pub(super) mod tests {
         assert_eq!(typed_text(&line("<pasted_content id=\"c\">\n\n</pasted_content id=\"c\">")), None);
         // A tag that doesn't close on its own line is left as it is.
         assert_eq!(prompt_words("<pasted_content id=\"d\nnot a tag").as_deref(), Some("<pasted_content id=\"d\nnot a tag"));
+    }
+
+    #[test]
+    fn what_codealong_says_after_a_message_it_puts_into_a_turn_isnt_the_message() {
+        let news = "[Codealong · PR news · not from your user; reply here]\nOn your PR #7: its checks passed.";
+        let line = serde_json::json!({ "type": "user", "origin": { "kind": "human" }, "message": { "content": [{ "type": "text", "text": news }, { "type": "text", "text": CANCELLED_TO_GO_IN }] } });
+        assert_eq!(typed_text(&line).as_deref(), Some(news));
     }
 
     #[test]

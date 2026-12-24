@@ -82,4 +82,12 @@ pub trait Acp: Sync {
     fn steer_prompt_required(&self) -> Option<(&'static str, (u64, u64, u64))> {
         None
     }
+
+    /// What the agent is told after a message of Codealong's or another agent's as it goes into the
+    /// turn it's taking, where its harness does something to the turn for it that the agent would
+    /// take for its user's doing (acp/steer.rs `prompt_going_in`). Its reader leaves it out of the
+    /// conversation.
+    fn said_going_in(&self) -> Option<&'static str> {
+        None
+    }
 }

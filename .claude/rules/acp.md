@@ -42,7 +42,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `tool_call_update` of `failed` about 10 ms after the answer, and gives a `_session/steering` to
   Claude Code at once only with no request of its own open (`steeringPriority`, else `later`):
   steered from then on, it's the next thing the agent reads, its reply to the deny dropped, and
-  two in a row come in order (checked 2026-12-10 on 0.114.0 over stdio). A
+  two in a row come in order (checked 2026-12-10 on 0.114.0 over stdio). Taken in `now`, a message
+  has Claude Code move the command that's running to the background and cancel a call of the same
+  step still waiting behind it, answered "The user doesn't want to take this action right now. STOP
+  what you are doing and wait…", though nobody turned it down: 11 calls on 2026-12-23, 10 of whose
+  agents stopped there. So a steer that isn't the user's ends with a text block saying so
+  (`Acp::said_going_in`, `claude/transcript.rs` `CANCELLED_TO_GO_IN`), which the reader leaves out. A
   session its command line started (an `sdk-cli` one from `claude -p` among them) is taken on by
   its ID with `session/resume`, its conversation and all, and its model set after (`acp.rs`
   `adopt`, `acp_takes_on_a_session`; checked 2026-10-06): the transcript gets a `/model` line for
