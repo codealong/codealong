@@ -327,6 +327,11 @@ pub struct AskDraft {
     /// The bot, by its id, and its name.
     pub bot: String,
     pub name: String,
+    /// The session of its that wrote what's below, whose boundary group keeps it in (boundary.rs
+    /// `veil_drafts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub session: Option<String>,
     /// It's at work on it: the question waits on you only once it's done, or has had its time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]

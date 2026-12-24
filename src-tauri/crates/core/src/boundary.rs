@@ -18,7 +18,8 @@
 //! - What's kept in: a session's text (its prompts, replies, tool calls, excerpts, what a search
 //!   found in it, Jev's notes on it, suggested replies), from a session on an account outside the
 //!   group and from an orchestrator that runs outside it. They get its metadata: title, status,
-//!   worktree, branch, PR and todos (`veil`). A member's message to a session outside isn't sent
+//!   worktree, branch, PR and todos (`veil`). What a member's bot drafted for you to post is its
+//!   words too, on the PR it's about (`veil_drafts`). A member's message to a session outside isn't sent
 //!   (send.rs `leaves_boundary`) but held for you to let out, and an outside session that asks to
 //!   read one of them is asked of you, and reads that one once you allow it (letout.rs). The
 //!   windows show everything: they're the person's, another of your Macs' too when they open a
@@ -33,7 +34,7 @@
 //! outside agent from reading the members' folders closes that.
 
 use crate::config::{Config, RoutingGroupCfg};
-use crate::model::Session;
+use crate::model::{PrItem, Session};
 
 /// What a session outside a boundary group is told when it asks for what one of its sessions said.
 pub const REFUSED: &str = "That session is in a boundary group the session asking isn't in (or whose sign-in doesn't qualify), so what it said stays there: its title, status, worktree, PR and todos are there to see (`codealong sessions`).";
@@ -253,6 +254,21 @@ pub fn veil_sessions<'a>(cfg: &Config, reader: Option<&Reader>, sessions: impl I
         }
     }
     keys
+}
+
+/// Cuts, from the PRs on a board a reader reads, the replies a bot drafted for you and its notes to
+/// you (`TeamAsk::draft`) where it may not read the session that wrote them: they're that session's
+/// words until you post one. It goes by the account the session's key names, as a draft outlasts
+/// its session, and what nothing says the writer of is cut.
+pub fn veil_drafts(cfg: &Config, reader: Option<&Reader>, prs: &mut [PrItem]) {
+    if reader.is_none() || !cfg.routing.groups.iter().any(|g| g.boundary) {
+        return;
+    }
+    for d in prs.iter_mut().flat_map(|p| p.team_asks.iter_mut()).filter_map(|a| a.draft.as_mut()) {
+        if !d.session.as_deref().and_then(account_of_key).is_some_and(|a| may_read(cfg, reader, a)) {
+            (d.text, d.note) = (None, None);
+        }
+    }
 }
 
 #[cfg(test)]

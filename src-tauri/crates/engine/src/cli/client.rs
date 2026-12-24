@@ -424,6 +424,8 @@ impl Client {
         // And what was sent to a bot of such a group, waiting for its session.
         if let Some(b) = self.board.as_mut() {
             crate::bots::veil(&cfg, reader.as_ref(), &mut b.bots);
+            // And what one drafted for you to post, which `pr show --json` gives with its PR.
+            crate::boundary::veil_drafts(&cfg, reader.as_ref(), &mut b.prs);
         }
         self.veiled = Some(keys);
         Ok(())

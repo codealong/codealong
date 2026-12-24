@@ -4593,7 +4593,9 @@ members = [{ account = "claude-work" }]
   find it by what it said, and `session transcript`, `session pending` and a side question about
   it are turned down, as they are when an agent on another of your Macs asks for them. What was sent to a bot
   of the group, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
-  an outside session how many wait and why each came, not their words. An orchestrator that may run outside the group (on an account outside it,
+  an outside session how many wait and why each came, not their words. So is a reply such a bot
+  drafted for you (*A bot that drafts your replies*): `codealong pr show --json` gives an outside
+  session the question, without the draft or its note to you. An orchestrator that may run outside the group (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its
   words. A member's message to a session outside the group (`codealong session send`) isn't
   sent but held for you (*Letting things out*, below). Nor does a
