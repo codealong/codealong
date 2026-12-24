@@ -78,6 +78,24 @@
     });
     return wrong;
   };
+  // What's wrong with the thread of a tree of two sessions and what's finished under them, drawn as
+  // the head's tree is, or null. A border is cut to whole pixels and a distance isn't, so the
+  // thread placed by the turn's width was a pixel beside it at 110% (asked 2026-12-23).
+  var threads = function (tree) {
+    var kin = '<div class="ca-sessinsp-kid goes-on"><button class="ca-sessinsp-kin"><span class="ca-sessinsp-elbow"></span>Atlas</button></div>';
+    var t = tree.cloneNode(false);
+    t.innerHTML = '<div class="ca-sessinsp-kids">' + kin + kin + '</div><button class="ca-sessinsp-kids-more has-above"><span class="ca-sessinsp-elbow"></span>Show 1 finished</button>';
+    tree.after(t);
+    var pieces = all('.ca-sessinsp-elbow', t).map(function (e) {
+      var turn = getComputedStyle(e, '::before'), on = getComputedStyle(e, '::after'), top = e.getBoundingClientRect().top + parseFloat(on.top);
+      return { edges: [turn.left, on.left], top: top, bottom: top + parseFloat(on.height) };
+    });
+    t.remove();
+    var apart = pieces.filter(function (p) { return p.edges[0] !== p.edges[1]; })[0];
+    if (apart) return 'the turn is at ' + apart.edges[0] + ', the thread at ' + apart.edges[1];
+    var short = pieces.slice(1).filter(function (p, i) { return pieces[i].bottom - p.top < 0.9; })[0];
+    return short ? 'a piece starts ' + (short.top - pieces[pieces.indexOf(short) - 1].bottom) + 'px from the end of the one over it' : null;
+  };
   // From each of the head's icons to the next, by what's drawn of them and not their buttons' boxes;
   // `own` is from Snooze's to its ⌄.
   var gaps = function () {
@@ -148,6 +166,8 @@
       }
       check('a session that started others shows', !!q('.ca-sessinsp-head > .ca-sessinsp-tree'));
       close('what came of a session');
+      var thread = threads(q('.ca-sessinsp-head > .ca-sessinsp-tree'));
+      check('its thread and each turn off it start at one edge, and each piece reaches over the next', !thread, thread);
       // Its Details opens under the button, which stays where it is, however narrow the panel.
       var info = q('.ca-sessinsp-detailsbtn');
       var was = info.getBoundingClientRect().top;

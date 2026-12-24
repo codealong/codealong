@@ -438,27 +438,35 @@
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
-/* The line from the title's glyph down and across to a session that came of it. */
+/* The line from the title's glyph down and across to a session that came of it. Its turn and the
+   thread that goes on past it are both drawn from its own left edge: a border's width is cut to
+   whole pixels of the screen and a distance isn't, so at 110% one placed by the other's width came
+   out a pixel beside it. */
 .ca-sessinsp-elbow {
   position: relative;
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 9.5px;
+  height: 9.5px;
   margin: 0 1px 6px 4px;
+}
+.ca-sessinsp-elbow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   border-left: 1.5px solid var(--line-strong);
   border-bottom: 1.5px solid var(--line-strong);
   border-bottom-left-radius: 4px;
 }
 /* One with another under it: its thread goes on down to the next one's (├ rather than └), across
-   the row's height and the gap between rows. The last row stops at its own bottom edge so it
-   doesn't add 4px of overflow to the scroller; `.ca-sessinsp-kids-more.has-above` bridges the
-   remaining 4px up from below. */
+   the row's height and the gap between rows, and a pixel over it, so rounding leaves no break. The
+   last row stops short of its own bottom edge so it doesn't add to what the scroller holds;
+   `.ca-sessinsp-kids-more.has-above` reaches up over the end of it from below. */
 .ca-sessinsp-kid.goes-on .ca-sessinsp-elbow::after {
   content: '';
   position: absolute;
   top: 0;
-  left: -1.5px;
-  height: 21px;
+  left: 0;
+  height: 22px;
   border-left: 1.5px solid var(--line-strong);
 }
 .ca-sessinsp-kid:last-child.goes-on .ca-sessinsp-elbow::after {
@@ -494,12 +502,12 @@
   white-space: nowrap;
   cursor: default;
 }
-.ca-sessinsp-kids-more.has-above .ca-sessinsp-elbow::before {
+.ca-sessinsp-kids-more.has-above .ca-sessinsp-elbow::after {
   content: '';
   position: absolute;
-  bottom: 100%;
-  left: -1.5px;
-  height: 4px;
+  top: -6px;
+  left: 0;
+  height: 8px;
   border-left: 1.5px solid var(--line-strong);
 }
 .ca-sessinsp-kids-more:hover {
