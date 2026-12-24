@@ -148,10 +148,9 @@ export function useThreadFind(host: FindHost, asked?: FindAsk | null): void {
     const chain = chainFrom(h.before, scannedNow.current);
     const to = chain.pages.findIndex((c) => hitsIn(p, c.page) > 0);
     if (to >= 0) {
-      // A page on its way in comes first; this goes on once it's laid out.
-      if (!h.show(chain.pages.slice(0, to + 1))) return void window.setTimeout(() => trySeekNow.current(), 100);
-      wanted.current = false;
-      finder?.shown(source);
+      // A page on its way in comes first; this goes on once it's laid out. The find goes on once
+      // these are (`shown`, below).
+      if (!h.show(chain.pages.slice(0, to + 1))) window.setTimeout(() => trySeekNow.current(), 100);
       return;
     }
     // Nothing further back says it, or nothing more can be read to know.
@@ -213,14 +212,21 @@ export function useThreadFind(host: FindHost, asked?: FindAsk | null): void {
   const earlier = useMemo(() => (pattern ? chain.pages.reduce((n, c) => n + hitsIn(pattern, c.page), 0) : 0), [pattern, chain, hitsIn]);
   const partial = !!pattern && !chain.whole;
   const reading = partial && !stalled;
-  // Told before the find reads the window for a new query (its effects run after this one's).
+  // Told before the find reads the window for a new query (its effects run after this one's), and
+  // once SessionThread.tsx has placed the view on pages laid out (its effects run before it).
+  const began = useRef({ key: host.key, read: host.read, before: host.before });
   useLayoutEffect(() => {
-    if (source.earlier === earlier && source.partial === partial && source.reading === reading) return;
+    const was = began.current;
+    began.current = { key: host.key, read: host.read, before: host.before };
+    const more = was.key === host.key && was.read === host.read && was.before !== null && was.before !== host.before;
+    if (!more && source.earlier === earlier && source.partial === partial && source.reading === reading) return;
     source.earlier = earlier;
     source.partial = partial;
     source.reading = reading;
-    finder?.changed();
-  }, [finder, source, earlier, partial, reading]);
+    if (!more) return finder?.changed();
+    wanted.current = false;
+    finder?.shown(source);
+  }, [finder, source, host.key, host.read, host.before, earlier, partial, reading]);
 
   // A match brought into view: below the prompt pinned over the top and clear of the bottom, then
   // the conversation itself into view in whatever scrolls around it.

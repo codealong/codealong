@@ -67,8 +67,8 @@ export interface FindSource {
   /** Not all read yet, and reading on (it can't when a page couldn't be read). */
   partial: boolean;
   reading: boolean;
-  /** Lays out what's further back up to the nearest page that says it, then tells the find
-   *  `shown`, or `noneBefore` when nothing further back does. */
+  /** Lays out what's further back up to the nearest page that says it, and tells the find `shown`
+   *  once it's in the window, or `noneBefore` when nothing further back does. */
   seek: () => void;
 }
 
@@ -78,7 +78,10 @@ export interface WindowFinder {
   register: (source: FindSource) => () => void;
   /** A source's `earlier`, `partial` or `reading` changed. */
   changed: () => void;
-  /** A source laid out what `seek` asked for. */
+  /** A source has pages further back in the window now, those `seek` asked for or ones you scrolled
+   *  up to, as they're committed. What's laid out is read again at once, with the count of what's
+   *  still further back: read later, the bar left out the matches on their way from one to the
+   *  other. Told before they're in, the find looked past them. */
   shown: (source: FindSource) => void;
   /** Nothing further back in a source says it. */
   noneBefore: (source: FindSource) => void;
@@ -618,11 +621,10 @@ export function WindowFind({ children }: { children: ReactNode }) {
       },
       changed: () => setCounted((n) => n + 1),
       shown: (source) => {
+        if (!patternNow.current) return;
         const s = seek.current;
-        if (s?.source !== source) return;
-        s.showing = true;
-        // Found again as the pages change the window; this in case they show nothing new.
-        window.setTimeout(() => refreshNow.current(false), 150);
+        if (s?.source === source) s.showing = true;
+        refreshNow.current(false);
       },
       noneBefore: (source) => {
         const s = seek.current;
