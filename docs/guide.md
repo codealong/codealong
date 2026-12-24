@@ -8332,7 +8332,8 @@ status under its name (an earlier session of the bot's says it's one). Its face'
 handle (`bot:<slug>`), which of the bot's sessions it is, and for an orchestrator's what it keeps
 watch over; a click on it in the main window opens the bot's settings. First among its header's chips is one for each
 dashboard it keeps (`Obligations dashboard`), which shows it in Dashboards. The peek, a kept
-session, the notch and the waiting window have all of that too. In the main window, the bot's conversation (below) is in place of the session's
+session, the notch and the waiting window have all of that too, but for the status of a bot on
+another of your Macs, which only the main window shows. In the main window, the bot's conversation (below) is in place of the session's
 record. A bot with no session opens as its session would: its face (which opens its
 settings), its name, where it works and its dashboards over its conversation, or until there is one, an empty one that says what wakes it next, under a head
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
