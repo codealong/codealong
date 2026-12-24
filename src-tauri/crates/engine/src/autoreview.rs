@@ -244,9 +244,10 @@ const TURNED_OFF: &str = "Automatic reviews were turned off before it was done."
 fn made_way(r: &Round) -> bool {
     r.stage == ReviewStage::Failed && r.note.as_deref() == Some(MADE_WAY)
 }
-/// How long after your review of a PR was asked for a machine ahead of this one in line that
-/// doesn't list the PR yet is waited for, to review it (`reviewer_of`): each machine reads GitHub
-/// at its own times, and one may not have read it yet.
+/// How long after your review of a PR was asked for (or after a draft PR became ready) a machine
+/// ahead of this one in line that doesn't list the PR yet, or still lists it as draft or without
+/// your review requested, is waited for to review it (`reviewer_of`): each machine reads GitHub
+/// at its own times, and one may not have read the change yet.
 const LISTS_WITHIN_MS: i64 = 5 * 60_000;
 /// How long a machine that holds a PR by rule 2 or 3 has to start a round of its commit before
 /// the next machine in line takes over (`reviewer_of`): covers GitHub polling (`ghpoll.rs`), the
@@ -1149,9 +1150,11 @@ fn has_checkout(lanes: &[Lane], pr: &PrItem) -> bool {
 ///    the next commit to the non-strained machines.
 /// 3. Else the first in line (`shared::place`: non-strained before strained, first choices before
 ///    backups, calm before busy, then device key) of the machines around that would review it and
-///    haven't tried its commit. A machine around that comes before this one and doesn't list the
-///    PR yet is waited for, a while from when your review was asked for: each machine reads GitHub
-///    at its own times.
+///    haven't tried its commit. A machine around that comes before this one and hasn't caught up
+///    yet — doesn't list the PR (within `LISTS_WITHIN_MS` of when review was asked for, or while
+///    its first GitHub poll after startup is still running) or still lists it as `Draft` or
+///    without `review_requested` (within `LISTS_WITHIN_MS` of when it became ready/requested) —
+///    is waited for: each machine reads GitHub at its own times.
 ///
 /// If the machine holding the PR by rule 2 or 3 hasn't started a round of the commit within
 /// `TAKE_OVER_MS` of when it became due (the PR's latest update, review request, author reply, or

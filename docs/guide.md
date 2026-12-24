@@ -2353,15 +2353,20 @@ on; one asleep, closed or off for longer is passed over, and a review it was wri
 the next. A commit goes to the machine with a review of it that got done and considered the latest
 author reply, else the one whose review
 of it began first, so a machine that comes back to find another took its commit up drops its own
-(and takes it up again should that one go away before it's done). So while your machines can reach
+— stopping its automatic reviewer's turn while keeping the session usable for the PR's next round,
+never touching a manual review or a session you've taken up or written in — (and takes it up again
+should that one go away before it's done). So while your machines can reach
 each other, one review of each commit and its new discussion goes on GitHub and is submitted for you; one already there, in
 your draft or as a comment, isn't posted again. Two that can't reach each other, each finishing a
 review of the same commit within moments, can both post. A machine that turns its reviews off, or
 whose review didn't get done, holds nothing: another may review the commit. A PR stays with the machine whose
 review of it got done last, which reviews its new commits as its own — unless that machine is
 strained while another that would review it isn't, when the next commit goes to a non-strained
-machine (an already running round still finishes where it began). A first choice that hasn't
-read the PR from GitHub yet is waited for, five minutes at most from when your review was asked for.
+machine (an already running round still finishes where it began). A higher-ranked machine that hasn't
+caught up with GitHub yet — doesn't list the PR, or still lists it as draft or without your review
+requested — is waited for, five minutes at most from when your review was asked for or it left draft
+(and while a restarting machine is still finishing its first GitHub poll, bounded by the 15-minute
+takeover below).
 If the machine holding a PR doesn't start a review for the current head or reply within 15 minutes,
 the turn advances to the next eligible machine so a stalled review doesn't block it.
 The others show the review as that machine's (Agent reviewing 1a2b3c4 on Mac mini) and hold the PR

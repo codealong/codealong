@@ -167,7 +167,8 @@ struct Hosted {
     /// The running turn's claim on the prompt it's sending: none between turns.
     turn: Option<Claim>,
     /// Who started the currently running prompt turn (`start_as`, `adopt_as`, `send_as`), cleared
-    /// when the turn ends or is superseded by queued/steered work.
+    /// when the turn ends or is steered/superseded. Deliberately not carried across server
+    /// hand-over so `cancel_if_authored_turn` fails safe after a relaunch.
     turn_author: Option<QueueAuthor>,
     /// The JSON-RPC id of the in-flight `session/prompt` request once written (`run_turn`), for
     /// server hand-over (`acp/handover.rs`).
@@ -8564,10 +8565,14 @@ done"#,
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"_meta\":{{\"steering\":{{\"supported\":true,\"promptRequired\":true}}}}}}}}"
       ;;
     *'"method":"session/new"'*)
       echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-rev\"}}}}"
+      ;;
+    *'"method":"_session/steering"'*)
+      printf 'STEERED\n' >> '{}'
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"injected\"}}}}"
       ;;
     *'"method":"session/prompt"'*)
       if printf '%s' "$line" | grep -q 'NEXT_ROUND'; then
@@ -8590,9 +8595,12 @@ done"#,
             log.display(),
             log.display(),
             log.display(),
+            log.display(),
         );
         let account = "test-cancel-authored-review";
-        let _ag = stand_in(account, &script, &dir);
+        let ag = stand_in(account, &script, &dir);
+        let init = ag.initialize().unwrap();
+        *ag.caps.lock().unwrap() = init_caps(&init);
         let a = AccountCfg { name: account.into(), harness: "codex".into(), home: dir.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
 
         let asked_at = now_ms();
@@ -8639,6 +8647,21 @@ done"#,
 
         cancel(&key).unwrap();
         wait_until("user turn settled", 10, || !is_running(&key));
+
+        // A Codealong turn that has a message steered in via `_session/steering` (`injected`)
+        // clears `turn_author`, so `cancel_if_authored_turn` refuses to stop it.
+        let s_asked = now_ms();
+        send_as(&a, &key, "Review follow-up turn", None, Some(QueueAuthor::Codealong)).unwrap();
+        let s_max = now_ms() + 1_000;
+        wait_until("steered target prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.prompt_id.is_some()));
+        let steered = steer::steer_now(&key, "Also check this edge case", Some(QueueAuthor::User)).unwrap();
+        assert!(steered.is_some(), "extension steer should inject into the running turn");
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("STEERED"));
+        assert!(!cancel_if_authored_turn(&key, QueueAuthor::Codealong, s_asked, s_max).unwrap(), "steered turn must not be cancelled");
+        assert!(is_running(&key));
+
+        cancel(&key).unwrap();
+        wait_until("steered turn settled", 10, || !is_running(&key));
         {
             let mut st = state();
             st.sessions.remove(&key);
