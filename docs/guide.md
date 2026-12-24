@@ -1812,8 +1812,8 @@ to merge, there's a green Merge and done (⇧⌘M) too. Double-click the name to
 Beside the name goes how the last one went (*Release notes: sent*, or why a message didn't go), with
 nothing under it moving for it, and cut short where the name needs the room, all of it under the
 pointer (what the box has to say is in the box: *What the box says*). In a narrower
-panel the keys go under their icons, and then the icons go, what they do being in ⋯ and their keys
-working as ever; the name is cut short last, all of it in its tooltip. Clicking a
+panel the icons' keys go, to their tooltips, and then the icons, what they do being in ⋯ and their
+keys working as ever; the name is cut short last, all of it in its tooltip. Clicking a
 session puts the cursor in its box; ⌥↑ ⌥↓ from there move along with the cursor in the next one's
 box, the arrows on the list leave the keys with the list, and Escape in the box gives them back.
 
@@ -3654,8 +3654,9 @@ On, the keys that work a button or a row (a panel's head's, the quick panel's �
 suggested reply's, Allow's ⌘⏎) show beside them all the time, and so do the lines under the message
 box that only say keys. Off, they're out of sight until you hold ⌘ or ⌃ (Ctrl on Linux and
 Windows) alone a moment: then every window shows them, as a cheat sheet, until you let go. A chord
-pressed at once shows nothing. Tooltips and menus say the keys either way, and what teaches a key
-(a tip, an empty view's hint, a dialog) shows it whatever the setting.
+pressed at once shows nothing. Tooltips and menus say the keys either way, as do a narrow panel's
+icons, which have no room for theirs, and what teaches a key (a tip, an empty view's hint, a dialog)
+shows it whatever the setting.
 
 ### Glass
 

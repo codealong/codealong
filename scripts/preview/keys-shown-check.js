@@ -8,7 +8,8 @@
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
   var always = !window.__PREVIEW_KEYS_HELD__;
-  var key = function () { return q('.ca-reply-queue .ca-hotkey kbd'); };
+  // Next's: a panel this narrow leaves its icons' to their tooltips (PanelHead.css).
+  var key = function () { return q('.ca-reply-queue .is-next > kbd'); };
   var shows = function (el) { return !!el && getComputedStyle(el).display !== 'none'; };
   // A key that does nothing in the app, to stand for the rest of a chord.
   var press = function (type, k) { window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true })); };

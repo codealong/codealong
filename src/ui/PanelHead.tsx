@@ -9,9 +9,9 @@
 // The title is on the one line every page's title is, at its size, so the two read across. How the
 // last one went is said beside it for the moment it's up, so nothing under the head moves as it
 // comes and goes; what there is to know of this one at a glance (when a schedule runs next) is under
-// it. As the panel narrows, the keys go under their icons, then the icons go (PanelHead.css): their
-// keys work as ever, and ⋯ has what they do. What waits next, which a card's
-// strip says there, is on Next's tooltip, and read out as it changes.
+// it. As the panel narrows, the icons' keys go, then the icons (PanelHead.css), and the row stays one
+// line, no key under its icon: tooltips say the keys, which work as ever, and ⋯ has what they do.
+// What waits next, which a card's strip says there, is on Next's tooltip, and read out as it changes.
 
 import type { ReactNode } from 'react';
 import { below, type MenuSpec } from '../contextMenu';
