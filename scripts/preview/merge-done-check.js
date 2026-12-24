@@ -194,9 +194,9 @@
       head.style.width = widths[i] + 'px';
       await wait(120);
       var shown = actionsIn(head).filter(function (b) { return b.getClientRects().length > 0; }).map(function (b) { return b.getBoundingClientRect(); });
-      var middle = head.getBoundingClientRect().top + 30;
-      var words = q('span', mergeButton()).getBoundingClientRect();
       var name = q('.ca-sessinsp-title', head).getBoundingClientRect();
+      var middle = name.top + name.height / 2;
+      var words = q('span', mergeButton()).getBoundingClientRect();
       wrong = shown.some(function (r) { return Math.abs(r.top + r.height / 2 - middle) > 1; })
         ? 'the buttons aren’t on one line'
         : shown[shown.length - 1].right > head.getBoundingClientRect().right

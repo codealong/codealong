@@ -51,7 +51,7 @@
     .then(function (got) {
       check('and no more than it needs once it widens again', fits(got.f) && got.f.clientHeight === got.before, says(got.f) + ', ' + got.before + 'px at first');
       var under = q('.ca-todoinsp .ca-todoinsp-meta').getBoundingClientRect().top;
-      check('laid over what’s under the head, which stays where it was', got.f.getBoundingClientRect().bottom > under && Math.round(q('.ca-todoinsp .ca-panelhead').getBoundingClientRect().height) === 60, 'to ' + got.f.getBoundingClientRect().bottom + ', what’s under it from ' + under);
+      check('laid over what’s under the head, which stays where it was', got.f.getBoundingClientRect().bottom > under && Math.round(q('.ca-todoinsp .ca-panelhead').getBoundingClientRect().height) === 44, 'to ' + got.f.getBoundingClientRect().bottom + ', what’s under it from ' + under);
       got.f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       got.f.blur();
       return wait(300).then(function () {

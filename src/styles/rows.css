@@ -8,6 +8,11 @@
    a caret, nothing to tell one kind from another, so grouping another way changes only the words.
    Its caret sits over the rows' status, which are set in from the list's edges (App.css). */
 .ca-bay { display: flex; align-items: center; gap: var(--space-2); height: 32px; padding: 6px calc(var(--space-3) + var(--space-2)) 0; font: var(--type-meta-strong); color: var(--ink-3); }
+/* The first of a list has the list's head over it (ListBar.css), which is room enough. */
+.ca-board-list > .ca-bayblock:first-child > .ca-bay:first-child,
+.ca-board-list > .ca-bayblock:first-child > .ca-bots-head > .ca-bay,
+.ca-board-list > .ca-sessionlist:first-child > :nth-child(1 of .ca-bayblock) > .ca-bay:first-child,
+.ca-teamrows > .ca-bayblock:first-child > .ca-bay:first-child { height: 20px; padding-top: 0; padding-bottom: 6px; }
 .ca-bay-toggle { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; text-align: left; }
 .ca-bay-toggle:hover { color: var(--ink-2); }
 .ca-bay-toggle.is-static { cursor: default; }

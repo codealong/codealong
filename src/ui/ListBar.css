@@ -16,7 +16,7 @@
   gap: var(--space-2);
   box-sizing: border-box;
   min-height: var(--head-h);
-  padding: 14px var(--space-3) 14px calc(var(--space-3) + var(--space-2));
+  padding: 10px var(--space-3) 10px calc(var(--space-3) + var(--space-2));
 }
 /* What the page is, over the rows' own edge, and how many it lists. The rest goes to the end. */
 .ca-listbar .ca-listtitle {

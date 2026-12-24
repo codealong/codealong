@@ -32,8 +32,8 @@
   draft.dispatchEvent(new Event('input', {bubbles: true}));
   q('.ca-team-replies').click();
   await waitFor('.ca-team-detail textarea');
-  var bar = q('.ca-team-main > .ca-listbar').getBoundingClientRect(), strip = q('.ca-team-detail > .ca-reply-queue').getBoundingClientRect();
-  check('the bar and the thread’s strip end on one line', Math.abs(bar.bottom - strip.bottom) < 0.6, bar.height + ' and ' + strip.height);
+  var bar = q('.ca-team-main > .ca-listbar').getBoundingClientRect(), strip = q('.ca-team-detail .ca-panelhead-name').getBoundingClientRect();
+  check('the thread’s title is level with the bar', Math.abs(bar.top + bar.height / 2 - strip.top - strip.height / 2) < 0.6, bar.top + ' and ' + strip.top);
   check('the thread says who’s in it', q('.ca-team-detail .ca-teampane-meta').textContent.includes('2 replies'));
   check('replies in the thread panel', q('.ca-team-detail').textContent.includes('add a test'));
   var reply = q('.ca-team-detail textarea');
