@@ -1195,9 +1195,8 @@ A PR a reply only names by its number (`#1075`) is that link too, in a session w
 GitHub: its own repo's, or the one the word before it names (`infra #574`). A number the board's PRs
 say nothing of, or too small to be more likely a PR than a place in a list, stays a number. A commit
 by its hash (`732e96062`, as code or not) opens on GitHub on a click, or says that it's only on this
-machine so far, where no branch of the remote has it and GitHub says it hasn't either. A reply that opens with how far its work got (`Landed:`, `Pushed:`, `Committed:` or
-`Not committed:`) has that as the chip a session's row has for it. A longer reply's lines are cut to
-a length to read, and a line all in bold over what it's about is a heading.
+machine so far, where no branch of the remote has it and GitHub says it hasn't either. A longer
+reply's lines are cut to a length to read, and a line all in bold over what it's about is a heading.
 A link to a session, todo, schedule or bot, as the codealong skill has an agent write one when it
 names them to you (`[its title](codealong://session/<key>)`, `codealong://todo/<id>`,
 `codealong://schedule/<id>`, `codealong://bot/<slug>`), is that entity:
@@ -6311,11 +6310,11 @@ its own work* (it isn't done, and goes on by itself once what it started ends) o
 one that only reports says nothing more. A reply that says the work goes on at a later day,
 with nothing to do before then, is offered a snooze until that morning ([Snooze](#snooze)); one
 that only names a day (a deadline it's working to, a plan's dates), or that asks you something,
-isn't. A reply whose first line opens with the
-status line CLAUDE.md asks agents for (`Landed:`, `Pushed:`, `Committed:`, `Not committed:`) says
-its landing itself, exactly, and Jev isn't asked it. A turn its harness ended (the connection lost,
-a usage limit, cut off) isn't read: its reply is an error. Answers are kept in insights.json, with
-how sure Jev was, so a turn is asked about once.
+isn't. How far the work got is read from whatever the reply says; one whose first line opens with
+`Landed:`, `Pushed:`, `Committed:` or `Not committed:` says it itself, and Jev isn't asked, so you
+can have it exact by asking your agents for that line in your CLAUDE.md or AGENTS.md. A turn its
+harness ended (the connection lost, a usage limit, cut off) isn't read: its reply is an error.
+Answers are kept in insights.json, with how sure Jev was, so a turn is asked about once.
 
 #### Finished sessions
 
@@ -6333,10 +6332,10 @@ tag), neither alone:
 - Never with something still to come: a command left running, a message waiting to go in, a
   snooze, or a turn its harness cut short. Not for helpers and headless runs, which aren't yours
   to read.
-- Then it's *Finished* when something besides the reply says so: a PR it worked on merged, a todo
-  linked to it is done, or its reply's status line says the change landed. With none of those it
-  *Looks finished* when the read of its reply says what you asked for is done, and otherwise
-  says nothing: a session nothing is known of is no more finished than not.
+- Then it's *Finished* when something besides that read says so: a PR it worked on merged, a todo
+  linked to it is done, or its reply opens with `Landed:`. With none of those it *Looks finished*
+  when the read of its reply says what you asked for is done, and otherwise says nothing: a session
+  nothing is known of is no more finished than not.
 
 The chip's tooltip says why (`#12 merged, its todo is done`), and it takes the place of how far the
 work got, which is among its reasons. A finished session stays Your turn until you've seen it,
@@ -7056,7 +7055,7 @@ list what was spent by the same two: *Session started by* and *Turn started by*.
 in the same account (moved to another folder, a background job resumed as a copy, `/background`)
 still counts as a fork. Mark as done, Archive and Close
 idle sessions each note where the session's work stood at that moment: finished (a PR it worked on
-merged, a todo linked to it is done, or its own status line says its change landed), looked
+merged, a todo linked to it is done, or its reply opened with `Landed:`), looked
 finished (only the read of its last reply says so), nothing known, or unfinished, with why: it
 was still working, its last reply asked you something, it had stopped on an error, its change
 hadn't landed, a PR it worked on was open, its worktree held work that wasn't saved. A bot's

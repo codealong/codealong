@@ -69,13 +69,6 @@
 .ca-md-prnumber {
   white-space: nowrap;
 }
-/* How far the work got, at the start of a reply's status line (Markdown.tsx StatusLine), no taller
-   than the line. */
-.ca-md .ca-md-landing {
-  height: 18px;
-  margin-right: 6px;
-  vertical-align: -1px;
-}
 /* An image a reply links to that isn't shown in place (Markdown.tsx `inline`): a photo, then its
    link. */
 .ca-md-imglink .ca-icon {
