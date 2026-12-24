@@ -107,6 +107,11 @@
     })
     .then(function (face) {
       check('its face says whose session it is, with how it stands at its corner', /^bot:security\nSession 14 of the bot/.test(face.title) && !!q('.ca-botmark-badge .ca-glyph', face), face.outerHTML.slice(0, 300));
+      // Asked 2026-12-24: the face stands level with its name and status together, and what came of it hangs close under its middle.
+      var at = face.getBoundingClientRect(), name = q('.ca-panelhead-name > h3').getBoundingClientRect(), under = q('.ca-panelhead-under').getBoundingClientRect();
+      check('its face is level with its name and the status under that', under.height > 10 && Math.abs((at.top + at.bottom) / 2 - (name.top + under.bottom) / 2) <= 1, JSON.stringify([at.top, at.bottom, name.top, under.bottom]));
+      var thread = q('.ca-sessinsp-head > .ca-sessinsp-tree .ca-sessinsp-elbow').getBoundingClientRect();
+      check('and its helpers hang close under the middle of it', Math.abs(thread.left - (at.left + at.right) / 2) <= 1.5 && thread.top >= at.bottom && thread.top - at.bottom <= 8, JSON.stringify([thread.left, thread.top, at.left, at.right, at.bottom]));
       check('no line over its title says so', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot'));
       check('nor does it switch from its conversation to its bot', !q('.ca-botface-seg') && !q('.ca-botface-wrap'));
       face.click();

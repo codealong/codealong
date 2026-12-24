@@ -73,6 +73,11 @@
   right: 0;
   left: 0;
 }
+/* A bot's face is as tall as its name and its status under that, so it stands level with the two of
+   them, half that line lower than beside its name alone, and close over what came of it. */
+.ca-panelhead:has(> .ca-panelhead-who > .ca-panelhead-under) > .ca-panelhead-mark > .ca-botmark {
+  top: var(--space-2);
+}
 .ca-reply-queue.ca-panelhead .ca-panelhead-under > .ca-reply-queue-note {
   --oneline-room: calc(100% + 12px);
 }
@@ -133,16 +138,38 @@
 .ca-panelhead .ca-hotkey.is-act {
   justify-content: center;
   gap: 5px;
-  min-width: 32px;
   padding: 0 7px;
 }
+/* An icon drawn narrower than the rest, or to one side, in the same square gives up the room at its
+   sides (HeadIcon's class says which it is): each is as far from what's beside it as any two are,
+   and from its key. */
+.ca-panelhead .ca-hotkey > .is-chevron-left {
+  margin: 0 -4px;
+}
+.ca-panelhead .ca-hotkey > .is-x {
+  margin: 0 -2px;
+}
+.ca-panelhead .ca-hotkey > .is-user-check {
+  margin-left: -2px;
+}
+/* Drawn as rings, its dots are too small to have a middle. */
+.ca-panelhead .ca-hotkey > .is-dots {
+  margin: 0 -1px;
+  fill: currentColor;
+}
 .ca-panelhead .ca-hotkey kbd {
+  display: block;
   height: auto;
   padding: 0;
   border: 0;
   background: none;
   color: var(--ink-3);
   font: var(--type-caption-strong);
+}
+/* Level with the icons by the middle of their capitals: a line of text has more room over its
+   capitals than under them, and centred by its line it sits a pixel low. */
+.ca-panelhead .ca-hotkey > :is(kbd, span:not(.ca-sr)) {
+  text-box: trim-both cap alphabetic;
 }
 /* What it can't do now stays in its place, faint, so the row holds still from one to the next. */
 .ca-panelhead .ca-hotkey.is-act:disabled {
@@ -154,11 +181,9 @@
   border-radius: var(--radius-pill);
 }
 .ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-main {
-  min-width: 0;
   padding-right: 0;
 }
 .ca-panelhead .ca-hotkey-split .ca-hotkey.is-split-more {
-  min-width: 0;
   padding: 0 7px 0 2px;
   color: var(--ink-3);
 }
@@ -200,7 +225,7 @@
   font: var(--type-body-strong);
 }
 .ca-panelhead .ca-hotkey.is-next > span > b {
-  margin-left: 5px;
+  margin-left: var(--space-1);
   color: var(--ink-3);
   font: var(--type-body);
   font-variant-numeric: tabular-nums;
@@ -290,6 +315,11 @@
 }
 .ca-panelhead + .ca-insp-body {
   padding-top: 0;
+}
+/* What came of a bot's session hangs from the middle of its face, whose edge curves away from
+   anything nearer its side. */
+.ca-panelhead:has(.ca-botmark) + .ca-sessinsp-head > .ca-sessinsp-tree {
+  padding-left: 14px;
 }
 /* A bot's face comes down to the head's foot, where nothing under its name has made that lower. */
 .ca-panelhead:has(.ca-botmark):not(:has(.ca-panelhead-under)) + .ca-sessinsp-head {

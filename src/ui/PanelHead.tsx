@@ -72,10 +72,11 @@ interface PanelHeadProps extends PanelHeadOf {
 const signsOf = (a: StripAction) => a.keys ?? (a.chord && chordSigns(a.chord));
 
 /** An icon in the row, all of one weight: the eye is drawn larger, or as wide and only two thirds as
- *  tall as the rest, it looks small beside them. */
+ *  tall as the rest, it looks small beside them. Its class is for the ones that don't fill their
+ *  square (PanelHead.css). */
 function HeadIcon({ name }: { name: string }) {
   const size = name === 'eye' ? 20 : 18;
-  return <Icon name={name} size={size} stroke={29 / size} />;
+  return <Icon name={name} size={size} stroke={29 / size} className={`is-${name}`} />;
 }
 
 /** A button in the head: an icon and its key, or with `words`, its label too. */
