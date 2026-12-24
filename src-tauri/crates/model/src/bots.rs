@@ -85,9 +85,10 @@ pub struct Bot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub team: bool,
-    /// What teammates' agents ask you about a PR in its project goes to it first, and it drafts the
-    /// reply, which only you post (sharing/network/drafts.rs). Off for a new bot, since the words of
-    /// a teammate's agent then start its turns, on your accounts.
+    /// What agents on its project's team ask you about a PR goes to it first, whichever project of
+    /// yours the PR is in, and it drafts the reply, which only you post (sharing/network/drafts.rs).
+    /// Off for a new bot, since the words of a teammate's agent then start its turns, on your
+    /// accounts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub drafts_replies: bool,
