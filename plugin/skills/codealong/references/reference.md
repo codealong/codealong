@@ -3990,11 +3990,12 @@ Commands:
               stays and resumes as usual. With --archive each is also marked seen and
               archived, as Mark as done does (Done, the worktree made for it kept a few
               days), and the ones Codealong can't close (in the Claude, Codex,
-              Antigravity or Cursor apps, or run by Codealong where its agent can't
-              close one session and take it up again, as Codex's can't) are archived
-              only. A session Codealong runs whose agent can (Claude Code's,
-              Antigravity's) has that agent closed for it, and the next message starts
-              it again. Lists what it would do with --dry-run; run that first
+              Antigravity or Cursor apps, or run by Codealong through an agent that
+              can't close one session and release its lock, such as a custom Codex `acp`
+              command) are archived only. A session Codealong runs whose agent can
+              (Claude Code's, Antigravity's, or Codealong's managed Codex adapter) has
+              that session closed in its agent, and the next message picks it up again.
+              Lists what it would do with --dry-run; run that first
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4216,11 +4217,11 @@ its tab or pane, which closes only when every session in it qualifies; a Claude 
 background job is stopped. Its agent's process ends; the conversation stays and resumes
 as usual. With --archive each is also marked seen and archived, as Mark as done does
 (Done, the worktree made for it kept a few days), and the ones Codealong can't close (in
-the Claude, Codex, Antigravity or Cursor apps, or run by Codealong where its agent can't
-close one session and take it up again, as Codex's can't) are archived only. A session
-Codealong runs whose agent can (Claude Code's, Antigravity's) has that agent closed for
-it, and the next message starts it again. Lists what it would do with --dry-run; run
-that first
+the Claude, Codex, Antigravity or Cursor apps, or run by Codealong through an agent that
+can't close one session and release its lock, such as a custom Codex `acp` command) are
+archived only. A session Codealong runs whose agent can (Claude Code's, Antigravity's,
+or Codealong's managed Codex adapter) has that session closed in its agent, and the next
+message picks it up again. Lists what it would do with --dry-run; run that first
 
 Usage: codealong sessions close-idle [OPTIONS]
 

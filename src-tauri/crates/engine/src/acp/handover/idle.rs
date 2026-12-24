@@ -1,8 +1,9 @@
 //! Retiring an adapter that has sat unused, for a harness whose adapter keeps what it loaded for
-//! as long as it runs (`Acp::retire_idle_after`). codex-acp's app-server keeps every
-//! thread it loaded, each with its own copy of the MCP servers the account's config.toml lists,
-//! and codex-acp starts threads of its own it never lets go of (a new session's title thread,
-//! `.claude/rules/codex.md`), so a Codex adapter that ran for days held tens of sets of them.
+//! as long as it runs (`Acp::retire_idle_after`). Even though managed `codex-acp` launches set
+//! `thread_unload_delay_secs = 0` so explicitly closed sessions unload immediately, `codex-acp`
+//! still starts ephemeral threads of its own it never unsubscribes (a new session's title thread,
+//! `.claude/rules/codex.md`), each with its own copy of the MCP servers the account's config.toml
+//! lists, so a Codex adapter that ran for days held tens of sets of them.
 //! One unleased that long, with no session's turn begun or ended meanwhile and nothing under way
 //! on it, is retired as an idle stale one is (`detach_retired_locked`): its sessions are let go
 //! of, for the next prompt to one to load again, and it gets its stdin's end to clean up first.

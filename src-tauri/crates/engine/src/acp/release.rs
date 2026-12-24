@@ -471,20 +471,21 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
 
 fn release_with_wait(key: &str, harness: Harness, unlock_wait: Duration) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, lock_file, account, id, hosted_file) = {
+    let (ag, was_held, lock_file, account, id, hosted_file) = {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return Ok(false) };
         check_releasable(st, h, harness)?;
         let account = h.account.clone();
         let id = h.id.clone();
+        let was_held = h.held;
         let hosted_file = h.remembered.then(|| hosted_file_of(h)).flatten();
         let existing = st.agents.get(&account);
         let lock_file = existing.and_then(|a| lock_file_of(a, &id));
         // Gate on `h.held` (as `delete_held` does), not `h.loaded`: a failed `session/close` or
         // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
         // session in the adapter instead of dropping it locally while the adapter holds it.
-        let close = if h.held { existing.filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
+        let close = if was_held { existing.filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
         // Keep the session reserved (`teardown = TearDown::Releasing`) across `session/close`,
         // post-close unlock waiting, and `unremember_in` so a failure can be retried cleanly
         // without letting `switch_place` launch the session elsewhere while still locked or hosted.
@@ -493,23 +494,35 @@ fn release_with_wait(key: &str, harness: Harness, unlock_wait: Duration) -> Resu
             h.teardown = TearDown::Releasing;
             h.config_owner.0.invalidate();
         }
-        (close, lock_file, account, id, hosted_file)
+        (close, was_held, lock_file, account, id, hosted_file)
     };
 
     let closed = match ag {
         Some(ag) => {
             let r = send_close(&ag, &id);
             drop(ag);
-            r
+            r.and_then(|()| match lock_file {
+                Some(path) if !wait_for_unlock(&path, unlock_wait) => {
+                    Err(anyhow::anyhow!("{}'s Codealong agent didn't let go of this session's lock in time. Try moving it again in a moment.", harness.word()))
+                }
+                _ => Ok(()),
+            })
         }
-        None => Ok(()),
-    }
-    .and_then(|()| match lock_file {
-        Some(path) if !wait_for_unlock(&path, unlock_wait) => {
-            bail!("{}'s Codealong agent didn't let go of this session's lock in time. Try moving it again in a moment.", harness.word())
-        }
-        _ => Ok(()),
-    });
+        None if was_held => match lock_file {
+            Some(path) if !wait_for_unlock(&path, unlock_wait) => {
+                Err(anyhow::anyhow!("{}'s Codealong agent didn't let go of this session's lock in time. Try moving it again in a moment.", harness.word()))
+            }
+            _ => Ok(()),
+        },
+        None => match lock_file {
+            // Not held by Codealong's adapter (`finish_close` only clears `held` once unlocked),
+            // so an active lock here belongs to another terminal or app: probe once without waiting.
+            Some(path) if crate::procs::held_exclusively(&path) => {
+                Err(anyhow::anyhow!("Another terminal or app holds this session's lock; close it there first."))
+            }
+            _ => Ok(()),
+        },
+    };
     if let Err(e) = closed {
         set(key, |h| {
             h.teardown = TearDown::None;
@@ -965,7 +978,7 @@ mod tests {
             let mut st = state();
             st.agents.insert(acct.into(), ag.clone());
             st.sessions.insert(key_rel.into(), Hosted { account: acct.into(), id: "t-rel".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
-            st.sessions.insert(key_close.into(), Hosted { account: acct.into(), id: "t-close".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, ..Default::default() });
+            st.sessions.insert(key_close.into(), Hosted { account: acct.into(), id: "t-close".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(dir.join("hosted.json")), ..Default::default() });
         }
 
         // Current managed Codex adapter advertises close, hibernate, and release.
@@ -1016,6 +1029,23 @@ mod tests {
             let h = st.sessions.get(key_close).expect("closed Codex session stays hosted for resume");
             assert!(!h.held && !h.loaded && !h.teardown.is_active() && h.remembered);
         }
+
+        // Now `key_close` is hosted but NOT held (`held: false`, e.g. hibernated) while `ag` keeps
+        // running for other sessions. If another process locks `t-close.lock`, `release` must fail
+        // immediately (without waiting `UNLOCK_WAIT`) and attribute it to the other terminal/app.
+        let external = std::fs::OpenOptions::new().read(true).write(true).open(&lock_close).unwrap();
+        external.try_lock().unwrap();
+        let err = release(key_close, Harness::Codex).unwrap_err().to_string();
+        assert!(err.contains("Another terminal or app holds this session's lock"), "{err}");
+        {
+            let st = state();
+            let h = st.sessions.get(key_close).expect("hibernated session stays hosted when externally locked");
+            assert!(!h.held && !h.teardown.is_active());
+        }
+        let _ = external.unlock();
+        drop(external);
+        assert!(release(key_close, Harness::Codex).unwrap());
+        assert!(!state().sessions.contains_key(key_close));
 
         // `wait_for_unlock_with` returns immediately when unlocked and loops until unlocked.
         assert!(wait_for_unlock_with(&lock_rel, Duration::ZERO, |_| false));

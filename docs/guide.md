@@ -272,8 +272,8 @@ it goes (a Codex thread out of Codex's too, since Codex resumes no archived thre
 message through the `codealong` command leaves it there. Close terminal, in the right-click menu of a session running in a Ghostty, iTerm2,
 Terminal or Rex tab, closes that tab whatever the session is doing, and End background job stops a Claude
 Code background job; either way its conversation is kept and resumes. A session Codealong runs
-itself that's archived some other way (moved, or a helper's) has its agent's process closed, once a
-turn under way ends (a Codex one's stays, as its adapter can't close one session alone); a message to
+itself that's archived some other way (moved, or a helper's) has its session closed in its agent, once a
+turn under way ends (unless its adapter can't release one session's lock on its own, such as a custom Codex `acp` command); a message to
 it, or taking it out of the archive, starts it again. Mark as done (⇧⌘E, or Done at the head of its panel) is for
 a session you're finished with but may come back to: it closes the session's terminal, ends its
 background job or closes its agent where Codealong runs it, as Close does, and marks it seen and
@@ -7139,12 +7139,10 @@ Lists the sessions that sat idle for a day or more (12 hours to a week, you choo
 nothing in their last reply, by Jev's read where it has one, else by it not ending in a question. It
 says why for each and what closing does to it, and closes the ones you leave ticked: a Ghostty,
 iTerm2, Terminal or Rex tab, or a tmux pane, closes, which ends the agent's process, a Claude Code
-background job is stopped, and a Claude Code or Antigravity session Codealong runs has its agent's
-process for it closed (Closes its session). Nothing closes by itself, and the conversation stays and
+background job is stopped, and a Claude Code, Antigravity or managed Codex session Codealong runs has its session closed in its agent (Closes its session). Nothing closes by itself, and the conversation stays and
 resumes. With **Also archive them** (remembered), each is marked seen and archived too, as Mark as
 done does: it's Done, the worktree made for one that closed kept for its days before it goes (see
-[Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)), and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
-Codealong runs) are listed to be archived only, staying open where they are. `codealong sessions
+[Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)), and the sessions Codealong can't close (in the Claude or Codex app, or a hosted session whose adapter can't release one session's lock on its own) are listed to be archived only, staying open where they are. `codealong sessions
 close-idle --dry-run [--archive]` lists the same from the command line.
 
 ### Hibernate idle sessions
