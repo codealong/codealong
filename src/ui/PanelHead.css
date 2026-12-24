@@ -52,19 +52,27 @@
   color: var(--ink);
   font: var(--type-heading-xl);
 }
-/* Under the title, how the last one went, or what's to know at a glance: the head is a line taller
-   for it, below, so the title stays where it is. */
-.ca-reply-queue.ca-panelhead:has(> .ca-panelhead-who > :is(.ca-reply-queue-note, .ca-panelhead-under)) {
+/* How the last one went, beside the title for the moment it's up, so nothing moves for it but where
+   a long title is cut. */
+.ca-reply-queue.ca-panelhead .ca-panelhead-name > .ca-reply-queue-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  --oneline-room: 60cqw;
+}
+/* Under the title, what's to know of it at a glance: the head is a line taller for it, below, so the
+   title stays where it is. */
+.ca-reply-queue.ca-panelhead:has(> .ca-panelhead-who > .ca-panelhead-under) {
   height: calc(var(--head-h) + var(--space-2));
   padding-bottom: var(--space-4);
 }
-.ca-panelhead-who > :is(.ca-reply-queue-note, .ca-panelhead-under) {
+.ca-panelhead-under {
   position: absolute;
   top: 100%;
   right: 0;
   left: 0;
 }
-.ca-panelhead-who > .ca-reply-queue-note {
+.ca-reply-queue.ca-panelhead .ca-panelhead-under > .ca-reply-queue-note {
   --oneline-room: calc(100% + 12px);
 }
 /* The way back, a round button: where it goes is its tooltip, and its words where there's room. */
@@ -268,7 +276,7 @@
   padding-top: 0;
 }
 /* A bot's face comes down to the head's foot, where nothing under its name has made that lower. */
-.ca-panelhead:has(.ca-botmark):not(:has(.ca-panelhead-under, .ca-panelhead-who > .ca-reply-queue-note)) + .ca-sessinsp-head {
+.ca-panelhead:has(.ca-botmark):not(:has(.ca-panelhead-under)) + .ca-sessinsp-head {
   padding-top: var(--space-2);
 }
 .is-named {

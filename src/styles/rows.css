@@ -11,8 +11,8 @@
 /* The first of a list has the list's head over it (ListBar.css), which is room enough. */
 .ca-board-list > .ca-bayblock:first-child > .ca-bay:first-child,
 .ca-board-list > .ca-bayblock:first-child > .ca-bots-head > .ca-bay,
-.ca-board-list > .ca-sessionlist:first-child > :nth-child(1 of .ca-bayblock) > .ca-bay:first-child,
-.ca-teamrows > .ca-bayblock:first-child > .ca-bay:first-child { height: 20px; padding-top: 0; padding-bottom: 6px; }
+.ca-board-list > .ca-sessionlist:first-child > :nth-child(1 of .ca-group, .ca-bayblock) > .ca-bay:first-child,
+.ca-teamrows > .ca-bayblock:first-child > .ca-bay:first-child { height: 24px; padding-top: 0; padding-bottom: 4px; }
 .ca-bay-toggle { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; text-align: left; }
 .ca-bay-toggle:hover { color: var(--ink-2); }
 .ca-bay-toggle.is-static { cursor: default; }
