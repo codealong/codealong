@@ -33,6 +33,7 @@ import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
+import { ThreadGrows } from './SentFiles';
 import { Placed, Said, Unsaid, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Waiting, Working, WorkingLine } from './Working';
@@ -103,6 +104,14 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   // a page further back went in ahead of it, which keeps what was in view where it was.
   const atEnd = useRef(true);
   const before = useRef<number | null>(null);
+  // Where the view was last put at the end: while it hasn't moved from there it's at the end,
+  // whatever has taken room below since and isn't heard of yet (SessionThread.tsx `endAt`).
+  const endAt = useRef<number | null>(null);
+  const toEnd = useCallback((el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    endAt.current = el.scrollTop;
+    atEnd.current = true;
+  }, []);
   const { mine, failed, readEarlier } = useBotPages(bot, isAway, awayNow, () => (before.current = scroller.current?.scrollHeight ?? null));
   const entries = mine?.entries ?? NONE;
   const queue = useQueuedMessages(session, { userOnly: true });
@@ -115,8 +124,33 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   }, [found]);
   const follow = useCallback(() => {
     const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, []);
+    if (el && atEnd.current) toEnd(el);
+  }, [toEnd]);
+  // A picture takes its room once it comes, long after the view was placed: at the end it stays
+  // there, and one above what's in view leaves that where it was, as in a session's conversation.
+  const grew = useCallback(
+    (what: Element, by: number) => {
+      const el = scroller.current;
+      if (!el) return;
+      if (atEnd.current) toEnd(el);
+      else if (what.getBoundingClientRect().top < el.getBoundingClientRect().top) el.scrollTop += by;
+    },
+    [toEnd],
+  );
+  // The view gets shorter as what's under it grows (a picture coming in what it asks you, over the
+  // box): one at the end stays there.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let view = el.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (el.clientHeight === view) return;
+      view = el.clientHeight;
+      follow();
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [follow]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && before.current != null) el.scrollTop += el.scrollHeight - before.current;
@@ -126,9 +160,9 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   const shownSends = useRef(0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && yours > shownSends.current) el.scrollTop = el.scrollHeight;
+    if (el && yours > shownSends.current) toEnd(el);
     shownSends.current = yours;
-  }, [yours]);
+  }, [yours, toEnd]);
   const rows = useMemo(() => botRows(entries), [entries]);
   const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
@@ -139,6 +173,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
     // What's named in it is on its Mac, as in a session's conversation (SessionThread.tsx), or for
     // what it said before it moved here or there, on the one it was on.
     <ImagesFrom.Provider value={shortOf(bot.id)}>
+      <ThreadGrows.Provider value={grew}>
       <div
         ref={scroller}
         className={cx('ca-thread', 'ca-botconv', cut && 'is-away')}
@@ -146,7 +181,8 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
         aria-label={`Your conversation with ${bot.name}`}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          if (endAt.current != null && Math.abs(el.scrollTop - endAt.current) >= 1) endAt.current = null;
+          atEnd.current = endAt.current != null || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
         {!!mine && mine.start > 0 && <Earlier away={away} onRead={readEarlier} />}
@@ -162,6 +198,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
         {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
         {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}
       </div>
+      </ThreadGrows.Provider>
     </ImagesFrom.Provider>
   );
 }

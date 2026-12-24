@@ -10,6 +10,13 @@ import type { BotItem, QueuedMessage } from '../types';
 import type { FindAsk } from './ThreadFind';
 import { BotConversation, useBotPanel } from './BotConversation';
 
+// The conversation watches its view's height with ResizeObserver, which jsdom omits.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 // A bot's session's panel (BotConversation.tsx `useBotPanel`): what a search found its session by
 // opens its record on those words, from its conversation or with the record open on others.
 

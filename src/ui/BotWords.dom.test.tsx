@@ -5,9 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import { botAddress } from '../botConversation';
 import * as fx from '../testing/fixtures';
-import { BOT_SAID, type BotEntry, type BotItem, type FileAt, type TranscriptItem } from '../types';
+import { BOT_SAID, type BotEntry, type BotItem, type DeviceView, type FileAt, type TranscriptItem } from '../types';
 import { BotAskOver } from './BotAsk';
 import { BotConversation } from './BotConversation';
+import { BotPanel } from './BotFace';
 import { SessionFilesHost } from './filePreview/SessionFiles';
 
 // The pictures and files a bot on another machine names in what it says to you: what it said is in
@@ -98,6 +99,26 @@ describe('what a bot on another machine shows you', () => {
     const el = await said([{ kind: 'you', at: 7_000, session: KEY, n: 7, text: 'Show me' }], { ...s, status: 'working', lastPromptAt: 7_000 });
     expect(engine.sent('session_picture')).toEqual([{ key: KEY, cursor: 512, n: 1, path: LOOKS }]);
     expect(pictures(el)).toHaveLength(1);
+  });
+
+  it('has them come, from its folder too, and open while it has no session', async () => {
+    engine.answer('session_picture', () => PNG);
+    engine.answer('session_files', { bundles: [] });
+    const names: Record<string, string> = { 'out/hero.png': '/Users/me/projects/kestrel/out/hero.png', [LOOKS]: LOOKS };
+    engine.answer('session_file_stat', (args: Record<string, unknown>) => (args.files as FileAt[]).map((at) => (names[at.path] ? { path: names[at.path], shown: names[at.path], name: names[at.path].split('/').pop(), kind: 'file', size: 9, changed: 1 } : null)));
+    engine.answer('session_file_pull', { got: 9, size: 9, path: '/Users/me/Library/Application Support/Codealong/fetched/x/hero.png' });
+    engine.answer('bot_conversation', { start: 0, entries: [{ kind: 'post', at: 1_000, session: KEY, n: 7, text: `![Looks](${LOOKS})\n\n![Hero](out/hero.png)` }] });
+    const lane = fx.lane({ id: `${MINI}/w/kestrel`, path: '/w/kestrel', project: 'Kestrel', callsign: 'main' });
+    const none = fx.session({ key: `bot:${MINI}b-kes`, title: 'Kestrel', bot: { ...s.bot!, current: false } });
+    const device = { short: MINI.slice(1, -1), key: 'mini', name: 'Mini', color: 'blue', kind: 'mac', online: true, linkedBack: true, remoteControl: true, delegation: true, lastSeen: null } as unknown as DeviceView;
+    const el = await show(<BotPanel bot={bot({ session: undefined, said: 1_000, folder: '' })} session={none} lane={lane} device={device} now={6_000} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />);
+    await settle();
+    expect(engine.sent('session_file_stat').every((a) => a.key === BOT)).toBe(true);
+    const shown = [...el.querySelectorAll<HTMLButtonElement>('.ca-botconv .ca-md-img .ca-desc-img')];
+    expect(shown.map((b) => [b.title, b.disabled])).toEqual([[`Open ${LOOKS}`, false], ['Open /Users/me/projects/kestrel/out/hero.png', false]]);
+    act(() => shown[0].click());
+    await settle();
+    expect(document.body.querySelector('.ca-fileview .ca-fileview-title')?.textContent).toBe('looks.png');
   });
 
   it('makes a file it names open from its machine, found the same way', async () => {
