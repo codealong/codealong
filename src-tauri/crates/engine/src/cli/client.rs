@@ -459,11 +459,14 @@ impl Client {
             }
         };
         // Found by the variable alone, which an agent can set itself, it reads as a session
-        // outside any boundary: never one inside.
+        // outside any boundary (empty account): never one inside, even for `require_commercial = false`.
         let trusted = check.how.as_deref() != Some("environment");
         let qualifies = trusted && check.sign_in.is_some_and(|s| s.qualifies());
-        let verified_session = qualifies.then_some(check.session).flatten();
-        Ok(check.account.filter(|_| check.found).map(|account| (crate::boundary::Reader { account, qualifies }, verified_session)))
+        let verified_session = trusted.then_some(check.session).flatten();
+        Ok(check.account.filter(|_| check.found).map(|account| {
+            let account = if trusted { account } else { String::new() };
+            (crate::boundary::Reader { account, qualifies }, verified_session)
+        }))
     }
 
     /// Whether the session running this command may not have what the session `key` says: one
@@ -736,7 +739,7 @@ impl Client {
         let from_app = if self.app.is_some() && (!restricted || server_supports_prelimit) {
             let caller = match (&reader, &verified_session) {
                 (None, _) => None,
-                (Some(r), Some(key)) if r.qualifies => Some(key.clone()),
+                (Some(r), Some(key)) if !r.account.is_empty() && crate::boundary::account_qualifies(&cfg, &r.account, r.qualifies) => Some(key.clone()),
                 (Some(_), _) => Some(String::new()),
             };
             let run = Request::Run {
@@ -1644,5 +1647,91 @@ mod tests {
             })),
         };
         let _ = c_old.search_text(&["matched".into()]);
+
+        // Non-commercial boundary (`require_commercial = false`):
+        // 1. An env-only caller (`CODEALONG_SESSION`) still reads as an outsider (empty account)
+        //    and cannot read or search inside the non-commercial boundary.
+        // 2. A process-verified member on a non-commercial plan keeps its account and verified
+        //    session key so it reads and searches its own boundary.
+        let non_comm_cfg = Config {
+            accounts: vec![
+                crate::config::AccountCfg { name: "personal".into(), harness: "claude".into(), home: "/tmp/p".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+                crate::config::AccountCfg { name: "other".into(), harness: "claude".into(), home: "/tmp/o".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+            ],
+            boundaries: vec![crate::config::BoundaryCfg { name: "private".into(), accounts: vec!["personal".into()], require_commercial: false, ..Default::default() }],
+            ..Config::default()
+        };
+        let seen_env = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<String>>));
+        let seen_env_cb = seen_env.clone();
+        let mut c_env_nc = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), prelimit_search: true, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(non_comm_cfg.clone())),
+            board: Some(Board::default()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
+                    "found": true,
+                    "how": "environment",
+                    "session": "claude:personal:env-spoof",
+                    "account": "personal",
+                    "groups": []
+                }))),
+                Request::Run { name, from, .. } if name == api::SEARCH => {
+                    *seen_env_cb.borrow_mut() = Some(from.clone());
+                    Some(Ok(serde_json::to_value(search::Found { hits: Vec::new(), building: false, off: false }).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let r_env = c_env_nc.reader().unwrap().unwrap();
+        assert_eq!(r_env.account, "", "env-only caller must be an outsider");
+        assert!(!crate::boundary::may_read(&non_comm_cfg, Some(&r_env), "personal"));
+        let _ = c_env_nc.search_text(&["secret".into()]);
+        assert_eq!(*seen_env.borrow(), Some(Some(String::new())));
+
+        let seen_nc = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<String>>));
+        let seen_nc_cb = seen_nc.clone();
+        let mut c_proc_nc = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), prelimit_search: true, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(non_comm_cfg.clone())),
+            board: Some(Board::default()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
+                    "found": true,
+                    "how": "process",
+                    "session": "claude:personal:verified-1",
+                    "account": "personal",
+                    "groups": [],
+                    "signIn": { "account": "personal", "commercial": false, "verified": true }
+                }))),
+                Request::Run { name, from, .. } if name == api::SEARCH => {
+                    *seen_nc_cb.borrow_mut() = Some(from.clone());
+                    Some(Ok(serde_json::to_value(search::Found { hits: Vec::new(), building: false, off: false }).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let r_proc = c_proc_nc.reader().unwrap().unwrap();
+        assert_eq!(r_proc.account, "personal");
+        assert!(crate::boundary::may_read(&non_comm_cfg, Some(&r_proc), "personal"));
+        let _ = c_proc_nc.search_text(&["secret".into()]);
+        assert_eq!(*seen_nc.borrow(), Some(Some("claude:personal:verified-1".into())));
     }
 }

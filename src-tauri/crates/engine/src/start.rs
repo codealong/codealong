@@ -608,13 +608,14 @@ fn resolve_group_with(
     let usages = board.map(|b| b.usage.as_slice()).unwrap_or(&[]);
     let sessions = board.map(|b| all_sessions(&b.lanes)).unwrap_or_default();
     let recent = board.map(|b| recent_sessions(&b.lanes, reviews_only)).unwrap_or_default();
-    // Commercial boundary accounts qualify only while their sign-in qualifies now (boundary.rs).
+    // Fail closed when a routing group shares a boundary's name or sits inside a commercial boundary.
+    let same_b = crate::boundary::named(cfg, group.name.trim());
     let qualifies = |a: &AccountCfg| crate::boundary::account_qualifies(cfg, &a.name, qualifies_on(board, a, now));
-    let in_comm_boundary = crate::boundary::of_group(cfg, group).filter(|b| b.require_commercial);
-    if let Some(b) = in_comm_boundary.filter(|_| !cfg.accounts.iter().any(|a| group.members.iter().any(|m| m.account.trim() == a.name) && qualifies(a))) {
+    let in_comm_boundary = same_b.or_else(|| crate::boundary::of_group(cfg, group)).filter(|b| b.require_commercial);
+    if let Some(b) = in_comm_boundary.filter(|_| !cfg.accounts.iter().any(|a| (group.members.is_empty() || group.members.iter().any(|m| m.account.trim() == a.name)) && same_b.is_none_or(|sb| crate::boundary::lists(sb, &a.name)) && qualifies(a))) {
         return Some(Err(format!("no member of the boundary {} is on a sign-in that qualifies now (`codealong config check` says why)", b.name.trim())));
     }
-    let keep = |a: &AccountCfg| keep(a) && (in_comm_boundary.is_none() || qualifies(a));
+    let keep = |a: &AccountCfg| keep(a) && same_b.is_none_or(|b| crate::boundary::lists(b, &a.name)) && (in_comm_boundary.is_none() || qualifies(a));
     let picked = pick_from_group_with(group, cfg, usages, &sessions, &recent, places, model, avoid, now, keep, places_for).ok_or_else(|| format!("no account in {} can start a session there", group.name));
     Some(picked.map(|p| with_auto_model(p, cfg, usages)))
 }
@@ -3066,6 +3067,45 @@ mod tests {
             assert_eq!(next(&board([true; 3], usages(20.0)), "atlas-team"), "kestrel-team", "a bot's next session");
             assert_eq!(next(&board([true; 3], usages(99.0)), "atlas-team"), "atlas-team", "the other at its cap: the last one again");
         }
+
+        // Hand-edited config where routing group `authorized` adds an outside account with more room:
+        // `resolve_group` fails closed and never lands outside the same-named boundary.
+        let drifted = config::load_text(
+            r#"
+[[accounts]]
+name = "personal"
+harness = "claude"
+home = "/Users/me/.personal"
+command = "claude"
+
+[[accounts]]
+name = "work"
+harness = "claude"
+home = "/Users/me/.work"
+command = "claude"
+
+[[boundaries]]
+name = "authorized"
+accounts = ["work"]
+
+[[routing.groups]]
+name = "authorized"
+members = [{ account = "personal" }, { account = "work" }]
+"#,
+        )
+        .unwrap();
+        let b_ok = Board {
+            usage: vec![usage("personal", 1.0, 1.0, Some(100)), usage("work", 10.0, 80.0, Some(100))],
+            sign_ins: vec![signed("work", true), signed("personal", true)],
+            ..Board::default()
+        };
+        assert_eq!(resolve_group(&drifted, Some(&b_ok), "authorized", None, &[], None, None, false, NOW, |_| true).unwrap().unwrap().account, "work");
+        let b_unverified = Board {
+            usage: vec![usage("personal", 1.0, 1.0, Some(100)), usage("work", 10.0, 20.0, Some(100))],
+            sign_ins: vec![signed("work", false), signed("personal", true)],
+            ..Board::default()
+        };
+        assert!(resolve_group(&drifted, Some(&b_unverified), "authorized", None, &[], None, None, false, NOW, |_| true).unwrap().is_err());
     }
 
     #[test]

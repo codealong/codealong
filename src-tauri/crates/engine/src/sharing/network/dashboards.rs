@@ -127,13 +127,13 @@ impl Publication {
     }
 }
 
-/// Whether a boundary group keeps what `by` wrote. One whose account can't be told is kept while
-/// there's any group to keep it.
+/// Whether a boundary keeps what `by` wrote. One whose account can't be told is kept while
+/// there's any boundary to keep it.
 fn kept_inside(cfg: &Config, by: &Writer) -> bool {
     let Writer::Session { key, .. } = by else { return false };
     match boundary::account_of_key(key) {
         Some(account) => boundary::group_of(cfg, account).is_some(),
-        None => cfg.routing.groups.iter().any(|g| g.boundary),
+        None => boundary::any(cfg),
     }
 }
 
