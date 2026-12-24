@@ -1220,9 +1220,9 @@ calls! {
 
     // Posts such a reply on the PR as you, in the words the window showed: your click's alone, as
     // it speaks for you on GitHub.
-    fn team_ask_reply(c, id: String, text: String) -> Result<(), String> {
+    fn team_ask_reply(c, id: String, pr: String, text: String) -> Result<(), String> {
         app_only(c, "Only your click in Codealong's own window posts a reply as you.")?;
-        crate::sharing::network::drafts::reply(&c.engine, &id, &text).map_err(words)
+        crate::sharing::network::drafts::reply(&c.engine, &id, &pr, &text).map_err(words)
     }
 
     // A bot's session answering what a teammate asked it: `botasks::answering` has which may.

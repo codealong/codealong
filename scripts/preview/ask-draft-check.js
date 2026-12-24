@@ -32,7 +32,8 @@
   await waitFor(function () { return filled() === 'Post reply'; });
   press(box, 'Enter', { metaKey: true, altKey: true });
   await waitFor(function () { return calls('team_ask_reply').length === 1; });
-  check('Comment’s key posts the draft, with nothing written', JSON.stringify(sent('team_ask_reply')[0]) === JSON.stringify({ id: 'q1', text: DRAFT }));
+  var reply = sent('team_ask_reply')[0];
+  check('Comment’s key posts the draft on the PR shown, with nothing written', reply.id === 'q1' && reply.text === DRAFT && String(reply.pr).split('#')[1] === String(window.askedPr), JSON.stringify(reply));
   await waitFor(function () { return !q('.ca-teamask-draft'); });
   check('it answers that question alone', all('.ca-teamask').length === 1 && calls('review_pr').length === 0);
   done();

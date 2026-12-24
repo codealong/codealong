@@ -202,7 +202,7 @@ export interface ServerCommands {
   take_team_settings: { args: { repo: string; branch: string }; result: void };
   team_ask: { args: { pr: string; to: string; text: string }; result: Asked };
   team_ask_draft: { args: { ask: string; text: string; note: string; session?: string | null }; result: Drafted };
-  team_ask_reply: { args: { id: string; text: string }; result: void };
+  team_ask_reply: { args: { id: string; pr: string; text: string }; result: void };
   team_asks_done: { args: { ids: Array<string> }; result: void };
   team_bot_op: { args: { op: TeamBotOp }; result: Bot | null };
   team_bot_reply: { args: { ask: string; text: string; session?: string | null }; result: Answered };
