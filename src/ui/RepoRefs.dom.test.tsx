@@ -95,27 +95,15 @@ describe('what a reply names in its repo', () => {
   });
 });
 
-describe('a reply’s status line', () => {
-  const chip = (el: HTMLElement) => el.querySelector('.ca-md-landing');
-
-  it('starts with how far the work got as a chip, its words as written', () => {
-    const el = reply('Landed: 732e96062 is in origin/main.\n\nIt holds.', HERE);
-    expect(chip(el)?.className).toContain('is-good');
-    expect(el.querySelector('p')?.textContent).toBe('Landed: 732e96062 is in origin/main.');
-    act(() => root?.unmount());
-    expect(chip(reply('**Not committed:** edits in `web`.', HERE))?.textContent).toBe('Not committed');
-    // The rest of the line all in bold isn't a heading.
-    act(() => root?.unmount());
-    const bold = reply('Landed: **a1b2c3d**\n\nAll good.', HERE);
-    expect(chip(bold)?.textContent).toBe('Landed');
-    expect(bold.querySelector('p')?.textContent).toBe('Landed: a1b2c3d');
-  });
-
-  it('is only a reply’s first line, never a prompt’s', () => {
-    expect(chip(reply('Done.\n\nLanded: 732e96062.', HERE))).toBeNull();
-    act(() => root?.unmount());
-    expect(chip(reply('**Landed: 732e96062 is in.** More.', HERE))).toBeNull();
-    act(() => root?.unmount());
-    expect(chip(reply('Landed: 732e96062.', HERE, true))).toBeNull();
+describe('a reply that opens with how far its work got', () => {
+  // `Landed:` and the like are one repo's words for it, so a reply has them as any others.
+  it('is drawn as written, its commit a link', () => {
+    for (const word of ['Landed', 'Pushed', 'Committed', 'Not committed']) {
+      const el = reply(`${word}: 732e96062 is in origin/main.\n\nIt holds.`, HERE);
+      expect(el.querySelector('p')?.textContent).toBe(`${word}: 732e96062 is in origin/main.`);
+      expect(el.querySelector('p')?.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+      expect(el.querySelector('p .ca-md-commit')?.textContent).toBe('732e96062');
+      act(() => root?.unmount());
+    }
   });
 });

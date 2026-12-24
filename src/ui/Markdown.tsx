@@ -37,7 +37,6 @@ import { showLinkMenu } from '../menus';
 import { annotationWords, ATTRS, attrsOf, cardAt, cardFields, cardKind, leafShown, leavesAt, opensCard, opensLeaf, tonesOf, toneLabel, type Card, type Leaf } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
 import { tildePath } from '../format';
-import { landingIn, type InsightLabel } from '../insights';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
 import { splitPath } from '../prFiles';
 import { prLabel, prRefOf } from '../prLinks';
@@ -52,7 +51,7 @@ import { FileWhy, useNamedFileActions } from './fileActions';
 import { useNamedFile } from './filePreview/filesHere';
 import { LocalImage } from './LocalImage';
 import { PrLink } from './PrLink';
-import { Button, Chip, cx, Icon, Seg } from './primitives';
+import { Button, cx, Icon, Seg } from './primitives';
 import { CommitRef, withRefs } from './RepoRefs';
 import { BotLink, ScheduleLink, SessionLink, TodoLink } from './SessionLink';
 
@@ -169,8 +168,7 @@ export function linked(text: string): ReactNode[] {
 
 type Block =
   | { kind: 'heading'; level: number; text: string }
-  /** `landing`: how far the work got, when it's a reply's status line (insights.ts `landingIn`). */
-  | { kind: 'para'; text: string; landing?: InsightLabel }
+  | { kind: 'para'; text: string }
   /** Each item is what's written in it: its first line's paragraph, then whatever is indented
    *  under it (a list nested in it, a paragraph, a code block). `start`: an ordered list's first
    *  number, when it isn't 1. */
@@ -717,32 +715,14 @@ function boldHeading(text: string): string | null {
   return m && !/[.!?]$/.test(m[1]) ? m[1] + m[2] : null;
 }
 
-/** A reply's status line: how far the work got as the chip a session's row has for it, then the
- *  rest of the line. */
-function StatusLine({ label: l, text }: { label: InsightLabel; text: string }) {
-  return (
-    <p>
-      <Chip className={`ca-insight ca-md-landing is-${l.tone}`} title={l.title}>
-        {l.label}
-      </Chip>
-      {/* The words as they were written, for a screen reader and ⌘F. */}
-      <span className="ca-sr">: </span>
-      {inline(text)}
-    </p>
-  );
-}
-
-/** A reply's blocks, its status line and the verdict it ends on drawn as theirs: the verdict (reviewReply.ts) on its review's card, or on one of
+/** A reply's blocks, the verdict it ends on (reviewReply.ts) drawn on its review's card, or on one of
  *  its own when it has no comments on lines. */
 function replyBlocks(text: string): Block[] {
   const { words, verdict } = verdictOf(text);
   const out = blocks(words);
-  const first = out[0];
-  const status = first?.kind === 'para' ? landingIn(first.text) : null;
-  if (status) out[0] = { kind: 'para', text: status.rest, landing: status.label };
   // A line all in bold over what it's about is a heading, which agents write that way as often.
   out.forEach((b, i) => {
-    const said = b.kind === 'para' && !b.landing && i < out.length - 1 ? boldHeading(b.text) : null;
+    const said = b.kind === 'para' && i < out.length - 1 ? boldHeading(b.text) : null;
     if (said) out[i] = { kind: 'heading', level: 3, text: said };
   });
   if (!verdict) return out;
@@ -1010,7 +990,7 @@ function drawBlock(b: Block, i: number): ReactNode {
         </p>
       );
     case 'para':
-      return b.landing ? <StatusLine key={i} label={b.landing} text={b.text} /> : paragraph(b.text, i);
+      return paragraph(b.text, i);
     case 'list': {
       const Tag = b.ordered ? 'ol' : 'ul';
       return (
