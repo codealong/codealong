@@ -107,6 +107,10 @@ and `scripts/cargo.sh test -p codealong-terminals` (2026-12-19). How to take a n
 - With `vendored` enabled (opt-in since `d7ee10a`), the `libghostty-vt-sys` build script downloads Ghostty's source tarball into its `OUT_DIR` (SHA-256 verified) and runs `zig build
   -Demit-lib-vt`, Debug in a cargo build whose profile has debug info, else ReleaseFast; across
   targets it passes `-Dtarget` (x86_64 macOS builds from an arm64 Mac, 2026-11-03).
+- Its `OUT_DIR` keeps Zig's cache, which remembers the macOS SDK's path. An Xcode update that takes
+  that SDK away (26.5 for 27.3, 2026-12-23) fails the script's next run ("unable to open library
+  directory …/MacOSX26.5.sdk/usr/lib": FileNotFound, then errors in `string.h`), and goes on failing
+  until that crate's output is cleaned: `cargo clean -p libghostty-vt-sys` in `src-tauri`.
 
 ## Unchecked
 
