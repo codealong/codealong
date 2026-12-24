@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chainFrom, findFor, pageHits, plainOf, shownText } from './threadFind';
+import { chainFrom, findFor, pageHits, plainOf, shownText, wentBack } from './threadFind';
 import { findPattern, says } from './windowFind';
 import type { TranscriptItem } from './types';
 
@@ -130,5 +130,21 @@ describe('findFor', () => {
     expect(findFor('…the handler retries…', ['webhook', 'retries'])).toBe('retries');
     expect(findFor('nothing here', ['ab', 'webhook'])).toBe('webhook');
     expect(findFor('anything', [])).toBe('');
+  });
+});
+
+describe('wentBack', () => {
+  const at = { key: 'claude:claude:a', read: 1, before: 200 as number | null };
+
+  it('is a page further back laid out, the first of them too', () => {
+    expect(wentBack(at, { ...at, before: 100 })).toBe(true);
+    expect(wentBack(at, { ...at, before: null })).toBe(true);
+  });
+
+  it('isn’t the same pages, a first page coming in, or another read or conversation', () => {
+    expect(wentBack(at, { ...at })).toBe(false);
+    expect(wentBack({ ...at, before: null }, at)).toBe(false);
+    expect(wentBack(at, { ...at, read: 2, before: 100 })).toBe(false);
+    expect(wentBack(at, { ...at, key: 'claude:claude:b', before: 100 })).toBe(false);
   });
 });
