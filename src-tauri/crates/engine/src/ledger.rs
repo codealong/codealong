@@ -1536,13 +1536,25 @@ pub fn note_jev(u: JevUse) {
             crate::os::system::utility_thread();
             let mut db = None;
             for u in rx {
-                let problem = keep_jev(&mut db, &u, || open(&path()));
+                let problem = keep_jev(&mut db, &u, || open_for_jev(&path()));
                 *jev_problem_slot().lock().unwrap_or_else(|e| e.into_inner()) = problem;
             }
         });
         Mutex::new(tx)
     });
     let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(u);
+}
+
+/// How long a request waits for another's write to end. Its row is written once, on a thread
+/// nothing waits for, and the thread reading the records in writes at the lowest priority: at a
+/// load of 890 on ten cores a read of 3 MB took 42 s (2026-12-23), and a request that waited
+/// `open`'s ten seconds beside it was left out of the counts.
+const JEV_WAIT: Duration = Duration::from_secs(120);
+
+fn open_for_jev(path: &Path) -> Result<Connection> {
+    let db = open(path)?;
+    db.busy_timeout(JEV_WAIT)?;
+    Ok(db)
 }
 
 /// Writes a request to Jev, opening the ledger first when it isn't open: one that couldn't open
@@ -2412,6 +2424,16 @@ mod tests {
         assert!((luna.cost - (6_000.0 * 0.10 + 4_000.0 * 0.01) / 1e6).abs() < 1e-12, "{}", luna.cost);
         assert!((today.models["typesafe:jev-1.13.0"].cost - 0.042).abs() < 1e-12);
         assert_eq!((today.features["sessions"].requests, today.features["sessions"].tokens), (2, 12_500));
+    }
+
+    /// The thread reading the records in held the lock for longer than `open` waits (2026-12-23),
+    /// and a request to a decision model wasn't counted.
+    #[test]
+    fn a_request_to_jev_waits_out_a_longer_write_than_others_do() {
+        let path = crate::fixtures::scratch("ledger-jev-waits").join("ledger.sqlite");
+        let waits = |db: &Connection| db.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(waits(&open_for_jev(&path).unwrap()), JEV_WAIT.as_millis() as i64);
+        assert!(JEV_WAIT.as_millis() as i64 > waits(&open(&path).unwrap()));
     }
 
     #[test]
