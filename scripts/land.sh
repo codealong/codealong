@@ -187,8 +187,9 @@ calls_for() {
       echo ui
       echo code
       ;;
-    # The browser checks and what runs them.
-    scripts/preview/* | scripts/preview.sh | scripts/checks.sh | scripts/engine.sh)
+    # The browser checks and what runs them, down to what engine.sh keeps and stamps the engine
+    # they read with. (cargo.sh, which builds it, is plain cargo on GitHub's runners.)
+    scripts/preview/* | scripts/preview.sh | scripts/checks.sh | scripts/engine.sh | scripts/engine-state.py | scripts/target-dir.sh)
       echo ui
       echo checks
       echo browser
