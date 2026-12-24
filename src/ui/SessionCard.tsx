@@ -256,7 +256,7 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
       lineage={context.lineage}
       schedule={context.schedule}
       waiting={waitingRunsFor(board?.schedules, board?.bots, session.key)}
-      botAsk={botOf(board?.bots, session)}
+      bot={botOf(board?.bots, session)}
       report={report}
       onShowSchedule={(id) => void showMain({ kind: 'schedule', id })}
       onShowSession={onShowSession}
