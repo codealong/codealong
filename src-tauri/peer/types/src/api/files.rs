@@ -24,7 +24,8 @@ pub const SESSION_FOLDER_TREE: &str = "session-folder-tree";
 pub const FILE_STATS_MAX: usize = 200;
 
 /// A file or folder a session names, by where: the item in its conversation (`Item::cursor` and
-/// `Item::n`), and the path as that item writes it, or its full path.
+/// `Item::n`), and the path as that item writes it, or its full path. What a bot said is in no
+/// session's record: that's named by when it said it (`BOT_SAID`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
@@ -128,6 +129,11 @@ pub struct FileBundle {
 
 /// A `FileBundle`'s `n` where no call in the conversation presented it.
 pub const NOTED: u32 = u32::MAX;
+/// A `FileAt`'s `n` for a path in something a bot said (a reply, a post, an ask), which its own
+/// conversation has (`BotEntry`) and no session's record does as it's shown: `cursor` is when it
+/// said it (`BotEntry::at`), and the session asked about is the bot, by `@<short>:bot:<id>`, or any
+/// session of its. A device asks only a Mac that says `proto::BOT_SAID` for such a file.
+pub const BOT_SAID: u32 = u32::MAX - 1;
 
 /// `session-files`' answer.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

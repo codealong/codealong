@@ -4,6 +4,8 @@
 //! dismissing its ask, as the windows' own `bot_conversation` and `bot_op` (calls.rs) read and send
 //! them. The bots themselves go to a device in its feed (peerfeed.rs `bot_cards`).
 
+use std::path::PathBuf;
+
 use codealong_peer::api::{params, BotChanged, BotConversation, BotEntry, BotEntryKind, BotSent};
 use serde_json::Value;
 
@@ -12,6 +14,7 @@ use crate::bots::{self, voice, Item, Op};
 use crate::config::{support_dir, Config};
 use crate::engine::Handle;
 use crate::model::Board;
+use crate::sentfile::Cited;
 use crate::util::{now_ms, words};
 
 /// The most entries a page of a bot's conversation has, as the windows' own request reads it.
@@ -120,17 +123,47 @@ pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &B
     if !updates {
         all.retain(|e| e.along != Some(voice::Along::Update));
     }
-    if let Some(r) = reader {
-        let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
-        if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
-            return Err(format!("{} runs in a boundary group, or did, so what it says is read on its own machine or your phone.", item.bot.name));
-        }
-    }
+    may_read(cfg, item, &all, reader)?;
     let limit = match p.limit {
         0 => codealong_peer::bots::PAGE,
         n => n.min(MOST),
     };
     Ok(voice::page_of(all, p.before, limit))
+}
+
+/// Whether `reader` may have what bot `item` said, `all` being its whole conversation
+/// (`conversation_in`).
+fn may_read(cfg: &Config, item: &Item, all: &[BotEntry], reader: Option<&crate::boundary::Reader>) -> Result<(), String> {
+    let Some(r) = reader else { return Ok(()) };
+    let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
+    if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
+        return Err(format!("{} runs in a boundary group, or did, so what it says is read on its own machine or your phone.", item.bot.name));
+    }
+    Ok(())
+}
+
+/// The paths a bot named in what it said at `at` (`api::BOT_SAID`), and the folders one it wrote
+/// without its start is taken from: what another device may read of this machine's files for it, as
+/// `transcript::cited_at` says for an item of a session's record. The bot is the one `key` is of
+/// (`bots::had`). Only what it said here: a path in what it said before it moved to this machine
+/// (its session's key names the one it was on) is a file of that one's. Whoever may not read its
+/// conversation has none of its files either.
+pub(super) fn said_at(support: &std::path::Path, cfg: &Config, board: &Board, archived: &crate::archived::ArchivedIndex, reader: Option<&crate::boundary::Reader>, key: &str, at: u64) -> Result<(Vec<Cited>, Vec<PathBuf>), String> {
+    let Some(item) = bots::had_in(board, archived, key) else { return Ok(Default::default()) };
+    let all = voice::read_in(support, &item.bot.id);
+    may_read(cfg, item, &all, reader)?;
+    let its_own = |e: &&BotEntry| !matches!(e.kind, BotEntryKind::You | BotEntryKind::Dismiss | BotEntryKind::TookOver);
+    let here = |e: &&BotEntry| !e.session.is_empty() && crate::peerfeed::split_remote(&e.session).is_none();
+    let (mut named, mut roots) = (Vec::new(), Vec::new());
+    for e in all.iter().filter(|e| u64::try_from(e.at) == Ok(at)).filter(its_own).filter(here) {
+        let folders = board.session(&e.session).or_else(|| archived.get(&e.session)).map(|(l, s)| crate::transcript::folders_of(s, Some(l.path.clone()))).unwrap_or_default();
+        // What a window draws of it as Markdown, each on its own: a fence left open in one doesn't
+        // take in the next.
+        let asked = e.questions.iter().flat_map(|q| std::iter::once(q.question.as_str()).chain(q.options.iter().filter_map(|o| o.description.as_deref())));
+        named.extend(std::iter::once(e.text.as_str()).chain(asked).flat_map(|text| crate::transcript::cited_in(text, &folders)));
+        roots.extend(folders);
+    }
+    Ok((named, roots))
 }
 
 pub(super) fn bot_send(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -398,6 +431,47 @@ mod tests {
             assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
             assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot send"), "{name}");
         }
+    }
+
+    #[test]
+    fn another_device_opens_what_a_bot_named_by_when_it_said_it_and_nothing_else() {
+        use codealong_peer::api::{Choice, Question};
+        let key = "claude:atlas:s1";
+        let (dir, mut board) = mac("said-at", security("atlas"), Some(key));
+        let work = dir.join("app");
+        std::fs::create_dir_all(work.join("img")).unwrap();
+        std::fs::write(work.join("img/hero.png"), "hero").unwrap();
+        board.lanes[0].path = work.to_string_lossy().into_owned();
+        board.lanes[0].sessions[0].cwd = work.to_string_lossy().into_owned();
+        let entry = |kind, at, session: &str, text: &str| BotEntry { kind, at, session: session.into(), text: text.into(), n: 1, ..BotEntry::default() };
+        let choice = Choice { label: "Light".into(), description: Some("As in `img/light.png`".into()), recommended: false, preview: None };
+        let question = Question { question: "Which one? ![Both](/tmp/kestrel/both.png)".into(), header: None, options: vec![choice], multi_select: false, form: None };
+        voice::append_in(&dir, "b-1", &[
+            entry(BotEntryKind::Post, 10, key, "The first cut: ![Old](/tmp/kestrel/old.png)"),
+            // The fence left open in its context doesn't take in its question.
+            BotEntry { questions: vec![question], ..entry(BotEntryKind::Ask, 20, key, "Two looks: ![Hero](img/hero.png)\n```\n![no](/tmp/kestrel/fenced.png)") },
+            entry(BotEntryKind::You, 30, key, "Like ![this](/tmp/kestrel/yours.png)"),
+            entry(BotEntryKind::Reply, 40, "@9f8e7d6c5b:claude:atlas:s0", "There: ![Then](/tmp/kestrel/elsewhere.png)"),
+        ]).unwrap();
+        let archived = Default::default();
+        let at = |cfg: &Config, reader: Option<&crate::boundary::Reader>, key: &str, at: u64| said_at(&dir, cfg, &board, &archived, reader, key, at).map(|(named, roots)| (named.into_iter().map(|c| c.path).collect::<Vec<_>>(), roots));
+        let ask = (vec![work.join("img/hero.png"), "/tmp/kestrel/both.png".into(), work.join("img/light.png")].iter().map(|p: &PathBuf| p.to_string_lossy().into_owned()).collect::<Vec<_>>(), vec![work.clone()]);
+        // By the bot, whether or not it has a session, or by a session of its.
+        for key in ["bot:b-1", key] {
+            assert_eq!(at(&atlas(), None, key, 20).unwrap(), ask, "{key}");
+        }
+        assert_eq!(at(&atlas(), None, "bot:b-1", 10).unwrap().0, ["/tmp/kestrel/old.png"]);
+        // Not what you wrote, what it said on another machine, a time it said nothing at, nor of another's.
+        for (key, when) in [("bot:b-1", 30), ("bot:b-1", 40), ("bot:b-1", 21), ("bot:b-2", 20), ("claude:atlas:other", 20), ("bot:b-1", u64::MAX)] {
+            assert_eq!(at(&atlas(), None, key, when).unwrap(), Default::default(), "{key} {when}");
+        }
+        // Whoever a boundary group keeps its conversation from has none of its files.
+        let outside = crate::boundary::Reader { account: String::new(), qualifies: false };
+        assert_eq!(at(&atlas(), Some(&outside), "bot:b-1", 20).unwrap(), ask);
+        let mut walled = atlas();
+        walled.boundaries.push(crate::config::BoundaryCfg { name: "Atlas".into(), accounts: vec!["atlas".into()], ..Default::default() });
+        assert!(at(&walled, Some(&outside), "bot:b-1", 20).unwrap_err().contains("boundary group"));
+        assert_eq!(at(&walled, None, "bot:b-1", 20).unwrap(), ask, "your windows and phone open them");
     }
 
     #[test]

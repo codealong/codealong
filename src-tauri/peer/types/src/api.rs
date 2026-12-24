@@ -388,7 +388,7 @@ pub const BOT_DISMISS: &str = "bot-dismiss";
 pub mod files;
 pub mod params;
 
-pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, SessionFiles, TreeFile, TreeFolder, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST, SESSION_FOLDER_TREE};
+pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, SessionFiles, TreeFile, TreeFolder, BOT_SAID, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST, SESSION_FOLDER_TREE};
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

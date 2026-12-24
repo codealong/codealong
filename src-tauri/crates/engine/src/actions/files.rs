@@ -1,7 +1,8 @@
 //! The files and folders a session names (sentfile.rs, presented.rs): what `codealong present`
 //! keeps, and what another device lists, looks up and reads of them. Every one of those is found
 //! again in the session's own record (`transcript::cited_at`) before the disk is looked at, so
-//! nothing a device says of a path counts but which of the session's own it means; and one in a
+//! nothing a device says of a path counts but which of the session's own it means (a bot's words are
+//! found in its conversation the same way: `api::BOT_SAID`, `bots::said_at`); and one in a
 //! folder macOS protects is read only when its user clicked to (`asked`), which is a window's or
 //! a phone's to say, never the command's.
 //!
@@ -61,6 +62,9 @@ pub(super) fn tree_known(_: &Value) -> Option<(&'static str, &'static str)> {
 /// Retire with `proto::SENT_PICTURES` and `proto::HTML_ASSETS`, once no linked Mac is without
 /// `proto::SESSION_FILES`.
 pub(super) fn sent_file_kind(params: &Value) -> Option<(&'static str, &'static str)> {
+    if params.get("n").and_then(Value::as_u64) == Some(api::BOT_SAID.into()) {
+        return Some((codealong_peer::proto::BOT_SAID, "to show the pictures in its bots' messages here."));
+    }
     let says = |name: &str| params.get(name).and_then(Value::as_str).is_some_and(|p| !p.is_empty());
     if says("entry") || params.get("asked").and_then(Value::as_bool) == Some(true) {
         return files_known(params);
@@ -96,7 +100,10 @@ impl<'a> Citations<'a> {
 
     /// Of all the session `key` names, for `from`, as far back as they may read.
     fn of_session((board, archived): (Arc<crate::model::Board>, Arc<crate::archived::ArchivedIndex>), cfg: Arc<config::Config>, from: &'a From, key: &'a str) -> Self {
-        let find = move |at| transcript::cited_at(&board, &archived, &cfg, key, at, |key: &str| boundary_may_read_in(&cfg, &board, &archived, from, key));
+        let find = move |(cursor, n)| match n {
+            api::BOT_SAID => bots::said_at(&config::support_dir(), &cfg, &board, &archived, boundary_reader_for(&cfg, &board, &archived, from).as_ref(), key, cursor).map_err(anyhow::Error::msg),
+            _ => transcript::cited_at(&board, &archived, &cfg, key, (cursor, n), |key: &str| boundary_may_read_in(&cfg, &board, &archived, from, key)),
+        };
         Citations { find: Box::new(find), read: BTreeMap::new() }
     }
 
@@ -511,6 +518,9 @@ mod tests {
         assert_eq!(word(json!({ "path": "/a.png" })), Some(proto::SENT_PICTURES));
         assert_eq!(word(json!({ "path": "/a/", "entry": "b.png" })), Some(proto::SESSION_FILES));
         assert_eq!(word(json!({ "path": "/a.png", "asked": true })), Some(proto::SESSION_FILES));
+        assert_eq!(word(json!({ "path": "/a.png", "cursor": 20, "n": api::BOT_SAID })), Some(proto::BOT_SAID), "one from before looks in a session's record");
+        assert_eq!(word(json!({ "path": "/a.png", "cursor": 20, "n": api::NOTED })), Some(proto::SENT_PICTURES));
+        assert!(proto::KNOWS.contains(&proto::BOT_SAID));
         for name in [api::SESSION_FILES, api::SESSION_FILE_STAT, api::SESSION_FOLDER_LIST] {
             assert_eq!((find(name).unwrap().knows)(&json!({})).map(|(word, _)| word), Some(proto::SESSION_FILES), "{name}");
             assert!(READS_TEXT.contains(&name), "{name} hands over what a session said");

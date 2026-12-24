@@ -310,6 +310,8 @@ fn generate() -> (String, String) {
         wire.push('\n');
     }
 
+    wire.push_str(&format!("\n/** The `n` of a `FileAt` in something a bot said, whose `cursor` is when it said it (codealong-peer's `api::BOT_SAID`). */\nexport const BOT_SAID = {};\n", codealong_peer::api::BOT_SAID));
+
     let mut cmd_body = String::from("export interface ServerCommands {\n");
     for call in &server_calls {
         let args = if call.args.is_empty() {

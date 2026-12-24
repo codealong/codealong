@@ -59,11 +59,11 @@ export function turnOf(items: TranscriptItem[]): string {
 /** The agent's latest words in a turn's record since its last prompt, whatever it's done since:
  *  a bot's reply as it's written keeps them till it writes newer ones, rather than letting them go
  *  as it moves on to its next call (BotConversation.tsx `Answering`). */
-export function latestWords(items: readonly TranscriptItem[]): string | null {
+export function latestWords(items: readonly TranscriptItem[]): TranscriptItem | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (beginsTurn(it)) return null;
-    if (it.kind === 'agent' && it.text.trim()) return it.text;
+    if (it.kind === 'agent' && it.text.trim()) return it;
   }
   return null;
 }

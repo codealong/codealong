@@ -27,11 +27,13 @@ import { BotAskInline } from './BotAsk';
 import { ImagesFrom } from './DescriptionEditor';
 import { inline, Markdown } from './Markdown';
 import { BotTeammates } from './BotTeammates';
+import { BotWords } from './BotWords';
+import { PicturesOf } from './LocalImage';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
-import { Said, Unsaid, Writing } from './ThreadRows';
+import { Placed, Said, Unsaid, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Waiting, Working, WorkingLine } from './Working';
 
@@ -215,10 +217,13 @@ function Row({ row, bot, now, away, inSession }: { row: BotRow; bot: BotItem; no
     return <Said item={item} result={result} now={now} who="You" foot={row.entry.at} />;
   }
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
-  if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
-  if (row.kind === 'updates') return <Updates entries={row.entries} now={now} inSession={inSession} />;
-  if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} away={away} />;
-  return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
+  if (row.kind === 'quiet') return <Quiet bot={bot} entries={row.entries} now={now} inSession={inSession} />;
+  if (row.kind === 'updates') return <Updates bot={bot} entries={row.entries} now={now} inSession={inSession} />;
+  return (
+    <BotWords bot={bot} session={row.entry.session} at={row.entry.at}>
+      {row.kind === 'ask' ? <BotAskInline bot={bot} row={row} now={now} away={away} /> : <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />}
+    </BotWords>
+  );
 }
 
 /** A reply, a post, or a turn that failed, as a session's reply shows in its record: its words,
@@ -245,7 +250,7 @@ function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onSh
 }
 
 /** Turns that said nothing to you, as one line, open to a line each. */
-function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
+function Quiet({ bot, entries, now, inSession }: { bot: BotItem; entries: BotEntry[]; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const last = entries[entries.length - 1];
   const first = entries[0].cause || 'Something else';
@@ -271,7 +276,11 @@ function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; 
                 <span className="ca-botconv-quiet-note">
                   {e.cause && <b>{e.cause}</b>}
                   {e.cause && e.text ? ': ' : ''}
-                  {e.text && inline(e.text)}
+                  {e.text && (
+                    <BotWords bot={bot} session={e.session} at={e.at}>
+                      {inline(e.text)}
+                    </BotWords>
+                  )}
                 </span>
                 {show && <ShowTurn onShow={show} />}
               </li>
@@ -285,7 +294,7 @@ function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; 
 
 /** What it said on the way through a turn of yours, as one line with the latest of it, open to
  *  each in full. */
-function Updates({ entries, now, inSession }: { entries: BotEntry[]; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
+function Updates({ bot, entries, now, inSession }: { bot: BotItem; entries: BotEntry[]; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const last = entries[entries.length - 1];
   return (
@@ -301,7 +310,9 @@ function Updates({ entries, now, inSession }: { entries: BotEntry[]; now: number
       {open && (
         <div className="ca-botconv-updates">
           {entries.map((e) => (
-            <BotSaid key={`${e.at}${e.session ?? ''}`} entry={e} now={now} onShow={inSession(e)} />
+            <BotWords key={`${e.at}${e.session ?? ''}`} bot={bot} session={e.session} at={e.at}>
+              <BotSaid entry={e} now={now} onShow={inSession(e)} />
+            </BotWords>
           ))}
         </div>
       )}
@@ -333,7 +344,7 @@ function TookOver({ entry: e, now }: { entry: BotEntry; now: number }) {
  *  moved on from them: voice.rs `read_turns`), and what it's writing ahead of that. */
 function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Session; now: number; onGrow: () => void }) {
   const [reply] = useState(() => new LiveReply());
-  const [recorded, setRecorded] = useState<string | null>(null);
+  const [recorded, setRecorded] = useState<TranscriptItem | null>(null);
   useEffect(() => {
     reply.clear();
     let live = true;
@@ -362,11 +373,18 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
     };
   }, [s.key, s.lastActivity]);
   useLayoutEffect(onGrow, [recorded, onGrow]);
-  const words = useMemo(() => (recorded ? [wordsOf(recorded)] : []), [recorded]);
+  const words = useMemo(() => (recorded ? [wordsOf(recorded.text)] : []), [recorded]);
   return (
     <div className="ca-botconv-said is-writing">
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
-      {recorded && <Markdown text={recorded} className="ca-thread-agent" />}
+      {/* Still only in its session's record, so what it names is asked for from there. */}
+      {recorded && (
+        <PicturesOf session={s.key}>
+          <Placed cursor={recorded.cursor} n={recorded.n}>
+            <Markdown text={recorded.text} className="ca-thread-agent" />
+          </Placed>
+        </PicturesOf>
+      )}
       <Writing reply={reply} active recorded={words} now={now} who={bot.name} onShown={onGrow} />
     </div>
   );
