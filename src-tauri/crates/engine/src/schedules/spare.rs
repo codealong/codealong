@@ -68,7 +68,7 @@ pub fn watched<'a>(cfg: &'a Config, account: &'a str, project: Option<&str>, qua
     let named = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
     let plain = |a: &'a AccountCfg| Watched { account: a, model: None, effort: None };
     let on = cfg.accounts.iter().filter(|a| !a.disabled);
-    let ok = |a: &AccountCfg| crate::boundary::account_qualifies(cfg, &a.name, qualifies(a));
+    let ok = |a: &AccountCfg| crate::boundary::group_of(cfg, &a.name).is_none_or(|b| !b.require_commercial) || qualifies(a);
     match from.group {
         Some(g) if g.members.is_empty() => on.filter(|a| ok(a)).map(plain).collect(),
         Some(g) => g
@@ -87,7 +87,7 @@ pub fn watched<'a>(cfg: &'a Config, account: &'a str, project: Option<&str>, qua
                 .accounts
                 .iter()
                 .filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim() && !a.disabled))
-                .filter(|a| crate::boundary::qualifies(b, qualifies(a)))
+                .filter(|a| !b.require_commercial || qualifies(a))
                 .map(plain)
                 .collect(),
             None => on.filter(|a| a.name == from.named).map(plain).collect(),
@@ -476,6 +476,14 @@ mod tests {
         assert_eq!(names(watched(&c, "auto", None, all)).len(), 2);
         c.routing.auto = "gone".into();
         assert_eq!(names(watched(&c, "auto", None, all)), []);
+        // Outside commercial boundaries, `qualifies` isn't asked at all.
+        c.routing.auto.clear();
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let _ = watched(&c, "auto", None, |a| {
+            asked.borrow_mut().push(a.name.clone());
+            true
+        });
+        assert_eq!(*asked.borrow(), vec!["atlas".to_string(), "work".to_string()]);
     }
 
     #[test]

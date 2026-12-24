@@ -81,8 +81,17 @@ impl Engine {
 
     /// Sessions with their emblems, of the kind `[emblems]` (and each boundary) has on.
     fn with_emblems(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+        if self.cfg.boundaries.is_empty() || self.cfg.emblems.kind == config::EmblemKind::Off {
+            let kind = self.cfg.emblems.kind;
+            for s in &mut sessions {
+                s.emblem = self.emblems.emblem_of(s, kind);
+            }
+            return sessions;
+        }
+        let kinds: HashMap<&str, config::EmblemKind> = self.cfg.accounts.iter().map(|a| (a.name.as_str(), crate::boundary::effective_emblem_kind(&self.cfg, &a.name))).collect();
         for s in &mut sessions {
-            s.emblem = self.emblems.emblem_of(s, crate::boundary::effective_emblem_kind(&self.cfg, &s.account));
+            let kind = kinds.get(s.account.as_str()).copied().unwrap_or_else(|| crate::boundary::effective_emblem_kind(&self.cfg, &s.account));
+            s.emblem = self.emblems.emblem_of(s, kind);
         }
         sessions
     }

@@ -386,12 +386,21 @@ fn drawing_account_in_boundary<'a>(
     can_draw: impl Fn(&AccountCfg) -> bool,
     commercial_verified: impl Fn(&AccountCfg) -> bool,
 ) -> Option<&'a AccountCfg> {
-    let ok = |a: &AccountCfg| !a.disabled && lists(b, &a.name) && can_draw(a) && qualifies(b, commercial_verified(a));
+    let ok = |a: &AccountCfg| !a.disabled && lists(b, &a.name) && can_draw(a) && (!b.require_commercial || commercial_verified(a));
     match b.emblems.as_deref().map(str::trim) {
         Some(named) if !named.is_empty() && named != "none" && named != "emoji" => cfg.accounts.iter().find(|a| a.name == named && ok(a)),
-        _ => crate::config::drawing_account_with(cfg, &can_draw)
-            .filter(|a| ok(a))
-            .or_else(|| b.accounts.iter().filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim())).find(|a| ok(a))),
+        _ => {
+            let global = crate::config::drawing_account_with(cfg, &can_draw);
+            if let Some(a) = global.filter(|a| ok(a)) {
+                return Some(a);
+            }
+            let tried = global.map(|a| a.name.as_str());
+            b.accounts
+                .iter()
+                .filter(|name| Some(name.trim()) != tried)
+                .filter_map(|name| cfg.accounts.iter().find(|a| a.name == name.trim()))
+                .find(|a| ok(a))
+        }
     }
 }
 
@@ -623,6 +632,36 @@ mod tests {
         c.emblems.kind = EmblemKind::Off;
         c.boundaries[0].emblems = Some("codex-work".into());
         assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Off);
+    }
+
+    #[test]
+    fn drawing_account_checks_each_candidate_at_most_once_and_skips_non_commercial() {
+        let mut c = cfg();
+        c.emblems.kind = EmblemKind::Drawn;
+        c.emblems.account = "codex-work".into();
+        let can_draw = |a: &AccountCfg| a.harness == "codex";
+        let asks = std::cell::Cell::new(0);
+        // Global drawer is inside the boundary and fails commercial verification: do not ask twice.
+        assert_eq!(
+            drawing_account_for_target_with(&c, "claude-work", can_draw, |_| {
+                asks.set(asks.get() + 1);
+                false
+            }),
+            None
+        );
+        assert_eq!(asks.get(), 1);
+        // Non-commercial boundary never asks commercial_verified at all.
+        c.boundaries[0].require_commercial = false;
+        asks.set(0);
+        assert_eq!(
+            drawing_account_for_target_with(&c, "claude-work", can_draw, |_| {
+                asks.set(asks.get() + 1);
+                false
+            })
+            .map(|a| a.name.as_str()),
+            Some("codex-work")
+        );
+        assert_eq!(asks.get(), 0);
     }
 
     #[test]
