@@ -36,7 +36,7 @@
         return status.top >= name.bottom - 1 && Math.abs(status.left - name.left) < 1 && status.height < 20 && status.right <= buttons.left && name.right <= buttons.left;
       };
       var said = function () { return JSON.stringify({ name: at(titleEl), status: at(statusEl), face: at(face) }); };
-      check('its face is ahead of its name, larger than a session’s emblem', !!face && at(face).width >= 36 && at(face).right <= at(titleEl).left && Math.abs(at(face).top + at(face).bottom - at(titleEl).top - at(titleEl).bottom) < 3, said());
+      check('its face is ahead of its name, larger than a session’s emblem, and level with its name and status together', !!face && at(face).width >= 36 && at(face).right <= at(titleEl).left && Math.abs((at(face).top + at(face).bottom) / 2 - (at(titleEl).top + at(statusEl).bottom) / 2) <= 1, said());
       check('its status is under its name', !!statusEl && /2 at work · 1 asks you/.test(statusEl.textContent) && under(), said());
       check('and clear of what’s under the head', at(statusEl).bottom <= at(q('.ca-sessinsp-head', panel).firstElementChild).top, said());
       check('which comes close under it', at(q('.ca-sessinsp-tree', panel)).top - at(statusEl).bottom <= 8, said());
