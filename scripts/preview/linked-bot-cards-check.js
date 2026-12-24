@@ -68,7 +68,7 @@
       bot.session = undefined;
       lane.sessions.shift();
       window.__emit('devices', structuredClone(view));
-      await wait(300);
+      await until(function () { return q('.ca-composer-footrow[inert]') || q('[data-shows-session]')?.dataset.showsSession !== session.key; }, 5000, 'the push without its session');
       check('between its sessions the card stays, with the question', ask() === 'Release day' && !!q('.ca-composer-footrow[inert]'), ask());
       lane.sessions.unshift(next);
       bot.session = next.key;
