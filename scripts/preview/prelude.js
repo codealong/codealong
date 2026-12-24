@@ -247,6 +247,66 @@
   window.actionIn = function (over, words) { return window.actionsIn(over).filter(function (b) { return window.actionWords(b) === words; })[0]; };
   // How many Next in the head says wait after what's shown, as it's drawn; '' where it says none.
   window.nextSays = function () { return (window.q('.ca-panelhead .is-next b') || {}).textContent || ''; };
+  // What's uneven in the row of buttons a head has (PanelHead.tsx), by what's drawn of each and not
+  // by its box, which an icon like ‹ fills only a third of; or null. Each is as far from the next as
+  // any two are, each key as far from its icon, Snooze's ⌄ close to what it's of, and the words
+  // stand level with the icons by the middle of their capitals. One with a fill of its own (Merge
+  // and done) is left out, and what it parts isn't measured across it.
+  window.uneven = function (head) {
+    var shows = function (el) { return el.getClientRects().length > 0; };
+    var ends = function (rects) { return { left: Math.min.apply(null, rects.map(function (r) { return r.left; })), right: Math.max.apply(null, rects.map(function (r) { return r.right; })) }; };
+    var icon = function (svg) {
+      var half = (parseFloat(getComputedStyle(svg).strokeWidth) * svg.getBoundingClientRect().width) / 48;
+      var e = ends(window.all('*', svg).map(function (s) { return s.getBoundingClientRect(); }));
+      return { left: e.left - half, right: e.right + half };
+    };
+    var pen = document.createElement('canvas').getContext('2d');
+    var inked = function (el, text) {
+      pen.font = getComputedStyle(el).font;
+      return pen.measureText(text);
+    };
+    // From the first letter's left edge to the last one's right: a line's box has room past both.
+    var words = function (el) {
+      var r = document.createRange();
+      r.selectNodeContents(el);
+      var box = r.getBoundingClientRect(), last = window.q('b', el) || el;
+      var end = inked(last, last.textContent);
+      return { left: box.left - inked(el, el.textContent).actualBoundingBoxLeft, right: box.right - (end.width - end.actualBoundingBoxRight) };
+    };
+    var middle = function (el) {
+      var mark = document.createElement('span');
+      mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      el.insertBefore(mark, el.firstChild);
+      var y = mark.getBoundingClientRect().bottom;
+      mark.remove();
+      return y - inked(el, 'H').actualBoundingBoxAscent / 2;
+    };
+    var between = [], keys = [], wrong = null, before = null;
+    window.all('.ca-hotkeys .ca-hotkey', head).filter(shows).forEach(function (b) {
+      if (b.matches('.is-pill')) return void (before = null);
+      var name = (b.getAttribute('aria-label') || window.actionWords(b)).split('.')[0];
+      var svg = window.q('.ca-icon', b);
+      var said = window.all('kbd, span:not(.ca-sr)', b).filter(shows);
+      var parts = (svg ? [icon(svg)] : []).concat(said.map(words));
+      var level = b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2;
+      said.forEach(function (el) {
+        var off = middle(el) - level;
+        if (Math.abs(off) > 0.6) wrong = wrong || el.textContent + ' is ' + off.toFixed(1) + 'px off the middle of the icons';
+      });
+      if (svg && said.length) keys.push({ of: name, gap: parts[1].left - parts[0].right });
+      if (b.matches('.is-split-more')) {
+        if (parts[0].left - before.right > 8) wrong = wrong || '⌄ is ' + (parts[0].left - before.right).toFixed(1) + 'px from what it’s of';
+      } else if (before) between.push({ of: before.name + ' to ' + name, gap: parts[0].left - before.right });
+      before = { name: name, right: ends(parts).right };
+    });
+    [between, keys].forEach(function (gaps) {
+      if (gaps.length < 2) return;
+      gaps.sort(function (a, b) { return a.gap - b.gap; });
+      var least = gaps[0], most = gaps[gaps.length - 1];
+      if (most.gap - least.gap > 3) wrong = wrong || most.of + ' is ' + most.gap.toFixed(1) + 'px, ' + least.of + ' ' + least.gap.toFixed(1) + 'px';
+    });
+    return wrong || (between.length ? null : 'fewer than two buttons to measure');
+  };
   // The first two of some elements drawn over one another, in words, or null: buttons on a line that
   // hasn't room for them all.
   window.overlap = function (els) {

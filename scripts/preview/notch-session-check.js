@@ -124,6 +124,12 @@
       var keysBox = strip.querySelector('.ca-hotkeys').getBoundingClientRect();
       var lastKey = strip.querySelector('.ca-hotkey:last-child').getBoundingClientRect();
       check('its head is one line, the session’s name in it', strip.classList.contains('ca-panelhead') && strip.getBoundingClientRect().height < 46 && note.width >= 80 && Math.abs(note.top + note.height / 2 - (keysBox.top + keysBox.height / 2)) < 1.5 && lastKey.right <= strip.getBoundingClientRect().right, 'strip ' + Math.round(strip.getBoundingClientRect().width) + ' by ' + Math.round(strip.getBoundingClientRect().height) + ', the name ' + Math.round(note.width) + ' wide');
+      ['', '1000px'].forEach(function (w) {
+        strip.style.width = w;
+        var bad = uneven(strip);
+        check('its buttons, Back, Next and × among them, are as far from each other' + (w && ', with their keys too'), !bad, bad);
+      });
+      strip.style.width = '';
       key({ key: ']', code: 'BracketRight', metaKey: true });
       return until(shows(items[1]), 3000, '⌘] to the next');
     })

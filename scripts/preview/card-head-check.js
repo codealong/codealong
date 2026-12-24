@@ -2,8 +2,9 @@
 // heads-check.js) from wide to narrow: its name, its mark and its buttons keep to one line and
 // inside it, the name always with room, ⋯ and Next always there, and as it narrows the icons' keys
 // go to their tooltips, never under them, and then icons go, what they do being in ⋯ with their
-// keys. ⋯ drops the card's own menu. What's under the head comes close under it. The third run has a PR's card (PrCard.tsx),
-// whose head is the PR panel's.
+// keys. Its buttons are as far from each other, by what's drawn, Back and Next too (asked
+// 2026-12-24). ⋯ drops the card's own menu. What's under the head comes close under it. The third
+// run has a PR's card (PrCard.tsx), whose head is the PR panel's.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/card-head-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux scripts/preview.sh waiting '' scripts/preview/card-head-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/card-head-check.js
@@ -49,6 +50,11 @@
         if (wrong) check('at ' + widths[i] + 'px the head is one line, its name with room', false, wrong);
       }
       if (!wrong) check('from ' + widths[0] + ' to ' + widths[widths.length - 1] + 'px the head is one line, its name with room, icons going as it narrows', least < most, least + ' to ' + most + ' icons');
+      [1100, 700].forEach(function (w) {
+        root.style.width = w + 'px';
+        var bad = uneven(head());
+        check('at ' + w + 'px its buttons are as far from each other, by what’s drawn, and level', !bad, bad);
+      });
       root.style.width = '';
 
       var name = q('.ca-panelhead-name > h3', head()).getBoundingClientRect();

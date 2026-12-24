@@ -2,10 +2,10 @@
 // line at one height, however wide the panel is and whatever is said under the title
 // (ListBar.css, PanelHead.css), that Next is as quiet as the actions beside it, with nothing
 // drawn behind it, that the head's buttons keep to its one line from wide to narrow, no key under
-// its icon, a key that isn't shown being in its tooltip, that its icons are as far from each other,
-// by what's drawn, with Snooze's ⌄ close to its moon, and that what's under a title comes close
-// under it, a session's helpers above all, and a list's first group under the page's, with little
-// room over either (asked 2026-12-23).
+// its icon, a key that isn't shown being in its tooltip, that its buttons are as far from each
+// other, by what's drawn, their keys as far from their icons (`uneven`, prelude.js), and that
+// what's under a title comes close under it, a session's helpers above all, and a list's first
+// group under the page's, with little room over either (asked 2026-12-23).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/heads-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=980,700 scripts/preview.sh sessions '' scripts/preview/heads-check.js
 (async function () {
@@ -96,21 +96,6 @@
     var short = pieces.slice(1).filter(function (p, i) { return pieces[i].bottom - p.top < 0.9; })[0];
     return short ? 'a piece starts ' + (short.top - pieces[pieces.indexOf(short) - 1].bottom) + 'px from the end of the one over it' : null;
   };
-  // From each of the head's icons to the next, by what's drawn of them and not their buttons' boxes;
-  // `own` is from Snooze's to its ⌄.
-  var gaps = function () {
-    var drawn = all('.ca-panelhead :is(.ca-panelhead-acts, .is-more) .ca-icon').filter(function (i) { return i.getClientRects().length; }).map(function (i) {
-      var shapes = all('*', i).map(function (s) { return s.getBoundingClientRect(); });
-      return { left: Math.min.apply(null, shapes.map(function (r) { return r.left; })), right: Math.max.apply(null, shapes.map(function (r) { return r.right; })), more: !!i.closest('.is-split-more') };
-    });
-    var said = { between: [], own: null };
-    drawn.slice(1).forEach(function (d, i) {
-      var gap = d.left - drawn[i].right;
-      if (d.more) said.own = gap;
-      else said.between.push(gap);
-    });
-    return said;
-  };
   try {
     await until(function () { return q('.ca-lane[id^="row-"]'); }, 20000, 'no session rows');
     var first = null;
@@ -150,9 +135,11 @@
         head.style.width = w + 'px';
         off = off || (offLine() && w + 'px: ' + offLine());
       });
-      head.style.width = '700px';
-      var g = gaps();
-      if (g.between.length > 1) check('its icons are as far from each other, and ⌄ close to what it’s of', Math.max.apply(null, g.between) - Math.min.apply(null, g.between) <= 3 && (g.own === null || g.own < Math.min.apply(null, g.between) / 2), JSON.stringify(g));
+      [1100, 700].forEach(function (w) {
+        head.style.width = w + 'px';
+        var bad = uneven(head);
+        check('at ' + w + 'px its buttons are as far from each other, by what’s drawn, and level', !bad, bad);
+      });
       head.style.width = '';
       check('and its buttons on that one line, however narrow, their keys beside them or in their tooltips', !off && !offLine(), off || offLine());
       close('what ' + view + '’s panel shows');
