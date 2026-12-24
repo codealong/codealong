@@ -876,6 +876,7 @@ fn send_steer_guarded_if(
             && claim_ok;
         if ok {
             h.close_after_turn = false;
+            h.turn_author = None;
         }
         ok
     };
