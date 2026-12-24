@@ -15,6 +15,9 @@ describe('briefOf', () => {
       pr: { number: 7, title: 'Keep “quoted” titles (whole)', url: 'https://github.com/acme/web/pull/7' },
       files: ['[pr-7.md](files/a/pr-7.md)', '[pr-7.diff](files/b/pr-7.diff)'],
     });
+    // A title that has a link after a quote itself.
+    const linked = briefOf({ helper: { pr: 'acme/web#7' } }, you(REVIEW.replace('Keep “quoted” titles (whole)', 'See “queue” (https://github.com/acme/web/pull/2) for more')));
+    expect(linked).toMatchObject({ pr: { number: 7, title: 'See “queue” (https://github.com/acme/web/pull/2) for more', url: 'https://github.com/acme/web/pull/7' } });
     // One it can't read is a prompt, as before.
     expect(briefOf({ helper: { pr: 'acme/web#7' } }, you('Look at #7.'))).toBeNull();
   });

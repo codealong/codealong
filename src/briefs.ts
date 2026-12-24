@@ -12,8 +12,9 @@ export type Brief =
   /** Another session's agent's, by that session's key. */
   | { by: 'session'; key: string };
 
-/** How Codealong opens a review's first prompt (autoreview/format.rs `first_prompt`). */
-const REVIEW = /^Review pull request #(\d+) in \S+, “([^\n]*?)” \((https:\/\/[^\s)]+)\)/;
+/** How Codealong opens a review's first prompt (autoreview/format.rs `first_prompt`): the PR's own
+ *  link is the line's last after a quote, since a title can have one of its own in it. */
+const REVIEW = /^Review pull request #(\d+) in \S+, “([^\n]*)” \((https:\/\/[^\s)]+)\)/;
 /** A file kept with Codealong's own, as a prompt names one. */
 const FILE = /\[[^\]\n]+\]\(files\/[^\s)]+\)/g;
 
