@@ -110,7 +110,12 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   it tries a failed dial eight times (`CONNECTION_LOST`, carried on by reconnect.rs through
   `api_address`); one on the quota (`429 RESOURCE_EXHAUSTED`, `ErrorInfo` reason
   `QUOTA_EXHAUSTED` with `quotaResetTimeStamp`); and one on a 404 for the model that the same
-  prompt sent again got past. A background command's wait ("I'll proceed once they finish")
+  prompt sent again got past. In 30 days of 2,000 conversations (to 2026-12-24), the only others:
+  a start with no model (*A worker that can't reach Google*, below), and three on a 401 in one day
+  (`UNAUTHENTICATED (code 401)`, HTTP status 401 in the note): a request Google held for five minutes
+  and then turned down, whose renewal of the sign-in timed out too (30 s). The account was signed in
+  all along, and the next renewal went through (`FailedOn::SignIn`, carried on by reconnect.rs once
+  the account's usage reads signed in). A background command's wait ("I'll proceed once they finish")
   always came back by itself.
 - The transcript (`brain/<id>/.system_generated/logs/transcript_full.jsonl`, and
   `transcript.jsonl` with each argument a string of JSON), its fields, the `<USER_REQUEST>`
