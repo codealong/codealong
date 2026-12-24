@@ -148,6 +148,12 @@ jobs:
             done <<< "$runs"
           done
       - uses: actions/checkout@v7
+      - name: What main is owed, as this token can tell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/macos-owed.sh; echo "owed: exit $?"
+          curl -qfsSL --max-time 60 https://static.rust-lang.org/dist/channel-rust-stable.toml | sed -nE '/^\[pkg\.rustc\]$/{n;p;}'
       - id: plan
         # bash as GitHub runs it when it's named: a planner that fails fails this step, where
         # the default would take the last command of its pipe, which is tr, for how it went.
