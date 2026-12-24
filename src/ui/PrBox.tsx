@@ -463,8 +463,34 @@ function editReply(b: PrBox, draft: string) {
   b.switchTo('review');
 }
 
+/** The switch between Review and Ask, and the way back to Ask's earlier questions, while nothing
+ *  about them shows above the box (`sideShown`). A PR the board doesn't list has only Review. */
+function BoxSides({ pr, box: b, sideShown }: { pr: PrItem; box: PrBox; sideShown: boolean }) {
+  const earlier = b.kept.filter((k) => k.id !== b.conversation?.id);
+  return (
+    <div className="ca-composer-tools ca-prreview-sides">
+      {!b.unlisted && (
+        <Seg
+          label="What the box is for"
+          options={[
+            { id: 'review', label: 'Review', title: 'Write the review that goes to GitHub' },
+            { id: 'ask', label: 'Ask', title: 'Ask an agent about the PR. It reads the PR and its code, changes nothing, and GitHub never sees it.' },
+          ]}
+          value={b.side}
+          onPick={b.switchTo}
+        />
+      )}
+      {b.asking && !sideShown && earlier.length > 0 && (
+        <button type="button" className="ca-linkbtn" title="The questions asked about this PR before, kept by Codealong" onClick={() => showSides(pr.key, { kind: 'list' })}>
+          {earlier.length === 1 ? '1 earlier' : `${earlier.length} earlier`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, tab, unanswered, className }: PrBoxProps) {
-  const { asking, draft, reviewable, stillOpen, conversation, shown, kept, answerer, starting, note, sending, agents } = b;
+  const { asking, draft, reviewable, stillOpen, conversation, shown, answerer, starting, note, sending, agents } = b;
   const text = asking ? b.askText : b.reviewText;
   const setText = asking ? b.setAskText : b.setReviewText;
   const suggests = pr.autoReview && !pr.autoReview.submitted && !yourVerdictStands(pr) ? pr.autoReview.suggests : null;
@@ -491,8 +517,6 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   // It says only keys: not what's happening, nor what the agent's review or your draft does, nor,
   // on Ask, that ⏎ asks where ⌘⏎ approves on GitHub.
   const keysOnly = !note && !sending && !starting && !answering && !draft && !asking && reviewable && !agents;
-  // Ask's earlier questions, while nothing about them shows above the box.
-  const earlier = kept.filter((k) => k.id !== conversation?.id);
   const sideShown = !!conversation || (!!shown && shown.kind !== 'starting') || starting;
   const button = (v: Verdict, label: string, base: string) => {
     const s = suggested(v);
@@ -557,24 +581,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
             }}
             aria-label={asking ? `Question about #${pr.number}` : `Review of #${pr.number}`}
           />
-          <div className="ca-composer-tools ca-prreview-sides">
-            {!b.unlisted && (
-              <Seg
-                label="What the box is for"
-                options={[
-                  { id: 'review', label: 'Review', title: 'Write the review that goes to GitHub' },
-                  { id: 'ask', label: 'Ask', title: 'Ask an agent about the PR. It reads the PR and its code, changes nothing, and GitHub never sees it.' },
-                ]}
-                value={b.side}
-                onPick={b.switchTo}
-              />
-            )}
-            {asking && !sideShown && earlier.length > 0 && (
-              <button type="button" className="ca-linkbtn" title="The questions asked about this PR before, kept by Codealong" onClick={() => showSides(pr.key, { kind: 'list' })}>
-                {earlier.length === 1 ? '1 earlier' : `${earlier.length} earlier`}
-              </button>
-            )}
-          </div>
+          <BoxSides pr={pr} box={b} sideShown={sideShown} />
           {asking ? (
             <div className="ca-composer-buttons ca-prreview-buttons">
               {b.bound ? (
