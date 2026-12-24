@@ -207,7 +207,7 @@ describe('what’s done to a schedule', () => {
     w.current.pauseSchedule(triage, true);
     await settle();
     expect(engine.sent('schedule_op')).toEqual([{ op: { op: 'run', id: 'Triage' } }, { op: { op: 'pause', id: 'Triage', paused: true } }]);
-    expect(did).toEqual(['say ““Triage” runs in a few seconds.”']);
+    expect(did).toEqual(['info: “Triage” runs in a few seconds.']);
     did = [];
     engine.answer('schedule_op', () => {
       throw new Error('No such schedule.');
@@ -239,7 +239,7 @@ describe('what’s done to a schedule', () => {
     pick(menu, 'Delete schedule');
     await settle();
     expect(engine.sent('schedule_op')).toEqual([{ op: { op: 'pause', id: 'Triage', paused: true } }, { op: { op: 'remove', id: 'Triage' } }]);
-    expect(did).toEqual(['say “Deleted “Triage”.”']);
+    expect(did).toEqual(['info: Deleted “Triage”.']);
   });
 });
 

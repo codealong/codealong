@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, mountHook, settle } from '../testing/dom';
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { archivedToastTarget, Toasts, useToasts, type Archived } from './Toasts';
+import { createRoot, type Root } from 'react-dom/client';
+import { archivedToastTarget, Toasts, useToasts, type Archived, type ToastState } from './Toasts';
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -20,6 +20,58 @@ describe('archivedToastTarget', () => {
   it('falls back to the single archived session, and none for a user batch', () => {
     expect(archivedToastTarget({ keys: ['claude:a:only'], title: 'Only' })).toBe('claude:a:only');
     expect(archivedToastTarget({ keys: ['claude:a:one', 'claude:a:two'], title: 'One' })).toBeNull();
+  });
+});
+
+describe('a plain toast', () => {
+  let state!: ToastState;
+  let container: HTMLElement;
+  let root: Root;
+  const Host = () => {
+    state = useToasts();
+    return createElement(Toasts, { state, onUnarchive: () => {} });
+  };
+  const toast = () => container.querySelector('.ca-toast');
+  const drawn = () => toast()?.querySelector('.ca-icon')?.innerHTML;
+  beforeEach(async () => {
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    act(() => root.render(createElement(Host)));
+    await settle();
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('is marked as wrong only when something went wrong', () => {
+    act(() => state.report.error('That project is gone.'));
+    expect(toast()?.textContent).toBe('That project is gone.');
+    expect(toast()?.classList.contains('is-error')).toBe(true);
+    const alert = drawn();
+
+    act(() => state.report.info('Copied the path.'));
+    expect(toast()?.textContent).toBe('Copied the path.');
+    expect(toast()?.classList.contains('is-error')).toBe(false);
+    expect(drawn()).toBeTruthy();
+    expect(drawn()).not.toBe(alert);
+
+    // What a hook says with no word on how it went is what a call was refused with.
+    act(() => state.setToast('It’s signed out.'));
+    expect(toast()?.classList.contains('is-error')).toBe(true);
+    act(() => (toast() as HTMLElement).click());
+    expect(toast()).toBeNull();
+  });
+
+  it('says what a start from the quick panel came to as news', () => {
+    act(() => engine.emit('quick-start', { phase: 'end', id: 1, key: null, message: 'Saved “Triage” as a todo in Northwind.' }));
+    expect(toast()?.textContent).toBe('Saved “Triage” as a todo in Northwind.');
+    expect(toast()?.classList.contains('is-error')).toBe(false);
+  });
+
+  it('shows nothing when there’s nothing to say', () => {
+    act(() => state.report.info(''));
+    expect(toast()).toBeNull();
   });
 });
 

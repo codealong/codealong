@@ -8,7 +8,7 @@ import { startFromQuick, type Reveal } from './api';
 import { readDraft, writeDraft } from './drafts';
 import { useLatest } from './latest';
 import { forOpen, listedIn, NEW_SESSION_WAIT_MS, newSessionAfter, newSessionDraft, withNewPlace, type NewSession, type NewSessionShown } from './newSession';
-import { errorText } from './report';
+import { errorText, type Report } from './report';
 import type { Board, Lane, StartPlace, Started } from './types';
 
 /** What the window has for it. */
@@ -22,10 +22,10 @@ export interface NewSessionInput {
   reveal: { readonly current: (r: Reveal) => void };
   /** The row whose box takes the cursor. */
   setBoxFocus: (key: string) => void;
-  setToast: (message: string) => void;
+  report: Report;
 }
 
-export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast }: NewSessionInput) {
+export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, report }: NewSessionInput) {
   const [newShown, setNewShown] = useState<NewSessionShown | null>(null);
   useEffect(() => setNewShown((n) => newSessionAfter(n, selectedKey)), [selectedKey]);
   const showStarted = useLatest(() => {
@@ -38,7 +38,7 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
       setBoxFocus(`${lane.id}::${started.key}`);
     } else if (Date.now() - started.at >= NEW_SESSION_WAIT_MS) {
       setNewShown(null);
-      setToast(started.message ?? 'It started, and shows here once it’s listed.');
+      report.info(started.message ?? 'It started, and shows here once it’s listed.');
     }
   });
   useEffect(() => showStarted.current(), [board, deviceLanes, newShown, showStarted]);
@@ -59,7 +59,7 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
     const key = started?.key;
     if (!key) {
       mine(() => null);
-      if (started?.message) setToast(started.message);
+      if (started?.message) report.info(started.message);
       return;
     }
     const message = started?.message ?? null;

@@ -35,7 +35,7 @@ function has(over: Partial<NewSessionInput> = {}): NewSessionInput {
     deviceLanes: [],
     reveal: { current: (r) => void revealed.push(r) },
     setBoxFocus: (key) => void did.push(`cursor in ${key}`),
-    setToast: (m) => void did.push(`say “${m}”`),
+    report: { error: (m) => void did.push(`error: ${m}`), info: (m) => void did.push(`info: ${m}`) },
     ...over,
   };
 }
@@ -117,7 +117,7 @@ describe('sending it', () => {
     expect(w.current.newShown?.started?.key).toBe(KEY);
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(w.current.newShown).toBeNull();
-    expect([did, revealed]).toEqual([['say “Started in the background.”'], []]);
+    expect([did, revealed]).toEqual([['info: Started in the background.'], []]);
   });
 
   it('says so itself when the start said nothing', async () => {
@@ -126,7 +126,7 @@ describe('sending it', () => {
     act(() => w.current.setNewShown(opened()));
     await act(() => w.current.sendNew(opened())('Fix the importer', 'fix the importer'));
     await act(() => vi.advanceTimersByTimeAsync(NEW_SESSION_WAIT_MS + 1000));
-    expect(did).toEqual(['say “It started, and shows here once it’s listed.”']);
+    expect(did).toEqual(['info: It started, and shows here once it’s listed.']);
   });
 
   it('goes at once, saying what the start said, when the start gives no session to wait for', async () => {
@@ -135,7 +135,7 @@ describe('sending it', () => {
     act(() => w.current.setNewShown(opened()));
     await act(() => w.current.sendNew(opened())('Fix the importer', 'fix the importer'));
     expect(w.current.newShown).toBeNull();
-    expect(did).toEqual(['say “Opened the Codex app on a new thread.”']);
+    expect(did).toEqual(['info: Opened the Codex app on a new thread.']);
     // Nothing at all said: it just goes.
     did = [];
     engine.answer('start_from_quick', null);

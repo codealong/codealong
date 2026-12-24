@@ -26,6 +26,7 @@ import { closeBotDialog, isBotPage, isBotThere, useBotDialog } from '../botDialo
 import { BotAttachDialog } from './BotAttach';
 import { BotArchiveDialog } from './BotArchive';
 import { BotDeleteDialog } from './BotDelete';
+import type { Report } from '../report';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 import { closeSessionDelete, useSessionDelete } from '../sessionDelete';
 import { SettingsDialog } from './SettingsDialog';
@@ -50,11 +51,11 @@ export interface MainDialogsProps {
   mergingDialog: ReactNode;
   helpersDialog: ReactNode;
   reveal: { current: (r: Reveal) => void };
-  setToast: (message: string) => void;
+  report: Report;
 }
 
 /** Delete… on a session (sessionDelete.ts): asked first, and what came of it said in a toast. */
-function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }) {
+function SessionDeleteHost({ report }: { report: Report }) {
   const asked = useSessionDelete();
   if (!asked) return null;
   return (
@@ -63,7 +64,7 @@ function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }
       onClose={closeSessionDelete}
       onDone={(said) => {
         closeSessionDelete();
-        setToast(said);
+        report.info(said);
       }}
     />
   );
@@ -75,7 +76,7 @@ interface BotPageHostProps {
   now: number;
   /** What the page is in place of, by name, which its way back goes to. */
   back: string;
-  setToast: (message: string) => void;
+  report: Report;
   onShowSchedule: (id: string) => void;
   onShowBot: (id: string) => void;
   onShowSession: (laneId: string, key: string) => void;
@@ -83,11 +84,11 @@ interface BotPageHostProps {
 
 /** A bot's settings, or a new one's, where something asked for them (botDialog.ts `openBotDialog`):
  *  a page over the list and the panel, which stay as they were under it (App.css). */
-export function BotPageHost({ board, devices, now, back, setToast, onShowSchedule, onShowBot, onShowSession }: BotPageHostProps) {
+export function BotPageHost({ board, devices, now, back, report, onShowSchedule, onShowBot, onShowSession }: BotPageHostProps) {
   const on = useBotDialog();
   if (!isBotPage(on) || !board) return null;
   if (on === 'new') return <BotDialog key="new" page={{ back }} bot={null} board={board} devices={devices} now={now} />;
-  if ('adding' in on) return <BotDialog key={on.adding.id} page={{ back }} bot={null} adding={on.adding} onMade={() => setToast(`You have a copy of ${on.adding.name}.`)} board={board} devices={devices} now={now} />;
+  if ('adding' in on) return <BotDialog key={on.adding.id} page={{ back }} bot={null} adding={on.adding} onMade={() => report.info(`You have a copy of ${on.adding.name}.`)} board={board} devices={devices} now={now} />;
   if (!isBotThere(on)) {
     const { session, lane } = on.of;
     return <BotDialog key={session.key} page={{ back }} bot={null} from={on.of} onMade={() => onShowSession(lane.id, session.key)} board={board} devices={devices} now={now} />;
@@ -96,11 +97,11 @@ export function BotPageHost({ board, devices, now, back, setToast, onShowSchedul
   if (on.id.startsWith('@')) return <LinkedBotDialog key={on.id} page={page} bot={on} board={board} devices={devices} now={now} />;
   // Shared, or its shared instructions settled, it's read again as it was saved.
   const saved = `${on.id} ${on.shared?.version ?? ''} ${on.shared?.passed ?? ''}`;
-  return <BotDialog key={saved} page={page} onMoved={setToast} onShowSchedule={onShowSchedule} bot={on} board={board} devices={devices} now={now} />;
+  return <BotDialog key={saved} page={page} onMoved={report.info} onShowSchedule={onShowSchedule} bot={on} board={board} devices={devices} now={now} />;
 }
 
 /** What's asked before a bot is archived or deleted, or a session goes under one (botDialog.ts). */
-export function BotDialogHost({ board, devices, setToast }: { board: Board | null; devices: DevicesView | null; setToast: (message: string) => void }) {
+export function BotDialogHost({ board, devices, report }: { board: Board | null; devices: DevicesView | null; report: Report }) {
   const on = useBotDialog();
   if (!on || !board || isBotPage(on)) return null;
   if ('archiving' in on) {
@@ -115,7 +116,7 @@ export function BotDialogHost({ board, devices, setToast }: { board: Board | nul
         onBack={closeBotDialog}
         onDone={(said) => {
           closeBotDialog();
-          setToast(said);
+          report.info(said);
         }}
       />
     );
@@ -130,14 +131,15 @@ export function BotDialogHost({ board, devices, setToast }: { board: Board | nul
       onClose={closeBotDialog}
       onDone={(said) => {
         closeBotDialog();
-        setToast(said);
+        report.info(said);
       }}
     />
   );
 }
 
 export function MainDialogs(p: MainDialogsProps) {
-  const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, setToast } = p;
+  const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, report } = p;
+  const saidBy = (message: string, wrong = false) => (wrong ? report.error : report.info)(message);
   const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, cleanUpList, setCleanUpList, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, deleting, setDeleting, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
@@ -166,10 +168,10 @@ export function MainDialogs(p: MainDialogsProps) {
           teamFiles={board?.teamFiles ?? NO_TEAM_FILES}
         />
       )}
-      {closeIdle && <CloseIdleDialog onClose={() => setCloseIdle(false)} onDone={setToast} />}
-      {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={setToast} />}
-      {cleanUpList && <CleanUpListDialog lanes={board?.lanes ?? NO_LANES} now={now} onClose={() => setCleanUpList(false)} onDone={setToast} />}
-      {setup && <SetupDialog onClose={() => setSetup(false)} onDone={setToast} onSettings={(section) => openSettings(section)} now={now} />}
+      {closeIdle && <CloseIdleDialog onClose={() => setCloseIdle(false)} onDone={report.info} />}
+      {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={report.info} />}
+      {cleanUpList && <CleanUpListDialog lanes={board?.lanes ?? NO_LANES} now={now} onClose={() => setCleanUpList(false)} onDone={saidBy} />}
+      {setup && <SetupDialog onClose={() => setSetup(false)} onDone={saidBy} onSettings={(section) => openSettings(section)} now={now} />}
       {usageOf && board && (
         <UsageDialog
           board={board}
@@ -191,14 +193,14 @@ export function MainDialogs(p: MainDialogsProps) {
         />
       )}
       {previewLane && <PreviewDialog lane={previewLane} onClose={() => setPreviewFor(null)} />}
-      {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={setToast} />}
-      {deleting && <DeleteWorktreeDialog lane={deleting} onClose={() => setDeleting(null)} onDone={setToast} />}
-      {renamed && <RenameDialog lane={renamed.lane} session={renamed.session} onClose={() => setRenaming(null)} onFailed={setToast} />}
-      {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
+      {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={report.info} />}
+      {deleting && <DeleteWorktreeDialog lane={deleting} onClose={() => setDeleting(null)} onDone={report.info} />}
+      {renamed && <RenameDialog lane={renamed.lane} session={renamed.session} onClose={() => setRenaming(null)} onFailed={report.error} />}
+      {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={report.error} />}
       {mergingDialog}
       {helpersDialog}
-      <BotDialogHost board={board} devices={devices} setToast={setToast} />
-      <SessionDeleteHost setToast={setToast} />
+      <BotDialogHost board={board} devices={devices} report={report} />
+      <SessionDeleteHost report={report} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

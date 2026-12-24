@@ -68,7 +68,7 @@ function has(over: Partial<BoardEditsInput> = {}): BoardEditsInput {
     projects: [{ name: 'Northwind' }, { name: 'Atlas' }, { name: 'Elsewhere' }],
     pickProject: (name) => void did.push(`project ${name}`),
     setSelectedKey: (key) => void did.push(`select ${key}`),
-    setToast: (message) => void did.push(`say “${message}”`),
+    report: { error: (m) => void did.push(`error: ${m}`), info: (m) => void did.push(`info: ${m}`) },
     board: fx.board({ lanes: [app], todos: [todo] }),
     rawLanes: [app],
     projectLanes: [app],
@@ -213,7 +213,7 @@ describe('a board’s menu', () => {
       { op: 'columns', id: 'b2', columns: null },
       { op: 'delete', id: 'b2' },
     ]);
-    expect(did).toEqual(['say “Deleted the board Site. What was on it stays as it was.”']);
+    expect(did).toEqual(['info: Deleted the board Site. What was on it stays as it was.']);
   });
 });
 
@@ -225,7 +225,7 @@ describe('moving a board to another project', () => {
     expect(ops).toEqual([{ op: 'project', id: 'b1', project: 'Atlas' }]);
     moved?.reject(new Error('That project is gone.'));
     await settle();
-    expect(did).toEqual(['say “That project is gone.”']);
+    expect(did).toEqual(['error: That project is gone.']);
   });
 
   it('follows the board it shows to its new project, once it’s moved', async () => {

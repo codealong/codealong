@@ -58,7 +58,7 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
           restore: (x, version) => d && void v.apply({ op: 'restore', id: d.id, section: x.id, version }),
           remove: (x) => d && v.setAsking({ kind: 'remove', dashboard: d.id, s: x }),
         }),
-      ).catch((e: unknown) => v.toast(errorText(e))),
+      ).catch((e: unknown) => v.report.error(errorText(e))),
     showRef: v.showRef,
     ask: (section, ask) => {
       if (heardNow(!!pageAsk, muted.current[section.id] ?? 0, Date.now())) setPageAsk({ section, ask });
@@ -95,9 +95,9 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
             onAsk={(text) => {
               if (!keeperBot) return Promise.resolve();
               return sendToBot(keeperBot, botMessage(d, shownItem.s, shownItem.item, text)).then(
-                () => v.toast(`Sent to bot:${keeperBot.slug}.`),
+                () => v.report.info(`Sent to bot:${keeperBot.slug}.`),
                 (e: unknown) => {
-                  v.toast(errorText(e));
+                  v.report.error(errorText(e));
                   throw e;
                 },
               );
@@ -256,7 +256,7 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
             // One you make here is pinned to the sidebar; one an agent makes with the command isn't.
             void v.dash.apply({ op: 'create', name, project: v.project, keeper: null, pinned: true }).then(
               (r) => r && v.side.onPick(r.id),
-              (e: unknown) => v.toast(errorText(e)),
+              (e: unknown) => v.report.error(errorText(e)),
             )
           }
         />
@@ -266,7 +266,7 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
     case 'delete':
       return <ConfirmDialog title={`Delete ${a.d.name}?`} lede={`Its ${count(a.d.sections, 'section')} and their earlier versions go with it, and its writers can't write to it any more.`} done="Delete" onClose={onClose} onDo={() => void v.apply({ op: 'delete', id: a.d.id }, `Deleted ${a.d.name}.`)} />;
     case 'share':
-      return <ShareDialog d={a.d} onChanged={v.dash.again} onSaid={v.toast} onClose={onClose} />;
+      return <ShareDialog d={a.d} onChanged={v.dash.again} onSaid={v.report.info} onClose={onClose} />;
     case 'remove':
       // The dashboard it was asked on, whichever shows when it's done.
       return <ConfirmDialog title={`Remove ${a.s.title}?`} lede={`It comes off ${d?.id === a.dashboard ? d.name : 'its dashboard'} with its earlier versions, until its writer writes it again.`} done="Remove" onClose={onClose} onDo={() => void v.apply({ op: 'remove', id: a.dashboard, section: a.s.id })} />;

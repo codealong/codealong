@@ -41,7 +41,7 @@ interface Props {
   now: number;
   onClose: () => void;
   /** Called with what was done, for the window's toast. */
-  onDone: (message: string) => void;
+  onDone: (message: string, wrong?: boolean) => void;
 }
 
 export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
@@ -114,7 +114,8 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
     }
     setRemoving(false);
     const said = cleanedSummary(chosen, out);
-    if (said) onDone(said);
+    // The one picked says itself why it stayed.
+    if (said) onDone(said, notDone.length === chosen.length);
     if (notDone.length === 0) {
       onClose();
       return;

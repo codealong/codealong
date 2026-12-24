@@ -12,7 +12,7 @@ beforeEach(() => {
 });
 const acts = () =>
   accountActsOf({
-    setToast: (m) => void did.push(`say “${m}”`),
+    report: { error: (m) => void did.push(`error: ${m}`), info: (m) => void did.push(`info: ${m}`) },
     track: (label, work) => {
       did.push(`busy: ${label}`);
       return work;
@@ -30,14 +30,14 @@ describe('what’s asked for an account', () => {
     });
     acts().editConfig();
     await settle();
-    expect(did).toEqual(['say “Error: No editor.”']);
+    expect(did).toEqual(['error: Error: No editor.']);
   });
 
   it('signs an account in, and says where', async () => {
     acts().startSignIn('northwind');
     await settle();
     expect(engine.sent('sign_in')).toEqual([{ name: 'northwind' }]);
-    expect(did).toEqual(['say “Signing in to northwind in your terminal.”']);
+    expect(did).toEqual(['info: Signing in to northwind in your terminal.']);
   });
 
   it('turns training off for an account, showing it’s under way, and says it’s off', async () => {
@@ -45,25 +45,25 @@ describe('what’s asked for an account', () => {
     acts().turnOffTraining('northwind');
     await settle();
     expect(engine.sent('stop_training')).toEqual([{ name: 'northwind' }]);
-    expect(did).toEqual(['busy: Turning off training for northwind…', 'say “Training is off for northwind.”']);
+    expect(did).toEqual(['busy: Turning off training for northwind…', 'info: Training is off for northwind.']);
   });
 
   it('says so when training still reads as on after it was asked off, or the engine turns it down', async () => {
     engine.answer('stop_training', training({ state: 'on', note: 'Its setting is managed by the team.' }));
     acts().turnOffTraining('northwind');
     await settle();
-    expect(did[1]).toBe('say “Training for northwind was asked to turn off, but still reads as on. Its setting is managed by the team.”');
+    expect(did[1]).toBe('error: Training for northwind was asked to turn off, but still reads as on. Its setting is managed by the team.');
     did = [];
     engine.answer('stop_training', () => {
       throw new Error('Signed out.');
     });
     acts().turnOffTraining('northwind');
     await settle();
-    expect(did[1]).toBe('say “Signed out.”');
+    expect(did[1]).toBe('error: Signed out.');
   });
 
   it('uses a limit reset, the one named when one is, and says how it went', async () => {
-    engine.answer('use_reset', { message: 'Reset northwind’s weekly limit.' });
+    engine.answer('use_reset', { reset: true, message: 'Reset northwind’s weekly limit.' });
     acts().resetLimits('northwind');
     acts().resetLimits('northwind', 'credit-2');
     await settle();
@@ -71,6 +71,12 @@ describe('what’s asked for an account', () => {
       { name: 'northwind', credit: null },
       { name: 'northwind', credit: 'credit-2' },
     ]);
-    expect(did).toEqual(['busy: Resetting northwind’s limits…', 'busy: Resetting northwind’s limits…', 'say “Reset northwind’s weekly limit.”', 'say “Reset northwind’s weekly limit.”']);
+    expect(did).toEqual(['busy: Resetting northwind’s limits…', 'busy: Resetting northwind’s limits…', 'info: Reset northwind’s weekly limit.', 'info: Reset northwind’s weekly limit.']);
+
+    did = [];
+    engine.answer('use_reset', { reset: false, message: 'northwind has no resets left.' });
+    acts().resetLimits('northwind');
+    await settle();
+    expect(did[1]).toBe('error: northwind has no resets left.');
   });
 });

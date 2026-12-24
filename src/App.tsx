@@ -332,7 +332,7 @@ export function App() {
   // Making and changing the boards (boards/useBoardEdits.ts): the board or the column its dialog
   // makes or changes, what its menus and the dialogs' Save do, and Add to board › in the other
   // menus (one thing's or several of a kind picked together).
-  const boardEdits = useBoardEdits({ boards, applyBoard, boardsOn, view, setView, lastLayout, current, projects, pickProject, setSelectedKey, setToast, board, rawLanes: lists.rawLanes, projectLanes: lists.projectLanes, todoStore, member: lists.member, allSubjects: lists.allSubjects, now });
+  const boardEdits = useBoardEdits({ boards, applyBoard, boardsOn, view, setView, lastLayout, current, projects, pickProject, setSelectedKey, report, board, rawLanes: lists.rawLanes, projectLanes: lists.projectLanes, todoStore, member: lists.member, allSubjects: lists.allSubjects, now });
   // What's pinned to the desktop, so menus offer to take it off (desktop.rs).
   const onDesktop = menus.useDesktopPins();
   // The sessions kept in windows of their own, so a session's menu offers to pop it out or show
@@ -407,7 +407,7 @@ export function App() {
     reveal,
   });
   // The Dashboards view, and its dashboards in the sidebar (useDashboardsView.ts).
-  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board: localBoard, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, pickProject, open, setToast, now });
+  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board: localBoard, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, pickProject, open, report, now });
 
   // The Todo view's picks and its box, and what's done to todos from here (useTodoView.ts).
   const todoView = useTodoView({
@@ -581,7 +581,7 @@ export function App() {
   // A start the quick panel left for its first prompt (useNewSession.ts, newSession.ts): Sessions'
   // panel shows it in place of the selected row's until another row is picked, and once sent, until
   // the board lists the session it started, which then takes its place with the cursor in its box.
-  const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast });
+  const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, report });
   followNew.current = (from, to) => setNewShown((n) => (n && n.over === from ? { ...n, over: to } : n));
   // A session you click in Sessions is one you mean to answer: the cursor goes to its panel's box,
   // once the click has given the list the keyboard, as a press does. The list's chords work from
@@ -1126,14 +1126,14 @@ export function App() {
               schedView.selectedHarness ? (
                 <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={(_lane, s) => schedView.showSessionHere(s.key)} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
               ) : schedView.selectedUnread ? (
-                <UnreadSchedulePanel item={schedView.selectedUnread} botName={(id) => board?.bots?.find((b) => b.id === id)?.name ?? null} onDeleted={setToast} />
+                <UnreadSchedulePanel item={schedView.selectedUnread} botName={(id) => board?.bots?.find((b) => b.id === id)?.name ?? null} onDeleted={report.info} />
               ) : (
                 renderSchedulePanel(schedView.selectedSchedule, { ...places, onShowSession: (_lane, s) => schedView.showSessionHere(s.key) })
               )
             }
           />
         )}
-        <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} onShowSession={(laneId, key) => reveal.current({ kind: 'session', laneId, key })} />
+        <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} report={report} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} onShowSession={(laneId, key) => reveal.current({ kind: 'session', laneId, key })} />
       </div>
       {/* The window's status bar: what every account has left, what's under way
           and what isn't working, at its foot, out of the way of what you read and act on. */}
@@ -1186,7 +1186,7 @@ export function App() {
         mergingDialog={mergingDone.dialog}
         helpersDialog={askingHelpers.dialog}
         reveal={reveal}
-        setToast={setToast}
+        report={report}
       />
     </div>
   );
