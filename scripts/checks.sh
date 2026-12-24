@@ -55,9 +55,9 @@
 # such a failure from one a change made. With --fixture they read the made-up Mac
 # (PREVIEW_FIXTURE in preview.sh, src-tauri/crates/engine/src/fixture.rs), where nothing is missing
 # by chance. `--fixture` alone runs every `// @fixture-run:` line across `scripts/preview/*-check.js`.
-# GitHub runs them on main after what lands (.github/workflows/checks.yml); before a change to the
-# UI lands, run the ones that cover it, by name, rather than the full set, which is half an hour of
-# a busy Mac. A check without `@fixture-run:` assumes something of a real board the made-up one
+# GitHub runs them before a change to the UI lands, and on main after what does
+# (.github/workflows/browser-checks.yml says for which changes); before landing one, run the ones
+# that cover it, by name, rather than the full set, which is half an hour of a busy Mac. A check without `@fixture-run:` assumes something of a real board the made-up one
 # doesn't have, and is still real data's to run.
 #
 # On real data preview.sh's own variables carry through: PREVIEW_BIN for another engine than

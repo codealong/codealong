@@ -232,11 +232,12 @@ they were checked. `.claude/rules/preview.md` has what writing a check needs.
 
 `scripts/checks.sh --fixture` runs the `// @fixture-run:` checks declared in each
 `scripts/preview/*-check.js` header against a made-up Mac the engine prints (`fixture.rs`), the
-same on every machine, so a failure there is the change's. GitHub runs them on `main` after what
-lands (`.github/workflows/checks.yml`): before landing, run the checks that cover your change
-(`--fixture <names>`), not all of it, which loads this Mac for half an hour. A new check is
-written to pass there with `// @fixture-run:` run lines. On real data a check can fail for want
-of data: `--base` tells those failures from the ones a change made.
+same on every machine, so a failure there is the change's. GitHub runs them all in the merge queue
+for a change under `src/` or `scripts/preview/`, where one that fails twice puts it out, and on
+`main` after what lands (`.github/workflows/checks.yml`): before landing, run the checks that
+cover your change (`--fixture <names>`), not all of it, which loads this Mac for half an hour. A
+new check is written to pass there with `// @fixture-run:` run lines. On real data a check can
+fail for want of data: `--base` tells those failures from the ones a change made.
 
 Performance work starts from `[debug] perf_log = true` in config.toml: see
 `.claude/rules/performance.md`.
