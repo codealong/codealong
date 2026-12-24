@@ -45,15 +45,18 @@
       var item = { key: session.key, group: 'unread', status: 'unread', waiting: false, asks: false, title: session.title, account: session.account, laneId: lane.id, callsign: lane.callsign, project: lane.project, hidden: false, detail: null, since: 1000, openTarget: '', target: null, snoozedUntil: null, device: lane.device };
       window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: [item], recent: [], snoozed: [], reviews: [], due: [], todos: [], devices: [lane.device.short] }));
       q('.ca-notch-shape').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-      (await until(function () { return q('.ca-notch-body .ca-hud-pill[data-key="' + session.key + '"]'); }, 5000, 'its pill')).click();
+      // Once the pills show: before that a click on one is the closed notch's too, which puts its card away again.
+      (await until(function () { return q('.ca-notch.is-pills .ca-notch-body .ca-hud-pill[data-key="' + session.key + '"]'); }, 5000, 'its pill')).click();
     } else if (q('.ca-peek-root')) {
       var there = v.lanes.find(function (l) { return l.id === lane.id; });
       var board = await window.__TAURI_INTERNALS__.invoke('get_board');
       window.__emit('peek-open', { id: 99, lane: there, session: there.sessions[0], terminal: board.apps.terminal, apps: board.apps, theme: board.theme, zoom: 100, room: 608, below: true, focus: false });
     }
-    var status = await until(function () { return q('.ca-sessinsp-who > .ca-botconv-status'); }, 15000, 'its status');
-    check('its status is under its name', /2 to patch/.test(status.textContent) && q('.ca-sessinsp-who > .ca-sessinsp-title').textContent === 'Patrol', status.textContent);
-    check('its face opens nothing here, its settings being the main window’s', q('.ca-sessinsp-top > .ca-botmark')?.tagName === 'SPAN');
+    // The peek's card says them in its header, the other two in the head over it (PanelHead.tsx).
+    var top = q('.ca-peek-root') ? { face: '.ca-sessinsp-top', name: '.ca-sessinsp-who', under: '.ca-sessinsp-who' } : { face: '.ca-panelhead-mark', name: '.ca-panelhead-name', under: '.ca-panelhead-under' };
+    var status = await until(function () { return q(top.under + ' > .ca-botconv-status'); }, 15000, 'its status');
+    check('its status is under its name', /2 to patch/.test(status.textContent) && q(top.name + ' > .ca-sessinsp-title').textContent === 'Patrol', status.textContent);
+    check('its face opens nothing here, its settings being the main window’s', q(top.face + ' > .ca-botmark')?.tagName === 'SPAN');
     check('and what it asks is over the box, the oldest first', ask() === 'Which patch first', ask());
     q('.ca-botask-tray .ca-question-choice').click();
     (await until(function () { return all('.ca-botask-tray .ca-composer-foot button').find(function (b) { return /Answer/.test(b.textContent) && !b.disabled; }); }, 3000, 'Answer')).click();
