@@ -510,6 +510,7 @@ fn ends_turn(payload: Option<&[u8]>) -> bool {
 /// turn on this Mac, 1.3.5, 2026-10-14 and 15.
 const ERROR_SAID: [u64; 3] = [24, 3, 2];
 const ERROR_DETAILS: [u64; 3] = [24, 3, 10];
+const ERROR_STATUS: [u64; 3] = [24, 3, 7];
 
 /// The words a failed turn's note has for you when they say only that it failed.
 const TERMINATED: &str = "Agent execution terminated due to error.";
@@ -545,6 +546,12 @@ pub enum FailedOn {
     /// The account's quota refused it (`ErrorInfo` reason `QUOTA_EXHAUSTED`), until when, where
     /// the note says (`quotaResetTimeStamp`).
     Quota { resets_at: Option<i64> },
+    /// Google turned its sign-in down (401). `agy` renews the sign-in on a 401 and sends the request
+    /// again, so one that ends a turn came with a renewal that failed: all three on 2026-12-23 had
+    /// timed out ("token refresh after HTTP 401 failed: Post "https://oauth2.googleapis.com/token":
+    /// context deadline exceeded" in its log), and the next renewal went through within 26 seconds
+    /// to two minutes, the account signed in all along.
+    SignIn,
     /// Anything else: on 2026-10-15 a 404 for the model ("models/barium-b-agy is not found"),
     /// which the same prompt sent again got past.
     Other,
@@ -572,6 +579,11 @@ fn failed_of(payload: &[u8]) -> Option<(FailedOn, String)> {
         // Its "Resets in 2h14m8s." counts from the note, and the limit says when it lifts.
         let said = for_you.split(" Resets in ").next().unwrap_or(&for_you);
         return Some((FailedOn::Quota { resets_at }, one_line(said, 140)));
+    }
+    if proto_ints(payload, &ERROR_STATUS).contains(&401) {
+        // Google's first sentence says it; the rest is for whoever wrote the client.
+        let said = error.split(". ").next().filter(|s| !s.is_empty()).unwrap_or(&for_you);
+        return Some((FailedOn::SignIn, one_line(said, 140)));
     }
     if CONNECTION_LOST.iter().chain(&[REFUSED]).any(|w| error.ends_with(w)) {
         // Go's words for the loss are the error's last part ("broken pipe").
@@ -2329,6 +2341,11 @@ mod tests {
         );
         let resets_at = parse_rfc3339_ms("2026-10-15T07:08:42Z");
         assert_eq!(failed_of(&quota), Some((FailedOn::Quota { resets_at }, "Individual quota reached. Please upgrade your subscription to increase your limits.".to_string())));
+        // A sign-in turned down (2026-12-23), by the answer's status.
+        let turned_down = "UNAUTHENTICATED (code 401): Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.";
+        let details = [proto_message(&[(1, TERMINATED.as_bytes().to_vec()), (2, turned_down.as_bytes().to_vec())]), proto_number(7, 401)].concat();
+        let signed_out = proto_message(&[(24, proto_message(&[(3, details)]))]);
+        assert_eq!(failed_of(&signed_out), Some((FailedOn::SignIn, "UNAUTHENTICATED (code 401): Request is missing required authentication credential".to_string())));
         // Anything else says what went wrong, where the words for you say only that it failed.
         let missing = "NOT_FOUND (code 404): models/barium-b-agy is not found for API version v1main, or is not supported for generateContent.";
         assert_eq!(failed_of(&error_note(missing, Some(TERMINATED))), Some((FailedOn::Other, missing.to_string())));

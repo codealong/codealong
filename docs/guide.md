@@ -783,7 +783,9 @@ another Mac signs in there, and its box says so.
 
 Only a refusal a sign-in mends counts: Claude Code says the same of an API key set outside it, a
 cloud provider's credentials (Bedrock, Vertex, Foundry) and a gateway that turned the request down,
-which show as before. A helper stopped on its sign-in waits on you as far as the session that
+which show as before. An Antigravity turn that Google answered with a 401 is carried on the same way:
+`agy` renews its own sign-in, and one that ends a turn is most often a renewal the network kept from
+going through. A helper stopped on its sign-in waits on you as far as the session that
 started it hears (`codealong session wait` says so too), rather than having finished.
 
 Cursor's `cursor-agent` can switch itself to Grok Build (`agent-host`) as it updates, which

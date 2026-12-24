@@ -4,7 +4,7 @@
 use super::{api_error_words, cli_command, cycled_modes, permission_mode, session_mode, Conversation, FailedOn, Process};
 use crate::board::{self, StatusFacts, BACKGROUND_QUIET_MS};
 use crate::config::AccountCfg;
-use crate::model::{ApiError, ConnectionLost, Harness, Session, SessionLimit, Status, Surface};
+use crate::model::{ApiError, ConnectionLost, Harness, Session, SessionLimit, SignedOut, Status, Surface};
 
 /// An Antigravity conversation that says it's busy but hasn't changed for this long isn't.
 const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
@@ -15,8 +15,9 @@ const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
 /// conversation in its own process, the app's in the app's agent, which is taken to have gone
 /// quiet when nothing has been written for a while. A step whose permission prompt is up needs
 /// you. A turn that ended on an error says why, by the note it ended with: a lost connection
-/// (which the engine may carry on, `engine::with_connections`), the account's quota, or anything
-/// else, which shows as an error until it's seen.
+/// (which the engine may carry on, `engine::with_connections`), the account's quota, its sign-in
+/// turned down (`engine::with_sign_ins` may carry that on), or anything else, which shows as an
+/// error until it's seen.
 #[cfg(test)]
 pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64) -> Option<Session> {
     antigravity_session_for(account, c, process, app_running, seen_at, now, false)
@@ -68,10 +69,12 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         _ => None,
     });
     let connection_lost = failed.filter(|f| f.on == FailedOn::Connection).map(|f| ConnectionLost { at: f.at, continues: false });
-    // What went wrong, but for a quota's refusal, which is its limit.
-    let api_error = failed.filter(|f| !matches!(f.on, FailedOn::Quota { .. })).map(|f| ApiError { at: f.at, said: api_error_words(&f.said).to_string() });
-    // A lost connection reads as a finished turn, as Claude Code's does: it says so beside it.
-    let facts = StatusFacts { error: failed.is_some_and(|f| f.on != FailedOn::Connection), ..base_facts };
+    let signed_out = failed.filter(|f| f.on == FailedOn::SignIn).map(|f| SignedOut { at: f.at, said: f.said.clone(), continues: false });
+    // What went wrong, but for a quota's refusal, which is its limit, and a sign-in's.
+    let api_error = failed.filter(|f| !matches!(f.on, FailedOn::Quota { .. } | FailedOn::SignIn)).map(|f| ApiError { at: f.at, said: api_error_words(&f.said).to_string() });
+    // A lost connection or a sign-in turned down reads as a finished turn, as Claude Code's does: it
+    // says so beside it.
+    let facts = StatusFacts { error: failed.is_some_and(|f| !matches!(f.on, FailedOn::Connection | FailedOn::SignIn)), ..base_facts };
     let status = board::resolve_status(facts);
     let title = c.title.clone().or_else(|| c.preview.clone()).unwrap_or_else(|| "Antigravity conversation".to_string());
     let excerpt = match status {
@@ -135,6 +138,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
             queued_at: process.and_then(|_| c.said.queued.last().copied()),
             limit,
             connection_lost,
+            signed_out,
             api_error,
             ..known
         },
@@ -336,6 +340,12 @@ mod tests {
         assert_eq!((s.status, s.connection_lost.is_some()), (Status::Error, false));
         assert_eq!(s.limit, Some(SessionLimit { at: NOW - 1_000, resets_at: Some(NOW + 8_000_000), ..SessionLimit::default() }));
         assert_eq!(session_headline(&s).0, format!("`antigravity` hit its usage limit · {}", s.title));
+        // Its sign-in turned down: a finished turn that says so, which the engine may carry on once
+        // the account reads signed in, rather than an error left for you.
+        c.failed = failed(FailedOn::SignIn, "UNAUTHENTICATED (code 401): Request is missing required authentication credential");
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
+        assert_eq!((s.status, s.api_error.is_some(), s.connection_lost.is_some()), (Status::Unread, false, false));
+        assert_eq!(s.signed_out, Some(SignedOut { at: NOW - 1_000, said: "UNAUTHENTICATED (code 401): Request is missing required authentication credential".into(), continues: false }));
         // Anything else is an error until it's seen, in its own words.
         c.failed = failed(FailedOn::Other, "NOT_FOUND (code 404): models/barium-b-agy is not found");
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
@@ -349,7 +359,7 @@ mod tests {
         // Sent something since, it works again, and the failure is behind it.
         c.status = "cascade_run_status_running".into();
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
-        assert_eq!((s.status, s.limit, s.connection_lost), (Status::Working, None, None));
+        assert_eq!((s.status, s.limit, s.connection_lost, s.signed_out), (Status::Working, None, None, None));
     }
 
     #[test]
