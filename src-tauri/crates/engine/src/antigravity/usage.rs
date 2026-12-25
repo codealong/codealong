@@ -282,7 +282,12 @@ pub(super) fn access_token(home: &Path) -> Option<Result<String, &'static str>> 
 }
 
 fn access_token_with(home: &Path, keychain: impl Fn(&str) -> Option<String>) -> Option<Result<String, &'static str>> {
-    let raw = stores(home).iter().find_map(|store| keychain(store.keychain))?;
+    // A sign-in that's only in its file stops here too: the token changes an account's setting, and
+    // the other sign-in's may be another account's.
+    let raw = stores(home).iter().find_map(|store| {
+        let kept = keychain(store.keychain);
+        (kept.is_some() || oauth_token_file(home, store).is_some()).then_some(kept)
+    })??;
     let v = decode_token_blob(&raw)?;
     let token = v.pointer("/token/access_token").and_then(Value::as_str).filter(|t| !t.is_empty())?;
     let expired = v.pointer("/token/expiry").and_then(Value::as_str).and_then(parse_rfc3339_ms).is_some_and(|t| t <= crate::util::now_ms() + 60_000);
@@ -564,6 +569,18 @@ mod tests {
             assert_eq!(usage_email_with(&app_dir, read), Some(format!("{who}@example.com")));
             assert_eq!(access_token_with(&app_dir, read), Some(Ok(format!("{who}-token"))));
         }
+    }
+
+    /// The current sign-in kept only in its file, beside another account's item left in the
+    /// keychain: that item's token, which would change the other account's setting, isn't used.
+    #[test]
+    fn another_sign_ins_token_isnt_used_for_one_kept_in_its_file() {
+        let (root, app_dir) = gemini_home("antigravity-token-in-file", true);
+        let left = |account: &str| (account == EARLIER.keychain).then(|| keychain_item("old", false));
+        assert_eq!(access_token_with(&app_dir, left), Some(Ok("old-token".into())), "the only sign-in there");
+        std::fs::write(root.join(CLI_DIR).join(UNIFIED.file), json!({ "id_token_email": "ada@example.com", "unified": true }).to_string()).unwrap();
+        assert_eq!(access_token_with(&app_dir, left), None);
+        assert_eq!(usage_email_with(&app_dir, left).as_deref(), Some("ada@example.com"));
     }
 
     /// Files left by a sign-in from before don't name the account over a live unified item, and
