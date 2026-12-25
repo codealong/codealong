@@ -36,6 +36,15 @@ pub struct PrCard {
     /// waits on you, as the Mac's Review requested and its notch count it.
     #[serde(default)]
     pub waits: bool,
+    /// It's yours to merge and waits on you for that (the engine's `PrItem::waits_on_merge`): GitHub
+    /// would merge it now, nothing else brings it to you, and you haven't snoozed it. Missing from
+    /// machines before 0.63.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_to_merge: bool,
+    /// Its review goes ahead of everything else that waits on you, as `[pull_requests]
+    /// reviews_first` has it for its repo there. Missing from machines before 0.63.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_first: bool,
     /// Your review is asked for, snoozed or not.
     #[serde(default)]
     pub review_requested: bool,
