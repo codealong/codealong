@@ -576,7 +576,7 @@ mod tests {
     }
 
     /// A watch that another machine looks with now says nothing of the last look from here, which
-    /// may have failed: it isn't what the schedule stands at.
+    /// may have failed, nor when one would come next here: it isn't what the schedule stands at.
     #[test]
     fn a_watch_another_machine_looks_with_keeps_no_failed_look_from_here() {
         let watch = |prefer: &str| Schedule { when: When::Watch { command: "./mail".into(), every: "1m".into(), mode: WatchMode::Lines }, run: Run { to: To::Command, command: "./read".into(), ..Run::default() }, ..schedule("s-1", one(prefer), 10) };
@@ -584,10 +584,12 @@ mod tests {
         let runs = Runs { of: [("s-1".to_string(), failed)].into(), ..Runs::default() };
         let looked = |s: Schedule| {
             let board = Board { machines: std::sync::Arc::new(machines(Rank::First, vec![machine(MINI, "Mini", Rank::First, true, vec![copy(&s, true)])])), ..Board::default() };
-            items(&File { schedules: vec![s], ..File::default() }, &runs, &board, &Config::default(), NOW, &rule::tests::Fake::utc()).remove(0).check
+            items(&File { schedules: vec![s], ..File::default() }, &runs, &board, &Config::default(), NOW, &rule::tests::Fake::utc()).remove(0)
         };
-        assert_eq!(looked(watch(MINI)), None);
-        assert!(looked(watch(ME)).is_some_and(|c| !c.ok));
+        let there = looked(watch(MINI));
+        assert_eq!((there.check, there.next_at), (None, None));
+        let here = looked(watch(ME));
+        assert!(here.check.is_some_and(|c| !c.ok) && here.next_at.is_some());
     }
 
     #[test]

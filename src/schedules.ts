@@ -137,10 +137,10 @@ export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' 
   return watch ? `Looks ${at}` : `Next ${at}`;
 }
 
-/** Whether its row says its watch's last look failed: not once it's paused or finished, when
- *  nothing looks. */
-export function lookFailed(s: Pick<ScheduleItem, 'when' | 'check' | 'paused' | 'finished'>): boolean {
-  return s.when.kind === 'watch' && s.check?.ok === false && !s.paused && s.finished == null;
+/** Whether its row says its watch's last look failed: not once it's paused or finished, or the bot
+ *  it wakes is paused or archived, when a look runs nothing. */
+export function lookFailed(s: Pick<ScheduleItem, 'when' | 'check' | 'paused' | 'botPaused' | 'finished'>): boolean {
+  return s.when.kind === 'watch' && s.check?.ok === false && !s.paused && !s.botPaused && s.finished == null;
 }
 
 /** What it does, in a few words: `New session in web on Auto`, `Sends to “Fix the header”`,

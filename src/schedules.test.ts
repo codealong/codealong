@@ -23,6 +23,7 @@ describe('schedules', () => {
     expect(lookFailed(item({ when, check: { ...check, ok: true } }))).toBe(false);
     expect(lookFailed(item({ when }))).toBe(false);
     expect(lookFailed(item({ when, check, paused: true }))).toBe(false);
+    expect(lookFailed(item({ when, check, botPaused: true }))).toBe(false);
     expect(lookFailed(item({ when, check, finished: NOW }))).toBe(false);
   });
 

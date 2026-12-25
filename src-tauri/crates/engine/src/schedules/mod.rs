@@ -800,8 +800,8 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
             // problem, and a finished one has none, as nothing will run it.
             let finished = s.finished_at.or_else(|| spent(s, track, now, zone));
             let saved = checked(s, cfg, finished.is_none().then(|| timed_at(s)), zone).err();
-            // Whether its watch looks from this machine: what it last saw is another's to say once
-            // that one looks.
+            // Whether its watch looks from this machine: what it last saw, and when it looks next,
+            // are another's to say once that one looks.
             let mut looks_here = true;
             let (mut problem, mut here, runs_on_words) = match &s.runs_on {
                 RunsOn::This => (saved.or_else(|| board_problem_at(s, board, || lane)), None, None),
@@ -833,7 +833,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
             let next_at = match (&s.when, s.paused || finished.is_some()) {
                 (_, true) => None,
                 (When::Time { .. }, _) => next_due(s, track, now, zone),
-                (When::Watch { every, .. }, _) => track.and_then(|t| runner::next_watch(every, t)),
+                (When::Watch { every, .. }, _) => track.filter(|_| looks_here).and_then(|t| runner::next_watch(every, t)),
                 (When::Spare { .. }, _) => spare::next_chance(s, track, cfg, board, now, zone),
                 _ => None,
             };
@@ -1545,11 +1545,12 @@ const FAILING_MS: i64 = 3_600_000;
 
 /// What tells you that a schedule's watch keeps failing, so nothing it's for would run it: a notice
 /// for each whose looks have all failed for an hour (two at least, so one that looks once a day has
-/// failed twice), until one works, or it's paused or has finished.
+/// failed twice), until one works, or it's paused or has finished, or the bot it wakes is paused or
+/// archived, when a look that worked would run nothing.
 pub fn failing_notices(items: &[Item], now: i64, zone: &dyn Zone) -> Vec<crate::model::Notice> {
     items
         .iter()
-        .filter(|i| !i.schedule.paused && i.finished.is_none() && matches!(i.schedule.when, When::Watch { .. }))
+        .filter(|i| !i.schedule.paused && !i.bot_paused && i.finished.is_none() && matches!(i.schedule.when, When::Watch { .. }))
         .filter_map(|i| {
             let c = i.check.as_ref().filter(|c| !c.ok)?;
             let since = c.since.filter(|since| c.at - since >= FAILING_MS)?;
@@ -2254,6 +2255,15 @@ mod tests {
         assert!(told(&Schedule { paused: true, ..mail.clone() }, hour.clone(), start + 63 * min).is_empty());
         assert!(told(&Schedule { finished_at: Some(start), ..mail.clone() }, hour.clone(), start + 63 * min).is_empty());
         assert!(told(&mail, Some(Check { at: start + 122 * min, ok: true, ..Check::default() }), start + 123 * min).is_empty());
+        // The bot it wakes is archived, which leaves the schedule's own switch as it was.
+        let wakes = Schedule { run: Run { to: To::Bot, bot: "b-1".into(), ..Run::default() }, ..mail.clone() };
+        let bot = |archived_at: Option<i64>| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), archived_at, ..Default::default() }, ..Default::default() };
+        let waking = |archived_at: Option<i64>| {
+            let runs = Runs { of: [(wakes.id.clone(), Track { armed_at: 1, check: hour.clone(), ..Track::default() })].into(), ..Runs::default() };
+            let board = Board { bots: vec![bot(archived_at)], ..Board::default() };
+            failing_notices(&items(&File { schedules: vec![wakes.clone()], ..File::default() }, &runs, &board, &Config::default(), start + 63 * min, &z), start + 63 * min, &z).len()
+        };
+        assert_eq!((waking(None), waking(Some(start))), (1, 0));
         // Once a day: one look that failed is told of once the next has too.
         assert!(told(&mail, failed(&[0]), start + 600 * min).is_empty());
         // Failing since before looks said since when: from the last one noted.
