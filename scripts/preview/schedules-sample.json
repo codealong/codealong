@@ -89,7 +89,7 @@
       "when": { "kind": "watch", "command": "gh run list --branch main --status success --json databaseId --jq '.[].databaseId'", "every": "10m", "mode": "lines" },
       "whenWords": "When `gh run list --branch main --status success --json …` prints new lines, every 10m",
       "nextIn": 7,
-      "check": { "atAgo": 3, "ok": true, "said": "Nothing new", "failures": 0 },
+      "check": { "atAgo": 3, "ok": false, "said": "To get started with GitHub CLI, please run: gh auth login", "failures": 7 },
       "run": { "to": "session", "session": "$session:2", "folder": "$lane:0", "prompt": "The deploy went out: check the settings page is live, then carry on with the follow-up we agreed." },
       "createdBy": "$session:2",
       "runs": []

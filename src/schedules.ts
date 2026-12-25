@@ -137,6 +137,12 @@ export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' 
   return watch ? `Looks ${at}` : `Next ${at}`;
 }
 
+/** Whether its row says its watch's last look failed: not once it's paused or finished, when
+ *  nothing looks. */
+export function lookFailed(s: Pick<ScheduleItem, 'when' | 'check' | 'paused' | 'finished'>): boolean {
+  return s.when.kind === 'watch' && s.check?.ok === false && !s.paused && s.finished == null;
+}
+
 /** What it does, in a few words: `New session in web on Auto`, `Sends to “Fix the header”`,
  *  `Wakes the bot “Security obligations”`. The folder's own name, as its worktree's row says it:
  *  where it runs here, for one whose repo's checkout is elsewhere on this machine than on the one

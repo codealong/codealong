@@ -372,6 +372,19 @@ pub struct Check {
     pub said: String,
     /// Checks failed in a row.
     pub failures: u32,
+    /// When the first of those was, while they fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub since: Option<i64>,
+}
+
+impl Check {
+    /// A look that failed, for `why`, after `last`.
+    pub fn failed(at: i64, why: String, last: Option<&Check>) -> Check {
+        let last = last.filter(|c| !c.ok);
+        // One noted before looks said since when: its own time is the earliest known.
+        Check { at, ok: false, said: why, failures: last.map_or(0, |c| c.failures) + 1, since: Some(last.map_or(at, |c| c.since.unwrap_or(c.at))) }
+    }
 }
 
 /// One run of a schedule, or one that didn't go.

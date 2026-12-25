@@ -800,6 +800,9 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
             // problem, and a finished one has none, as nothing will run it.
             let finished = s.finished_at.or_else(|| spent(s, track, now, zone));
             let saved = checked(s, cfg, finished.is_none().then(|| timed_at(s)), zone).err();
+            // Whether its watch looks from this machine: what it last saw is another's to say once
+            // that one looks.
+            let mut looks_here = true;
             let (mut problem, mut here, runs_on_words) = match &s.runs_on {
                 RunsOn::This => (saved.or_else(|| board_problem_at(s, board, || lane)), None, None),
                 // One this machine can't run, the others still do: it's said of this machine alone.
@@ -811,6 +814,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                     let here = machines::able_at(s, board, cfg, zone, lane).err();
                     let line = machines::line(s, &board.machines, here.is_none(), now);
                     let words = machines::words(s, &line, &board.machines);
+                    looks_here = line.first().is_none_or(|seat| seat.me);
                     match line.is_empty() {
                         true => (here.or_else(|| Some("None of your machines can run it now.".to_string())), None, Some(words)),
                         false => (saved, here, Some(words)),
@@ -829,7 +833,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
             let next_at = match (&s.when, s.paused || finished.is_some()) {
                 (_, true) => None,
                 (When::Time { .. }, _) => next_due(s, track, now, zone),
-                (When::Watch { every, .. }, _) => next_check(every, track),
+                (When::Watch { every, .. }, _) => track.and_then(|t| runner::next_watch(every, t)),
                 (When::Spare { .. }, _) => spare::next_chance(s, track, cfg, board, now, zone),
                 _ => None,
             };
@@ -844,7 +848,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                     _ => track.and_then(|t| t.thread.clone()),
                 },
                 queued: track.and_then(|t| t.queued.clone()),
-                check: track.and_then(|t| t.check.clone()),
+                check: track.filter(|_| looks_here).and_then(|t| t.check.clone()),
                 runs: shown,
                 asked: runs.fired.iter().filter(|f| f.schedule == s.id).count(),
                 runs_on_words,
@@ -1536,6 +1540,30 @@ pub fn dropped_notices(file: &File, runs: &Runs, now: i64) -> Vec<crate::model::
         .collect()
 }
 
+/// How long a watch fails before you're told: an outage of a few minutes puts itself right.
+const FAILING_MS: i64 = 3_600_000;
+
+/// What tells you that a schedule's watch keeps failing, so nothing it's for would run it: a notice
+/// for each whose looks have all failed for an hour (two at least, so one that looks once a day has
+/// failed twice), until one works, or it's paused or has finished.
+pub fn failing_notices(items: &[Item], now: i64, zone: &dyn Zone) -> Vec<crate::model::Notice> {
+    items
+        .iter()
+        .filter(|i| !i.schedule.paused && i.finished.is_none() && matches!(i.schedule.when, When::Watch { .. }))
+        .filter_map(|i| {
+            let c = i.check.as_ref().filter(|c| !c.ok)?;
+            let since = c.since.filter(|since| c.at - since >= FAILING_MS)?;
+            let from = crate::snoozewhen::words_at(since, now, zone);
+            Some(crate::model::Notice {
+                key: format!("failing:{}", i.schedule.id),
+                title: "A schedule's watch keeps failing".into(),
+                text: format!("“{}” hasn't been able to look since {from}: {}", i.schedule.name.trim(), c.said),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 /// Whether a session is busy: at work, or waiting on you for anything. A session kept going isn't
 /// taken over from meanwhile, so nothing it asked you is put away unanswered (runner.rs `step`),
 /// and a new run isn't started beside one (`Overlap::Skip`).
@@ -2197,6 +2225,43 @@ mod tests {
         let ran = RunRecord { at: now - 10, outcome: Outcome::Sent, ..RunRecord::default() };
         let runs = Runs { of: [("s-1".to_string(), track(vec![dropped.clone(), ran])), ("b-1".to_string(), track(vec![RunRecord { at: now - 3 * crate::util::DAY_MS, ..dropped }]))].into(), ..Runs::default() };
         assert!(dropped_notices(&file, &runs, now).is_empty());
+    }
+
+    /// A watch whose looks fail says so on its row from the first, with when it really looks next,
+    /// and in a notice once they've failed for an hour, until one works.
+    #[test]
+    fn a_watch_that_keeps_failing_is_told_after_an_hour() {
+        let z = rule::tests::Fake::utc();
+        let start = rule::tests::ms(&z, 2026, 10, 20, 11, 22);
+        let min = 60_000;
+        let mail = Schedule { id: "s-1".into(), name: "New mail".into(), when: When::Watch { command: "./mail".into(), every: "1m".into(), mode: WatchMode::Lines }, ..Schedule::default() };
+        let failed = |mins: &[i64]| mins.iter().fold(None, |last: Option<Check>, m| Some(Check::failed(start + m * min, "Signed out.".into(), last.as_ref())));
+        let item = |s: &Schedule, check: Option<Check>, now: i64| {
+            let runs = Runs { of: [(s.id.clone(), Track { armed_at: 1, check, ..Track::default() })].into(), ..Runs::default() };
+            items(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &Board::default(), &Config::default(), now, &z).remove(0)
+        };
+        let told = |s: &Schedule, check: Option<Check>, now: i64| failing_notices(&[item(s, check, now)], now, &z);
+
+        let soon = failed(&[0, 2, 6, 14, 30]);
+        assert_eq!(soon.as_ref().map(|c| (c.failures, c.since)), Some((5, Some(start))));
+        assert!(told(&mail, soon.clone(), start + 59 * min).is_empty());
+        assert_eq!(item(&mail, soon, start + 31 * min).next_at, Some(start + 62 * min), "it looks less often as it fails");
+        let hour = failed(&[0, 2, 6, 14, 30, 62]);
+        let n = told(&mail, hour.clone(), start + 63 * min);
+        assert_eq!(n.len(), 1);
+        assert_eq!((n[0].key.as_str(), n[0].text.as_str()), ("failing:s-1", "“New mail” hasn't been able to look since 11:22 AM: Signed out."));
+        // Paused, finished, or working again.
+        assert!(told(&Schedule { paused: true, ..mail.clone() }, hour.clone(), start + 63 * min).is_empty());
+        assert!(told(&Schedule { finished_at: Some(start), ..mail.clone() }, hour.clone(), start + 63 * min).is_empty());
+        assert!(told(&mail, Some(Check { at: start + 122 * min, ok: true, ..Check::default() }), start + 123 * min).is_empty());
+        // Once a day: one look that failed is told of once the next has too.
+        assert!(told(&mail, failed(&[0]), start + 600 * min).is_empty());
+        // Failing since before looks said since when: from the last one noted.
+        let old = Check { at: start, ok: false, failures: 22, ..Check::default() };
+        assert_eq!(Check::failed(start + 60 * min, "Signed out.".into(), Some(&old)).since, Some(start));
+        // It went right in between: the count and the time start over.
+        let ok = Check { at: start, ok: true, ..Check::default() };
+        assert_eq!(Check::failed(start + min, String::new(), Some(&ok)), Check { at: start + min, failures: 1, since: Some(start + min), ..Check::default() });
     }
 
     /// A session that holds only another session's message for your OK takes a run where it can go

@@ -2986,7 +2986,8 @@ usage until one goes out.
   only notes what's there. It's told `CODEALONG_SINCE`, when it last looked and the command
   worked, and `CODEALONG_STATE_DIR`, a folder of its own, and when it wakes a bot
   `CODEALONG_BOT_DIR`, the bot's own folder (its *Only if* check is told the same). One that fails
-  looks less often, up to once an hour, and its panel says why.
+  looks less often, up to once an hour. Its row says *Last look failed* and its panel why, and once
+  every look has failed for an hour a notice does too, until one works again.
 - *On the board*: a PR merges, a PR's checks fail at a commit (in one repo, or yours only), or a
   todo is ready to start (with a label, by its name). Only what happens after the schedule is made
   is run for. A session started for a ready todo is linked to it and told it, as Start session
