@@ -1178,14 +1178,15 @@ impl crate::harness::Starting for Antigravity {
 }
 
 impl crate::harness::Accounts for Antigravity {
-    /// The sign-in is mirrored in `antigravity-oauth-token`, in the keychain, or from before in
-    /// `jetski-standalone-oauth-token`; no keychain secret is read here.
+    /// The sign-in is in the keychain or mirrored in a token file (`usage::UNIFIED`,
+    /// `usage::EARLIER`), or from before in `jetski-standalone-oauth-token`; no keychain secret is
+    /// read here.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
         signed_in_info(home)
     }
 
-    /// Reads the signed-in email from `antigravity-oauth-token` alone, without touching the OS
-    /// keychain.
+    /// Reads the signed-in email from the current sign-in's token file alone, without touching the
+    /// OS keychain.
     fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
         crate::signin::local_email(local_oauth_email(&account.home_path()))
     }

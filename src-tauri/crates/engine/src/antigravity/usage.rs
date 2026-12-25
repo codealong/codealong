@@ -6,12 +6,33 @@ use crate::config::AccountCfg;
 
 /* ---- The sign-in and plan usage ---- */
 
-/// Where `agy` 1.3.4 keeps the sign-in it shares with the app, in the login keychain.
+/// The keychain service `agy` keeps its sign-in under, whichever of `UNIFIED` and `EARLIER` it is.
 const KEYCHAIN_SERVICE: &str = "gemini";
-const KEYCHAIN_ACCOUNT: &str = "antigravity";
-/// The file store `agy`'s `compositeTokenStorage` mirrors its sign-in into inside its folder (and
-/// falls back to when the keychain is unavailable or the token exceeds its size limit).
-const OAUTH_TOKEN_FILE: &str = "antigravity-oauth-token";
+
+/// One of the sign-ins `agy` may have: the login keychain's account for it, and the file inside
+/// `agy`'s folder that its `compositeTokenStorage` mirrors it into (and falls back to when the
+/// keychain is unavailable or the token exceeds its size limit). Both hold the same `StoredToken`.
+#[derive(Debug, PartialEq)]
+struct SignInStore {
+    keychain: &'static str,
+    file: &'static str,
+}
+
+/// What signing in with `agy` 1.6 keeps ("unified"), in place of the earlier one.
+const UNIFIED: SignInStore = SignInStore { keychain: "antigravity-unified", file: "antigravity-oauth-token-unified" };
+/// What one signed in before then (1.3.4 on) keeps, and a newer `agy` goes on with until it signs
+/// in again.
+const EARLIER: SignInStore = SignInStore { keychain: "antigravity", file: "antigravity-oauth-token" };
+/// The empty file, beside the folders under ~/.gemini, that tells `agy` 1.6 which it's on: with
+/// it, it reads `UNIFIED` alone, and without it `EARLIER` alone (1.6.4, 2026-12-25).
+const UNIFIED_MARK: &str = "antigravity-unified-session";
+
+/// Both sign-ins, the one the current `agy` keeps up to date first.
+fn stores(home: &Path) -> [SignInStore; 2] {
+    let unified = home.parent().is_some_and(|p| p.join(UNIFIED_MARK).is_file());
+    if unified { [UNIFIED, EARLIER] } else { [EARLIER, UNIFIED] }
+}
+
 /// The token file, beside the folders under ~/.gemini, that the sign-in was before `agy` moved
 /// it into the keychain.
 const TOKEN_FILE: &str = "jetski-standalone-oauth-token";
@@ -21,18 +42,18 @@ const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// waits for a sign-in in the browser rather than exit.
 const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn has_keychain() -> bool {
-    crate::os::current() == crate::os::Os::MacOs && crate::os::secrets::keychain_has(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)
+fn has_keychain(account: &str) -> bool {
+    crate::os::current() == crate::os::Os::MacOs && crate::os::secrets::keychain_has(KEYCHAIN_SERVICE, account, KEYCHAIN_TIMEOUT)
 }
 
-fn read_keychain() -> Option<String> {
+fn read_keychain(account: &str) -> Option<String> {
     (crate::os::current() == crate::os::Os::MacOs)
-        .then(|| crate::os::secrets::keychain_read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT))
+        .then(|| crate::os::secrets::keychain_read(KEYCHAIN_SERVICE, account, KEYCHAIN_TIMEOUT))
         .flatten()
 }
 
 /// Decodes a `StoredToken` blob from either go-keyring (`go-keyring-base64:` / `-encoded:` hex)
-/// or a plain JSON token file (`antigravity-oauth-token`, `jetski-standalone-oauth-token`).
+/// or a plain JSON token file (`SignInStore::file`, `jetski-standalone-oauth-token`).
 pub(super) fn decode_token_blob(raw: &str) -> Option<Value> {
     let raw = raw.trim();
     let bytes = match (raw.strip_prefix("go-keyring-base64:"), raw.strip_prefix("go-keyring-encoded:")) {
@@ -56,13 +77,13 @@ pub(super) fn token_email(v: &Value) -> Option<String> {
     claims.get("email").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// The active `antigravity-oauth-token` mirror inside `home`'s folders (preferring the most
-/// recently modified one, breaking ties toward the CLI folder).
-fn oauth_token_file(home: &Path) -> Option<PathBuf> {
+/// The active mirror of a sign-in inside `home`'s folders (preferring the most recently modified
+/// one, breaking ties toward the CLI folder).
+fn oauth_token_file(home: &Path, store: &SignInStore) -> Option<PathBuf> {
     folders(home)
         .into_iter()
         .filter_map(|f| {
-            let p = f.path.join(OAUTH_TOKEN_FILE);
+            let p = f.path.join(store.file);
             p.is_file().then(|| (crate::util::mtime_ms(&p).unwrap_or(0), f.cli, p))
         })
         .max_by_key(|(mtime, cli, _)| (*mtime, *cli))
@@ -78,10 +99,12 @@ fn read_file_email(path: &Path) -> Option<String> {
     token_email(&decode_token_blob(&raw)?)
 }
 
-/// The signed-in email from `antigravity-oauth-token` alone: fast, keychain-free, and never reads
-/// a potentially stale legacy `jetski-standalone-oauth-token`.
+/// The signed-in email from the current sign-in's mirror alone: fast, keychain-free, and never
+/// reads a potentially stale file, the legacy `jetski-standalone-oauth-token` or the mirror of a
+/// sign-in `agy` no longer goes by.
 pub(super) fn local_oauth_email(home: &Path) -> Option<String> {
-    read_file_email(&oauth_token_file(home)?)
+    let [current, _] = stores(home);
+    read_file_email(&oauth_token_file(home, &current)?)
 }
 
 /// Whether the account kept in `home` is signed in, and its email when a local token file says so
@@ -90,12 +113,14 @@ pub(super) fn signed_in_info(home: &Path) -> (bool, Option<String>) {
     signed_in_info_with(home, has_keychain)
 }
 
-fn signed_in_info_with(home: &Path, keychain_present: impl FnOnce() -> bool) -> (bool, Option<String>) {
-    if let Some(path) = oauth_token_file(home) {
-        return (true, read_file_email(&path));
-    }
-    if keychain_present() {
-        return (true, None);
+fn signed_in_info_with(home: &Path, keychain_has: impl Fn(&str) -> bool) -> (bool, Option<String>) {
+    for store in stores(home) {
+        if let Some(path) = oauth_token_file(home, &store) {
+            return (true, read_file_email(&path));
+        }
+        if keychain_has(store.keychain) {
+            return (true, None);
+        }
     }
     if let Some(legacy) = legacy_token_file(home) {
         return (true, read_file_email(&legacy));
@@ -103,27 +128,23 @@ fn signed_in_info_with(home: &Path, keychain_present: impl FnOnce() -> bool) -> 
     (false, None)
 }
 
-/// Whether the account kept in `home` is signed in: the token file is there, or the keychain
-/// holds the sign-in. Reads no secret.
-pub(super) fn signed_in(home: &Path) -> bool {
-    oauth_token_file(home).is_some() || legacy_token_file(home).is_some() || has_keychain()
-}
-
-/// The signed-in email for an accepted usage reading: prefers the local `antigravity-oauth-token`
-/// mirror, then the keychain, and falls back to the legacy file only when neither exists.
+/// The signed-in email for an accepted usage reading: the current sign-in's, from its local mirror
+/// or else the keychain, then the other's, and the legacy file's only when neither exists.
 fn usage_email(home: &Path) -> Option<String> {
     usage_email_with(home, read_keychain)
 }
 
-fn usage_email_with(home: &Path, keychain: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(path) = oauth_token_file(home) {
-        if let Some(email) = read_file_email(&path) {
+fn usage_email_with(home: &Path, keychain: impl Fn(&str) -> Option<String>) -> Option<String> {
+    for store in stores(home) {
+        let file = oauth_token_file(home, &store);
+        if let Some(email) = file.as_deref().and_then(read_file_email) {
             return Some(email);
         }
-        return keychain().as_deref().and_then(decode_token_blob).as_ref().and_then(token_email);
-    }
-    if let Some(raw) = keychain() {
-        return decode_token_blob(&raw).as_ref().and_then(token_email);
+        let kept = keychain(store.keychain);
+        // This is the sign-in: one that doesn't say whose it is mustn't be given another's email.
+        if file.is_some() || kept.is_some() {
+            return kept.as_deref().and_then(decode_token_blob).as_ref().and_then(token_email);
+        }
     }
     legacy_token_file(home).as_deref().and_then(read_file_email)
 }
@@ -141,7 +162,7 @@ pub(super) fn usage_log() -> PathBuf {
 pub fn read_usage(account: &AccountCfg, now: i64) -> crate::model::Usage {
     let mut u = crate::model::Usage { loading: false, ..crate::usage::loading(account) };
     let cli = cli_command(account);
-    if !signed_in(&account.home_path()) {
+    if !signed_in_info(&account.home_path()).0 {
         u.error = Some(format!("Not signed in: run {} once to sign in", code(cli)));
         u.needs_sign_in = true;
         return u;
@@ -254,9 +275,14 @@ fn telemetry_agent() -> String {
 
 /// The access token in the keychain's sign-in, which `agy` refreshes as it runs (Codealong
 /// never does, and never writes the item): go-keyring's `go-keyring-base64:` (or `-encoded:`,
-/// hex) and JSON `{token: {access_token, expiry}, …}`. None when it's missing or has expired.
-pub(super) fn access_token() -> Option<Result<String, &'static str>> {
-    let raw = read_keychain()?;
+/// hex) and JSON `{token: {access_token, expiry}, …}`. None when it's missing, an error when it has
+/// expired. It's the current sign-in's (`stores`), or the other's when that's the only one there.
+pub(super) fn access_token(home: &Path) -> Option<Result<String, &'static str>> {
+    access_token_with(home, read_keychain)
+}
+
+fn access_token_with(home: &Path, keychain: impl Fn(&str) -> Option<String>) -> Option<Result<String, &'static str>> {
+    let raw = stores(home).iter().find_map(|store| keychain(store.keychain))?;
     let v = decode_token_blob(&raw)?;
     let token = v.pointer("/token/access_token").and_then(Value::as_str).filter(|t| !t.is_empty())?;
     let expired = v.pointer("/token/expiry").and_then(Value::as_str).and_then(parse_rfc3339_ms).is_some_and(|t| t <= crate::util::now_ms() + 60_000);
@@ -289,7 +315,7 @@ pub(super) fn telemetry_training(account: &AccountCfg, v: &Value) -> crate::trai
 pub(super) fn read_telemetry(account: &AccountCfg) -> crate::training::Training {
     use crate::training::Training;
     let cli = cli_command(account);
-    match access_token() {
+    match access_token(&account.home_path()) {
         None => Training::unknown(account, format!("Not signed in: run {} once to sign in.", code(cli))),
         Some(Err(_)) => Training::unknown(account, format!("Its sign-in needs refreshing, which {} does as it runs.", code(cli))),
         Some(Ok(token)) => match cloud_code(&token, "fetchUserInfo", &serde_json::json!({})) {
@@ -301,7 +327,7 @@ pub(super) fn read_telemetry(account: &AccountCfg) -> crate::training::Training 
 
 pub(super) fn stop_telemetry(account: &AccountCfg) -> anyhow::Result<()> {
     let cli = cli_command(account);
-    let token = match access_token() {
+    let token = match access_token(&account.home_path()) {
         Some(Ok(t)) => t,
         Some(Err(_)) => anyhow::bail!("{}'s sign-in needs refreshing: run {} once, then try again.", account.name, code(cli)),
         None => anyhow::bail!("{} isn't signed in: run {} once to sign in.", account.name, code(cli)),
@@ -417,10 +443,10 @@ mod tests {
 
         // A stale legacy token beside the folders must not win over the active mirror.
         std::fs::write(root.join(TOKEN_FILE), json!({ "id_token": fake_jwt(&json!({ "email": "stale@example.com" })) }).to_string()).unwrap();
-        std::fs::write(cli_dir.join(OAUTH_TOKEN_FILE), json!({ "id_token_email": "active@example.com" }).to_string()).unwrap();
+        std::fs::write(cli_dir.join(EARLIER.file), json!({ "id_token_email": "active@example.com" }).to_string()).unwrap();
 
         // `signed_in_info_with` should never need to touch the keychain once `antigravity-oauth-token` exists.
-        assert_eq!(signed_in_info_with(&app_dir, || panic!("should not check keychain")), (true, Some("active@example.com".into())));
+        assert_eq!(signed_in_info_with(&app_dir, |_| panic!("should not check keychain")), (true, Some("active@example.com".into())));
 
         // `Adapter::local_sign_in` reads the same active file and never touches the keychain.
         let local = super::super::Antigravity.local_sign_in(&antigravity_account(&app_dir)).expect("local sign-in");
@@ -445,16 +471,16 @@ mod tests {
 
         // With keychain present, `signed_in_info` reports signed in without reading a secret or
         // trusting the stale legacy file.
-        assert_eq!(signed_in_info_with(&app_dir, || true), (true, None));
+        assert_eq!(signed_in_info_with(&app_dir, |_| true), (true, None));
         // Without keychain, the legacy file is the only sign-in.
-        assert_eq!(signed_in_info_with(&app_dir, || false), (true, Some("stale@example.com".into())));
+        assert_eq!(signed_in_info_with(&app_dir, |_| false), (true, Some("stale@example.com".into())));
 
         // In `read_usage`, the keychain takes priority over the legacy file.
         let kc_json = json!({ "id_token_email": "keychain@example.com" }).to_string();
         let kc_blob = format!("go-keyring-base64:{}", data_encoding::BASE64.encode(kc_json.as_bytes()));
-        assert_eq!(usage_email_with(&app_dir, || Some(kc_blob)).as_deref(), Some("keychain@example.com"));
+        assert_eq!(usage_email_with(&app_dir, |_| Some(kc_blob.clone())).as_deref(), Some("keychain@example.com"));
         // Without keychain, `usage_email` falls back to the legacy JWT.
-        assert_eq!(usage_email_with(&app_dir, || None).as_deref(), Some("stale@example.com"));
+        assert_eq!(usage_email_with(&app_dir, |_| None).as_deref(), Some("stale@example.com"));
     }
 
     #[test]
@@ -462,8 +488,103 @@ mod tests {
         let root = crate::store::test_dir("antigravity-signed-out");
         let app_dir = root.join(APP_DIR);
         std::fs::create_dir_all(&app_dir).unwrap();
-        assert_eq!(signed_in_info_with(&app_dir, || false), (false, None));
-        assert_eq!(usage_email_with(&app_dir, || None), None);
+        assert_eq!(signed_in_info_with(&app_dir, |_| false), (false, None));
+        assert_eq!(usage_email_with(&app_dir, |_| None), None);
+    }
+
+    /// A made-up `~/.gemini` with both folders in it, and the mark of `agy` 1.6's sign-in when
+    /// it's `unified`: its root and the app's folder.
+    fn gemini_home(tag: &str, unified: bool) -> (PathBuf, PathBuf) {
+        let root = crate::store::test_dir(tag);
+        let app_dir = root.join(APP_DIR);
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(root.join(CLI_DIR)).unwrap();
+        if unified {
+            std::fs::write(root.join(UNIFIED_MARK), "").unwrap();
+        }
+        (root, app_dir)
+    }
+
+    /// A keychain item as `agy` 1.6.4 writes one: go-keyring's base64 of the `StoredToken`, the
+    /// earlier item's fields and `unified`.
+    fn keychain_item(name: &str, unified: bool) -> String {
+        let mut v = json!({
+            "token": { "access_token": format!("{name}-token"), "token_type": "Bearer", "refresh_token": "r", "expiry": "2999-01-01T00:00:00.000000-08:00" },
+            "auth_method": "consumer",
+            "id_token_email": format!("{name}@example.com"),
+        });
+        if unified {
+            v["unified"] = json!(true);
+        }
+        format!("go-keyring-base64:{}", data_encoding::BASE64.encode(v.to_string().as_bytes()))
+    }
+
+    /// Resets the thread-local process stand-in even if an assertion fails.
+    struct StandInReset;
+    impl Drop for StandInReset {
+        fn drop(&mut self) {
+            procs::stand_in::set(None);
+        }
+    }
+
+    /// Stands in for `security` on a Mac whose keychain holds `items`, by account.
+    fn keychain_holding(items: &[(&'static str, String)]) -> StandInReset {
+        let items: HashMap<&'static str, String> = items.iter().cloned().collect();
+        procs::stand_in::set(Some(Box::new(move |program, args, _, _| {
+            assert_eq!(program, "/usr/bin/security");
+            assert!(args.windows(2).any(|w| w == ["-s", "gemini"]), "{args:?}");
+            let account = args.iter().position(|a| *a == "-a").map(|i| args[i + 1]).unwrap();
+            let item = items.get(account).ok_or_else(|| anyhow::anyhow!("exit 44"))?;
+            Ok(if args.contains(&"-w") { format!("{item}\n") } else { "keychain: login\n".into() })
+        })));
+        StandInReset
+    }
+
+    /// A Mac first signed in with `agy` 1.6 has the unified item and no token file at all, and one
+    /// signed in before has the earlier item: either is the sign-in for everything that reads it.
+    #[test]
+    fn either_keychain_item_alone_is_the_sign_in() {
+        for (tag, store, unified) in [("antigravity-kc-unified", UNIFIED, true), ("antigravity-kc-unmarked", UNIFIED, false), ("antigravity-kc-earlier", EARLIER, false)] {
+            let (_, app_dir) = gemini_home(tag, unified);
+            let _reset = keychain_holding(&[(store.keychain, keychain_item("ada", store == UNIFIED))]);
+            crate::os::as_if(crate::os::Os::MacOs, || {
+                assert_eq!(super::super::Antigravity.signed_in(&app_dir), (true, None), "{tag}");
+                assert_eq!(usage_email(&app_dir).as_deref(), Some("ada@example.com"), "{tag}");
+                assert_eq!(access_token(&app_dir), Some(Ok("ada-token".into())), "{tag}");
+            });
+        }
+    }
+
+    /// With both items there, the one read is the one `agy` goes by, which its mark says.
+    #[test]
+    fn of_two_keychain_items_the_one_agy_goes_by_is_read() {
+        for (tag, unified, who) in [("antigravity-both-unified", true, "new"), ("antigravity-both-earlier", false, "old")] {
+            let (_, app_dir) = gemini_home(tag, unified);
+            let read = |account: &str| Some(if account == UNIFIED.keychain { keychain_item("new", true) } else { keychain_item("old", false) });
+            assert_eq!(usage_email_with(&app_dir, read), Some(format!("{who}@example.com")));
+            assert_eq!(access_token_with(&app_dir, read), Some(Ok(format!("{who}-token"))));
+        }
+    }
+
+    /// Files left by a sign-in from before don't name the account over a live unified item, and
+    /// the unified sign-in's own mirror, which `agy` falls back to without a keychain, does.
+    #[test]
+    fn files_of_an_earlier_sign_in_dont_win_over_the_unified_one() {
+        let (root, app_dir) = gemini_home("antigravity-unified-stale-files", true);
+        let cli_dir = root.join(CLI_DIR);
+        std::fs::write(root.join(TOKEN_FILE), json!({ "id_token": fake_jwt(&json!({ "email": "stale@example.com" })) }).to_string()).unwrap();
+        std::fs::write(cli_dir.join(EARLIER.file), json!({ "id_token_email": "stale@example.com" }).to_string()).unwrap();
+        let account = antigravity_account(&app_dir);
+
+        let has = |account: &str| account == UNIFIED.keychain;
+        assert_eq!(signed_in_info_with(&app_dir, has), (true, None));
+        assert_eq!(usage_email_with(&app_dir, |a| has(a).then(|| keychain_item("ada", true))).as_deref(), Some("ada@example.com"));
+        assert!(super::super::Antigravity.local_sign_in(&account).is_none());
+
+        std::fs::write(cli_dir.join(UNIFIED.file), json!({ "id_token_email": "ada@example.com", "unified": true }).to_string()).unwrap();
+        assert_eq!(signed_in_info_with(&app_dir, |_| panic!("should not check keychain")), (true, Some("ada@example.com".into())));
+        assert_eq!(usage_email_with(&app_dir, |_| panic!("should not read keychain")).as_deref(), Some("ada@example.com"));
+        assert_eq!(super::super::Antigravity.local_sign_in(&account).expect("local sign-in").identity, "ada@example.com");
     }
 }
 
