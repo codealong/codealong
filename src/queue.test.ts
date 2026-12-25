@@ -225,6 +225,44 @@ describe('the queue’s order', () => {
     expect(keys(leftAfter([A, C, { key: 'T', since: 150, waits: 'due' }], 'C', none, stack, null, 100))).toEqual(['A', 'T']);
   });
 
+  it('doesn’t come back to one you skipped for what came since, the latest first', () => {
+    const stack = asQueued(READS, { newest_first: true });
+    const at = (key: string, since: number): Row => ({ key, since, waits: 'unread' });
+    const [old, mid, top] = [at('old', 10), at('mid', 20), at('top', 30)];
+    // On mid, with top skipped to get there, New comes: it's next, then on past mid to old, and
+    // round to the ones skipped, the first skipped first.
+    const past = new Map([['top', { since: 30, at: 100 }], ['mid', { since: 20, at: 160 }]]);
+    const now = [old, mid, top, at('New', 150)];
+    expect(keys(leftAfter(now, 'mid', none, stack, null, 110, new Map([['top', { since: 30, at: 100 }]])))).toEqual(['New', 'old', 'top']);
+    expect(keys(leftAfter(now, 'New', none, stack, null, 160, past))).toEqual(['old', 'top', 'mid']);
+    // Back is the one you came from.
+    const view = { ...card(at('New', 150), now), reads: stack, came: 160, passed: past };
+    expect(stepTo('back', view, 'New', none)?.key).toBe('mid');
+    // One skipped that waits on you anew, or is moved to the top, isn't one you went past.
+    expect(keys(leftAfter([old, at('mid', 170), top, at('New', 150)], 'New', none, stack, null, 160, past))).toEqual(['mid', 'old', 'top']);
+    expect(keys(leftAfter([old, { ...mid, raised: { at: 170 } }, top, at('New', 150)], 'New', none, stack, null, 160, past))).toEqual(['mid', 'old', 'top']);
+    // The longest first, what comes joins the end, so the order alone says where you've been.
+    expect(keys(leftAfter(now, 'New', none, READS, null, 160, past))).toEqual(['old', 'mid', 'top']);
+  });
+
+  it('keeps what a step goes past, and lets go of one gone back to', () => {
+    const view = { ...card(A), passed: new Map([['C', { since: 30, at: 5 }]]) };
+    const on = keyStep(view, none, 'next', NOW);
+    expect([on.to?.key, [...(on.passed ?? [])]]).toEqual(['B', [['C', { since: 30, at: 5 }], ['A', { since: 10, at: NOW }]]]);
+    expect([...(keyStep({ ...card(D), passed: on.passed }, none, 'back', NOW).passed ?? [])].map(([k]) => k)).toEqual(['A']);
+    // Dealt with isn't gone past, and a step along the window's own list starts anew.
+    expect(answered(view, none, 'A', 'sent.', NOW).passed).toBe(view.passed);
+    expect(keyStep(view, none, 'down', NOW).passed).toBeUndefined();
+  });
+
+  it('goes on from where an answered one stood in the direction as it is now', () => {
+    // C was answered while the longest wait went first; since, the latest does.
+    const stack = asQueued(READS, { newest_first: true });
+    const E: Row = { key: 'E', since: 20, waits: 'unread' };
+    expect(keys(leftAfter([D, E], 'C', none, stack, placeOf(C, READS)))).toEqual(['E', 'D']);
+    expect(keys(leftAfter([D, E], 'C', none, READS, placeOf(C, stack)))).toEqual(['D', 'E']);
+  });
+
   it('reads your order as the engine does: each kind once, ready todos last, and sessions always in it', () => {
     expect(queueKinds()).toEqual(WAITS);
     expect(queueKinds(null)).toBe(queueKinds());

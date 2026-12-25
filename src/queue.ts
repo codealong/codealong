@@ -16,6 +16,11 @@ import type { QueueCfg, Raised, Status } from './types';
  *  to show an answer, and an allowed tool call isn't shown ahead of it. */
 export type Handled = Map<string, number>;
 
+/** The ones you went past by hand (Next, which deals with nothing) on the way to the one shown, by
+ *  key, the first gone past first: when each had begun to wait, and when you went past it. Picking
+ *  one yourself starts it anew. `leftAfter` goes by it where the latest goes first. */
+export type Passed = ReadonlyMap<string, { since: number; at: number }>;
+
 /** What a row waits on you as, in the order the queue goes to them unless you put them in
  *  another (`[queue] order`, `queueKinds`): a session that needs you, a PR waiting on your
  *  review, a PR of yours waiting on you to merge it (`PrItem.waitsToMerge`), a todo due
@@ -158,7 +163,22 @@ export type PlaceReads<T> = Pick<Reads<T>, 'keyOf' | 'sinceOf' | 'waitsOf' | 'ra
 export function placeOf<T>(row: T, reads: PlaceReads<T>): Place {
   const waits = reads.waitsOf(row);
   const first = !!reads.firstOf?.(row);
-  return { key: reads.keyOf(row), waits, rank: rankIn(waits, first, reads.order), since: reads.sinceOf(row), raised: reads.raisedOf(row), first, finished: reads.finishedOf(row), order: reads.orderOf?.(row), newest: reads.newestFirst && BY_WAIT.includes(waits) };
+  return { key: reads.keyOf(row), waits, rank: rankIn(waits, first, reads.order), since: reads.sinceOf(row), raised: reads.raisedOf(row), first, finished: reads.finishedOf(row), order: reads.orderOf?.(row), newest: newestIn(waits, reads) };
+}
+
+/** Whether what waits as `waits` goes the latest first (`Place.newest`). */
+const newestIn = (waits: Waits, reads: Pick<Reads<never>, 'newestFirst'>) => reads.newestFirst && BY_WAIT.includes(waits);
+
+/** `rows` with the ones you went past (`Passed`) after the rest, the one gone past first the first
+ *  of them. */
+function roundLast<R extends { at: Place }>(rows: R[], passed?: Passed): R[] {
+  if (!passed?.size) return rows;
+  const turn = new Map([...passed.keys()].map((key, i) => [key, i]));
+  const past = ({ at }: R) => {
+    const went = passed.get(at.key);
+    return !!went && at.since <= went.since && (at.raised?.at ?? 0) <= went.at;
+  };
+  return [...rows.filter((r) => !past(r)), ...rows.filter(past).sort((a, b) => turn.get(a.at.key)! - turn.get(b.at.key)!)];
 }
 
 /** Where a kind comes in `order` (the default without one): a review whose repo puts reviews
@@ -207,13 +227,15 @@ export function inQueueOrder<T>(rows: T[], reads: PlaceReads<T>): T[] {
  * the top since the window came to `key` (`came`) goes first, though it's ahead of where you are:
  * you haven't passed it. One moved there before, which you went past, comes round as a skipped
  * one does, so skipping from one moved to the top to another never comes back round to the first.
- * The latest first (`Place.newest`), one that came to wait since you came to `key` goes in there too:
- * it's the next to go to, and would come round last of all otherwise.
+ * The latest first (`Reads.newestFirst`), one that came to wait since you came to `key` goes in there
+ * too: it's the next to go to, and would come round last of all otherwise. Gone on to, it stands
+ * ahead of the ones you'd skipped to get there, so those (`passed`) come after everything else, the
+ * one skipped first the first to come round, until each waits on you anew or is moved to the top.
  */
-export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: PlaceReads<T>, was?: Place | null, came?: number): T[] {
+export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: PlaceReads<T>, was?: Place | null, came?: number, passed?: Passed): T[] {
   const rows = inQueueOrder(queue, reads).map((row) => ({ row, at: placeOf(row, reads) }));
   // Where one no longer listed stood goes by the order as it is now: it may have changed since.
-  const from = rows.find((r) => r.at.key === key)?.at ?? (was?.key === key ? { ...was, rank: rankIn(was.waits, !!was.first, reads.order) } : null);
+  const from = rows.find((r) => r.at.key === key)?.at ?? (was?.key === key ? { ...was, rank: rankIn(was.waits, !!was.first, reads.order), newest: newestIn(was.waits, reads) } : null);
   const i = from ? rows.findIndex((r) => byPlace(r.at, from) > 0) : 0;
   const at = i < 0 ? rows.length : i;
   const fresh = ({ at }: { at: Place }) => came != null && ((at.raised != null && at.raised.at > came) || (!!at.newest && at.since > came));
@@ -223,7 +245,7 @@ export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: P
   const ahead = [...before.filter(fresh), ...rows.slice(at)].sort((a, b) => byPlace(a.at, b.at));
   // The todos ready to start come after everything else that waits, however far round: they're
   // there to pick up once nothing does, not ahead of one you skipped past.
-  const wrapped = [...ahead, ...before.filter((r) => !fresh(r))];
+  const wrapped = roundLast([...ahead, ...before.filter((r) => !fresh(r))], reads.newestFirst ? passed : undefined);
   const ready = (r: { at: Place }) => r.at.waits === 'ready';
   const order = [...wrapped.filter((r) => !ready(r)), ...wrapped.filter(ready)];
   return order
@@ -283,8 +305,8 @@ export function waits<T>(waiting: T[], key: string, keyOf: (row: T) => string): 
 /** Where `next` and `back` go from the session `key`: the first of what's left after it, or the
  *  last, which is the one before it. None with nothing else waiting. From a session that doesn't
  *  wait itself, `next` is the first that does. */
-export function stepTo<T>(action: 'next' | 'back', view: Pick<QueueView<T>, 'waiting' | 'reads' | 'was' | 'came'>, key: string, handled: Handled): T | null {
-  const left = leftAfter(view.waiting, key, handled, view.reads, view.was, view.came);
+export function stepTo<T>(action: 'next' | 'back', view: Pick<QueueView<T>, 'waiting' | 'reads' | 'was' | 'came' | 'passed'>, key: string, handled: Handled): T | null {
+  const left = leftAfter(view.waiting, key, handled, view.reads, view.was, view.came, view.passed);
   if (action === 'next') return left[0] ?? null;
   // Back is the last of what waits, the ready todos (last of all) only with nothing else.
   return [...left].reverse().find((r) => view.reads.waitsOf(r) !== 'ready') ?? left[left.length - 1] ?? null;
@@ -365,6 +387,8 @@ export interface QueueView<T> {
    *  first, one that came to wait since) goes next
    *  (`leftAfter`). */
   came?: number;
+  /** The ones you went past to get to it (`leftAfter`). */
+  passed?: Passed;
   /** Everything ⌥↑ ⌥↓ step along, the running ones too. Without it those keys are the window's
    *  own: the main window's arrows move along its list in every view, not only in Sessions. */
   along?: T[];
@@ -397,6 +421,9 @@ export interface Step<T> {
   words?: string | null;
   /** What's been dealt with, after the step. */
   handled: Handled;
+  /** What's been gone past, after the step. Left out by one along the window's own list, from
+   *  which it starts anew. */
+  passed?: Passed;
 }
 
 /** What a key comes to. */
@@ -418,7 +445,7 @@ function dealt<T>(view: QueueView<T>, handled: Handled, s: Shown, done: string, 
   const after = new Map(handled).set(s.key, s.since ?? now);
   const to = stepTo('next', view, s.key, after);
   const words = wentWords(s.title, done);
-  return to ? { went: 'on', to, words, handled: after } : { went: 'last', words, handled: after };
+  return to ? { went: 'on', to, words, handled: after, passed: view.passed } : { went: 'last', words, handled: after };
 }
 
 /**
@@ -458,12 +485,20 @@ export function keyStep<T>(view: QueueView<T>, handled: Handled, action: QueueAc
   if (action === 'historyBack' || action === 'historyForward') return view.travels ? { taken: true, went: 'stay', handled, travel: action === 'historyBack' ? 'back' : 'forward' } : no;
   if (!s) return no;
   /** A step by hand: nothing is dealt with, and the strip takes back what it said. */
-  const hand = (to: T | null): KeyStep<T> => (to ? { taken: true, went: 'on', to, words: null, handled } : { taken: true, went: 'last', handled });
-  if (action === 'next' || action === 'back') return hand(stepTo(action, view, s.key, handled));
+  const hand = (to: T | null, passed?: Passed): KeyStep<T> => (to ? { taken: true, went: 'on', to, words: null, handled, passed } : { taken: true, went: 'last', handled });
+  /** The ones gone past without `key`. */
+  const without = (key: string) => new Map([...(view.passed ?? [])].filter(([k]) => k !== key));
+  /** On to the next, past this one, the last gone past however often it was. */
+  const skip = () => hand(stepTo('next', view, s.key, handled), without(s.key).set(s.key, { since: s.since ?? now, at: now }));
+  if (action === 'next') return skip();
+  if (action === 'back') {
+    const to = stepTo('back', view, s.key, handled);
+    return hand(to, to ? without(view.reads.keyOf(to)) : undefined);
+  }
   if (action === 'seen') {
     if (s.asides && view.marksSeen) return { ...left(view, handled, s.key, 'set aside', now), taken: true, setAside: s.key };
     const does = s.skipsOnSeen ? 'skip' : seenStep(s.seenable, waits(view.waiting, s.key, view.reads.keyOf));
-    if (does === 'skip') return hand(stepTo('next', view, s.key, handled));
+    if (does === 'skip') return skip();
     if (does === 'stay' || !view.marksSeen) return no;
     return { ...left(view, handled, s.key, 'marked seen', now), taken: true, markSeen: s.key };
   }
@@ -486,5 +521,5 @@ export function firstLeft<T>(view: Pick<QueueView<T>, 'waiting' | 'reads'>, hand
  *  and whether it's one of those waiting itself. */
 export function standing<T>(view: QueueView<T>, handled: Handled): { left: T[]; waiting: boolean } | null {
   const s = view.shown;
-  return s ? { left: leftAfter(view.waiting, s.key, handled, view.reads, view.was, view.came), waiting: waits(view.waiting, s.key, view.reads.keyOf) } : null;
+  return s ? { left: leftAfter(view.waiting, s.key, handled, view.reads, view.was, view.came, view.passed), waiting: waits(view.waiting, s.key, view.reads.keyOf) } : null;
 }

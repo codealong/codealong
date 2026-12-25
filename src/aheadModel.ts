@@ -563,10 +563,12 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
   const recent = leave(feed.recent);
   const snoozed = [...leave(feed.snoozed ?? []), ...snoozing].sort((a, b) => a.snoozedUntil - b.snoozedUntil || a.key.localeCompare(b.key));
   if (!changed) return feed;
-  // As barfeed.rs orders them: by group, the ones moved to the top first, then each a queue, the
-  // longest first, or the latest first where `[queue]` says so of what waits on you.
+  // As barfeed.rs orders them: by group, the ones moved to the top first and the turns that are
+  // only yours to read last, then each a queue, the longest first, or the latest first where
+  // `[queue]` says so of what waits on you.
   const wait = (a: BarItem, b: BarItem) => (feed.queueNewest && a.group !== 'working' ? b.since - a.since : a.since - b.since);
-  items.sort((a, b) => GROUP_RANK.indexOf(a.group) - GROUP_RANK.indexOf(b.group) || byRaise(a.raised, b.raised) || wait(a, b) || a.key.localeCompare(b.key));
+  const finished = (i: BarItem) => Number(i.group === 'unread' && !!i.finished);
+  items.sort((a, b) => GROUP_RANK.indexOf(a.group) - GROUP_RANK.indexOf(b.group) || byRaise(a.raised, b.raised) || finished(a) - finished(b) || wait(a, b) || a.key.localeCompare(b.key));
   const logoStatus = logoOfBar(items, feed.reviews.length > 0);
   return { ...feed, items, recent, snoozed, logoStatus };
 }

@@ -4,6 +4,7 @@ import { act, engine, mountHook, press, settle } from './testing/dom';
 import { useEffect, useState } from 'react';
 import type { Left } from './menus';
 import { setPlatform } from './platform';
+import { asQueued } from './queue';
 import { useSideAnswering } from './side';
 import * as fx from './testing/fixtures';
 import type { Session, Side, Status } from './types';
@@ -52,6 +53,8 @@ interface Opens {
    *  waiting stays, and ⌥↑ ⌥↓ and ⌃- ⌃⇧- are its own. Else a card, as the notch and the waiting
    *  window show one: ⌥↑ ⌥↓ step along its list, and it has a history. */
   main?: boolean;
+  /** The latest to wait goes first (`[queue] newest_first`). */
+  newest?: boolean;
 }
 
 /** A window that shows one session at a time and gives its keys to the queue after its own, as
@@ -69,7 +72,7 @@ function open(opens: Opens) {
     const queue = useWaitingQueue<Row>({
       waiting: rows.filter((r) => WAITS.includes(r.session.status)),
       along: opens.main ? undefined : rows,
-      reads: SESSION_READS,
+      reads: asQueued(SESSION_READS, { newest_first: !!opens.newest }),
       // One the list no longer has still shows until you leave it.
       shown: on ? (at ? shownSession(at.session) : { key: on, title: 'The last one', seenable: false }) : null,
       show: (to) => {
@@ -135,6 +138,28 @@ describe('a window’s way through what waits on you', () => {
     press('Alt+Shift+Up');
     expect(w.on).toBe('Cedar');
     expect(w.shows).toEqual(['Birch', 'Cedar', 'Birch', 'Cedar', 'Dune', 'Cedar']);
+  });
+
+  it('goes to what comes while it’s open, the latest first, then on to the ones not seen yet before the ones skipped', () => {
+    const w = open({ on: 'dune', newest: true, rows: [cedar, dune, row('alder', 'unread', 20)] });
+    const come = (id: string) => w.rows([...w.hook.current.rows, row(id, 'unread', Date.now() + 1_000)]);
+    press('Cmd+]');
+    expect(w.on).toBe('Cedar');
+    come('elm');
+    press('Cmd+]');
+    expect(w.on).toBe('Elm');
+    // Neither Dune nor Cedar, which were skipped to get here: Alder, then round to them.
+    press('Cmd+]');
+    expect(w.on).toBe('Alder');
+    press('Cmd+[');
+    expect(w.on).toBe('Elm');
+    press('Cmd+]');
+    press('Cmd+]');
+    expect(w.on).toBe('Dune');
+    // Picked by hand, it starts anew: on down the list from there.
+    act(() => w.hook.current.setOn(keyOf('elm')));
+    press('Cmd+]');
+    expect(w.on).toBe('Dune');
   });
 
   it('comes round from the last to the ones skipped, and back from the first to the last', () => {

@@ -10,7 +10,7 @@ import { asideAhead } from './ahead';
 import { asideable, seenable, waitsFinished } from './lanes';
 import type { Left } from './menus';
 import * as rules from './queue';
-import type { Handled, Place, QueueAction, QueueView, Reads, Shown, Step, Went } from './queue';
+import type { Handled, Passed, Place, QueueAction, QueueView, Reads, Shown, Step, Went } from './queue';
 import { statusTime } from './quick';
 import { errorText } from './report';
 import { sideAnswering } from './side';
@@ -43,7 +43,7 @@ export const SESSION_READS: Reads<{ session: Session; lane?: Lane }> = {
 
 /** What a window says of itself: its lists and the session shown (queue.ts `QueueView`), and how
  *  it does what the rules ask of it. What it leaves out stays its own. */
-export interface WaitingQueueOptions<T, H = undefined> extends Omit<QueueView<T>, 'travels' | 'marksSeen' | 'was' | 'came'> {
+export interface WaitingQueueOptions<T, H = undefined> extends Omit<QueueView<T>, 'travels' | 'marksSeen' | 'was' | 'came' | 'passed'> {
   /** Shows a row's session in place of the one shown. `how` is whatever the window's own caller
    *  said about the step (the main window: whether the next one's box takes the cursor). */
   show: (row: T, how?: H) => void;
@@ -120,9 +120,16 @@ export function useWaitingQueue<T, H = undefined>(options: WaitingQueueOptions<T
   if (listed) was.current = rules.placeOf(listed, options.reads);
   // When the window came to the session shown (queue.ts `QueueView.came`).
   const came = useRef<{ key: string | null; at: number }>({ key: null, at: 0 });
-  if (came.current.key !== shownKey) came.current = { key: shownKey, at: Date.now() };
+  // The ones gone past to get to it (`QueueView.passed`), and the one the queue went on to last:
+  // any other shown was picked by hand, or nothing is, so they start anew.
+  const passed = useRef<Passed>(new Map());
+  const wentTo = useRef<string | null>(null);
+  if (came.current.key !== shownKey) {
+    came.current = { key: shownKey, at: Date.now() };
+    if (wentTo.current !== shownKey) passed.current = new Map();
+  }
   // The window as of its last render, for a key pressed or an answer that comes in later.
-  const view: QueueView<T> = { ...options, was: was.current, came: came.current.at, travels: !!options.travel, marksSeen: !!options.markSeen };
+  const view: QueueView<T> = { ...options, was: was.current, came: came.current.at, passed: passed.current, travels: !!options.travel, marksSeen: !!options.markSeen };
   const now = useRef({ options, view });
   now.current = { options, view };
 
@@ -138,6 +145,8 @@ export function useWaitingQueue<T, H = undefined>(options: WaitingQueueOptions<T
     const { options: o } = now.current;
     handled.current = step.handled;
     if (step.to !== undefined) {
+      passed.current = step.passed ?? new Map();
+      wentTo.current = o.reads.keyOf(step.to);
       setNote(step.words ? { on: o.reads.keyOf(step.to), text: step.words, error: false } : null);
       o.show(step.to, how);
     } else if (step.went === 'last' && step.words) setEnded(step.words);
@@ -182,6 +191,7 @@ export function useWaitingQueue<T, H = undefined>(options: WaitingQueueOptions<T
   }, []);
   const fresh = useCallback(() => {
     handled.current = new Map();
+    passed.current = new Map();
     setNote(null);
     setEnded(null);
   }, []);
