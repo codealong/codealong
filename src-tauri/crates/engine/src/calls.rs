@@ -816,6 +816,13 @@ calls! {
         github::detail(&repo, number).map_err(words)
     }
 
+    /// A picture a PR's description shows from a file in a repo on GitHub (`url`), which a window
+    /// couldn't load itself: read as `gh` is signed in, and kept here under the name it answers
+    /// (prpictures.rs).
+    fn pr_picture(c, url: String) -> Result<String, String> {
+        crate::prpictures::keep(&url).map_err(words)
+    }
+
     /// What changed on a PR's branch from commit `from` to `to`, for its Changes tab.
     fn pr_since(c, repo: String, from: String, to: String) -> Result<github::Since, String> {
         github::since(&repo, &from, &to).map_err(words)

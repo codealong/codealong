@@ -106,6 +106,7 @@ export interface ServerCommands {
   pr_comment_asks: { args: { title: string; project?: string | null; comments: Array<PrCommentIn> }; result: { [key in string]: number } };
   pr_detail: { args: { repo: string; number: number }; result: GhPrDetail };
   pr_draft: { args: { repo: string; number: number }; result: YourReview };
+  pr_picture: { args: { url: string }; result: string };
   pr_side_ask: { args: { key: string; account: string; model?: string | null; effort?: string | null; text: string; from?: string | null }; result: Side };
   pr_side_close: { args: { key: string }; result: void };
   pr_since: { args: { repo: string; from: string; to: string }; result: Since };

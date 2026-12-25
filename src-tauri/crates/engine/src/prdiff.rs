@@ -176,9 +176,10 @@ fn keep(file: &Path, bytes: impl FnOnce() -> Result<Vec<u8>>) -> Result<()> {
     Ok(())
 }
 
-/// The file at `path` as of commit `sha`, as GitHub has it: its bytes as they are, text or not.
-fn from_github(slug: &str, path: &str, sha: &str) -> Result<Vec<u8>> {
-    procs::run_bytes("gh", &["api", "-H", "Accept: application/vnd.github.raw", &format!("repos/{slug}/contents/{}?ref={sha}", url_path(path))], Duration::from_secs(30)).with_context(|| format!("Reading {path} from GitHub"))
+/// The file at `path` as of `sha` (a commit, or any ref), as GitHub has it: its bytes as they are,
+/// text or not.
+pub(crate) fn from_github(slug: &str, path: &str, sha: &str) -> Result<Vec<u8>> {
+    procs::run_bytes("gh", &["api", "-H", "Accept: application/vnd.github.raw", &format!("repos/{slug}/contents/{}?ref={}", url_path(path), url_path(sha))], Duration::from_secs(30)).with_context(|| format!("Reading {path} from GitHub"))
 }
 
 /// The file at `path` in `worktree`, if it's a file there and inside it: a link in the repo to

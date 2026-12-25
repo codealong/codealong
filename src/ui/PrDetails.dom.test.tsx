@@ -205,6 +205,69 @@ describe('a PR’s header', () => {
   });
 });
 
+describe('the pictures in a PR’s description', () => {
+  // Screenshots an agent committed to a private repo: GitHub gives them only to a browser that's
+  // signed in, so each showed as a broken picture.
+  const AFTER = 'https://github.com/northwind/app/blob/0123456789abcdef0123456789abcdef01234567/after.png?raw=true';
+
+  async function described(bodyHtml: string) {
+    engine.answer('pr_detail', { bodyHtml, mergeable: null, commits: 1, reviews: [], requested: [], comments: [], files: [], moreFiles: false });
+    engine.answer('merge_box', () => Promise.reject('not read'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    const pr = fx.prItem({ number: 1801 + engine.sent('pr_detail').length });
+    const item = { kind: 'pr' as const, key: `${pr.key}${bodyHtml}`, pr: { ...pr, key: `${pr.key}${bodyHtml}` }, lane: null, sessions: [], places: [], primary: null };
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    const img = el.querySelector<HTMLImageElement>('.ca-prbody img')!;
+    return {
+      img,
+      /** The window's own try at it fails, as WebKit says it: an event that doesn't bubble. */
+      async fails() {
+        act(() => void img.dispatchEvent(new Event('error')));
+        const meanwhile = img.dataset.asked;
+        await settle();
+        return meanwhile;
+      },
+      done() {
+        act(() => root.unmount());
+        el.remove();
+      },
+    };
+  }
+
+  it('come through your GitHub sign-in when the window can’t load them', async () => {
+    engine.answer('pr_picture', () => '0123456789abcdef.png');
+    const at = await described(`<table><tbody><tr><td><picture><source srcset="${AFTER}"><img width="260" alt="After" src="${AFTER}"></picture></td></tr></tbody></table>`);
+    expect(engine.sent('pr_picture')).toEqual([]);
+    expect(await at.fails()).toBe('coming');
+    expect(engine.sent('pr_picture')).toEqual([{ url: AFTER }]);
+    expect(at.img.src).toMatch(/0123456789abcdef\.png$/);
+    expect(at.img.parentElement?.querySelector('source')).toBeNull();
+    expect(at.img.dataset.asked).toBe('done');
+    // The kept one failing too isn't asked for over and over.
+    await at.fails();
+    expect(engine.sent('pr_picture')).toHaveLength(1);
+    at.done();
+  });
+
+  it('say why on hover when they don’t come', async () => {
+    engine.answer('pr_picture', () => Promise.reject('GitHub has no such file.'));
+    const at = await described(`<p><img alt="After" src="${AFTER}"></p>`);
+    await at.fails();
+    expect([at.img.src, at.img.title, at.img.dataset.asked]).toEqual([AFTER, 'GitHub has no such file.', 'done']);
+    at.done();
+  });
+
+  it('are left alone when they aren’t a file in a repo on GitHub', async () => {
+    const at = await described('<p><img alt="Badge" src="https://camo.githubusercontent.com/0123/badge.svg"></p>');
+    expect(await at.fails()).toBeUndefined();
+    expect(engine.sent('pr_picture')).toEqual([]);
+    at.done();
+  });
+});
+
 describe('the tab a PR opens on', () => {
   // It opened on Reviews when the agent's review waited there or someone asked for changes to a
   // PR of yours; now every PR opens on what its author says it does (asked 2026-12-16), and then

@@ -46,6 +46,7 @@ import { LaneName } from './LaneName';
 import { PanelSessions, type ShowSession } from './PanelSession';
 import { PrFiles, scrolledPast, type FileOpener, type FilesFinder } from './PrFiles';
 import { PrLabels } from './PrLabels';
+import { onPictureError } from './prPictures';
 import { PrPills } from './PrPills';
 import { PrReviewers } from './PrReviewers';
 import type { PanelHeadOf } from './PanelHead';
@@ -563,7 +564,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
           {!detail && !error && <Tip place="pr" className="ca-prinsp-tip" />}
           {detail &&
             (detail.bodyHtml.trim() ? (
-              <div className="ca-prbody ca-md ca-thread-agent is-github" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
+              <div className="ca-prbody ca-md ca-thread-agent is-github" onClick={onBodyClick} onErrorCapture={onPictureError} dangerouslySetInnerHTML={{ __html: detail.bodyHtml }} />
             ) : (
               <p className="ca-empty">No description.</p>
             ))}
