@@ -117,6 +117,7 @@ pub mod prdiff;
 mod presented;
 mod previews;
 mod prlinks;
+mod prpictures;
 pub mod pulse;
 mod providerflags;
 mod reconnect;

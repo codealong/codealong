@@ -143,6 +143,10 @@
   height: auto;
   border-radius: var(--radius-sm);
 }
+/* One being read with your GitHub sign-in (prPictures.ts): no broken picture until it's known to be. */
+.ca-md.is-github img[data-asked='coming'] {
+  visibility: hidden;
+}
 .ca-md.is-github input[type='checkbox'] {
   margin: 0 6px 0 0;
 }

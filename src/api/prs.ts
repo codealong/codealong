@@ -39,6 +39,14 @@ export async function prDetail(repo: string, number: number): Promise<PrDetail> 
   return serverCall('pr_detail', { repo, number });
 }
 
+/** A picture a PR's description shows from a file in a repo on GitHub, which the window couldn't
+ *  load itself, read with your GitHub sign-in and kept here (prpictures.rs): its name among the
+ *  kept images, which `imageUrl` loads. */
+export async function prPicture(url: string): Promise<string> {
+  if (!inTauri) throw new Error('Pictures in a private repo need the app.');
+  return serverCall('pr_picture', { url });
+}
+
 /** What changed on a PR's branch from commit `from` to `to` (github.rs `since`). */
 export async function prSince(repo: string, from: string, to: string): Promise<Since> {
   if (!inTauri) throw new Error('PR changes need the app.');

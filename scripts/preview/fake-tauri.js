@@ -1797,6 +1797,11 @@ window.__TAURI_INTERNALS__ = {
       var kept = (window.__PICTURES__ || {})[(args || {}).path];
       return kept ? Promise.resolve(kept) : Promise.reject(new Error('That session sent no such file.'));
     }
+    // One in a PR's description that's in a private repo (prpictures.rs), by its address.
+    if (cmd === 'pr_picture') {
+      var read = (window.__PICTURES__ || {})[(args || {}).url];
+      return read ? Promise.resolve(read) : Promise.reject(new Error('GitHub has no such file.'));
+    }
     // A session's conversation: the real newest page for PREVIEW_TRANSCRIPT's session, and the
     // older ones PREVIEW_PAGES snapshotted (the rest end there), else its title as your prompt, a
     // tool call and its excerpt as the reply.

@@ -7,6 +7,7 @@ paths:
   - "src-tauri/crates/engine/src/ghpoll.rs"
   - "src-tauri/crates/engine/src/prlinks.rs"
   - "src-tauri/crates/engine/src/prasks.rs"
+  - "src-tauri/crates/engine/src/prpictures.rs"
   - "src-tauri/crates/engine/src/autoreview.rs"
   - "src-tauri/crates/engine/src/autoreview/**"
   - "scripts/land.sh"
@@ -66,6 +67,13 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   `previous_filename`. Read for real on 2026-10-11 (a private repo's PR #1182: its head, its merge base, and a
   file of 474 lines before and 447 after, matching its +14 −41): `prdiff_reads_github`, an
   ignored test.
+- A picture in a PR's `bodyHTML` comes as an address the windows can load, but for a file in a
+  private repo: one dropped into the PR is signed (`private-user-images.githubusercontent.com/…?jwt=`,
+  its answer kept 30 days: `cache-control: max-age=2592000`) and another site's goes through
+  `camo.githubusercontent.com`, while `github.com/<owner>/<name>/blob/<sha>/<path>?raw=true` stays as
+  written and is a 404 without github.com's own sign-in cookie, which a webview hasn't
+  (2026-12-25). `contents/<path>?ref=<ref>` with `gh`'s sign-in has its bytes, and a branch with
+  slashes in its name as the `ref`: `prpictures.rs`, `src/ui/prPictures.ts`.
 - REST `repos/<owner>/<name>` answers to a repo's old names with the repo as it is now:
   `github/lib.rs` (`current_slug`), `ghpoll.rs` (`Names`), and the lane's `repo_slug_now`
   (`src-tauri/peer/types/src/lane.rs`), which other devices line a checkout with an old remote up

@@ -2741,7 +2741,9 @@ marked in the paths and diffs; ↑ ↓ and ⏎ open one, Escape clears it, ⌥�
 comes back to it); and Reviews, your review first (see *Your review*), then everyone's. What
 they have to read (the description, a diff's code, what everyone wrote and the lines it's on) can
 be selected and copied as a page's words can, a diff's numbers and signs left out, and side by side
-only the side the selection began on.
+only the side the selection began on. A description's pictures show as they do on GitHub, those that
+are files in a private repo too (screenshots an agent committed, say), which are read with `gh`'s
+sign-in.
 
 Everyone on the PR is listed once under Reviews and comments: whoever has something still open
 first, then whoever wrote or reviewed last, so an answer shows above what it answers whoever wrote
