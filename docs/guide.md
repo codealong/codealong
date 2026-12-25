@@ -4979,7 +4979,9 @@ on the floating bar, in the quick panel, the waiting window and the main window'
 Needs you and Your turn in Sessions sorted by status. The kinds stay in your order, what you moved to
 the top still comes first, a finished turn that's only yours to read still comes after the rest of its
 kind, and todos keep their own order: due ones by their day, ready ones as you have them. Working stays
-the longest first, and Kanban's columns and the Map don't go by this.
+the longest first, and Kanban's columns and the Map don't go by this. The iPhone app's Queue
+goes by the same setting: with several Macs linked, that of the first linked that says one (from
+Codealong 0.63 there).
 
 PRs of yours that GitHub would merge now (open and not a draft, no conflict, nothing they still
 wait on, every check passed, and not resting only on stale approvals), in a repo GitHub says you
