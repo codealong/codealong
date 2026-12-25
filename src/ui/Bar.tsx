@@ -233,7 +233,7 @@ export function Bar() {
   // peek: which one, what it works through, and its keys.
   const listenings = useMemo(() => feed?.listenings ?? [], [feed]);
   const onBar = useMemo(() => new Set([...allItems, ...(feed?.recent ?? []), ...(feed?.snoozed ?? []), ...listenings].map((i) => i.key)), [allItems, feed, listenings]);
-  const stage = useNotchStage(items, prs, todoLists, (key) => onBar.has(key) || prs.some((r) => r.key === key) || [...due, ...todos].some((t) => todoRowKey(t.id) === key), notch !== null, order);
+  const stage = useNotchStage(items, prs, todoLists, (key) => onBar.has(key) || prs.some((r) => r.key === key) || [...due, ...todos].some((t) => todoRowKey(t.id) === key), notch !== null, order, !!feed?.queueNewest);
   // A key held to talk, or a listening session's cue (said.ts): under the pills while nothing
   // else is there, without the keyboard, which stays with whatever you're in.
   const { said, dismiss: dismissSaid } = useSaid(feed?.listenings);

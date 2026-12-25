@@ -3,7 +3,7 @@
 // ready to start after the list. A box taken off saves the order without that kind and lists it
 // under Not in the queue; put back, it goes where the default has it. ⌃⌘↓ on a grip moves its
 // kind a place, the keyboard going with it, and one dragged by its row goes where it's let go.
-// Todos come due saves `due_within`. While Settings is searched, nothing has a grip or drags.
+// Order saves `newest_first`, and Todos come due `due_within`. While Settings is searched, nothing has a grip or drags.
 // config.toml reads back as it was saved.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
 // @fixture-run: PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
@@ -101,6 +101,17 @@
       select.dispatchEvent(new Event('change', { bubbles: true }));
       await until(function () { return lastSave().queue.due_within === 1; }, 5000, 'a day before saved');
       check('a day before saves [queue] due_within, the order as it was', saved() === 'due,reviews,needs,merges,unread' && lastSave().queue.due_within === 1, JSON.stringify(lastSave().queue));
+
+      var first = function (words) { return all('button', field(/^Order$/)).filter(function (b) { return words.test(b.textContent); })[0]; };
+      var on = function (b) { return b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true' || b.getAttribute('aria-selected') === 'true'; };
+      check('the longest wait is first to begin with', on(first(/^Longest wait first$/)) && !on(first(/^Most recent first$/)), first(/^Longest wait first$/).outerHTML);
+      first(/^Most recent first$/).click();
+      await until(function () { return lastSave().queue.newest_first === true; }, 5000, 'the most recent first saved');
+      await until(function () { return on(first(/^Most recent first$/)); }, 5000, 'Most recent first picked');
+      check('Most recent first saves [queue] newest_first, the rest as it was', saved() === 'due,reviews,needs,merges,unread' && lastSave().queue.due_within === 1, JSON.stringify(lastSave().queue));
+      tick('ready');
+      await until(function () { return saved() === 'due,reviews,needs,merges,unread,ready'; }, 5000, 'the ready ones put back');
+      check('and changing the order keeps it', lastSave().queue.newest_first === true && lastSave().queue.due_within === 1, JSON.stringify(lastSave().queue));
 
       // Searched, some kinds are out of sight: none has a grip, and a drag moves nothing.
       var find = q('.ca-settings-nav input');

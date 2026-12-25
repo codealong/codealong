@@ -1003,6 +1003,7 @@ reviews_first = false          # PRs waiting on your review come before everythi
 [queue]                        # what waits on you, in the order the notch, the waiting window and the main window's panels go through it (Settings › Queue)
 order = ["needs", "reviews", "merges", "due", "unread", "ready"]  # sessions that need you, PRs waiting on your review, yours ready to merge, unassigned todos due, sessions whose turn ended, unassigned todos ready to start (always last); one left out doesn't wait on you, but the sessions' two always do
 due_within = 0                 # how many days before its due date an unassigned todo comes due: 0 on the day
+newest_first = false           # within a kind, the latest to wait on you goes first, not the one that has waited longest
 
 [sounds]                       # a short sound when something starts to wait on you (Settings › Sounds)
 needs_you = "Pop"              # a session asks you something, waits on a call to allow, or stops with an error (on Linux, "message-new-instant")

@@ -58,7 +58,7 @@ import { analyticsTitle, Sidebar } from './ui/Sidebar';
 import { useNow } from './ui/useNow';
 import { errorText, WindowReport } from './report';
 import { useBoardHistory } from './useBoardHistory';
-import { inOrder, queueKinds } from './queue';
+import { asQueued } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
 import { useBoard } from './useBoard';
@@ -528,7 +528,7 @@ export function App() {
   const queue = useWaitingQueue<SessionItem, boolean>({
     waiting: lists.waitingRows,
     // In the order `[queue]` puts what waits on you in: of the sessions', needs you and Your turn.
-    reads: inOrder(SESSION_READS, queueKinds(board?.queue?.order)),
+    reads: asQueued(SESSION_READS, board?.queue),
     shown: view === 'sessions' && selected?.kind === 'agent' ? queueShown(selected.session) : null,
     show: (row, box = true) => {
       unfoldSessionRow(row.key);
@@ -551,7 +551,7 @@ export function App() {
     kanbanListed: lists.kanbanVisible,
     sessions: {
       waiting: lists.waitingRows,
-      reads: inOrder(SESSION_READS, queueKinds(board?.queue?.order)),
+      reads: asQueued(SESSION_READS, board?.queue),
       queue,
       show: (row) => {
         unpick.current();

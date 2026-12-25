@@ -988,6 +988,11 @@ pub struct QueueCfg {
     /// or snoozed (barfeed.rs `todo_lists`).
     #[serde(default)]
     pub due_within: u32,
+    /// Within a kind, the latest to wait on you goes first, rather than the one that has waited
+    /// longest: a stack, not a queue (src/queue.ts `byPlace`). Todos keep their own order, due ones
+    /// by their day and ready ones as you have them.
+    #[serde(default)]
+    pub newest_first: bool,
 }
 
 /// What can wait on you, in the order the queue goes to them by default (asked 2026-11-18, merges
@@ -1009,7 +1014,7 @@ fn default_queue_order() -> Vec<String> {
 
 impl Default for QueueCfg {
     fn default() -> Self {
-        QueueCfg { order: default_queue_order(), due_within: 0 }
+        QueueCfg { order: default_queue_order(), due_within: 0, newest_first: false }
     }
 }
 
@@ -1051,7 +1056,7 @@ impl QueueCfg {
     /// As the windows go by it: its kinds in order (`kinds`), and `due_within` no further than it
     /// goes.
     pub fn settled(&self) -> QueueCfg {
-        QueueCfg { order: self.kinds(), due_within: self.due_within.min(DUE_WITHIN_MAX) }
+        QueueCfg { order: self.kinds(), due_within: self.due_within.min(DUE_WITHIN_MAX), newest_first: self.newest_first }
     }
 }
 

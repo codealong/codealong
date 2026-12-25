@@ -256,7 +256,7 @@ pub const OWN_REVIEWS_COMMENT: &str = "# [reviews.own] auto: an agent reviews ea
 # review to the PR's primary session, once it runs and doesn't wait on you. drafts: review your draft PRs too.
 # Nothing goes on GitHub.
 ";
-pub const QUEUE_COMMENT: &str = "# What waits on you, in the order the notch, the waiting window and the main window's panels go through it:\n# \"needs\", sessions that need you; \"reviews\", PRs waiting on your review; \"merges\", PRs of yours ready to\n# merge that nothing else brings to you; \"due\", unassigned todos due; \"unread\", sessions whose turn ended;\n# \"ready\", unassigned todos ready to start, which come last. One left out doesn't wait on you, but sessions\n# always do.\n# due_within: how many days before its due date an unassigned todo comes due: 0 on the day.\n";
+pub const QUEUE_COMMENT: &str = "# What waits on you, in the order the notch, the waiting window and the main window's panels go through it:\n# \"needs\", sessions that need you; \"reviews\", PRs waiting on your review; \"merges\", PRs of yours ready to\n# merge that nothing else brings to you; \"due\", unassigned todos due; \"unread\", sessions whose turn ended;\n# \"ready\", unassigned todos ready to start, which come last. One left out doesn't wait on you, but sessions\n# always do.\n# due_within: how many days before its due date an unassigned todo comes due: 0 on the day.\n# newest_first: within a kind, the latest to wait on you goes first, not the one that has waited longest.\n";
 pub const EXPERIMENTAL_COMMENT: &str = "# Features still being tried out, each off until it's turned on. boards: the main window's Board view, as\n# Kanban and as Canvas, Add to board in the menus, and `codealong board`. voice: a key held to talk to the\n# session you're looking at or to your orchestrator, and sessions that listen to a meeting ([voice]).\n# analytics: who began each session and turn, what your prompts did with what the agent had said, and how\n# the sessions you marked done stood, in the Analytics window and `codealong analytics`.\n";
 pub const VOICE_COMMENT: &str = "# Voice, once [experimental] voice is on. locale: the language spoken, such as \"en-US\"; \"\" for this Mac's own.\n# send_on_release: what you say to your orchestrator is sent as you let go of the key, not put in its box\n# first. tell_every: how often, in seconds, a session that listens is told what's new, at most.\n# meetings: as a meeting in your calendar is about to start, offer to take its notes, in a folder of its own\n# under meetings_folder (\"\" for meetings beside this file), by a session on meeting_account (an account, a\n# routing group, or \"\" for Auto) and meeting_model, meeting_lead minutes before it starts, but for the\n# calendars in meeting_calendars_off (by id; Settings lists them). meeting_countdown: from how many minutes\n# before, the notch, the floating bar and the Meetings button count down to it (0 for none).\n";
 pub const REPOS_COMMENT: &str = "# Your settings for one repo's pull requests, over [reviews] and [pull_requests] and over what the repo's\n# .codealong/config.toml sets for its team. Settings › Automation sets them with the repo picked.\n";
@@ -790,6 +790,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
         }
         set_value(&mut doc["queue"]["order"], Value::Array(Array::from_iter(cfg.queue.order.iter().map(|k| k.trim()))));
         set_value(&mut doc["queue"]["due_within"], Value::from(cfg.queue.due_within as i64));
+        set_value(&mut doc["queue"]["newest_first"], Value::from(cfg.queue.newest_first));
     }
 
     // A new file has it (`render`); an older one gets it once a sound changes.
@@ -1761,6 +1762,7 @@ pub fn render(cfg: &Config) -> String {
         s.push_str("[queue]\n");
         s.push_str(&format!("order = [{}]\n", cfg.queue.order.iter().map(|k| q(k)).collect::<Vec<_>>().join(", ")));
         s.push_str(&format!("due_within = {}\n", cfg.queue.due_within));
+        s.push_str(&format!("newest_first = {}\n", cfg.queue.newest_first));
     }
     s.push('\n');
     s.push_str(&sounds_comment());

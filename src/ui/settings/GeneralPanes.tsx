@@ -8,7 +8,7 @@ import { reorderKey } from '../../mainKeys';
 import { keysIn, keysSaid, platform } from '../../platform';
 import { ALWAYS_WAITS, queueKinds, WAITS, withKind, type Waits } from '../../queue';
 import { errorText } from '../../report';
-import type { Config, ConfigView, EmblemKind, EmblemsCfg, Profile, SoundsCfg, Theme, ToolDisplay } from '../../types';
+import type { Config, ConfigView, EmblemKind, EmblemsCfg, Profile, QueueCfg, SoundsCfg, Theme, ToolDisplay } from '../../types';
 import { KeyField, useDecisionKeys } from '../DecisionsPane';
 import { Button, CheckBox, cx, ReorderHint, Seg, WaitsGlyph } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
@@ -366,6 +366,12 @@ const DUE_WITHIN: Profile[] = [
   { id: '7', name: 'A week before' },
 ];
 
+/** Which end of each kind goes first (`[queue] newest_first`). */
+const WAIT_ORDER = [
+  { id: 'longest', label: 'Longest wait first' },
+  { id: 'newest', label: 'Most recent first' },
+] as const;
+
 /**
  * Settings › Queue (`[queue]`, config.rs `QueueCfg`): what waits on you, in the order the notch,
  * the waiting window and the main window's panels go through it. The kinds in it are dragged
@@ -381,7 +387,8 @@ export function QueuePane({ cfg, disabled, onSave, moves }: PaneProps & { moves:
   const moving = kinds.filter((k) => k !== 'ready');
   const out = WAITS.filter((k) => !kinds.includes(k));
   const ready = kinds.includes('ready');
-  const save = (order: readonly Waits[], due_within = dueWithin) => void onSave({ ...cfg, queue: { order: [...queueKinds(order)], due_within } });
+  const newest = cfg.queue?.newest_first ?? false;
+  const save = (order: readonly Waits[], next: Partial<Omit<QueueCfg, 'order'>> = {}) => void onSave({ ...cfg, queue: { due_within: dueWithin, newest_first: newest, ...next, order: [...queueKinds(order)] } });
   const list = useRef<HTMLDivElement>(null);
   const sort = useSort<Waits>(list, '.ca-queue-kind', 'y', () => {}, (next) => save(ready ? [...next, 'ready'] : next));
   const turn = (k: Waits, on: boolean) => save(on ? withKind(kinds, k) : kinds.filter((x) => x !== k));
@@ -439,6 +446,21 @@ export function QueuePane({ cfg, disabled, onSave, moves }: PaneProps & { moves:
       </div>
       <fieldset className="ca-settings-fields" disabled={disabled}>
         <div className="ca-field">
+          <span>Order</span>
+          <Seg
+            className="ca-settings-theme"
+            label="Order"
+            options={WAIT_ORDER}
+            value={newest ? 'newest' : 'longest'}
+            onPick={(id) => (id === 'newest') !== newest && save(kinds, { newest_first: id === 'newest' })}
+          />
+          <small>
+            {newest
+              ? 'Within each kind below, what came to wait on you last goes first, and what comes while you go through the rest is next. Todos keep their own order.'
+              : 'Within each kind below, what has waited longest goes first, and what comes to wait joins the end. Todos keep their own order.'}
+          </small>
+        </div>
+        <div className="ca-field">
           <span>In the queue</span>
           <small>
             First to last.{moves && moving.length > 1 && <> <ReorderHint /></>}
@@ -457,7 +479,7 @@ export function QueuePane({ cfg, disabled, onSave, moves }: PaneProps & { moves:
         )}
         <label className="ca-field">
           <span>Todos come due</span>
-          <ProfileSelect value={String(dueWithin)} profiles={DUE_WITHIN} onChange={(id) => save(kinds, Number(id))} />
+          <ProfileSelect value={String(dueWithin)} profiles={DUE_WITHIN} onChange={(id) => save(kinds, { due_within: Number(id) })} />
           <small>How long before its due date an unassigned todo joins what waits on you{kinds.includes('due') ? '' : ', once todos that are due are in the queue'}. One that’s overdue waits until a session is assigned, or it’s done or snoozed.</small>
         </label>
         <p className="ca-settings-lede">A repo that puts its reviews first (Automation) has the pull requests waiting on your review go ahead of all of these, and a session you moved to the top comes first whatever it waits as.</p>

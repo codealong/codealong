@@ -865,8 +865,9 @@ projects: Array<string>,
  */
 projectIcons?: { [key in string]: ProjectIcon }, 
 /**
- * In bar order: by group, then each the longest first. The notch, the quick panel and the
- * waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
+ * In bar order: by group, then each the longest first (with `queue_newest`, what waits on you
+ * the latest first). The notch, the quick panel and the waiting window work through what waits
+ * on you in this order (src/queue.ts `byPlace`).
  */
 items: Array<Omit<BarItem, 'group'> & { group: 'needs' | 'unread' | 'working' }>, 
 /**
@@ -880,8 +881,8 @@ recent: Array<Omit<BarItem, 'group'> & { group: 'recent' }>,
  */
 snoozed: Array<Omit<BarItem, 'group' | 'snoozedUntil'> & { group: 'snoozed'; snoozedUntil: number }>, 
 /**
- * Open PRs that ask for your review, and yours that wait on you to merge them, the longest
- * wait first, as Needs you is: the notch and the quick panel work through them in this order.
+ * Open PRs that ask for your review, and yours that wait on you to merge them, each kind in
+ * the order Needs you is: the notch and the quick panel work through them in this order.
  */
 reviews: Array<BarReview>, 
 /**
@@ -900,6 +901,11 @@ due?: Array<BarTodo>,
  * reviews and todos of a kind left out aren't on the feed at all.
  */
 queueOrder?: Array<string>, 
+/**
+ * Each kind that goes by its wait has the latest first (`[queue] newest_first`), as `items` and
+ * `reviews` are ordered here.
+ */
+queueNewest?: boolean, 
 /**
  * The other devices whose sessions it lists, by short id: those connected now. One that
  * wasn't on the feed before has just come back, and what it brings isn't news to sound or
@@ -5702,7 +5708,13 @@ order: Array<string>,
  * the day, 1 the day before. Overdue ones wait until a session is assigned, or they're done
  * or snoozed (barfeed.rs `todo_lists`).
  */
-due_within: number, };
+due_within: number, 
+/**
+ * Within a kind, the latest to wait on you goes first, rather than the one that has waited
+ * longest: a stack, not a queue (src/queue.ts `byPlace`). Todos keep their own order, due ones
+ * by their day and ready ones as you have them.
+ */
+newest_first: boolean, };
 
 export type QueuedMessage = { 
 /**

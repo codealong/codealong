@@ -1,5 +1,5 @@
 // Opens Settings › Queue with due todos first, reviews after the sessions that need you and the
-// todos ready to start left out, for a screenshot (preview.sh's sessions view). config.toml reads
+// todos ready to start left out, the most recent of each kind first, for a screenshot (preview.sh's sessions view). config.toml reads
 // back as it was saved.
 //   PREVIEW_INIT=scripts/preview/settings-queue-init.js PREVIEW_NAME=settings-queue scripts/preview.sh sessions
 //   PREVIEW_SCHEME=dark PREVIEW_NAME=settings-queue PREVIEW_INIT=scripts/preview/settings-queue-init.js scripts/preview.sh sessions
@@ -11,7 +11,7 @@
     var p = invoke(cmd, args, options);
     if (cmd !== 'get_config') return p;
     return p.then(function (view) {
-      if (!latest) latest = Object.assign({}, view.config, { queue: { order: ['due', 'needs', 'reviews', 'merges', 'unread'], due_within: 1 } });
+      if (!latest) latest = Object.assign({}, view.config, { queue: { order: ['due', 'needs', 'reviews', 'merges', 'unread'], due_within: 1, newest_first: true } });
       return Object.assign({}, view, { config: latest });
     });
   };

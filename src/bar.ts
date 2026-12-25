@@ -309,12 +309,12 @@ export function reviewTitle(r: Pick<BarReview, 'number' | 'title'>): string {
  *  the turns that ended, then the todos ready to start, with the reviews of a repo that puts them
  *  first ahead of them all), then the running ones in the bar's order. ⌥↑ ⌥↓ step along all of it,
  *  so they go the way ⌘] does. */
-export function notchRows(items: BarItem[], reviews: BarReview[], todos: { due: BarTodo[]; ready: BarTodo[] } = { due: [], ready: [] }, order: readonly Waits[] = WAITS): NotchRow[] {
+export function notchRows(items: BarItem[], reviews: BarReview[], todos: { due: BarTodo[]; ready: BarTodo[] } = { due: [], ready: [] }, order: readonly Waits[] = WAITS, newestFirst = false): NotchRow[] {
   const session = (i: BarItem): NotchRow => ({ kind: 'session', key: i.key, item: i });
   const review = (r: BarReview): NotchRow => ({ kind: 'review', key: r.key, review: r });
   const todo = (waits: 'due' | 'ready') => (t: BarTodo): NotchRow => ({ kind: 'todo', key: todoRowKey(t.id), todo: t, waits });
   const waiting = [...items.filter((i) => i.group !== 'working').map(session), ...reviews.map(review), ...todos.due.map(todo('due')), ...todos.ready.map(todo('ready'))];
-  return [...inQueueOrder(waiting, inOrder(ROW_READS, order)), ...items.filter((i) => i.group === 'working').map(session)];
+  return [...inQueueOrder(waiting, inOrder(ROW_READS, order, newestFirst)), ...items.filter((i) => i.group === 'working').map(session)];
 }
 
 /** What the notch works through, as a session's panel in Sessions does: the rows that wait on
@@ -325,14 +325,15 @@ export function waitingRows(rows: NotchRow[]): NotchRow[] {
 
 /** The row the shortcut that works through what waits opens the notch on: the one it showed last
  *  while that still waits on you, else the first that waits in the queue's order (`order`; the
- *  one that has waited longest). None with nothing waiting: the end of what waits says so. */
-export function waitingRow(rows: NotchRow[], last: string | null, order: readonly Waits[] = WAITS): NotchRow | null {
-  const waiting = inQueueOrder(waitingRows(rows), inOrder(ROW_READS, order));
+ *  one that has waited longest, or with `newestFirst` the latest to wait). None with nothing
+ *  waiting: the end of what waits says so. */
+export function waitingRow(rows: NotchRow[], last: string | null, order: readonly Waits[] = WAITS, newestFirst = false): NotchRow | null {
+  const waiting = inQueueOrder(waitingRows(rows), inOrder(ROW_READS, order, newestFirst));
   return waiting.find((r) => r.key === last) ?? waiting[0] ?? null;
 }
 
 /** The row a click on the notch itself opens it on: the shortcut's (`waitingRow`), else the one
  *  it showed last, else the first row. None with nothing on the bar. */
-export function currentRow(rows: NotchRow[], last: string | null, order: readonly Waits[] = WAITS): NotchRow | null {
-  return waitingRow(rows, last, order) ?? rows.find((r) => r.key === last) ?? rows[0] ?? null;
+export function currentRow(rows: NotchRow[], last: string | null, order: readonly Waits[] = WAITS, newestFirst = false): NotchRow | null {
+  return waitingRow(rows, last, order, newestFirst) ?? rows.find((r) => r.key === last) ?? rows[0] ?? null;
 }

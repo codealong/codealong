@@ -10,7 +10,7 @@
 import { useMemo } from 'react';
 import type { ListRow } from './boardLists';
 import type { SaidView } from './mainViews';
-import { inOrder, queueKinds, type QueueAction, type Reads } from './queue';
+import { asQueued, type QueueAction, type Reads } from './queue';
 import { queueReads, reviewSince, type ReviewRow } from './quick';
 import type { Board, Session } from './types';
 import type { Queue } from './ui/SessionPanel';
@@ -49,7 +49,6 @@ export interface ViewQueues {
 
 export function useViewQueues<S extends { key: string; session: Session }>(o: ViewQueuesInput<S>): ViewQueues {
   const { view, selected, board, project, now, sessions } = o;
-  const order = queueKinds(board?.queue?.order);
   const todoView = view === 'kanban' ? 'kanban' : 'todo';
 
   const prWaiting = useMemo(() => prWaitingRows(o.prListed, board, project), [o.prListed, board, project]);
@@ -65,7 +64,7 @@ export function useViewQueues<S extends { key: string; session: Session }>(o: Vi
   const todoQueue = board?.todoQueue;
   const todoListed = view === 'kanban' ? o.kanbanListed : o.todoListed;
   const todoWaiting = useMemo(() => todoWaitingRows(todoListed, todoQueue, now), [todoListed, todoQueue, now]);
-  const todoReads = inOrder(TODO_READS, order);
+  const todoReads = asQueued(TODO_READS, board?.queue);
   const listedTodo = selected?.kind === 'todo' ? todoWaiting.find((r) => r.item.todo.id === selected.todo.id) : undefined;
   const todos = useWaitingQueue<TodoQueueRow>({
     waiting: todoWaiting,

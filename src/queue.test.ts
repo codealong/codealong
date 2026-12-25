@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Raised } from './types';
-import { answered, chordPressed, firstLeft, inOrder, inQueueOrder, keyStep, left, leftAfter, leftGoesOn, placeOf, QUEUE_CHORDS, queueKey, queueKinds, seenStep, standing, statusWaits, stepAlong, stepTo, WAITS, waits, withKind, type Handled, type QueueView, type Reads, type Shown, type Waits } from './queue';
+import { answered, asQueued, chordPressed, firstLeft, inOrder, inQueueOrder, keyStep, left, leftAfter, leftGoesOn, placeOf, QUEUE_CHORDS, queueKey, queueKinds, seenStep, standing, statusWaits, stepAlong, stepTo, WAITS, waits, withKind, type Handled, type QueueView, type Reads, type Shown, type Waits } from './queue';
 
 // A window's rows, as the bar's pills are: a session's key, when its status began, what it waits
 // on you as, its title.
@@ -189,6 +189,40 @@ describe('the queue’s order', () => {
     // The same reads for the same order, so a window's hooks see them change only when it does.
     expect(inOrder(READS, queueKinds(['unread', 'merges', 'due', 'reviews', 'needs']))).toBe(yours);
     expect(inOrder(READS, queueKinds())).not.toBe(yours);
+  });
+
+  it('goes to the latest first within a kind with newest_first, the kinds, the ones moved up and the todos as they were', () => {
+    const stack = asQueued(READS, { newest_first: true });
+    const reviews: Row[] = [{ key: 'R1', since: 5, waits: 'reviews' }, { key: 'R2', since: 6, waits: 'reviews' }];
+    const merges: Row[] = [{ key: 'M1', since: 1, waits: 'merges' }, { key: 'M2', since: 2, waits: 'merges' }];
+    const todos: Row[] = [{ key: 'T1', since: 1, waits: 'due' }, { key: 'T2', since: 2, waits: 'due' }, { key: 'Y1', since: 1, waits: 'ready' }, { key: 'Y2', since: 2, waits: 'ready' }];
+    expect(keys(inQueueOrder([A, B, C, D, ...reviews, ...merges, ...todos], stack))).toEqual(['B', 'A', 'R2', 'R1', 'M2', 'M1', 'T1', 'T2', 'D', 'C', 'Y1', 'Y2']);
+    // One moved to the top, a review that goes first and a turn that's only yours to read go where
+    // they do the longest first.
+    const first: Row = { key: 'F', since: 1, waits: 'reviews', first: true };
+    expect(keys(inQueueOrder([A, B, C, { ...D, finished: true }, first], stack))).toEqual(['F', 'B', 'A', 'C', 'D']);
+    expect(keys(inQueueOrder([A, B, { ...C, raised: { at: 100 } }], stack))).toEqual(['C', 'B', 'A']);
+    // A key settles a tie the same way, and the same setting reads the same.
+    expect(keys(inQueueOrder([{ ...C, key: 'C2' }, C], stack))).toEqual(['C', 'C2']);
+    expect(asQueued(READS, { newest_first: true })).toBe(stack);
+    expect(asQueued(READS, {})).toBe(asQueued(READS));
+    expect(asQueued(READS, {})).not.toBe(stack);
+  });
+
+  it('goes next to one that came to wait since you came, the latest first, but not back to one you went past', () => {
+    const stack = asQueued(READS, { newest_first: true });
+    const late: Row = { key: 'N', since: 150, waits: 'unread' };
+    // On C since 100, skipped to from D: N comes to wait, so it's next, and D still comes round last.
+    expect(keys(leftAfter([A, C, D, late], 'C', none, stack, null, 100))).toEqual(['N', 'A', 'D']);
+    // It was there as you came to C, and you went past it.
+    expect(keys(leftAfter([A, C, D, late], 'C', none, stack, null, 200))).toEqual(['A', 'N', 'D']);
+    // The longest first, it joins the end.
+    expect(keys(leftAfter([A, C, D, late], 'C', none, READS, null, 100))).toEqual(['D', 'N', 'A']);
+    // A turn of one you answered that ended again since is the latest; one still as you left it isn't.
+    expect(keys(leftAfter([A, C, late], 'C', new Map([['N', 40]]), stack, null, 100))).toEqual(['N', 'A']);
+    expect(keys(leftAfter([A, C, late], 'C', new Map([['N', 150]]), stack, null, 100))).toEqual(['A']);
+    // A todo come due since isn't by its wait, so it comes round as it does the longest first.
+    expect(keys(leftAfter([A, C, { key: 'T', since: 150, waits: 'due' }], 'C', none, stack, null, 100))).toEqual(['A', 'T']);
   });
 
   it('reads your order as the engine does: each kind once, ready todos last, and sessions always in it', () => {

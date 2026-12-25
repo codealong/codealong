@@ -151,7 +151,8 @@ settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-pr
 sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Group puts the
 rest under the headings the other views have, as it starts: Needs you, Your turn and Working
 first, as the floating bar orders them, then Idle, and Snoozed last. Sort orders them: Status, under Needs
-you, Your turn and Working the longest first, Idle the one you last sent a prompt first, Snoozed the
+you, Your turn and Working the longest first (Needs you and Your turn the latest first where Settings ›
+Queue puts the most recent first), Idle the one you last sent a prompt first, Snoozed the
 soonest back first; with no groups, every one in that order under no heading. A session under Working keeps its place there while it stays: its helpers starting and
 reporting, its going from waiting on them to working itself, or a turn starting on the heels of
 the last doesn't move it. One that comes back goes by when its status began: after a turn of
@@ -1767,7 +1768,8 @@ in a session Codealong runs), and one whose turn ended on a command left running
 
 To work through what waits on you, ⌘⏎ in the box sends and goes on to the next session listed that
 waits on you (any moved to the top first, then Needs you, then Your turn, each the longest wait
-first, so one that comes back after you answered it waits behind the rest: *Move to top*), or, while the session waits on a call that can be allowed
+first, so one that comes back after you answered it waits behind the rest: *Move to top*; or the most
+recent first, *What waits on you, and in what order*), or, while the session waits on a call that can be allowed
 here, allows it and goes on; ⏎ sends and stays. **⌥⌘⏎** (or the caret beside Send, or `/done <prompt>`)
 sends a final prompt and marks the session **Done** automatically once that turn finishes cleanly,
 without flashing back into *Your turn* (and goes on to the next waiting session in queue windows):
@@ -4964,7 +4966,20 @@ session moved to the top comes before everything. config.toml writes it as:
 [queue]
 order = ["needs", "reviews", "merges", "due", "unread", "ready"]
 due_within = 0
+newest_first = false
 ```
+
+Order says which end of each kind goes first. Longest wait first, the default, makes each a queue:
+what comes to wait on you joins the end, so nothing waits forever behind what's newer. Most recent
+first (`newest_first`) makes each a stack: the latest to wait on you goes first, and one that comes to
+wait while you're on another is the next you go to, ahead of the older ones and of any you skipped, a
+session whose turn ended again after you answered it too. It turns round the sessions that need you,
+the PRs waiting on your review, yours ready to merge and the sessions whose turn ended, in the notch,
+on the floating bar, in the quick panel, the waiting window and the main window's panels, and under
+Needs you and Your turn in Sessions sorted by status. The kinds stay in your order, what you moved to
+the top still comes first, a finished turn that's only yours to read still comes after the rest of its
+kind, and todos keep their own order: due ones by their day, ready ones as you have them. Working stays
+the longest first, and Kanban's columns and the Map don't go by this.
 
 PRs of yours that GitHub would merge now (open and not a draft, no conflict, nothing they still
 wait on, every check passed, and not resting only on stale approvals), in a repo GitHub says you
@@ -5021,7 +5036,7 @@ session's box, and that session comes round again. With nothing waiting it says 
 sessions are working; once you're through the last one, it says nothing else waits on you and how
 that one went ("Fix the login: sent."), as the iPhone's end page does. The next that comes to wait
 on you shows by itself. Brought up again while it's open, it stays
-where you were; closed and brought up again, it starts on the longest wait. Where it was is kept for
+where you were; closed and brought up again, it starts on the first that waits. Where it was is kept for
 the next launch.
 
 ### Terminals under a session
@@ -5464,7 +5479,8 @@ session on another device keeps them on its Mac.
 #### Queues, pills and the mark
 
 Needs you, Your turn and Working are queues, the longest first, so a new one joins the end instead
-of pushing an old one down, and the notch works through them first come, first served; only a
+of pushing an old one down, and the notch works through them first come, first served (or Needs you and
+Your turn the most recent first, with Settings › Queue: *What waits on you, and in what order*); only a
 session moved to the top goes ahead (*Move to top*), and in Your turn the finished ones, which are
 only yours to read, come after the rest (see [Finished sessions](#finished-sessions)). Pills that
 don't fit fold into one per group that lists them, and a session picked from that list, or from the
