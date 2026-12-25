@@ -133,6 +133,23 @@ pub(super) fn switch_mode(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(switched)
 }
 
+/// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a hosted
+/// session (`acp::set_accept_all`). Says what happened.
+pub(super) fn set_accept_all(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AcceptAll = c.read()?;
+    let key = c.session()?;
+    let board = engine.board();
+    let title = board.session(key).map(|(_, s)| format!("“{}”", s.title)).unwrap_or_else(|| "This session".into());
+    let allowed = acp::set_accept_all(key, p.on).map_err(words)?;
+    engine.hosted_changed();
+    let msg = match (p.on, allowed) {
+        (true, n) if n > 0 => format!("Accept all is on for {title}: allowed what it waited on; plans, questions and links still ask."),
+        (true, _) => format!("Accept all is on for {title}: Codealong will allow future tool calls automatically (plans, questions and links still ask)."),
+        (false, _) => format!("Accept all is off for {title}: future tool calls will ask as its mode says."),
+    };
+    to_value(msg)
+}
+
 /// Stops the turn it's taking: one Codealong runs, through its agent; any other, through its
 /// harness (`Adapter::interrupt`). Says what happened, and logs it (stops.rs).
 pub(super) fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {

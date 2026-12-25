@@ -1481,7 +1481,18 @@ pub fn switch_mode(board: &Board, cfg: &Config, key: &str, mode: &str) -> Result
     let fallback = board.session(key).map(|(l, _)| Path::new(&l.path));
     let now = crate::acp::switch_mode(&account, key, &to.id, fallback)?;
     let named = |id: &str| session.modes.iter().find(|m| m.id == id).map_or_else(|| id.to_string(), |m| m.label.clone());
-    let message = if now == to.id { format!("{title} is in {} mode now.", to.label) } else { format!("{title} is in {} mode: its agent didn't take {}.", named(&now), to.label) };
+    let turn_active = crate::harness::turn_running(session) || (session.live && session.status == crate::model::Status::Needs);
+    let note = (now == to.id)
+        .then(|| crate::harness::adapter(session.harness).acp().and_then(|a| a.mode_switch_note(&account.home_path(), &now, turn_active)))
+        .flatten();
+    let message = if now == to.id {
+        match note {
+            Some(extra) => format!("{title} is in {} mode now. {extra}", to.label),
+            None => format!("{title} is in {} mode now.", to.label),
+        }
+    } else {
+        format!("{title} is in {} mode: its agent didn't take {}.", named(&now), to.label)
+    };
     Ok(ModeSwitched { message, mode: now })
 }
 

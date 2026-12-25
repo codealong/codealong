@@ -396,7 +396,15 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   request); Codealong matches the terminal UI in `acp/permissions.rs` `on_permission` via
   `Antigravity`'s `Acp::auto_allows` when the session is in `default` mode and `settings.json` has
   `toolPermission: "always-proceed"` with no non-default `agentMode` (never for plans or
-  `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
+  `ask_question`). Checked on 1.6.4 (2026-12-25): `agy acp`'s `settingsProvider.GetAutoExecutionPolicy`
+  returns `0` (`UNSPECIFIED`), so `agy acp` still prompts via `session/request_permission` for
+  `run_command` even with `toolPermission: "always-proceed"` in `settings.json`; `setSessionMode`
+  (`session/set_config_option` for `mode`) only updates `session.State.mode` in memory, while
+  `applyAutoModeIfInEffect` attaches `AutoModeTurnToolConfig` only inside `prepareTurnRequest` on
+  the next `session/prompt` (mid-turn `autoReview` only approves file writes via
+  `writeAutoApprovable`, never `run_command`), and both `autoModeInEffect` and
+  `applyAutoModeIfInEffect` explicitly return `false` whenever `settings.json` has
+  `toolPermission: "always-proceed"` or `"strict"`. Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
   (`Antigravity::session_var`, `caller.rs` `hosted_above`). `session/resume` reopens a CLI
   conversation without replaying history and resets `configOptions` to the default model and
   level until tuned (1.5.30, 2026-12-13: a session on `gemini-4-neon-xhigh` for five days went on

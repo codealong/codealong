@@ -63,6 +63,21 @@ pub trait Acp: Sync {
         false
     }
 
+    /// Names one of this ACP adapter's modes (`id`) for an account in `home`, when what the mode
+    /// does depends on the account's settings (Antigravity's `default` following `settings.json`'s
+    /// `toolPermission`, and `auto` when `toolPermission` disables it). None falls back to
+    /// `Switching::mode`.
+    fn mode(&self, _home: &Path, _id: &str) -> Option<crate::model::SessionMode> {
+        None
+    }
+
+    /// Extra note appended to the confirmation message after switching a hosted session to `mode`
+    /// (`send::switch_mode`), e.g. when the adapter doesn't apply that mode to commands in an
+    /// already-running turn or ignores it under the account's settings.
+    fn mode_switch_note(&self, _home: &Path, _mode: &str, _turn_running: bool) -> Option<&'static str> {
+        None
+    }
+
     /// The mode a session Codealong runs is put in as it starts or is picked up again (acp.rs
     /// `start_mode`), where the adapter starts every session in its own default, whatever the
     /// account's settings in `home` start the terminal UI in. None leaves it as the agent starts it.

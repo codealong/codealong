@@ -111,3 +111,45 @@ describe('a link an MCP server asks you to open', () => {
     expect(engine.sent('open_url')).toHaveLength(0);
   });
 });
+
+describe('Accept all button on approval cards', () => {
+  const hosted = fx.session({ key: 'antigravity:antigravity:r1', harness: 'antigravity', account: 'antigravity', hosted: true, status: 'needs' });
+  const cmdPending = { id: 'call-1', label: 'run_command · `git status`', input: 'git status', cannot: null } as Pending;
+
+  it('shows Accept all on a standard hosted tool call, calls set_session_accept_all, and advances', async () => {
+    engine.answer('session_pending', () => cmdPending);
+    engine.answer('set_session_accept_all', () => 'Accept all is on.');
+    let nextSaid: string | null = null;
+    const el = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} onNext={(said) => { nextSaid = said; }} />);
+    await settle();
+    await settle();
+    const btn = button(el, 'Accept all');
+    expect(btn).toBeDefined();
+    act(() => btn!.click());
+    await settle();
+    expect(engine.sent('set_session_accept_all')).toEqual([{ key: hosted.key, on: true }]);
+    expect(nextSaid).toBe('Accept all is on.');
+  });
+
+  it('omits Accept all on plans, links, terminal runs, non-hosted sessions, asks-first bots, and when already active', async () => {
+    const cases: Array<[string, typeof hosted, Pending]> = [
+      ['plan', hosted, { ...cmdPending, plan: true }],
+      ['link', hosted, { ...cmdPending, link: 'https://example.com' }],
+      ['terminal run', hosted, { ...cmdPending, terminal: { app: 'Ghostty', cwd: '/w' } }],
+      ['non-hosted', fx.session({ ...hosted, hosted: false }), cmdPending],
+      ['asks-first bot', fx.session({ ...hosted, bot: { id: 'b1', slug: 'bot', name: 'Bot', n: 1, current: true, paused: false, asksFirst: true } }), cmdPending],
+      ['already accepting all', fx.session({ ...hosted, acceptAll: true }), cmdPending],
+    ];
+    for (const [label, sess, pend] of cases) {
+      engine.answer('session_pending', () => pend);
+      const el = mount(<Approval session={sess} terminal="Ghostty" onOpen={() => {}} />);
+      await settle();
+      await settle();
+      expect(button(el, 'Accept all'), label).toBeUndefined();
+      act(() => root?.unmount());
+      host?.remove();
+      root = null;
+      host = null;
+    }
+  });
+});

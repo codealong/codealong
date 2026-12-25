@@ -1,7 +1,7 @@
 // Approval prompts, plan reviews, and interactive question flows shown above SessionReply's composer.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { answerAhead, answerHeldAhead } from '../ahead';
+import { acceptAllAhead, answerAhead, answerHeldAhead } from '../ahead';
 import { dismissSuggestions, openUrl, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, readAnswers, readDraft, writeDraft } from '../drafts';
@@ -307,6 +307,10 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance));
   };
 
+  const acceptAll = () => {
+    void runAnswer(() => acceptAllAhead(s), andNext);
+  };
+
   const asks = !!pending?.questions?.length;
   // Questions take picks, so ⌘⏎ doesn't allow them from the box.
   const answerable = !!pending && !pending.cannot && !asks;
@@ -460,6 +464,11 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
             {copy.alwaysLabel}
           </Button>
         )}
+        {canOfferAcceptAll(s, pending) && (
+          <Button size="sm" icon="bolt" disabled={busy} title={ACCEPT_ALL_CARD_TITLE} onClick={acceptAll}>
+            Accept all
+          </Button>
+        )}
         {link.opened && (
           <Button size="sm" disabled={busy} title="Open the link again" onClick={() => void link.open()}>
             Open again
@@ -472,6 +481,31 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         )}
       </div>
     </div>
+  );
+}
+
+const ACCEPT_ALL_CARD_TITLE = 'Allow this call and have Codealong automatically allow future tool-call permission prompts in this session (plans, questions and links still ask).';
+
+/** Whether the approval card offers Codealong's per-session Accept all button: only standard
+ *  hosted ACP tool-call prompts (never plans, auth links, Codealong security gates, or asks-first
+ *  bots). */
+function canOfferAcceptAll(s: Session, pending: Pending): boolean {
+  return (
+    !!s.hosted &&
+    !s.acceptAll &&
+    !s.bot?.asksFirst &&
+    !pending.cannot &&
+    !pending.noOnce &&
+    !pending.plan &&
+    !pending.link &&
+    !pending.questions?.length &&
+    !/^(?:ask_question|AskUserQuestion)(?: · |$)/.test(pending.label) &&
+    !pending.terminal &&
+    !pending.moveTo &&
+    !pending.read &&
+    !pending.leaves &&
+    !pending.wake &&
+    !pending.message
   );
 }
 

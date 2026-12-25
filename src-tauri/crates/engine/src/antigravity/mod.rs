@@ -1358,6 +1358,14 @@ impl crate::harness::Acp for Antigravity {
         acp::auto_allows(home, mode, call)
     }
 
+    fn mode(&self, home: &Path, id: &str) -> Option<SessionMode> {
+        acp::acp_mode(home, id)
+    }
+
+    fn mode_switch_note(&self, home: &Path, mode: &str, turn_running: bool) -> Option<&'static str> {
+        acp::mode_switch_note(home, mode, turn_running)
+    }
+
     fn start_mode(&self, home: &Path) -> Option<String> {
         acp::start_mode(home)
     }

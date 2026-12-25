@@ -38,7 +38,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, perfMark, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
@@ -544,6 +544,25 @@ export function answerHeldAhead(s: Session, pendingId: string, heldId: string, p
   const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
   put(a, true);
   return sessionUseHeld(s.key, pendingId, heldId, pendingInstance).then(
+    (said) => {
+      answered(a.id, null);
+      return said;
+    },
+    (e: unknown) => {
+      drop(a.id, true);
+      throw e;
+    },
+  );
+}
+
+/** Turns on Codealong's auto-acceptance of tool-call permission prompts for hosted session `s`
+ *  and allows what it currently waits on, showing the session working at once across windows as
+ *  `answerAhead` does. */
+export function acceptAllAhead(s: Session): Promise<string> {
+  if (s.status !== 'needs' || s.asks) return setSessionAcceptAll(s.key, true);
+  const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
+  put(a, true);
+  return setSessionAcceptAll(s.key, true).then(
     (said) => {
       answered(a.id, null);
       return said;

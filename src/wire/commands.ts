@@ -174,6 +174,7 @@ export interface ServerCommands {
   set_pr_watch: { args: { key: string; on: boolean }; result: void };
   set_preview: { args: { laneId: string; url?: string | null; port?: number | null; chromeProfile?: string | null }; result: number | null };
   set_reusable: { args: { laneId: string; on: boolean }; result: number | null };
+  set_session_accept_all: { args: { key: string; on: boolean }; result: string };
   set_session_done_after: { args: { key: string; armed: boolean }; result: string };
   set_theme: { args: { theme: Theme }; result: void };
   setup_chrome: { args: { name: string; kind: ChromeSetupKind }; result: string };

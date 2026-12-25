@@ -278,6 +278,13 @@ export async function switchSessionMode(key: string, mode: string): Promise<Mode
   return serverCall('switch_session_mode', { key, mode });
 }
 
+/** Turns Codealong's automatic acceptance of tool-call permission requests on or off for a hosted
+ *  session (`api::SESSION_ACCEPT_ALL`, acp/permissions.rs `set_accept_all`). Says what happened. */
+export async function setSessionAcceptAll(key: string, on: boolean): Promise<string> {
+  if (!inTauri) return on ? 'Accept all is on.' : 'Accept all is off.';
+  return serverCall('set_session_accept_all', { key, on });
+}
+
 /** A page of a session's conversation (transcript.rs): the newest, or what came before `before`. */
 export async function sessionPage(key: string, before: number | null): Promise<TranscriptPage> {
   if (!inTauri) return { items: [], before: null, after: 0 };

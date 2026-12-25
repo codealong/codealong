@@ -68,7 +68,7 @@ import { TeammateBadge } from './DeviceBadge';
 import { DoneAfterChip, FlagChip, InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
-import { ModeLabel } from './ModeLabel';
+import { AcceptAllBadge, ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
@@ -812,11 +812,21 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           <dd>
             <HarnessChip session={s} withStatus={false} />
           </dd>
-          {s.live && s.mode && (
+          {((s.live && s.mode) || s.acceptAll) && (
             <>
               <dt>Mode</dt>
               <dd>
-                <ModeLabel mode={s.mode} /> <span className="ca-meta">{s.mode.detail}</span>
+                {s.live && s.mode && (
+                  <>
+                    <ModeLabel mode={s.mode} /> <span className="ca-meta">{s.mode.detail}</span>
+                  </>
+                )}
+                {s.acceptAll && (
+                  <>
+                    {s.live && s.mode ? ' ' : null}
+                    <AcceptAllBadge />
+                  </>
+                )}
               </dd>
             </>
           )}

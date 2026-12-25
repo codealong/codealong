@@ -43,6 +43,9 @@ impl Escalation {
 }
 
 fn session_effective_skips(cfg: &Config, s: &Session) -> Option<bool> {
+    if s.accept_all {
+        return Some(true);
+    }
     let adapter = harness::adapter(s.harness);
     if let Some(acct) = cfg.accounts.iter().find(|a| a.name == s.account) {
         adapter.effective_skips_permissions(&harness::Ctx::of(acct), s)

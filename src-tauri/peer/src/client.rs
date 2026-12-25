@@ -547,6 +547,12 @@ impl Client {
         read(self.ask(device, api::SESSION_MODE, of(params::Mode { key: key.into(), mode: mode.into() }), ACT_WAIT)?)
     }
 
+    /// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a
+    /// hosted session on `device`. Says what happened.
+    pub fn set_accept_all(&self, device: &str, key: &str, on: bool) -> std::result::Result<String, String> {
+        read(self.ask(device, api::SESSION_ACCEPT_ALL, of(params::AcceptAll { key: key.into(), on }), ACT_WAIT)?)
+    }
+
     /// Names a session on `device` where its harness keeps its name.
     pub fn rename(&self, device: &str, key: &str, name: &str) -> std::result::Result<(), String> {
         self.ask(device, api::SESSION_RENAME, of(params::Rename { key: key.into(), name: name.into() }), ACT_WAIT).map(|_| ())

@@ -727,6 +727,12 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_MODE, &key, actions::params::Mode { mode, ..Default::default() })?)
     }
 
+    /// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a
+    /// hosted session (`api::SESSION_ACCEPT_ALL`).
+    fn set_session_accept_all(c, key: String, on: bool) -> Result<String, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_ACCEPT_ALL, &key, actions::params::AcceptAll { on, ..Default::default() })?)
+    }
+
     /// What Jev suggests for a todo being written: its project, labels and the todos it waits on
     /// (todojev.rs).
     fn suggest_todo(c, id: Option<String>, title: String, description: String, project: String) -> Result<todojev::Suggested, String> {

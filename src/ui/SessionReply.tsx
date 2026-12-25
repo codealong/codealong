@@ -34,7 +34,7 @@ import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, DeviceView, Sent, Session, StartPlace } from '../types';
 import { bangCommand } from './RunButton';
 import { AttachmentStrip } from './DescriptionEditor';
-import { ModeLabel, ModeMenu, nextMode } from './ModeLabel';
+import { ModeControls, nextMode } from './ModeLabel';
 import { BoxText, cx, OneLine } from './primitives';
 import { BoxPlace, offersResume, SessionAgent } from './SessionAgent';
 import { ContextMeter } from './ContextMeter';
@@ -1046,7 +1046,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           {!saying?.attn && (
             <div className="ca-composer-tools ca-composer-who">
               {/* The mode it runs in now; a side conversation's copy has a mode of its own. */}
-              {switchesMode && !aside ? <ModeMenu mode={mode} modes={modes} disabled={switching} onPick={switchMode} onDone={() => box.current?.focus()} /> : s.live && s.mode && !aside && <ModeLabel mode={s.mode} small />}
+              {!aside && <ModeControls session={s} mode={mode} modes={modes} switchesMode={switchesMode} disabled={switching} onPickMode={switchMode} onSwitch={switchTo} onDone={() => box.current?.focus()} />}
               {!aside && (
                 <BoxPlace
                   {...place}

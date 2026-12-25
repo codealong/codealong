@@ -270,6 +270,9 @@ fn line_mode(line: &str) -> Option<String> {
 
 impl crate::harness::Permissions for ClaudeCode {
     fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        if s.accept_all {
+            return true;
+        }
         let registry = session_entry(&ctx.account.home_path(), s);
         registry.is_some() && live_mode(ctx.account, s, registry.as_ref()).as_deref() == Some("bypassPermissions")
     }

@@ -148,6 +148,7 @@ struct HandedSession {
     after_prompt_switch: Option<super::options::AfterPromptSwitch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] out_of_turn_permissions: Vec<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] close_after_turn: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] accept_all: bool,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -741,6 +742,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     after_prompt_switch: h.after_prompt_switch.clone(),
                     out_of_turn_permissions: h.permissions.iter().filter(|p| h.permission_owners.get(&p.asked_at).is_some_and(Option::is_none)).map(|p| p.asked_at).collect(),
                     close_after_turn: h.close_after_turn,
+                    accept_all: h.accept_all,
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -1387,7 +1389,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                 to_dispatch_idle.push(s.key.clone());
             }
             let hosted = Hosted {
-                account: account.to_string(), id: s.id, cwd: s.cwd, loaded: false, held: false, close_after_turn: false,
+                account: account.to_string(), id: s.id, cwd: s.cwd, loaded: false, held: false, close_after_turn: false, accept_all: s.accept_all,
                 running: false, turn: None, prompt_id: None, since: s.since, note_seq, queue, priority_next: pnext,
                 returned, pending_model: restored_model, pending_effort: restored_effort,
                 after_prompt_switch: restored_after_prompt, dispatch_idle: restored_dispatch_idle, error,
@@ -1446,7 +1448,7 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
             let prev = st.sessions.remove(&p.key);
             // Keep `p.returned` from the previous server; never merge stale disk drafts back in.
             let returned = p.returned;
-            let remembered = p.remembered || prev.as_ref().is_some_and(|old| old.remembered);
+            let (remembered, accept_all) = (p.remembered || prev.as_ref().is_some_and(|old| old.remembered), prev.as_ref().is_some_and(|old| old.accept_all));
             #[cfg(test)]
             let remembered_file = p.remembered_file.or_else(|| prev.and_then(|old| old.remembered_file));
             let note_seq = p.note_seq.max(p.since).max(cancel_id);
@@ -1458,7 +1460,7 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
                     cwd: p.cwd,
                     loaded: false,
                     held: false,
-                    close_after_turn: false,
+                    close_after_turn: false, accept_all,
                     running: false,
                     turn: None,
                     prompt_id: None,
@@ -1689,9 +1691,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             account: h.account.clone(),
                             id: s.id,
                             cwd: s.cwd,
-                            loaded: s.loaded,
-                            held: s.held,
-                            close_after_turn: s.close_after_turn,
+                            loaded: s.loaded, held: s.held, close_after_turn: s.close_after_turn, accept_all: s.accept_all,
                             running: true, autonomous_busy: s.autonomous_busy, background_waiting: s.background_waiting, autonomous_at: s.autonomous_at,
                             phase: super::Phase::PromptTurn,
                             turn: Some(turn.clone()),
@@ -1768,9 +1768,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                                 account: h.account.clone(),
                                 id: s.id,
                                 cwd: s.cwd,
-                                loaded: s.loaded,
-                                held: s.held,
-                                close_after_turn: false,
+                                loaded: s.loaded, held: s.held, close_after_turn: false, accept_all: s.accept_all,
                                 running: false, autonomous_busy: s.autonomous_busy, background_waiting: s.background_waiting, autonomous_at: s.autonomous_at,
                                 turn: None,
                                 prompt_id: None,
@@ -1806,9 +1804,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         account: h.account.clone(),
                         id: s.id,
                         cwd: s.cwd,
-                        loaded: s.loaded,
-                        held: s.held,
-                        close_after_turn: s.close_after_turn,
+                        loaded: s.loaded, held: s.held, close_after_turn: s.close_after_turn, accept_all: s.accept_all,
                         running: false,
                         autonomous_busy: s.autonomous_busy,
                         background_waiting: s.background_waiting,
@@ -2068,6 +2064,7 @@ mod tests {
             after_prompt_switch: None,
             out_of_turn_permissions: Vec::new(),
             close_after_turn: false,
+            accept_all: false,
         }
     }
 
@@ -3067,7 +3064,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -3420,7 +3417,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         })
         .unwrap();
         let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
@@ -3724,7 +3721,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
             }],
             stdin_fd: -1,
             stdout_fd: -1,
@@ -3811,7 +3808,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(account, vec![sess_steer], true));
         assert_eq!(
@@ -3894,7 +3891,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
@@ -3955,7 +3952,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
@@ -4037,7 +4034,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
@@ -4092,7 +4089,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
         assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
@@ -4179,7 +4176,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
             };
             assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
             assert_eq!(state().sessions[&key_e].cut_off, None);
@@ -4232,7 +4229,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
         let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
@@ -4288,7 +4285,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
         assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
@@ -4345,7 +4342,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
         {
@@ -4471,7 +4468,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                 }],
                 stdin_fd: -1,
                 stdout_fd: -1,
@@ -4537,7 +4534,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_blk, vec![sess_blk], false));
         {
@@ -4623,7 +4620,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_run, vec![sess_run], true));
         {
@@ -4687,7 +4684,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_cut, vec![sess_cut], true));
         assert_eq!(state().sessions[&key_cut].cut_off, Some(2000));
@@ -4753,7 +4750,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_st_x, vec![sess_st_x], true));
         assert_eq!(
@@ -4869,7 +4866,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_rq, vec![sess_rq], false));
         let block_seq = state().sessions[&key_rq].note_seq;
@@ -4992,7 +4989,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct_dirty, vec![sess_dirty], true));
         assert!(state().sessions[&key_dirty].returned.is_empty(), "dirty empty handed returned must not resurrect delivered cold draft");
@@ -5071,7 +5068,7 @@ done
                 dispatch_idle: false,
                 pending_turn_mark: None,
                 turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
             };
             assert!(restore_unreused_sessions(acct, vec![sess], false));
             assert!(state().sessions[&key].unflushed_pause.is_none(), "block flushed to disk");
@@ -5219,7 +5216,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -5345,7 +5342,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
@@ -6702,7 +6699,7 @@ done
                         pending_turn_mark: None,
                         dispatch_idle: true,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -7112,7 +7109,7 @@ done
                         pending_model: None,
                         pending_effort: None,
                 pending_switch_order: (0, 0),
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -7213,7 +7210,7 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
                 pending_switch_order: (0, 0),
-                    after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                    after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                     text: String::new(),
                     tool: None,
                     error: None,
@@ -7414,7 +7411,7 @@ done
                 pending_model: None,
                 pending_effort: None,
                 pending_switch_order: (0, 0),
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7640,7 +7637,7 @@ done
                 pending_model: None,
                 pending_effort: None,
                 pending_switch_order: (0, 0),
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7840,7 +7837,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], crate::procs::CleanupOutcome::Verified, false));
         assert!(pending_idle_dispatch_keys(|a| a == acct_stop).is_empty(), "newer Stop on disk must prevent scheduling stale dispatch_idle");
@@ -7903,7 +7900,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(pending_idle_dispatch_keys(|a| a == acct_dedupe), vec![key_dedupe.clone()]);
@@ -7963,7 +7960,7 @@ done
             pending_turn_mark: Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })),
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(state().sessions[&key_ra].cut_off, Some(1000), "in-memory cut_off must match RestoreActive restore=1000");
@@ -8449,7 +8446,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }),
                 None,
             ),
-            out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct, vec![sess], true));
         {
@@ -8508,7 +8505,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }),
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into(), seq: 0 }),
             ),
-            out_of_turn_permissions: Vec::new(), close_after_turn: false,
+            out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
         };
         assert!(restore_unreused_sessions(acct, vec![orphan_sess], true));
         {
@@ -9208,7 +9205,7 @@ done
                 pending_model: None,
                 pending_effort: None,
                 pending_switch_order: (0, 0),
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false, accept_all: false,
                 text: String::new(),
                 tool: None,
                 error: None,

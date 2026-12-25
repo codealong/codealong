@@ -7133,6 +7133,12 @@ mode?: SessionMode,
  */
 modes?: Array<SessionMode>, 
 /**
+ * Codealong answers this hosted session's tool-call permission requests (`allow_once`) on
+ * your behalf, leaving plans, questions and links for you (`api::SESSION_ACCEPT_ALL`). False
+ * from Macs before 2026-12-25.
+ */
+acceptAll?: boolean, 
+/**
  * How much of its model's context window its conversation fills now, as its latest call
  * sent it. None where the harness doesn't say, before its first reply, and from Macs before
  * 2026-10-12.
