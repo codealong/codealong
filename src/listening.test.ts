@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, talkShows, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withLines, withRole, type Captions, type WaveColumn } from './listening';
+import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saidOnCall, saysNothing, settledGone, talkShows, toldIn, type Captions, type WaveColumn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withCalls, withLines, withRole } from './listening';
 import * as fx from './testing/fixtures';
-import type { ListeningGlance, MeetingAhead } from './types';
+import type { ListeningGlance, MeetingAhead, TranscriptItem } from './types';
 
 const glance = (over: Partial<ListeningGlance> = {}): ListeningGlance => ({ id: 'a', startedAt: 0, role: 'notes', mic: true, playback: true, transcript: '/t/transcript.md', notes: '/t/notes.md', cueAt: 0, ...over });
 
@@ -53,6 +53,30 @@ describe('what Codealong told a listening session', () => {
   it('reads a line that is Codealong’s own, about the transcript', () => {
     expect(heardLine('[14:10:02] (Codealong’s hearing stopped and started again here: some of what was said is missing.)')).toEqual({ at: '14:10:02', who: null, text: 'Codealong’s hearing stopped and started again here: some of what was said is missing.' });
     expect(heardLine('something else')).toEqual({ at: '', who: null, text: 'something else' });
+  });
+});
+
+describe('what you said on a call', () => {
+  // As call.rs `told` writes it, whose test holds the same shape.
+  const told = (words: string) => `On a call, your user said to you, as a machine heard it:\n\n${words}\n\nYour reply is read out to them: a few plain sentences.`;
+  const item = (kind: TranscriptItem['kind'], text: string) => ({ at: 1, kind, text, failed: false, cursor: 1, n: 0 }) as TranscriptItem;
+
+  it('is your words alone, without how the session is told to answer', () => {
+    expect(saidOnCall(told('Run the tests'))).toBe('Run the tests');
+    expect(saidOnCall(told('Run the tests\n\nand then push'))).toBe('Run the tests\n\nand then push');
+    expect(saidOnCall('On your PR #7: ken approved it.')).toBeNull();
+    expect(saidOnCall('On a call, your user said to you, as a machine heard it:\n\nRun')).toBeNull();
+  });
+
+  it('is drawn as yours, the same item however often it’s read', () => {
+    const [said, reply] = [item('codealong', told('Run the tests')), item('agent', 'All pass.')];
+    const items = withCalls([said, reply]);
+    expect(items[0]).toMatchObject({ kind: 'you', text: 'Run the tests' });
+    expect(items[1]).toBe(reply);
+    expect(withCalls([said, reply])[0]).toBe(items[0]);
+    // Nobody's words but Codealong's are taken for yours, and with none the list is as it was.
+    const none = [item('peer', told('Run the tests')), reply];
+    expect(withCalls(none)).toBe(none);
   });
 });
 

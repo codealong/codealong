@@ -48,6 +48,7 @@ pub fn window_name(label: &str, notch: bool) -> Option<String> {
         l if l.starts_with(kept::PREFIX) => "Kept session window",
         l if l.starts_with(desktop::PREFIX) => "Card pinned to the desktop",
         crate::lineage::LABEL => "Lineage window",
+        crate::call::LABEL => "Call window",
         other => return Some(format!("{other} window")),
     };
     Some(name.to_string())

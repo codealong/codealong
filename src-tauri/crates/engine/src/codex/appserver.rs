@@ -137,7 +137,7 @@ fn with_server<T>(codex_home: &Path, f: impl FnOnce(&Server) -> Result<T>) -> Re
 }
 
 /// What Codex's app-server not starting is called.
-const NOT_STARTED: &str = "Couldn't start Codex. Is the Codex app installed?";
+pub(super) const NOT_STARTED: &str = "Couldn't start Codex. Is the Codex app installed?";
 
 fn app_server(codex_home: &Path) -> Result<Command> {
     app_server_of(&codex_binary(), codex_home)
@@ -150,7 +150,7 @@ pub(super) fn with_cli<T>(binary: &Path, codex_home: &Path, f: impl FnOnce(&Serv
     serve(app_server_of(binary, codex_home)?, f)
 }
 
-fn app_server_of(binary: &Path, codex_home: &Path) -> Result<Command> {
+pub(super) fn app_server_of(binary: &Path, codex_home: &Path) -> Result<Command> {
     let mut cmd = procs::command(binary, procs::user_path(), None).context(NOT_STARTED)?;
     cmd.args(["app-server", "--listen", "stdio://"]).env("CODEX_HOME", codex_home);
     Ok(cmd)
@@ -246,10 +246,12 @@ pub fn has_requirements(codex_home: &Path) -> Result<bool> {
 /// answer may mean it was queued (`MayHaveArrived`). `id` is its `clientUserMessageId`, which the
 /// queue lists it by (queue.rs).
 pub fn queue(codex_home: &Path, thread_id: &str, text: &str, id: &str) -> Result<()> {
-    serve_as(app_server(codex_home)?, queue_hello(), |s| add_to_queue(s, thread_id, text, id))
+    serve_as(app_server(codex_home)?, experimental_hello(), |s| add_to_queue(s, thread_id, text, id))
 }
 
-fn queue_hello() -> Value {
+/// What `initialize` says to be let use what Codex marks experimental: its queue, and a voice
+/// (voice.rs).
+pub(super) fn experimental_hello() -> Value {
     json!({ "clientInfo": rpc::client_info(), "capabilities": { "experimentalApi": true } })
 }
 
@@ -310,13 +312,13 @@ pub struct Queue(Server);
 
 impl Queue {
     pub fn open(codex_home: &Path) -> Result<Queue> {
-        Ok(Queue(Server::start(app_server(codex_home)?, queue_hello())?))
+        Ok(Queue(Server::start(app_server(codex_home)?, experimental_hello())?))
     }
 
     /// The queue through the app-server `cmd` runs (`stand_in`).
     #[cfg(test)]
     pub(super) fn through(cmd: Command) -> Result<Queue> {
-        Ok(Queue(Server::start(cmd, queue_hello())?))
+        Ok(Queue(Server::start(cmd, experimental_hello())?))
     }
 
     /// Queues `text` in `thread` as `id`, as `queue` does.
@@ -478,7 +480,7 @@ mod tests {
         );
         // A follow-up queued in a thread, as `queue` asks, introduced as taking the experimental API.
         let _ = std::fs::remove_file(&heard);
-        serve_as(stand_in(&heard, ok), queue_hello(), |s| add_to_queue(s, "t9", "and the docs", "u1")).unwrap();
+        serve_as(stand_in(&heard, ok), experimental_hello(), |s| add_to_queue(s, "t9", "and the docs", "u1")).unwrap();
         let wrote = std::fs::read_to_string(&heard).unwrap();
         let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"capabilities":{{"experimentalApi":true}},"clientInfo":{{"name":"codealong","title":"Codealong","version":"{}"}}}}}}"#, crate::APP_VERSION);
         assert_eq!(
@@ -493,7 +495,7 @@ mod tests {
     fn a_follow_up_codex_went_quiet_on_may_be_queued() {
         let dir = crate::store::test_dir("appserver-queue");
         let heard = dir.join("heard");
-        let ask = |answer: &str| serve_as(stand_in(&heard, answer), queue_hello(), |s| add_to_queue(s, "t9", "hi", "u1")).unwrap_err();
+        let ask = |answer: &str| serve_as(stand_in(&heard, answer), experimental_hello(), |s| add_to_queue(s, "t9", "hi", "u1")).unwrap_err();
         let refused = ask(r#"[ "$id" = 1 ] && echo '{"id":1,"result":{}}' || echo '{"id":2,"error":{"code":-32600,"message":"ephemeral thread does not support queued submissions"}}'"#);
         assert!(!refused.is::<MayHaveArrived>());
         assert_eq!(refused.to_string(), "Codex didn't queue it: ephemeral thread does not support queued submissions");
@@ -539,7 +541,7 @@ mod tests {
         let home = crate::store::test_dir("appserver-real-queue");
         let t = new_thread(&home, &home, None).unwrap();
         queue(&home, &t.id, "and the docs", "u1").unwrap();
-        let listed = serve_as(app_server(&home).unwrap(), queue_hello(), |s| s.request("thread/queue/list", json!({ "threadId": t.id }))).unwrap();
+        let listed = serve_as(app_server(&home).unwrap(), experimental_hello(), |s| s.request("thread/queue/list", json!({ "threadId": t.id }))).unwrap();
         assert_eq!(listed["data"][0]["input"], json!([{ "type": "text", "text": "and the docs", "text_elements": [] }]), "{listed}");
         let q = Queue::open(&home).unwrap();
         let found = q.find(&t.id, "u1").unwrap().expect("queued as u1");

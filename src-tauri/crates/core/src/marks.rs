@@ -32,7 +32,7 @@ pub enum Sender {
     Codealong,
     /// Codealong, carrying what you said out loud to a session you talk with (the engine's
     /// listen.rs `Role::Talk`): it goes by Codealong's ways, but headed as your words
-    /// (`OUT_LOUD`). Only the listening that heard them sends as this. It's never read from a
+    /// (`OUT_LOUD`). Only the listening or the call (call.rs) that heard them sends as this. It's never read from a
     /// message's text, which an agent may have written (a schedule it made goes as Codealong's).
     OutLoud,
     /// Codealong, carrying your user's own words to a session another of theirs started (a

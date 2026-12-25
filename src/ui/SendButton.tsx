@@ -4,6 +4,7 @@
 // next `⌘⏎`, Send now `⌃⏎`) upward over the conversation without adding vertical height.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { openCall } from '../api';
 import { useVoice } from '../listening';
 import { chordKeys, REPLY_CHORDS } from '../menus';
 import { keysIn } from '../platform';
@@ -233,5 +234,35 @@ export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaEleme
     >
       {mine ? <Level level={mine.level} /> : <Icon name="microphone" size={14} stroke={2} />}
     </button>
+  );
+}
+
+/** Calls a session or a bot from its box, beside the microphone, while voice is on: hands free,
+ *  where the microphone's click types what you say. */
+function CallButton({ who, onFailed }: { who: string | null; onFailed: (text: string) => void }) {
+  const voice = useVoice();
+  if (!voice.on || !who) return null;
+  return (
+    <button
+      type="button"
+      className="ca-composer-send ca-composer-mic"
+      aria-label="Call"
+      title="Call: talk with it out loud, hands free. What you say goes to it as you say it, and its replies are read out."
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void openCall(who).catch((err: unknown) => onFailed(errorText(err)))}
+    >
+      <Icon name="phone" size={14} stroke={2} />
+    </button>
+  );
+}
+
+/** A box's two ways to be spoken to: its microphone, which types what you say, and a call to `who`
+ *  the box writes to, where that can be called. */
+export function VoiceButtons({ box, who, onFailed }: { box: RefObject<HTMLTextAreaElement | null>; who: string | null; onFailed: (text: string) => void }) {
+  return (
+    <>
+      <TalkButton box={box} onFailed={onFailed} />
+      <CallButton who={who} onFailed={onFailed} />
+    </>
   );
 }

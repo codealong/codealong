@@ -1510,6 +1510,7 @@ impl crate::harness::Forks for OpenCode {
 }
 
 impl crate::harness::Sides for OpenCode {}
+impl crate::harness::Voices for OpenCode {}
 
 impl crate::harness::Renaming for OpenCode {
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }

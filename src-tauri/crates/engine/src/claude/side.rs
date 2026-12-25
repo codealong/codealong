@@ -158,6 +158,9 @@ impl crate::side::Dialect for SideCopy {
     }
 }
 
+// Its voice calls are the Claude app's own, with no way in for another app (docs read 2026-12-25).
+impl crate::harness::Voices for ClaudeCode {}
+
 impl crate::harness::Sides for ClaudeCode {
     /// Claude Code run headless on a fork of the session that keeps no record (checked on
     /// 2.1.286, 2026-09-30): `--resume <id> --fork-session --no-session-persistence` reads the

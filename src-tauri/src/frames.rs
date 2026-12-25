@@ -58,6 +58,11 @@ impl Place {
         Arc::new(Place { path, frame: Mutex::new(frame), writing: AtomicBool::new(false), writes: Mutex::new(()) })
     }
 
+    /// Whether there's a place to put it back in.
+    pub fn kept(&self) -> bool {
+        self.frame.lock().is_ok_and(|f| f.is_some())
+    }
+
     /// Puts a window that hasn't shown yet where it was. On the main thread.
     pub fn restore(&self, w: &WebviewWindow) {
         let saved = self.frame.lock().ok().and_then(|f| *f);

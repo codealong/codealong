@@ -2116,6 +2116,52 @@ folder: string,
  */
 calendars?: Array<CalendarInfo>, };
 
+export type CallAnswer = { sdp: string, call: CallNow, };
+
+export type CallLine = { mine: boolean, text: string, 
+/**
+ * Still being said.
+ */
+saying: boolean, };
+
+export type CallNow = { id: string, startedAt: number, phase: CallPhase, 
+/**
+ * What they wait on you for, by hand.
+ */
+waitsFor: string | null, lines: Array<CallLine>, ended: boolean, 
+/**
+ * Why it ended, when it wasn't you who hung up.
+ */
+whyEnded: string | null, 
+/**
+ * A session's key, or a bot's with no session (`bots::stand_in_key`).
+ */
+with: string, name: string, 
+/**
+ * It's a bot, whose face a window draws as one.
+ */
+bot: boolean, face: Emblem | null, 
+/**
+ * The account whose plan speaks, and whose servers the audio goes to.
+ */
+account: string, audioGoesTo: string, };
+
+export type CallPhase = "connecting" | "listening" | "working" | "byHand";
+
+export type CallPlan = { 
+/**
+ * A session's key, or a bot's with no session (`bots::stand_in_key`).
+ */
+with: string, name: string, 
+/**
+ * It's a bot, whose face a window draws as one.
+ */
+bot: boolean, face: Emblem | null, 
+/**
+ * The account whose plan speaks, and whose servers the audio goes to.
+ */
+account: string, audioGoesTo: string, };
+
 export type Checks = { passed: number, failed: number, pending: number, skipped: number, 
 /**
  * Names of failing checks.

@@ -6,6 +6,10 @@ paths:
   - "src-tauri/crates/engine/src/echo.rs"
   - "src-tauri/crates/engine/src/meetings.rs"
   - "src-tauri/src/dictation.rs"
+  - "src-tauri/crates/engine/src/call.rs"
+  - "src-tauri/crates/engine/src/codex/voice.rs"
+  - "src-tauri/src/call.rs"
+  - "src/call.ts"
   - "scripts/ear.sh"
 ---
 
@@ -141,6 +145,24 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   within its second play, with the microphone writing it down as You as well as the tap as
   Them; not yet run through a real call's turns.
 
+## Calls
+
+- What Codex's app-server takes and says for a call's voice, and what was tried of it, is in
+  `crates/engine/src/codex/voice.rs` (module header). Two calls on 2026-12-25, recorded speech
+  through headless Chrome: it began to speak 1.5 to 2.0 s after the speech ended, and went quiet
+  within 2 s of being talked over.
+- A page in a WKWebView on the app's `tauri://localhost` (macOS 27.2, 2026-12-25, a Swift harness
+  with WebKit's mock microphone, `_setMockCaptureDevicesEnabled:`): it's a secure context with
+  `navigator.mediaDevices` and `RTCPeerConnection`, its content security policy stops neither, and
+  a remote track plays with no click. `getUserMedia` waits for good, asking nobody, while the
+  page's `visibilityState` is hidden, as it is with its window off every screen; once it has the
+  microphone, putting the window away leaves the call hearing and playing. wry answers WebKit's own
+  question (`requestMediaCapturePermission`) with yes where the app sets no handler; macOS's is the
+  app's, as hold-to-talk's is.
+- What others offer (their docs, 2026-12-25), none of it open to another app: the Claude app calls
+  one of its sessions (cloud ones on a phone), and Antigravity's voice mode is for the conversation
+  it was started in. No link was found that starts any of them, Codex's among them.
+
 ## The calendar
 
 - macOS's calendar is read through EventKit (`EKEventStore`), which has whichever accounts the
@@ -175,6 +197,11 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   account's owner; were it them, they'd be taken for the person.
 
 ## Unchecked
+
+- Not yet run for real (2026-12-25): a call in the app itself, with its microphone and speakers:
+  that macOS lets the window have the microphone, that WebKit's echo cancellation keeps the voice
+  from hearing itself, what its voice processing does to other apps' sound and to a listening's tap
+  (above), and a call while a key is held to talk.
 
 - The calendar was read for real on 2026-11-10, by the helper under the server once its user
   turned meetings on and answered macOS's prompt: five sources (three CalDAV, which is how

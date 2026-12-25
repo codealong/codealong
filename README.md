@@ -693,13 +693,15 @@ are an experiment, off until you turn them on in Settings › Experimental.
 
 Voice is an experiment too (macOS 26, Settings › Experimental). Hold ⌥⌘[ and talk, and what you
 said is typed where your caret is in Codealong, or from another app into the quick panel, which
-opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. And a session can listen to a meeting: it keeps notes, coaches you a few words at a time
+opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. Or call a session or
+a bot (Call in its menu) and talk hands free: it does what you say and its replies are read out, by
+a voice on a ChatGPT plan of yours. And a session can listen to a meeting: it keeps notes, coaches you a few words at a time
 beside your camera, or files a todo for each thing a customer asks for. Press ⌥⌘= as one begins
 (Listen now) and Codealong hears it from then on, with a session started for it; or have a
 session you already have listen (Listen… in its menu). Let it read your calendar and it counts
 down to each meeting and offers to take its notes as it starts, keeping each meeting's transcript
 and notes in a folder of its own for any session to work from afterwards. Speech becomes text on
-your Mac, with macOS's own model, and no audio is kept ([the guide](docs/guide.md#voice) has the
+your Mac, with macOS's own model, except on a call, whose audio goes to OpenAI; Codealong keeps none ([the guide](docs/guide.md#voice) has the
 rest).
 
 ## What works with each agent
@@ -1022,7 +1024,7 @@ hold = false                   # Codealong Dev only: while it's open, a relaunch
 
 [experimental]                 # features still being tried out, each off until it's turned on (Settings › Experimental)
 boards = false                 # the Board view, as Map, Kanban and Canvas, Add to board in the menus, and `codealong board`
-voice = false                  # the keys held to talk, sessions that listen to a meeting (Listen… in a session's menu), and `codealong listen`
+voice = false                  # the keys held to talk, calls (Call in a session's or a bot's menu), sessions that listen to a meeting (Listen…), and `codealong listen`
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
 dashboards = false             # the Dashboards view: pages in a project that agents, schedules and scripts write to with `codealong dashboard`

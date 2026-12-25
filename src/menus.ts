@@ -10,7 +10,7 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
+import { botOp, closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, openCall, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
@@ -313,6 +313,9 @@ export interface SessionActions {
    *  turned down for (`Session.signedOut`), on this Mac. */
   signIn?: MenuAction;
   stop?: MenuAction;
+  /** Calls it, to talk with it out loud hands free (the engine's call.rs): for a session on this
+   *  Mac, while voice is turned on. */
+  call?: MenuAction;
   /** Listen…, which asks what to listen to and what for, or Stop listening while it hears
    *  (listen.rs): for a session on this Mac, while voice is turned on. */
   listen?: MenuAction;
@@ -645,6 +648,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     signIn: here && endedSignedOut(s) ? { label: 'Sign in', run: () => void said(`Signing in to ${s.account}…`, signInTo(s.account)) } : undefined,
     // The session carries on, waiting for you.
     stop: stoppable(s) ? { label: 'Stop turn', run: () => void said(`Stopping ${s.title}…`, sessionCancel(s.key)) } : undefined,
+    call: callItem(s, report),
     listen: listenItem(lane, s, report),
     rename: can.rename && (renames(s) || (s.bot?.current && !s.archived)) ? { label: 'Rename…', run: can.rename } : undefined,
     seen: seenable(s) ? { label: 'Mark as seen', run: () => settle('marked seen')(seenAhead([s.key])) } : can.answering ? aside : undefined,
@@ -824,10 +828,22 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
+  ['stop', 'call', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
   ['delete'],
 ] as const;
+
+/** Whether a session can be called from here: one on this Mac that isn't put away or some session's
+ *  helper, while voice is turned on. */
+export function canCall(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper'>): boolean {
+  return voiceNow().on && !s.key.startsWith('@') && !s.archived && !s.visitor && !s.helper;
+}
+
+/** Calls a session, or the bot whose stand-in it is, in the call window. */
+export function callItem(s: Parameters<typeof canCall>[0], report: Pick<Report, 'error'>): MenuAction | undefined {
+  if (!canCall(s)) return undefined;
+  return { label: 'Call', run: () => void openCall(s.key).catch((e: unknown) => report.error(errorText(e))) };
+}
 
 /** A session's Listen…, or Stop listening while it hears: for one that isn't put away or some
  *  session's helper, while voice is turned on (listening.ts, from the board). One on another of

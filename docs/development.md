@@ -28,7 +28,7 @@ server and the app*, below).
 - Zig 0.17 (`brew install zig`), which builds Ghostty's terminal library for Codealong's own
   terminals (*Ghostty's terminal library*, below)
 - `gh` signed in (`gh auth login`) for PRs
-- For voice (an experiment): macOS 26 and Xcode 26, whose Swift compiler builds `codealong-ear`
+- For voice (an experiment; calls need none of this): macOS 26 and Xcode 26, whose Swift compiler builds `codealong-ear`
   (`scripts/ear.sh`). Without them everything else builds, and Codealong says it can't hear
 - A terminal: Ghostty 1.3+, iTerm2, Terminal or Rex (a new config.toml picks the first of those installed)
 
@@ -779,6 +779,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src-tauri/src/flash.rs` | Outlines a focused terminal that came forward on another screen |
 | `src-tauri/src/caret.rs`, `src/caret.ts` | A text cursor WebKit stopped drawing in a window you type in: typing into a page that says it isn't focused hands it its focus again, and the perf log says what macOS said of the window |
 | `src/typingTrace.ts` | With the perf log on, what moved the text cursor in a session's reply box, in each window: typing, drafts from another window, focus, and the page's own calls that place the caret |
+| `src-tauri/crates/engine/src/call.rs`, `src-tauri/crates/engine/src/harness/voices.rs`, `src-tauri/src/call.rs`, `src/call.ts`, `src/ui/Call.tsx` | Calls: talking with a session or a bot hands free. The engine tells whoever's called what you said and gives the voice their reply, and picks the account that speaks (a harness's `Voices`, Codex's in `codex/voice.rs`); the app has the window; its page has the microphone and the voice, over WebRTC |
 | `src-tauri/crates/engine/src/previews.rs`, `src-tauri/crates/engine/src/chrome.rs`, `src/ui/PreviewBits.tsx` | Previews: each worktree's URL and Chrome profile (`previews.json`), the servers listening in worktrees' folders (`procs::listeners`, the kernel's socket lists), their front pages read once, a kqueue for their exits; Chrome's profiles and opening a page in one; the row's chip, the panel's section and the URL sheet |
 | `claude/transcript.rs` (`Background`), `codex/background.rs`, `src/background.ts`, `src/ui/BackgroundBits.tsx` | What an agent left running in the background (`Session::tasks`): Claude Code's shells and Monitors from its transcript, Codex's background terminals from its rollout, what each printed and Stop (`Adapter::task_output`, `stop_task`); the once-a-minute watch of a command left running, for Claude Code and `agy` (`procs.rs`, `antigravity/processes.rs`); the header's chip and list |
 | `src/ui/ContextMeter.tsx` | How full a session's context window is, in its reply box's foot (`Session.context`, from each harness's latest call), and on hover what the session has cost |

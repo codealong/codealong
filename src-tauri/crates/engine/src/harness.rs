@@ -73,7 +73,7 @@ pub trait Base: Sync {
 /// What the rest of the app asks of a harness (this file's header). Its own methods are what every
 /// caller needs of any harness; each capability it extends is a trait of its own in
 /// `harness/<capability>.rs`, named for what asks for it, and holds the rest.
-pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Export + Schedules + Starting + Models + Accounts + Limits + Training + Skills + Installing + Search + Ledger + Links + Chrome {
+pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Export + Schedules + Starting + Models + Accounts + Limits + Training + Voices + Skills + Installing + Search + Ledger + Links + Chrome {
     /// What finds its accounts on this Mac: its folder, the variable that moves it, and the
     /// command wrappers and aliases are made of (detect.rs).
     fn spec(&self) -> &'static crate::detect::Spec;
@@ -388,6 +388,8 @@ mod switching;
 pub use switching::Switching;
 mod training;
 pub use training::Training;
+mod voices;
+pub use voices::Voices;
 
 /// A name as typed, made one line as Claude Code makes its names: control, line-break,
 /// direction and zero-width characters become spaces, and then runs of spaces one; the ends are
@@ -1178,6 +1180,7 @@ mod tests {
         impl Permissions for Stub {}
         impl Forks for Stub {}
         impl Sides for Stub {}
+        impl Voices for Stub {}
         impl Renaming for Stub {}
         impl Archiving for Stub {}
         impl Export for Stub {}

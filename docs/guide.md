@@ -5684,14 +5684,14 @@ Settings won't save one.
 *Settings › Experimental, or `voice = true` under `[experimental]` in config.toml*
 
 Voice is an experiment, off until you turn it on. While it's off its three shortcuts do nothing,
-there's no Listen now and no Listen… in a session's menu, and every `codealong listen` command
-says it's off. It has two halves: a key you hold to talk to a session, and sessions that listen
-to a meeting.
+there's no Listen now, and no Call or Listen… in a session's menu, and every `codealong listen`
+command says it's off. It has three parts: a key you hold to talk to a session, calls, where you
+talk with one hands free, and sessions that listen to a meeting.
 
 Speech is turned into text on this Mac, by macOS's own speech model (macOS 26 or later; the
 model for a language is downloaded by macOS the first time it's used), in a helper process of
-Codealong's, `codealong-ear`. No audio is kept anywhere, and none leaves the Mac: what a session
-gets is text. macOS asks before Codealong may use the microphone, and again before it may hear
+Codealong's, `codealong-ear`. No audio is kept anywhere, and none leaves the Mac but on a call
+(*Calling a session*, below): what a session gets is text. macOS asks before Codealong may use the microphone, and again before it may hear
 what the Mac plays (*System Audio Recording Only*, under Privacy & Security › Screen & System
 Audio Recording). The two are separate: a listening allowed only the microphone writes down what
 you say and nothing of the other side of a call, and its strip says so, with which it is: macOS
@@ -5740,6 +5740,36 @@ Codealong window it never takes the keyboard from what you're in; from another a
 panel takes it as the key goes down, as it would have once you let go. Hearing starts as the
 key goes down, before the speech model has loaded, so the first words aren't lost; a key that
 never comes up is let go of after three minutes, and so is the microphone's click.
+
+**Calling a session.** *Call* in a session's or a bot's menu, or the phone beside the microphone in
+its box, has you talk with it out loud, both ways at once and hands free: what you say goes to it as
+you say it, as if you'd typed it, and its reply is read out when its turn ends. You can talk over
+the voice, which stops it, and you hear when it finishes something you didn't ask for too, such as a
+long build. Anything Codealong can write to can be called, whatever its harness. A call to a bot
+goes on with it as its sessions change, starts a session for one with none, and is in its
+conversation as what you write to it is.
+
+The voice is a model's, on one of your accounts that has one: today Codex's, on a ChatGPT plan with
+voice. So, unlike the rest of voice, **what you say on a call leaves your Mac**: it goes to OpenAI,
+and so do the replies it reads out. The first call says so, and which account speaks, and waits for
+your OK; Codealong keeps no audio. The call uses that account's plan for as long as you're
+connected, quiet or not. Which account is Auto's rule among those with a voice, and a session a
+boundary group keeps (*Boundary groups*) is called only on an account in its group: with none there
+that has a voice, it can't be called. It's part of Codex that OpenAI calls experimental, so it may
+change under Codealong, or need a newer Codex.
+
+A call has a small window of its own, over every other app, that never takes the keyboard: who
+you're on with, what they're doing, what's said as captions, Mute and Hang up. Drag it where you
+want it. The voice says a reply in its own words, shorter; the reply itself is in the conversation,
+where code and the end of a long one stay to be read. When the session waits on you at a prompt (a
+command to allow, a question it holds its turn for) the voice says so and what you say waits: it's
+answered on screen, so a word misheard never allows a command. What a machine heard may be wrong,
+and the session is told that, and to ask before doing something hard to undo.
+
+You're on one call at a time. It ends when you hang up; after three minutes in which nobody says
+anything, or fifteen while the session works; when its window goes, or voice is turned off; and
+when the provider ends it, which it does after two hours. A session on another of your Macs is
+called from that Mac, and your phone can't make calls yet.
 
 **A session that listens.** *Listen…* in a session's menu has it hear you talk, or a meeting as
 it's said. Tell the session first what you want from the meeting, as you'd tell it anything, then

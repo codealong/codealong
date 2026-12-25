@@ -332,6 +332,24 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
   });
 
+  it('calls a session on this Mac while voice is on, by its key', async () => {
+    const voice = (on: boolean) => noteVoice({ experimental: { boards: false, voice: on }, listenings: {} });
+    const call = (s: Session) => sessionActions(lane(), s, base).call;
+    try {
+      voice(false);
+      expect(call(session())).toBeUndefined();
+      voice(true);
+      expect(call(session())?.label).toBe('Call');
+      expect(labels(sessionMenu(lane(), session(), base))).toContain('Call');
+      // The microphone is here, and the call is run where its session is.
+      expect(call(session({ key: '@mini:claude:c:1' }))).toBeUndefined();
+      expect(call(session({ archived: true }))).toBeUndefined();
+      expect(call(session({ visitor: 'Dana' }))).toBeUndefined();
+    } finally {
+      noteVoice({});
+    }
+  });
+
   it('has a session on another Mac listen with this Mac’s ear, and stops it hearing', () => {
     const remote = lane({ id: '@mini:/r/api', device: { short: 'mini', name: 'Mini' } as Lane['device'] });
     const there = session({ key: '@mini:claude:c:1' });
