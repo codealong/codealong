@@ -54,6 +54,13 @@ describe('a bot’s conversation', () => {
     expect([typed.item.text, typed.item.input, typed.result]).toEqual(['Anything due?', undefined, undefined]);
   });
 
+  it('draws what you said on a call as your words, for a bot whose session it started', () => {
+    // With no session yet, a bot is told all of call.rs `told`, which its conversation keeps.
+    const told = 'On a call, your user said to you, as a machine heard it:\n\nWhat came in overnight?\n\nThey’re talking with you out loud through Codealong.';
+    expect(yoursOf({ kind: 'you', at: 1, text: told } as BotEntry).item.text).toBe('What came in overnight?');
+    expect(yoursOf({ kind: 'you', at: 1, text: 'What came in?' } as BotEntry).item.text).toBe('What came in?');
+  });
+
   it('says a turn that failed, and a reply with words, aren’t quiet; a turn or a wordless reply is', () => {
     expect(isQuiet(entry('turn', 1))).toBe(true);
     expect(isQuiet(entry('turn', 1, { posts: 2 }))).toBe(true);

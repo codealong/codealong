@@ -59,6 +59,8 @@ describe('the call window', () => {
     expect(line.hangUp).toHaveBeenCalledOnce();
     await act(async () => engine.emitTo('main', 'call-open', 'bot:b1'));
     expect(place).toHaveBeenCalledTimes(2);
+    // Who it's to is taken each time, so a page that reloads doesn't call them again.
+    expect(engine.sent('call_asked')).toHaveLength(2);
   });
 
   it('puts itself away with nothing heard when you say not now', async () => {

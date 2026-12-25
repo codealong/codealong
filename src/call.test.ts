@@ -2,7 +2,9 @@
 // What a page does on a call (call.ts): the microphone taken once the page shows, the offer made
 // and answered, muting, and everything let go however it ends, against stand-ins for the browser's
 // microphone and WebRTC, and the engine's (testing/tauri.ts).
+// @ts-expect-error no @types/node
 import { readFileSync } from 'node:fs';
+// @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { engine } from './testing/dom';
