@@ -690,6 +690,12 @@ impl crate::harness::CommandLine for Codex {
         &["codex", "@openai/codex"]
     }
 
+    /// Its installer keeps each version in the `CODEX_HOME` it ran with, `~/.codex` unless told
+    /// another (`packages/standalone`, chatgpt.com/codex/install.sh).
+    fn own_folders(&self, account: &crate::config::AccountCfg, home: &Path) -> Vec<PathBuf> {
+        [home.join(".codex"), account.home_path()].map(|codex| codex.join("packages/standalone")).into()
+    }
+
     /// npm's for its own installer's copy too: Codex asks GitHub for that one's, which has the
     /// same releases and answers an address only sixty times an hour.
     fn newest(&self, _account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {

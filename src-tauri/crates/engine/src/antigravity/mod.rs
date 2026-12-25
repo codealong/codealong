@@ -1190,6 +1190,10 @@ impl crate::harness::CommandLine for Antigravity {
         &[".local/bin"]
     }
 
+    fn own_folders(&self, _account: &AccountCfg, home: &Path) -> Vec<PathBuf> {
+        vec![home.join(if crate::os::is_windows() { "AppData/Local/agy/bin" } else { ".local/bin" })]
+    }
+
     /// What its installer and `agy update` read (1.6.4), a page a platform. The site's own list
     /// (`antigravity.google/api/releases.json`) runs weeks behind it.
     fn newest(&self, _account: &AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {

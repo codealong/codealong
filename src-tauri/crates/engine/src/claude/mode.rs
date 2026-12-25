@@ -213,8 +213,19 @@ pub(super) fn settings_files(home: &Path, cwd: &Path) -> [PathBuf; 4] {
 /// about a week behind, where its settings or the managed ones over them say so, else `latest`.
 pub(super) fn update_channel(home: &Path) -> &'static str {
     let [own, _, _, managed] = settings_files(home, home);
+    channel_in(&own, &managed)
+}
+
+/// `update_channel`, from the account's settings file and the managed one.
+fn channel_in(own: &Path, managed: &Path) -> &'static str {
     let said = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).ok()?).ok()?.get("autoUpdatesChannel")?.as_str().map(str::to_string);
-    if said(&managed).or_else(|| said(&own)).as_deref() == Some("stable") { "stable" } else { "latest" }
+    if said(managed).or_else(|| said(own)).as_deref() == Some("stable") { "stable" } else { "latest" }
+}
+
+/// What says the newest version on `channel`: for its own installer's copy, the page the installer
+/// and `claude update` read (2.1.358). npm has a tag a channel, and Homebrew a cask.
+pub(super) fn newest_on(channel: &str, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+    install.listed(channel).unwrap_or_else(|| crate::cliversion::Newest::Text(format!("https://downloads.claude.ai/claude-code-releases/{channel}")))
 }
 
 /// A file's `Offers`, read again only when it changed: the state file is tens of kilobytes, and
@@ -354,13 +365,6 @@ mod tests {
         }
         assert_eq!(starts("claude --session-id 1 hi"), None, "nothing says");
         assert_eq!(starts("claude --dangerously-skip-permissions").as_deref(), Some("bypassPermissions"));
-        // The channel it updates from: the account's own, or the managed settings' over it.
-        std::fs::create_dir_all(dir.join("channels")).unwrap();
-        let channel = |text: &str| {
-            std::fs::write(dir.join("channels/settings.json"), text).unwrap();
-            update_channel(&dir.join("channels"))
-        };
-        assert_eq!((channel("{}"), channel(r#"{"autoUpdatesChannel":"stable"}"#), channel(r#"{"autoUpdatesChannel":"rc"}"#)), ("latest", "stable", "latest"));
         // Where Claude Code looks for them.
         let (home, repo) = (Path::new("/h/.claude2"), Path::new("/r/app"));
         assert_eq!(settings_files(home, repo)[..3], [home.join("settings.json"), repo.join(".claude/settings.json"), repo.join(".claude/settings.local.json")]);
@@ -372,6 +376,28 @@ mod tests {
         // them: its words aren't flags.
         let job = ["--session-id", "1", "--permission-mode", "plan", "Explain --allow-dangerously-skip-permissions"];
         assert_eq!(started_in(&job), Started { mode: Some("plan".into()), ..Started::default() });
+    }
+
+    #[test]
+    fn updates_from_the_channel_its_settings_say_the_managed_ones_first() {
+        use crate::cliversion::{Install, Newest};
+        let dir = crate::store::test_dir("claude-channel");
+        let (own, managed) = (dir.join("settings.json"), dir.join("managed-settings.json"));
+        let channel = |said: &str, over: Option<&str>| {
+            std::fs::write(&own, said).unwrap();
+            match over {
+                Some(text) => std::fs::write(&managed, text).unwrap(),
+                None => drop(std::fs::remove_file(&managed)),
+            }
+            channel_in(&own, &managed)
+        };
+        let (stable, latest) = (r#"{"autoUpdatesChannel":"stable"}"#, r#"{"autoUpdatesChannel":"latest"}"#);
+        assert_eq!((channel("{}", None), channel(stable, None), channel(r#"{"autoUpdatesChannel":"rc"}"#, None)), ("latest", "stable", "latest"));
+        assert_eq!((channel("{}", Some(stable)), channel(stable, Some(latest)), channel(stable, Some("{}"))), ("stable", "latest", "stable"));
+        assert_eq!(newest_on("stable", &Install::Own), Newest::Text("https://downloads.claude.ai/claude-code-releases/stable".into()));
+        assert_eq!(newest_on("stable", &Install::Npm("@anthropic-ai/claude-code".into())), Newest::Json("https://registry.npmjs.org/@anthropic-ai/claude-code/stable".into(), "/version"));
+        assert_eq!(newest_on("latest", &Install::Cask("claude-code".into())), Newest::Json("https://formulae.brew.sh/api/cask/claude-code.json".into(), "/version"), "its cask says the channel");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

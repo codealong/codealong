@@ -1567,6 +1567,10 @@ impl crate::harness::CommandLine for OpenCode {
         &[".opencode/bin"]
     }
 
+    fn own_folders(&self, _account: &crate::config::AccountCfg, home: &Path) -> Vec<PathBuf> {
+        vec![home.join(".opencode/bin")]
+    }
+
     /// The service `opencode upgrade` asks (2.0.16).
     fn newest(&self, _account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
         install.listed("latest").unwrap_or_else(|| crate::cliversion::Newest::Json("https://opencode.ai/update/api/latest/cli/npm".into(), "/version"))

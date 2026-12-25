@@ -315,11 +315,17 @@ impl crate::harness::CommandLine for ClaudeCode {
         &[".local/bin", ".claude/local"]
     }
 
-    /// Its own installer's by the channel the account updates from (`update_channel`), as npm's:
-    /// the page its installer and `claude update` read (2.1.358). Homebrew has a cask a channel.
+    /// It keeps each version there and links `~/.local/bin/claude` to one; on Windows that's a copy.
+    fn own_folders(&self, _account: &crate::config::AccountCfg, home: &Path) -> Vec<PathBuf> {
+        vec![home.join(if crate::os::is_windows() { ".local/bin" } else { ".local/share/claude/versions" })]
+    }
+
+    fn channel_by_account(&self) -> bool {
+        true
+    }
+
     fn newest(&self, account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
-        let channel = mode::update_channel(&account.home_path());
-        install.listed(channel).unwrap_or_else(|| crate::cliversion::Newest::Text(format!("https://downloads.claude.ai/claude-code-releases/{channel}")))
+        mode::newest_on(mode::update_channel(&account.home_path()), install)
     }
 }
 
