@@ -67,6 +67,10 @@ pub struct QueueSettings {
     /// machine keeps its own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub due: Vec<DueTodo>,
+    /// Within a kind, the latest to wait on you goes first, not the one that has waited longest.
+    /// Todos keep their own order.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newest_first: bool,
 }
 
 /// A todo that waits on you because it's due.
@@ -533,9 +537,11 @@ mod tests {
         let read = |device: serde_json::Value| serde_json::from_value::<DeviceInfo>(device).unwrap().queue;
         assert_eq!(read(serde_json::json!({ "name": "Mac", "app": "0.62.0" })), None);
         let newer = read(serde_json::json!({ "name": "Mac", "app": "9.0.0", "queue": { "order": ["needs", "unread"], "aSettingToCome": true } })).unwrap();
-        assert_eq!(newer, QueueSettings { order: vec!["needs".into(), "unread".into()], due: vec![] });
-        // Nothing due says nothing of it.
+        assert_eq!(newer, QueueSettings { order: vec!["needs".into(), "unread".into()], ..Default::default() });
+        // Nothing due says nothing of it, nor does the longest wait first, which it is without it.
         assert_eq!(serde_json::to_string(&newer).unwrap(), r#"{"order":["needs","unread"]}"#);
+        let stack = read(serde_json::json!({ "name": "Mac", "app": "0.63.0", "queue": { "order": ["needs", "unread"], "newestFirst": true } })).unwrap();
+        assert!(stack.newest_first && !newer.newest_first);
     }
 
     #[test]

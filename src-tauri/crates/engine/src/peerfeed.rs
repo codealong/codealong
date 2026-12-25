@@ -366,7 +366,7 @@ fn bot_past(p: &crate::schedules::PastSession) -> BotPast {
 /// What waits on you here and in what order (`[queue]`), for a phone's own list of it.
 pub fn queue_settings(board: &Board) -> QueueSettings {
     let due = board.todo_queue.due.iter().map(|t| DueTodo { id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), due: t.due.clone(), since: t.since }).collect();
-    QueueSettings { order: board.queue.kinds(), due }
+    QueueSettings { order: board.queue.kinds(), due, newest_first: board.queue.newest_first }
 }
 
 /// The PRs another device is told of: the open ones, and ones merged or closed in the last day,
@@ -1237,7 +1237,11 @@ mod tests {
         assert_eq!(told(true), settings);
         assert_eq!(told(true).due[0].title, "Renew the certificate");
         // Another Mac keeps todos of its own, and isn't told of these.
-        assert_eq!(told(false), QueueSettings { due: vec![], ..settings });
+        assert_eq!(told(false), QueueSettings { due: vec![], ..settings.clone() });
+        // And which end of a kind goes first (`[queue] newest_first`).
+        assert!(!settings.newest_first);
+        b.queue.newest_first = true;
+        assert_eq!(queue_settings(&b), QueueSettings { newest_first: true, ..settings });
     }
 
     #[test]
