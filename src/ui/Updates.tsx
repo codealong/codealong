@@ -233,7 +233,7 @@ export function UpdatesFields({ cfg, onSave, now }: { cfg: Config; onSave: (next
       <label className="ca-field ca-settings-check">
         <CheckBox checked={cfg.updates?.check ?? true} onChange={(on) => onSave({ ...cfg, updates: { ...updatesOf(cfg), check: on } })} />
         <span>Look for updates by itself</span>
-        <small>A newer version is put in place for the next launch, and the sidebar offers to restart. The app menu's Check for updates… works either way. A check tells codealong.com this copy's version and platform, which is how copies in use are counted; your IP address isn't kept.</small>
+        <small>A newer version is put in place for the next launch, and the sidebar offers to restart. The app menu's Check for updates… works either way. With this on, the usage bar also marks an account whose command line is out of date. A check tells codealong.com this copy's version and platform, which is how copies in use are counted; your IP address isn't kept.</small>
       </label>
       {view.state === 'off' && (
         <label className="ca-field ca-settings-check">

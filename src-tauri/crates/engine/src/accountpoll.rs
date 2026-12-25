@@ -1,7 +1,7 @@
 //! A reading the engine takes of every account now and then, off its thread: whether its provider
-//! may train on it (training.rs), the limit resets it holds (resets.rs) and the MCP servers its
-//! agents have (mcp.rs). Each changes only
-//! when someone changes it, so every account is read at launch and every hour, again when the
+//! may train on it (training.rs), the limit resets it holds (resets.rs), the MCP servers its
+//! agents have (mcp.rs) and whether its command line is the newest (cliversion.rs). Each changes
+//! seldom, so every account is read at launch and every hour, again when the
 //! usage bar's refresh is clicked, when an account signs in, and an account just added at once. A
 //! read that couldn't tell keeps the last one that could.
 
@@ -82,6 +82,11 @@ impl<T: Reading> AccountPoll<T> {
         }
         self.running = true;
         asks
+    }
+
+    /// Whether a read is out: a `reread` now would pass its answer over.
+    pub fn reading(&self) -> bool {
+        self.running
     }
 
     /// A refresh: read them all again at the next `due`, unless they were just read.

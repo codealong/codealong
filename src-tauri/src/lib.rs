@@ -32,7 +32,7 @@ pub(crate) use codealong_engine::{
 };
 #[cfg(test)]
 pub(crate) use codealong_engine::{
-    experiments, ledger, mcp, resets, shortcut, signin, teamfile, training,
+    cliversion, experiments, ledger, mcp, resets, shortcut, signin, teamfile, training,
 };
 
 mod app_commands;

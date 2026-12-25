@@ -202,6 +202,9 @@ impl Engine {
         }
         board.training = self.training.list(&self.cfg.accounts);
         board.resets = self.resets.list(&self.cfg.accounts);
+        if self.cfg.updates.check {
+            board.cli_versions = self.cli_versions.list(&self.cfg.accounts);
+        }
         board.sign_ins = self.sign_ins.list(&self.cfg);
         usage::with_sign_ins(&mut board.usage, &board.sign_ins);
         board.mcp = self.mcp.list(&self.cfg.accounts);

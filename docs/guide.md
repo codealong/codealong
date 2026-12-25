@@ -6959,6 +6959,34 @@ which has the count on its card and leaves using one to its own app.
   yet. Antigravity's AI credits pay for use past the plan's limits as you go, with nothing to
   use by hand, and OpenCode has none.
 
+#### Command lines out of date
+
+Codealong looks at which version of its command line each account runs (`claude`, `codex`,
+`opencode`, `agy`, `cursor-agent`) and at the newest there is, at launch, every hour and when you
+reload the main window (⌘R). An account that's behind has an arrow in a circle on its chip. Its
+card, on hover, says which version is out and which you have, names the other accounts the same
+update covers (accounts of one harness usually run one program), and stays up while the pointer is
+on it. **Update** runs the command shown beside it, in the background with no terminal, then reads
+the version again: a toast says what it's at now, or why it wasn't updated. Sessions already
+running stay on the version they started with until they're resumed. Hovering a chip that's up to
+date says so too.
+
+- The newest version is the one whatever installed it would give you: Homebrew's for a copy
+  Homebrew installed, npm's for an npm package, else the harness's own. Homebrew can be a few hours
+  behind, and says nothing is waiting until it has it.
+- A Homebrew copy is updated with `brew upgrade`, which can bring other things of Homebrew's up to
+  date with it, and any other by its own command (`claude update`, `codex update`, `opencode
+  upgrade`, `agy update`, `cursor-agent update --channel cursor`, which keeps Cursor's command line
+  from switching itself to Grok's).
+- Claude Code goes by the channel the account updates from (`autoUpdatesChannel`): one on `stable`
+  isn't told of a version only on `latest`.
+- Claude Code and Antigravity update themselves as they run, and the mark goes within seconds of it.
+- It says nothing of a copy it doesn't know the source of (one you built, or a package manager other
+  than those), of a program only your interactive shell's PATH has, or when it can't read the newest
+  version. The apps (Claude, ChatGPT, Cursor) update themselves, and so do the adapters Codealong
+  runs its own sessions with.
+- `[updates] check = false` turns this off, along with Codealong's own check.
+
 #### What sessions used and cost
 
 *View › Analytics… (⇧⌘U), the button at the foot of the sidebar, or a click on an account's chip*

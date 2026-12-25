@@ -57,6 +57,11 @@ pub struct Board {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub resets: Vec<crate::resets::Resets>,
+    /// Whether each account's command line is the newest there is (cliversion.rs), for the accounts
+    /// read so far, in config order. This Mac's own: not sent to other devices.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub cli_versions: Vec<crate::cliversion::CliVersion>,
     /// Where each boundary group member's sign-in stands (signin.rs), for the accounts read so
     /// far, in config order. This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -315,6 +320,7 @@ impl Board {
             usage: self.usage.clone(),
             training: self.training.clone(),
             resets: self.resets.clone(),
+            cli_versions: self.cli_versions.clone(),
             sign_ins: self.sign_ins.clone(),
             mcp: self.mcp.clone(),
             sides: self.sides.clone(),

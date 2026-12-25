@@ -1151,7 +1151,38 @@ impl crate::harness::Models for Cursor {
     }
 }
 
+impl crate::harness::CommandLine for Cursor {
+    fn program(&self) -> &'static str {
+        CLI
+    }
+
+    fn packages(&self) -> &'static [&'static str] {
+        &["cursor-cli"]
+    }
+
+    fn folders(&self) -> &'static [&'static str] {
+        &[".local/bin"]
+    }
+
+    /// Cursor says which build an account's channel is at only to its command line, which `about`
+    /// prints, signed in or not (2026.12.15).
+    fn newest(&self, _account: &AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+        install.listed("latest").unwrap_or(crate::cliversion::Newest::Program(&["about", "--format", "json"], "/latestVersion"))
+    }
+
+    /// With `--channel cursor`, which keeps the account's own channel: a bare `update` can switch
+    /// `cursor-agent` to Grok's command line, whose sessions Codealong can't run or read
+    /// (`Accounts::cli_unavailable`).
+    fn update(&self, _install: &crate::cliversion::Install) -> &'static [&'static str] {
+        &["update", "--channel", "cursor"]
+    }
+}
+
 impl crate::harness::Accounts for Cursor {
+    fn cli(&self) -> Option<&dyn crate::harness::CommandLine> {
+        Some(self)
+    }
+
     /// The app's sign-in (by the email beside its tokens), the command line's file, or its macOS
     /// keychain item. Reads no secret.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {

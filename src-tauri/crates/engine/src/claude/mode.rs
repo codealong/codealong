@@ -209,6 +209,14 @@ pub(super) fn settings_files(home: &Path, cwd: &Path) -> [PathBuf; 4] {
     [home.join("settings.json"), cwd.join(".claude/settings.json"), cwd.join(".claude/settings.local.json"), Path::new(managed).join("managed-settings.json")]
 }
 
+/// The channel an account's own copy of Claude Code updates from (`autoUpdatesChannel`): `stable`,
+/// about a week behind, where its settings or the managed ones over them say so, else `latest`.
+pub(super) fn update_channel(home: &Path) -> &'static str {
+    let [own, _, _, managed] = settings_files(home, home);
+    let said = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).ok()?).ok()?.get("autoUpdatesChannel")?.as_str().map(str::to_string);
+    if said(&managed).or_else(|| said(&own)).as_deref() == Some("stable") { "stable" } else { "latest" }
+}
+
 /// A file's `Offers`, read again only when it changed: the state file is tens of kilobytes, and
 /// this is asked of each running session whenever the board is put together.
 fn file_offers(path: &Path) -> Offers {
@@ -346,6 +354,13 @@ mod tests {
         }
         assert_eq!(starts("claude --session-id 1 hi"), None, "nothing says");
         assert_eq!(starts("claude --dangerously-skip-permissions").as_deref(), Some("bypassPermissions"));
+        // The channel it updates from: the account's own, or the managed settings' over it.
+        std::fs::create_dir_all(dir.join("channels")).unwrap();
+        let channel = |text: &str| {
+            std::fs::write(dir.join("channels/settings.json"), text).unwrap();
+            update_channel(&dir.join("channels"))
+        };
+        assert_eq!((channel("{}"), channel(r#"{"autoUpdatesChannel":"stable"}"#), channel(r#"{"autoUpdatesChannel":"rc"}"#)), ("latest", "stable", "latest"));
         // Where Claude Code looks for them.
         let (home, repo) = (Path::new("/h/.claude2"), Path::new("/r/app"));
         assert_eq!(settings_files(home, repo)[..3], [home.join("settings.json"), repo.join(".claude/settings.json"), repo.join(".claude/settings.local.json")]);

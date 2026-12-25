@@ -151,6 +151,9 @@
 # PREVIEW_RESETS=<file> says which accounts hold limit resets (resets-sample.json has a Codex
 # account with three), for the accounts bar's marks and cards: the snapshot reads none, since that
 # asks each provider (`codealong --snapshot --resets` does).
+# PREVIEW_CLI_VERSIONS=<file> says where each account's command line stands (cli-versions-sample.json
+# has some behind), for the accounts bar's marks and cards: the snapshot reads none, since that asks
+# what installed each (`codealong --snapshot --cli-versions` does).
 # PREVIEW_MCP=<file> lists the MCP servers each account's agents have (mcp-sample.json has some),
 # for Settings › Accounts: the snapshot reads none, since that asks each provider
 # (`codealong --snapshot --mcp` does).
@@ -342,6 +345,7 @@ fixture devices "${PREVIEW_DEVICES:-}"
 fixture notices "${PREVIEW_NOTICES:-}"
 fixture training "${PREVIEW_TRAINING:-}"
 fixture resets "${PREVIEW_RESETS:-}"
+fixture cli-versions "${PREVIEW_CLI_VERSIONS:-}"
 fixture mcp "${PREVIEW_MCP:-}"
 fixture skills "${PREVIEW_SKILLS:-}"
 fixture tokens "${PREVIEW_TOKENS:-}"

@@ -229,6 +229,7 @@ export interface ServerCommands {
   todo_op: { args: { op: TodoOp }; result: number };
   token_report: { args: { days: number; account?: string | null }; result: TokenReport };
   unlink_device: { args: { key: string }; result: void };
+  update_cli: { args: { name: string }; result: string };
   use_reset: { args: { name: string; credit?: string | null }; result: ResetUsed };
   zoom: { args: { step: ZoomStep }; result: number };
 }

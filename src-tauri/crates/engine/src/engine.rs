@@ -281,6 +281,12 @@ pub enum Msg {
     /// One account's resets, read again after Codealong used one, for the account the use began
     /// on (`accountpoll::identity`).
     ResetsOne(String, crate::resets::Resets),
+    /// The read of the accounts' command lines is over (cliversion.rs): what it read, or none when
+    /// it fell over or never started.
+    CliVersionsRead(Option<Vec<crate::cliversion::CliVersion>>),
+    /// One account's command line, read again after Codealong updated it, for the account it was
+    /// read for (`accountpoll::identity`).
+    CliVersionOne(String, crate::cliversion::CliVersion),
     /// The read of the accounts' MCP servers is over (mcp.rs): what it read, or none when it fell
     /// over or never started.
     McpRead(Option<Vec<crate::mcp::Mcp>>),
@@ -722,6 +728,8 @@ struct Engine {
     training: training::TrainingPoll,
     /// The limit resets each account holds (resets.rs).
     resets: crate::resets::ResetPoll,
+    /// Whether each account's command line is the newest there is (cliversion.rs).
+    cli_versions: crate::cliversion::CliPoll,
     /// The boundary groups' members' sign-ins (signin.rs).
     sign_ins: crate::signin::SignInPoll,
     /// The MCP servers each account's agents have (mcp.rs).
@@ -881,6 +889,7 @@ impl Engine {
             team_files: teamfile::TeamFiles::default(),
             training: training::TrainingPoll::default(),
             resets: crate::resets::ResetPoll::default(),
+            cli_versions: crate::cliversion::CliPoll::default(),
             sign_ins: crate::signin::SignInPoll::default(),
             mcp: crate::mcp::McpPoll::default(),
             screens: crate::starting::Screens::default(),
@@ -1002,6 +1011,7 @@ impl Engine {
             self.usage_inflight = false;
             self.training.keep_only(&self.cfg.accounts);
             self.resets.keep_only(&self.cfg.accounts);
+            self.cli_versions.keep_only(&self.cfg.accounts);
             self.mcp.keep_only(&self.cfg.accounts);
             self.fetch_usage();
         }
@@ -1176,6 +1186,8 @@ impl Engine {
                     self.read_training();
                     self.resets.on_refresh();
                     self.read_resets();
+                    self.cli_versions.on_refresh();
+                    self.read_cli_versions();
                     self.mcp.on_refresh();
                     self.read_mcp();
                     self.org_avatars.on_refresh();
@@ -1344,6 +1356,14 @@ impl Engine {
                 Ok(Msg::ResetsOne(asked_as, r)) => {
                     let changed = self.resets.on_changed(&asked_as, r);
                     self.dirty_if(changed, "limit resets");
+                }
+                Ok(Msg::CliVersionsRead(list)) => {
+                    let changed = self.cli_versions.on_read(list);
+                    self.dirty_if(changed, "command lines");
+                }
+                Ok(Msg::CliVersionOne(asked_as, v)) => {
+                    let changed = self.cli_versions.on_changed(&asked_as, v);
+                    self.dirty_if(changed, "command lines");
                 }
                 Ok(Msg::McpRead(list)) => {
                     let changed = self.mcp.on_read(list);
@@ -1746,6 +1766,7 @@ impl Engine {
         self.read_team_files();
         self.read_training();
         self.read_resets();
+        self.read_cli_versions();
         self.read_sign_ins();
         self.read_mcp();
         self.read_screens();

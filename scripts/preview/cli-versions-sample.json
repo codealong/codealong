@@ -1,0 +1,11 @@
+{
+  "cliVersions": [
+    { "account": "claude", "installed": "2.1.354", "latest": "2.1.358", "outdated": true, "update": "claude update", "updated": "Claude Code is updated to 2.1.358." },
+    { "account": "claude2", "installed": "2.1.354", "latest": "2.1.358", "outdated": true, "update": "claude update", "updated": "Claude Code is updated to 2.1.358." },
+    { "account": "claude-work", "installed": "2.1.354", "latest": "2.1.358", "outdated": true, "update": "claude update", "updated": "Claude Code is updated to 2.1.358." },
+    { "account": "codex", "installed": "0.177.3", "latest": "0.180.0", "outdated": true, "update": "brew upgrade --cask codex", "fails": "Codex wasn't updated. `brew upgrade --cask codex` said: Error: Another `brew upgrade` process is already running." },
+    { "account": "opencode", "installed": "2.0.16", "note": "Couldn't read opencode's newest version: HTTP 503." },
+    { "account": "antigravity", "installed": "1.6.4", "latest": "1.6.4", "update": "agy update" },
+    { "account": "cursor", "installed": "2026.12.23-045d656", "latest": "2026.12.23-045d656", "update": "cursor-agent update --channel cursor" }
+  ]
+}

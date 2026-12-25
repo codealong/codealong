@@ -1155,6 +1155,11 @@ training?: Array<Training>,
  */
 resets?: Array<Resets>, 
 /**
+ * Whether each account's command line is the newest there is (cliversion.rs), for the accounts
+ * read so far, in config order. This Mac's own: not sent to other devices.
+ */
+cliVersions?: Array<CliVersion>, 
+/**
  * Where each boundary group member's sign-in stands (signin.rs), for the accounts read so
  * far, in config order. This Mac's own: not sent to other devices.
  */
@@ -2198,6 +2203,29 @@ ok: boolean,
  * Why it stays, in a few words ("3 uncommitted files"); empty when it can go.
  */
 why?: string, };
+
+export type CliVersion = { account: string, 
+/**
+ * The version here, as the program says it; none when it isn't found or doesn't say.
+ */
+installed: string | null, 
+/**
+ * The newest one that what installed it has. One that can't be read keeps the last that was.
+ */
+latest: string | null, 
+/**
+ * `latest` is newer than `installed`.
+ */
+outdated: boolean, 
+/**
+ * What brings it up to date, as you'd type it: `codex update`, `brew upgrade --cask codex`.
+ * None where Codealong doesn't know how it was installed.
+ */
+update: string | null, 
+/**
+ * Why there's a version it can't say, in words.
+ */
+note: string | null, };
 
 export type CloseOutcome = { key: string, title: string, 
 /**
@@ -9068,7 +9096,8 @@ held?: HeldBuild, } & ({ "state": "off" } | { "state": "idle" } | { "state": "ch
 export type UpdatesCfg = { 
 /**
  * Look for a newer release now and then, and put it in place for the next launch. Asking
- * (the app menu's Check for updates…) works either way.
+ * (the app menu's Check for updates…) works either way. And look whether each account's
+ * command line is the newest there is (cliversion.rs).
  */
 check: boolean, 
 /**

@@ -1,7 +1,7 @@
 //! What the engine has read in the background, each on a clock of its own and through
 //! `throttle::background`, so that a read that falls over is still over: plan usage for the
 //! harnesses that keep it somewhere slow to ask, the repos' team files, the accounts' data
-//! settings, limit resets, sign-ins and MCP servers, and the terminals of starts that wait for
+//! settings, limit resets, command lines, sign-ins and MCP servers, and the terminals of starts that wait for
 //! their session. Each but usage is a struct of its own that says what's due (`TrainingPoll`,
 //! `ResetPoll`, `starting::Screens`…): the read is started here, and `run` hands its answer back.
 
@@ -100,6 +100,31 @@ impl Engine {
         // `on_read` hears that the read is over however it ends, so the next one can go.
         throttle::background("codealong-resets", move || crate::resets::read_all(&asks), move |list| {
             let _ = tx.send(Msg::ResetsRead(list));
+        });
+    }
+
+    /// Reads the command lines of the accounts that are due (`CliPoll::due`), on a background
+    /// thread, and of any that's behind and has been replaced since it was read: Claude Code and
+    /// Antigravity update themselves, and the mark goes then rather than on the hour.
+    pub(super) fn read_cli_versions(&mut self) {
+        if self.passing || !self.cfg.updates.check {
+            return;
+        }
+        if !self.cli_versions.reading() {
+            let behind = |a: &&AccountCfg| self.cli_versions.get(&a.name).is_some_and(|v| v.outdated && crate::cliversion::moved(a, v));
+            let moved: Vec<String> = self.cfg.accounts.iter().filter(behind).map(|a| a.name.clone()).collect();
+            for name in moved {
+                self.cli_versions.reread(&name);
+            }
+        }
+        let asks = self.cli_versions.due(&self.cfg.accounts, Instant::now());
+        if asks.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        // `on_read` hears that the read is over however it ends, so the next one can go.
+        throttle::background("codealong-cli-versions", move || crate::cliversion::read_all(&asks), move |list| {
+            let _ = tx.send(Msg::CliVersionsRead(list));
         });
     }
 

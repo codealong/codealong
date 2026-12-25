@@ -1016,7 +1016,7 @@ account = "claude-work"        # any of [reviews] but start, [reviews.own] (as r
 post = "none"
 
 [updates]
-check = true                   # look for a new version by itself (Settings › General); Codealong Dev looks at origin/main
+check = true                   # look for a new version by itself, and of each account's command line (Settings › General); Codealong Dev looks at origin/main
 hold = false                   # Codealong Dev only: while it's open, a relaunch keeps the new build aside until you Switch (Settings › General)
 
 [experimental]                 # features still being tried out, each off until it's turned on (Settings › Experimental)
@@ -1133,9 +1133,10 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
   machine that ran them, and Codealong keeps only titles, statuses, short excerpts and a local
   search index (`search-index` in the cache folder, only yours to read) on this machine.
   There's no sign-up, and no Codealong server holds anything of yours. Codealong talks only to
-  your agents' providers, with their own sign-ins, for plan usage and training settings; to GitHub
-  through your own `gh` sign-in; and to codealong.com to check for updates, which it answers from
-  this repo's releases (or, when the site can't be reached, it asks the releases itself). A check
+  your agents' providers, with their own sign-ins, for plan usage and training settings; to them,
+  Homebrew or npm, whichever installed an agent's command line, for its newest version (public
+  pages, asked for with nothing of yours); to GitHub through your own `gh` sign-in; and to
+  codealong.com to check for updates, which it answers from this repo's releases (or, when the site can't be reached, it asks the releases itself). A check
   tells codealong.com the version and platform you run, which is how copies in use are counted. It
   keeps those with a hash of your IP address, never the address, made with a salt it deletes the
   next day (its database can restore deleted rows for 30 days). `[updates] check = false` turns

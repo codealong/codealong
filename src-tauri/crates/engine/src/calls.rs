@@ -1069,6 +1069,11 @@ calls! {
         c.engine.stop_training(&name).map_err(words)
     }
 
+    /// Brings an account's command line up to date (cliversion.rs), and says how that went.
+    fn update_cli(c, name: String) -> Result<String, String> {
+        c.engine.update_cli(&name).map_err(words)
+    }
+
     /// Per-target and per-project transcript archive status for Settings and `codealong archive status`.
     fn archive_status(c) -> Result<transcript_archive::ArchiveOverview, String> {
         let cfg = config::current().map_err(words)?;

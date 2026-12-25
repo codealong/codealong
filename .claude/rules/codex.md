@@ -378,6 +378,11 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   (`codex/resets.rs` `clis`). Both the app (26.1120) and the cask lay their CLI out with a
   `codex-package.json` beside its `bin` (`layoutVersion`, `version`, `entrypoint`), which says
   the version without running it; Codex.app's older single `Resources/codex` has none.
+- Its newest version and `codex update`: `codex/mod.rs` (its `CommandLine`). Codex asks Homebrew's
+  cask page, npm or GitHub's releases by how it was installed, and keeps what it last read in
+  `<CODEX_HOME>/version.json`, only as its terminal UI starts, so that lags; `codex doctor --json`
+  reads it live (`checks."updates.status"`). `codex update` runs `brew upgrade --cask codex` or
+  `npm install -g @openai/codex` itself; run with no terminal it took npm's 0.177.3 to 0.180.0 (2026-12-25).
 - The models an account offers, as its `/model` picker lists them, and the effort levels:
   `codex/models.rs` (`listed`, `EFFORTS`). Codex fetches the list for the account into
   `<CODEX_HOME>/models_cache.json` (`fetched_at`, `etag`, `client_version` of the client that

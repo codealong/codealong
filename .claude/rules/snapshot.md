@@ -63,6 +63,10 @@ changed argument is written here in the same change.
   named or else the first to expire, as the usage bar's card does. **Real:** it spends the reset,
   so anything else on the line (a `--dry-run`, say, which nothing here reads) is a usage error
   rather than a reset spent.
+- `--snapshot --cli-versions`: each account's command line, its version and the newest there is,
+  read now (cliversion.rs).
+- `--snapshot --cli-update <account>`: brings the account's command line up to date, as Update on
+  the usage bar's card does, and prints how that went. **Real.**
 - `--snapshot --mcp`: each account's MCP servers and connectors (mcp.rs).
 - `--snapshot --skills [folder…]`: the skills a session in each folder could be asked to run by
   name, and each account's own, as the `/` lists get them.

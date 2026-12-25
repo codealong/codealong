@@ -23,3 +23,4 @@ pub mod store;
 pub mod tailer;
 pub mod throttle;
 pub mod util;
+pub mod version;

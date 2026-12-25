@@ -14,7 +14,7 @@ use codealong_core::{boundary, prices};
 pub use codealong_github::prmerge;
 pub use codealong_model::{config_types, zoom_scale};
 pub use codealong_peer::{api, net as irohnet, proto as peerproto};
-pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, tailer, throttle, util, APP_VERSION};
+pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, tailer, throttle, util, version, APP_VERSION};
 pub use codealong_terminals as terminals;
 pub use codealong_terminals::runner as terminal_runner;
 
@@ -51,6 +51,7 @@ mod devtools;
 pub mod claude;
 mod cleanup;
 pub mod cli;
+pub mod cliversion;
 mod clones;
 pub mod codex;
 mod cursor;

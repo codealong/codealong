@@ -1,12 +1,14 @@
 // What the main window's usage bar, its notices and Settings ask for an account (App.tsx):
-// opening config.toml, signing an account in, turning training off for one, and using one of its
-// limit resets. Each says how it went in a toast: the card it was asked from has gone by the time
+// opening config.toml, signing an account in, turning training off for one, using one of its
+// limit resets, and updating its command line. Each says how it went in a toast: the card it was asked from has gone by the time
 // it's done.
 
-import { openConfig, spendReset, stopTraining } from './api';
+import { openConfig, spendReset, stopTraining, updateCli } from './api';
+import { HARNESS_WORD } from './harness';
 import * as menus from './menus';
 import { errorText, reportHow, type Report } from './report';
 import { afterStop } from './training';
+import type { Harness } from './types';
 
 /** `track` shows that work is under way while it takes a moment. */
 export function accountActsOf({ report, track }: { report: Report; track: <T>(label: string, work: Promise<T>) => Promise<T> }) {
@@ -32,5 +34,8 @@ export function accountActsOf({ report, track }: { report: Report; track: <T>(la
       (e: unknown) => report.error(errorText(e)),
     );
   };
-  return { editConfig, startSignIn, turnOffTraining, resetLimits };
+  const updateCommandLine = (account: string, harness: Harness) => {
+    track(`Updating ${HARNESS_WORD[harness]}…`, updateCli(account)).then(report.info, (e: unknown) => report.error(errorText(e)));
+  };
+  return { editConfig, startSignIn, turnOffTraining, resetLimits, updateCommandLine };
 }

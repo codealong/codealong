@@ -1150,6 +1150,7 @@ window.__TAURI_INTERNALS__ = {
         optionalJson('./schedules-fixture.json'),
         optionalJson('./devices-fixture.json'),
         optionalJson('./resets-fixture.json'),
+        optionalJson('./cli-versions-fixture.json'),
       ]).then(function (all) {
         var board = withExperiments(all[1] ? withFixture(all[0], all[1]) : all[0]);
         // `[devices]` as devices-fixture.json has it (PREVIEW_DEVICES), as get_config does.
@@ -1171,6 +1172,9 @@ window.__TAURI_INTERNALS__ = {
         // The limit resets each account holds, from resets-fixture.json (PREVIEW_RESETS), each
         // expiring `expiresIn` days from now; once a check used one (`use_reset`), what's left.
         if (all[10]) board.resets = window.__resets || (window.__resets = sampleResets(all[10]));
+        // Where each account's command line stands, from cli-versions-fixture.json
+        // (PREVIEW_CLI_VERSIONS); once a check updated one (`update_cli`), where that left them.
+        if (all[11]) board.cliVersions = window.__cliVersions || (window.__cliVersions = all[11].cliVersions.map(function (v) { return Object.assign({ installed: null, latest: null, outdated: false, update: null, note: null }, v); }));
         // Each account's MCP servers, from mcp-fixture.json (PREVIEW_MCP), read `readAgo` minutes
         // ago.
         if (all[7]) {
@@ -1307,6 +1311,17 @@ window.__TAURI_INTERNALS__ = {
         window.__resets = window.__resets.map(function (r) { return r.account === args.name ? after : r; });
         var left = after.available === 0 ? 'None left.' : after.available + ' left.';
         return { account: args.name, reset: true, message: args.name + '’s limits are reset. ' + left, after: after };
+      });
+    }
+    // A command line brought up to date (calls.rs `update_cli`), for every account the same update
+    // covers, or why it wasn't where the fixture says it `fails`.
+    if (cmd === 'update_cli') {
+      return window.__TAURI_INTERNALS__.invoke('get_board').then(function () {
+        var v = (window.__cliVersions || []).filter(function (x) { return x.account === args.name; })[0];
+        if (!v) return Promise.reject('There\'s no account named ' + args.name + '.');
+        if (v.fails) return Promise.reject(v.fails);
+        window.__cliVersions = window.__cliVersions.map(function (x) { return x.update === v.update ? Object.assign({}, x, { installed: x.latest, outdated: false }) : x; });
+        return v.updated;
       });
     }
     // Training turned off at an account's provider (calls.rs `stop_training`): the reading after
