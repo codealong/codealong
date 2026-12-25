@@ -204,6 +204,10 @@ pub const SESSION_EFFORT: &str = "session-effort";
 /// from 2026-10-22, also one in a terminal that Mac presses Shift+Tab in. Macs before 2026-10-14
 /// refuse it as a request they don't know.
 pub const SESSION_MODE: &str = "session-mode";
+/// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a hosted
+/// session (`params::AcceptAll`). User-only, never callable by an agent, and refused for a bot
+/// set to ask first. Macs before 2026-12-25 refuse it as a request they don't know.
+pub const SESSION_ACCEPT_ALL: &str = "session-accept-all";
 /// Done with a session (`key`): it ends as far as its Mac can end it without ending more than it
 /// (its terminal tab closes, its background job stops), and is marked seen and archived,
 /// answering `Done`. Work under way holds it unless `stop` ends that too. Macs before 2026-10-07
@@ -405,7 +409,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 101] = [
+pub const REQUESTS: [(&str, Reach); 102] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -497,6 +501,7 @@ pub const REQUESTS: [(&str, Reach); 101] = [
     (SESSION_MODEL, Reach::Control),
     (SESSION_EFFORT, Reach::Control),
     (SESSION_MODE, Reach::Control),
+    (SESSION_ACCEPT_ALL, Reach::Control),
     (SESSION_DONE, Reach::Control),
     (SESSION_DONE_AFTER, Reach::Control),
     // A side conversation's copy acts as its session may; closing, stopping or forgetting one acts on its copy.

@@ -585,6 +585,11 @@ pub struct Session {
     /// 2026-10-22.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<SessionMode>,
+    /// Codealong answers this hosted session's tool-call permission requests (`allow_once`) on
+    /// your behalf, leaving plans, questions and links for you (`api::SESSION_ACCEPT_ALL`). False
+    /// from Macs before 2026-12-25.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_all: bool,
     /// How much of its model's context window its conversation fills now, as its latest call
     /// sent it. None where the harness doesn't say, before its first reply, and from Macs before
     /// 2026-10-12.
@@ -1111,6 +1116,7 @@ impl Session {
             effort: None,
             mode: None,
             modes: Vec::new(),
+            accept_all: false,
             context: None,
             own_worktree: None,
             helper: None,

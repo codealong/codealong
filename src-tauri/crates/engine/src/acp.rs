@@ -63,7 +63,7 @@ use handover::let_go;
 use options::{apply_queued_switch, current_option, offered_option, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
-pub use permissions::{answer, answer_form, form_instance, pending};
+pub use permissions::{answer, answer_form, form_instance, pending, set_accept_all};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
@@ -77,7 +77,7 @@ pub(crate) use release::{adapter_pid, live_adapters, KeepWorktree};
 pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_test};
 #[cfg(test)]
 use remember::{load_remembered_in, note_turn_in, remembered_path};
-use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
+use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_accept_all, note_cwd, note_queue, note_queue_locked, note_turn, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 #[cfg(test)]
 use turn::run_turn;
@@ -146,6 +146,9 @@ struct Hosted {
     teardown: release::TearDown,
     /// Close the session in its ACP adapter once the running turn ends (`close_when_idle`).
     close_after_turn: bool,
+    /// Codealong answers this session's tool-call permission requests (`allow_once`) on your
+    /// behalf, leaving plans, questions and links for you (`permissions::set_accept_all`).
+    accept_all: bool,
     /// In-flight `session/resume` / `session/load` pickup (`Loading` guard; defers `close_when_idle`).
     loading: usize,
     /// Provisional new `adopt` entry not yet picked up by its adapter (`load` promotes it).
@@ -1668,6 +1671,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         let adapter_handed_out = st.agents.get(&account).is_some_and(|a| a.client.is_handed_out());
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let held_by_adapter = st.sessions.get(&s.key).is_some_and(|h| h.held && h.cut_off.is_none()) && st.agents.get(&account).is_some_and(|a| a.client.is_writable() || a.client.is_handed_out());
+        let account_home = st.agents.get(&account).and_then(|a| a.who.as_ref().map(|(_, p)| p.clone()));
         let h = st.sessions.get_mut(&s.key).unwrap();
         let was_bg = h.background_waiting;
         let mut became_idle = false;
@@ -1684,7 +1688,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
             if h.autonomous_busy && h.teardown != release::TearDown::Closing { h.autonomous_busy = false; became_idle = true; }
         }
         if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
-        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
+        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
         (became_idle || (was_bg && !h.background_waiting)).then_some((account, became_idle, close_pending))
@@ -1695,8 +1699,10 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
     }
 }
 
-fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_worker: bool, seen_at: i64) {
+fn apply_hosted_overlay(s: &mut Session, h: &Hosted, account_home: Option<&Path>, alive: bool, clear_adapter_worker: bool, seen_at: i64) {
+        let asks_first = slot::above().bot_tools(&s.key).is_some_and(|t| t.asks_first);
         s.hosted = true;
+        s.accept_all = h.accept_all && !asks_first;
         // You're at it here, whatever started it: one taken on from a `claude -p` run included.
         s.headless = false;
         // Live, but with no pid of its own: the adapter's process serves all the account's hosted
@@ -1713,7 +1719,7 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
             s.pid = None;
         }
         s.open_target = format!("s|{}|hosted", s.key);
-        options::overlay(h, s);
+        options::overlay(h, s, (!asks_first).then_some(account_home).flatten());
         queue::overlay(h, s);
         crate::board::apply_hosted_status(
             s,

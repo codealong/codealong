@@ -15,8 +15,8 @@ pub trait Permissions: Base {
     /// sends another session through Codealong may then claim that, as Claude Code's own
     /// messages between sessions claim their sender's permission class (send.rs). False when
     /// Codealong can't tell.
-    fn skips_permission_prompts(&self, _ctx: &Ctx, _session: &Session) -> bool {
-        false
+    fn skips_permission_prompts(&self, _ctx: &Ctx, session: &Session) -> bool {
+        session.accept_all
     }
 
     /// Whether a new session started on `account` in `cwd` at `place` would start skipping
@@ -41,7 +41,7 @@ pub trait Permissions: Base {
     /// Harnesses whose display `SessionMode` can mask underlying permissions (such as Codex `Plan`
     /// over `danger-full-access` or `workspace-write` + `never` shown as `Other`) override this.
     fn effective_skips_permissions(&self, ctx: &Ctx, session: &Session) -> Option<bool> {
-        if self.skips_permission_prompts(ctx, session) {
+        if session.accept_all || self.skips_permission_prompts(ctx, session) {
             return Some(true);
         }
         self.effective_skips_permissions_without_account(session)
@@ -52,6 +52,9 @@ pub trait Permissions: Base {
     /// relative paths. Harnesses whose display `SessionMode` can mask underlying bypass behavior
     /// (Codex `Plan`, hosted Antigravity `default`) return `None` when account files are absent.
     fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
+        if session.accept_all {
+            return Some(true);
+        }
         let mode = session.mode.as_ref().filter(|m| !m.expected)?;
         match mode.kind {
             crate::model::ModeKind::Skips => Some(true),

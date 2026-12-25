@@ -456,6 +456,9 @@ impl crate::harness::Permissions for Codex {
     }
 
     fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
+        if s.accept_all {
+            return Some(true);
+        }
         if let Ok(path) = record(self, ctx, s) {
             match rollout::effective_skips_permissions(&path, MODE_TAIL) {
                 rollout::PermissionVerdict::Known(verdict) => return Some(verdict),
@@ -467,6 +470,9 @@ impl crate::harness::Permissions for Codex {
     }
 
     fn effective_skips_permissions_without_account(&self, s: &crate::model::Session) -> Option<bool> {
+        if s.accept_all {
+            return Some(true);
+        }
         // Without rollout evidence, never assume Codex `Plan` is non-skipping because `named_mode`
         // displays `Plan` even over `danger-full-access`.
         let mode = s.mode.as_ref().filter(|m| !m.expected)?;

@@ -65,3 +65,71 @@
   width: min(360px, 100%);
   max-height: min(360px, var(--ca-menu-room, 60vh));
 }
+/* Codealong's per-session auto-accept toggle beside the mode chip (`AcceptAllToggle`) and
+   read-only badge (`AcceptAllBadge`): quiet like the mode chip while off, alert-tinted pill
+   when active so a session running without prompts stands out unmistakably. */
+.ca-acceptall {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ca-acceptall > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-acceptall > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-acceptall:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-acceptall:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-acceptall.is-on {
+  flex: none;
+  background: var(--alert-tint);
+  color: var(--alert);
+}
+.ca-acceptall.is-on > .ca-icon {
+  color: var(--alert);
+}
+.ca-acceptall.is-on:hover {
+  background: var(--alert-tint);
+  color: var(--alert);
+  box-shadow: inset 0 0 0 1px var(--alert);
+}
+.ca-acceptall:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.ca-acceptall-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--alert-tint);
+  color: var(--alert);
+  font: var(--type-caption);
+  white-space: nowrap;
+}
+.ca-acceptall-badge > .ca-icon {
+  flex: none;
+  color: var(--alert);
+}

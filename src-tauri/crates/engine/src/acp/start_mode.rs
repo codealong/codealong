@@ -69,7 +69,7 @@ pub(super) fn add_meta(params: &mut Value, more: Value) {
 /// asks before it edits or runs what isn't safe). An error where its agent offers neither, since
 /// the session would go on in whatever mode it's in.
 fn asking_mode(harness: Harness, options: &Value) -> Result<String> {
-    let offered = modes_offered(options, harness);
+    let offered = modes_offered(options, harness, None);
     [ModeKind::Asks, ModeKind::ReadOnly].iter().find_map(|k| offered.iter().find(|m| m.kind == *k)).map(|m| m.id.clone())
         .ok_or_else(|| anyhow::anyhow!("{}'s agent offers no mode that asks first, and this bot asks before it changes anything. Pick another account for it in its settings.", harness.word()))
 }

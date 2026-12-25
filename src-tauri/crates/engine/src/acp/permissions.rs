@@ -213,13 +213,21 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
                 let st = state();
                 match (st.agents.get(account), st.sessions.get(&key)) {
                     (Some(ag), Some(h)) if std::ptr::eq::<rpc::Link>(&*ag.client, link) => {
-                        ag.who.clone().map(|(harness, home)| (harness, home, current_option(&h.options, "mode")))
+                        Some((h.accept_all, ag.who.clone(), current_option(&h.options, "mode")))
                     }
                     _ => None,
                 }
             };
-            if let Some((harness, home, mode)) = check {
-                if answers_itself(harness, &home, mode.as_deref(), call, || super::slot::above().bot_tools(&key).is_some_and(|t| t.asks_first)) {
+            if let Some((accept_all, who, mode)) = check {
+                let asks_first = || super::slot::above().bot_tools(&key).is_some_and(|t| t.asks_first);
+                let auto = if accept_all {
+                    !is_ask_question(name) && !asks_first()
+                } else if let Some((harness, home)) = who {
+                    answers_itself(harness, &home, mode.as_deref(), call, asks_first)
+                } else {
+                    false
+                };
+                if auto {
                     set(&key, |h| {
                         if !h.in_prompt_turn() {
                             mark_autonomous(h);
@@ -263,6 +271,62 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
 /// (`asks_first`), read at each request, as the settings are.
 pub(super) fn answers_itself(harness: crate::model::Harness, home: &std::path::Path, mode: Option<&str>, call: &Value, asks_first: impl FnOnce() -> bool) -> bool {
     super::slot::above().acp(harness).is_some_and(|a| a.auto_allows(home, mode, call)) && !asks_first()
+}
+
+/// Whether `name` is an interactive question tool (`ask_question` / `AskUserQuestion`), which
+/// never auto-approves.
+fn is_ask_question(name: Option<&str>) -> bool {
+    matches!(name, Some("ask_question" | "AskUserQuestion"))
+}
+
+/// Whether a waiting permission request may be auto-accepted when Accept all is turned on: never
+/// forms/questions, plans, MCP auth links, `ask_question` / `AskUserQuestion`, or calls that
+/// don't offer `allow_once`.
+fn auto_accept_eligible(p: &Permission) -> bool {
+    p.form.is_none()
+        && !p.plan
+        && p.link.is_none()
+        && !p.answering
+        && !matches!(p.label.split(" · ").next(), Some("ask_question" | "AskUserQuestion"))
+        && pick(p, Answer::Allow).is_ok()
+}
+
+/// Turns Codealong's automatic acceptance of tool-call permission requests (`allow_once`) on or
+/// off for hosted session `key`, persisting it in `hosted.json`. When turned on, any eligible
+/// waiting tool-call requests are answered immediately; plans, questions, and links still wait.
+/// Refused for a bot set to ask before it changes anything. Returns how many waiting requests were
+/// allowed right away.
+pub fn set_accept_all(key: &str, on: bool) -> Result<usize> {
+    check_not_handing_over()?;
+    if on && super::slot::above().bot_tools(key).is_some_and(|t| t.asks_first) {
+        bail!("This bot is set to ask before it changes anything.");
+    }
+    let waiting: Vec<(String, i64)> = {
+        let mut st = state();
+        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if h.teardown.is_active() {
+            bail!("It's being archived.");
+        }
+        h.accept_all = on;
+        if on {
+            h.permissions.iter().filter(|p| auto_accept_eligible(p)).map(|p| (p.tool_call.clone(), p.asked_at)).collect()
+        } else {
+            Vec::new()
+        }
+    };
+    super::note_accept_all(key);
+    let mut allowed = 0;
+    for (tool_call, asked_at) in waiting {
+        let res = reply_to_instance(key, &tool_call, Some(asked_at), |p| {
+            let picked = pick(p, Answer::Allow).map_err(|e| anyhow!(e))?;
+            Ok(json!({ "outcome": { "outcome": "selected", "optionId": picked.id } }))
+        });
+        if res.is_ok() {
+            allowed += 1;
+        }
+    }
+    notify(Change::Board);
+    Ok(allowed)
 }
 
 /// A form the agent asks you to fill in (forms.rs), which waits as a permission request does.
@@ -829,6 +893,111 @@ mod tests {
         };
         assert_eq!((&reply["id"], reply.pointer("/result/outcome/optionId")), (&json!(9), Some(&json!("accept"))));
         assert!(pending(key).is_none(), "answered, it no longer waits");
+        {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.agents.remove(acct);
+        }
+        drop(ag);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accept_all_allows_waiting_and_incoming_tool_calls_but_keeps_plans_questions_and_links_manual() {
+        init(|_| {});
+        let dir = store::test_dir("acp-accept-all");
+        let log = dir.join("heard.jsonl");
+        let hosted_path = dir.join("hosted.json");
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; done", "_", &log.to_string_lossy()]);
+        let acct = "test-perm-accept-all";
+        let key = "antigravity:test-perm-accept-all:s1";
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        let ag = Arc::new(Agent {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(crate::acp::client_capabilities()),
+            client,
+            caps: Mutex::new(Value::Null),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        super::super::remember_in(
+            &hosted_path,
+            super::super::Remembered::new(crate::model::Harness::Antigravity, acct.into(), "s1".into(), "/w".into()),
+        )
+        .unwrap();
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(
+                key.into(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    running: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+        }
+        let options = json!([
+            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "deny", "name": "Deny", "kind": "reject_once" },
+        ]);
+        let run_call = |id: &str| json!({ "toolCallId": id, "name": "run_command", "kind": "execute", "title": "git status", "rawInput": { "CommandLine": "git status" } });
+        let plan_call = |id: &str| json!({ "toolCallId": id, "name": "ExitPlanMode", "kind": "switch_mode", "title": "Approve Plan", "rawInput": { "plan": "1. Do X" } });
+        let ask_call = |id: &str| json!({ "toolCallId": id, "name": "ask_question", "kind": "other", "title": "Choose", "rawInput": {} });
+
+        // Queue a command, a plan, a link, and an ask_question while accept_all is off.
+        on_permission(acct, &ag.client, json!(1), &json!({ "sessionId": "s1", "toolCall": run_call("c1"), "options": options }));
+        on_permission(acct, &ag.client, json!(2), &json!({ "sessionId": "s1", "toolCall": plan_call("p1"), "options": options }));
+        on_permission(acct, &ag.client, json!(3), &json!({ "sessionId": "s1", "toolCall": link_call(json!({ "serverName": "codex_apps", "description": RECONNECT, "url": APP_URL })), "options": options }));
+        on_permission(acct, &ag.client, json!(4), &json!({ "sessionId": "s1", "toolCall": ask_call("q1"), "options": options }));
+        assert_eq!(state().sessions[key].permissions.len(), 4);
+
+        // Turning Accept all on answers only the waiting command and persists to hosted.json.
+        assert_eq!(set_accept_all(key, true).unwrap(), 1);
+        let remaining: Vec<String> = state().sessions[key].permissions.iter().map(|p| p.tool_call.clone()).collect();
+        assert_eq!(remaining, vec!["p1", "elicitation-e1", "q1"]);
+        let saved = super::super::load_remembered_in(&hosted_path, 1_000);
+        assert!(saved[0].accept_all, "accept_all must persist in hosted.json");
+        assert!(saved[0].clone().into_hosted(1_000).accept_all, "into_hosted must restore accept_all");
+
+        // Incoming tool call is auto-allowed without entering permissions; incoming plan/link/ask_question still wait.
+        on_permission(acct, &ag.client, json!(5), &json!({ "sessionId": "s1", "toolCall": run_call("c2"), "options": options }));
+        assert_eq!(state().sessions[key].permissions.len(), 3, "incoming command must auto-allow immediately");
+        on_permission(acct, &ag.client, json!(6), &json!({ "sessionId": "s1", "toolCall": plan_call("p2"), "options": options }));
+        on_permission(acct, &ag.client, json!(7), &json!({ "sessionId": "s1", "toolCall": ask_call("q2"), "options": options }));
+        assert_eq!(state().sessions[key].permissions.len(), 5, "incoming plan and ask_question must still wait");
+
+        // Turning Accept all off persists false and makes subsequent commands wait again.
+        assert_eq!(set_accept_all(key, false).unwrap(), 0);
+        assert!(!super::super::load_remembered_in(&hosted_path, 1_000)[0].accept_all);
+        on_permission(acct, &ag.client, json!(8), &json!({ "sessionId": "s1", "toolCall": run_call("c3"), "options": options }));
+        assert_eq!(state().sessions[key].permissions.last().unwrap().tool_call, "c3");
+
+        // Verify JSON-RPC responses for rpc ids 1 (drained) and 5 (auto-allowed incoming).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let replies = loop {
+            let lines: Vec<Value> = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .collect();
+            if lines.len() >= 2 {
+                break lines;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for auto-accept replies");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let ids: Vec<i64> = replies.iter().filter_map(|r| r["id"].as_i64()).collect();
+        assert_eq!(ids, vec![1, 5]);
+        assert!(replies.iter().all(|r| r.pointer("/result/outcome/optionId") == Some(&json!("allow"))));
+
         {
             let mut st = state();
             st.sessions.remove(key);

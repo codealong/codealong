@@ -453,6 +453,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_MODEL, here: switch_model, ..ANY },
     Request { name: api::SESSION_EFFORT, here: switch_effort, ..ANY },
     Request { name: api::SESSION_MODE, here: switch_mode, command: mode_is_its_users, ..ANY },
+    Request { name: api::SESSION_ACCEPT_ALL, here: set_accept_all, command: accept_all_is_its_users, ..ANY },
     // A fork into a terminal opens one, and closing one ends it: both need someone at that Mac.
     Request { name: FORK_TERMINAL, only_here: Some("Fork it on the machine it runs on."), here: fork_terminal, ..ANY },
     // A move opens a terminal too, and closes the session's own. Which account a conversation
@@ -607,6 +608,12 @@ fn place_is_its_users(_: &Value) -> Result<(), String> {
 /// session does without asking is its user's to say, as allowing a call is (`deny_only`).
 fn mode_is_its_users(_: &Value) -> Result<(), String> {
     Err("A session's mode is its user's to switch, in Codealong or where the session runs.".into())
+}
+
+/// The command never toggles Codealong's auto-acceptance of permission prompts: an agent may have
+/// typed it, and letting a session run without asking is its user's to choose.
+fn accept_all_is_its_users(_: &Value) -> Result<(), String> {
+    Err("Accept all is its user's to turn on or off, in Codealong's windows.".into())
 }
 
 /// The command never turns on the microphone or hears what the Mac plays: an agent may have typed
@@ -2094,6 +2101,7 @@ mod tests {
         assert!(command_may_ask(api::SESSION_RESUME, &json!({ "prompt": "Go on" })).unwrap_err().contains("doesn't start it again"));
         // Nor switch a session's mode, which would let it bypass its permissions.
         assert!(command_may_ask(api::SESSION_MODE, &json!({ "mode": "bypassPermissions" })).unwrap_err().contains("its user's to switch"));
+        assert!(command_may_ask(api::SESSION_ACCEPT_ALL, &json!({ "on": true })).unwrap_err().contains("its user's to turn on or off"));
         // Another device's session isn't resumed for it, where a window's request goes there (and
         // finds it isn't linked).
         let (peers, _dir) = no_devices();

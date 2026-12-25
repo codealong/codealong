@@ -9,7 +9,7 @@ import { awayKept, awaySends, type Away } from '../away';
 import type { DeviceView, Session, StartAccount } from '../types';
 import { ContextMeter } from './ContextMeter';
 import { DeviceBadge } from './DeviceBadge';
-import { ModeLabel } from './ModeLabel';
+import { AcceptAllBadge, ModeLabel } from './ModeLabel';
 import { cx, Icon, OneLine } from './primitives';
 import { TalkButton } from './SendButton';
 import type { boxPlace } from './replyWays';
@@ -64,6 +64,7 @@ export function SessionAwayFoot({ session: s, account, machine, place, ...foot }
         place && (
           <>
             {s.live && s.mode && <ModeLabel mode={s.mode} small />}
+            {s.acceptAll && <AcceptAllBadge />}
             <BoxPlace {...place} pick={null} onDone={done} />
           </>
         )

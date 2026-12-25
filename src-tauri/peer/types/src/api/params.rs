@@ -255,6 +255,17 @@ pub struct Mode {
     pub mode: String,
 }
 
+/// `session-accept-all`: whether Codealong auto-accepts tool-call permission requests on this
+/// hosted session (`on`), answering `allow_once` on your behalf while still asking for plans,
+/// questions and links.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct AcceptAll {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub on: bool,
+}
+
 /// `session-resume`: where it goes on, and the prompt it goes on with, or none to wait for one.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

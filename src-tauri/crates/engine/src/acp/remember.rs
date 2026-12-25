@@ -53,11 +53,15 @@ pub(super) struct Remembered {
     /// Unsent user prompts returned to the reply box after a stop or error (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) returned: Vec<QueuedMessage>,
+    /// Codealong auto-accepts this session's tool-call permission requests (`allow_once`) on the
+    /// user's behalf (`acp::set_accept_all`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) accept_all: bool,
 }
 
 impl Remembered {
     pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
-        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), priority_next_ids: Vec::new(), in_flight: None, returned: Vec::new() }
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), priority_next_ids: Vec::new(), in_flight: None, returned: Vec::new(), accept_all: false }
     }
 
     fn needs_migration(&self) -> bool {
@@ -120,7 +124,7 @@ impl Remembered {
             }
             (Vec::new(), Vec::new())
         };
-        Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, queue, priority_next, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
+        Hosted { account: self.account, id: self.id, cwd: self.cwd, accept_all: self.accept_all, note_seq, queue, priority_next, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
 }
 
@@ -528,6 +532,28 @@ pub(super) fn note_cwd(key: &str) {
     let _ = store::noted(&path, note_cwd_in(&path, key, &cwd));
 }
 
+pub(super) fn note_accept_all(key: &str) {
+    let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((accept_all, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.accept_all, hosted_file_of(h)?))) else {
+        return;
+    };
+    let _ = store::noted(&path, note_accept_all_in(&path, key, accept_all));
+}
+
+fn note_accept_all_in(path: &Path, key: &str, accept_all: bool) -> Result<()> {
+    store::change(path, WHAT, |all: &mut Vec<Remembered>| {
+        let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
+            return false;
+        };
+        if r.accept_all == accept_all {
+            return false;
+        }
+        r.accept_all = accept_all;
+        true
+    })?;
+    Ok(())
+}
+
 fn note_cwd_in(path: &Path, key: &str, cwd: &str) -> Result<()> {
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
@@ -678,6 +704,7 @@ fn queue_write_inner(
     };
     let seed = release::harness_of(key).map(|harness| {
         let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
+        r.accept_all = h.accept_all;
         if h.running {
             let cancelled = h.turn.as_ref().is_some_and(Claim::is_cancelled);
             let active = !cancelled && h.permissions.iter().all(|p| p.answering);
@@ -1364,6 +1391,24 @@ mod tests {
         assert!(idle.priority_next.is_empty() && idle.queue.is_empty());
         assert_eq!(idle.returned, vec![user_prio.into_wire(), user_other.into_wire()]);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accept_all_persists_in_hosted_json_and_restores_on_reload() {
+        let dir = store::test_dir("acp-remember-accept-all");
+        let path = dir.join("hosted.json");
+        let row = Remembered::new(Harness::Antigravity, "antigravity".into(), "s-accept".into(), "/w".into());
+        remember_in(&path, row).unwrap();
+        let key = key_of(Harness::Antigravity, "antigravity", "s-accept");
+        note_accept_all_in(&path, &key, true).unwrap();
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert!(saved[0].accept_all);
+        let hosted = saved[0].clone().into_hosted(1000);
+        assert!(hosted.accept_all);
+        note_accept_all_in(&path, &key, false).unwrap();
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert!(!saved[0].accept_all);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -88,6 +88,59 @@ pub(super) fn auto_allows(home: &Path, mode: Option<&str>, call: &Value) -> bool
     mode == Some("default") && call.get("name").and_then(Value::as_str) != Some("ask_question") && skips_in_default_mode(home)
 }
 
+/// Names `agy acp`'s `default` and `auto` modes using the command line's `settings.json` so
+/// `default` reflects `toolPermission` (`Always proceed` when `auto_allows` applies, else
+/// `Strict`, `Proceed in sandbox`, or `Request review`) and `auto` notes when `toolPermission`
+/// (`always-proceed` or `strict`) causes `agy acp` to ignore Auto mode (`autoModeInEffect`).
+pub(super) fn acp_mode(home: &Path, id: &str) -> Option<crate::model::SessionMode> {
+    let v = settings(home)?;
+    let perm = v.get("toolPermission").and_then(Value::as_str);
+    match id {
+        "default" => match perm {
+            Some("always-proceed") => skips_in_default_mode(home).then(|| super::permission_mode("always-proceed")).flatten(),
+            Some(other) => super::permission_mode(other),
+            None => None,
+        },
+        "auto" => match perm {
+            Some("always-proceed") => Some(crate::model::SessionMode::new(
+                crate::model::ModeKind::Auto,
+                "Auto",
+                "Antigravity ignores Auto while toolPermission is always-proceed in settings.json; commands will ask. Use Always proceed or Accept all instead.",
+            )),
+            Some("strict") => Some(crate::model::SessionMode::new(
+                crate::model::ModeKind::Auto,
+                "Auto",
+                "Antigravity ignores Auto while toolPermission is strict in settings.json; commands will ask.",
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Note appended after switching a hosted Antigravity session's mode (`send::switch_mode`):
+/// `agy acp` ignores `auto` when `settings.json` has `toolPermission: "always-proceed"` or
+/// `"strict"` (`autoModeInEffect`), and a mid-turn switch to `auto` only attaches
+/// `AutoModeTurnToolConfig` on the next `session/prompt` (`prepareTurnRequest`), leaving
+/// `run_command` in the running turn to keep prompting.
+pub(super) fn mode_switch_note(home: &Path, mode: &str, turn_running: bool) -> Option<&'static str> {
+    if mode != "auto" {
+        return None;
+    }
+    let perm = settings(home).and_then(|v| v.get("toolPermission").and_then(Value::as_str).map(String::from));
+    match perm.as_deref() {
+        Some("always-proceed") if skips_in_default_mode(home) => {
+            Some("Antigravity ignores Auto while toolPermission is always-proceed, so commands will ask — switch back to Always proceed or turn on Accept all.")
+        }
+        Some("always-proceed") => {
+            Some("Antigravity ignores Auto while toolPermission is always-proceed, so commands will ask — turn on Accept all to allow them automatically.")
+        }
+        Some("strict") => Some("Antigravity ignores Auto while toolPermission is strict in settings.json, so commands will ask."),
+        _ if turn_running => Some("Commands in the current turn will still ask; Auto applies to commands starting next turn (or turn on Accept all)."),
+        _ => None,
+    }
+}
+
 /// The agent mode the command line's `settings.json` starts its terminal UI in (`agentMode`:
 /// `accept-edits`, `auto` or `plan`, which `/config` writes and its default removes), for the
 /// sessions Codealong runs: `agy acp`'s `session/new` starts each in `default` whatever the
@@ -199,6 +252,9 @@ impl crate::harness::Permissions for Antigravity {
         self.effective_skips_permissions(ctx, session) == Some(true)
     }
     fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, session: &Session) -> Option<bool> {
+        if session.accept_all {
+            return Some(true);
+        }
         let mode = session.mode.as_ref().filter(|m| !m.expected)?;
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
@@ -233,6 +289,9 @@ impl crate::harness::Permissions for Antigravity {
         }
     }
     fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
+        if session.accept_all {
+            return Some(true);
+        }
         let mode = session.mode.as_ref().filter(|m| !m.expected)?;
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
@@ -439,6 +498,62 @@ mod tests {
 
         let asked = sets(Some("gemini-4-neon-high"), "high", "asked");
         assert!(asked.iter().all(|l| !l.contains(r#""value":"xhigh""#)) && asked.iter().any(|l| l.contains(r#""value":"high""#)), "the one asked for, not the saved one: {asked:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn acp_mode_and_switch_notes_reflect_tool_permission_and_mid_turn_auto() {
+        use crate::model::{Harness, ModeKind, Session};
+        use crate::harness::Permissions;
+        let root = crate::fixtures::scratch("agy-acp-mode-notes");
+        let app_home = root.join(APP_DIR);
+        let cli_home = root.join(CLI_DIR);
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        let settings = cli_home.join("settings.json");
+
+        // always-proceed without overriding agentMode -> default shows as Always proceed (Skips),
+        // and auto warns that agy ignores it while toolPermission is always-proceed.
+        std::fs::write(&settings, serde_json::json!({ "toolPermission": "always-proceed" }).to_string()).unwrap();
+        let def = Antigravity.mode(&app_home, "default").unwrap();
+        assert_eq!((def.kind, def.label.as_str()), (ModeKind::Skips, "Always proceed"));
+        let auto = Antigravity.mode(&app_home, "auto").unwrap();
+        assert!(auto.detail.contains("always-proceed"), "{}", auto.detail);
+        assert!(Antigravity.mode_switch_note(&app_home, "auto", false).unwrap().contains("Always proceed"));
+        assert!(Antigravity.mode_switch_note(&app_home, "default", true).is_none());
+
+        // always-proceed overridden by non-default agentMode -> default falls back to None (Default/Asks),
+        // staying consistent with auto_allows == false.
+        std::fs::write(&settings, serde_json::json!({ "toolPermission": "always-proceed", "agentMode": "auto" }).to_string()).unwrap();
+        assert!(Antigravity.mode(&app_home, "default").is_none());
+        assert!(Antigravity.mode_switch_note(&app_home, "auto", false).unwrap().contains("Accept all"));
+
+        // strict -> default shows Strict, auto warns.
+        std::fs::write(&settings, serde_json::json!({ "toolPermission": "strict" }).to_string()).unwrap();
+        let strict = Antigravity.mode(&app_home, "default").unwrap();
+        assert_eq!((strict.kind, strict.label.as_str()), (ModeKind::Asks, "Strict"));
+        assert!(Antigravity.mode(&app_home, "auto").unwrap().detail.contains("strict"));
+        assert!(Antigravity.mode_switch_note(&app_home, "auto", false).unwrap().contains("strict"));
+
+        // request-review -> default shows Request review; auto warns only mid-turn.
+        std::fs::write(&settings, serde_json::json!({ "toolPermission": "request-review" }).to_string()).unwrap();
+        let review = Antigravity.mode(&app_home, "default").unwrap();
+        assert_eq!((review.kind, review.label.as_str()), (ModeKind::Asks, "Request review"));
+        assert!(Antigravity.mode(&app_home, "auto").is_none());
+        assert!(Antigravity.mode_switch_note(&app_home, "auto", true).unwrap().contains("next turn"));
+        assert!(Antigravity.mode_switch_note(&app_home, "auto", false).is_none());
+
+        // accept_all classifies as skipping permissions for escalation fences regardless of mode.
+        let mut s = Session::new(Harness::Antigravity, "antigravity", "s1");
+        s.hosted = true;
+        s.accept_all = true;
+        s.mode = Some(crate::model::SessionMode::new(ModeKind::Auto, "Auto", ""));
+        let a: crate::config::AccountCfg = serde_json::from_value(serde_json::json!({ "name": "antigravity", "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
+        assert!(Antigravity.skips_permission_prompts(&crate::harness::Ctx::of(&a), &s));
+        assert_eq!(Antigravity.effective_skips_permissions(&crate::harness::Ctx::of(&a), &s), Some(true));
+        assert_eq!(Antigravity.effective_skips_permissions_without_account(&s), Some(true));
+        assert_eq!(crate::harness::adapter(Harness::Claude).effective_skips_permissions_without_account(&s), Some(true));
+        assert_eq!(crate::harness::adapter(Harness::Codex).effective_skips_permissions_without_account(&s), Some(true));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

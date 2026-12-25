@@ -11,7 +11,9 @@
 // it runs, so Codealong only says it. A mode Codealong expects after a press, which the harness
 // writes only with the next prompt (`SessionMode.expected`), is said in italics.
 
-import type { ModeKind, SessionMode } from '../types';
+import { useEffect, useState } from 'react';
+import { setSessionAcceptAll } from '../api';
+import type { ModeKind, Session, SessionMode } from '../types';
 import { BoxMenu } from './ModelMenu';
 import { cx, Icon } from './primitives';
 import { keysIn } from '../platform';
@@ -77,5 +79,73 @@ export function ModeMenu({ mode, modes, disabled, onPick, onDone }: { mode: Sess
       }}
       onDone={onDone}
     />
+  );
+}
+
+const ACCEPT_ALL_ON_TITLE = 'Codealong is automatically allowing tool-call permission prompts for this session (plans, questions and links still ask). Click to turn off.';
+const ACCEPT_ALL_OFF_TITLE = 'Dangerously accept all: have Codealong automatically allow tool-call permission prompts for this session (plans, questions and links still ask).';
+
+/** Per-session toggle layered beside a hosted session's mode chip: turns Codealong's automatic
+ *  acceptance of tool-call permission requests on or off without altering the harness's own mode. */
+export function AcceptAllToggle({ on, disabled, onToggle }: { on: boolean; disabled: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={cx('ca-acceptall', on && 'is-on')}
+      aria-pressed={on}
+      disabled={disabled}
+      title={on ? ACCEPT_ALL_ON_TITLE : ACCEPT_ALL_OFF_TITLE}
+      onClick={onToggle}
+    >
+      <Icon name="bolt" size={11} />
+      <span>{on ? 'Accepting all' : 'Accept all'}</span>
+    </button>
+  );
+}
+
+/** Composer footer controls for a session's harness mode and Codealong's per-session Accept all
+ *  override (SessionReply.tsx). Owns the optimistic toggle state so toggling shows at once. */
+export function ModeControls({
+  session,
+  mode,
+  modes,
+  switchesMode,
+  disabled,
+  onPickMode,
+  onSwitch,
+  onDone,
+}: {
+  session: Session;
+  mode: SessionMode | undefined;
+  modes: SessionMode[];
+  switchesMode: boolean;
+  disabled: boolean;
+  onPickMode: (id: string) => void;
+  onSwitch: (switched: Promise<string>, failed?: () => void) => void;
+  onDone: () => void;
+}) {
+  const [acceptAllPicked, setAcceptAllPicked] = useState<boolean | null>(null);
+  useEffect(() => setAcceptAllPicked(null), [session.key, session.acceptAll]);
+  const acceptAllOn = acceptAllPicked ?? !!session.acceptAll;
+  const toggleAcceptAll = () => {
+    const next = !acceptAllOn;
+    setAcceptAllPicked(next);
+    onSwitch(setSessionAcceptAll(session.key, next), () => setAcceptAllPicked(null));
+  };
+  return (
+    <>
+      {switchesMode ? <ModeMenu mode={mode} modes={modes} disabled={disabled} onPick={onPickMode} onDone={onDone} /> : session.live && session.mode && <ModeLabel mode={session.mode} small />}
+      {!!session.hosted && !session.bot?.asksFirst && <AcceptAllToggle on={acceptAllOn} disabled={disabled} onToggle={toggleAcceptAll} />}
+    </>
+  );
+}
+
+/** Read-only indicator for a hosted session with Accept all turned on (Details, AwayBox). */
+export function AcceptAllBadge() {
+  return (
+    <span className="ca-acceptall-badge" title="Codealong is automatically allowing tool-call permission prompts for this session (plans, questions and links still ask).">
+      <Icon name="bolt" size={11} />
+      <span>Accepting all</span>
+    </span>
   );
 }

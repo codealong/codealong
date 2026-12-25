@@ -235,4 +235,68 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
       unmount();
     }
   });
+
+  it('shows Accept all toggle beside mode on hosted sessions and toggles set_session_accept_all', async () => {
+    const calls: Array<{ key: string; on: boolean }> = [];
+    engine.answer('set_session_accept_all', (args: unknown) => {
+      const a = args as { key: string; on: boolean };
+      calls.push(a);
+      return a.on ? 'Accept all is on.' : 'Accept all is off.';
+    });
+    const s = fx.session({
+      key: 'antigravity:antigravity:s-accept',
+      title: 'Review PR #1196',
+      harness: 'antigravity',
+      account: 'antigravity',
+      status: 'working',
+      live: true,
+      hosted: true,
+      mode: { kind: 'auto', label: 'Auto', detail: '', id: 'auto' },
+      modes: [
+        { kind: 'skips', label: 'Always proceed', detail: '', id: 'default' },
+        { kind: 'auto', label: 'Auto', detail: '', id: 'auto' },
+      ],
+    });
+    const { host, unmount } = renderReply(s);
+    await settle();
+    await settle();
+
+    const toggle = host.querySelector<HTMLButtonElement>('.ca-acceptall');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.textContent?.trim()).toBe('Accept all');
+
+    act(() => toggle!.click());
+    await settle();
+    expect(calls).toEqual([{ key: s.key, on: true }]);
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle?.classList.contains('is-on')).toBe(true);
+    expect(toggle?.textContent?.trim()).toBe('Accepting all');
+
+    act(() => toggle!.click());
+    await settle();
+    expect(calls).toEqual([
+      { key: s.key, on: true },
+      { key: s.key, on: false },
+    ]);
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    unmount();
+
+    // Omitted for non-hosted sessions and asks-first bots.
+    const terminal = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-term', hosted: false }), { kind: 'type', pid: 1 });
+    await settle();
+    expect(terminal.host.querySelector('.ca-acceptall')).toBeNull();
+    terminal.unmount();
+
+    const asksBot = renderReply(
+      fx.session({
+        ...s,
+        key: 'antigravity:antigravity:s-bot',
+        bot: { id: 'b1', slug: 'bot', name: 'Bot', n: 1, current: true, paused: false, asksFirst: true },
+      }),
+    );
+    await settle();
+    expect(asksBot.host.querySelector('.ca-acceptall')).toBeNull();
+    asksBot.unmount();
+  });
 });

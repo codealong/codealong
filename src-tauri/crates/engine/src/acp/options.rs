@@ -1754,14 +1754,19 @@ pub(super) fn offered_option(options: &Value, category: &str, value: &str) -> Op
 }
 
 /// The modes a session's agent offers (its config option in the category `mode`), in its order,
-/// each named as its harness names it, or in the agent's own words where the harness doesn't
-/// know it, and with its id for a switch.
-pub(super) fn modes_offered(options: &Value, harness: Harness) -> Vec<SessionMode> {
+/// each named as its harness names it (with `home` when the account's settings qualify a mode,
+/// such as Antigravity's `default`), or in the agent's own words where the harness doesn't know
+/// it, and with its id for a switch.
+pub(super) fn modes_offered(options: &Value, harness: Harness, home: Option<&Path>) -> Vec<SessionMode> {
     let Some(o) = options.as_array().and_then(|os| os.iter().find(|o| o.get("category").and_then(Value::as_str) == Some("mode"))) else { return Vec::new() };
     let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let acp = home.and_then(|_| super::slot::above().acp(harness));
     select_options(o).into_iter().filter_map(|v| {
         let id = v.get("value")?.as_str()?;
-        let named = super::slot::above().mode(harness, id).unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
+        let named = home
+            .and_then(|p| acp.and_then(|a| a.mode(p, id)))
+            .or_else(|| super::slot::above().mode(harness, id))
+            .unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
         Some(named.with_id(id))
     }).collect()
 }
@@ -1783,7 +1788,7 @@ pub(super) fn with_current(options: &Value, category: &str, value: &str) -> Opti
 /// separate effort picker (`efforts` empty, like Antigravity) embeds the thinking level in its
 /// model id (`gemini-4-neon-high`), where its ACP server splits them across `model` and
 /// `thought_level`. For Claude/Codex, `default` is the account's own level, which only a reply names.
-pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session) {
+pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session, home: Option<&Path>) {
     if let Some(m) = h.pending_model.as_deref().or(h.inherited_switch.0.as_deref()).map(str::to_string).or_else(|| active_model(&h.options, s.harness)) {
         s.model = Some(m);
     }
@@ -1799,7 +1804,7 @@ pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session) {
             s.effort = Some(e);
         }
     }
-    s.modes = modes_offered(&h.options, s.harness);
+    s.modes = modes_offered(&h.options, s.harness, home);
     if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
         s.mode = Some(m.clone());
     }
@@ -3399,7 +3404,7 @@ done
             let st = state();
             let h = &st.sessions[&key];
             assert!(h.pending_model.is_none() && h.pending_effort.is_none(), "in-flight target moved out of pending_*");
-            super::super::apply_hosted_overlay(&mut s, h, true, false, 0);
+            super::super::apply_hosted_overlay(&mut s, h, None, true, false, 0);
         }
         assert_eq!(s.model.as_deref(), Some("opus"), "board overlay must show in-flight model target");
         assert_eq!(s.effort.as_deref(), Some("high"), "board overlay must show in-flight effort target");
@@ -3411,7 +3416,7 @@ done
         let mut s2 = crate::model::Session::new(Harness::Claude, acct, "s1");
         {
             let st = state();
-            super::super::apply_hosted_overlay(&mut s2, &st.sessions[&key], true, false, 0);
+            super::super::apply_hosted_overlay(&mut s2, &st.sessions[&key], None, true, false, 0);
         }
         assert_eq!(s2.model.as_deref(), Some("haiku"), "newer queued model must take precedence over in-flight target");
         assert_eq!(s2.effort.as_deref(), Some("xhigh"), "newer queued effort must take precedence over in-flight target");
@@ -7294,7 +7299,7 @@ done
             assert_eq!(h.inherited_switch.0, None, "rejected fallback must NOT remain in inherited_switch");
             assert_eq!(h.succeeded_switch.0, None, "rejected fallback must NOT remain in succeeded_switch");
             let mut s = crate::fixtures::session(&key);
-            overlay(h, &mut s);
+            overlay(h, &mut s, None);
             assert_eq!(s.model.as_deref(), Some("sonnet"), "overlay must show active model sonnet, not rejected fallback");
         }
         drop(ag);
@@ -8595,7 +8600,7 @@ done
         assert_eq!(offered_option(&grouped, "mode", "agent").as_deref(), Some("mode"));
         assert_eq!(offered_option(&grouped, "mode", "permission-profile:dev").as_deref(), Some("mode"));
         assert_eq!(offered_option(&grouped, "mode", "missing"), None);
-        let modes = modes_offered(&grouped, Harness::Codex);
+        let modes = modes_offered(&grouped, Harness::Codex, None);
         let ids: Vec<&str> = modes.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["read-only", "workspace-write", "agent", "agent-full-access", "permission-profile:dev"]);
         assert_eq!(modes[2].label, "Auto review");

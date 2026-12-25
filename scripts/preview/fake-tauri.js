@@ -2164,6 +2164,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'switch_session_model') return Promise.resolve('Switched its model (in the preview nothing is typed anywhere).');
     if (cmd === 'switch_session_effort') return Promise.resolve('Switched its effort (in the preview nothing is typed anywhere).');
     if (cmd === 'switch_session_mode') return Promise.resolve({ message: 'Switched its mode (in the preview no agent is asked).', mode: args.mode });
+    if (cmd === 'set_session_accept_all') return Promise.resolve((args || {}).on ? 'Accept all is on (in the preview no agent is asked).' : 'Accept all is off (in the preview no agent is asked).');
     // A todo change "shows" on a board that never comes, so the page keeps its own copy of it.
     // Close idle sessions: the board's live sessions quiet that long, without the engine's checks
     // for Ghostty, Jev or questions. A terminal's tab closes, a job stops, and an app's session

@@ -1506,9 +1506,23 @@ restores its previous permission mode; Antigravity's `agentMode` in its command 
 switches each session to it as it starts and again whenever it's picked up; `agy` 1.5.16 deletes
 that setting as it starts a print run or `agy models`, Codealong's usage reads among them, and
 Codealong puts it back after each run of its own), and its mode is a
-menu of the modes its agent offers (Claude Code's Manual, Accept edits, Plan, Auto and Bypass; Antigravity's Default, Accept edits, Auto and Plan); ⇧⇥ in its box steps to the next, as in Claude
+menu of the modes its agent offers (Claude Code's Manual, Accept edits, Plan, Auto and Bypass; Antigravity's Default — named by its `toolPermission` setting, such as Always proceed, Strict, Proceed in sandbox or Request review — Accept edits, Auto and Plan); ⇧⇥ in its box steps to the next, as in Claude
 Code's terminal. Either switches that session alone, mid-turn too and while it waits on you: what it
-asks from then on goes by the new mode, and what it asks now still waits for your answer.
+asks from then on goes by the new mode, and what it asks now still waits for your answer (in
+Antigravity `agy acp`, switching to Auto mid-turn takes effect for commands on the next turn, and
+`agy acp` ignores Auto altogether while `toolPermission` is `always-proceed` or `strict` — Codealong
+notes both when you pick it).
+
+Beside the mode chip, every session Codealong runs itself (except a bot set to ask before it changes
+anything) also has an **Accept all** toggle — and standard hosted tool-call approval cards offer an
+**Accept all** button beside Deny and Allow. Turning it on has Codealong answer tool-call permission
+prompts (`allow_once`) automatically on your behalf for that session, without changing the harness's
+own mode, and answers any waiting tool-call prompts right away; the chip turns into a red
+**Accepting all** pill (and shows as a badge in Details and while its device is away). Plans,
+interactive questions, MCP sign-in links, and Codealong's own gates still ask for your answer. The
+setting persists across restarts and server handovers, works across linked Macs, can only be toggled
+from Codealong's windows (never from the CLI or an agent), and counts as skipping permission prompts
+for permission-escalation checks.
 
 A Claude Code or Antigravity session running in Ghostty, iTerm2, Rex, Codealong or tmux, and a
 Claude Code background job, has the same menu, of the modes its terminal steps through with
