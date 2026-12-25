@@ -48,6 +48,39 @@ pub struct DeviceInfo {
     /// from a phone, and from machines before 2026-11-17.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<Load>,
+    /// What waits on you there, and in what order its windows go to it, for a phone that lists the
+    /// same: none from a phone, and from machines before 0.63.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<QueueSettings>,
+}
+
+/// `[queue]` in a machine's config.toml as its windows go by it (codealong-model's
+/// `QueueCfg::settled`). Every field has a default, so a newer machine's or phone's reads here.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueueSettings {
+    /// The kinds that wait on you, the first first (codealong-model's `QUEUE_KINDS`). One that
+    /// isn't there doesn't wait on you.
+    pub order: Vec<String>,
+    /// The todos that wait on you by their due date (the engine's barfeed.rs `todo_lists`), the
+    /// most overdue first: only to a device of yours that watches this one (a phone), since another
+    /// machine keeps its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub due: Vec<DueTodo>,
+}
+
+/// A todo that waits on you because it's due.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DueTodo {
+    pub id: String,
+    pub title: String,
+    /// The project it's in there; empty until it has one.
+    pub project: String,
+    /// The day it's due, as `2026-10-03`.
+    pub due: Option<String>,
+    /// Since when it waits on you: the start of that day there.
+    pub since: i64,
 }
 
 // Where a machine stands for the automations your machines share is plain data, in
@@ -395,7 +428,7 @@ mod tests {
             state: crate::model::PrState::Open,
             author: None,
             mine: false,
-            waits: n == 1,
+            waits: n == 1, waits_to_merge: false, review_first: false,
             review_requested: n == 1,
             requested_by: None,
             requested_at: None,
@@ -496,6 +529,16 @@ mod tests {
     }
 
     #[test]
+    fn what_waits_on_you_there_reads_from_older_and_newer_machines() {
+        let read = |device: serde_json::Value| serde_json::from_value::<DeviceInfo>(device).unwrap().queue;
+        assert_eq!(read(serde_json::json!({ "name": "Mac", "app": "0.62.0" })), None);
+        let newer = read(serde_json::json!({ "name": "Mac", "app": "9.0.0", "queue": { "order": ["needs", "unread"], "aSettingToCome": true } })).unwrap();
+        assert_eq!(newer, QueueSettings { order: vec!["needs".into(), "unread".into()], due: vec![] });
+        // Nothing due says nothing of it.
+        assert_eq!(serde_json::to_string(&newer).unwrap(), r#"{"order":["needs","unread"]}"#);
+    }
+
+    #[test]
     fn remote_keys_split_back() {
         let k = remote_key("a1b2c3d4e5", "claude:claude:9f");
         assert_eq!(k, "@a1b2c3d4e5:claude:claude:9f");
@@ -539,7 +582,7 @@ mod tests {
             state: crate::model::PrState::Open,
             author: None,
             mine: false,
-            waits: true,
+            waits: true, waits_to_merge: false, review_first: false,
             review_requested: true,
             requested_by: None,
             requested_at: None,

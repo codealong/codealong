@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
-pub use codealong_peer::feed::{remote_key, split_remote, DeviceInfo, FeedMsg, Replica};
+pub use codealong_peer::feed::{remote_key, split_remote, DeviceInfo, DueTodo, FeedMsg, QueueSettings, Replica};
 use codealong_peer::bots::{BotCard, BotEnded, BotPast};
 use codealong_peer::pr::PrCard;
 use codealong_peer::schedules::Shared;
@@ -363,6 +363,12 @@ fn bot_past(p: &crate::schedules::PastSession) -> BotPast {
     BotPast { key: p.key.clone(), n: p.n, from: p.from, to: p.to, ended }
 }
 
+/// What waits on you here and in what order (`[queue]`), for a phone's own list of it.
+pub fn queue_settings(board: &Board) -> QueueSettings {
+    let due = board.todo_queue.due.iter().map(|t| DueTodo { id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), due: t.due.clone(), since: t.since }).collect();
+    QueueSettings { order: board.queue.kinds(), due }
+}
+
 /// The PRs another device is told of: the open ones, and ones merged or closed in the last day,
 /// as the PRs view lists them, each cut down to a card. Whether one waits on your review is the
 /// board's own rule (`PrItem::waits_on_review`).
@@ -389,6 +395,8 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             author: p.author.clone(),
             mine: p.mine,
             waits: p.waits_on_review(),
+            waits_to_merge: p.waits_on_merge() && !p.waits_on_review(),
+            review_first: p.review_first,
             review_requested: p.review_requested,
             requested_by: p.questions().next().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
             requested_at: p.questions().next().map(|_| p.waits_since()).or(p.requested_at),
@@ -680,7 +688,12 @@ impl Outbox {
         let full = self.rev == 0;
         let mut msg = FeedMsg { full, generated_at: snap.generated_at, archived_on_demand: self.knows_archived, bots, ..Default::default() };
         if full || self.device != Some(snap.device_hash) {
-            msg.device = Some(snap.device.clone());
+            let mut device = snap.device.clone();
+            // Another machine has todos of its own, and what a todo here says may not be for it.
+            if let Some(queue) = device.queue.as_mut().filter(|_| !self.trusted) {
+                queue.due.clear();
+            }
+            msg.device = Some(device);
             self.device = Some(snap.device_hash);
         }
         if full || self.usage != Some(snap.usage_hash) {
@@ -1196,7 +1209,7 @@ mod tests {
     }
 
     fn info(name: &str) -> DeviceInfo {
-        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, prs_loading: false, shares: None, offload_only: false, load: None }
+        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, prs_loading: false, shares: None, offload_only: false, load: None, queue: None }
     }
 
     #[test]
@@ -1207,6 +1220,38 @@ mod tests {
         assert_eq!(pins, [("s1", Some(1)), ("s2", None), ("s3", Some(0))]);
         // The board's own sessions, which its windows show, carry none.
         assert!(b.lanes.iter().flat_map(|l| l.sessions.iter()).all(|s| s.pin.is_none()));
+    }
+
+    #[test]
+    fn a_phone_is_told_what_waits_on_you_here_and_in_what_order() {
+        let due = crate::barfeed::BarTodo { id: "t-1".into(), title: "Renew the certificate".into(), project: "Northwind".into(), callsign: None, due: Some("2026-10-03".into()), since: 40, order: 3 };
+        let mut b = board(vec![]);
+        // A kind left out stays out, the sessions' two are always in, and ready is last.
+        b.queue = crate::config::QueueCfg { order: ["ready", "merges", "needs", "due"].map(String::from).to_vec(), due_within: 2 };
+        b.todo_queue.due = vec![due];
+        let settings = queue_settings(&b);
+        assert_eq!(settings.order, ["merges", "needs", "due", "unread", "ready"]);
+        let snap = snapshot(&b, DeviceInfo { queue: Some(settings.clone()), ..info("Mac") });
+        let knows = codealong_peer::proto::KNOWS.map(String::from);
+        let told = |trusted: bool| Outbox::for_device_trusted(&knows, trusted).next(&snap).and_then(|m| m.device).and_then(|d| d.queue).unwrap();
+        assert_eq!(told(true), settings);
+        assert_eq!(told(true).due[0].title, "Renew the certificate");
+        // Another Mac keeps todos of its own, and isn't told of these.
+        assert_eq!(told(false), QueueSettings { due: vec![], ..settings });
+    }
+
+    #[test]
+    fn a_pr_of_yours_ready_to_merge_waits_on_you_as_that() {
+        use crate::model::{PrItem, PrState};
+        let merge = PrItem { mine: true, waits_to_merge: true, review_first: true, ..pr(1, PrState::Approved, false, None) };
+        let waits = |p: PrItem| {
+            let card = pr_cards(&Board { generated_at: 10, prs: vec![p], ..board(vec![]) }).remove(0);
+            (card.waits, card.waits_to_merge, card.review_first)
+        };
+        assert_eq!(waits(merge.clone()), (false, true, true));
+        // Snoozed, it doesn't; and one your review is asked for too waits as a review alone.
+        assert_eq!(waits(PrItem { snoozed_until: Some(20), ..merge.clone() }), (false, false, true));
+        assert_eq!(waits(PrItem { review_requested: true, ..merge }), (true, false, true));
     }
 
     #[test]
