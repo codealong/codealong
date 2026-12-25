@@ -18,13 +18,24 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   installer puts it in `~/.local/bin` and adds that to the PATH in `~/.zshrc`.
 - The two folders under `~/.gemini`, read as one account, and the shared sign-in:
   `antigravity/mod.rs` (`folders`, `signed_in`, `local_sign_in`) and `antigravity/usage.rs`
-  (`signed_in_info`, `local_oauth_email`, `token_email`). A separately installed IDE uses
+  (`stores`, `signed_in_info`, `local_oauth_email`, `token_email`). A separately installed IDE uses
   `antigravity-ide`. The sign-in was a token file (`~/.gemini/jetski-standalone-oauth-token`, mode
   600, carrying a JWT `id_token` with an `email` claim) until `agy` 1.3.4 moved it into the
   login keychain (service `gemini`, account `antigravity`; go-keyring, whose item `security
   find-generic-password` without `-w` finds without a prompt), and newer `agy` (1.5.x,
   `compositeTokenStorage`) mirrors every save/refresh/logout to
-  `~/.gemini/antigravity-cli/antigravity-oauth-token` with `id_token_email`. `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
+  `~/.gemini/antigravity-cli/antigravity-oauth-token` with `id_token_email`. Signing in with `agy`
+  1.6 makes a "unified" sign-in instead (its log: "keyringAuth: loaded unified token
+  (scopeSet=consumer)"): keychain account `antigravity-unified`, the same service and the same
+  value as before (`go-keyring-base64:` of `{token: {access_token, token_type, refresh_token,
+  expiry}, auth_method, id_token_email}`) with `unified: true`, and an empty
+  `~/.gemini/antigravity-unified-session` that marks it. That mark says which one 1.6.4 goes by:
+  with it, `agy login --status` read only `antigravity-cli/antigravity-oauth-token-unified` (the
+  file it falls back to without a keychain), and without it only `antigravity-oauth-token` (made-up
+  tokens in a home of its own, 2026-12-25; not tried with two keychain items). On this Mac, signed
+  in again on 2026-12-23, there's no `antigravity` item, no mirror of it and no unified file
+  either; a Mac first signed in with 1.6 has only the unified item.
+- `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
   was in the app's own folder before; `antigravity/mod.rs` `Antigravity::mcp`). Checked with `agy mcp list`
   (2026-12-04): `agy` only loads `~/.gemini/config/mcp_config.json` and does not fall back to
   `<account_home>/mcp_config.json` even when `~/.gemini/config` has no `mcp_config.json` yet. The
