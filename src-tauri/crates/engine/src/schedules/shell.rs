@@ -16,6 +16,8 @@ pub(super) const CHECK_WAIT: Duration = Duration::from_secs(60);
 pub(super) const COMMAND_WAIT: Duration = Duration::from_secs(30 * 60);
 /// The most of a command's output a run reads.
 const MOST_OUTPUT: usize = 256 * 1024;
+/// What's said of a command that exited with an error and printed nothing, on either stream.
+pub(super) const WORDLESS: &str = "It exited with an error.";
 
 /// The folder a session schedule's commands run in: where it runs on this machine (`place`), else
 /// its folder as written, else home.
@@ -95,7 +97,7 @@ pub(super) fn run_command_with_shell(support: &Path, shell: &str, args: &[&str],
         Ok(o) => {
             let last = |text: &str| text.lines().map(str::trim).filter(|l| !l.is_empty()).last().map(|l| crate::util::one_line(l, 200));
             let out_end = o.out_tail.as_deref().unwrap_or(&o.out);
-            Err(last(&o.err).or_else(|| last(out_end)).or_else(|| last(&o.out)).unwrap_or_else(|| "It exited with an error.".to_string()))
+            Err(last(&o.err).or_else(|| last(out_end)).or_else(|| last(&o.out)).unwrap_or_else(|| WORDLESS.to_string()))
         }
         Err(e) => Err(crate::util::one_line(&crate::util::words(e), 200)),
     }

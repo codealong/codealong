@@ -39,7 +39,7 @@ use crate::start::{Place, ResumeIn, StartSpec};
 use crate::util::{now_ms, DAY_MS};
 
 use super::rule::{self, Zone};
-use super::shell::{command_cwd, run_command_at, shell_cwd, watch_look_in, CHECK_WAIT, COMMAND_WAIT};
+use super::shell::{command_cwd, run_command_at, shell_cwd, watch_look_in, CHECK_WAIT, COMMAND_WAIT, WORDLESS};
 use super::*;
 
 /// How often the scheduler looks.
@@ -1651,6 +1651,8 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
         match run_command_at(support, s, &s.only_if, track.runs.last().map(|r| r.at), &dir, None, CHECK_WAIT, shell_override) {
             Ok(out) if !out.trim().is_empty() => cause.found.push(Found { id: String::new(), title: "What its check printed".into(), url: String::new(), text: out.trim().to_string(), todo: None, ..Found::default() }),
             Ok(_) => return skipped(&cause, "Its check printed nothing."),
+            // `[ … ] && echo …` and `grep` say "not yet" by exiting with 1: no failure of the check's.
+            Err(why) if why == WORDLESS => return skipped(&cause, "Its check printed nothing."),
             Err(why) => return skipped(&cause, format!("Its check failed: {why}")),
         }
     }
@@ -3316,6 +3318,31 @@ mod tests {
         let trig_rec = done.record.expect("triggered fire recorded RunRecord");
         assert_eq!(trig_rec.outcome, Outcome::Ran, "{trig_rec:?}");
         assert!(trig_rec.said.contains("ran-ok") && trig_rec.said.contains("Deploy v2"), "{}", trig_rec.said);
+        let _ = std::fs::remove_dir_all(&support);
+    }
+
+    /// A check whose condition doesn't hold exits with an error and says nothing, which was shown
+    /// as the check failing, on every look until it held. One that says what went wrong did fail.
+    #[test]
+    fn a_check_that_says_not_yet_without_a_word_hasnt_failed() {
+        let support = crate::store::test_dir("schedule-check-not-yet");
+        let sh = crate::procs::posix_tool("sh");
+        let engine = Handle::over(board());
+        let said = |only_if: &str| {
+            let s = Schedule { only_if: only_if.into(), run: Run { to: To::Command, command: "echo went".into(), ..Run::default() }, ..schedule("s-check", When::Time { rule: "daily 9:00".into() }) };
+            change_in(&support, |f| {
+                f.schedules = vec![s];
+                Ok(())
+            })
+            .unwrap();
+            let r = run_once_in(&engine, "s-check", &support, &crate::config::Config::default(), Some(&sh)).unwrap();
+            (r.outcome, r.said)
+        };
+        let nothing = (Outcome::Skipped, "Its check printed nothing.".to_string());
+        assert_eq!(said("[ 1 -eq 2 ] && echo ready"), nothing);
+        assert_eq!(said("true"), nothing);
+        assert_eq!(said("echo 'not signed in' >&2; exit 1"), (Outcome::Skipped, "Its check failed: not signed in".to_string()));
+        assert_eq!(said("[ 1 -eq 1 ] && echo ready").0, Outcome::Ran);
         let _ = std::fs::remove_dir_all(&support);
     }
 
