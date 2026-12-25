@@ -1164,6 +1164,15 @@ impl crate::harness::CommandLine for Cursor {
         &[".local/bin"]
     }
 
+    /// On Windows the launchers are there too, beside the versions they run.
+    fn own_folders(&self, _account: &AccountCfg, home: &Path) -> Vec<PathBuf> {
+        vec![home.join(if crate::os::is_windows() { "AppData/Local/cursor-agent" } else { ".local/share/cursor-agent/versions" })]
+    }
+
+    fn channel_by_account(&self) -> bool {
+        true
+    }
+
     /// Cursor says which build an account's channel is at only to its command line, which `about`
     /// prints, signed in or not (2026.12.15).
     fn newest(&self, _account: &AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {

@@ -43,15 +43,16 @@ pub enum Install {
     Formula(String),
     /// An npm package, whichever of npm, pnpm, bun and the like put it there.
     Npm(String),
-    /// The harness's own installer's, which goes in your home.
+    /// The harness's own installer's (`CommandLine::own_folders`).
     Own,
 }
 
 impl Install {
     /// How the program at `file`, its links followed, was installed, where its harness goes by
-    /// `packages` in Homebrew and npm; none for a copy from anywhere else, which Codealong
-    /// neither asks about nor updates.
-    fn of(file: &Path, packages: &[&str], home: &Path) -> Option<Install> {
+    /// `packages` in Homebrew and npm and its own installer's files are in `own`; none for a copy
+    /// from anywhere else (one you built, another package manager's), which Codealong neither
+    /// asks about nor updates.
+    fn of(file: &Path, packages: &[&str], own: &[PathBuf]) -> Option<Install> {
         let parts: Vec<&str> = file.components().filter_map(|c| c.as_os_str().to_str()).collect();
         let under = |folder: &str| parts.iter().rposition(|p| *p == folder).map(|at| &parts[at + 1..]);
         let known = |name: String| packages.contains(&name.as_str()).then_some(name);
@@ -64,8 +65,7 @@ impl Install {
                 return rest.first().and_then(|name| known(name.to_string())).map(install);
             }
         }
-        let home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-        file.starts_with(home).then_some(Install::Own)
+        own.iter().any(|folder| file.starts_with(dunce::canonicalize(folder).as_ref().unwrap_or(folder))).then_some(Install::Own)
     }
 
     /// Where Homebrew or npm says its newest version is, npm's by `tag` (`latest`); none for the
@@ -99,6 +99,8 @@ struct Found {
     program: PathBuf,
     /// That, its links followed.
     file: PathBuf,
+    /// How it got here; none when that isn't known.
+    install: Option<Install>,
 }
 
 /// The file `account`'s sessions run `cli` from, in `home`: the one its `command` names by its
@@ -126,20 +128,21 @@ fn find(account: &AccountCfg) -> std::result::Result<Found, String> {
     }
     let program = located(account.command.as_deref(), cli, &home(), detect::find_on_user_path).ok_or_else(|| format!("Codealong didn't find {} on your PATH.", cli.program()))?;
     let file = dunce::canonicalize(&program).unwrap_or_else(|_| program.clone());
-    Ok(Found { cli, program, file })
+    let install = Install::of(&file, cli.packages(), &cli.own_folders(account, &home()));
+    Ok(Found { cli, program, file, install })
 }
 
-/// What the program is given to run as `account`: the variable that names its folder, where that
-/// isn't the harness's usual one. Claude Code and Cursor keep the channel they update from there.
-fn folder_env(account: &AccountCfg) -> Vec<(String, String)> {
-    let Some(spec) = harness::of(account).map(|h| h.spec()) else { return Vec::new() };
-    let Some((var, inside)) = spec.var else { return Vec::new() };
+/// What the program is given to run as `account`, for one whose channel is the account's
+/// (`CommandLine::channel_by_account`): the variable that names its folder, where that isn't the
+/// harness's usual one. Not for any other: Codex's own installer puts the new version in the
+/// folder it's told, which would move the copy every account runs into one of them.
+fn folder_env(account: &AccountCfg, cli: &dyn CommandLine) -> Vec<(String, String)> {
+    let Some(spec) = harness::of(account).map(|h| h.spec()).filter(|_| cli.channel_by_account()) else { return Vec::new() };
     let folder = account.home_path();
-    if folder == crate::util::expand(spec.default_dir) {
-        return Vec::new();
+    match spec.var {
+        Some((var, _)) if folder != crate::util::expand(spec.default_dir) => vec![(var.to_string(), folder.to_string_lossy().into_owned())],
+        _ => Vec::new(),
     }
-    let named = if inside.is_some() { folder.parent().map(Path::to_path_buf) } else { Some(folder) };
-    named.map(|f| (var.to_string(), f.to_string_lossy().into_owned())).into_iter().collect()
 }
 
 /// One look at some accounts' command lines: what they share (a program, the page that says its
@@ -163,11 +166,11 @@ impl Look {
             Err(why) => return CliVersion { note: Some(why), ..seen },
         };
         let seen = CliVersion { installed: Some(installed.clone()), ..seen };
-        let Some(install) = Install::of(&found.file, found.cli.packages(), &home()) else {
+        let Some(install) = &found.install else {
             return CliVersion { note: Some(format!("Codealong doesn't know what installed {}.", crate::util::tilde(&found.file))), ..seen };
         };
-        let update = Some(Updater::of(&found, &install).typed);
-        match self.newest(account, &found, &found.cli.newest(account, &install)) {
+        let update = Some(Updater::of(&found, install).typed);
+        match self.newest(account, &found, &found.cli.newest(account, install)) {
             Ok(latest) => CliVersion { outdated: newer(&latest, &installed), latest: Some(latest), update, ..seen },
             Err(why) => CliVersion { note: Some(why), update, ..seen },
         }
@@ -186,7 +189,7 @@ impl Look {
 
     /// The newest version there is, as `ask` says it for `account`.
     fn newest(&mut self, account: &AccountCfg, found: &Found, ask: &Newest) -> std::result::Result<String, String> {
-        let env = folder_env(account);
+        let env = folder_env(account, found.cli);
         let key = match ask {
             Newest::Json(url, _) | Newest::Text(url) => url.clone(),
             Newest::Program(args, _) => format!("{} {args:?} {env:?}", found.program.display()),
@@ -252,26 +255,27 @@ pub fn read_all(accounts: &[AccountCfg]) -> Vec<CliVersion> {
 struct Updater {
     program: String,
     args: Vec<String>,
+    cli: &'static dyn CommandLine,
     /// The same as you'd type it.
     typed: String,
 }
 
 impl Updater {
     fn of(found: &Found, install: &Install) -> Updater {
-        let brew = |args: &[&str]| Updater { program: "brew".into(), args: args.iter().map(|a| a.to_string()).collect(), typed: format!("brew {}", args.join(" ")) };
+        let brew = |args: &[&str]| Updater { program: "brew".into(), cli: found.cli, args: args.iter().map(|a| a.to_string()).collect(), typed: format!("brew {}", args.join(" ")) };
         match install {
             Install::Cask(name) => brew(&["upgrade", "--cask", name]),
             Install::Formula(name) => brew(&["upgrade", name]),
             Install::Npm(_) | Install::Own => {
                 let args = found.cli.update(install);
-                Updater { program: found.program.to_string_lossy().into_owned(), args: args.iter().map(|a| a.to_string()).collect(), typed: format!("{} {}", found.cli.program(), args.join(" ")) }
+                Updater { program: found.program.to_string_lossy().into_owned(), cli: found.cli, args: args.iter().map(|a| a.to_string()).collect(), typed: format!("{} {}", found.cli.program(), args.join(" ")) }
             }
         }
     }
 
     /// Runs it, with no terminal to ask you anything in.
     fn run(&self, account: &AccountCfg) -> Result<procs::Output> {
-        let mut env = folder_env(account);
+        let mut env = folder_env(account, self.cli);
         // Homebrew asks before it upgrades unless it's told not to.
         env.push(("HOMEBREW_NO_ASK".into(), "1".into()));
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
@@ -290,11 +294,10 @@ pub fn update(account: &AccountCfg, accounts: &[AccountCfg], publish: impl Fn(&A
     let word = harness::of(account).map_or("It", |h| h.harness().word());
     let mut look = Look::default();
     let before = look.at(account);
-    let install = Install::of(&found.file, found.cli.packages(), &home());
-    let (Some(install), Some(was), Some(_)) = (install, &before.installed, &before.latest) else {
+    let (Some(install), Some(was), Some(_)) = (&found.install, &before.installed, &before.latest) else {
         bail!("{}", before.note.unwrap_or_else(|| format!("Codealong can't tell whether {word} is up to date.")));
     };
-    let updater = Updater::of(&found, &install);
+    let updater = Updater::of(&found, install);
     let ran = before.outdated.then(|| updater.run(account));
     look.installed.clear();
     for a in accounts.iter().filter(|a| !a.disabled && a.harness == account.harness) {
@@ -396,13 +399,18 @@ mod tests {
 
     #[test]
     fn how_a_copy_was_installed_is_read_from_where_it_is() {
-        let of = |path: &str| Install::of(Path::new(path), &["codex", "@openai/codex", "opencode-ai"], Path::new("/Users/me"));
+        let own = [PathBuf::from("/Users/me/.codex/packages/standalone")];
+        let of = |path: &str| Install::of(Path::new(path), &["codex", "@openai/codex", "opencode-ai"], &own);
         assert_eq!(of("/opt/homebrew/Caskroom/codex/0.177.3/bin/codex"), Some(Install::Cask("codex".into())));
         assert_eq!(of("/home/linuxbrew/.linuxbrew/Cellar/codex/0.177.3/bin/codex"), Some(Install::Formula("codex".into())));
         assert_eq!(of("/Users/me/.nvm/versions/node/v24.1.0/lib/node_modules/@openai/codex/bin/codex.js"), Some(Install::Npm("@openai/codex".into())));
         assert_eq!(of("/usr/local/lib/node_modules/opencode-ai/bin/opencode.exe"), Some(Install::Npm("opencode-ai".into())));
         assert_eq!(of("/Users/me/Library/pnpm/global/5/.pnpm/@openai+codex@0.177.3/node_modules/@openai/codex/bin/codex.js"), Some(Install::Npm("@openai/codex".into())), "pnpm's own folder first");
-        assert_eq!(of("/Users/me/.local/share/claude/versions/2.1.358"), Some(Install::Own));
+        assert_eq!(of("/Users/me/.codex/packages/standalone/releases/0.180.0/bin/codex"), Some(Install::Own));
+        // One you built, or another package manager's, which are in your home too.
+        for unknown in ["/Users/me/projects/codex/codex-rs/target/release/codex", "/Users/me/.cargo/bin/codex", "/Users/me/.local/share/mise/installs/codex/0.177.3/codex", "/Users/me/.local/bin/codex", "/usr/local/bin/codex"] {
+            assert_eq!(of(unknown), None, "{unknown}");
+        }
         // A build of somebody's own: its name is never sent to Homebrew or npm.
         assert_eq!(of("/usr/local/lib/node_modules/@northwind/codex/bin/codex.js"), None);
         assert_eq!(of("/opt/homebrew/Caskroom/northwind-codex/1.0.0/codex"), None);
@@ -463,23 +471,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Each harness's own installer's copy: who says its newest version, and what it's run with.
+    /// Each harness's own installer's copy: where it is, who says its newest version, and what it's
+    /// run with. Claude Code's newest goes by its settings, and is tested beside them (claude/mode.rs).
     #[test]
     fn each_harness_knows_its_own_installer() {
-        let known = |harness: &str| {
-            let a = account(harness, harness);
-            let cli = harness::of(&a).unwrap().cli().unwrap();
-            (cli.newest(&a, &Install::Own), format!("{} {}", cli.program(), cli.update(&Install::Own).join(" ")))
-        };
-        assert_eq!(known("claude"), (Newest::Text("https://downloads.claude.ai/claude-code-releases/latest".into()), "claude update".into()));
-        assert_eq!(known("codex"), (Newest::Json("https://registry.npmjs.org/@openai/codex/latest".into(), "/version"), "codex update".into()));
-        assert_eq!(known("opencode"), (Newest::Json("https://opencode.ai/update/api/latest/cli/npm".into(), "/version"), "opencode upgrade --method curl".into()));
+        let home = Path::new("/Users/me");
+        let cli = |harness: &str| harness::of(&account(harness, harness)).unwrap().cli().unwrap();
+        let updates = |harness: &str| format!("{} {}", cli(harness).program(), cli(harness).update(&Install::Own).join(" "));
+        let newest = |harness: &str| cli(harness).newest(&account(harness, harness), &Install::Own);
+        assert_eq!(["claude", "codex", "opencode", "antigravity"].map(updates), ["claude update", "codex update", "opencode upgrade --method curl", "agy update"]);
         // Not a bare `update`, which can switch the account to Grok's command line.
-        assert_eq!(known("cursor"), (Newest::Program(&["about", "--format", "json"], "/latestVersion"), "cursor-agent update --channel cursor".into()));
-        let (newest, update) = known("antigravity");
-        assert!(matches!(&newest, Newest::Json(url, "/version") if url.contains("antigravity-cli-auto-updater") && url.ends_with(".json")), "{newest:?}");
-        assert_eq!(update, "agy update");
+        assert_eq!(updates("cursor"), "cursor-agent update --channel cursor");
+        assert_eq!(newest("codex"), Newest::Json("https://registry.npmjs.org/@openai/codex/latest".into(), "/version"));
+        assert_eq!(newest("opencode"), Newest::Json("https://opencode.ai/update/api/latest/cli/npm".into(), "/version"));
+        assert_eq!(newest("cursor"), Newest::Program(&["about", "--format", "json"], "/latestVersion"));
+        let agy = newest("antigravity");
+        assert!(matches!(&agy, Newest::Json(url, "/version") if url.contains("antigravity-cli-auto-updater") && url.ends_with(".json")), "{agy:?}");
+        // Where each installer's files end up, on macOS.
+        crate::os::as_if(crate::os::Os::MacOs, || {
+            for (harness, file) in [("claude", ".local/share/claude/versions/2.1.358"), ("codex", ".codex/packages/standalone/releases/0.180.0/bin/codex"), ("opencode", ".opencode/bin/opencode"), ("antigravity", ".local/bin/agy"), ("cursor", ".local/share/cursor-agent/versions/2026.12.23-045d656/cursor-agent")] {
+                let of = |file: &str| Install::of(&home.join(file), cli(harness).packages(), &cli(harness).own_folders(&account(harness, harness), home));
+                assert_eq!(of(file), Some(Install::Own), "{harness}");
+                assert_eq!(of("projects/build/out"), None, "{harness}");
+            }
+        });
         assert!(harness::adapter(crate::model::Harness::Aside).cli().is_none());
+    }
+
+    /// Only a harness whose channel is an account's is run in the account's folder.
+    #[test]
+    fn codex_is_updated_where_it_is_and_not_in_an_accounts_folder() {
+        let env = |name: &str, harness: &str| {
+            let a = account(name, harness);
+            folder_env(&a, harness::of(&a).unwrap().cli().unwrap()).into_iter().map(|(var, _)| var).collect::<Vec<_>>()
+        };
+        assert_eq!(env("claude-work", "claude"), ["CLAUDE_CONFIG_DIR"]);
+        assert_eq!(env("cursor-work", "cursor"), ["CURSOR_CONFIG_DIR"]);
+        assert!(env("claude", "claude").is_empty(), "its usual folder goes unsaid");
+        assert!(env("codex-work", "codex").is_empty());
     }
 
     #[test]
