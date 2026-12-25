@@ -273,6 +273,11 @@ over all seven. Before changing one of them, read the file that names it below; 
   in `~/.claude.json`. On 2.1.347 (2026-12-14) all four accounts' state files cache
   `tengu_nifty_lemur` as `{"enabled": false, "version": 0}` and none has `tengu_cedar_ember`, so
   Claude Code itself offers none of them a reset.
+- Its newest version and `claude update`: `claude/mod.rs` (its `CommandLine`), `claude/mode.rs`
+  (`update_channel`). Its own installer keeps the last few versions in
+  `~/.local/share/claude/versions` and points `~/.local/bin/claude` at one, so a session runs on the
+  one it started with. `claude update` run with no terminal took a 2.1.354 in a home of its own to
+  2.1.358 (2026-12-25).
 
 ## Claude app
 

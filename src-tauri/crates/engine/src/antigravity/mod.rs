@@ -1177,7 +1177,39 @@ impl crate::harness::Starting for Antigravity {
     }
 }
 
+impl crate::harness::CommandLine for Antigravity {
+    fn program(&self) -> &'static str {
+        CLI
+    }
+
+    fn packages(&self) -> &'static [&'static str] {
+        &["antigravity-cli"]
+    }
+
+    fn folders(&self) -> &'static [&'static str] {
+        &[".local/bin"]
+    }
+
+    /// What its installer and `agy update` read (1.6.4), a page a platform. The site's own list
+    /// (`antigravity.google/api/releases.json`) runs weeks behind it.
+    fn newest(&self, _account: &AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+        install.listed("latest").unwrap_or_else(|| {
+            let os = match crate::os::current() {
+                crate::os::Os::MacOs => "darwin",
+                crate::os::Os::Linux => "linux",
+                crate::os::Os::Windows => "windows",
+            };
+            let arch = if std::env::consts::ARCH == "aarch64" { "arm64" } else { "amd64" };
+            crate::cliversion::Newest::Json(format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json"), "/version")
+        })
+    }
+}
+
 impl crate::harness::Accounts for Antigravity {
+    fn cli(&self) -> Option<&dyn crate::harness::CommandLine> {
+        Some(self)
+    }
+
     /// The sign-in is in the keychain or mirrored in a token file (`usage::UNIFIED`,
     /// `usage::EARLIER`), or from before in `jetski-standalone-oauth-token`; no keychain secret is
     /// read here.

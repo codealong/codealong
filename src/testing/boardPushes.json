@@ -64,6 +64,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -583,6 +584,7 @@
           }
         ],
         "chatShortcut": "",
+        "cliVersions": [],
         "decisions": {
           "default": "jev",
           "prompts": false,
@@ -1105,6 +1107,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -1665,6 +1668,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -2224,6 +2228,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -2852,6 +2857,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -3452,6 +3458,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,
@@ -4085,6 +4092,7 @@
         }
       ],
       "chatShortcut": "",
+      "cliVersions": [],
       "decisions": {
         "default": "jev",
         "prompts": false,

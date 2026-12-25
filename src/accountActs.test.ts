@@ -62,6 +62,21 @@ describe('what’s asked for an account', () => {
     expect(did[1]).toBe('error: Signed out.');
   });
 
+  it('updates an account’s command line, showing it’s under way, and says how it went', async () => {
+    engine.answer('update_cli', 'Codex is updated to 0.180.0.');
+    acts().updateCommandLine('northwind', 'codex');
+    await settle();
+    expect(engine.sent('update_cli')).toEqual([{ name: 'northwind' }]);
+    expect(did).toEqual(['busy: Updating Codex…', 'info: Codex is updated to 0.180.0.']);
+    did = [];
+    engine.answer('update_cli', () => {
+      throw new Error('Codex wasn’t updated: brew timed out');
+    });
+    acts().updateCommandLine('northwind', 'codex');
+    await settle();
+    expect(did[1]).toBe('error: Codex wasn’t updated: brew timed out');
+  });
+
   it('uses a limit reset, the one named when one is, and says how it went', async () => {
     engine.answer('use_reset', { reset: true, message: 'Reset northwind’s weekly limit.' });
     acts().resetLimits('northwind');

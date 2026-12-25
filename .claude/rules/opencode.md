@@ -76,6 +76,11 @@ its source at that tag, its compiled bundle and its files on this Mac. Paths are
   `20260805200742_import_legacy_credentials`, which keeps `auth.json` where it was), and the
   OpenCode account (`account`) has `email` and `url` beside its tokens. The models.dev catalog
   in `kv` was 5.9 MB here; reading three providers' names from it took 60 ms (2026-10-14).
+- Its newest version and `opencode upgrade`: `opencode/mod.rs` (its `CommandLine`). The service it
+  asks (`opencode.ai/update/api/<channel>/cli/<npm|homebrew>`) answers `{version, metadata:
+  {package}}`; version 1 is still npm's `opencode-ai` (1.19.6), version 2 `@opencode/cli`.
+  `opencode upgrade --method curl` with no terminal took a 2.0.16 in a home of its own to 2.6.7
+  (2026-12-25).
 - What each call used, for the token ledger: an assistant message's `tokens` and `cost`
   (`opencode/mod.rs` `token_uses`). `session_v2` keeps a session's sums too (`cost`, `tokens_*`).
   The cost is OpenCode's, from models.dev's prices as it writes the message, and 0 for the free

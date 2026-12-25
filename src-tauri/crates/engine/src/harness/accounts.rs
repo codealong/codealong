@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
-use super::{Base, FolderUse};
+use super::{Base, CommandLine, FolderUse};
 use crate::config::{AccountCfg, Config};
 
 /// Its accounts: finding them on this Mac, whether it's installed and signed in, and setting up a
@@ -55,6 +55,12 @@ pub trait Accounts: Base {
     /// yours, where installers put their own copies.
     fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
         false
+    }
+
+    /// Its command line as a program on this machine, for whether it's the newest there is and
+    /// what updates it (cliversion.rs). None where it has none of its own.
+    fn cli(&self) -> Option<&dyn CommandLine> {
+        None
     }
 
     /// Its command line's program, when `account` starts sessions with it and it isn't on this

@@ -99,6 +99,8 @@ const MODES: &[Mode] = &[
     Mode { flag: "--training", takes: "", run: |_, _| Ok(pretty(&crate::training::read_all(&config::current().map_err(failed)?.accounts))) },
     Mode { flag: "--use-reset", takes: "<account> [credit id]", run: use_reset },
     Mode { flag: "--resets", takes: "", run: |_, _| Ok(pretty(&crate::resets::read_all(&config::current().map_err(failed)?.accounts))) },
+    Mode { flag: "--cli-versions", takes: "", run: |_, _| Ok(pretty(&crate::cliversion::read_all(&config::current().map_err(failed)?.accounts))) },
+    Mode { flag: "--cli-update", takes: "<account>", run: cli_update },
     Mode { flag: "--mcp", takes: "", run: |_, _| Ok(pretty(&crate::mcp::read_all(&config::current().map_err(failed)?.accounts))) },
     Mode { flag: "--pr-side", takes: "<owner/name> <number> <account> <question> [a follow-up…] [--model <model>] [--effort <level>]", run: pr_side },
     Mode { flag: "--pr-card", takes: "<owner/name> <number>", run: pr_card },
@@ -676,6 +678,16 @@ fn training_off(_: &Args, rest: &[String]) -> Done {
     let cfg = config::current().map_err(failed)?;
     let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
     Ok(pretty(&crate::training::stop(a).map_err(failed)?))
+}
+
+/// `codealong --snapshot --cli-update <account>`: brings the account's command line up to date, as
+/// the usage bar's card does, and prints how that went. Real.
+fn cli_update(_: &Args, rest: &[String]) -> Done {
+    let [name] = rest else { return Err(Stop::Usage) };
+    let cfg = config::current().map_err(failed)?;
+    let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
+    // This process ends with the update: what's there after is printed, not kept.
+    crate::cliversion::update(a, &cfg.accounts, |_, _| {}).map_err(failed)
 }
 
 /// `codealong --snapshot --use-reset <account> [credit id]`: uses one of the account's limit

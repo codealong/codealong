@@ -141,6 +141,7 @@ fn others() -> Vec<Pair> {
         of!(crate::improve_model: Improve),
         of!(crate::training: Training),
         of!(crate::resets: Resets, ResetCredit, ResetUsed),
+        of!(crate::cliversion: CliVersion),
         of!(crate::signin: SignIn),
         of!(crate::peers: DeviceView, DeviceScreen, CutOff, ProjectThere),
         of!(

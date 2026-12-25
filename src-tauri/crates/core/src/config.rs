@@ -612,7 +612,8 @@ fn default_sound_volume() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct UpdatesCfg {
     /// Look for a newer release now and then, and put it in place for the next launch. Asking
-    /// (the app menu's Check for updates…) works either way.
+    /// (the app menu's Check for updates…) works either way. And look whether each account's
+    /// command line is the newest there is (cliversion.rs).
     #[serde(default = "yes")]
     pub check: bool,
     /// Codealong Dev only: while the app is open, scripts/relaunch.sh builds a new copy but

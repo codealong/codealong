@@ -16,6 +16,11 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   `~/Library/Logs/Antigravity/language_server.log`) behind a CSRF token and has none of the
   command line's flags. `agy` is a Go binary signed by Google that updates itself; its
   installer puts it in `~/.local/bin` and adds that to the PATH in `~/.zshrc`.
+- `agy`'s newest version and `agy update`: `antigravity/mod.rs` (its `CommandLine`). It looks at
+  most every fifteen minutes as it runs (`~/.gemini/antigravity-cli/last_check.timestamp`, how the
+  last look went in `updater/update_status.json`), unless `AGY_CLI_DISABLE_AUTO_UPDATE` is set, and
+  keeps the copies before as `~/.local/bin/agy.<ns>.old`. `agy update` run with no terminal took a
+  1.6.3 in a home of its own to 1.6.4 (2026-12-25).
 - The two folders under `~/.gemini`, read as one account, and the shared sign-in:
   `antigravity/mod.rs` (`folders`, `signed_in`, `local_sign_in`) and `antigravity/usage.rs`
   (`stores`, `signed_in_info`, `local_oauth_email`, `token_email`). A separately installed IDE uses

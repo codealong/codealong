@@ -39,6 +39,7 @@ const FIXTURE_FILES = {
   'notices-fixture.json': 'PREVIEW_NOTICES',
   'training-fixture.json': 'PREVIEW_TRAINING',
   'resets-fixture.json': 'PREVIEW_RESETS',
+  'cli-versions-fixture.json': 'PREVIEW_CLI_VERSIONS',
   'mcp-fixture.json': 'PREVIEW_MCP',
   'skills-fixture.json': 'PREVIEW_SKILLS',
   'tokens-fixture.json': 'PREVIEW_TOKENS',

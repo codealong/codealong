@@ -302,7 +302,32 @@ impl crate::harness::Models for ClaudeCode {
     }
 }
 
+impl crate::harness::CommandLine for ClaudeCode {
+    fn program(&self) -> &'static str {
+        "claude"
+    }
+
+    fn packages(&self) -> &'static [&'static str] {
+        &["claude-code", "claude-code@latest", "@anthropic-ai/claude-code"]
+    }
+
+    fn folders(&self) -> &'static [&'static str] {
+        &[".local/bin", ".claude/local"]
+    }
+
+    /// Its own installer's by the channel the account updates from (`update_channel`), as npm's:
+    /// the page its installer and `claude update` read (2.1.358). Homebrew has a cask a channel.
+    fn newest(&self, account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+        let channel = mode::update_channel(&account.home_path());
+        install.listed(channel).unwrap_or_else(|| crate::cliversion::Newest::Text(format!("https://downloads.claude.ai/claude-code-releases/{channel}")))
+    }
+}
+
 impl crate::harness::Accounts for ClaudeCode {
+    fn cli(&self) -> Option<&dyn crate::harness::CommandLine> {
+        Some(self)
+    }
+
     /// The keychain holds its sign-in (only whether it does is asked), and its state file the
     /// email.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {

@@ -1149,6 +1149,16 @@ impl Handle {
         })
     }
 
+    /// Brings an account's command line up to date, and says how that went. Each account of its
+    /// harness is read again after, which goes on the board at once. Blocks for the download.
+    pub fn update_cli(&self, name: &str) -> Result<String> {
+        let cfg = config::current()?;
+        let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?;
+        crate::cliversion::update(a, &cfg.accounts, |a, v| {
+            let _ = self.tx.send(Msg::CliVersionOne(crate::accountpoll::identity(a), v));
+        })
+    }
+
     /// Takes what repo `slug`'s team suggests in its file on `branch` and you don't have yet (the
     /// file's `offers` on the board), writing it into your table for that repo in config.toml.
     pub fn take_team_settings(&self, slug: &str, branch: &str) -> Result<()> {

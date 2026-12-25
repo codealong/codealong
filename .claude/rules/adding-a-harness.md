@@ -116,7 +116,9 @@ lists, a subject each). Adding one:
      own is, by bundle ID, to bring it forward);
    - `Models`: `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
      `default_model`, `default_effort`;
-   - `Accounts`: `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
+   - `Accounts`: `installed`, `missing_cli`, `cli_unavailable`, `cli` (its command line as a
+     program on this machine, a `CommandLine`: `program`, `packages`, `folders`, `newest` and
+     `update`, for whether it's the newest there is and Update, cliversion.rs), `signed_in`,
      `sign_in_note`, `local_sign_in`, `verify_sign_in` (signin.rs), `sign_in_command`,
      `remote_sign_in`, `folder_use`, `extra_dirs`, `managed_accounts`, `copies_settings` with
      `copy_settings` (what a new account takes from another's folder), `settings_path`, and

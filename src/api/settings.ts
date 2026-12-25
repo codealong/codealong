@@ -253,6 +253,12 @@ export async function stopTraining(name: string): Promise<Training> {
   return serverCall('stop_training', { name });
 }
 
+/** Brings an account's command line up to date, answering how that went. It can take minutes. */
+export async function updateCli(name: string): Promise<string> {
+  if (!inTauri) throw new Error('Updating a command line needs the app.');
+  return serverCall('update_cli', { name });
+}
+
 /** Runs a one-click Chrome setup action for an account from Settings › Accounts. */
 export async function setupChrome(name: string, kind: ChromeSetupKind): Promise<string> {
   if (!inTauri) throw new Error('Setting up Chrome needs the app.');

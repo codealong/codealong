@@ -309,6 +309,12 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/eng
   of subagents and tools (`<available_subagent_types>`…`</dynamic_tools>`), just before a prompt.
   Neither is read as a line (`cursor/cli_chats.rs` `cursors_own`). Which versions write them, and why the
   list comes before some prompts and not others, wasn't looked into.
+- Its newest version and `cursor-agent update`: `cursor/mod.rs` (its `CommandLine`). The version
+  comes from Cursor's servers by the channel in `cli-config.json` (`getCliDownloadUrl`), which no
+  public page gives; `about --format json` prints it (`latestVersion`, `latestStatus`), signed in or
+  not. A bare `update` first tries the switch below, unless you opted out of it; `update --channel
+  cursor` never does, records the opt-out (`grok-switch-opt-out.json`) and keeps the account's
+  channel. Run with no terminal it took 2026.12.15 in a home of its own to 2026.12.23 (2026-12-25).
 - Background switch to Grok Build (`agent-host`, seen 2026-11-30 from `cursor-agent`
   `2026.11.30-6facbbb`'s `agent-host-switch/background-switch.ts`): Cursor's CLI replaces
   `~/.local/bin/cursor-agent` and `~/.local/bin/agent` with symlinks to `~/.grok/bin/agent-host`

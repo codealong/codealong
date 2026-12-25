@@ -127,6 +127,11 @@
   display: inline-flex;
   color: var(--brand);
 }
+/* A newer version of its command line is out: hover has Update. */
+.ca-uchip-update {
+  display: inline-flex;
+  color: var(--brand);
+}
 .ca-uchip-name {
   font: var(--type-code-heading);
   color: var(--ink);
@@ -355,6 +360,35 @@ body:has(.ca-scrim) .ca-statusbar-toast {
 .ca-resets-ask {
   flex: 1;
   color: var(--ink-2);
+}
+.ca-cli-update {
+  display: grid;
+  gap: var(--space-2);
+}
+.ca-cli-update-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-heading-xs);
+}
+.ca-cli-update-title > .ca-icon {
+  flex: none;
+  color: var(--brand);
+}
+.ca-cli-update-text {
+  color: var(--ink-2);
+}
+.ca-cli-update-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ca-cli-update-foot > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-code-sm);
+  color: var(--ink-3);
 }
 .ca-training {
   display: grid;

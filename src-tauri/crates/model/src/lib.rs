@@ -11,6 +11,7 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 pub mod barfeed;
 pub mod board;
+pub mod cliversion;
 pub mod bots;
 pub mod config_types;
 pub mod core;

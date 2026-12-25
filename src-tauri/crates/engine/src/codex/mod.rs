@@ -681,7 +681,27 @@ impl crate::harness::Starting for Codex {
     }
 }
 
+impl crate::harness::CommandLine for Codex {
+    fn program(&self) -> &'static str {
+        "codex"
+    }
+
+    fn packages(&self) -> &'static [&'static str] {
+        &["codex", "@openai/codex"]
+    }
+
+    /// npm's for its own installer's copy too: Codex asks GitHub for that one's, which has the
+    /// same releases and answers an address only sixty times an hour.
+    fn newest(&self, _account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+        install.listed("latest").unwrap_or_else(|| crate::cliversion::Newest::Json("https://registry.npmjs.org/@openai/codex/latest".into(), "/version"))
+    }
+}
+
 impl crate::harness::Accounts for Codex {
+    fn cli(&self) -> Option<&dyn crate::harness::CommandLine> {
+        Some(self)
+    }
+
     /// Its sign-in is `auth.json` in its folder.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
         (has_sign_in(home), None)

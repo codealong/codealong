@@ -1552,7 +1552,42 @@ impl crate::harness::Starting for OpenCode {
 
 impl crate::harness::Models for OpenCode {}
 
+impl crate::harness::CommandLine for OpenCode {
+    fn program(&self) -> &'static str {
+        "opencode"
+    }
+
+    fn packages(&self) -> &'static [&'static str] {
+        &["opencode", "opencode-ai", "@opencode/cli"]
+    }
+
+    /// Its installer adds this to the PATH in the shell's own startup file, which only a terminal
+    /// reads.
+    fn folders(&self) -> &'static [&'static str] {
+        &[".opencode/bin"]
+    }
+
+    /// The service `opencode upgrade` asks (2.0.16).
+    fn newest(&self, _account: &crate::config::AccountCfg, install: &crate::cliversion::Install) -> crate::cliversion::Newest {
+        install.listed("latest").unwrap_or_else(|| crate::cliversion::Newest::Json("https://opencode.ai/update/api/latest/cli/npm".into(), "/version"))
+    }
+
+    /// Its own installer's copy is named, since it tells that one only by comparing paths, which a
+    /// link in your home's path breaks: it then ends at "Could not detect the installation
+    /// method" (2.0.16).
+    fn update(&self, install: &crate::cliversion::Install) -> &'static [&'static str] {
+        match install {
+            crate::cliversion::Install::Own => &["upgrade", "--method", "curl"],
+            _ => &["upgrade"],
+        }
+    }
+}
+
 impl crate::harness::Accounts for OpenCode {
+    fn cli(&self) -> Option<&dyn crate::harness::CommandLine> {
+        Some(self)
+    }
+
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
         crate::opencode::signed_in(home)
     }

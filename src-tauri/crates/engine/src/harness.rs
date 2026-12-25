@@ -342,6 +342,8 @@ mod background;
 pub use background::Background;
 mod chrome;
 pub use chrome::Chrome;
+mod command_line;
+pub use command_line::CommandLine;
 mod conversation;
 pub use conversation::Conversation;
 mod forks;
