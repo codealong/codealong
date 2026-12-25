@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -16,6 +16,16 @@ const UNGROUPED: ScheduleGrouping = { by: 'none', lanes: [], opened: new Set(), 
 const firstOf = (items: ScheduleItem[], sort: ScheduleSort = 'next') => firstSchedule(scheduleListing(items, sort, UNGROUPED))?.id;
 
 describe('schedules', () => {
+  it('says a watch’s last look failed until one works, and not while nothing looks', () => {
+    const when = { kind: 'watch', command: './mail', every: '1m', mode: 'lines' } as const;
+    const check = { at: NOW, ok: false, said: 'Signed out.', failures: 1, since: NOW };
+    expect(lookFailed(item({ when, check }))).toBe(true);
+    expect(lookFailed(item({ when, check: { ...check, ok: true } }))).toBe(false);
+    expect(lookFailed(item({ when }))).toBe(false);
+    expect(lookFailed(item({ when, check, paused: true }))).toBe(false);
+    expect(lookFailed(item({ when, check, finished: NOW }))).toBe(false);
+  });
+
   it('says when one runs next', () => {
     expect(nextWords(item({ nextAt: NOW + 2 * HOUR }), NOW)).toBe('Next in 2h');
     expect(nextWords(item({ nextAt: NOW - 1000 }), NOW)).toBe('Due now');

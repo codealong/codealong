@@ -20,7 +20,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
-import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { doesWords, foldingSectionOf, lookFailed, nextWords, OUTCOME_WORD, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
 import { neverRan, runsIn, scheduleWakes, scheduleWhen } from '../rowEnds';
 import type { HarnessSchedule, ScheduleItem, UnreadSchedule } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
@@ -292,6 +292,11 @@ export function SchedulesView(props: SchedulesViewProps) {
         {last?.outcome === 'failed' && (
           <Chip className="ca-schedrow-problem" title={last.said}>
             Last run failed
+          </Chip>
+        )}
+        {lookFailed(s) && (
+          <Chip className="ca-schedrow-problem" title={s.check?.said}>
+            Last look failed
           </Chip>
         )}
         {s.queued && (

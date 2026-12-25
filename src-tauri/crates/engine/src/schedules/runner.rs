@@ -726,7 +726,7 @@ fn latest_due(s: &Schedule, first: i64, now: i64, zone: &dyn Zone) -> i64 {
 
 /// When a watch looks next: its `every` after its last look, longer after looks that failed, up
 /// to an hour.
-fn next_watch(every: &str, track: &Track) -> Option<i64> {
+pub(super) fn next_watch(every: &str, track: &Track) -> Option<i64> {
     let at = next_check(every, Some(track))?;
     let failures = track.check.as_ref().map_or(0, |c| c.failures).min(6);
     if failures == 0 {
@@ -1172,7 +1172,7 @@ fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg
     // other than what that was: `changed_at` says so.
     let mut moved = false;
     let (check, lines, value, seeded) = match looked {
-        Err(why) => (Check { at: now, ok: false, said: why, failures: track.check.as_ref().map_or(0, |c| c.failures) + 1 }, None, track.value.clone(), track.seeded),
+        Err(why) => (Check::failed(now, why, track.check.as_ref()), None, track.value.clone(), track.seeded),
         Ok(out) => match mode {
             WatchMode::Lines => {
                 let lines = found_in(&out);
@@ -1186,7 +1186,7 @@ fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg
                     (true, 0) => "Nothing new".to_string(),
                     (true, n) => format!("{n} new"),
                 };
-                (Check { at: now, ok: true, said, failures: 0 }, Some(ids), track.value.clone(), true)
+                (Check { at: now, ok: true, said, ..Check::default() }, Some(ids), track.value.clone(), true)
             }
             WatchMode::Value => {
                 let v = out.trim().to_string();
@@ -1200,7 +1200,7 @@ fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg
                     (true, true) => "Changed".to_string(),
                     (true, false) => "No change".to_string(),
                 };
-                (Check { at: now, ok: true, said, failures: 0 }, None, if v.is_empty() { track.value.clone() } else { Some(v) }, true)
+                (Check { at: now, ok: true, said, ..Check::default() }, None, if v.is_empty() { track.value.clone() } else { Some(v) }, true)
             }
         },
     };
@@ -2909,7 +2909,7 @@ mod tests {
 
     #[test]
     fn a_failing_watch_looks_less_often() {
-        let track = |failures| Track { check: Some(Check { at: 0, ok: failures == 0, said: String::new(), failures }), ..armed(1) };
+        let track = |failures| Track { check: Some(Check { ok: failures == 0, failures, ..Check::default() }), ..armed(1) };
         assert_eq!(next_watch("5m", &track(0)), Some(300_000));
         assert_eq!(next_watch("5m", &track(1)), Some(600_000));
         assert_eq!(next_watch("5m", &track(3)), Some(2_400_000));

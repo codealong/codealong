@@ -89,6 +89,9 @@
       check('and is listed apart under Paused, counted', !!head && /^Paused\s*1/.test(head.textContent) && apart.querySelectorAll('.ca-schedrow').length === 1, head ? head.textContent : 'not under a heading');
       var failed = named('Release notes');
       check('one whose last run failed says so', failed.textContent.indexOf('Last run failed') >= 0, failed.textContent);
+      var blind = q('.ca-schedrow-problem', named('Once the atlas deploy is out'));
+      check('one whose watch’s last look failed says so, with why', !!blind && blind.textContent === 'Last look failed' && /gh auth login/.test(blind.title), blind ? blind.outerHTML : 'no mark');
+      check('and one whose last look worked has no mark', !q('.ca-schedrow-problem', named('After each deploy')), named('After each deploy').textContent);
       check('a chat of its own is in no project, so only All projects lists it', !named('Standup notes'), rows().map(function (r) { return r.querySelector('.ca-schedrow-name').textContent; }).join(' | '));
       // Not the paused one, nor the finished one.
       var running = rows().filter(function (r) { return !r.classList.contains('is-harness') && !r.classList.contains('is-paused'); }).length;

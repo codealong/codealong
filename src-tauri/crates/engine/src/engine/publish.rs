@@ -303,6 +303,7 @@ impl Engine {
             board.bots.iter_mut().for_each(|i| i.dashboards = kept.remove(&i.bot.id).unwrap_or_default());
         }
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
+        board.notices.extend(crate::schedules::failing_notices(&board.schedules, now, &crate::schedules::rule::Local));
         board.schedules.iter_mut().for_each(|i| i.emblem = self.emblems.of_schedule(&i.schedule.id, crate::boundary::effective_emblem_kind_for_target(&self.cfg, &i.schedule.run.account)));
         crate::schedules::orchestrate::mark(&mut board.lanes, &board.schedules, &board.bots);
         crate::bots::mark_status(&mut board.lanes, &board.bots);

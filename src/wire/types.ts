@@ -6218,7 +6218,11 @@ said: string,
 /**
  * Checks failed in a row.
  */
-failures: number, };
+failures: number, 
+/**
+ * When the first of those was, while they fail.
+ */
+since?: number, };
 
 export type ScheduleCheckout = { 
 /**
