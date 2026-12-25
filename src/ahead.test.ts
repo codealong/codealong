@@ -590,6 +590,13 @@ describe('barAhead', () => {
     expect(order(feed(items))).toEqual(['u1', 'u2', 'w1', 'w2', 'x']);
   });
 
+  it('keeps the turns that are only yours to read after the ones that want something', () => {
+    const items = [item('u', 'unread', NOW - 50), item('done', 'unread', NOW - 90, { finished: true }), item('later', 'unread', NOW - 5, { finished: true }), item('x', 'needs', NOW - 1)];
+    const order = (f: BarFeed) => barAhead(f, [send('x', { at: NOW + 1 })]).items.map((i) => i.key);
+    expect(order(feed(items))).toEqual(['u', 'done', 'later', 'x']);
+    expect(order({ ...feed(items), queueNewest: true })).toEqual(['u', 'later', 'done', 'x']);
+  });
+
   it('moves a session sent a message to the end of Working, and colors the mark', () => {
     const f = barAhead(feed([item('u', 'unread', NOW - 10), item('w', 'working', NOW - 5)], [{ ...item('r', 'working', NOW - 99), group: 'recent', status: 'idle' }]), [send('u', { at: NOW + 1 }), send('r')]);
     expect(f.items.map((i) => [i.key, i.group])).toEqual([
