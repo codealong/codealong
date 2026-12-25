@@ -32,6 +32,7 @@ pub mod machines;
 pub mod orchestrate;
 pub mod rule;
 pub mod runner;
+mod shell;
 pub mod spare;
 mod succession;
 pub mod unread;
