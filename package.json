@@ -1,7 +1,7 @@
 {
   "name": "codealong",
   "private": true,
-  "version": "0.61.1",
+  "version": "0.62.0",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
