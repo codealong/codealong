@@ -303,12 +303,12 @@ describe('boardAhead', () => {
     expect(logoOf(idle, [ready], ['needs', 'merges', 'unread'])).toBe('needs');
     expect(logoOf(idle, [ready], ['needs', 'reviews', 'unread'])).toBe('idle');
     expect(logoOf(idle, [asked], ['needs', 'reviews', 'unread'])).toBe('needs');
-    const board = fx.board({ lanes: idle, prs: [asked, also], logoStatus: 'idle', queue: { order: ['needs', 'due', 'unread', 'ready'], due_within: 0 } });
+    const board = fx.board({ lanes: idle, prs: [asked, also], logoStatus: 'idle', queue: { order: ['needs', 'due', 'unread', 'ready'], due_within: 0, newest_first: false } });
     // Snoozing one leaves the other asked of you, which the mark doesn't count.
     const out = boardAhead(board, [change({ kind: 'review-snooze', keys: [asked.key], until: NOW + 900_000 })]);
     expect(out.logoStatus).toBe('idle');
     // With only merges in the queue, snoozing the merge drops the mark even while a review waits.
-    const mergesOnly = fx.board({ lanes: idle, prs: [asked, ready], logoStatus: 'needs', queue: { order: ['needs', 'merges', 'unread'], due_within: 0 } });
+    const mergesOnly = fx.board({ lanes: idle, prs: [asked, ready], logoStatus: 'needs', queue: { order: ['needs', 'merges', 'unread'], due_within: 0, newest_first: false } });
     expect(boardAhead(mergesOnly, [change({ kind: 'review-snooze', keys: [ready.key], until: NOW + 900_000 })]).logoStatus).toBe('idle');
   });
 
@@ -581,6 +581,13 @@ describe('barAhead', () => {
   it('takes pills marked seen off the bar, but not a permission prompt', () => {
     const f = barAhead(feed([item('p', 'needs', NOW), item('q', 'needs', NOW, { asks: true }), item('u', 'unread', NOW), item('c', 'needs', NOW, { status: 'error', cutOff: NOW - 60_000 })]), [change({ kind: 'seen', keys: ['p', 'q', 'u', 'c'] })]);
     expect(f.items.map((i) => i.key)).toEqual(['p']);
+  });
+
+  it('keeps what waits on you the latest first when the bar does, and Working the longest', () => {
+    const items = [item('u2', 'unread', NOW - 5), item('u1', 'unread', NOW - 10), item('w1', 'working', NOW - 9), item('w2', 'working', NOW - 5), item('x', 'needs', NOW - 1)];
+    const order = (f: BarFeed) => barAhead(f, [send('x', { at: NOW + 1 })]).items.map((i) => i.key);
+    expect(order({ ...feed(items), queueNewest: true })).toEqual(['u2', 'u1', 'w1', 'w2', 'x']);
+    expect(order(feed(items))).toEqual(['u1', 'u2', 'w1', 'w2', 'x']);
   });
 
   it('moves a session sent a message to the end of Working, and colors the mark', () => {

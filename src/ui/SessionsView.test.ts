@@ -43,6 +43,24 @@ describe('sortSessions by status', () => {
     ];
     // Each the longest first.
     expect(keys(sortSessions(rows, 'status'))).toEqual(['failed', 'blocked', 'turn', 'busy-old', 'busy-new', 'idle', 'stopped']);
+    // With `[queue] newest_first`, what waits on you is the latest first, as the queue goes; the
+    // rest stay as they are, and so does the list sorted by start.
+    const latest = (sort: 'status' | 'started') => keys(sessionSections(rows, sort, 'apart', undefined, false, true).flatMap((s) => s.rows));
+    expect(latest('status')).toEqual(['blocked', 'failed', 'turn', 'busy-old', 'busy-new', 'idle', 'stopped']);
+    expect(latest('started')).toEqual(keys(sortSessions(rows, 'started')));
+  });
+
+  it('goes by the helper the queue goes to first, the latest first', () => {
+    const at = (h: number) => new Date(2026, 8, 24, h, 0).getTime();
+    const asks = (key: string, since: number): SessionItem => {
+      const r = item(key, since, 'needs', since, since);
+      return { ...r, session: { ...r.session, helper: { parent: 'boss', pr: null, report: true, yours: false } } };
+    };
+    const rows = placeHelpers([item('boss', at(8)), asks('first', at(9)), asks('last', at(13)), item('blocked', at(11), 'needs', at(11), at(11))], false);
+    const heads = (latestFirst: boolean) => sessionSections(rows, 'status', 'apart', undefined, false, latestFirst)[0].rows.filter((r) => !r.nested).map((r) => r.session.key);
+    expect(heads(false)).toEqual(['boss', 'blocked']);
+    // By the one that asked last, not the first, which would put it after the other.
+    expect(heads(true)).toEqual(['boss', 'blocked']);
   });
 
   it('keeps snoozed sessions after Idle, the soonest back first, unless they run', () => {

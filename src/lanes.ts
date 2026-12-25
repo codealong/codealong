@@ -346,11 +346,12 @@ export function raisedBy(r: Raised): string {
  * Two sessions of one of the floating bar's groups, in its order (barfeed.rs): one moved to the
  * top first (`byRaise`), then the finished turns that are only yours to read after the others
  * (`waitsFinished`), then each is a queue, the longest first, so a new one joins the end, and
- * what waits on you is worked through first come, first served (queue.ts `byPlace`). A status's
- * time doesn't move while it lasts, so rows hold their places.
+ * what waits on you is worked through first come, first served (queue.ts `byPlace`), or with
+ * `newestFirst` (`[queue] newest_first`) the latest first. A status's time doesn't move while it
+ * lasts, so rows hold their places.
  */
-export function byStatusTime(a: Session, b: Session): number {
-  return byRaise(a.raised, b.raised) || finishedLast(a, b) || statusAt(a) - statusAt(b);
+export function byStatusTime(a: Session, b: Session, newestFirst = false): number {
+  return byRaise(a.raised, b.raised) || finishedLast(a, b) || (newestFirst ? statusAt(b) - statusAt(a) : statusAt(a) - statusAt(b));
 }
 
 /**

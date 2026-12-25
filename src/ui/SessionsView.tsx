@@ -180,10 +180,11 @@ const ATTENTION: { bay: Bay; statuses: Status[]; queue: boolean }[] = [
   { bay: 'unread', statuses: ['unread'], queue: true },
   { bay: 'working', statuses: ['working'], queue: false },
 ];
+const WORKING = ATTENTION.findIndex((g) => !g.queue);
 
 // One set aside for its side conversation is listed with what's working (lanes.ts `listedStatus`).
 const inGroup = (statuses: Status[]) => (r: SessionItem) => statuses.includes(listedStatus(r.session)) && !snoozedApart(r.session);
-const byGroupTime = (a: SessionItem, b: SessionItem) => byStatusTime(a.session, b.session) || a.key.localeCompare(b.key);
+const byGroupTime = (a: SessionItem, b: SessionItem, latestFirst = false) => byStatusTime(a.session, b.session, latestFirst) || a.key.localeCompare(b.key);
 /** Which of the bar's groups a session is in, the most urgent 0; past them all when it's in none. */
 const urgency = (s: Session) => {
   const i = ATTENTION.findIndex(({ statuses }) => statuses.includes(listedStatus(s)) && !snoozedApart(s));
@@ -258,18 +259,22 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
  * the helper waits on you and the session doesn't: then they're in Needs you, by the helper's wait,
  * so what it asks is seen beside the work it's for. A session it started takes them as far up as it is itself
  * (Your turn, Working), as it would be on its own.
+ *
+ * With `latestFirst` (`[queue] newest_first`), Needs you and Your turn by status are the latest
+ * first, as the queue then goes through them; Working and the rows under a session stay as they are.
  */
-export function sessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart', held?: WorkingHeld, flat = false): SessionSection[] {
+export function sessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart', held?: WorkingHeld, flat = false, latestFirst = false): SessionSection[] {
   const { top, under } = families(rows, place === 'under');
-  // What a session's place goes by: itself, the helper under it that has waited on you longest, or
+  const byWait = (a: SessionItem, b: SessionItem) => byGroupTime(a, b, latestFirst);
+  // What a session's place goes by: itself, the helper under it the queue goes to first, or
   // the session it started that's furthest up the bar's groups when that's further than itself. A
   // snoozed or set aside one waits only when nothing under it is further up.
   const lead = (r: SessionItem): Session => {
     if (waitingSince(r.session) != null && !heldBack(r.session)) return r.session;
     const kids = under.get(r.session.key) ?? [];
-    const waiting = kids.filter((k) => waitingSince(k.session) != null && !heldBack(k.session)).sort(byGroupTime);
+    const waiting = kids.filter((k) => waitingSince(k.session) != null && !heldBack(k.session)).sort(byWait);
     if (waiting.length > 0) return waiting[0].session;
-    const ahead = kids.filter((k) => !workingFor(k.session) && urgency(k.session) < urgency(r.session)).sort((a, b) => urgency(a.session) - urgency(b.session) || byGroupTime(a, b));
+    const ahead = kids.filter((k) => !workingFor(k.session) && urgency(k.session) < urgency(r.session)).sort((a, b) => urgency(a.session) - urgency(b.session) || (urgency(a.session) < WORKING ? byWait(a, b) : byGroupTime(a, b)));
     return ahead[0]?.session ?? r.session;
   };
   const withHelpers = (s: SessionSection): SessionSection => ({ ...s, rows: s.rows.flatMap((r) => [r, ...(under.get(r.session.key) ?? [])]) });
@@ -277,7 +282,7 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, place: S
   // A heading's rows: by start the newest first, by when each started itself; else as `byStatus`
   // has them, by its place's session (`lead`).
   const inOrder = (rs: typeof ranked, byStatus: (rs: typeof ranked) => typeof ranked) => (sort === 'started' ? newestFirst(rs, (r) => startedOf(r.row.session), (r) => r.key) : byStatus(rs)).map((r) => r.row);
-  const headed = (queue: boolean) => (rs: typeof ranked) => (queue || !held ? rs.sort(byGroupTime) : heldInPlace(rs, held));
+  const headed = (queue: boolean) => (rs: typeof ranked) => (queue ? rs.sort(byWait) : held ? heldInPlace(rs, held) : rs.sort((a, b) => byGroupTime(a, b)));
   const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: inOrder(ranked.filter(inGroup(statuses)), headed(queue)) }));
   const snoozed = { id: 'snoozed', label: 'Snoozed', rows: inOrder(ranked.filter((r) => snoozedApart(r.session)), (rs) => rs.sort(bySnooze)) };
   const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: inOrder(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))), (rs) => rs.sort((a, b) => bySession(a.session, b.session))) };
@@ -381,14 +386,14 @@ export function familiesOf(rows: readonly SessionItem[]): { head: SessionItem; k
 /** `sessionSections` for the list, each row under Working holding its place from one listing to
  *  the next while it stays there (`WorkingHeld`). Run twice on the same rows, it lists them the same
  *  way, as the times it keeps are the ones it went by. */
-export function useSessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace, flat: boolean): SessionSection[] {
+export function useSessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace, flat: boolean, latestFirst = false): SessionSection[] {
   const working = useRef<ReadonlyMap<string, number>>(new Map());
   return useMemo(() => {
     const next = new Map<string, number>();
-    const sections = sessionSections(rows, sort, place, { was: working.current, next }, flat);
+    const sections = sessionSections(rows, sort, place, { was: working.current, next }, flat, latestFirst);
     working.current = next;
     return sections;
-  }, [rows, sort, place, flat]);
+  }, [rows, sort, place, flat, latestFirst]);
 }
 
 /** The sessions in `sort`'s order, as their headings list them: the order the keyboard goes in. */

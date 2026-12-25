@@ -9,7 +9,7 @@
 import { byRaise } from './lanes';
 import type { Left } from './menus';
 import { chordPressed } from './platform';
-import type { Raised, Status } from './types';
+import type { QueueCfg, Raised, Status } from './types';
 
 /** Sessions you answered, marked seen, closed or archived from the queue, with the time of the
  *  status each had then: one is left out until it waits on you anew. The board can take seconds
@@ -101,19 +101,35 @@ export interface Reads<T> {
   /** What waits on you in your order (`queueKinds`), which the kinds go in: the default order
    *  without it. A window gets it from its board or feed through `inOrder`. */
   order?: readonly Waits[];
+  /** The latest to wait goes first within a kind, rather than the longest wait (`[queue]
+   *  newest_first`), for the kinds that go by their wait (`BY_WAIT`). */
+  newestFirst?: boolean;
 }
 
-// One reads for each window's reads and order, so a window's hooks see them change only when the
-// order does.
-const ORDERED = new WeakMap<object, Map<readonly Waits[], object>>();
+/** The kinds that go by how long each has waited, which `[queue] newest_first` turns round
+ *  (barfeed.rs has the bar's). Todos don't: due ones go by their day, ready ones in your order. */
+export const BY_WAIT: readonly Waits[] = ['needs', 'reviews', 'merges', 'unread'];
 
-/** `reads` going by `order` (`Reads.order`), the same object each time for the same two. */
-export function inOrder<T>(reads: Reads<T>, order: readonly Waits[]): Reads<T> {
-  let byOrder = ORDERED.get(reads);
-  if (!byOrder) ORDERED.set(reads, (byOrder = new Map()));
+// One reads for each window's reads, order and direction, so a window's hooks see them change only
+// when one of those does.
+const LONGEST_FIRST = new WeakMap<object, Map<readonly Waits[], object>>();
+const NEWEST_FIRST = new WeakMap<object, Map<readonly Waits[], object>>();
+
+/** `reads` going by `order` (`Reads.order`), the latest first within a kind with `newestFirst`:
+ *  the same object each time for the same three. */
+export function inOrder<T>(reads: Reads<T>, order: readonly Waits[], newestFirst = false): Reads<T> {
+  const kept = newestFirst ? NEWEST_FIRST : LONGEST_FIRST;
+  let byOrder = kept.get(reads);
+  if (!byOrder) kept.set(reads, (byOrder = new Map()));
   let got = byOrder.get(order) as Reads<T> | undefined;
-  if (!got) byOrder.set(order, (got = { ...reads, order }));
+  if (!got) byOrder.set(order, (got = { ...reads, order, newestFirst }));
   return got;
+}
+
+/** `reads` going as the board's `[queue]` says: its kinds in your order, and which end of each
+ *  goes first. */
+export function asQueued<T>(reads: Reads<T>, queue?: Partial<QueueCfg> | null): Reads<T> {
+  return inOrder(reads, queueKinds(queue?.order), !!queue?.newest_first);
 }
 
 /** Where a row stands in the queue: whether it was moved to the top, what it waits as, whether
@@ -132,22 +148,25 @@ export interface Place {
   /** Its place in an order of yours (`Reads.orderOf`): ahead of `since` for ready todos, after it
    *  for the rest. */
   order?: number;
+  /** It goes ahead of those of its kind that have waited longer (`Reads.newestFirst`). */
+  newest?: boolean;
 }
 
 /** What the queue reads of a row to place it. */
-export type PlaceReads<T> = Pick<Reads<T>, 'keyOf' | 'sinceOf' | 'waitsOf' | 'raisedOf' | 'finishedOf' | 'firstOf' | 'orderOf' | 'order'>;
+export type PlaceReads<T> = Pick<Reads<T>, 'keyOf' | 'sinceOf' | 'waitsOf' | 'raisedOf' | 'finishedOf' | 'firstOf' | 'orderOf' | 'order' | 'newestFirst'>;
 
 export function placeOf<T>(row: T, reads: PlaceReads<T>): Place {
   const waits = reads.waitsOf(row);
   const first = !!reads.firstOf?.(row);
-  return { key: reads.keyOf(row), waits, rank: rankIn(waits, first, reads.order), since: reads.sinceOf(row), raised: reads.raisedOf(row), first, finished: reads.finishedOf(row), order: reads.orderOf?.(row) };
+  return { key: reads.keyOf(row), waits, rank: rankIn(waits, first, reads.order), since: reads.sinceOf(row), raised: reads.raisedOf(row), first, finished: reads.finishedOf(row), order: reads.orderOf?.(row), newest: reads.newestFirst && BY_WAIT.includes(waits) };
 }
 
 /** Where a kind comes in `order` (the default without one): a review whose repo puts reviews
- *  first ahead of them all, and a kind left out of it, which isn't on the window's list, last. */
+ *  first ahead of them all, and the kinds left out of it, which aren't on the window's list, last,
+ *  each apart. */
 function rankIn(waits: Waits, first: boolean, order: readonly Waits[] = WAITS): number {
   const at = order.indexOf(waits);
-  return first && waits === 'reviews' ? -1 : at < 0 ? WAITS.length : at;
+  return first && waits === 'reviews' ? -1 : at < 0 ? WAITS.length + WAITS.indexOf(waits) : at;
 }
 
 /**
@@ -160,11 +179,15 @@ function rankIn(waits: Waits, first: boolean, order: readonly Waits[] = WAITS): 
  * you answered it, joins the end of its kind and never goes ahead of the ones that have waited
  * longer, unless it's moved to the top. Its wait isn't moved for that: what's been dealt with is
  * kept by it (`Handled`), and the windows say how long it's waited.
+ *
+ * With `[queue] newest_first` each kind that goes by its wait is a stack instead (`Place.newest`):
+ * the latest to wait first, everything else as above.
  */
 export function byPlace(a: Place, b: Place): number {
   // Ready todos go in your order; the rest by how long each has waited, then in your order.
   const yours = (a.order ?? 0) - (b.order ?? 0);
-  return byRaise(a.raised, b.raised) || a.rank - b.rank || Number(!!a.finished) - Number(!!b.finished) || (a.waits === 'ready' ? yours : 0) || a.since - b.since || yours || a.key.localeCompare(b.key);
+  const wait = a.newest && b.newest ? b.since - a.since : a.since - b.since;
+  return byRaise(a.raised, b.raised) || a.rank - b.rank || Number(!!a.finished) - Number(!!b.finished) || (a.waits === 'ready' ? yours : 0) || wait || yours || a.key.localeCompare(b.key);
 }
 
 /** A window's rows in the queue's order (`byPlace`), whatever order it lists them in. */
@@ -184,6 +207,8 @@ export function inQueueOrder<T>(rows: T[], reads: PlaceReads<T>): T[] {
  * the top since the window came to `key` (`came`) goes first, though it's ahead of where you are:
  * you haven't passed it. One moved there before, which you went past, comes round as a skipped
  * one does, so skipping from one moved to the top to another never comes back round to the first.
+ * The latest first (`Place.newest`), one that came to wait since you came to `key` goes in there too:
+ * it's the next to go to, and would come round last of all otherwise.
  */
 export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: PlaceReads<T>, was?: Place | null, came?: number): T[] {
   const rows = inQueueOrder(queue, reads).map((row) => ({ row, at: placeOf(row, reads) }));
@@ -191,7 +216,7 @@ export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: P
   const from = rows.find((r) => r.at.key === key)?.at ?? (was?.key === key ? { ...was, rank: rankIn(was.waits, !!was.first, reads.order) } : null);
   const i = from ? rows.findIndex((r) => byPlace(r.at, from) > 0) : 0;
   const at = i < 0 ? rows.length : i;
-  const fresh = (r: { at: Place }) => came != null && r.at.raised != null && r.at.raised.at > came;
+  const fresh = ({ at }: { at: Place }) => came != null && ((at.raised != null && at.raised.at > came) || (!!at.newest && at.since > came));
   // Those ahead of where you are that are fresh go in among the ones after it, in the queue's
   // order: one moved up by an agent still waits behind one you moved there yourself.
   const before = rows.slice(0, at);
@@ -336,7 +361,8 @@ export interface QueueView<T> {
   /** Where the session shown stood the last time `waiting` listed it. Answered, it can leave the
    *  list before the answer's in, and the window goes on from there rather than from the top. */
   was?: Place | null;
-  /** When the window came to the session shown: one moved to the top since then goes next
+  /** When the window came to the session shown: one moved to the top since then (or, the latest
+   *  first, one that came to wait since) goes next
    *  (`leftAfter`). */
   came?: number;
   /** Everything ⌥↑ ⌥↓ step along, the running ones too. Without it those keys are the window's

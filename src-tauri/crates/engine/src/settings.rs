@@ -522,19 +522,22 @@ start = \" terminal \"
     #[test]
     fn the_queue_goes_by_the_default_order_until_the_file_changes_it() {
         let d = toml::from_str::<Config>("").unwrap().queue;
-        assert_eq!((d.kinds(), d.due_within), (QUEUE_KINDS.map(String::from).to_vec(), 0));
+        assert_eq!((d.kinds(), d.due_within, d.newest_first), (QUEUE_KINDS.map(String::from).to_vec(), 0, false));
+        // Turned on alone, the rest stays the default, and the windows are told.
+        let stack = toml::from_str::<Config>("[queue]\nnewest_first = true\n").unwrap().queue;
+        assert_eq!(stack.settled(), QueueCfg { newest_first: true, ..d });
         let old = render(&full());
         assert!(!old.contains("[queue]"), "{old}");
         assert!(!with_config(&old, &full()).unwrap().contains("[queue]"));
-        let mine = Config { queue: QueueCfg { order: vec!["due".into(), "needs".into(), "unread".into()], due_within: 1 }, ..full() };
+        let mine = Config { queue: QueueCfg { order: vec!["due".into(), "needs".into(), "unread".into()], due_within: 1, newest_first: true }, ..full() };
         let out = with_config(&old, &mine).unwrap();
-        assert!(out.contains(&format!("{QUEUE_COMMENT}[queue]\norder = [\"due\", \"needs\", \"unread\"]\ndue_within = 1\n")), "{out}");
+        assert!(out.contains(&format!("{QUEUE_COMMENT}[queue]\norder = [\"due\", \"needs\", \"unread\"]\ndue_within = 1\nnewest_first = true\n")), "{out}");
         assert!(out.find("[queue]").unwrap() < out.find("[sounds]").unwrap(), "{out}");
         assert_eq!(parse(&out).unwrap(), mine);
         assert_eq!(parse(&render(&mine)).unwrap(), mine);
         // Back to the default, the table stays, saying so.
         let back = with_config(&out, &full()).unwrap();
-        assert!(back.contains("[queue]\norder = [\"needs\", \"reviews\", \"merges\", \"due\", \"unread\", \"ready\"]\ndue_within = 0\n"), "{back}");
+        assert!(back.contains("[queue]\norder = [\"needs\", \"reviews\", \"merges\", \"due\", \"unread\", \"ready\"]\ndue_within = 0\nnewest_first = false\n"), "{back}");
     }
 
     #[test]
@@ -545,7 +548,7 @@ start = \" terminal \"
         let old = format!("# Keep my note.\n{earlier}[queue]\norder = [\"needs\", \"reviews\", \"due\", \"unread\"] # mine\ndue_within = 1\n");
         let migrated = with_queue_merges(&old).unwrap().expect("migrates old queue");
         assert!(migrated.contains(&format!("# Keep my note.\n{QUEUE_COMMENT}[queue]\norder = [\"needs\", \"reviews\", \"merges\", \"due\", \"unread\"] # mine\ndue_within = 1\n")), "{migrated}");
-        assert_eq!(parse(&migrated).unwrap().queue, QueueCfg { order: vec!["needs".into(), "reviews".into(), "merges".into(), "due".into(), "unread".into()], due_within: 1 });
+        assert_eq!(parse(&migrated).unwrap().queue, QueueCfg { order: vec!["needs".into(), "reviews".into(), "merges".into(), "due".into(), "unread".into()], due_within: 1, newest_first: false });
         // Already migrated (or already naming merges): untouched.
         assert_eq!(with_queue_merges(&migrated).unwrap(), None);
         assert_eq!(with_queue_merges("[queue]\norder = [\"merges\", \"needs\", \"reviews\", \"unread\"]\n").unwrap(), None);
@@ -583,7 +586,7 @@ start = \" terminal \"
 
     #[test]
     fn what_the_queue_leaves_out_doesnt_wait_but_sessions_always_do() {
-        let queue = |order: &[&str], due_within: u32| QueueCfg { order: order.iter().map(|k| k.to_string()).collect(), due_within };
+        let queue = |order: &[&str], due_within: u32| QueueCfg { order: order.iter().map(|k| k.to_string()).collect(), due_within, newest_first: false };
         // Reviews, merges and ready todos out: they don't wait; the rest in your order.
         let q = queue(&["due", "unread", "needs"], 0);
         assert_eq!(q.kinds(), vec!["due", "unread", "needs"]);

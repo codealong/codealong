@@ -24,7 +24,7 @@ describe('windowRows', () => {
     // The ready ones are the notch's alone.
     expect(windowRows(b2, ALL_PROJECTS).some((r) => r.kind === 'todo' && r.todo.id === 'ready')).toBe(false);
     // By your order: due todos first.
-    const first = { ...b2, queue: { order: ['due', 'needs', 'unread'], due_within: 0 } };
+    const first = { ...b2, queue: { order: ['due', 'needs', 'unread'], due_within: 0, newest_first: false } };
     expect(keys(windowRows(first, ALL_PROJECTS))).toEqual(['todo:old', 'todo:new', 'n1', 'u1']);
     expect(WINDOW_READS.titleOf(windowRows(first, ALL_PROJECTS)[0])).toBe('Todo old');
   });
@@ -87,7 +87,7 @@ describe('queueRows', () => {
     expect(attn.counts).toMatchObject({ reviews: 1, merges: 1 });
     // Putting merges ahead of reviews in `[queue] order` moves them ahead; a `reviewFirst` review
     // still goes ahead of them under `firstReviews`, even with no sessions needing you between them.
-    const mergesFirst = fx.board({ lanes: [lane('app2', [session('u1', 'unread', NOW - 10)])], prs: [pr(1), { ...review, reviewFirst: true }, fx.prItem({ number: 51, key: 'acme/app#51', project: 'Acme', state: 'open', reviewRequested: true, requestedAt: NOW - 20, updatedAt: NOW })], queue: { order: ['needs', 'merges', 'reviews', 'unread'], due_within: 0 } });
+    const mergesFirst = fx.board({ lanes: [lane('app2', [session('u1', 'unread', NOW - 10)])], prs: [pr(1), { ...review, reviewFirst: true }, fx.prItem({ number: 51, key: 'acme/app#51', project: 'Acme', state: 'open', reviewRequested: true, requestedAt: NOW - 20, updatedAt: NOW })], queue: { order: ['needs', 'merges', 'reviews', 'unread'], due_within: 0, newest_first: false } });
     expect(attentionRows(mergesFirst, ALL_PROJECTS, Infinity).rows.map((r) => [r.key, r.group])).toEqual([
       ['acme/app#50', 'firstReviews'],
       ['acme/app#1', 'merges'],
@@ -95,9 +95,9 @@ describe('queueRows', () => {
       ['u1', 'unread'],
     ]);
     // Reviews and merges toggle independently.
-    const onlyMerges = fx.board({ lanes: b.lanes, prs, queue: { order: ['needs', 'merges', 'unread'], due_within: 0 } });
+    const onlyMerges = fx.board({ lanes: b.lanes, prs, queue: { order: ['needs', 'merges', 'unread'], due_within: 0, newest_first: false } });
     expect(keys(queueRows(onlyMerges, ALL_PROJECTS))).toEqual(['n1', 'e', 'n2', 'acme/app#1', 'u1']);
-    const onlyReviews = fx.board({ lanes: b.lanes, prs, queue: { order: ['needs', 'reviews', 'unread'], due_within: 0 } });
+    const onlyReviews = fx.board({ lanes: b.lanes, prs, queue: { order: ['needs', 'reviews', 'unread'], due_within: 0, newest_first: false } });
     expect(keys(queueRows(onlyReviews, ALL_PROJECTS))).toEqual(['n1', 'e', 'n2', 'acme/app#50', 'u1']);
   });
 
@@ -120,7 +120,7 @@ describe('queueRows', () => {
     ]);
     expect(one.counts).toMatchObject({ firstReviews: 0, reviews: 3 });
     // With reviews put ahead of every session (`[queue] order`), nothing comes between them either.
-    const ahead = attentionRows({ ...b2, queue: { order: ['reviews', 'needs', 'unread'], due_within: 0 } }, ALL_PROJECTS, Infinity);
+    const ahead = attentionRows({ ...b2, queue: { order: ['reviews', 'needs', 'unread'], due_within: 0, newest_first: false } }, ALL_PROJECTS, Infinity);
     expect(ahead.rows.map((r) => [r.key, r.group])).toEqual([
       ['acme/app#3', 'reviews'],
       ['acme/app#1', 'reviews'],
@@ -134,11 +134,11 @@ describe('queueRows', () => {
 
   it('goes through what waits in your order, and leaves the reviews out when it does', () => {
     const review = fx.prItem({ number: 1, key: 'acme/app#1', project: 'Acme', state: 'open', reviewRequested: true, requestedAt: NOW, updatedAt: NOW });
-    const yours = fx.board({ lanes: b.lanes, prs: [review], queue: { order: ['unread', 'reviews', 'needs'], due_within: 0 } });
+    const yours = fx.board({ lanes: b.lanes, prs: [review], queue: { order: ['unread', 'reviews', 'needs'], due_within: 0, newest_first: false } });
     expect(keys(queueRows(yours, ALL_PROJECTS))).toEqual(['u1', 'acme/app#1', 'n1', 'e', 'n2']);
     // The waiting window goes through them by the same reads.
     expect(keys(inQueueOrder(queueRows(yours, ALL_PROJECTS).reverse(), queueReads(yours)))).toEqual(['u1', 'acme/app#1', 'n1', 'e', 'n2']);
-    const without = fx.board({ ...yours, queue: { order: ['needs', 'unread'], due_within: 0 } });
+    const without = fx.board({ ...yours, queue: { order: ['needs', 'unread'], due_within: 0, newest_first: false } });
     expect(keys(queueRows(without, ALL_PROJECTS))).toEqual(['n1', 'e', 'n2', 'u1']);
     expect(attentionRows(without, ALL_PROJECTS, Infinity).counts.reviews).toBe(0);
   });

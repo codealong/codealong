@@ -12,7 +12,7 @@ import { shortOf } from './devices';
 import { agoPhrase, middleTruncate } from './format';
 import { askedSince, asksYou, heldForAgent, questions } from './prStatus';
 import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snoozedApart, unattended, waitingOnHelpers, waitsFinished } from './lanes';
-import { inOrder, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
+import { asQueued, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
 import { itemSection, sectionOf, todoItem, type TodoItem, type TodoSectionId } from './todos';
 import { prFlag } from './prStatus';
 import { newWorkIn, takesNewWork } from './reusable';
@@ -192,9 +192,9 @@ export const QUEUE_READS: Reads<QueueRow> = {
 };
 
 /** How the queue reads the waiting window's rows in the order `[queue]` puts what waits on you in
- *  (queue.ts `queueKinds`). */
+ *  (queue.ts `asQueued`). */
 export function queueReads(board: Pick<Board, 'queue'>): Reads<QueueRow> {
-  return inOrder(QUEUE_READS, queueKinds(board.queue?.order));
+  return asQueued(QUEUE_READS, board.queue);
 }
 
 /** The empty panel's list: what waits on you in the order the waiting window works through it
@@ -278,7 +278,7 @@ export const WINDOW_READS: Reads<WindowRow> = {
 
 /** `WINDOW_READS` in the order `[queue]` puts what waits on you in. */
 export function windowReads(board: Pick<Board, 'queue'>): Reads<WindowRow> {
-  return inOrder(WINDOW_READS, queueKinds(board.queue?.order));
+  return asQueued(WINDOW_READS, board.queue);
 }
 
 /**

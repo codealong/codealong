@@ -37,11 +37,11 @@ describe('prWaitingRows', () => {
   });
 
   it('leaves reviews and merges out independently as [queue] does', () => {
-    const onlyMerges = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'merges', 'unread'], due_within: 0 } });
+    const onlyMerges = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'merges', 'unread'], due_within: 0, newest_first: false } });
     expect(prWaitingRows([row(asked), row(ready)], onlyMerges, 'All projects').map((r) => r.pr.number)).toEqual([4]);
-    const onlyReviews = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'reviews', 'unread'], due_within: 0 } });
+    const onlyReviews = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'reviews', 'unread'], due_within: 0, newest_first: false } });
     expect(prWaitingRows([row(asked), row(ready)], onlyReviews, 'All projects').map((r) => r.pr.number)).toEqual([1]);
-    const neither = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'unread'], due_within: 0 } });
+    const neither = fx.board({ prs: [asked, ready], queue: { order: ['needs', 'unread'], due_within: 0, newest_first: false } });
     expect(prWaitingRows([row(asked), row(ready)], neither, 'All projects')).toEqual([]);
     expect(prWaitingRows([row(asked), row(ready)], null, 'All projects')).toEqual([]);
   });

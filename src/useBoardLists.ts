@@ -272,7 +272,7 @@ export function useBoardLists(input: ListsInput) {
   }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   // Under the status headings, or with no groups or grouped by place one list in Sort's order.
-  const sessionSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none');
+  const sessionSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
   const sessionPlace = placeBy(sessionGroup);

@@ -654,7 +654,7 @@ function ReviewsFirstField({ prs, set, scope, disabled }: { prs: Required<PullRe
           Put reviews before sessions that need you<SourceTag field="prs.reviews_first" scope={scope} />
         </span>
         <small>
-          Pull requests that wait on your review come first in what waits on you, in the notch, the waiting window and the quick panel, ahead of everything else, the longest wait first. Off, they come where Settings › Queue puts them. A session you moved to the top still comes
+          Pull requests that wait on your review come first in what waits on you, in the notch, the waiting window and the quick panel, ahead of everything else. Off, they come where Settings › Queue puts them. A session you moved to the top still comes
           first.
         </small>
       </label>

@@ -87,8 +87,9 @@ pub struct BarFeed {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub project_icons: BTreeMap<String, crate::model::ProjectIcon>,
-    /// In bar order: by group, then each the longest first. The notch, the quick panel and the
-    /// waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
+    /// In bar order: by group, then each the longest first (with `queue_newest`, what waits on you
+    /// the latest first). The notch, the quick panel and the waiting window work through what waits
+    /// on you in this order (src/queue.ts `byPlace`).
     #[cfg_attr(feature = "ts-bindings", ts(type = "Array<Omit<BarItem, 'group'> & { group: 'needs' | 'unread' | 'working' }>"))]
     pub items: Vec<BarItem>,
     /// The other sessions started in the last day (by their last activity when the start isn't
@@ -99,8 +100,8 @@ pub struct BarFeed {
     /// stay in Working), the soonest back first.
     #[cfg_attr(feature = "ts-bindings", ts(type = "Array<Omit<BarItem, 'group' | 'snoozedUntil'> & { group: 'snoozed'; snoozedUntil: number }>"))]
     pub snoozed: Vec<BarItem>,
-    /// Open PRs that ask for your review, and yours that wait on you to merge them, the longest
-    /// wait first, as Needs you is: the notch and the quick panel work through them in this order.
+    /// Open PRs that ask for your review, and yours that wait on you to merge them, each kind in
+    /// the order Needs you is: the notch and the quick panel work through them in this order.
     pub reviews: Vec<BarReview>,
     /// Unassigned todos ready to start (not started, no session assigned, and waiting on
     /// nothing), in your order, but the ones in `due` and the ones snoozed.
@@ -114,6 +115,11 @@ pub struct BarFeed {
     /// reviews and todos of a kind left out aren't on the feed at all.
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub queue_order: Vec<String>,
+    /// Each kind that goes by its wait has the latest first (`[queue] newest_first`), as `items` and
+    /// `reviews` are ordered here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub queue_newest: bool,
     /// The other devices whose sessions it lists, by short id: those connected now. One that
     /// wasn't on the feed before has just come back, and what it brings isn't news to sound or
     /// knock for (sounds.rs, src/mark.ts).
@@ -279,6 +285,49 @@ pub fn todo_queue(board: &Board) -> TodoQueue {
     TodoQueue { due, ready }
 }
 
+/// Two that wait on you by when each began to: the longest wait first, or the latest first
+/// (`[queue] newest_first`).
+fn by_wait(a: i64, b: i64, newest: bool) -> std::cmp::Ordering {
+    if newest { b.cmp(&a) } else { a.cmp(&b) }
+}
+
+/// The open PRs that wait on you, as the bar lists them (`BarFeed::reviews`).
+///
+/// The ones whose repo puts reviews first lead, as the queue goes to them (src/queue.ts
+/// `byPlace`): the notch's count and the bar's pills open the first of each kind. PRs of yours
+/// that wait on you to merge them are their own kind (`merges`, `PrItem::waits_on_merge`),
+/// never first. Either kind is left out when `[queue]` leaves it out.
+fn waiting_prs(board: &Board) -> Vec<BarReview> {
+    let order = board.queue.kinds();
+    let (reviews_on, merges_on) = (order.iter().any(|k| k == "reviews"), order.iter().any(|k| k == "merges"));
+    let mut prs: Vec<_> = board.prs.iter().filter(|p| (reviews_on && p.waits_on_review()) || (merges_on && p.waits_on_merge() && !p.waits_on_review())).collect();
+    let since = |p: &PrItem| p.waits_since();
+    let first = |p: &PrItem| p.review_first && p.waits_on_review();
+    let kind_rank = |p: &PrItem| {
+        let kind = if p.waits_on_review() { "reviews" } else { "merges" };
+        order.iter().position(|k| k == kind).unwrap_or(order.len())
+    };
+    prs.sort_by(|a, b| first(b).cmp(&first(a)).then(kind_rank(a).cmp(&kind_rank(b))).then(by_wait(since(a), since(b), board.queue.newest_first)).then_with(|| a.key.cmp(&b.key)));
+    prs.into_iter()
+        .map(|p| BarReview {
+            key: p.key.clone(),
+            number: p.number,
+            title: p.title.clone(),
+            repo: p.repo.clone(),
+            repo_slug: p.repo_slug.clone(),
+            url: p.url.clone(),
+            project: p.project.clone(),
+            // Whoever's question it waits on, over who asked GitHub for your review.
+            requested_by: p.questions().next().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
+            since: since(p),
+            updated_at: p.updated_at,
+            approves: p.auto_review.as_ref().and_then(|a| a.approves.as_deref()).is_some_and(|a| p.head_oid.as_deref() == Some(a)),
+            first: first(p),
+            merge: !p.waits_on_review(),
+        })
+        .collect()
+}
+
 /// The bar's feed, from the board and the worktrees of your other devices connected now. Status
 /// times don't move while a status lasts, so ordering by them keeps pills in place while agents
 /// work. Visitors, archived sessions and helpers that don't need you are left out, as on the board.
@@ -362,44 +411,13 @@ pub fn feed(shown: Shown) -> BarFeed {
     // it goes behind the ones that waited longer, so working through them is first come, first
     // served. Only one moved to the top goes ahead (`board::raised_order`), and the finished
     // turns that are only yours to read come after the rest of theirs (`Session::waits_finished`).
-    items.sort_by(|(a_at, a), (b_at, b)| a.group.cmp(&b.group).then(crate::board::raised_order(a.raised.as_ref(), b.raised.as_ref())).then(a.finished.cmp(&b.finished)).then(a_at.cmp(b_at)).then_with(|| a.key.cmp(&b.key)));
+    // With `[queue] newest_first`, what waits on you is a stack instead, the latest first; Working
+    // isn't gone through, so it stays as it is.
+    let newest = board.queue.newest_first;
+    items.sort_by(|(a_at, a), (b_at, b)| a.group.cmp(&b.group).then(crate::board::raised_order(a.raised.as_ref(), b.raised.as_ref())).then(a.finished.cmp(&b.finished)).then(by_wait(*a_at, *b_at, newest && a.group != Group::Working)).then_with(|| a.key.cmp(&b.key)));
     recent.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| a.key.cmp(&b.key)));
     recent.truncate(RECENT_MAX);
     snoozed.sort_by(|(a_at, a), (b_at, b)| a_at.cmp(b_at).then_with(|| a.key.cmp(&b.key)));
-
-    // The ones whose repo puts reviews first lead, as the queue goes to them (src/queue.ts
-    // `byPlace`): the notch's count and the bar's pills open the first of each kind. PRs of yours
-    // that wait on you to merge them are their own kind (`merges`, `PrItem::waits_on_merge`),
-    // never first. Either kind is left out when `[queue]` leaves it out.
-    let order = board.queue.kinds();
-    let (reviews_on, merges_on) = (order.iter().any(|k| k == "reviews"), order.iter().any(|k| k == "merges"));
-    let mut prs: Vec<_> = board.prs.iter().filter(|p| (reviews_on && p.waits_on_review()) || (merges_on && p.waits_on_merge() && !p.waits_on_review())).collect();
-    let since = |p: &PrItem| p.waits_since();
-    let first = |p: &PrItem| p.review_first && p.waits_on_review();
-    let kind_rank = |p: &PrItem| {
-        let kind = if p.waits_on_review() { "reviews" } else { "merges" };
-        order.iter().position(|k| k == kind).unwrap_or(order.len())
-    };
-    prs.sort_by(|a, b| first(b).cmp(&first(a)).then(kind_rank(a).cmp(&kind_rank(b))).then(since(a).cmp(&since(b))).then_with(|| a.key.cmp(&b.key)));
-    let reviews = prs
-        .into_iter()
-        .map(|p| BarReview {
-            key: p.key.clone(),
-            number: p.number,
-            title: p.title.clone(),
-            repo: p.repo.clone(),
-            repo_slug: p.repo_slug.clone(),
-            url: p.url.clone(),
-            project: p.project.clone(),
-            // Whoever's question it waits on, over who asked GitHub for your review.
-            requested_by: p.questions().next().map(crate::model::TeamAsk::asker).or_else(|| p.requested_by.clone()),
-            since: since(p),
-            updated_at: p.updated_at,
-            approves: p.auto_review.as_ref().and_then(|a| a.approves.as_deref()).is_some_and(|a| p.head_oid.as_deref() == Some(a)),
-            first: first(p),
-            merge: !p.waits_on_review(),
-        })
-        .collect();
 
     let mut devices: Vec<String> = there.iter().filter_map(|l| l.device.as_ref().map(|d| d.short.clone())).collect();
     devices.sort();
@@ -421,10 +439,11 @@ pub fn feed(shown: Shown) -> BarFeed {
         items: items.into_iter().map(|(_, item)| item).collect(),
         recent: recent.into_iter().map(|(_, item)| item).collect(),
         snoozed: snoozed.into_iter().map(|(_, item)| item).collect(),
-        reviews,
+        reviews: waiting_prs(board),
         todos: board.todo_queue.ready.clone(),
         due: board.todo_queue.due.clone(),
         queue_order: board.queue.kinds(),
+        queue_newest: newest,
         devices,
         // By when each began, so the one the bar names first stays the same one.
         listenings: {
@@ -915,6 +934,32 @@ mod tests {
         let item = &feed(Shown::here(&board(vec![l], vec![]))).items[0];
         assert_eq!((item.lane_id.as_str(), item.callsign.as_str(), item.open_target.as_str()), ("/a", "a", "s|s|focus"));
         assert_eq!(item.target.as_ref().map(|t| t.label.as_str()), Some("Respond in Ghostty"));
+    }
+
+    #[test]
+    fn with_newest_first_what_waits_on_you_is_the_latest_first_and_working_as_it_was() {
+        let pr = |n: u64, requested_at: i64| -> PrItem {
+            serde_json::from_value(serde_json::json!({
+                "key": format!("o/r#{n}"), "repoSlug": "o/r", "repo": "r", "project": "P", "number": n, "title": format!("PR {n}"),
+                "url": "", "state": "open", "author": "ana", "mine": false, "reviewRequested": true, "requestedAt": requested_at, "head": "h", "base": null,
+                "checks": { "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failing": [] }, "merge": "clean",
+                "additions": 0, "deletions": 0, "changedFiles": 0, "createdAt": 0, "updatedAt": 50,
+                "mergedAt": null, "closedAt": null, "lanes": [], "sessions": []
+            }))
+            .expect("a PR")
+        };
+        let raised = Session { raised: Some(crate::model::Raised { at: NOW, ..Default::default() }), ..session("up", Status::Unread, NOW - 90) };
+        let sessions = vec![session("n1", Status::Needs, NOW - 50), session("n2", Status::Needs, NOW - 5), session("u1", Status::Unread, NOW - 40), session("u2", Status::Unread, NOW - 10), raised, session("w1", Status::Working, NOW - 30), session("w2", Status::Working, NOW - 20)];
+        let first = PrItem { review_first: true, ..pr(3, 1) };
+        let mut b = board(vec![lane("/a", sessions, false)], vec![pr(1, 10), pr(2, 20), first]);
+        let got = |b: &Board| {
+            let f = feed(Shown::here(b));
+            (f.items.iter().map(|i| i.key.clone()).collect::<Vec<_>>(), f.reviews.iter().map(|r| r.number).collect::<Vec<_>>(), f.queue_newest)
+        };
+        assert_eq!(got(&b), (["n1", "n2", "up", "u1", "u2", "w1", "w2"].map(String::from).to_vec(), vec![3, 1, 2], false));
+        b.queue.newest_first = true;
+        assert_eq!(got(&b), (["n2", "n1", "up", "u2", "u1", "w1", "w2"].map(String::from).to_vec(), vec![3, 2, 1], true));
+        assert_eq!(serde_json::to_value(feed(Shown::here(&b))).unwrap()["queueNewest"], serde_json::json!(true));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { barWidth, currentRow, elsewhereWaits, fitGroups, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchCount, notchDragged, notchOrder, notchPillsRoom, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type Metrics, type NotchRow } from './bar';
-import { inQueueOrder, leftAfter, placeOf, queueKinds, stepTo } from './queue';
+import { inQueueOrder, leftAfter, placeOf, queueKinds, stepTo, WAITS } from './queue';
 import { ALL_PROJECTS, QUEUE_READS, queueRows } from './quick';
 import * as fx from './testing/fixtures';
 import { SESSION_READS } from './useWaitingQueue';
@@ -398,6 +398,14 @@ describe('what the notch works through', () => {
     // The default order needs you first, then reviews, then merges, then finished turns.
     expect(keys(waitingRows(notchRows([item('n1', 'needs', 10), item('u1', 'unread', 30)], prs)))).toEqual(['n1', 'o/r#1', 'o/r#2', 'u1']);
     expect(waitingRow(all, null)?.key).toBe('n1');
+  });
+
+  it('opens on the latest to wait with the latest first, the running ones as they were', () => {
+    const all = notchRows([item('n1', 'needs', 10), item('n2', 'needs', 20), item('w1', 'working', 1), item('w2', 'working', 2)], [], { due: [], ready: [] }, WAITS, true);
+    expect(keys(all)).toEqual(['n2', 'n1', 'w1', 'w2']);
+    expect(waitingRow(all, null, WAITS, true)?.key).toBe('n2');
+    expect(currentRow(all, null, WAITS, true)?.key).toBe('n2');
+    expect(currentRow(all, 'n1', WAITS, true)?.key).toBe('n1');
   });
 
   it('places what waits in the queue as the waiting window and Sessions do', () => {
