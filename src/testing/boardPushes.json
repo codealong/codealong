@@ -353,6 +353,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -871,6 +872,7 @@
         ],
         "queue": {
           "due_within": 0,
+          "newest_first": false,
           "order": [
             "needs",
             "reviews",
@@ -1392,6 +1394,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -1951,6 +1954,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -2509,6 +2513,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -3133,6 +3138,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -3732,6 +3738,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
@@ -4364,6 +4371,7 @@
       ],
       "queue": {
         "due_within": 0,
+        "newest_first": false,
         "order": [
           "needs",
           "reviews",
