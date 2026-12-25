@@ -102,7 +102,11 @@ function useCall() {
   );
 
   useEffect(() => {
-    const offOpen = onCallOpen(open);
+    // Taken as it's told, so a page that reloads later doesn't call them again.
+    const offOpen = onCallOpen((who) => {
+      void callAsked();
+      open(who);
+    });
     // A page that has just come up missed the event it was made for.
     void callAsked().then((who) => who && open(who));
     return offOpen;

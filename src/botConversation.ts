@@ -5,6 +5,7 @@
 // (`showBotSession`), through its menu's Show the session or a turn's In the session.
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { saidOnCall } from './listening';
 import { SLACK_MS as AHEAD_SLACK_MS, type Ahead } from './aheadModel';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
 import { shortOf } from './devices';
@@ -193,7 +194,7 @@ export function botRows(logged: readonly BotEntry[]): BotRow[] {
  *  session's record shapes it) as the same `you` item and `result` that record's page carries, and
  *  anything else as you wrote it. Its result goes whatever it holds: the row draws what's there. */
 export function yoursOf(e: BotEntry): { item: TranscriptItem; result?: TranscriptItem } {
-  const item: TranscriptItem = { at: e.at, kind: 'you', text: e.text ?? '', failed: false, cursor: 0, n: 0 };
+  const item: TranscriptItem = { at: e.at, kind: 'you', text: saidOnCall(e.text ?? '') ?? e.text ?? '', failed: false, cursor: 0, n: 0 };
   const ran = e.ran;
   if (!ran) return { item };
   const failed = !!ran.failed;

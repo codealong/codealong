@@ -382,6 +382,10 @@ fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, project:
 /// Who a call to `with` would be with, and on whose voice, or why there can't be one.
 pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
     listen::turned_on(cfg)?;
+    // Its window is WebKit's on macOS; the one on Linux isn't built with WebRTC everywhere.
+    if crate::os::current() != crate::os::Os::MacOs {
+        return Err(crate::os::only_on_macos("Calling a session"));
+    }
     if crate::peerfeed::split_remote(with).is_some() {
         bail!("That session is on another Mac: call it from there.");
     }
