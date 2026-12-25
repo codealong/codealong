@@ -1227,7 +1227,7 @@ mod tests {
         let due = crate::barfeed::BarTodo { id: "t-1".into(), title: "Renew the certificate".into(), project: "Northwind".into(), callsign: None, due: Some("2026-10-03".into()), since: 40, order: 3 };
         let mut b = board(vec![]);
         // A kind left out stays out, the sessions' two are always in, and ready is last.
-        b.queue = crate::config::QueueCfg { order: ["ready", "merges", "needs", "due"].map(String::from).to_vec(), due_within: 2 };
+        b.queue = crate::config::QueueCfg { order: ["ready", "merges", "needs", "due"].map(String::from).to_vec(), ..Default::default() };
         b.todo_queue.due = vec![due];
         let settings = queue_settings(&b);
         assert_eq!(settings.order, ["merges", "needs", "due", "unread", "ready"]);
