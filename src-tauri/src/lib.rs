@@ -38,6 +38,7 @@ pub(crate) use codealong_engine::{
 mod app_commands;
 mod bar;
 mod board_ask;
+mod call;
 mod caret;
 mod dashpage;
 mod filepage;
@@ -632,6 +633,7 @@ pub fn run() {
                 eprintln!("Couldn't make the floating bar's peek: {e:#}");
             }
             lineage::setup(app.handle());
+            call::setup(app.handle());
             if let Err(e) = desktop::setup(app.handle()) {
                 eprintln!("Couldn't put the cards pinned to the desktop back: {e:#}");
             }
@@ -689,6 +691,7 @@ pub fn run() {
             bar::on_window_event(window, event);
             quick::on_window_event(window, event);
             waiting::on_window_event(window, event);
+            call::on_window_event(window, event);
             peek::on_window_event(window, event);
             desktop::on_window_event(window, event);
             kept::on_window_event(window, event);
@@ -866,7 +869,7 @@ mod tests {
         let allowed = |label: &str| listed.iter().any(|w| *w == label || w.strip_suffix('*').is_some_and(|prefix| label.starts_with(prefix)));
         let card = format!("{}1", desktop::PREFIX);
         let kept = format!("{}1", kept::PREFIX);
-        for label in ["main", project_window_label("Spur").as_str(), project_window_label("日本語").as_str(), bar::LABEL, peek::LABEL, quick::LABEL, waiting::LABEL, card.as_str(), kept.as_str(), lineage::LABEL] {
+        for label in ["main", project_window_label("Spur").as_str(), project_window_label("日本語").as_str(), bar::LABEL, peek::LABEL, quick::LABEL, waiting::LABEL, card.as_str(), kept.as_str(), lineage::LABEL, call::LABEL] {
             assert!(allowed(label), "{label} isn't in capabilities/default.json");
         }
     }
@@ -880,7 +883,7 @@ mod tests {
         // These say they're key while they aren't, or never show a dialog.
         let card = format!("{}1", desktop::PREFIX);
         let kept = format!("{}1", kept::PREFIX);
-        for label in [bar::LABEL, peek::LABEL, quick::LABEL, waiting::LABEL, card.as_str(), kept.as_str(), lineage::LABEL] {
+        for label in [bar::LABEL, peek::LABEL, quick::LABEL, waiting::LABEL, card.as_str(), kept.as_str(), lineage::LABEL, call::LABEL] {
             assert!(!shows_board(label), "{label}");
         }
     }

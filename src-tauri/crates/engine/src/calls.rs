@@ -133,6 +133,9 @@ fn attach_bot_session_in(
     Ok(Some(at))
 }
 
+/// A call turns the microphone on and sends what it hears to a voice's provider, on an account's plan.
+const YOURS_TO_CALL: &str = "A call is yours to make, in Codealong's windows: it turns this Mac's microphone on.";
+
 /// Metadata for one `calls!` handler, for generating `src/wire/commands.ts`.
 #[cfg(feature = "ts-bindings")]
 pub struct CallMeta {
@@ -1691,6 +1694,34 @@ calls! {
     /// session has the listening.
     fn listen_now(c, meeting: Option<String>, lane: Option<String>, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
         actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })?)
+    }
+
+    /// Who a call to `with` (a session's key, or a bot's stand-in) would be with and on whose
+    /// voice (call.rs `plan`), or why there can't be one.
+    fn call_plan(c, with: String) -> Result<crate::call::Plan, String> {
+        app_only(c, YOURS_TO_CALL)?;
+        let cfg = config::current().map_err(words)?;
+        crate::call::plan(&c.engine.board(), &cfg, &with).map_err(words)
+    }
+
+    /// Calls `with` from the window whose WebRTC offer `offer` is (call.rs `start`): the answer to
+    /// it, once its voice is there.
+    fn call_start(c, with: String, offer: String) -> Result<crate::call::Answered, String> {
+        app_only(c, YOURS_TO_CALL)?;
+        crate::call::start(&c.engine, &with, &offer).map_err(words)
+    }
+
+    /// A call's window says it's still there, every few seconds: whether the call is still on.
+    fn call_alive(c, id: String) -> Result<bool, String> {
+        app_only(c, YOURS_TO_CALL)?;
+        Ok(crate::call::alive(&id))
+    }
+
+    /// Hangs up.
+    fn call_end(c, id: String) -> Result<(), String> {
+        app_only(c, YOURS_TO_CALL)?;
+        crate::call::end(&id, None);
+        Ok(())
     }
 
     /// Your meetings, the latest first (meetings.rs `yours`): the folders that say which meeting

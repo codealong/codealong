@@ -8,7 +8,7 @@
 // (drafts.ts) until sent.
 //
 // The box supports slash commands (`/fork`, `/side`) and session skills (`skills.ts`), `!` shell
-// commands (`runCommand` or ⌥⏎ into the session's shell), voice dictation (`TalkButton`), stop
+// commands (`runCommand` or ⌥⏎ into the session's shell), voice dictation and calls (`VoiceButtons`), stop
 // shortcuts (⌘. or Escape twice within `STOP_AGAIN_MS`), suggested replies (`SuggestedReplies`),
 // and mid-turn send-now (`⌃⏎`).
 
@@ -44,7 +44,7 @@ import { SlashList, type SlashOption } from './SlashList';
 import { chordedReply, SuggestedReplies, type Denies, type PickHow } from './SuggestedReplies';
 import { useLatest } from '../latest';
 import { enterEndsTalk } from '../talk';
-import { REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
+import { canCall, REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
 import type { MoveFollow } from '../handoff';
 import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
@@ -53,10 +53,10 @@ import { Approval, type CallKeys } from './SessionApproval';
 import { SessionAwayFoot } from './AwayBox';
 import { DeviceBadge } from './DeviceBadge';
 import { HostAppFoot } from './HostAppBits';
-import { asideTitle, SendButton, sendTitle, TalkButton } from './SendButton';
+import { asideTitle, SendButton, sendTitle, VoiceButtons } from './SendButton';
 import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
-export { asideHint, asideTitle, sendTitle, TalkButton } from './SendButton';
+export { asideHint, asideTitle, sendTitle, VoiceButtons } from './SendButton';
 
 export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands, useShellWay, useWay } from './replyWays';
 export { remoteAnswerWhere } from './SessionApproval';
@@ -1093,7 +1093,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                 onDone={() => box.current?.focus()}
               />
             )}
-            <TalkButton box={box} onFailed={(text) => setNote({ text, error: true })} />
+            <VoiceButtons box={box} who={!onlyAside && canCall(s) ? s.key : null} onFailed={(text) => setNote({ text, error: true })} />
             <SendButton
               stopButton={!!stopButton}
               stopping={stopping}

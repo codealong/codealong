@@ -1078,6 +1078,7 @@ impl crate::harness::Permissions for Cursor {
 
 impl crate::harness::Forks for Cursor {}
 impl crate::harness::Sides for Cursor {}
+impl crate::harness::Voices for Cursor {}
 impl crate::harness::Renaming for Cursor {}
 impl crate::harness::Archiving for Cursor {}
 impl crate::harness::Schedules for Cursor {}

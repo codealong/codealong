@@ -201,6 +201,12 @@ export function buildPreviewPage(indexHtml, run) {
     size = vars.PREVIEW_SIZE || '520,640';
     parts.push(`localStorage.setItem('codealong.preview.peek',${JSON.stringify(vars.PREVIEW_TRANSCRIPT || '')});window.__CODEALONG_KEPT__=true;window.__CODEALONG_SIDE__=true;`);
     onDesktop('is-peek');
+  } else if (view === 'call') {
+    // The call window (call.rs `SIZE`), with nobody's microphone: a check or an init script says
+    // how the call goes (scripts/preview/call-init.js).
+    size = vars.PREVIEW_SIZE || '344,224';
+    parts.push('window.__CODEALONG_CALL__=true;');
+    onDesktop('is-call');
   } else if (view === 'terminal') {
     size = vars.PREVIEW_SIZE || '720,460';
     parts.push('window.__CODEALONG_KEPT__=true;window.__CODEALONG_TERMINAL__=true;');

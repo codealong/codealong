@@ -8,7 +8,7 @@ use tauri::{Manager, State};
 
 use crate::util::words;
 use crate::{
-    api, attachments, bar, barfeed, board_ask, caret, chrome, config, desktop, dictation, editors,
+    api, attachments, bar, barfeed, board_ask, call, caret, chrome, config, desktop, dictation, editors,
     engine, filepage, flash, front, geometry, glass, harness, improve, irohnet, kept, launch,
     lineage, listen, model, os, panel, peek, peerfeed, peers, perf, place_cmd, pointer, prdiff,
     quick, schedules, screens, sentfiles, serve, sounds, start, starting, updates, util, view,
@@ -689,6 +689,24 @@ fn show_waiting(app: tauri::AppHandle, context: Option<serde_json::Value>) {
 #[tauri::command]
 fn waiting_asked(app: tauri::AppHandle) -> serde_json::Value {
     waiting::asked(&app)
+}
+
+/// Brings up the window that calls `with`, a session or a bot (call.rs).
+#[tauri::command]
+async fn open_call(app: tauri::AppHandle, with: String) -> Result<(), String> {
+    blocking(move || call::open(&app, with).map_err(words)).await?
+}
+
+/// Who the latest call is to, for the call window's page as it comes up.
+#[tauri::command]
+fn call_asked(app: tauri::AppHandle) -> Option<String> {
+    call::asked(&app)
+}
+
+/// The call is over, or wasn't made: its window is put away.
+#[tauri::command]
+fn close_call(app: tauri::AppHandle) {
+    call::close(&app);
 }
 
 /// A local app owns this start. Never send it to a peer or fall back to an ordinary start.
@@ -1405,7 +1423,7 @@ async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_page, save_copies]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, open_call, call_asked, close_call, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_page, save_copies]
     };
 }
 
@@ -1627,6 +1645,9 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(quick_ready(height: f64) -> ()),
         app_cmd!(show_waiting(context: Option<serde_json::Value>) -> ()),
         app_cmd!(waiting_asked() -> serde_json::Value),
+        app_cmd!(open_call(with: String) -> ()),
+        app_cmd!(call_asked() -> Option<String>),
+        app_cmd!(close_call() -> ()),
         app_cmd!(start_in_app(request: crate::session_target::AppStart) -> ()),
         app_cmd!(start_from_quick(spec: start::StartSpec) -> start::Started),
         app_cmd!(quick_shortcut(which: Option<quick::Keys>) -> quick::ShortcutStatus),

@@ -1,0 +1,69 @@
+/* The call window's card (Call.tsx), its window clear for 12px around it (call.rs `SIZE`): a listening's
+   strip over a session's box is drawn as a call (Listening.css `.ca-live`), so its head, captions
+   and buttons are that strip's. */
+
+html.is-call,
+html.is-call body {
+  background: transparent;
+}
+
+.ca-call {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  width: 320px;
+  height: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  padding: var(--space-3) 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-hud);
+  cursor: default;
+  user-select: none;
+}
+.ca-call-says {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* At work, and waiting on you on screen, in the colors a session's status has. */
+.ca-call.is-working .ca-live-on {
+  background: var(--ink-2);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-2) 22%, transparent);
+}
+.ca-call.is-byHand .ca-live-on {
+  background: var(--attn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--attn) 22%, transparent);
+}
+.ca-call.is-byHand .ca-call-says {
+  color: var(--attn);
+}
+.ca-call .ca-live-window {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+/* Yours, in the blue a transcript names you in; what the voice says is the card's own ink. */
+.ca-call .ca-live-line.is-you {
+  color: var(--unread);
+}
+.ca-call-words {
+  flex: 1;
+  margin: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-4);
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-call-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}

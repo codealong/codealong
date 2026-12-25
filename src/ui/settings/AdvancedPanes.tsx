@@ -175,7 +175,7 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
             <CheckBox checked={experimental.voice} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, voice: on } })} />
             <span>Voice</span>
             <small>
-              Talk to a session by holding a key, and have a session listen to a meeting: it keeps notes, coaches you as it goes, or files a todo for each thing a customer asks for (Listen now, or Listen… in a session’s menu). Speech is turned into text on this Mac, by macOS 26’s own model, and no audio is kept. macOS asks before Codealong may use the microphone or hear what the Mac plays.
+              Talk to a session by holding a key, call one to talk hands free (Call in its menu, or a bot’s), and have a session listen to a meeting: it keeps notes, coaches you as it goes, or files a todo for each thing a customer asks for (Listen now, or Listen… in a session’s menu). Speech is turned into text on this Mac, by macOS 26’s own model, except on a call, where what you say goes to the voice’s provider (OpenAI, on a ChatGPT plan of yours). Codealong keeps no audio. macOS asks before Codealong may use the microphone or hear what the Mac plays.
             </small>
           </label>
           {experimental.voice && (

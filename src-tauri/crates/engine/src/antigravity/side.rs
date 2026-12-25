@@ -699,6 +699,9 @@ impl Dialect for SideCopy {
     }
 }
 
+// Its voice mode is its own app's and command's, for one conversation (docs read 2026-12-25).
+impl crate::harness::Voices for Antigravity {}
+
 impl crate::harness::Sides for Antigravity {
     /// A headless `agy acp` run seeded with the session's transcript (`antigravity/side.rs`),
     /// supporting native `session/cancel` and concurrent `session/prompt` steering while hiding

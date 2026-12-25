@@ -126,6 +126,7 @@ pub fn run() -> i32 {
     engine::when_spent(|_, had_got_going| {
         let (done, written) = std::sync::mpsc::channel();
         let writing = std::thread::Builder::new().name("codealong-last-words".into()).spawn(move || {
+            crate::call::shut_down();
             crate::listen::shut_down();
             let _ = done.send(());
         });

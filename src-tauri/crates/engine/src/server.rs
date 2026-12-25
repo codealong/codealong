@@ -1488,6 +1488,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 std::thread::sleep(Duration::from_millis(200));
                 eprintln!("Codealong's server quitting, as asked.");
                 crate::search::saved_while(SEARCH_SAVE_WAIT, || crate::views::quit_all(Duration::from_secs(5), None));
+                crate::call::shut_down();
                 // What the listenings were in the middle of hearing is written first.
                 crate::listen::shut_down();
                 std::process::exit(0);
@@ -1499,6 +1500,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             // After the reply is on its way, and the apps gone first, as for `Quit`.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(200));
+                crate::call::shut_down();
                 crate::search::saved_while(SEARCH_SAVE_WAIT, || crate::views::quit_all(Duration::from_secs(5), None));
                 if hands {
                     eprintln!("Codealong's server becoming the build at its path, its terminals and agents handed over.");
@@ -1514,6 +1516,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Restart => {
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_millis(200));
+                crate::call::shut_down();
                 crate::search::saved_while(SEARCH_SAVE_WAIT, || ());
                 eprintln!("Codealong's server quitting to be started again, as asked.");
                 std::process::exit(0);

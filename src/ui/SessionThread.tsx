@@ -101,7 +101,7 @@ import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
 import { SessionActivity } from './Working';
 import { held, keysIn } from '../platform';
-import { asCue, saysNothing, toldIn } from '../listening';
+import { asCue, saysNothing, toldIn, withCalls } from '../listening';
 import { foldQuietRuns, isScheduleStart } from '../orchestrators';
 import { Told } from './Listening';
 import { isCarded, sentBy } from './MessageCard';
@@ -369,7 +369,9 @@ interface SessionThreadProps {
 const NO_NOTES: readonly ThreadNote[] = [];
 
 export function SessionThread({ session: s, now, onOpen, fallback, machine, away = null, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind, notes = NO_NOTES, you = 'You' }: SessionThreadProps) {
-  const [items, setItems] = useState<TranscriptItem[]>([]);
+  const [recordItems, setItems] = useState<TranscriptItem[]>([]);
+  // What you said on a call is yours, though Codealong's message carried it (listening.ts).
+  const items = useMemo(() => withCalls(recordItems), [recordItems]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
   const [before, setBefore] = useState<number | null>(null);

@@ -2,7 +2,7 @@
 
 import { emitTo } from '@tauri-apps/api/event';
 import type { ListenAsked } from '../listening';
-import type { CalendarStatus, Hearing, HearingStatus, KeptMeeting, ListenAsk, ListeningTail, Loudness, MeetingAhead, MeetingFiles, Talk, Talked } from '../types';
+import type { CalendarStatus, CallAnswer, CallNow, CallPlan, Hearing, HearingStatus, KeptMeeting, ListenAsk, ListeningTail, Loudness, MeetingAhead, MeetingFiles, Talk, Talked } from '../types';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Has a session listen to what `ask` names (listen.rs), on the Mac it runs on. Rejects with why
@@ -120,4 +120,54 @@ export async function talkTo(on: boolean, drop?: number): Promise<number | null>
 /** What was said for this window to put where its caret is (talk.ts). */
 export function onTalked(cb: (talked: Talked) => void): () => void {
   return onWindowEvent('talked', cb);
+}
+
+/** Brings up the window that calls `who` (ui/Call.tsx): a session's key, or a bot's stand-in
+ *  (bots.ts `standIn`). */
+export async function openCall(who: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_call', { with: who });
+}
+
+/** Who the call window was made to call, for its page as it comes up; null once it's been told. */
+export async function callAsked(): Promise<string | null> {
+  if (!inTauri) return null;
+  return (await appCall('call_asked')) ?? null;
+}
+
+/** Calls `cb` as the call window is asked to call someone. */
+export function onCallOpen(cb: (who: string) => void): () => void {
+  return onWindowEvent('call-open', cb);
+}
+
+/** Puts the call window away. */
+export async function closeCall(): Promise<void> {
+  if (!inTauri) return;
+  await appCall('close_call');
+}
+
+/** Who a call would be with and on whose voice (the engine's call.rs). Rejects with why when there
+ *  can't be one. */
+export async function callPlan(who: string): Promise<CallPlan> {
+  return serverCall('call_plan', { with: who });
+}
+
+/** Calls `who`, `offer` being this page's WebRTC offer. Resolves once its voice has answered. */
+export async function callStart(who: string, offer: string): Promise<CallAnswer> {
+  return serverCall('call_start', { with: who, offer });
+}
+
+/** Says this window is still there. False once the call is over. */
+export async function callAlive(id: string): Promise<boolean> {
+  return serverCall('call_alive', { id });
+}
+
+export async function callEnd(id: string): Promise<void> {
+  if (!inTauri) return;
+  await serverCall('call_end', { id });
+}
+
+/** How the call that's on goes, as it goes, and its end. */
+export function onCall(cb: (call: CallNow) => void): () => void {
+  return onServerEvent('call', cb);
 }

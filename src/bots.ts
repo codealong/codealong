@@ -590,6 +590,8 @@ export interface BotMenuCan {
   desktop?: ReadonlySet<string>;
   show?: () => void;
   archive?: () => void;
+  /** Calls it (menus.ts `callItem`), while voice is on. */
+  call?: MenuAction;
 }
 
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu), and its
@@ -603,7 +605,7 @@ export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelet
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
   if (b.archivedAt != null) return [...show, ...(can.desktop?.has('bot:' + b.id) ? desktop : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const acts = botActions(b, report, onEdit, onDelete);
-  return sections([acts.fresh, acts.pause], [...show, ...archive, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
+  return sections([acts.fresh, ...(can.call ? [can.call] : []), acts.pause], [...show, ...archive, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
 }
 
 /** Writes to a bot: its session gets it, or a session starts for it. */

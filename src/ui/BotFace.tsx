@@ -33,7 +33,7 @@ import { AttachmentStrip } from './DescriptionEditor';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
-import { TalkButton } from './SessionReply';
+import { VoiceButtons } from './SessionReply';
 import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
 import { BotAskOver } from './BotAsk';
@@ -477,7 +477,7 @@ function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { b
               }}
               onDone={() => box.current?.focus()}
             />}
-            <TalkButton box={box} onFailed={(why) => report.error(why)} />
+            <VoiceButtons box={box} who={bot.id.startsWith('@') ? null : `${BOT_PREFIX}${bot.id}`} onFailed={(why) => report.error(why)} />
             <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!message || sending} onClick={send}>
               <Icon name="arrow-up" size={16} stroke={2} />
             </button>

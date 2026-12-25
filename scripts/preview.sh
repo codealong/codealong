@@ -10,7 +10,8 @@
 #            session's side conversation popped out into a window of its own, terminal for a
 #            terminal of Codealong's own popped out of its session's drawer (the stub's sample
 #            screen, for the board's first session), quick for the
-#            quick panel, waiting for the window that works through what waits on you, desktop for a card
+#            quick panel, waiting for the window that works through what waits on you, call for the
+#            window a call is made from (scripts/preview/call-init.js puts it on one), desktop for a card
 #            pinned to the desktop, or lineage for the lines between desktop cards over
 #            stand-ins for them (default sessions)
 #   project  the project to show (default: the first one)

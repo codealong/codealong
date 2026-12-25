@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from 'react';
 import { homeOf } from './lanes';
 import type { Codec } from './stored';
-import type { BarListening, Board, Hearing, HearingStatus, Lane, ListenAsk, ListeningGlance, ListenRole, MeetingAhead, Session, Status } from './types';
+import type { BarListening, Board, Hearing, HearingStatus, Lane, ListenAsk, ListeningGlance, ListenRole, MeetingAhead, Session, Status, TranscriptItem } from './types';
 
 /** Voice as the last board had it: whether it's turned on, the key held to talk to what you're
  *  looking at (as config.toml writes it, empty when off), and the sessions hearing now. */
@@ -495,6 +495,41 @@ export function toldIn(text: string): Told | null {
     lines: quoted.length > 0 ? quoted.map((l) => heardLine(l.slice(2))) : null,
     ended: ended ? whyEnded(ended[1]) : null,
   };
+}
+
+/** How what you said on a call begins as its session is told it (call.rs `SAID`). */
+const CALLED = 'On a call, your user said to you, as a machine heard it:\n\n';
+
+/** What you said on a call, from Codealong's message that carried it: your words alone, without
+ *  what it tells the session of how to answer (call.rs `told`), which is the last paragraph. Null
+ *  for anything else. */
+export function saidOnCall(text: string): string | null {
+  const t = text.trim();
+  if (!t.startsWith(CALLED)) return null;
+  const end = t.lastIndexOf('\n\n');
+  return end > CALLED.length ? t.slice(CALLED.length, end).trim() : null;
+}
+
+/** A conversation's items with what you said on calls as yours, which it is: Codealong only heard it. */
+export function withCalls(items: TranscriptItem[]): TranscriptItem[] {
+  let any = false;
+  const out = items.map((it) => {
+    const yours = it.kind === 'codealong' ? (spoken.get(it) ?? asYours(it)) : null;
+    any ||= yours !== null;
+    return yours ?? it;
+  });
+  return any ? out : items;
+}
+
+/** The items made of them, so a conversation read again draws the same ones. */
+const spoken = new WeakMap<TranscriptItem, TranscriptItem>();
+
+function asYours(it: TranscriptItem): TranscriptItem | null {
+  const text = saidOnCall(it.text);
+  if (text === null) return null;
+  const yours: TranscriptItem = { ...it, kind: 'you', text, glance: undefined };
+  spoken.set(it, yours);
+  return yours;
 }
 
 /** A reply that says there's nothing to say (listen.rs `says_nothing`): a dash, as a listening

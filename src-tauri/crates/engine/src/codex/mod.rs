@@ -36,6 +36,7 @@ mod training;
 mod trust;
 mod turns;
 mod usage;
+mod voice;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
