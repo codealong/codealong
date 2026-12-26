@@ -97,6 +97,7 @@ import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
 import { inRecord } from '../inRecord';
 import { useRecordGrew } from '../useRecordGrew';
+import { keptThread, NOTHING_KEPT, onto, threadId, useKeepThread } from '../keptThreads';
 import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
@@ -244,6 +245,10 @@ export function headingsOf(items: TranscriptItem[]): { headed: Map<string, numbe
 
 type Scrolls = { scrollTop: number; scrollHeight: number; clientHeight: number };
 
+/** How a view lands once what's read in has laid out: at its end, or as far from it as it was. */
+type Anchor = { kind: 'end' } | { kind: 'keep'; fromEnd: number };
+const keptAt = (el: Scrolls | null): Anchor => ({ kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 });
+
 /** Where a view that follows what comes in at its end was when its scroll was last heard, or it
  *  was put at the end, and how tall it and what it scrolls were then. */
 export interface Heard {
@@ -377,12 +382,15 @@ interface SessionThreadProps {
 const NO_NOTES: readonly ThreadNote[] = [];
 
 export function SessionThread({ session: s, now, onOpen, fallback, machine, away = null, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind, notes = NO_NOTES, you = 'You' }: SessionThreadProps) {
-  const [recordItems, setItems] = useState<TranscriptItem[]>([]);
+  // As this window last showed it (keptThreads.ts), until the first page read now takes its place.
+  const record = threadId(s);
+  const [kept] = useState(() => keptThread(record));
+  const [recordItems, setItems] = useState<TranscriptItem[]>(kept.items);
   // What you said on a call is yours, though Codealong's message carried it (listening.ts).
   const items = useMemo(() => withCalls(recordItems), [recordItems]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
-  const [before, setBefore] = useState<number | null>(null);
+  const [before, setBefore] = useState<number | null>(kept.before);
   // Where pages further back are read from: none while its machine, which has them, is away.
   const { isAway, awayNow, cut } = useCutOff(away);
   const more = isAway ? null : before;
@@ -400,12 +408,12 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   const [failures, setFailures] = useState(0);
   const reloads = useReloads();
   const again = useReadAgain(s.key, failed, failures, shown, machine, isAway, reloads);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(kept.items.length > 0);
   const after = useRef(0);
   const loading = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   // How the view should land after the next render: at the end, or where it was from the end.
-  const anchor = useRef<{ kind: 'end' } | { kind: 'keep'; fromEnd: number } | null>(null);
+  const anchor = useRef<Anchor | null>({ kind: 'end' });
   const atEnd = useRef(true);
   // Where the view was last put at the end. While it hasn't moved from there you're at the end,
   // whatever has taken room below since: a prompt's image can lay out, and the scroll that put
@@ -503,7 +511,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // The read asked for last, and the one whose first page is in, which `after` and `before` are
   // places in. Until they're the same, what shows is an earlier read's, perhaps of another
   // record: it isn't paged back further or searched, and nothing new is read after it.
-  const [asked, setAsked] = useState(0);
+  const [asked, setAsked] = useState(1);
   const [landed, setLanded] = useState(0);
   const current = landed === asked;
   const title = useLatest(s.title);
@@ -537,17 +545,20 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         loading.current = false;
         failed.current = null;
         clearNotice(notice);
-        anchor.current = { kind: 'end' };
+        // The view goes to the end, or stays where you've scrolled what was kept meanwhile.
+        const first = read === 1;
+        anchor.current = first && !follows() ? keptAt(scroller.current) : { kind: 'end' };
         setError(null);
         setEarlier(null);
-        setItems(p.items);
-        placeBefore(p.before);
+        const now = onto(first ? kept : NOTHING_KEPT, p);
+        setItems(now.items);
+        placeBefore(now.before);
         after.current = p.after;
         reads.ready = true;
         setReadLanded(asking);
         setLanded(read);
         setLoaded(true);
-        if (p.before != null && p.items[0]?.kind !== 'you') void lookBack(read, p.before);
+        if (now.before != null && now.items[0]?.kind !== 'you') void lookBack(read, now.before);
       })
       .catch((e: unknown) => {
         if (read !== reading.current) return;
@@ -573,7 +584,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         at = p.before;
       }
     };
-  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, openedFor, awayNow]);
+  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, openedFor, awayNow, kept, follows]);
+  useKeepThread(record, current, recordItems, before);
 
   const loadOlder = useCallback(() => {
     if (loading.current || more == null || !current) return;
@@ -586,7 +598,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         if (read !== reading.current) return;
         loading.current = false;
         readAhead.current.delete(at);
-        anchor.current = { kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 };
+        anchor.current = keptAt(el);
         setItems((old) => [...p.items, ...old]);
         placeBefore(p.before);
       })
@@ -603,7 +615,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
       if (loading.current || pages.length === 0 || pages[0].at !== shownBefore.current) return false;
       const el = scroller.current;
       for (const { at } of pages) readAhead.current.delete(at);
-      anchor.current = { kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 };
+      anchor.current = keptAt(el);
       setItems((old) => [...[...pages].reverse().flatMap((p) => p.page.items), ...old]);
       placeBefore(pages[pages.length - 1].page.before);
       return true;

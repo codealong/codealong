@@ -26,6 +26,48 @@ const item = (cursor: number, kind: TranscriptItem['kind'], text: string, extra:
   ...extra,
 });
 
+describe('a conversation you come back to', () => {
+  const s = session({ key: 'claude:claude:back', status: 'idle', live: true });
+  const show = async () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    const atOnce = host.textContent ?? '';
+    for (let i = 0; i < 4; i++) await settle();
+    return {
+      host,
+      atOnce,
+      close: () => {
+        act(() => root.unmount());
+        host.remove();
+      },
+    };
+  };
+
+  it('is there at once as it was, and then as its record has it now, its rows the ones it had', async () => {
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 30 }));
+    engine.answer('session_stream', () => null);
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the build.'), item(10, 'agent', 'It passes.')], before: null, after: 20 }));
+    const first = await show();
+    expect(first.atOnce).not.toContain('It passes.');
+    expect(first.host.textContent).toContain('It passes.');
+    first.close();
+    let land: (p: TranscriptPage) => void = () => {};
+    engine.answer('session_page', () => new Promise<TranscriptPage>((r) => (land = r)));
+    const again = await show();
+    expect(again.atOnce).toContain('It passes.');
+    expect(again.host.querySelector('.ca-reading')).toBeNull();
+    const row = again.host.querySelector('.is-agent');
+    await act(async () => land({ items: [item(10, 'agent', 'It passes.'), item(20, 'you', 'Deploy it.'), item(30, 'agent', 'It’s deployed.')], before: 10, after: 40 }));
+    for (let i = 0; i < 4; i++) await settle();
+    // What came before the page read now is kept too: nothing goes as it lands.
+    expect(again.host.querySelectorAll('.ca-thread-said')).toHaveLength(4);
+    expect(again.host.textContent).toContain('It’s deployed.');
+    expect(again.host.querySelector('.is-agent')).toBe(row);
+    again.close();
+  });
+});
+
 describe('SessionThread orchestrator loading and pinned prompt', () => {
   it('loads all quiet pages automatically and never pins a folded schedule start over the note', async () => {
     const schedulePrompt = 'You’re Codealong’s orchestrator.\n\nThis comes from the schedule “Codealong orchestrator”: run for “iOS parity”.';

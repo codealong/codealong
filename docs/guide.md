@@ -1274,6 +1274,9 @@ final reply, with approvals, questions, errors, artifacts and sent files. ⌘F f
 hidden and opens it while it matches. The notch, the peek, a kept session and the waiting window
 follow the setting too.
 
+A conversation you come back to is there at once, as this window last showed it, and what's new
+since comes in after it: a window keeps the last eight it showed, but none a teammate shares.
+
 #### Replies as they're written
 
 A session's record has a reply only once the agent has written all of it, so the panel would show
