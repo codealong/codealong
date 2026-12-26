@@ -8,8 +8,9 @@ import { baseMs, movesHere } from '../motion';
 const sliding = new WeakMap<Element, Animation[]>();
 
 /** Has what's sliding in `view` be where it's going, and says how far it still had to go. Before
- *  the view is measured: rows still below their places make what it scrolls that much taller. */
-function cut(view: Element): number {
+ *  the view is measured: rows still below their places make what it scrolls that much taller, so
+ *  one scrolled near its end part way through a slide would seem further from it than it is. */
+export function cutSlide(view: Element): number {
   const runs = sliding.get(view);
   if (!runs) return 0;
   sliding.delete(view);
@@ -19,11 +20,19 @@ function cut(view: Element): number {
   return left;
 }
 
+/** Where `view` was last put at its end (`endAt`), as its scroll is heard, while it hasn't moved from
+ *  there: none once it has, when what was sliding rests, for it to be measured. */
+export function stillAt(view: Element, endAt: number | null): number | null {
+  if (endAt !== null && Math.abs(view.scrollTop - endAt) < 1) return endAt;
+  cutSlide(view);
+  return null;
+}
+
 /** Puts `view` at its end. With `slides`, what's in view slides up by as far as that went, on top
  *  of what was left of a slide under way, which goes on either way; what went further than you
  *  could follow is just there. `rested` is called once a slide is over. */
 export function goToEnd(view: HTMLElement, slides: boolean, rested: () => void): void {
-  const left = cut(view);
+  const left = cutSlide(view);
   const was = view.scrollTop;
   view.scrollTop = view.scrollHeight;
   const from = left + (slides ? view.scrollTop - was : 0);
