@@ -399,6 +399,29 @@ fn reader(board: &Board, a: &AccountCfg) -> Reader {
     Reader { account: a.name.clone(), qualifies: crate::start::qualifies_on(Some(board), a, util::now_ms()) }
 }
 
+/// Like `called`, also resolving an archived session that can be taken back up (not a moved-away
+/// stub or a bot's archived session) so `plan` and `start` can call it and unarchive on connect.
+fn called_in<'a>(board: &'a Board, archived: &'a crate::archived::ArchivedIndex, with: &str) -> Result<(Option<(&'a Lane, &'a Session)>, Option<&'a crate::bots::Item>)> {
+    let of_bot = |id: &str| board.bots.iter().find(|i| i.bot.id == id);
+    if let Some(item) = with.strip_prefix(crate::bots::PREFIX).and_then(of_bot) {
+        return Ok((item.session.as_deref().and_then(|key| board.session(key)), Some(item)));
+    }
+    if let Some((lane, session)) = board.session(with).filter(|(_, s)| !s.archived) {
+        let item = session.bot.as_ref().filter(|b| b.current).and_then(|b| of_bot(&b.id));
+        return Ok((Some((lane, session)), item));
+    }
+    let Some((lane, session)) = board.session(with).or_else(|| archived.get(with)) else {
+        return Ok((None, None));
+    };
+    if session.moved_to.is_some() {
+        bail!("{} moved to another session: call that one instead.", send::quoted(&session.title));
+    }
+    if session.bot.is_some() || crate::bots::gone_on_from_in(board, archived, with).is_some() {
+        bail!("{} is an archived session of a bot: call the bot instead.", send::quoted(&session.title));
+    }
+    Ok((Some((lane, session)), None))
+}
+
 /// Whether the voice of `a` may have what's said on a call with a session on `account`, or with
 /// `bot`, or both: inside every boundary group that keeps them (boundary.rs). A bot is kept by
 /// where it starts and where its sessions ran (`bots::kept_out`), whether or not it has one now.
@@ -438,8 +461,9 @@ fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Opt
     picked.and_then(|name| cfg.accounts.iter().find(|a| a.name == name)).ok_or_else(|| anyhow!("No account with a voice has room left in its limits just now."))
 }
 
-/// Who a call to `with` would be with, and on whose voice, or why there can't be one.
-pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
+/// Who a call to `with` would be with, and on whose voice, or why there can't be one, looking up
+/// archived sessions as well without unarchiving them.
+fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, with: &str) -> Result<Plan> {
     listen::turned_on(cfg)?;
     // Its window is WebKit's on macOS; the one on Linux isn't built with WebRTC everywhere.
     if crate::os::current() != crate::os::Os::MacOs {
@@ -448,7 +472,7 @@ pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
     if crate::peerfeed::split_remote(with).is_some() {
         bail!("That session is on another Mac: call it from there.");
     }
-    let (found, bot) = called(board, with);
+    let (found, bot) = called_in(board, archived, with)?;
     if found.is_none() && bot.is_none() {
         bail!("That session isn't on the board any more.");
     }
@@ -466,23 +490,30 @@ pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
     })
 }
 
+/// Who a call to `with` would be with, and on whose voice, or why there can't be one.
+pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
+    plan_in(board, &crate::archived::ArchivedIndex::from_board(board), cfg, with)
+}
+
 /// `plan`, on the board and the settings as they are.
 pub fn plan_here(engine: &Handle, with: &str) -> Result<Plan> {
-    plan(&engine.board(), &*config::current()?, with)
+    let (board, archived) = engine.snapshot();
+    plan_in(&board, &archived, &*config::current()?, with)
 }
 
 /// What the voice of `account` is told as the call `plan` describes begins (`prompt`).
-fn opening(board: &Board, cfg: &Config, plan: &Plan, account: &AccountCfg) -> String {
-    let (found, bot) = called(board, &plan.with);
-    prompt(&plan.name, &stands::of(board, cfg, &config::support_dir(), &reader(board, account), found, bot, util::now_ms()))
+fn opening_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, plan: &Plan, account: &AccountCfg) -> String {
+    let (found, bot) = called_in(board, archived, &plan.with).unwrap_or((None, None));
+    prompt(&plan.name, &stands::of(board, archived, cfg, &config::support_dir(), &reader(board, account), found, bot, util::now_ms()))
 }
 
 /// Who a call to `with` would be with, and what its voice would be told, calling nobody
 /// (snapshot.rs `--call-plan`).
 pub fn rehearse(board: &Board, cfg: &Config, with: &str) -> Result<(Plan, String)> {
-    let plan = plan(board, cfg, with)?;
+    let archived = crate::archived::ArchivedIndex::from_board(board);
+    let plan = plan_in(board, &archived, cfg, with)?;
     let account = cfg.accounts.iter().find(|a| a.name == plan.account).ok_or_else(|| anyhow!("There's no account named {}.", plan.account))?;
-    let told = opening(board, cfg, &plan, account);
+    let told = opening_in(board, &archived, cfg, &plan, account);
     Ok((plan, told))
 }
 
@@ -573,14 +604,24 @@ fn with_call<R>(id: &str, f: impl FnOnce(&mut Call) -> R) -> Option<R> {
     Some(out)
 }
 
-/// Calls `with`, from the window whose WebRTC offer `offer` is: the answer to it, once the voice
-/// is there. One call at a time.
-pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
-    let cfg = config::current()?;
-    let board = engine.board();
-    let plan = plan(&board, &cfg, with)?;
+/// Plans, dials, and connects a call to `with`. If `with` was archived, takes it out of the
+/// archive once dialing succeeds and before the call transitions to live so a failed dial or a
+/// call ended before it connects leaves the session archived, while `going` finds it active on the
+/// board immediately.
+fn dial_and_connect(
+    engine: &Handle,
+    cfg: &Config,
+    with: &str,
+    offer: &str,
+    dial: impl FnOnce(&AccountCfg, Dial, Box<dyn Fn(Heard) + Send + Sync>) -> Result<(Arc<dyn Line>, String)>,
+    unarchive: impl FnOnce(&str) -> Result<()>,
+) -> Result<Answered> {
+    let (board, archived) = engine.snapshot();
+    let plan = plan_in(&board, &archived, cfg, with)?;
+    let (found, _) = called_in(&board, &archived, &plan.with)?;
+    let was_archived = found.is_some_and(|(_, s)| s.archived);
+    let before = found.and_then(|(_, s)| s.reply_tail.clone());
     let account = cfg.accounts.iter().find(|a| a.name == plan.account).ok_or_else(|| anyhow!("There's no account named {}.", plan.account))?;
-    let voice = crate::harness::of(account).ok_or_else(|| anyhow!("{} has no voice.", plan.account))?;
     let now = util::now_ms();
     let id = util::base36(now as u64);
     {
@@ -589,7 +630,6 @@ pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
             bail!("You're on a call with {} already.", on.plan.name);
         }
         // What they said last was said before this, and isn't read out.
-        let before = called(&board, &plan.with).0.and_then(|(_, s)| s.reply_tail.clone());
         let talk = Talk { said_at: now, reply: Some(before), ..Talk::default() };
         *state = Some(Call { id: id.clone(), plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now });
     }
@@ -599,14 +639,29 @@ pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
             with_call(&id, |c| c.talk.hear(heard, util::now_ms()));
         }
     };
-    let dialed = voice.dial(account, &Dial { offer: offer.to_string(), prompt: opening(&board, &cfg, &plan, account) }, Box::new(on));
-    let (line, sdp) = match dialed {
-        Ok((line, sdp)) => (Arc::<dyn Line>::from(line), sdp),
+    let (line, sdp) = match dial(account, Dial { offer: offer.to_string(), prompt: opening_in(&board, &archived, cfg, &plan, account) }, Box::new(on)) {
+        Ok(connected) => connected,
         Err(e) => {
             end(&id, None);
             return Err(e);
         }
     };
+    if was_archived {
+        if state().as_ref().is_none_or(|c| c.id != id) {
+            line.hang_up();
+            bail!("The call was ended before it began.");
+        }
+        if let Err(e) = unarchive(&plan.with) {
+            line.hang_up();
+            end(&id, None);
+            return Err(e);
+        }
+        if engine.board().session(&plan.with).is_none_or(|(_, s)| s.archived) {
+            line.hang_up();
+            end(&id, None);
+            bail!("That session isn't on the board any more.");
+        }
+    }
     let Some(call) = with_call(&id, |c| {
         c.line = Some(line.clone());
         c.alive_at = util::now_ms();
@@ -616,11 +671,35 @@ pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
         line.hang_up();
         bail!("The call was ended before it began.");
     };
+    Ok(Answered { sdp, call })
+}
+
+/// Calls `with`, from the window whose WebRTC offer `offer` is: the answer to it, once the voice
+/// is there. One call at a time. An archived session is unarchived once the call connects.
+pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
+    let cfg = config::current()?;
+    let answered = dial_and_connect(
+        engine,
+        &cfg,
+        with,
+        offer,
+        |account, dial, on| {
+            let voice = crate::harness::of(account).ok_or_else(|| anyhow!("{} has no voice.", account.name))?;
+            let (line, sdp) = voice.dial(account, &dial, on)?;
+            Ok((Arc::<dyn Line>::from(line), sdp))
+        },
+        |key| {
+            engine.archive(key, false)?;
+            crate::dismissed::undone(key);
+            Ok(())
+        },
+    )?;
     let engine = engine.clone();
+    let id = answered.call.id.clone();
     std::thread::Builder::new().name("codealong-call".into()).spawn(move || while going(&engine, &id) {
         std::thread::sleep(LOOK);
     })?;
-    Ok(Answered { sdp, call })
+    Ok(answered)
 }
 
 /// One look at call `id`, and what it comes to done: whether it goes on.
@@ -948,5 +1027,117 @@ mod tests {
         assert_eq!(on(cfg_with(&[]), &["claude", "codex-work"]).unwrap(), "codex-work");
         // Auto's group has a voice, and the session's boundary group has another.
         assert_eq!(on(cfg_with(&["claude", "codex-work"]), &["codex"]).unwrap(), "codex-work");
+    }
+
+    #[test]
+    fn an_archived_session_can_be_planned_and_is_unarchived_once_the_call_connects() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use crate::fixtures::{lane, session};
+
+        struct FakeLine(Arc<AtomicBool>);
+        impl Line for FakeLine {
+            fn say(&self, _text: &str) -> Result<()> { Ok(()) }
+            fn hang_up(&self) { self.0.store(true, Ordering::SeqCst); }
+        }
+
+        crate::os::as_if(crate::os::Os::MacOs, || {
+            let archived = Session { title: "Home Wireless".into(), account: "claude".into(), archived: true, reply_tail: Some("Both are done!".into()), ..session("claude:claude:home") };
+            let moved = Session { title: "Moved".into(), account: "claude".into(), archived: true, moved_to: Some("claude:claude:copy".into()), ..session("claude:claude:moved") };
+            let old_bot = Session {
+                title: "Bot 1".into(),
+                account: "claude".into(),
+                archived: true,
+                bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), n: 1, current: false, ..Default::default() }),
+                ..session("claude:claude:bot1")
+            };
+            let done_bot_kept = Session { title: "Bot 2".into(), account: "claude".into(), archived: true, ..session("claude:claude:bot2") };
+            let board = Board {
+                lanes: vec![lane("/r", vec![archived, moved, old_bot, done_bot_kept])],
+                bots: vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-2".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() }, kept: Some("claude:claude:bot2".into()), ..Default::default() }],
+                ..Board::default()
+            };
+            let engine = Handle::for_tests_extracted(board);
+            let cfg = cfg_with(&[]);
+
+            // Planning resolves the archived session (enforcing boundaries) without unarchiving it.
+            let (b, a) = engine.snapshot();
+            let planned = plan_in(&b, &a, &cfg, "claude:claude:home").unwrap();
+            assert_eq!((planned.with.as_str(), planned.name.as_str(), planned.bot), ("claude:claude:home", "Home Wireless", false));
+            assert!(plan_in(&b, &a, &cfg_with(&["claude"]), "claude:claude:home").unwrap_err().to_string().contains("boundary group"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:moved").unwrap_err().to_string().contains("moved to another session"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot1").unwrap_err().to_string().contains("archived session of a bot"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot2").unwrap_err().to_string().contains("archived session of a bot"));
+            assert!(engine.snapshot().1.contains("claude:claude:home"), "plan never unarchives");
+
+            // A failed dial leaves the archived session untouched.
+            let mut unarchived = Vec::<String>::new();
+            let err = dial_and_connect(
+                &engine,
+                &cfg,
+                "claude:claude:home",
+                "offer",
+                |_, _, _| bail!("dial refused"),
+                |k| {
+                    unarchived.push(k.to_string());
+                    engine.archive(k, false).map(|_| ())
+                },
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("dial refused"));
+            assert!(unarchived.is_empty());
+            assert!(engine.snapshot().1.contains("claude:claude:home"));
+
+            // Hanging up while dialing also leaves the archived session untouched and hangs up the line.
+            let hung_up = Arc::new(AtomicBool::new(false));
+            let err = dial_and_connect(
+                &engine,
+                &cfg,
+                "claude:claude:home",
+                "offer",
+                |_, _, _| {
+                    let id = state().as_ref().unwrap().id.clone();
+                    end(&id, None);
+                    Ok((Arc::new(FakeLine(hung_up.clone())), "answer".into()))
+                },
+                |k| {
+                    unarchived.push(k.to_string());
+                    engine.archive(k, false).map(|_| ())
+                },
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("ended before it began"));
+            assert!(hung_up.load(Ordering::SeqCst));
+            assert!(unarchived.is_empty());
+            assert!(engine.snapshot().1.contains("claude:claude:home"));
+
+            // Once dialing connects, the voice starts with the archived session's context, the
+            // session is unarchived, and its prior reply_tail is captured so what it said before
+            // the call isn't read out.
+            let connected_hung_up = Arc::new(AtomicBool::new(false));
+            let mut opening_prompt = String::new();
+            let answered = dial_and_connect(
+                &engine,
+                &cfg,
+                "claude:claude:home",
+                "offer",
+                |_, dial, _| {
+                    opening_prompt = dial.prompt;
+                    Ok((Arc::new(FakeLine(connected_hung_up.clone())), "answer".into()))
+                },
+                |k| {
+                    unarchived.push(k.to_string());
+                    engine.archive(k, false).map(|_| ())
+                },
+            )
+            .unwrap();
+            assert!(opening_prompt.contains("Home Wireless") && opening_prompt.contains("Both are done!"), "{opening_prompt}");
+            assert_eq!(unarchived, vec!["claude:claude:home"]);
+            assert!(engine.board().session("claude:claude:home").is_some_and(|(_, s)| !s.archived));
+            assert!(!engine.snapshot().1.contains("claude:claude:home"));
+            let before = with_call(&answered.call.id, |c| c.talk.reply.clone()).flatten();
+            assert_eq!(before, Some(Some("Both are done!".into())));
+            end(&answered.call.id, None);
+            assert!(connected_hung_up.load(Ordering::SeqCst));
+        });
     }
 }

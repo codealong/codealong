@@ -833,10 +833,11 @@ const SESSION_MENU = [
   ['delete'],
 ] as const;
 
-/** Whether a session can be called from here: one on this Mac that isn't put away or some session's
- *  helper, while voice is turned on. */
-export function canCall(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper'>): boolean {
-  return voiceNow().on && !s.key.startsWith('@') && !s.archived && !s.visitor && !s.helper;
+/** Whether a session can be called from here: one on this Mac that isn't a teammate's, some
+ *  session's helper, moved away, or a bot's archived session, while voice is turned on. Any other
+ *  archived session is unarchived as the call starts. */
+export function canCall(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper' | 'movedTo' | 'bot'>): boolean {
+  return voiceNow().on && !s.key.startsWith('@') && !s.visitor && !s.helper && !s.movedTo && !(s.archived && s.bot);
 }
 
 /** Calls a session, or the bot whose stand-in it is, in the call window. */
@@ -845,15 +846,16 @@ export function callItem(s: Parameters<typeof canCall>[0], report: Pick<Report, 
   return { label: 'Call', run: () => void openCall(s.key).catch((e: unknown) => report.error(errorText(e))) };
 }
 
-/** A session's Listen…, or Stop listening while it hears: for one that isn't put away or some
- *  session's helper, while voice is turned on (listening.ts, from the board). One on another of
- *  your Macs listens with this Mac's ear, where you are (the engine's farear.rs): the board here
- *  lists its listening under its key too, so it shows as hearing, and Stop listening stops this
- *  Mac hearing at once. */
+/** A session's Listen…, or Stop listening while it hears: for one that isn't a teammate's, some
+ *  session's helper, moved away, or a bot's archived session, while voice is turned on
+ *  (listening.ts, from the board). Any other archived session is unarchived as it starts
+ *  listening. One on another of your Macs listens with this Mac's ear, where you are (the
+ *  engine's farear.rs): the board here lists its listening under its key too, so it shows as
+ *  hearing, and Stop listening stops this Mac hearing at once. */
 function listenItem(lane: Lane, s: Session, report: Report): MenuAction | undefined {
   const voice = voiceNow();
   if (voice.listenings[s.key]) return { label: 'Stop listening', run: () => void stopListening(s.key).catch((e: unknown) => report.error(errorText(e))) };
-  if (!voice.on || s.archived || s.visitor || s.helper) return undefined;
+  if (!voice.on || s.visitor || s.helper || s.movedTo || (s.archived && s.bot)) return undefined;
   return { label: 'Listen…', run: () => askToListen({ key: s.key, title: s.title, laneId: lane.id }) };
 }
 

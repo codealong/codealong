@@ -341,22 +341,33 @@ describe('sessionMenu', () => {
       voice(true);
       expect(call(session())?.label).toBe('Call');
       expect(labels(sessionMenu(lane(), session(), base))).toContain('Call');
+      // An archived session is unarchived as the call starts, except a moved-away stub or a bot's.
+      expect(call(session({ archived: true }))?.label).toBe('Call');
+      expect(call(session({ archived: true, movedTo: 'claude:c:copy' }))).toBeUndefined();
+      expect(call(session({ archived: true, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))).toBeUndefined();
+      // A bot's stand-in (not archived) is still callable.
+      expect(call(session({ key: 'bot:b-1', archived: false, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))?.label).toBe('Call');
       // The microphone is here, and the call is run where its session is.
       expect(call(session({ key: '@mini:claude:c:1' }))).toBeUndefined();
-      expect(call(session({ archived: true }))).toBeUndefined();
+      expect(call(session({ helper: { parent: 'claude:c:boss', report: false } }))).toBeUndefined();
       expect(call(session({ visitor: 'Dana' }))).toBeUndefined();
     } finally {
       noteVoice({});
     }
   });
 
-  it('has a session on another Mac listen with this Mac’s ear, and stops it hearing', () => {
+  it('has a local or remote session listen, including archived ones, and stops it hearing', () => {
     const remote = lane({ id: '@mini:/r/api', device: { short: 'mini', name: 'Mini' } as Lane['device'] });
     const there = session({ key: '@mini:claude:c:1' });
     const voice = (listenings: Record<string, ListeningGlance>) => noteVoice({ experimental: { boards: false, voice: true }, listenings });
     try {
       voice({});
+      expect(labels(sessionMenu(lane(), session({ archived: true }), base))).toContain('Listen…');
+      expect(labels(sessionMenu(lane(), session({ archived: true, movedTo: 'claude:c:copy' }), base))).not.toContain('Listen…');
+      expect(labels(sessionMenu(lane(), session({ archived: true, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }), base))).not.toContain('Listen…');
+      expect(labels(sessionMenu(lane(), session({ helper: { parent: 'claude:c:boss', report: false } }), base))).not.toContain('Listen…');
       expect(labels(sessionMenu(remote, there, base))).toContain('Listen…');
+      expect(labels(sessionMenu(remote, { ...there, archived: true }, base))).toContain('Listen…');
       // Hearing with this Mac's ear, the board here lists it under the key it has here (the
       // engine's farear.rs), so its menu stops it.
       voice({ [there.key]: { id: 'l1', startedAt: 1, role: 'notes', mic: true, playback: true, transcript: '', notes: '', cueAt: 0 } as ListeningGlance });
