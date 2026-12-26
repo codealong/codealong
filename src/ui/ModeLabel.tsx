@@ -55,25 +55,69 @@ export function nextMode(modes: SessionMode[], mode: SessionMode | undefined): S
   return switchable[(at + 1) % switchable.length];
 }
 
+/** Codealong's per-session Accept all override passed into `ModeMenu` for hosted sessions. */
+export interface ModeAcceptAll {
+  on: boolean;
+  onToggle: () => void;
+}
+
+const ACCEPT_ALL_ON_TITLE = 'Codealong is automatically allowing tool-call permission prompts for this session (plans, questions and links still ask). Click to turn off.';
+const ACCEPT_ALL_OFF_TITLE = 'Dangerously accept all: have Codealong automatically allow tool-call permission prompts for this session (plans, questions and links still ask).';
+
+/** Accept all switch rendered in `ModeMenu`'s foot for hosted sessions. */
+function AcceptAllFoot({ on, disabled, onToggle }: { on: boolean; disabled: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      disabled={disabled}
+      className={cx('ca-mode-acceptall', on && 'is-on')}
+      title={on ? ACCEPT_ALL_ON_TITLE : ACCEPT_ALL_OFF_TITLE}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onToggle}
+    >
+      <Icon name="bolt" size={14} />
+      <span className="ca-mode-acceptall-text">
+        <span className="ca-mode-acceptall-title">Accept all</span>
+        <span className="ca-mode-acceptall-detail">Allows tool calls; plans and questions still ask.</span>
+      </span>
+      <span className={cx('ca-switch', on && 'is-on')} aria-hidden="true" />
+    </button>
+  );
+}
+
 /** The mode a session Codealong runs is in, as a chip in its box's foot that opens the modes its
- *  agent offers it (`modes`); picking one switches it (send.rs `switch_mode`). */
-export function ModeMenu({ mode, modes, disabled, onPick, onDone }: { mode: SessionMode | undefined; modes: SessionMode[]; disabled: boolean; onPick: (id: string) => void; onDone: () => void }) {
+ *  agent offers it (`modes`); picking one switches it (send.rs `switch_mode`). For hosted
+ *  sessions (`acceptAll`), Codealong's per-session Accept all setting lives in the menu's foot so
+ *  it doesn't take extra space in the composer footer; while on, the mode chip turns alert-tinted. */
+export function ModeMenu({ mode, modes, acceptAll, disabled, onPick, onDone }: { mode: SessionMode | undefined; modes: SessionMode[]; acceptAll?: ModeAcceptAll; disabled: boolean; onPick: (id: string) => void; onDone: () => void }) {
   const options = modes
     .filter((m) => m.id)
     // Checked as the model menu's lines are (StartControls.tsx `agentLine`).
     .map((m) => ({ id: m.id!, text: `${m.label} ${m.detail}`, label: m.label, detail: m.detail, lead: <span className="ca-picker-check">{m.id === mode?.id ? <Icon name="check" size={14} /> : null}</span> }));
   const next = nextMode(modes, mode);
+  const modeLabel = mode ? (mode.expected ? <span className="ca-mode-expected">{mode.label}</span> : mode.label) : null;
+  const acceptOn = !!acceptAll?.on;
+  const label = acceptOn ? (modeLabel ? <>{modeLabel} · Accepting all</> : 'Accepting all') : (modeLabel ?? 'Mode');
+  const titleParts = [
+    acceptOn ? 'Accept all is on (tool-call prompts are allowed automatically).' : '',
+    mode ? modeSaid(mode) : '',
+    keysIn(`Switch it${next ? ` (⇧⇥: ${next.label})` : ''}`),
+  ].filter(Boolean);
   return (
     <BoxMenu
       kind="mode"
       sections={[{ key: 'modes', options }]}
       value={mode?.id ?? null}
-      icon={mode ? iconOf(mode) : 'shield'}
+      icon={acceptOn ? 'bolt' : mode ? iconOf(mode) : 'shield'}
       iconSize={11}
-      label={mode?.expected ? <span className="ca-mode-expected">{mode.label}</span> : (mode?.label ?? 'Mode')}
-      title={`${mode ? `${modeSaid(mode)} ` : ''}${keysIn(`Switch it${next ? ` (⇧⇥: ${next.label})` : ''}`)}`}
+      chipClassName={acceptOn ? 'is-acceptall' : undefined}
+      label={label}
+      title={titleParts.join(' ')}
       disabled={disabled}
       placeholder="Mode"
+      foot={acceptAll ? <AcceptAllFoot on={acceptAll.on} disabled={disabled} onToggle={acceptAll.onToggle} /> : undefined}
       onPick={(id) => {
         if (id !== mode?.id) onPick(id);
       }}
@@ -82,11 +126,8 @@ export function ModeMenu({ mode, modes, disabled, onPick, onDone }: { mode: Sess
   );
 }
 
-const ACCEPT_ALL_ON_TITLE = 'Codealong is automatically allowing tool-call permission prompts for this session (plans, questions and links still ask). Click to turn off.';
-const ACCEPT_ALL_OFF_TITLE = 'Dangerously accept all: have Codealong automatically allow tool-call permission prompts for this session (plans, questions and links still ask).';
-
-/** Per-session toggle layered beside a hosted session's mode chip: turns Codealong's automatic
- *  acceptance of tool-call permission requests on or off without altering the harness's own mode. */
+/** Fallback per-session Accept all toggle for hosted sessions without a switchable mode menu
+ *  (e.g. unloaded sessions or harnesses with no mode picker). */
 export function AcceptAllToggle({ on, disabled, onToggle }: { on: boolean; disabled: boolean; onToggle: () => void }) {
   return (
     <button
@@ -127,15 +168,19 @@ export function ModeControls({
   const [acceptAllPicked, setAcceptAllPicked] = useState<boolean | null>(null);
   useEffect(() => setAcceptAllPicked(null), [session.key, session.acceptAll]);
   const acceptAllOn = acceptAllPicked ?? !!session.acceptAll;
+  const canAcceptAll = !!session.hosted && !session.bot?.asksFirst;
   const toggleAcceptAll = () => {
     const next = !acceptAllOn;
     setAcceptAllPicked(next);
     onSwitch(setSessionAcceptAll(session.key, next), () => setAcceptAllPicked(null));
   };
+  if (switchesMode) {
+    return <ModeMenu mode={mode} modes={modes} acceptAll={canAcceptAll ? { on: acceptAllOn, onToggle: toggleAcceptAll } : undefined} disabled={disabled} onPick={onPickMode} onDone={onDone} />;
+  }
   return (
     <>
-      {switchesMode ? <ModeMenu mode={mode} modes={modes} disabled={disabled} onPick={onPickMode} onDone={onDone} /> : session.live && session.mode && <ModeLabel mode={session.mode} small />}
-      {!!session.hosted && !session.bot?.asksFirst && <AcceptAllToggle on={acceptAllOn} disabled={disabled} onToggle={toggleAcceptAll} />}
+      {session.live && session.mode && <ModeLabel mode={session.mode} small />}
+      {canAcceptAll && <AcceptAllToggle on={acceptAllOn} disabled={disabled} onToggle={toggleAcceptAll} />}
     </>
   );
 }

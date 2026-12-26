@@ -57,6 +57,29 @@
   background: transparent;
   color: var(--ink-3);
 }
+/* While Accept all is active, the mode chip itself turns into an alert-tinted pill so a session
+   running without prompts stands out unmistakably without taking a second chip in the footer. */
+.ca-modemenu-chip.is-acceptall {
+  background: var(--alert-tint);
+  color: var(--alert);
+}
+.ca-modemenu-chip.is-acceptall > .ca-icon {
+  color: var(--alert);
+}
+.ca-modemenu-chip.is-acceptall:hover,
+.ca-modemenu-chip.is-acceptall[aria-expanded='true'] {
+  background: var(--alert-tint);
+  color: var(--alert);
+  box-shadow: inset 0 0 0 1px var(--alert);
+}
+.ca-modemenu-chip.is-acceptall:disabled {
+  opacity: 0.6;
+}
+.ca-modemenu-chip.is-acceptall:disabled:hover {
+  background: var(--alert-tint);
+  color: var(--alert);
+  box-shadow: none;
+}
 .ca-modemenu .ca-picker.is-up {
   top: auto;
   right: auto;
@@ -65,9 +88,68 @@
   width: min(360px, 100%);
   max-height: min(360px, var(--ca-menu-room, 60vh));
 }
-/* Codealong's per-session auto-accept toggle beside the mode chip (`AcceptAllToggle`) and
-   read-only badge (`AcceptAllBadge`): quiet like the mode chip while off, alert-tinted pill
-   when active so a session running without prompts stands out unmistakably. */
+/* Codealong's per-session Accept all switch inside the mode menu's foot (`ModeMenu`): lines up
+   with the mode options above (icon column at 12px from the menu edge, stacked label + caption,
+   switch at the right). */
+.ca-mode-acceptall {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: -4px -8px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-body);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-mode-acceptall > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-mode-acceptall-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.ca-mode-acceptall-title {
+  color: inherit;
+}
+.ca-mode-acceptall-detail {
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-mode-acceptall:hover {
+  background: var(--surface-hover);
+}
+.ca-mode-acceptall:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-mode-acceptall.is-on > .ca-icon {
+  color: var(--alert);
+}
+.ca-mode-acceptall.is-on .ca-mode-acceptall-title {
+  font: var(--type-heading-sm);
+  color: var(--alert);
+}
+.ca-mode-acceptall.is-on .ca-switch.is-on {
+  background: var(--alert);
+}
+.ca-mode-acceptall:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.ca-mode-acceptall:disabled:hover {
+  background: transparent;
+}
+/* Fallback standalone Accept all toggle when a hosted session has no mode menu (`AcceptAllToggle`)
+   and read-only badge (`AcceptAllBadge`). */
 .ca-acceptall {
   display: inline-flex;
   align-items: center;
