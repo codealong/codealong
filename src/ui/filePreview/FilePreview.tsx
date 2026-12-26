@@ -86,7 +86,7 @@ export function FilePreview({ ask, from, device, presented, onClose }: FilePrevi
   const list = file.stage.kind === 'folder' ? file.stage.list : null;
   useEffect(() => {
     if (list) keep(shown.at, list);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only cache a newly read folder list; shown.at matches the list that just resolved
   }, [list]);
 
   const rows = useMemo(() => listedRows(bundles, lists, open), [bundles, lists, open]);

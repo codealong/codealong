@@ -355,7 +355,7 @@ const engine = Object.fromEntries(Object.entries(rust).filter(([path]) => !tests
  *  quotes hold blanked, and each run of space one space, so how it's laid out changes nothing. */
 const code = (text: string) => rustRead(untested(text), false).replace(/\s+/g, ' ');
 
-/** The engine's module a file is part of: `src-tauri/src/board` for board.rs and board/prs.rs. */
+/** The engine's module a file is part of: `src-tauri/crates/engine/src/board` for board.rs and board/prs.rs. */
 const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/(?:types\/)?|crates\/[^/]+\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
 
 /** A harness named: one of the enum's variants, not something of the enum's own
