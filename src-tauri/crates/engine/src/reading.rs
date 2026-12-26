@@ -29,10 +29,12 @@ struct Grew<'a> {
     key: &'a str,
 }
 
-/// A conversation being read: the files its record is in, and when it was last read and its files
-/// last looked for.
+/// A conversation being read: the files its record is in, the session whose record it goes on from
+/// while it has none of its own (`Session::continues`), and when it was last read and its files last
+/// looked for.
 struct Open {
     files: Vec<PathBuf>,
+    continues: Option<String>,
     read: i64,
     looked: i64,
 }
@@ -42,17 +44,18 @@ struct Reading(HashMap<String, Open>);
 
 impl Reading {
     /// Notes a read of the session `key`: whether its record's files are to be looked for. They are
-    /// again as it's read from its end (`anew`), as a window does when a copy that went on from
-    /// another session's record begins its own, and once a file of it has gone.
-    fn read(&mut self, key: &str, anew: bool, now: i64) -> bool {
+    /// again once a copy that went on from another session's record (`continues`) begins its own,
+    /// and, every so often, where there's none yet or it has gone.
+    fn read(&mut self, key: &str, continues: Option<&str>, now: i64) -> bool {
         self.0.retain(|_, o| now - o.read < KEPT_MS);
-        let o = self.0.entry(key.to_string()).or_insert(Open { files: Vec::new(), read: now, looked: i64::MIN / 2 });
+        let o = self.0.entry(key.to_string()).or_insert(Open { files: Vec::new(), continues: None, read: now, looked: i64::MIN / 2 });
         o.read = now;
-        let look = anew || (now - o.looked >= LOOK_AGAIN_MS && !o.files.first().is_some_and(|f| f.is_file()));
-        if look {
-            o.looked = now;
+        let another = o.continues.as_deref() != continues;
+        if !another && now - o.looked < LOOK_AGAIN_MS {
+            return false;
         }
-        look
+        (o.looked, o.continues) = (now, continues.map(String::from));
+        another || !o.files.first().is_some_and(|f| f.is_file())
     }
 
     fn found(&mut self, key: &str, files: Vec<PathBuf>) {
@@ -73,11 +76,11 @@ fn reading<T>(f: impl FnOnce(&mut Reading) -> T) -> Option<T> {
     READING.lock().ok().map(|mut r| f(r.get_or_insert_default()))
 }
 
-/// A window read the conversation of `key`, a session on this device, from its end (`anew`) or what's
-/// new in it. Its record's files are found off its read's thread: a harness can walk its folders
-/// for them.
-pub(crate) fn note(engine: &Handle, key: &str, anew: bool) {
-    if reading(|r| r.read(key, anew, crate::util::now_ms())) != Some(true) {
+/// A window read the conversation of `key`, a session on this device that goes on from the record of
+/// the session `continues` until it has its own. Its record's files are found off its read's thread:
+/// a harness can walk its folders for them.
+pub(crate) fn note(engine: &Handle, key: &str, continues: Option<&str>) {
+    if reading(|r| r.read(key, continues, crate::util::now_ms())) != Some(true) {
         return;
     }
     let (engine, key) = (engine.clone(), key.to_string());
@@ -130,16 +133,16 @@ mod tests {
         let dir = crate::store::test_dir("reading-known");
         let (a, b) = (record(&dir, "a.jsonl"), record(&dir, "b.jsonl"));
         let mut r = Reading::default();
-        assert!(r.read("claude:atlas:a", true, T), "its files are to be found");
-        assert!(!r.read("claude:atlas:a", false, T + 10), "which one read is on already");
+        assert!(r.read("claude:atlas:a", None, T), "its files are to be found");
+        assert!(!r.read("claude:atlas:a", None, T + 10), "which one read is on already");
         r.found("claude:atlas:a", vec![a.clone(), dir.join("real/a.jsonl")]);
-        r.read("claude:atlas:b", true, T);
+        r.read("claude:atlas:b", None, T);
         r.found("claude:atlas:b", vec![b]);
         assert_eq!(r.grown(&[dir.join("x"), dir.join("real/a.jsonl")], T + 20), ["claude:atlas:a"]);
         assert!(r.grown(&[dir.join("c.jsonl")], T + 20).is_empty());
         // One nobody reads any more isn't told of, and goes with the next read of another.
         assert!(r.grown(&[a], T + 10 + KEPT_MS).is_empty());
-        r.read("claude:atlas:b", false, T + 10 + KEPT_MS);
+        r.read("claude:atlas:b", None, T + 10 + KEPT_MS);
         assert_eq!(r.0.len(), 1);
     }
 
@@ -147,26 +150,27 @@ mod tests {
     fn a_record_that_isnt_there_yet_or_has_gone_is_looked_for_again_as_its_read_goes_on() {
         let dir = crate::store::test_dir("reading-gone");
         let mut r = Reading::default();
-        assert!(r.read("k", true, T));
+        assert!(r.read("k", None, T));
         r.found("k", Vec::new());
-        assert!(!r.read("k", false, T + LOOK_AGAIN_MS - 1));
-        assert!(r.read("k", false, T + LOOK_AGAIN_MS));
+        assert!(!r.read("k", None, T + LOOK_AGAIN_MS - 1));
+        assert!(r.read("k", None, T + LOOK_AGAIN_MS));
         let file = record(&dir, "k.jsonl");
         r.found("k", vec![file.clone()]);
-        assert!(!r.read("k", false, T + 60_000));
+        assert!(!r.read("k", None, T + 60_000));
         std::fs::remove_file(file).unwrap();
-        assert!(r.read("k", false, T + 60_001));
+        assert!(!r.read("k", None, T + 60_001), "it's looked at every so often, not at each read");
+        assert!(r.read("k", None, T + 60_000 + LOOK_AGAIN_MS));
     }
 
     #[test]
-    fn a_copy_that_begins_a_record_of_its_own_is_known_by_that_once_its_read_from_the_end() {
+    fn a_copy_that_begins_a_record_of_its_own_is_known_by_that() {
         let dir = crate::store::test_dir("reading-copy");
         let (its_parents, own) = (record(&dir, "parent.jsonl"), record(&dir, "own.jsonl"));
         let mut r = Reading::default();
-        r.read("k", true, T);
+        assert!(r.read("k", Some("claude:atlas:parent"), T));
         r.found("k", vec![its_parents.clone()]);
-        assert!(!r.read("k", false, T + 60_000));
-        assert!(r.read("k", true, T + 60_001));
+        assert!(!r.read("k", Some("claude:atlas:parent"), T + 10));
+        assert!(r.read("k", None, T + 20), "at once, however soon after it opened");
         r.found("k", vec![own.clone()]);
         assert_eq!((r.grown(&[own], T + 60_002).len(), r.grown(&[its_parents], T + 60_002).len()), (1, 0));
     }
