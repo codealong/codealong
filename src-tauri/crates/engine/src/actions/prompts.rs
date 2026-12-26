@@ -959,6 +959,14 @@ fn pass_on_yours(engine: &Handle, c: &Call, p: &params::Send) -> Result<Value, S
     }
 }
 
+/// Sends a verified window message straight to a local bot's live current session (supporting
+/// mid-turn steering and recording it in the bot's conversation via `ToBot`).
+pub(crate) fn send_live_bot(engine: &Handle, key: &str, text: String, now: bool) -> Result<api::Sent, String> {
+    let p = params::Send { text, now, ..Default::default() };
+    let call = Call { key, params: &Value::Null, from: &From::Here };
+    typed(send_prompt_as(engine, &call, p, send::Sender::You)?)
+}
+
 pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {
     let key = c.session()?;
     let support = crate::config::support_dir();

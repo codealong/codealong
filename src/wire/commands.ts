@@ -136,6 +136,7 @@ export interface ServerCommands {
   search_devices: { args: { words: Array<string> }; result: Array<DeviceFound> };
   search_text: { args: { words: Array<string>; limit?: number | null }; result: Found };
   send_agent_review: { args: { key: string }; result: void };
+  send_to_bot: { args: { id: string; text: string; now?: boolean | null }; result: Sent };
   send_to_session: { args: { key: string; text: string; now?: boolean | null; doneAfter?: boolean | null }; result: Sent };
   session_ack_returned: { args: { key: string; ids: Array<string> }; result: void };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: AnswerResult };

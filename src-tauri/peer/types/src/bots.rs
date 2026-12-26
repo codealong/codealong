@@ -359,6 +359,10 @@ pub struct BotCard {
     /// What it's named by: `security`, written `bot:security`.
     pub slug: String,
     pub name: String,
+    /// What work should be sent to this bot from the quick panel (`Bot::takes`), when set; blanked
+    /// when a boundary keeps the bot out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emoji: Option<String>,
     /// What it shows beside its name: its picture once there is one (which a device reads with
@@ -558,6 +562,7 @@ mod tests {
         let empty = BotCard { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..BotCard::default() };
         assert_eq!(serde_json::to_value(&empty).unwrap(), json!({ "id": "b-1", "slug": "security", "name": "Security" }));
         let full = BotCard {
+            takes: Some("Small UI tweaks and follow-ups".into()),
             emoji: Some("🛡️".into()),
             face: Some(Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() }),
             status: Some(BotStatusLine { line: "2 PRs wait on you".into(), at: 5, session: "claude:atlas:s1".into() }),
@@ -585,6 +590,7 @@ mod tests {
         // A question kept from before it said who asked reads as asked by none.
         assert_eq!(serde_json::from_value::<BotAsk>(json!({ "at": 7, "question": "Merge it?", "choices": [] })).unwrap().session, "");
         assert_eq!(v["face"]["picture"], "3f2a.png");
+        assert_eq!(v["takes"], "Small UI tweaks and follow-ups");
         assert_eq!(serde_json::from_value::<BotCard>(v).unwrap(), full);
         // A build from before a field leaves it out, and one after sends fields this one doesn't know.
         let older: BotCard = serde_json::from_value(json!({ "id": "b-1", "name": "Security" })).unwrap();

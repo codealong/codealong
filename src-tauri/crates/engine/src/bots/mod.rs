@@ -68,6 +68,17 @@ pub fn outgrown<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
     board.session(key).filter(|(_, s)| past_cap(s))?;
     board.bots.iter().find(|b| b.session.as_deref() == Some(key))
 }
+
+/// The bot's live current session when a user message can be sent to it directly (for mid-turn
+/// steering and immediate delivery) rather than queued through `Op::Send`. Returns `None` when
+/// the bot has no session, its session is stopped, it waits on a harness prompt (`waits_on_you`),
+/// or it has grown past `CONTEXT_CAP` (unless `now` steers into a turn already running).
+pub(crate) fn live_session<'a>(board: &'a Board, item: &'a Item, now: bool) -> Option<&'a str> {
+    let key = item.session.as_deref()?;
+    let (_, s) = board.session(key)?;
+    let can_steer_outgrown = now && crate::harness::turn_running(s);
+    (s.live && !crate::send::waits_on_you(s) && (!past_cap(s) || can_steer_outgrown)).then_some(key)
+}
 /// What a bot is named by where a session could be: `bot:security`.
 pub const PREFIX: &str = "bot:";
 const WHAT: &str = "a list of bots";
@@ -922,6 +933,7 @@ fn tidied(mut bot: Bot) -> Bot {
     };
     bot.fresh_after = bot.fresh_after.trim().to_string();
     bot.emoji = bot.emoji.trim().to_string();
+    bot.takes = bot.takes.trim().to_string();
     // The words a picture was drawn as go with it.
     bot.drawn_as = bot.drawn.and(bot.drawn_as.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_string));
     if bot.account.trim() == "auto" {
@@ -1262,6 +1274,7 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
             i.asks.clear();
             i.carried.clear();
             i.attached.clear();
+            i.bot.takes.clear();
         } else {
             i.attached.retain(|k| crate::boundary::account_of_key(k).is_none_or(|a| crate::boundary::may_read(cfg, Some(r), a)));
         }

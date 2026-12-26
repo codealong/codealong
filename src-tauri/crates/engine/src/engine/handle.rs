@@ -27,10 +27,10 @@ pub struct Handle {
     pub(super) published: Arc<RwLock<Published>>,
     /// The app's engine's `Engine::terminal_use`.
     pub(super) terminal_use: Option<Arc<Mutex<crate::stale::Uses>>>,
-    /// Your other machines' worktrees as peers.rs last handed them over (`peer_lanes`), cut to
-    /// the sessions the quick panel's routing could offer (route.rs `kept_elsewhere`): read with
-    /// the board, and never put into it.
-    pub(super) elsewhere: Arc<RwLock<Arc<Vec<Lane>>>>,
+    /// Your other machines' worktrees and bots as peers.rs last handed them over (`peer_lanes`,
+    /// `peer_bots`), cut to what the quick panel's routing could offer (`route::Elsewhere`): read
+    /// with the board, and never put into it.
+    pub(super) elsewhere: Arc<RwLock<Arc<crate::route::Elsewhere>>>,
     /// In-memory test handle (`for_tests_archiving`): skips disk/config side effects in archive
     /// and hand-over so tests don't depend on this Mac's settings.
     #[cfg(test)]
@@ -377,9 +377,9 @@ impl Handle {
         }
     }
 
-    /// Your other machines' worktrees with the sessions the quick panel's routing may offer
-    /// (`peer_lanes`), each key with `@<short>:` in front.
-    pub fn elsewhere(&self) -> Arc<Vec<Lane>> {
+    /// Your other machines' worktrees and bots with the sessions the quick panel's routing may
+    /// offer (`peer_lanes`, `peer_bots`), each key with `@<short>:` in front.
+    pub fn elsewhere(&self) -> Arc<crate::route::Elsewhere> {
         self.elsewhere.read().map(|l| Arc::clone(&l)).unwrap_or_default()
     }
 
@@ -765,9 +765,16 @@ impl Handle {
     /// (`elsewhere`), so a route reads them as it reads the board, without waiting on the engine.
     pub fn peer_lanes(&self, lanes: &[Lane], pr_sessions: &std::collections::BTreeMap<String, Vec<crate::model::PrSession>>) {
         if let Ok(mut kept) = self.elsewhere.write() {
-            *kept = Arc::new(crate::route::kept_elsewhere(lanes, crate::util::now_ms()));
+            *kept = Arc::new(crate::route::Elsewhere { lanes: crate::route::kept_elsewhere(lanes, crate::util::now_ms()), bots: kept.bots.clone() });
         }
         let _ = self.tx.send(Msg::RunningElsewhere(crate::nudges::running_elsewhere(lanes), crate::board::working_elsewhere(lanes, pr_sessions)));
+    }
+
+    /// Updates the online linked bots kept beside `elsewhere` lanes for quick-panel routing.
+    pub fn peer_bots(&self, bots: &[crate::bots::Item], online_shorts: &std::collections::HashSet<&str>) {
+        if let Ok(mut kept) = self.elsewhere.write() {
+            *kept = Arc::new(crate::route::Elsewhere { lanes: kept.lanes.clone(), bots: crate::route::kept_elsewhere_bots(bots, online_shorts) });
+        }
     }
 
     pub(crate) fn linked_helpers(&self, active: Vec<(String, bool, i64)>) {

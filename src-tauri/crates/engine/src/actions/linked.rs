@@ -167,20 +167,24 @@ pub(crate) fn desktop_id(op: &mut Op) -> Option<&mut String> {
 }
 
 pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let cfg = cfg()?;
+    desktop_in(engine, c, &crate::config::support_dir(), &cfg)
+}
+
+fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate::config::Config) -> Result<Value, String> {
     if !matches!(c.from, From::Device) {
         return Err("Write to the bot in its window.".into());
     }
     let Desktop { mut op, live, now } = c.read()?;
     let id = desktop_id(&mut op).ok_or("Open the bot’s settings on its home machine.")?;
     let board = engine.board();
-    let cfg = cfg()?;
     let (b, archived) = engine.snapshot();
-    let reader = boundary_reader_for(&cfg, &b, &archived, c.from);
+    let reader = boundary_reader_for(cfg, &b, &archived, c.from);
     let item = board.bots.iter().find(|i| i.bot.id == *id).ok_or("That bot is gone.")?;
-    if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, item)) {
+    if reader.as_ref().is_some_and(|r| local::kept_out(cfg, r, item)) {
         return Err("Open this bot on its home machine. It works inside a boundary.".into());
     }
-    if let (true, Op::Send { text, .. }, Some(key)) = (live, &op, &item.session) {
+    if let (true, Op::Send { text, .. }, Some(key)) = (live, &op, local::live_session(&board, item, now)) {
         // Record the verified window's message in the bot conversation. Delivery still uses
         // the other-device sender, including its restrictions on shell commands.
         let send = params::Send { text: text.clone(), now, ..Default::default() };
@@ -189,10 +193,9 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
         return to_value(Reply::Live(typed(sent)?));
     }
     // Your answer to an ask for its helpers goes on to them here, where they run.
-    let support = crate::config::support_dir();
-    let passing = super::bots::passing_on(&support, &board, &op);
-    let done = local::apply_op(op, None, Some(&board), &cfg, crate::util::now_ms()).map_err(words)?;
-    super::bots::pass_on(engine, &support, passing, crate::util::now_ms());
+    let passing = super::bots::passing_on(support, &board, &op);
+    let done = local::apply_op_in(support, op, None, Some(&board), cfg, crate::util::now_ms()).map_err(words)?;
+    super::bots::pass_on(engine, support, passing, crate::util::now_ms());
     match done {
         local::OpResult::Sent(fired) => to_value(Reply::Sent(fired)),
         local::OpResult::Said(entry) => to_value(Reply::Said(entry)),
@@ -235,7 +238,7 @@ pub(crate) fn remote_send(c: &crate::calls::Ctx, id: String, text: String, now: 
     let mut op = Op::Send { id, text };
     match request(c, &mut op, true, now).ok_or("Missing bot device.")?? {
         Reply::Live(sent) => Ok(sent),
-        Reply::Sent(_) => Ok(send::sent("Sent to the bot on its home machine.".into())),
+        Reply::Sent(_) => Ok(send::to_bot("Sent to the bot on its home machine.".into())),
         Reply::Said(_) => Err("Unexpected bot reply.".into()),
     }
 }
@@ -331,5 +334,39 @@ mod tests {
         assert_ne!(remote_send(&ctx, "@mini:b".into(), "Hello".into(), false).unwrap_err(), refused);
         drop(window);
         crate::views::test_gone(app);
+    }
+
+    #[test]
+    fn desktop_falls_back_to_queued_send_when_bot_session_is_stopped_or_waiting_on_prompt() {
+        let dir = crate::fixtures::scratch("linked-desktop-fallback");
+        let cfg = crate::config::Config::default();
+        let bot = local::save_in(
+            &dir,
+            local::Bot { id: "b-1".into(), name: "Atlas".into(), prompt: "Coordinate work.".into(), ..Default::default() },
+            None,
+            &cfg,
+            1,
+        ).unwrap();
+        for (live, status) in [(false, crate::model::Status::Stopped), (true, crate::model::Status::Needs)] {
+            let mut s = crate::fixtures::session("claude:a:1");
+            s.live = live;
+            s.status = status;
+            s.asks = false;
+            let board = crate::model::Board {
+                lanes: vec![crate::fixtures::lane("/p/api", vec![s.clone()])],
+                bots: vec![local::Item { bot: bot.clone(), session: Some(s.key.clone()), ..Default::default() }],
+                ..Default::default()
+            };
+            let engine = Handle::over(board);
+            let params = to_value(Desktop {
+                op: Op::Send { id: bot.id.clone(), text: "Check staging".into() },
+                live: true,
+                now: false,
+            }).unwrap();
+            let call = Call { key: "", params: &params, from: &From::Device };
+            let out = desktop_in(&engine, &call, &dir, &cfg).unwrap();
+            let reply: Reply = typed(out).unwrap();
+            assert!(matches!(reply, Reply::Sent(_)), "expected queued Reply::Sent for live={live} status={status:?}");
+        }
     }
 }

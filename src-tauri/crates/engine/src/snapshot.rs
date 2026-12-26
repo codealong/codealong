@@ -663,7 +663,7 @@ fn routes(args: &Args, rest: &[String]) -> Done {
 /// project's words may go to it under config.toml as it is now (`decisions::trying`, read again
 /// for each, so a project switched off meanwhile is): All projects' go by the default, which it
 /// stands in for.
-fn route_trial(board: &model::Board, elsewhere: &[model::Lane], trial: &crate::decisions::Decider, project: &str, text: &str) -> anyhow::Result<route::Route> {
+fn route_trial(board: &model::Board, elsewhere: &route::Elsewhere, trial: &crate::decisions::Decider, project: &str, text: &str) -> anyhow::Result<route::Route> {
     let cfg = crate::decisions::trying(&*config::current()?, trial);
     let in_project = Some(project).filter(|p| *p != route::ALL_PROJECTS);
     if !crate::decisions::for_project(&cfg, in_project).is_some_and(|d| d.is(&trial.models[0])) {
@@ -682,14 +682,18 @@ fn route_board(cfg: &config::Config) -> model::Board {
     board
 }
 
-/// Your other machines' worktrees a route offers sessions of, as the running server has them
-/// (route.rs `kept_elsewhere`): none without one, as a board read here has no linked machines.
-fn route_elsewhere() -> Vec<model::Lane> {
-    let lanes = crate::server::ask(&crate::server::Request::call("devices", serde_json::json!({})))
-        .and_then(Result::ok)
-        .and_then(|v| serde_json::from_value::<Vec<model::Lane>>(v["lanes"].clone()).ok())
-        .unwrap_or_default();
-    route::kept_elsewhere(&lanes, crate::util::now_ms())
+/// Your other machines' worktrees and bots a route offers sessions of, as the running server has
+/// them (route.rs `kept_elsewhere`, `kept_elsewhere_bots`): empty without one, as a board read
+/// here has no linked machines.
+fn route_elsewhere() -> route::Elsewhere {
+    let Some(Ok(v)) = crate::server::ask(&crate::server::Request::call("devices", serde_json::json!({}))) else {
+        return route::Elsewhere::default();
+    };
+    let lanes = serde_json::from_value::<Vec<model::Lane>>(v["lanes"].clone()).unwrap_or_default();
+    let bots = serde_json::from_value::<Vec<crate::bots::Item>>(v["bots"].clone()).unwrap_or_default();
+    let devices = serde_json::from_value::<Vec<crate::peers::DeviceView>>(v["devices"].clone()).unwrap_or_default();
+    let online: std::collections::HashSet<&str> = devices.iter().filter(|d| d.online).map(|d| d.short.as_str()).collect();
+    route::Elsewhere { lanes: route::kept_elsewhere(&lanes, crate::util::now_ms()), bots: route::kept_elsewhere_bots(&bots, &online) }
 }
 
 /// `codealong --snapshot --training-off <account>`: turns training off for the account at its
@@ -1248,7 +1252,14 @@ fn route_text(args: &Args, rest: &[String]) -> Done {
     }
     let params = params::Route { project: project.to_string(), text: text.clone() };
     let handle = engine::Handle::over(board);
-    handle.peer_lanes(&elsewhere, &Default::default());
+    let online: std::collections::HashSet<&str> = elsewhere
+        .lanes
+        .iter()
+        .filter_map(|l| l.device.as_ref().filter(|d| d.online).map(|d| d.short.as_str()))
+        .chain(elsewhere.bots.iter().filter_map(|b| crate::peerfeed::split_remote(&b.bot.id).map(|(s, _)| s)))
+        .collect();
+    handle.peer_lanes(&elsewhere.lanes, &Default::default());
+    handle.peer_bots(&elsewhere.bots, &online);
     Ok(pretty(&actions::local(&handle, &From::Here, api::ROUTE, "", params).map_err(Stop::Failed)?))
 }
 

@@ -1802,6 +1802,13 @@ calls! {
         bots::bot_op(c, op, face)
     }
 
+    /// Sends a user message to a bot (local or linked), picking at send time between live session
+    /// delivery (for steering and immediate feedback) and `Op::Send` (for stopped, missing,
+    /// prompt-held or outgrown bots). Only Codealong's windows call this.
+    fn send_to_bot(c, id: String, text: String, now: Option<bool>) -> Result<api::Sent, String> {
+        bots::send_to_bot(c, id, text, now.unwrap_or(false))
+    }
+
     /// Your click on the choice of a bot's ask that merges a PR (bots/merge.rs `pick_in`), the ask
     /// as shown at `head`: Codealong merges it, or puts it in its queue, under your GitHub sign-in
     /// when GitHub says it may, and says what came of it; a refusal is the error. Refused to an

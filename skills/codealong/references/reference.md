@@ -2979,6 +2979,11 @@ Options:
       --prompt-file <PROMPT_FILE>
           Its standing prompt from a file, or from stdin with `-`
 
+      --takes <TAKES>
+          What work should be sent to this bot from the quick panel, in a sentence or
+          two (shared across linked machines like its name; blanked when a boundary
+          keeps the bot out). Empty to clear
+
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new bot's)
 
@@ -3150,6 +3155,11 @@ Options:
 
       --prompt-file <PROMPT_FILE>
           Its standing prompt from a file, or from stdin with `-`
+
+      --takes <TAKES>
+          What work should be sent to this bot from the quick panel, in a sentence or
+          two (shared across linked machines like its name; blanked when a boundary
+          keeps the bot out). Empty to clear
 
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new bot's)
