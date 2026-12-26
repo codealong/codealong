@@ -505,6 +505,24 @@ start = \" terminal \"
     }
 
     #[test]
+    fn a_reset_about_to_expire_is_used_unless_the_file_says_not_to() {
+        assert!(toml::from_str::<Config>("").unwrap().limits.use_expiring_resets);
+        // A file from before the setting reads as on, and keeps the table it had.
+        let before = "[limits]\nwhen_hit = \"move\"\ncontinue_when_lifted = true\n".to_string();
+        let older = parse(&before).unwrap();
+        assert!(older.limits.use_expiring_resets);
+        assert!(!with_config(&before, &older).unwrap().contains("use_expiring_resets"));
+        let off = Config { limits: LimitsCfg { use_expiring_resets: false, ..LimitsCfg::default() }, ..full() };
+        let out = with_config(&render(&full()), &off).unwrap();
+        assert!(out.contains("continue_when_lifted = true\nuse_expiring_resets = false\n"), "{out}");
+        assert!(!parse(&out).unwrap().limits.use_expiring_resets);
+        assert!(!parse(&render(&off)).unwrap().limits.use_expiring_resets, "written afresh too");
+        // Back on, the key stays where it was written.
+        let on = with_config(&out, &full()).unwrap();
+        assert!(on.contains("use_expiring_resets = true\n"), "{on}");
+    }
+
+    #[test]
     fn a_file_from_when_nudging_was_a_setting_still_reads_and_loses_it_when_saved() {
         let old = format!("{}\n[pull_requests]\nwhen_approved = \"nudge\"\n", render(&full()));
         assert_eq!(parse(&old).unwrap(), full());

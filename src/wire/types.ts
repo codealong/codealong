@@ -4055,7 +4055,12 @@ export type LimitsCfg = { when_hit: WhenLimited,
  * (reconnect.rs `open_where_it_stopped`), is told to carry on, unless its agent already did
  * by itself.
  */
-continue_when_lifted: boolean, };
+continue_when_lifted: boolean, 
+/**
+ * A limit reset an account holds is used shortly before it expires, unless you say to let it
+ * go (the engine's expiring.rs).
+ */
+use_expiring_resets: boolean, };
 
 export type LineComment = { path: string, line: number, body: string, };
 
@@ -5980,7 +5985,20 @@ note: string | null,
  * When it was read; none when it couldn't be. A read that couldn't tell keeps the last
  * answer that could, and its time, with why in `stale`.
  */
-asOf: number | null, stale?: string | null, };
+asOf: number | null, stale?: string | null, 
+/**
+ * When Codealong uses the first to expire by itself, shortly before it's lost (the engine's
+ * expiring.rs); none when it won't.
+ */
+usesAt?: number | null, 
+/**
+ * You said to let the first to expire go unused.
+ */
+letExpire?: boolean, 
+/**
+ * The last one Codealong used by itself.
+ */
+used?: UsedByItself | null, };
 
 export type ResumeIn = { place: Place, model: string | null, effort: string | null, };
 
@@ -9212,6 +9230,12 @@ extraUsable?: boolean | null,
  * harness doesn't say, and from machines of older builds.
  */
 signedInAs?: SignedInAs, };
+
+export type UsedByItself = { 
+/**
+ * The credit's id.
+ */
+credit: string, title: string | null, at: number, };
 
 export type VaultAccount = { id: string, email: string, url: string, };
 

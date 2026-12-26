@@ -247,7 +247,12 @@ function sampleResets(fixture) {
       return { id: c.id || r.account + '-' + i, title: c.title == null ? null : c.title, description: c.description || null, grantedAt: Date.now() - 2 * day, expiresAt: c.expiresIn == null ? null : Date.now() + c.expiresIn * day };
     });
     credits.sort(function (a, b) { return (a.expiresAt || Infinity) - (b.expiresAt || Infinity); });
-    return Object.assign({ canUse: true, note: null }, r, { available: r.available == null ? credits.length : r.available, credits: credits, asOf: Date.now() - 60e3 });
+    // An hour before the first expires Codealong uses it (expiring.rs); `usedAgo` is how many days
+    // ago it last did.
+    var first = credits[0];
+    var usesAt = r.canUse === false || !first || first.expiresAt == null ? null : first.expiresAt - day / 24;
+    var used = r.usedAgo == null ? null : { credit: r.account + '-used', title: 'Full reset', at: Date.now() - r.usedAgo * day };
+    return Object.assign({ canUse: true, note: null, usesAt: usesAt, used: used }, r, { available: r.available == null ? credits.length : r.available, credits: credits, asOf: Date.now() - 60e3 });
   });
 }
 // Boards: boards-fixture.json's (PREVIEW_BOARDS), none without one, changed as the engine changes
@@ -1312,6 +1317,14 @@ window.__TAURI_INTERNALS__ = {
         var left = after.available === 0 ? 'None left.' : after.available + ' left.';
         return { account: args.name, reset: true, message: args.name + '’s limits are reset. ' + left, after: after };
       });
+    }
+    // A reset let go, or not after all (calls.rs `let_reset_expire`).
+    if (cmd === 'let_reset_expire') {
+      window.__resets = (window.__resets || []).map(function (r) {
+        if (r.account !== args.name) return r;
+        return Object.assign({}, r, { letExpire: args.on, usesAt: args.on ? null : r.credits[0].expiresAt - 60 * 60 * 1000 });
+      });
+      return Promise.resolve(null);
     }
     // A command line brought up to date (calls.rs `update_cli`), for every account the same update
     // covers, or why it wasn't where the fixture says it `fails`.

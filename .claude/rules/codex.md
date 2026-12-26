@@ -229,7 +229,9 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   limit is hit (`rate_limit_reset_confirmation`), and has `/usage` list them; the read's
   `rateLimitUpsell` and `ordinaryUsageAllowed` were null and true here; the read's
   `rateLimits.credits.balance` is a decimal string (`"62500.0000000000"`), the flexible credits
-  bought for use past the limits, which are another thing.
+  bought for use past the limits, which are another thing. One used with the week at 21% went
+  through (`reset`, not `nothingToReset`; 2026-12-25): the week read 0% at once, and its reset
+  moved to seven days from the use.
 - What came in to a thread and who from, for the analytics (turns.rs): `codex/turns.rs` (module
   header). Not there: recent rollouts write a prompt only as an `item_completed` `UserMessage`
   (136 of them here had a `client_id` on 52, which marks nothing known), and an `AgentMessage`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeToLimit, earlyNote, expiryPhrase, held, heldNote, holds, offered, resetsTitle, usable } from './resets';
+import { closeToLimit, earlyNote, expiresSoon, expiringNote, expiringTitle, expiryPhrase, held, heldNote, holds, offered, resetNews, resetsTitle, usable, usedLately, usedNote } from './resets';
 import * as fx from './testing/fixtures';
 import type { Meter, Resets, Severity } from './types';
 
@@ -60,17 +60,17 @@ describe('limit resets', () => {
     expect(closeToLimit([meter(8), meter(70, 'warning')])).toBe(true);
     expect(closeToLimit([meter(60, 'critical')])).toBe(true);
 
-    const held = [resets(3, [NOW + DAY])];
+    const held = [resets(3, [NOW + 2 * DAY])];
     const codex = (meters: Meter[], needsSignIn = false) => fx.usage({ account: 'codex', meters, needsSignIn });
-    expect(offered(held, codex([meter(8)]))).toBeUndefined();
-    expect(offered(held, codex([]))).toBeUndefined();
-    expect(offered(held, codex([meter(74.9)]))).toBeUndefined();
-    expect(offered(held, codex([meter(75)]))).toEqual(held[0]);
-    expect(offered(held, codex([meter(70, 'warning')]))).toEqual(held[0]);
-    expect(offered(held, codex([meter(94, 'critical')]))).toEqual(held[0]);
-    expect(offered(held, codex([meter(94, 'critical')], true))).toBeUndefined();
-    expect(offered([resets(0, [])], codex([meter(94, 'critical')]))).toBeUndefined();
-    expect(offered(undefined, codex([meter(94, 'critical')]))).toBeUndefined();
+    expect(offered(held, codex([meter(8)]), NOW)).toBeUndefined();
+    expect(offered(held, codex([]), NOW)).toBeUndefined();
+    expect(offered(held, codex([meter(74.9)]), NOW)).toBeUndefined();
+    expect(offered(held, codex([meter(75)]), NOW)).toEqual(held[0]);
+    expect(offered(held, codex([meter(70, 'warning')]), NOW)).toEqual(held[0]);
+    expect(offered(held, codex([meter(94, 'critical')]), NOW)).toEqual(held[0]);
+    expect(offered(held, codex([meter(94, 'critical')], true), NOW)).toBeUndefined();
+    expect(offered([resets(0, [])], codex([meter(94, 'critical')]), NOW)).toBeUndefined();
+    expect(offered(undefined, codex([meter(94, 'critical')]), NOW)).toBeUndefined();
   });
 
   it('lists resets in the card whenever it holds some and is signed in, close to a limit or not', () => {
@@ -85,5 +85,53 @@ describe('limit resets', () => {
     expect(held([resets(0, [])], codex([meter(8)]))).toBeUndefined();
     expect(held(list, fx.usage({ account: 'codex-work', meters: [meter(8)] }))).toBeUndefined();
     expect(held(undefined, codex([meter(8)]))).toBeUndefined();
+  });
+
+  const HOUR = DAY / 24;
+  const codex = (percent: number, over = {}) => fx.usage({ account: 'codex', meters: [meter(percent)], ...over });
+  /** One expiring in 5h that Codealong uses an hour before. */
+  const going = (over: Partial<Resets> = {}): Resets => ({ ...resets(1, [NOW + 5 * HOUR]), usesAt: NOW + 4 * HOUR, ...over });
+
+  it('offers one a day before it expires, however far along the limits are', () => {
+    expect(expiresSoon(going(), NOW)?.id).toBe('c0');
+    expect(expiresSoon(resets(1, [NOW + DAY + 1]), NOW)).toBeUndefined();
+    expect(expiresSoon(resets(1, [NOW]), NOW)).toBeUndefined();
+    expect(expiresSoon(resets(1, [null]), NOW)).toBeUndefined();
+    expect(expiresSoon({ ...going(), canUse: false }, NOW)).toBeUndefined();
+    expect(offered([going()], codex(8), NOW)).toEqual(going());
+    expect(offered([going()], codex(8, { needsSignIn: true }), NOW)).toBeUndefined();
+  });
+
+  it('says when Codealong uses it, or why it won’t', () => {
+    const [credit] = going().credits;
+    expect(expiringTitle(going(), credit, NOW)).toBe('Limit reset expires in 5h');
+    expect(expiringTitle(going({ available: 3 }), credit, NOW)).toBe('1 of 3 limit resets expires in 5h');
+    expect(expiringNote(going(), [meter(21)], NOW)).toBe('Codealong uses it in 4h, so it isn’t lost: codex’s limits go back to empty.');
+    const late = NOW + 4 * HOUR;
+    expect(expiringNote(going(), [meter(21)], late)).toBe('Codealong is using it, so it isn’t lost: codex’s limits go back to empty.');
+    expect(expiringNote(going(), [meter(0.4)], late)).toBe('Nothing of codex’s limits is used, so there’s nothing to reset. Codealong uses it if that changes before then.');
+    expect(expiringNote(going({ usesAt: null, letExpire: true }), [meter(21)], NOW)).toBe('You said to let it expire.');
+    expect(expiringNote(going({ usesAt: null }), [meter(21)], NOW)).toBe('It’s lost unless you use it before then.');
+  });
+
+  it('says for a day that Codealong used one', () => {
+    const used = { credit: 'gone', title: 'Full reset', at: NOW - 2 * HOUR };
+    const spent = [{ ...resets(0, []), used }];
+    expect(usedLately(spent, codex(0), NOW)).toEqual(used);
+    expect(usedLately(spent, codex(0), NOW + DAY)).toBeUndefined();
+    expect(usedLately([resets(0, [])], codex(0), NOW)).toBeUndefined();
+    expect(usedNote('codex', used, NOW)).toBe('Used 2h ago, before it expired. codex’s limits went back to empty.');
+  });
+
+  it('has news once for each: about to be used, then used', () => {
+    const seen = (list: Resets[], ids: string[] = []) => resetNews(list, [codex(21)], NOW, ids);
+    expect(seen([going()])).toEqual({ ids: ['expiring:c0'], account: 'codex' });
+    expect(seen([going()], ['expiring:c0'])).toBeUndefined();
+    const used = { credit: 'c0', title: null, at: NOW - HOUR };
+    expect(seen([{ ...resets(0, []), used }], ['expiring:c0'])).toEqual({ ids: ['used:c0'], account: 'codex' });
+    // Nothing is going to happen by itself: nothing opens by itself.
+    expect(seen([going({ usesAt: null, letExpire: true })])).toBeUndefined();
+    expect(seen([going({ usesAt: null })])).toBeUndefined();
+    expect(seen([{ ...resets(1, [NOW + 3 * DAY]), usesAt: NOW + 3 * DAY - HOUR }])).toBeUndefined();
   });
 });

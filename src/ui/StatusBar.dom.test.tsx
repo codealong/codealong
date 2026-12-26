@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fx from '../testing/fixtures';
-import type { CliVersion, Training, Usage } from '../types';
+import type { CliVersion, Resets, Training, Usage } from '../types';
 import { StatusBar } from './StatusBar';
 
 const NOW = 1_750_000_000_000;
@@ -146,5 +146,81 @@ describe('StatusBar command lines', () => {
     cleanup?.();
     cleanup = null;
     expect(mountBar([codex('codex')]).querySelector('.ca-uchip-update')).toBeNull();
+  });
+});
+
+describe('StatusBar resets about to expire', () => {
+  const HOUR = 60 * 60_000;
+  const codex = fx.usage({ account: 'codex', harness: 'codex', asOf: NOW - 60_000, meters: [fx.meter({ key: 'week', label: 'Week', percent: 21 })] });
+  const holding = (over: Partial<Resets> = {}): Resets => ({
+    account: 'codex',
+    available: 1,
+    credits: [{ id: 'c0', title: 'Full reset', description: null, grantedAt: null, expiresAt: NOW + 5 * HOUR }],
+    canUse: true,
+    note: null,
+    asOf: NOW,
+    usesAt: NOW + 4 * HOUR,
+    ...over,
+  });
+  const card = () => document.querySelector('.ca-usage-popover.has-buttons');
+  const press = (text: string) => act(() => [...card()!.querySelectorAll('button')].find((b) => (b.textContent || b.getAttribute('aria-label')) === text)!.click());
+  /** The bar, whose resets the returned function changes. */
+  function mount(resets: Resets[], on: { use?: (account: string, credit?: string) => void; letGo?: (account: string, credit: string) => void } = {}) {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    const show = (list: Resets[]) => act(() => root.render(<StatusBar usage={[fx.usage({ account: 'claude' }), codex]} now={NOW} resets={list} onUseReset={on.use} onLetExpire={on.letGo} onUsage={() => {}} onSignIn={() => {}} />));
+    show(resets);
+    return show;
+  }
+
+  afterEach(() => localStorage.clear());
+
+  it('opens the account’s card by itself, once, and a press elsewhere leaves it', () => {
+    const show = mount([holding()]);
+    expect(card()?.querySelector('.ca-uchip-name')?.textContent).toBe('codex');
+    expect(card()?.textContent).toContain('Limit reset expires in 5h');
+    act(() => void document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(card()).toBeTruthy();
+    press('Close');
+    expect(card()).toBeNull();
+    show([holding()]);
+    expect(card()).toBeNull();
+    // Closed for that one, for good; what came of it is news of its own.
+    show([holding({ available: 0, credits: [], usesAt: null, used: { credit: 'c0', title: 'Full reset', at: NOW - HOUR } })]);
+    expect(card()?.textContent).toContain('Codealong used a limit reset');
+  });
+
+  it('lets it expire, or uses it once the card has been up a moment', () => {
+    const [use, letGo] = [vi.fn(), vi.fn()];
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    mount([holding()], { use, letGo });
+    press('Use it now');
+    expect(use).not.toHaveBeenCalled();
+    clock.mockReturnValue(11_000);
+    press('Use it now');
+    expect(use).toHaveBeenCalledExactlyOnceWith('codex', 'c0');
+    expect(card()).toBeNull();
+    clock.mockRestore();
+    cleanup?.();
+    localStorage.clear();
+    mount([holding()], { use, letGo });
+    press('Let it expire');
+    expect(letGo).toHaveBeenCalledExactlyOnceWith('codex', 'c0');
+    expect(card()).toBeNull();
+  });
+
+  it('opens nothing for one Codealong won’t use', () => {
+    mount([holding({ usesAt: null })]);
+    expect(card()).toBeNull();
+    expect(document.querySelector('.ca-statusbar-accts .ca-uchip-resets')).toBeTruthy();
   });
 });

@@ -1,8 +1,9 @@
 // The limit resets an account holds, as the engine reads them (resets.rs): which accounts' cards
 // list them (any that holds one), which the status bar marks and offers to use one of (only once
-// close to a limit), and the words its card uses.
-import { count, duration } from './format';
-import type { Meter, Resets, Usage } from './types';
+// close to a limit, or a day before one expires), what the card says of one Codealong uses by
+// itself before it's lost (expiring.rs), and the words it uses.
+import { agoPhrase, count, duration, resetsPhrase } from './format';
+import type { Meter, ResetCredit, Resets, Usage } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -34,10 +35,68 @@ export function held(list: Resets[] | undefined, u: Usage): Resets | undefined {
   return holds(r) ? r : undefined;
 }
 
+/** The first to expire, once it will within a day, when Codealong can use it. */
+export function expiresSoon(r: Resets | undefined, now: number): ResetCredit | undefined {
+  if (!r || !usable(r)) return undefined;
+  const first = r.credits[0];
+  return first.expiresAt != null && first.expiresAt > now && first.expiresAt - now <= DAY ? first : undefined;
+}
+
 /** The resets `u`'s chip marks and its card offers to use: held, and only once it's close to a
- *  limit (asked 2026-11-27). */
-export function offered(list: Resets[] | undefined, u: Usage): Resets | undefined {
-  return closeToLimit(u.meters) ? held(list, u) : undefined;
+ *  limit (asked 2026-11-27) or one expires within a day (asked 2026-12-25). */
+export function offered(list: Resets[] | undefined, u: Usage, now: number): Resets | undefined {
+  const r = held(list, u);
+  return r && (closeToLimit(u.meters) || expiresSoon(r, now)) ? r : undefined;
+}
+
+/** The reset of `u`'s that Codealong used by itself within the last day, which its card says. */
+export function usedLately(list: Resets[] | undefined, u: Usage, now: number): NonNullable<Resets['used']> | undefined {
+  const used = u.needsSignIn ? undefined : resetsOf(list, u.account)?.used;
+  return used && now - used.at < DAY ? used : undefined;
+}
+
+/** What an account's card opens by itself to say, once: that Codealong is about to use a reset, or
+ *  that it has. */
+export interface ResetNews {
+  /** What having seen each thing it says is remembered by. */
+  ids: string[];
+  account: string;
+}
+
+/** The first account with something to say that isn't in `seen`. One you let expire, or with the
+ *  setting off, has nothing to say. */
+export function resetNews(list: Resets[] | undefined, usage: Usage[], now: number, seen: string[]): ResetNews | undefined {
+  for (const u of usage) {
+    const used = usedLately(list, u, now);
+    const r = held(list, u);
+    const soon = r?.usesAt != null ? expiresSoon(r, now) : undefined;
+    const ids = [used && `used:${used.credit}`, soon && `expiring:${soon.id}`];
+    const fresh = ids.filter((i): i is string => !!i && !seen.includes(i));
+    if (fresh.length) return { ids: fresh, account: u.account };
+  }
+  return undefined;
+}
+
+/** The heading over a reset that expires within a day: `Limit reset expires in 5h`. */
+export function expiringTitle(r: Resets, credit: ResetCredit, now: number): string {
+  const which = r.available === 1 ? 'Limit reset' : `1 of ${r.available} limit resets`;
+  return `${which} expires ${expiryPhrase(credit.expiresAt ?? now, now)}`;
+}
+
+/** What's to become of it. */
+export function expiringNote(r: Resets, meters: Meter[], now: number): string {
+  if (r.letExpire) return 'You said to let it expire.';
+  if (r.usesAt == null) return 'It’s lost unless you use it before then.';
+  if (r.usesAt > now) return `Codealong uses it ${resetsPhrase(r.usesAt, now)}, so it isn’t lost: ${r.account}’s limits go back to empty.`;
+  // The engine's `frees_some`: under 1% used, a reset would put nothing back.
+  if (meters.length > 0 && meters.every((m) => m.percent < 1)) return `Nothing of ${r.account}’s limits is used, so there’s nothing to reset. Codealong uses it if that changes before then.`;
+  return `Codealong is using it, so it isn’t lost: ${r.account}’s limits go back to empty.`;
+}
+
+/** What the card says of one Codealong used by itself. */
+export const USED_TITLE = 'Codealong used a limit reset';
+export function usedNote(account: string, used: NonNullable<Resets['used']>, now: number): string {
+  return `Used ${agoPhrase(used.at, now)}, before it expired. ${account}’s limits went back to empty.`;
 }
 
 /** What a card listing resets says in place of Use a reset while no limit is close to running out. */

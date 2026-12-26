@@ -201,7 +201,7 @@ impl Engine {
             board.notices.extend(crate::dashboards::stale_notices(now, &self.bots));
         }
         board.training = self.training.list(&self.cfg.accounts);
-        board.resets = self.resets.list(&self.cfg.accounts);
+        board.resets = crate::expiring::said(self.resets.list(&self.cfg.accounts), self.cfg.limits.use_expiring_resets);
         if self.cfg.updates.check {
             board.cli_versions = self.cli_versions.list(&self.cfg.accounts);
         }

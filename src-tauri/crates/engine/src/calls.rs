@@ -1103,6 +1103,12 @@ calls! {
         c.engine.use_reset(&name, credit.as_deref()).map_err(words)
     }
 
+    /// Lets one of an account's limit resets expire unused, or with `on` false has Codealong use it
+    /// before then after all (expiring.rs).
+    fn let_reset_expire(c, name: String, credit: String, on: bool) -> Result<(), String> {
+        c.engine.let_reset_expire(&name, &credit, on).map_err(words)
+    }
+
     /// The `codealong` command link and the skill per account, for Settings › Agents.
     fn agents_status(c) -> Result<install::AgentsStatus, String> {
         Ok(install::status())

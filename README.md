@@ -942,6 +942,7 @@ automations = "first"          # what your machines share (a review of a PR, a s
 [limits]
 when_hit = "suggest"           # a session stopped at its usage limit offers a move; "move" moves it (Settings › Automation)
 continue_when_lifted = true    # tell a session still stopped at its limit to carry on once it lifts (Settings › Automation)
+use_expiring_resets = true     # use a limit reset an account holds an hour before it expires, unless you say to let it go (Settings › Automation)
 
 [sessions]
 block_flagged_sessions = true # block automatic messages, resumes and account moves after a recorded provider flag (Settings › Automation)

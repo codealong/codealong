@@ -272,6 +272,13 @@ export async function spendReset(name: string, credit?: string): Promise<ResetUs
   return serverCall('use_reset', { name, credit: credit ?? null });
 }
 
+/** Lets an account's limit reset expire unused, or with `on` false has Codealong use it before then
+ *  after all. */
+export async function letResetExpire(name: string, credit: string, on: boolean): Promise<void> {
+  if (!inTauri) throw new Error('Letting a reset expire needs the app.');
+  await serverCall('let_reset_expire', { name, credit, on });
+}
+
 /** The `codealong` command link and the agent skill per account, for Settings › Agents. */
 export async function agentsStatus(): Promise<AgentsStatus> {
   if (!inTauri) throw new Error('Reading the agent tools needs the app.');

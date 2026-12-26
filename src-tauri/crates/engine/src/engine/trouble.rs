@@ -109,6 +109,8 @@ pub enum Trouble {
     /// Why moving a session a usage limit stopped didn't work, when Codealong moved it itself
     /// (limits.rs).
     Limits,
+    /// Why a limit reset about to expire wasn't used (expiring.rs).
+    Resets,
     /// Why an agent-requested self-move didn't work once its turn ended (agentmove.rs).
     AgentMove,
     /// Why a session didn't move where you picked for it once it was free (placemove.rs).
@@ -158,9 +160,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 28] = {
+    const ALL: [Trouble; 29] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Resets, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -178,6 +180,7 @@ impl Trouble {
             Trouble::Previews => ("previews", "Previews weren't read"),
             Trouble::Reusable => ("reusable", "Reusable worktrees weren't read"),
             Trouble::Limits => ("limits", "A session didn't move"),
+            Trouble::Resets => ("resets", "A limit reset wasn't used"),
             Trouble::AgentMove => ("agent-move", "A session didn't move"),
             Trouble::PlaceMove => ("place-move", "A session didn't move"),
             Trouble::Paging => ("paging", "Couldn't stop a Pushover page"),
@@ -280,6 +283,7 @@ impl Engine {
             trouble(Trouble::Reusable),
             said("held", "Waiting to open a folder", held.as_ref()),
             trouble(Trouble::Limits),
+            trouble(Trouble::Resets),
             trouble(Trouble::AgentMove),
             trouble(Trouble::PlaceMove),
             trouble(Trouble::Paging),
@@ -389,7 +393,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "resets", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
         );
     }
 

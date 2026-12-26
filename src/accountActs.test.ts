@@ -94,4 +94,24 @@ describe('what’s asked for an account', () => {
     await settle();
     expect(did[1]).toBe('error: northwind has no resets left.');
   });
+
+  it('lets a limit reset expire, with the way back, and says why when it can’t', async () => {
+    const undos: { message: string; undo: () => void }[] = [];
+    const mine = () => accountActsOf({ report: { error: (m) => void did.push(`error: ${m}`), info: () => {}, undo: (u) => void undos.push(u) }, track: (_, work) => work });
+    mine().letExpire('northwind', 'credit-2');
+    await settle();
+    expect(undos.map((u) => u.message)).toEqual(['northwind’s limit reset will expire unused.']);
+    undos[0].undo();
+    await settle();
+    expect(engine.sent('let_reset_expire')).toEqual([
+      { name: 'northwind', credit: 'credit-2', on: true },
+      { name: 'northwind', credit: 'credit-2', on: false },
+    ]);
+    engine.answer('let_reset_expire', () => {
+      throw new Error('northwind doesn’t hold that reset any more.');
+    });
+    mine().letExpire('northwind', 'credit-2');
+    await settle();
+    expect([undos.length, did]).toEqual([1, ['error: northwind doesn’t hold that reset any more.']]);
+  });
 });
