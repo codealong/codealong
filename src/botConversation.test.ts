@@ -252,19 +252,61 @@ describe('a bot’s conversation', () => {
   });
 
   it('places optimistic sends in chronological order among logged rows, even under remote clock skew', () => {
-    const send = (id: string, at: number, text: string, afterAt?: number): Ahead => ({
+    const send = (id: string, at: number, text: string, afterAt?: number, extra: Partial<Ahead> = {}): Ahead => ({
       id,
       at,
       doneAt: at,
       shownAt: null,
       change: { kind: 'send', key: 'k', text, working: true, starts: true, ...(afterAt != null && { afterAt }) },
+      ...extra,
     });
     const labels = (placed: ReturnType<typeof placeBotSends>) =>
       placed.map((p) => (p.kind === 'sent' ? `sent:${p.send.change.kind === 'send' ? p.send.change.text : ''}` : `${p.row.kind}:${'entry' in p.row ? p.row.entry.text : ''}`));
 
-    // Message 1 is still optimistic (`Sent`), while Message 2 already landed in the log: Message 1 stays above Message 2.
-    const rows = botRows([entry('reply', 1_000, { text: 'Published.' }), entry('you', 3_000, { text: 'Second' })]);
-    expect(labels(placeBotSends(rows, [send('a1', 2_000, 'First', 1_000)]))).toEqual(['said:Published.', 'sent:First', 'you:Second']);
+    // Second-logged-first: Message 1 is absorbed mid-turn (still optimistic `Sent`), while Message 2 already landed in the log.
+    // Message 1 stays above Message 2 and above any mid-turn `along` answer that followed it.
+    const rows = botRows([
+      entry('reply', 1_000, { text: 'Published.' }),
+      entry('reply', 2_500, { text: 'On it.', along: 'answer' }),
+      entry('you', 3_000, { text: 'Second' }),
+    ]);
+    expect(labels(placeBotSends(rows, [send('a1', 2_000, 'First', 1_000, { queuedAs: 'q1', takenAt: 2_200 })]))).toEqual([
+      'said:Published.',
+      'sent:First',
+      'said:On it.',
+      'you:Second',
+    ]);
+
+    // First-logged-first: two messages queued at 1s and 2s; the first is logged at 60s and answered at 110s,
+    // then the second leaves the queue at 120s. The second must stay below both the first and its reply.
+    const firstLoggedRows = botRows([
+      entry('you', 60_000, { text: 'First' }),
+      entry('reply', 110_000, { text: 'Answer to first', heard: 60_000 }),
+    ]);
+    expect(
+      labels(
+        placeBotSends(firstLoggedRows, [send('a2', 2_000, 'Second', 0, { queuedAs: 'q2', takenAt: 120_000 })], {
+          claimedAt: (step) => (step === 'bot:60000' ? 1_000 : undefined),
+        }),
+      ),
+    ).toEqual(['you:First', 'said:Answer to first', 'sent:Second']);
+
+    // Even before the first message's turn closes, the second stays below your own earlier send.
+    const firstLoggedOnly = botRows([entry('you', 60_000, { text: 'First' })]);
+    expect(
+      labels(
+        placeBotSends(firstLoggedOnly, [send('a2', 2_000, 'Second', 0, { queuedAs: 'q2', takenAt: 65_000 })], {
+          claimedAt: (step) => (step === 'bot:60000' ? 1_000 : undefined),
+        }),
+      ),
+    ).toEqual(['you:First', 'sent:Second']);
+
+    // A single message held in the queue until a running turn closes at 60s stays below that turn's reply.
+    const heldUntilEnd = botRows([entry('reply', 60_000, { text: 'Finished earlier turn.' })]);
+    expect(labels(placeBotSends(heldUntilEnd, [send('a1', 5_000, 'Next task', 0, { queuedAs: 'q1', takenAt: 61_000 })]))).toEqual([
+      'said:Finished earlier turn.',
+      'sent:Next task',
+    ]);
 
     // Remote clock ahead (+2s): reply is stamped 3_000 while local send is at 1_100 with afterAt 3_000.
     // Message 1 stays below the reply it answered, and still above Message 2 stamped at 3_500.

@@ -5,7 +5,7 @@
 // (`showBotSession`), through its menu's Show the session or a turn's In the session.
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { Ahead } from './aheadModel';
+import { SLACK_MS as CLOCK_SLACK_MS, type Ahead } from './aheadModel';
 import { botStepId, type Found } from './inRecord';
 import { saidOnCall } from './listening';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
@@ -216,11 +216,21 @@ export interface BotSendOrder {
   claimedAt?: (step: string) => number | undefined;
 }
 
+/** Whether `r` is a completed turn (closing reply, failed/quiet turn, or session takeover) that
+ *  finished by `at`: a message that waited in a queue until `at` belongs below it rather than
+ *  jumping above the turn it waited on. Mid-turn `along` updates/answers, `post`s and `ask`s are
+ *  excluded so a message absorbed mid-turn stays above what followed it. */
+function closedBefore(r: BotRow, at: number): boolean {
+  if (r.kind === 'quiet') return r.entries[r.entries.length - 1].at <= at;
+  if (r.kind === 'took-over') return r.entry.at <= at;
+  return r.kind === 'said' && r.entry.kind !== 'post' && !r.entry.along && r.entry.at <= at;
+}
+
 /**
- * `rows` with optimistic `sends` placed in chronological order among them, each before the first
- * row that came strictly after it. `order`, when provided, supplies the local send time for a
- * `you` row read back from this window's own send so a remote device's clock being behind doesn't
- * put a later message ahead of an earlier optimistic send.
+ * `rows` with optimistic `sends` placed in chronological order among them, each after every row
+ * that belongs before it: rows at or before its send time (floored by `afterAt`), your own earlier
+ * sends read back into the conversation (`claimedAt`/`found`), and — for a message that waited in
+ * a queue before being taken (`takenAt`) — any closing reply or turn finished by `takenAt`.
  */
 export function placeBotSends(rows: readonly BotRow[], sends: readonly Ahead[], order?: BotSendOrder): BotPlaced[] {
   if (sends.length === 0) return rows.map((row) => ({ kind: 'row', row }));
@@ -232,20 +242,32 @@ export function placeBotSends(rows: readonly BotRow[], sends: readonly Ahead[], 
       if (f.as && at !== undefined) foundAt.set(f.as, at);
     }
   }
-  const ordered = [...sends].sort((a, b) => sendPlaceAt(a) - sendPlaceAt(b) || a.at - b.at);
-  const out: BotPlaced[] = [];
-  let i = 0;
-  for (const row of rows) {
+  const rowMeta = rows.map((row) => {
     const step = row.kind === 'you' ? botStepId(row.entry.at) : null;
-    const localAt = step ? (foundAt.get(step) ?? order?.claimedAt?.(step) ?? 0) : 0;
-    const at = Math.max(botRowAt(row), localAt);
-    while (i < ordered.length && sendPlaceAt(ordered[i]) < at) {
-      out.push({ kind: 'sent', send: ordered[i] });
-      i += 1;
+    const localAt = step ? (foundAt.get(step) ?? order?.claimedAt?.(step)) : undefined;
+    return { row, localAt, at: Math.max(botRowAt(row), localAt ?? 0) };
+  });
+  const ordered = [...sends].sort((a, b) => sendPlaceAt(a) - sendPlaceAt(b) || a.at - b.at);
+  const buckets: Ahead[][] = Array.from({ length: rows.length + 1 }, () => []);
+  let floor = 0;
+  for (const a of ordered) {
+    const placeAt = sendPlaceAt(a);
+    let slot = floor;
+    for (let j = floor; j < rowMeta.length; j += 1) {
+      const { row, localAt, at } = rowMeta[j];
+      const earlierSend = localAt !== undefined && localAt < a.at;
+      const closedEarlier = a.takenAt != null && closedBefore(row, a.takenAt + CLOCK_SLACK_MS);
+      if (at <= placeAt || earlierSend || closedEarlier) slot = j + 1;
     }
-    out.push({ kind: 'row', row });
+    buckets[slot].push(a);
+    floor = slot;
   }
-  for (; i < ordered.length; i += 1) out.push({ kind: 'sent', send: ordered[i] });
+  const out: BotPlaced[] = [];
+  for (let j = 0; j < rows.length; j += 1) {
+    for (const send of buckets[j]) out.push({ kind: 'sent', send });
+    out.push({ kind: 'row', row: rows[j] });
+  }
+  for (const send of buckets[rows.length]) out.push({ kind: 'sent', send });
   return out;
 }
 

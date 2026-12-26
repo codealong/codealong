@@ -329,9 +329,10 @@ fn an_answer_to_a_message_taken_from_its_queue_goes_in_as_one() {
 /// When a non-hosted bot session takes a queued message mid-turn (`in_turn == true`), `Voice::due_in`
 /// schedules `Job::Along` right away (without waiting for `ALONG_EVERY` or turn end) and logs
 /// `Kind::You` as soon as the prompt appears in the transcript — both when the message was seen in
-/// `Session::queued` and when it was dequeued before a board scan saw it — while leaving unseen
-/// still-queued messages untouched during tool activity and pruning natively cancelled ones after
-/// the grace window.
+/// `Session::queued` and when it was dequeued before a board scan saw it — while keeping unmatched
+/// entries alive throughout the turn (so a slow steered prompt arriving tens of seconds later is
+/// never lost, without spinning reads on every board tick) and leaving cancellation pruning to the
+/// end-of-turn look.
 #[test]
 fn mid_turn_dequeued_bot_message_is_logged_immediately_before_later_steered_send() {
     let dir = crate::fixtures::scratch("bot-voice-midturn-dequeue");
@@ -345,15 +346,22 @@ fn mid_turn_dequeued_bot_message_is_logged_immediately_before_later_steered_send
     s.last_prompt_at = 1_500;
     assert_eq!(v.due_in(&dir, &Board { generated_at: 2_000, ..board(vec![s.clone()]) }, None, known_at, last_k), vec![Job::Hush { key: key.into() }]);
 
-    // 1. User queues Message 1 and a message later popped natively; board sees both in `s.queued`.
+    // 1. User queues Message 1, a slow-flushing steered message (`q-slow`, like Codex reaching
+    // `rollout.jsonl` 38s after leaving the queue), and a natively cancelled message (`q-pop`).
     note_queued_in(&dir, "b-1", key, "q-1", 1, "First floorplan feedback", 2_100);
+    note_queued_in(&dir, "b-1", key, "q-slow", 1, "Slow steered follow-up", 2_130);
     note_queued_in(&dir, "b-1", key, "q-pop", 1, "Cancelled in terminal", 2_150);
-    s.queued = vec![QueuedMessage::new("q-1", 2_100, "First floorplan feedback"), QueuedMessage::new("q-pop", 2_150, "Cancelled in terminal")];
+    s.queued = vec![
+        QueuedMessage::new("q-1", 2_100, "First floorplan feedback"),
+        QueuedMessage::new("q-slow", 2_130, "Slow steered follow-up"),
+        QueuedMessage::new("q-pop", 2_150, "Cancelled in terminal"),
+    ];
     s.last_activity = 2_200;
     assert!(v.due_in(&dir, &Board { generated_at: 2_300, ..board(vec![s.clone()]) }, None, known_at, last_k).is_empty());
 
-    // 2. Claude Code takes `q-1` mid-turn (500ms later — well before `ALONG_EVERY`), while
-    // `q-pop` is popped natively and a brand-new unseen `q-fresh` was just queued.
+    // 2. All three leave `s.queued` mid-turn (500ms later — well before `ALONG_EVERY`), while
+    // `q-1` is already in the transcript, `q-slow` has not reached the transcript yet, `q-pop`
+    // was cancelled, and a brand-new unseen `q-fresh` was just queued.
     note_queued_in(&dir, "b-1", key, "q-fresh", 1, "Still waiting to be scanned", 2_700);
     s.queued.clear();
     s.last_prompt_at = 2_120;
@@ -370,59 +378,90 @@ fn mid_turn_dequeued_bot_message_is_logged_immediately_before_later_steered_send
     take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid.clone(), before: None, after: 3 })).unwrap();
     v.looked(jkey, None);
 
-    // Message 1 is logged right away; `q-pop` enters grace window; unseen `q-fresh` is NOT marked gone.
+    // Message 1 is logged right away; unmatched entries stay in `queued.json` with `gone_at = None`
+    // (never dropped mid-turn) and `mid_turn_checked = true` so subsequent boards don't spin reads.
     assert_eq!(
         read_in(&dir, "b-1").iter().map(|e| (e.kind, e.at, e.text.as_str())).collect::<Vec<_>>(),
         [(Kind::You, 2_120, "First floorplan feedback")],
     );
     let kept = read_queued_in(&dir, "b-1");
-    assert_eq!(kept.iter().map(|q| (q.id.as_str(), q.gone_at)).collect::<Vec<_>>(), [("q-pop", Some(2_800)), ("q-fresh", None)]);
+    assert_eq!(
+        kept.iter().map(|q| (q.id.as_str(), q.gone_at, q.mid_turn_checked)).collect::<Vec<_>>(),
+        [("q-slow", None, true), ("q-pop", None, true), ("q-fresh", None, true)],
+    );
+    // Subsequent board ticks well past `SLACK_MS` and 5s do NOT spin `Job::Along` while idle in-turn.
+    assert!(v.due_in(&dir, &Board { generated_at: 9_000, ..board(vec![s.clone()]) }, None, known_at, last_k).is_empty());
 
-    // 3. Another fast-dequeued message (`q-fast`) is taken before any board scan sees it in
-    // `s.queued`, while `q-pop` passes its `SLACK_MS` grace window and `q-fresh` is scanned.
-    note_queued_in(&dir, "b-1", key, "q-fast", 1, "Fast follow-up", 3_000);
+    // 3. A fast-dequeued message (`q-fast`) taken before any board scan saw it in `s.queued`
+    // triggers `Job::Along` right away when `last_prompt_at` moves; meanwhile `q-fresh` is scanned.
+    note_queued_in(&dir, "b-1", key, "q-fast", 1, "Fast follow-up", 10_000);
     s.queued = vec![QueuedMessage::new("q-fresh", 2_700, "Still waiting to be scanned")];
-    s.last_prompt_at = 3_050;
-    s.last_activity = 3_100;
-    let jobs = v.due_in(&dir, &Board { generated_at: 3_100, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    s.last_prompt_at = 10_050;
+    s.last_activity = 10_100;
+    let jobs = v.due_in(&dir, &Board { generated_at: 10_100, ..board(vec![s.clone()]) }, None, known_at, last_k);
     assert_eq!(jobs.len(), 1, "fast-dequeued unseen message triggers Job::Along when prompt moves: {jobs:?}");
     let Job::Along { bot, key: jkey, n, from, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
     let mid2 = vec![
         item(1_500, "codealong", "Schedule tick"),
         item(2_120, "you", "First floorplan feedback"),
         item(2_800, "agent", "On it."),
-        item(3_050, "you", "Fast follow-up"),
-        item(3_100, "agent", "Got that too."),
+        item(10_050, "you", "Fast follow-up"),
+        item(10_100, "agent", "Got that too."),
     ];
     take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid2.clone(), before: None, after: 5 })).unwrap();
     v.looked(jkey, None);
 
-    // 4. After `SLACK_MS` passes, `q-pop` is pruned cleanly without logging `Kind::You`; meanwhile
-    // Message 2 is steered with Send now (`take_queued_in`) and `q-fresh` stays queued.
-    note_queued_in(&dir, "b-1", key, "q-steer", 1, "Steered message", 3_200);
-    take_queued_in(&dir, "b-1", key, "q-steer", 3_300);
-    let jobs = v.due_in(&dir, &Board { generated_at: 5_000, ..board(vec![s.clone()]) }, None, known_at, last_k);
-    assert_eq!(jobs.len(), 1, "grace-window expiry triggers prune check");
+    // 4. 38 seconds after leaving the queue (well past `SLACK_MS`), `q-slow`'s prompt finally
+    // reaches the transcript in the same turn: it must still be confirmed and logged (not dropped).
+    s.last_prompt_at = 40_500;
+    s.last_activity = 40_600;
+    let jobs = v.due_in(&dir, &Board { generated_at: 40_600, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    assert_eq!(jobs.len(), 1, "slow mid-turn prompt arriving 38s later triggers Job::Along: {jobs:?}");
     let Job::Along { bot, key: jkey, n, from, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
-    take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid2.clone(), before: None, after: 5 })).unwrap();
+    let mid3 = [mid2, vec![item(40_500, "you", "Slow steered follow-up"), item(40_600, "agent", "Handling the steered note too.")]].concat();
+    take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid3.clone(), before: None, after: 7 })).unwrap();
     v.looked(jkey, None);
-    assert_eq!(read_queued_in(&dir, "b-1").iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["q-fresh"]);
     assert_eq!(
         read_in(&dir, "b-1").iter().filter(|e| e.kind == Kind::You).map(|e| (e.at, e.text.as_str())).collect::<Vec<_>>(),
-        [(2_120, "First floorplan feedback"), (3_050, "Fast follow-up"), (3_300, "Steered message")],
+        [(2_120, "First floorplan feedback"), (10_050, "Fast follow-up"), (40_500, "Slow steered follow-up")],
+        "slow prompt arriving 38s after leaving queue must still be logged mid-turn",
     );
+    assert_eq!(read_queued_in(&dir, "b-1").iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["q-pop", "q-fresh"]);
 
-    // 5. Turn finishes: none of the mid-turn logged messages are duplicated.
+    // Subsequent tool activity before `ALONG_EVERY` does NOT spin `Job::Along` for the kept `q-pop`.
+    s.last_activity = 40_900;
+    assert!(v.due_in(&dir, &Board { generated_at: 40_900, ..board(vec![s.clone()]) }, None, known_at, last_k).is_empty());
+
+    // 5. Another message is steered with Send now (`take_queued_in`), then the turn finishes:
+    // none of the mid-turn logged messages are duplicated, and `q-pop` is pruned cleanly only after
+    // the end-of-turn `SLACK_MS` grace window without ever logging `Kind::You`.
+    note_queued_in(&dir, "b-1", key, "q-steer", 1, "Steered message", 41_000);
+    take_queued_in(&dir, "b-1", key, "q-steer", 41_100);
     drop_queued_in(&dir, "b-1", key, "q-fresh", &[]);
-    let end_items = [mid2, vec![item(3_250, "you", "Steered message"), item(5_500, "agent", "All done.")]].concat();
-    let (_, speaks) = take_in_with(&dir, "b-1", key, 1, 1_000, 5_500, false, &HashSet::new(), 5_600, |_| Ok(crate::transcript::Page { items: end_items.clone(), before: None, after: 7 })).unwrap();
+    let end_items = [mid3, vec![item(41_050, "you", "Steered message"), item(45_000, "agent", "All done.")]].concat();
+    s.status = Status::Unread;
+    s.queued.clear();
+    s.last_activity = 45_000;
+    let jobs = v.due_in(&dir, &Board { generated_at: 45_100, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    let (to, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: end_items.clone(), before: None, after: 9 })).unwrap();
+    v.looked(jkey, Some(to.max(*last)));
     assert_eq!(speaks, Some(true));
+    assert_eq!(read_queued_in(&dir, "b-1").iter().map(|q| (q.id.as_str(), q.gone_at)).collect::<Vec<_>>(), [("q-pop", Some(45_100))]);
+
+    // After the end-of-turn `SLACK_MS` grace window, `q-pop` prunes cleanly.
+    let jobs = v.due_in(&dir, &Board { generated_at: 48_000, ..board(vec![s]) }, None, known_at, last_k);
+    assert_eq!(jobs.len(), 1, "end-of-turn grace-window expiry triggers prune check");
+    let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: vec![], before: None, after: 9 })).unwrap();
+    assert!(read_queued_in(&dir, "b-1").is_empty(), "natively cancelled entry pruned after turn ends");
+
     let final_log = read_in(&dir, "b-1");
     assert_eq!(
         final_log.iter().filter(|e| e.kind == Kind::You).map(|e| (e.at, e.text.as_str())).collect::<Vec<_>>(),
-        [(2_120, "First floorplan feedback"), (3_050, "Fast follow-up"), (3_300, "Steered message")],
+        [(2_120, "First floorplan feedback"), (10_050, "Fast follow-up"), (40_500, "Slow steered follow-up"), (41_100, "Steered message")],
     );
-    assert_eq!(final_log.last().map(|e| (e.kind, e.text.as_str(), e.heard)), Some((Kind::Reply, "All done.", Some(3_300))));
+    assert_eq!(final_log.last().map(|e| (e.kind, e.text.as_str(), e.heard)), Some((Kind::Reply, "All done.", Some(41_100))));
 }
 
 /// While its turn goes on, a bot's session is looked along every so often, from a while after
