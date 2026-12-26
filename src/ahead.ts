@@ -38,7 +38,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
@@ -601,10 +601,10 @@ export function sentWorthSaying(sent: Sent): boolean {
  * that may start no turn (a command for its shell), which the session isn't shown working for
  * meanwhile.
  */
-export function sendAhead(s: Session, text: string, { toDraft = true, now = false, doneAfter = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; doneAfter?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
+function sendQueued(s: Session, text: string, toDraft: boolean, working: boolean, starts: boolean, dispatch: () => Promise<Sent>): Promise<Sent> {
   const key = s.key;
   const afterAt = Math.max(s.lastActivity, s.lastPromptAt) || undefined;
-  const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s), starts, ...(afterAt != null && { afterAt }) });
+  const a = made({ kind: 'send', key, text, working, starts, ...(afterAt != null && { afterAt }) });
   put(a, true);
   const mine = { id: a.id, text, toDraft, failed: undefined as unknown };
   queued.set(key, [...(queued.get(key) ?? []), mine]);
@@ -620,13 +620,7 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
     .then(() => {
       // One before it didn't go, so this one didn't either: it's in the box already.
       if (mine.failed !== undefined) throw mine.failed;
-      return resume
-        ? doneAfter
-          ? resumeSession(key, resume, text, true)
-          : resumeSession(key, resume, text)
-        : doneAfter
-          ? sendToSession(key, text, now, true)
-          : sendToSession(key, text, now);
+      return dispatch();
     });
   tails.set(key, flight);
   const clear = () => {
@@ -657,6 +651,37 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
       throw e;
     },
   );
+}
+
+export function sendAhead(s: Session, text: string, { toDraft = true, now = false, doneAfter = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; doneAfter?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
+  const working = s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s);
+  return sendQueued(s, text, toDraft, working, starts, () =>
+    resume
+      ? doneAfter
+        ? resumeSession(s.key, resume, text, true)
+        : resumeSession(s.key, resume, text)
+      : doneAfter
+        ? sendToSession(s.key, text, now, true)
+        : sendToSession(s.key, text, now),
+  );
+}
+
+/** Sends a user message to a bot (`deliverToBot`), letting the engine choose live session
+ *  delivery vs `Op::Send` at send time. When the bot currently has a live session that isn't
+ *  waiting on a prompt, shows the message optimistically on that session until it delivers or
+ *  falls back to `Op::Send` (`sent.toBot`). */
+export function sendBotAhead(botId: string, session: Session | null, text: string, { toDraft = true, now = false }: { toDraft?: boolean; now?: boolean } = {}): Promise<Sent> {
+  if (!session || !session.live || waitsOnYou(session)) {
+    return deliverToBot(botId, text, now);
+  }
+  return sendQueued(session, text, toDraft, session.status === 'working' || stuckMidTurn(session), startsTurn(session), () => deliverToBot(botId, text, now));
+}
+
+/** Sends a prompt to a session target from the quick panel: a bot's current session routes
+ *  through `sendBotAhead` (picking live send vs `Op::Send` at send time), and every other session
+ *  through `sendAhead`. */
+export function sendTargetAhead(session: Session, text: string, { toDraft = true, now = false }: { toDraft?: boolean; now?: boolean } = {}): Promise<Sent> {
+  return session.bot?.current ? sendBotAhead(session.bot.id, session, text, { toDraft, now }) : sendAhead(session, text, { toDraft, now });
 }
 
 /** The prompt a new session was started with at `at`, shown in its thread from when that opens until

@@ -142,3 +142,121 @@ pub(super) fn attach_bot_session(c: &Ctx, bot: String, session: String, note: Op
     let cfg = config::current().map_err(words)?;
     attach_bot_session_in(c, &config::support_dir(), &cfg, &bot, &session, note.as_deref(), wake.unwrap_or(true), util::now_ms())
 }
+
+/// Normalizes a bot identifier from windows or routes: strips an optional `bot:` prefix on either
+/// local (`bot:b-1`) or remote (`@mini:bot:b-1`) keys.
+fn normalize_bot_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((device, own)) = crate::peerfeed::split_remote(trimmed) {
+        let own = own.strip_prefix(crate::bots::PREFIX).unwrap_or(own);
+        return crate::peerfeed::remote_key(device, own);
+    }
+    trimmed.strip_prefix(crate::bots::PREFIX).unwrap_or(trimmed).to_string()
+}
+
+/// Sentence describing where a queued `Op::Send` to `item` went, based on its session state.
+fn queued_bot_message(board: &crate::model::Board, item: &crate::bots::Item) -> String {
+    let name = &item.bot.name;
+    let Some(key) = item.session.as_deref() else {
+        return format!("Sent to {name}: a session starts for it.");
+    };
+    match board.session(key).map(|(_, s)| s) {
+        Some(s) if crate::send::waits_on_you(s) => format!("Queued for {name}: it gets this once its prompt is answered."),
+        Some(s) if crate::bots::past_cap(s) => format!("Its session had grown past {}k tokens of context, so {name} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000),
+        Some(s) if !s.live => format!("Sent to {name}: its session resumes out of sight."),
+        _ => format!("Sent to {name}."),
+    }
+}
+
+/// Sends a user message to a bot (local or linked), picking the delivery path at send time:
+/// a live session that isn't prompt-held or outgrown gets the normal live send (steering +
+/// immediate feedback), while a stopped, missing, prompt-held or outgrown bot goes through
+/// `Op::Send` so the bot runner wakes or queues it cleanly out of sight. A bare id whose bot has
+/// moved to another connected Mac still resolves to its current home.
+pub(super) fn send_to_bot(c: &Ctx, id: String, text: String, now: bool) -> Result<api::Sent, String> {
+    app_only(c, "Writing to a bot as yourself is for Codealong's windows: use `codealong bot send` from a terminal or session.")?;
+    let id = normalize_bot_id(&id);
+    if crate::peerfeed::split_remote(&id).is_some() {
+        return actions::linked::remote_send(c, id, text, now);
+    }
+    let board = c.engine.board();
+    if let Some(item) = crate::bots::find_item(&board.bots, &id) {
+        if let Some(key) = crate::bots::live_session(&board, item, now) {
+            return actions::send_live_bot(&c.engine, key, text, now);
+        }
+        let cfg = config::current().map_err(words)?;
+        crate::bots::apply_op(crate::bots::Op::Send { id: item.bot.id.clone(), text }, None, Some(&board), &cfg, util::now_ms()).map_err(words)?;
+        return Ok(crate::send::to_bot(queued_bot_message(&board, item)));
+    }
+    if let Some(remote) = c.peers.remote_bot_by_bare_id(&id) {
+        return actions::linked::remote_send(c, remote, text, now);
+    }
+    Err(format!("There's no bot named {id} on this machine or any connected machine."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Board, ContextUse, Lane, Session, Status};
+
+    fn board_with(session: Option<Session>) -> (Board, crate::bots::Item) {
+        let key = session.as_ref().map(|s| s.key.clone());
+        let item = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..Default::default() },
+            session: key,
+            ..Default::default()
+        };
+        let lanes = match session {
+            Some(s) => vec![Lane { ..crate::fixtures::lane("/p/api", vec![s]) }],
+            None => vec![],
+        };
+        (Board { lanes, bots: vec![item.clone()], ..Default::default() }, item)
+    }
+
+    #[test]
+    fn normalizes_bot_ids_with_or_without_prefix_and_device() {
+        assert_eq!(normalize_bot_id("b-1"), "b-1");
+        assert_eq!(normalize_bot_id("bot:b-1"), "b-1");
+        assert_eq!(normalize_bot_id("@mini:b-1"), "@mini:b-1");
+        assert_eq!(normalize_bot_id("@mini:bot:b-1"), "@mini:b-1");
+    }
+
+    #[test]
+    fn live_session_picks_direct_delivery_only_when_live_not_waiting_and_within_cap() {
+        let mut live = Session { status: Status::Idle, live: true, ..crate::fixtures::session("c:1") };
+        let (b, item) = board_with(Some(live.clone()));
+        assert_eq!(crate::bots::live_session(&b, &item, false), Some("c:1"));
+
+        // Stopped session goes through Op::Send (resumes out of sight).
+        live.live = false;
+        live.status = Status::Stopped;
+        let (b, item) = board_with(Some(live.clone()));
+        assert_eq!(crate::bots::live_session(&b, &item, false), None);
+        assert!(queued_bot_message(&b, &item).contains("resumes out of sight"));
+
+        // Prompt-held session (harness permission/question, not a plain reply-ask) goes through Op::Send.
+        live.live = true;
+        live.status = Status::Needs;
+        live.asks = false;
+        let (b, item) = board_with(Some(live.clone()));
+        assert_eq!(crate::bots::live_session(&b, &item, false), None);
+        assert!(queued_bot_message(&b, &item).contains("once its prompt is answered"));
+
+        // Outgrown session goes through Op::Send unless steering into a running turn.
+        live.status = Status::Idle;
+        live.context = Some(ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) });
+        let (b, item) = board_with(Some(live.clone()));
+        assert_eq!(crate::bots::live_session(&b, &item, false), None);
+        assert!(queued_bot_message(&b, &item).contains("takes this in a new one"));
+
+        live.status = Status::Working;
+        let (b, item) = board_with(Some(live));
+        assert_eq!(crate::bots::live_session(&b, &item, false), None);
+        assert_eq!(crate::bots::live_session(&b, &item, true), Some("c:1"));
+
+        // Missing session goes through Op::Send.
+        let (b, item) = board_with(None);
+        assert_eq!(crate::bots::live_session(&b, &item, false), None);
+        assert!(queued_bot_message(&b, &item).contains("a session starts for it"));
+    }
+}

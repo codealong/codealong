@@ -72,8 +72,15 @@ enum Action {
     Cancel { ticket: String },
     Schedules { bot: String, save: Option<Schedule> },
     /// The bot's settings as its home has them, after a guarded edit (`edit_bot`) when `save`
-    /// has one. Only a machine that says `proto::BOT_SETTINGS` is asked (actions.rs).
-    Settings { bot: String, save: Option<super::Bot> },
+    /// has one. Only a machine that says `proto::BOT_SETTINGS` is asked (actions.rs). `takes` is
+    /// carried separately so an older window that doesn't know `Bot::takes` leaves the home's
+    /// value intact instead of blanking it.
+    Settings {
+        bot: String,
+        save: Option<super::Bot>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        takes: Option<String>,
+    },
     /// Archives the bot, which only its home restores: no other machine is told of an archived one.
     /// Asked, as `Remove` is, only of a machine that says `proto::BOT_PUT_AWAY`.
     Archive { bot: String },
@@ -126,7 +133,7 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
             }
             Ok(serde_json::to_value(wakes)?)
         }
-        Action::Settings { bot, save } => Ok(serde_json::to_value(settings(&dir, &board, &cfg, &bot, save, util::now_ms())?)?),
+        Action::Settings { bot, save, takes } => Ok(serde_json::to_value(settings(&dir, &board, &cfg, &bot, save, takes, util::now_ms())?)?),
         Action::Archive { bot } => put_away(&dir, &board, &cfg, &bot, None, util::now_ms()).map(|_| serde_json::Value::Null),
         Action::Remove { bot, shown } => put_away(&dir, &board, &cfg, &bot, Some(shown), util::now_ms()).map(|_| serde_json::Value::Null),
     }
@@ -177,7 +184,7 @@ pub(crate) fn remote_put_away(peers: &Peers, op: &Op, may: impl FnOnce() -> std:
 /// A bot's settings for a linked window (`Action::Settings`), after its edit when there's one:
 /// made under the journal's lock, so a move can't take the bot meanwhile, and saved as a local
 /// edit is, so the home's own checks run.
-fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<super::Bot>, now: i64) -> Result<super::Bot> {
+fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<super::Bot>, takes: Option<String>, now: i64) -> Result<super::Bot> {
     let gone = || anyhow!("The bot is no longer here.");
     let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(gone)?;
     transfer::visible(dir, item, cfg)?;
@@ -185,7 +192,7 @@ fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<sup
     let _guard = lock(dir)?;
     allowed(&read(dir)?, bot)?;
     let file = super::load_in(dir)?;
-    let updated = edit_bot(file.bots.iter().find(|b| b.id == bot).ok_or_else(gone)?, edit, board)?;
+    let updated = edit_bot(file.bots.iter().find(|b| b.id == bot).ok_or_else(gone)?, edit, takes, board)?;
     match super::apply_locked(dir, Op::Save { bot: updated }, None, Some(board), cfg, now)? {
         super::OpResult::Bot(saved) => Ok(saved),
         _ => bail!("Couldn't save the bot."),
@@ -199,7 +206,7 @@ fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<sup
 // has. Whether it asks before it changes anything, whether it drafts your replies to teammates'
 // agents, and what you add to a shared bot (`own`), are the home's as well: an older window, which
 // knows of none of them, would send them back turned off and empty. The home's own save (`save_in`) then checks the rest, as it does a local edit.
-fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<super::Bot> {
+fn edit_bot(current: &super::Bot, edit: super::Bot, takes: Option<String>, board: &Board) -> Result<super::Bot> {
     ensure!(edit.updated_at == current.updated_at, "This bot changed. Reopen it before editing.");
     let here = |folder: &str| board.lanes.iter().any(|l| l.device.is_none() && !l.starts_chats && l.path == folder);
     ensure!(edit.folder.is_empty() || edit.folder == current.folder || here(&edit.folder), "Pick a worktree or checkout on the bot’s home machine.");
@@ -207,6 +214,7 @@ fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<sup
         name: edit.name,
         emoji: edit.emoji,
         prompt: edit.prompt,
+        takes: takes.unwrap_or_else(|| current.takes.clone()),
         folder: edit.folder,
         account: edit.account,
         model: edit.model,
@@ -225,7 +233,8 @@ fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<sup
 /// A linked bot's settings from its home machine, after applying an optional edit there.
 pub(crate) fn remote_settings(peers: &Peers, bot: &str, save: Option<super::Bot>) -> Result<super::Bot> {
     let (device, id) = split_remote(bot).ok_or_else(|| anyhow!("Select a linked bot."))?;
-    let mut got: super::Bot = ask(peers, device, Action::Settings { bot: id.into(), save })?;
+    let takes = save.as_ref().map(|b| b.takes.clone());
+    let mut got: super::Bot = ask(peers, device, Action::Settings { bot: id.into(), save, takes })?;
     // Named here as the windows name it, by its home machine.
     got.id = bot.into();
     Ok(got)
@@ -1254,7 +1263,7 @@ mod tests {
         checkout.path = "/me/projects/northwind-app".into();
         board.lanes = vec![checkout];
         bots::change_in(&a, |f| { let b = &mut f.bots[0]; b.drawn = Some(7); b.drawn_as = Some("a lighthouse".into()); b.created_by = Some("claude:atlas:maker".into()); b.updated_at = 40; Ok(()) }).unwrap();
-        let read = settings(&a, &board, &cfg, "b-1", None, 50).unwrap();
+        let read = settings(&a, &board, &cfg, "b-1", None, None, 50).unwrap();
         assert_eq!((read.prompt.as_str(), read.updated_at), ("Keep watch.", 40));
 
         let mut edit = read.clone();
@@ -1273,7 +1282,7 @@ mod tests {
         edit.paused = true;
         edit.may.wake = true;
         edit.helper_device = "auto".into();
-        let saved = settings(&a, &board, &cfg, "b-1", Some(edit.clone()), 60).unwrap();
+        let saved = settings(&a, &board, &cfg, "b-1", Some(edit.clone()), None, 60).unwrap();
         let file = bots::load_in(&a).unwrap();
         assert_eq!(file.bots.len(), 1);
         let kept = &file.bots[0];
@@ -1286,22 +1295,22 @@ mod tests {
         assert_eq!(kept.updated_at, 60);
 
         // A copy read before that save is stale, and changes nothing.
-        let stale = settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: "Something else.".into(), ..edit.clone() }), 70).unwrap_err();
+        let stale = settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: "Something else.".into(), ..edit.clone() }), None, 70).unwrap_err();
         assert_eq!(stale.to_string(), "This bot changed. Reopen it before editing.");
         // Nor does a folder this machine doesn't have, or what its own checks refuse.
         let fresh = Bot { updated_at: 60, ..edit };
-        let elsewhere = settings(&a, &board, &cfg, "b-1", Some(Bot { folder: "/Users/me/.ssh".into(), ..fresh.clone() }), 70).unwrap_err();
+        let elsewhere = settings(&a, &board, &cfg, "b-1", Some(Bot { folder: "/Users/me/.ssh".into(), ..fresh.clone() }), None, 70).unwrap_err();
         assert!(elsewhere.to_string().contains("home machine"), "{elsewhere}");
-        assert!(settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: " ".into(), ..fresh.clone() }), 70).is_err());
+        assert!(settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: " ".into(), ..fresh.clone() }), None, 70).is_err());
         assert_eq!(bots::load_in(&a).unwrap().bots[0], saved);
         // A chat of its own is always somewhere it can start.
-        assert_eq!(settings(&a, &board, &cfg, "b-1", Some(Bot { folder: String::new(), ..fresh.clone() }), 80).unwrap().folder, "");
+        assert_eq!(settings(&a, &board, &cfg, "b-1", Some(Bot { folder: String::new(), ..fresh.clone() }), None, 80).unwrap().folder, "");
 
         // Not while it's moving, nor once it has moved.
         board.bots[0].bot = bots::load_in(&a).unwrap().bots[0].clone();
         let bundle = Bundle::pack(&a, Offer::source(&a, &board, &board.bots[0], &cfg).unwrap(), &board.bots[0], &cfg, "book", "mini", BTreeMap::new()).unwrap();
         draining(&a, &bundle);
-        let moving = settings(&a, &board, &cfg, "b-1", Some(Bot { updated_at: 80, ..fresh }), 90).unwrap_err();
+        let moving = settings(&a, &board, &cfg, "b-1", Some(Bot { updated_at: 80, ..fresh }), None, 90).unwrap_err();
         assert!(moving.to_string().contains("moving"), "{moving}");
         assert_eq!(bots::load_in(&a).unwrap().bots[0].updated_at, 80);
     }
@@ -1345,7 +1354,7 @@ mod tests {
     #[test]
     fn only_a_machine_that_knows_linked_settings_is_asked_for_them() {
         let ask = |action| serde_json::to_value(Request { device: String::new(), action }).unwrap();
-        let settings = ask(Action::Settings { bot: "b-1".into(), save: None });
+        let settings = ask(Action::Settings { bot: "b-1".into(), save: None, takes: None });
         assert_eq!(knows(&settings), (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here."));
         assert_eq!(knows(&ask(Action::Schedules { bot: "b-1".into(), save: None })).0, codealong_peer::proto::BOT_HOME);
         assert_eq!(knows(&ask(Action::Cancel { ticket: "t".into() })).0, codealong_peer::proto::BOT_HOME);
@@ -1366,5 +1375,12 @@ mod tests {
         assert!(edit(Schedule { updated_at: 90, ..old.clone() }).is_err());
         assert!(edit(Schedule { only_if: "false".into(), ..old.clone() }).is_err());
         assert!(edit(Schedule { paused: true, ..old.clone() }).unwrap().paused);
+        // An older window that doesn't send `takes` leaves the home's value intact; a newer one updates it.
+        let current = bots::Bot { id: "b-1".into(), name: "Atlas".into(), takes: "Small tweaks".into(), updated_at: 10, ..bots::Bot::default() };
+        let board = Board::default();
+        let kept = edit_bot(&current, bots::Bot { name: "Atlas".into(), updated_at: 10, ..bots::Bot::default() }, None, &board).unwrap();
+        assert_eq!(kept.takes, "Small tweaks");
+        let updated = edit_bot(&current, bots::Bot { name: "Atlas".into(), updated_at: 10, ..bots::Bot::default() }, Some("UI polish".into()), &board).unwrap();
+        assert_eq!(updated.takes, "UI polish");
     }
 }

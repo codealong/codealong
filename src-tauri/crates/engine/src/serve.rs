@@ -257,7 +257,9 @@ pub fn start() -> Result<Ctx, String> {
                     // apps show them beside the board.
                     if let Some(engine) = runs.get() {
                         linked_helpers.on_devices(engine, &view);
+                        let online: std::collections::HashSet<&str> = view.devices.iter().filter(|d| d.online).map(|d| d.short.as_str()).collect();
                         engine.peer_lanes(&view.lanes, &view.pr_sessions);
+                        engine.peer_bots(&view.bots, &online);
                         engine.peer_machines(view.machines.clone());
                     }
                     views::emit_devices(view);

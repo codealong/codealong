@@ -305,6 +305,7 @@ fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: b
                 i.asks.clear();
                 i.past.clear();
                 i.carried.clear();
+                i.bot.takes.clear();
             }),
         }
         let cards = bot_cards(&items);
@@ -325,6 +326,7 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             id: i.bot.id.clone(),
             slug: i.bot.slug.clone(),
             name: i.bot.name.clone(),
+            takes: Some(i.bot.takes.trim()).filter(|t| !t.is_empty()).map(str::to_string),
             emoji: Some(i.bot.emoji.trim()).filter(|e| !e.is_empty()).map(str::to_string),
             face: i.face.clone(),
             status: i.status.clone(),
@@ -841,7 +843,7 @@ pub fn bots_for_windows(short: &str, me: &str, cards: &[BotCard], lanes: &[Lane]
             .or_else(|| lanes.iter().filter(here).find(|l| card.project.as_ref().map_or(l.starts_chats, |p| p == &l.project)));
         let mut status = card.status.clone();
         if let Some(line) = status.as_mut().filter(|s| !s.session.is_empty()) { line.session = history(&line.session); }
-        let bot = Bot { id, slug: card.slug.clone(), name: card.name.clone(), emoji: card.emoji.clone().unwrap_or_default(), paused: card.paused, ..Default::default() };
+        let bot = Bot { id, slug: card.slug.clone(), name: card.name.clone(), takes: card.takes.clone().unwrap_or_default(), emoji: card.emoji.clone().unwrap_or_default(), paused: card.paused, ..Default::default() };
         let past = card.past.iter().map(|p| PastSession {
             key: history(&p.key), n: p.n, from: p.from, to: p.to,
             ended: match p.ended { BotEnded::Fresh => Ended::Fresh, BotEnded::Stale => Ended::Stale, BotEnded::Done => Ended::Done, BotEnded::Gone => Ended::Gone },
@@ -1327,7 +1329,7 @@ mod tests {
         });
         let face = crate::model::Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() };
         let item = |id: &str, account: &str, line: &str| crate::bots::Item {
-            bot: crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), emoji: " 🛡️ ".into(), account: account.into(), paused: true, ..crate::bots::Bot::default() },
+            bot: crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), takes: " Small fixes ".into(), emoji: " 🛡️ ".into(), account: account.into(), paused: true, ..crate::bots::Bot::default() },
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: line.into(), at: 5, session: format!("claude:{account}:s1") }),
             asks: vec![crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: format!("claude:{account}:s1"), ..Default::default() }],
@@ -1359,6 +1361,7 @@ mod tests {
             id: "b-1".into(),
             slug: "b-1".into(),
             name: "Bot b-1".into(),
+            takes: Some("Small fixes".into()),
             emoji: Some("🛡️".into()),
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: "2 PRs wait".into(), at: 5, session: "claude:work:s1".into() }),
@@ -1383,6 +1386,7 @@ mod tests {
         assert_eq!((cards[0].past.len(), cards[0].past[0].n, cards[0].past[11].n), (12, 14, 3), "the latest twelve, the latest first");
         let other = bots_for_windows("mini", "book", &cards, &[]);
         assert_eq!(other[0].bot.id, "@mini:b-1");
+        assert_eq!(other[0].bot.takes, "Small fixes");
         assert_eq!(other[0].session.as_deref(), Some("@mini:claude:work:s1"));
         assert_eq!(other[0].asks[0].session, "@mini:claude:work:s1");
         assert_eq!(other[0].past[0].key, "@mini:claude:work:p14");
@@ -1408,9 +1412,9 @@ mod tests {
         // keeps from it; the rest, and the other bot's, it reads.
         let mut mac = Outbox::for_device(&knows);
         let cards = mac.next(&changed).unwrap().bots.unwrap();
-        assert!(cards[0].status.is_none() && cards[0].ask.is_none() && cards[0].past.is_empty(), "{:?}", cards[0]);
+        assert!(cards[0].status.is_none() && cards[0].ask.is_none() && cards[0].past.is_empty() && cards[0].takes.is_none(), "{:?}", cards[0]);
         assert!(cards[0].waiting == 2 && cards[0].face.is_some() && cards[0].session.is_some() && cards[0].since == Some(8) && cards[0].schedules == 2);
-        assert!(cards[1].status.is_some() && cards[1].ask.is_some() && cards[1].past.len() == 12);
+        assert!(cards[1].status.is_some() && cards[1].ask.is_some() && cards[1].past.len() == 12 && cards[1].takes.as_deref() == Some("Small fixes"));
         // With no boundary groups, it reads them all.
         let open = snap_of(vec![item("b-1", "work", "1 PR waits")], &crate::config::Config::default());
         assert!(Outbox::for_device(&knows).next(&open).unwrap().bots.unwrap()[0].ask.is_some());

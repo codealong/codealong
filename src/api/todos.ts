@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -60,6 +60,13 @@ export function botSettings(bot: string, save: Bot | null = null): Promise<Bot> 
 export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<BotOpResult | null> {
   if (!inTauri) return null;
   return serverCall('bot_op', { op, face });
+}
+
+/** Sends a user message to a bot (local or linked), letting the engine choose live session
+ *  delivery vs `Op::Send` at send time (`calls.rs` `send_to_bot`). */
+export async function deliverToBot(id: string, text: string, now = false): Promise<Sent> {
+  if (!inTauri) return { message: 'Not sent (preview mode).', opened: false };
+  return serverCall('send_to_bot', { id, text, now });
 }
 
 /** Your click on the choice of a bot's ask that merges a PR (calls.rs `bot_merge`), the ask as

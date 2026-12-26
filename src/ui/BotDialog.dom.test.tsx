@@ -260,4 +260,34 @@ describe('Bot settings’ Team', () => {
     expect(el.querySelector<HTMLInputElement>('.ca-botdlg-team input')?.disabled).toBe(true);
     expect(shown).not.toHaveBeenCalled();
   });
+
+  it('edits and saves the quick-panel takes routing note without dirtying when cleared back to empty', async () => {
+    const { el } = await settings(fx.bot({ id: 'b-ops', name: 'Ops', triggers: [] }));
+    const field = el.querySelector<HTMLInputElement>('.ca-botdlg-takes')!;
+    expect(field.value).toBe('');
+    const type = (value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    // Typing and clearing back to empty leaves no unsaved change on a bot that had no takes.
+    type('temp');
+    type('');
+    click(byText(el, 'button', 'Cancel'));
+    await settle();
+    expect(el.querySelector('.ca-dialog-head h2')?.textContent).not.toBe('Save your changes?');
+
+    const { el: el2 } = await settings(fx.bot({ id: 'b-ops', name: 'Ops', takes: 'Initial scope', triggers: [] }));
+    const field2 = el2.querySelector<HTMLInputElement>('.ca-botdlg-takes')!;
+    expect(field2.value).toBe('Initial scope');
+    engine.answer('bot_op', { ...fx.bot({ id: 'b-ops', name: 'Ops', takes: 'Small UI tweaks and bug fixes' }) });
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field2, 'Small UI tweaks and bug fixes');
+      field2.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    click(byText(el2, 'button', 'Save'));
+    await settle();
+    const saved = engine.sent('bot_op').map((a) => a.op as { op: string; bot?: { takes?: string } }).find((o) => o.op === 'save');
+    expect(saved?.bot?.takes).toBe('Small UI tweaks and bug fixes');
+  });
 });

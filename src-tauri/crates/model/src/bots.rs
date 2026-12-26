@@ -41,6 +41,12 @@ pub struct Bot {
     /// Who it is and how it goes about things: what each of its sessions starts from, before what
     /// it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
     pub prompt: String,
+    /// What work should be sent to this bot from the quick panel, in a sentence or two: read by
+    /// the decision model as routing text (shared across linked machines like its name, blanked
+    /// when a boundary keeps the bot out).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub takes: String,
     /// Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
     pub folder: String,
     /// An account, a routing group, or empty for Auto: picked again at each start.
@@ -118,6 +124,7 @@ impl Default for Bot {
             drawn: None,
             drawn_as: None,
             prompt: String::new(),
+            takes: String::new(),
             folder: String::new(),
             account: String::new(),
             model: None,

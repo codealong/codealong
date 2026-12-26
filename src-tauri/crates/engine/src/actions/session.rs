@@ -526,7 +526,7 @@ pub(crate) fn routed(engine: &Handle, from: &From, team: &[crate::model::Lane], 
 /// Your other machines' worktrees a route offers sessions of (route.rs `kept_elsewhere`), for
 /// whoever asks: the panel here, where their keys say which machine. A phone asks each machine
 /// about its own, and keys from this machine's view would name nothing there.
-fn elsewhere_for(engine: &Handle, from: &From) -> std::sync::Arc<Vec<crate::model::Lane>> {
+fn elsewhere_for(engine: &Handle, from: &From) -> std::sync::Arc<crate::route::Elsewhere> {
     match from {
         From::Here => engine.elsewhere(),
         From::Device | From::Phone | From::Command(_) => Default::default(),
@@ -745,7 +745,7 @@ mod tests {
         let tag = crate::model::DeviceTag { name: "Mac mini".into(), short: "abc".into(), color: "teal".into(), online: true, last_seen: None };
         let live = crate::model::Session { live: true, ..crate::fixtures::session("@abc:s1") };
         engine.peer_lanes(&[crate::model::Lane { device: Some(tag), ..crate::fixtures::lane("@abc:/a", vec![live]) }], &Default::default());
-        let keys = |from: &From| elsewhere_for(&engine, from).iter().flat_map(|l| l.sessions.iter().map(|s| s.key.clone())).collect::<Vec<_>>();
+        let keys = |from: &From| elsewhere_for(&engine, from).lanes.iter().flat_map(|l| l.sessions.iter().map(|s| s.key.clone())).collect::<Vec<_>>();
         assert_eq!(keys(&From::Here), vec!["@abc:s1"]);
         for from in [From::Phone, From::Device, From::Command(None)] {
             assert!(keys(&from).is_empty(), "{from:?}");

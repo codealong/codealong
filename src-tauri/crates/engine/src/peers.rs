@@ -779,6 +779,34 @@ impl Peers {
         Some(peerfeed::remote_key(short, &bot.id))
     }
 
+    /// Finds a connected linked bot by its bare id, slug or name (so a bare id stored in
+    /// project settings or a route log still reaches a bot after it moves to another Mac).
+    pub fn remote_bot_by_bare_id(&self, bare: &str) -> Option<String> {
+        let bare = bare.trim().strip_prefix(crate::bots::PREFIX).unwrap_or(bare.trim());
+        if bare.is_empty() {
+            return None;
+        }
+        let st = self.0.lock();
+        let mut slug_or_name: Option<String> = None;
+        for link in st.linked.iter().filter(|l| !l.watches()) {
+            let Some(conn) = st.conns.get(&link.key) else { continue };
+            if !conn.knows.iter().any(|k| k == peerproto::DELEGATION) {
+                continue;
+            }
+            let Some(replica) = st.replicas.get(&link.key) else { continue };
+            let short = short_of(&link.key);
+            if let Some(bot) = replica.replica.bots.iter().find(|b| b.id == bare) {
+                return Some(peerfeed::remote_key(short, &bot.id));
+            }
+            if slug_or_name.is_none() {
+                if let Some(bot) = replica.replica.bots.iter().find(|b| b.slug.eq_ignore_ascii_case(bare) || b.name.eq_ignore_ascii_case(bare)) {
+                    slug_or_name = Some(peerfeed::remote_key(short, &bot.id));
+                }
+            }
+        }
+        slug_or_name
+    }
+
     /// What a linked device is called, by its short id, for words about it.
     pub fn name(&self, short: &str) -> String {
         let st = self.0.lock();

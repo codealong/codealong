@@ -202,6 +202,9 @@ pub(super) struct BotOptions {
     /// Its standing prompt from a file, or from stdin with `-`.
     #[arg(long, conflicts_with = "prompt")]
     pub(super) prompt_file: Option<String>,
+    /// What work should be sent to this bot from the quick panel, in a sentence or two (shared across linked machines like its name; blanked when a boundary keeps the bot out). Empty to clear.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) takes: Option<String>,
     /// The worktree its sessions start in: a path, or `.` (a new bot's).
     #[arg(long)]
     pub(super) worktree: Option<String>,
@@ -823,6 +826,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         println!("Folder: {} (its notes and what else it keeps; moves with it)", tilde(folder));
     }
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
+    if !b.takes.trim().is_empty() {
+        println!("Takes: {}", b.takes.trim());
+    }
     println!("Prompt: {}", b.prompt.trim());
     if !item.asks.is_empty() {
         println!("Open asks ({}):", item.asks.len());
@@ -831,6 +837,12 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
             println!("  {id} · {} ({} question{}) · {} ago", a.headline(), a.questions.len(), if a.questions.len() == 1 { "" } else { "s" }, ago(now - a.at));
         }
     }
+    show_history(item);
+    Ok(())
+}
+
+/// Prints a bot's earlier sessions and recent runs for `bot show`.
+fn show_history(item: &bots::Item) {
     if !item.past.is_empty() {
         println!("Earlier sessions:");
         for p in &item.past {
@@ -840,7 +852,6 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     for r in &item.runs {
         println!("  {} · {} · {:?}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
     }
-    Ok(())
 }
 
 /// Why one of a bot's sessions was taken over from, in a few words, as src/bots.ts `endedWords`
@@ -928,6 +939,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(prompt) = read_text(o.prompt, o.prompt_file)? {
         b.prompt = prompt;
+    }
+    if let Some(takes) = o.takes {
+        b.takes = takes.trim().to_string();
     }
     if o.chat {
         b.folder = String::new();

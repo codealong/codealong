@@ -126,6 +126,7 @@ describe('suggestions', () => {
     const [l] = b.lanes;
     expect(toSessionSuggestion(l, l.sessions[0], 0.3)).toMatchObject({ kind: 'send', key: 'send:s:fix', p: 0.3 });
     expect(toSessionSuggestion(l, l.sessions[1], 0)).toMatchObject({ kind: 'open', key: 'open:s:ask' });
+    expect(toSessionSuggestion(l, { ...l.sessions[1], bot: { id: 'b-1', slug: 'atlas', name: 'Atlas', emoji: '', n: 1, current: true } }, 0.6)).toMatchObject({ kind: 'send', key: 'send:s:ask', p: 0.6 });
     expect(toSessionSuggestion(l, l.sessions[0], 0, true).kind).toBe('open');
   });
 
@@ -553,6 +554,8 @@ describe('suggestionWords', () => {
 
   it('says how a sent prompt reaches the session', () => {
     expect(suggestionWords(send({ live: false, harness: 'claude', surface: 'cli' }), ctx()).why).toBe('It isn’t running: it resumes in a new terminal with this prompt.');
+    expect(suggestionWords(send({ live: false, harness: 'claude', surface: 'cli', bot: { id: 'b-1', slug: 'atlas', name: 'Atlas', emoji: '', n: 1, current: true } }), ctx()).why).toBe('It isn’t running: Codealong resumes it out of sight with this message.');
+    expect(suggestionWords(send({ live: true, status: 'needs', bot: { id: 'b-1', slug: 'atlas', name: 'Atlas', emoji: '', n: 1, current: true } }), ctx()).why).toBe('It’s waiting on you, so this queues for it once that’s answered.');
     expect(suggestionWords(send({ live: false, harness: 'codex', surface: 'cli' }), ctx()).why).toBe('It isn’t running: it resumes in a new terminal with this prompt.');
     expect(suggestionWords(send({ live: false, harness: 'claude', surface: 'app' }), ctx()).why).toBe('It isn’t running: it opens with this prompt ready to send.');
     expect(suggestionWords(send({ live: true, status: 'working' }), ctx()).why).toBe('It’s working, so this waits for its turn to end.');

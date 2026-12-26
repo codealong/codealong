@@ -1524,6 +1524,12 @@ drawnAs?: string | null,
  */
 prompt: string, 
 /**
+ * What work should be sent to this bot from the quick panel, in a sentence or two: read by
+ * the decision model as routing text (shared across linked machines like its name, blanked
+ * when a boundary keeps the bot out).
+ */
+takes?: string, 
+/**
  * Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
  */
 folder: string, 
@@ -1889,6 +1895,12 @@ drawnAs?: string | null,
  * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
  */
 prompt: string, 
+/**
+ * What work should be sent to this bot from the quick panel, in a sentence or two: read by
+ * the decision model as routing text (shared across linked machines like its name, blanked
+ * when a boundary keeps the bot out).
+ */
+takes?: string, 
 /**
  * Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
  */

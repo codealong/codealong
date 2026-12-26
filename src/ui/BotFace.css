@@ -347,6 +347,25 @@ button.ca-botmark:focus-visible {
   height: 20px;
   padding: 0 3px;
 }
+.ca-botdlg-takes {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-body);
+  outline: none;
+}
+.ca-botdlg-takes::placeholder {
+  color: var(--ink-3);
+}
+.ca-botdlg-takes:focus {
+  border-color: var(--focus);
+  box-shadow: var(--shadow-focus);
+}
 /* How long a session of it goes on, then what it may do, on one line. */
 .ca-botdlg-options {
   display: flex;

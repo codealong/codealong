@@ -167,7 +167,7 @@ pub struct FeedMsg {
 /// `Session::waiting_helpers`; 49: `pr::Claim::written`, 50: helper delegation and bot worktrees;
 /// 52: `Session::done`; 53: `pr::PrCard::helper_parents`; 54: `Session::done_after` and
 /// `Session::done_after_kept`; 55: `Session::host_app`; 56: `Session::accept_all`.
-pub const READS: u32 = 56;
+pub const READS: u32 = 57;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.

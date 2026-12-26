@@ -129,10 +129,11 @@ function findSession(board: Board, key: string, machines: Lane[] = []): { lane: 
 
 /** What's typed going to a session, as a suggestion's row has it: opened when it waits on you to
  *  answer a prompt (lanes.ts `waitsOnYou`), since what's typed would answer that prompt, or with
- *  `find`; sent to otherwise, a stuck one too. Send to (Quick.tsx) sends to the session you pick
- *  by the same rule. */
+ *  `find`; sent to otherwise, a stuck one too, and a bot's current session too (which queues via
+ *  `Op::Send` when held at a prompt). Send to (Quick.tsx) sends to the session you pick by the
+ *  same rule. */
 export function toSessionSuggestion(lane: Lane, session: Session, p: number, find = false): Suggestion {
-  const open = find || waitsOnYou(session);
+  const open = find || (waitsOnYou(session) && !session.bot?.current);
   return { kind: open ? 'open' : 'send', key: `${open ? 'open' : 'send'}:${session.key}`, lane, session, p };
 }
 
@@ -424,16 +425,20 @@ export function suggestionWords(sg: Suggestion, c: SuggestionContext): { icon: s
         : { icon: 'external', title: `Open “${x.title}”`, why: `${age}${sessionWhy(x.detail, x.headline, c.now)}`, where };
     }
     const why = !x.live
-      ? (x.harness === 'claude' || x.harness === 'codex') && x.surface === 'cli'
-        ? 'It isn’t running: it resumes in a new terminal with this prompt.'
-        : 'It isn’t running: it opens with this prompt ready to send.'
-      : x.status === 'working'
-        ? 'It’s working, so this waits for its turn to end.'
-        : stuckMidTurn(x)
-          ? 'It looks stuck, so this waits for the step it’s stuck on to end.'
-          : x.harness === 'claude' && x.surface === 'app'
-          ? 'It gets this as a message from another session, in the Claude app.'
-          : 'It gets this as its next message.';
+      ? x.bot?.current
+        ? 'It isn’t running: Codealong resumes it out of sight with this message.'
+        : (x.harness === 'claude' || x.harness === 'codex') && x.surface === 'cli'
+          ? 'It isn’t running: it resumes in a new terminal with this prompt.'
+          : 'It isn’t running: it opens with this prompt ready to send.'
+      : waitsOnYou(x) && x.bot?.current
+        ? 'It’s waiting on you, so this queues for it once that’s answered.'
+        : x.status === 'working'
+          ? 'It’s working, so this waits for its turn to end.'
+          : stuckMidTurn(x)
+            ? 'It looks stuck, so this waits for the step it’s stuck on to end.'
+            : x.harness === 'claude' && x.surface === 'app'
+              ? 'It gets this as a message from another session, in the Claude app.'
+              : 'It gets this as its next message.';
     return { icon: 'send', title: `Send to “${x.title}”`, why: `${age}${why}`, where };
   }
   if (sg.kind === 'look') {

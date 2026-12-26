@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { act, engine, mountHook } from './testing/dom';
-import { answerAhead, boardView, claimedIn, delivered, lanesAhead, observe, sendAhead, startedAhead, useAhead } from './ahead';
+import { answerAhead, boardView, claimedIn, delivered, lanesAhead, observe, sendAhead, sendBotAhead, startedAhead, useAhead } from './ahead';
 import { bayOf } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Session } from './types';
@@ -111,5 +111,18 @@ describe('what else you say to a session', () => {
     await act(async () => void (await sendAhead(s, 'Yes')));
     act(() => delivered(said(s.key, changes.current)[0].id, '42:0'));
     expect([claimedIn(s.key)('42:0'), claimedIn(s.key)('43:0'), claimedIn('claude:claude:other')('42:0')]).toEqual([true, false, false]);
+  });
+
+  it('routes bot sends through send_to_bot, dropping optimistic state on Op::Send fallback', async () => {
+    const live = fx.session({ key: 'claude:claude:bot-live', status: 'idle', live: true });
+    engine.answer('send_to_bot', { message: 'Queued for Atlas.', opened: false, toBot: true });
+    const changes = mountHook(() => useAhead());
+    await act(async () => void (await sendBotAhead('b-1', live, 'Tweak the button', { toDraft: false })));
+    expect(engine.sent('send_to_bot')).toEqual([{ id: 'b-1', text: 'Tweak the button', now: false }]);
+    expect(said(live.key, changes.current)).toEqual([]);
+
+    const stopped = fx.session({ key: 'claude:claude:bot-stopped', status: 'stopped', live: false });
+    await act(async () => void (await sendBotAhead('b-1', stopped, 'Wake up', { toDraft: false })));
+    expect(engine.sent('send_to_bot')[1]).toEqual({ id: 'b-1', text: 'Wake up', now: false });
   });
 });

@@ -217,7 +217,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   // waits here: closing would lose it.
   const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed, picture: face.chosen != null });
   // A new one holds something once you name it or tell it anything.
-  const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt || !!draft.own));
+  const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt || !!draft.own || !!draft.takes));
   useEffect(() => holdBotPage(() => holds.current()), [holds]);
   const leaving = useLeavingBotPage();
   const savable = !!draft.name.trim() && !!draft.prompt.trim();
@@ -425,6 +425,14 @@ function BotSettings({ bot, shared, other, draft, setDraft, choices, watch, link
         autoTitle="An account with room, picked again whenever a session of it starts."
         onAgent={(account, model, effort) => setDraft({ ...draft, account, model: model || null, effort: effort || null })}
         onPrompt={(text) => setDraft(shared ? { ...draft, own: text } : { ...draft, prompt: text })}
+      />
+      <input
+        className="ca-botdlg-takes"
+        aria-label="What work to send here from the quick panel"
+        title="Short routing note for the quick panel (optional, e.g. small UI tweaks, bug fixes, follow-ups). Shared across linked machines like its name, and blanked when a boundary keeps this bot out."
+        value={draft.takes ?? ''}
+        placeholder="What to send here from the quick panel (optional, e.g. small features, UI tweaks, follow-ups)"
+        onChange={(e) => setDraft({ ...draft, takes: e.target.value || undefined })}
       />
       <div className="ca-botdlg-options">
         {!linked && <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />}
