@@ -262,6 +262,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("quick-hidden", "null".to_string()),
         ("quick-shortcut", collector.collect::<crate::quick::ShortcutStatus>()),
         ("quick-start", "unknown".to_string()),
+        ("record-grew", "{ key: string }".to_string()),
         ("reload", "null".to_string()),
         ("reveal", "unknown".to_string()),
         ("server-wait", format!("{} | null", collector.collect::<crate::view::ServerWait>())),

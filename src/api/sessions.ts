@@ -402,6 +402,12 @@ export function onHostedStream(cb: (s: HostedStream) => void): () => void {
   return onServerEvent('hosted-stream', cb);
 }
 
+/** The sessions whose records just grew, of those on this device whose conversations windows read
+ *  (reading.rs): there's more to read, ahead of a board that says so. */
+export function onRecordGrew(cb: (key: string) => void): () => void {
+  return onServerEvent('record-grew', (g) => cb(g.key));
+}
+
 /** Runs a command for a session in Codealong's terminal (reusing its idle runner unless `fresh`)
  *  or a new tab of your terminal in `folder`, as you, and has the session told what it printed
  *  once it ends (actions.rs `run_command`): one led by `!` as its box takes one, run as typed, or

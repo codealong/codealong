@@ -408,6 +408,7 @@ export interface AppEvents {
   "quick-hidden": null;
   "quick-shortcut": ShortcutStatus;
   "quick-start": unknown;
+  "record-grew": { key: string };
   "reload": null;
   "reveal": unknown;
   "server-wait": ServerWait | null;
