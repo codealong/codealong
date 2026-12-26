@@ -127,9 +127,9 @@ keeps a whole screen for a second window (remote_terminals.rs). Its windows show
 for a Mac with remote control on (terminals.ts `theirsShown`): watching alone is a Read there, but
 a drawer sizes and focuses what it shows, which that Mac would refuse.
 
-## Reading a boundary group's session from another Mac
+## Reading a boundary's session from another Mac
 
-A boundary group keeps its sessions from agents, and a request from another Mac may be an agent's. So
+A boundary keeps its sessions from agents, and a request from another Mac may be an agent's. So
 that Mac says when one of its windows asks: `actions.rs` `say_whose` puts `byWindow` in the reads
 `windows_read` lists, for `From::Here` alone, and takes it out of anything the command sends
 (`command_may_ask` refuses it by hand). `peers/answer.rs` answers a marked read as it answers a
@@ -140,7 +140,7 @@ windows do, so a process that writes its own `Call` to the socket reads as one, 
 Mac (docs/guide.md *Boundaries*, *What it doesn't do*).
 `State::by_window` lets the side conversations and terminal frames that Mac follows go on to it.
 The feed is one for the whole Mac, its command included, so it's still veiled, as search and archived
-sessions are. A listening with another Mac's ear is held to the group as before (farear.rs
+sessions are. A listening with another Mac's ear is held to the boundary as before (farear.rs
 `may_show`). Asked 2026-12-23: the boundary needn't hold between your own Macs' windows.
 
 ## A conversation's last page, kept while its Mac is away
@@ -150,7 +150,7 @@ sessions are. A listening with another Mac's ear is held to the group as before 
 it to a window, never to the command, when the Mac can't be asked.
 
 - What may be kept is the other Mac's to say, with each page: `actions.rs` `MAY_KEEP` is whether one
-  asked from outside its boundary groups could have it. Without it (a build from before) nothing is
+  asked from outside its boundaries could have it. Without it (a build from before) nothing is
   kept. A later read of its newest page, or of what's new in a session, that says no removes what was
   kept, and only such an answer does: a group set up while nobody reads the conversation here leaves
   its page until it's next read, or its session goes. A page further back that says no removes
@@ -263,7 +263,7 @@ names a session by it in what a post is about. Only a window can ask which sessi
 The quick panel's decision model is asked about teammates' sessions apart from your own
 (route.rs `teammate_question`), for this computer's panel alone, never a phone's or a command's.
 `PublishOptions::titles_only` lists sessions `share_session` turns down for whose they are (a
-bot's work, a boundary group's account). They have no conversation and no parent, and a todo
+bot's work, a boundary's account). They have no conversation and no parent, and a todo
 linked to one isn't published.
 `sharing/overlaps.rs` says which are plainly the same work as a session here, for `changes` and an
 orchestrator's watch. Keep it to what both name: anything looser is the bot's to weigh.
@@ -276,7 +276,7 @@ and their exact admitted computers. Never accept caller-supplied message text he
 `team_ask` (`sharing/network/requests.rs`) does take an agent's words, under a permission of its
 own (`agentAsks`, which `agentLinks` never implies): one short question to one person about one PR
 in a published repo, from a session that has worked only in that project and is outside every
-boundary group. It's a direct message whose anchor is `codealong.ask/1/<asker>/<bot name>` and
+boundary. It's a direct message whose anchor is `codealong.ask/1/<asker>/<bot name>` and
 whose body says an agent asks, for builds that don't know the anchor. The receiver treats it as
 words to show: it starts no review and is sent to no session or bot, but the one its user set to
 draft their replies (`Bot::drafts_replies`, `sharing/network/drafts.rs`), as an agent's words to
