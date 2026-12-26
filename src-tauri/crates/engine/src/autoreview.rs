@@ -739,6 +739,19 @@ impl Tracked {
     }
 }
 
+/// PR keys whose latest automatic review round couldn't reach GitHub and now has a newer GitHub
+/// answer to retry on: used by the engine to publish when an otherwise unchanged poll unlocks a
+/// waiting retry (`Tracked::retries`).
+pub(crate) fn unreached_ready(store: &Store, answered: Option<i64>) -> Vec<String> {
+    let Some(at) = answered else { return Vec::new() };
+    store
+        .prs
+        .iter()
+        .filter(|(_, t)| t.rounds.last().is_some_and(|r| r.unreached() && at > r.ended_at.unwrap_or(r.at)))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 /// reviews.json: each PR's reviews, by its key (`prlinks::pr_key`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Store {

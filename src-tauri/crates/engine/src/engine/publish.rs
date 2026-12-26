@@ -397,7 +397,8 @@ impl Engine {
         let unlisted_changed = self.published.read().map(|p| p.archived.unlisted_running() != archived.unlisted_running()).unwrap_or(true);
         let next_archived = (archived_changed || unlisted_changed).then(|| Arc::new(archived));
         board.archived_rev = self.archived_rev;
-        let hash = board_hash(&mut board);
+        let unreached_ready = crate::autoreview::unreached_ready(&self.reviews, board.github_at);
+        let hash = board_hash_with(&mut board, self.github.confirmed(), &unreached_ready);
         let hashed = t.elapsed() - composed;
         let asked_by = std::mem::take(&mut self.asked_by);
         let done_after_changed = self.published.read().map(|p| *p.done_after != self.seen.done_after).unwrap_or(true);
@@ -473,10 +474,16 @@ fn newly_signed_in(prev: &[Usage], next: &[Usage]) -> Vec<String> {
         .collect()
 }
 
-/// A hash of everything the UI shows except the timestamp, so identical boards aren't resent.
-/// The board is hashed as it's written out, with its timestamp set aside meanwhile: it's some
-/// 2 MB, and neither a copy of it nor its text is made for this.
+/// A hash of everything the UI shows except timestamps whose advance alone changes nothing
+/// (`generated_at`, and `github_at`/`github_current` once already present), so identical boards
+/// aren't resent. The board is hashed as it's written out, with those timestamps set aside
+/// meanwhile: it's some 2 MB, and neither a copy of it nor its text is made for this.
+#[cfg(test)]
 pub(crate) fn board_hash(board: &mut Board) -> u64 {
+    board_hash_with(board, 0, &[])
+}
+
+pub(crate) fn board_hash_with(board: &mut Board, github_confirmed: u64, unreached_ready: &[String]) -> u64 {
     use std::hash::Hasher;
     struct Hashed(std::collections::hash_map::DefaultHasher);
     impl std::io::Write for Hashed {
@@ -500,8 +507,29 @@ pub(crate) fn board_hash(board: &mut Board) -> u64 {
     let settled: Vec<String> = crate::rerequest::settled(board, board.generated_at).into_iter().map(String::from).collect();
     let shared: Vec<&codealong_peer::pr::SharedReview> = board.prs.iter().map(|p| &p.shared_review).collect();
     let at = std::mem::take(&mut board.generated_at);
-    let written = serde_json::to_writer(&mut out, &*board).and_then(|()| serde_json::to_writer(&mut out, &(board.repo_settings.readiness(), lifted, cut_turns, settled, shared, board.github_prs_loading)));
+    let github_at = board.github_at.take();
+    let github_current = std::mem::take(&mut board.github_current);
+    let current_ready: Vec<(&str, bool)> = github_current.iter().map(|(k, v)| (k.as_str(), v.is_some())).collect();
+    let written = serde_json::to_writer(&mut out, &*board).and_then(|()| {
+        serde_json::to_writer(
+            &mut out,
+            &(
+                board.repo_settings.readiness(),
+                lifted,
+                cut_turns,
+                settled,
+                shared,
+                board.github_prs_loading,
+                github_at.is_some(),
+                current_ready,
+                github_confirmed,
+                unreached_ready,
+            ),
+        )
+    });
     board.generated_at = at;
+    board.github_at = github_at;
+    board.github_current = github_current;
     // A board that can't be written out hashes as nothing at all, as it did.
     match (written, out.into_inner()) {
         (Ok(()), Ok(hashed)) => hashed.0.finish(),
@@ -1091,5 +1119,106 @@ mod tests {
 
         crate::acp::tests::cleanup_session(acct, &key, &dir);
         std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn unchanged_github_poll_timestamps_hash_alike_while_readiness_and_confirmations_differ() {
+        use super::*;
+        let board = |gh_at: Option<i64>, current: &[(&str, Option<i64>)]| Board {
+            github_at: gh_at,
+            github_current: current.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            ..Board::default()
+        };
+        let mut unread = board(None, &[("o/r", None)]);
+        let mut first = board(Some(1_000), &[("o/r", Some(1_000))]);
+        let mut later = board(Some(61_000), &[("o/r", Some(61_000))]);
+        assert_ne!(board_hash(&mut unread), board_hash(&mut first), "first read must publish");
+        assert_eq!(board_hash(&mut first), board_hash(&mut later), "pure timestamp advance skips publish");
+        assert_eq!((first.github_at, later.github_at), (Some(1_000), Some(61_000)), "timestamps stay on the board");
+        assert_eq!(later.github_current.get("o/r"), Some(&Some(61_000)));
+        assert_ne!(board_hash_with(&mut first, 0, &[]), board_hash_with(&mut later, 1, &[]), "confirmed local action must publish");
+        assert_ne!(
+            board_hash_with(&mut first, 0, &[]),
+            board_hash_with(&mut later, 0, &["o/r#1".into()]),
+            "an unreached autoreview retry becoming ready must publish"
+        );
+    }
+
+    #[test]
+    fn engine_skips_publish_on_unchanged_github_poll_and_publishes_on_unreached_retry() {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&emitted);
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(
+            Box::new(move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+            }),
+            tx,
+            Arc::default(),
+        );
+        let slug = "sprucehq/spark".to_string();
+        engine.seeds = vec![LaneSeed { repo_slug: Some(slug.clone()), origin: Origin::Main, branch: Some("dev".into()), ..folder_seed(PathBuf::from("/x/spark"), "P", "spark", false) }];
+
+        // Initial poll publishes.
+        let stamp = crate::github::Stamp { glance: "g1".into(), at: 1_000 };
+        engine.on_github(ghpoll::Event::Glance(Ok(crate::github::Glance { login: Some("gwen".into()), ..Default::default() })));
+        engine.on_github(ghpoll::Event::Repo(slug.clone(), Ok(crate::github::RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![] }), Some(stamp)));
+        engine.on_github(ghpoll::Event::Requested(Ok(crate::github::Requested { login: Some("gwen".into()), prs: vec![] }), None));
+        engine.on_github(ghpoll::Event::PollEnded);
+        assert!(engine.dirty);
+        engine.publish();
+        let after_first = emitted.load(Ordering::SeqCst);
+        assert_eq!(after_first, 1);
+
+        // Unchanged glance + requested leaves engine clean, and even a heartbeat publish skips emitting.
+        engine.on_github(ghpoll::Event::Glance(Ok(crate::github::Glance {
+            login: Some("gwen".into()),
+            repos: HashMap::from([(slug.clone(), Some("g1".into()))]),
+            ..Default::default()
+        })));
+        engine.on_github(ghpoll::Event::Requested(Ok(crate::github::Requested { login: Some("gwen".into()), prs: vec![] }), None));
+        engine.on_github(ghpoll::Event::PollEnded);
+        assert!(!engine.dirty, "unchanged poll must not mark dirty");
+        engine.publish();
+        assert_eq!(emitted.load(Ordering::SeqCst), after_first, "heartbeat after unchanged poll must skip emit");
+
+        // An unreached autoreview round waiting for GitHub to answer again DOES trigger a publish.
+        let before_at = engine.github.at().unwrap();
+        engine.reviews.prs.insert(
+            "sprucehq/spark#1".into(),
+            crate::autoreview::Tracked {
+                rounds: vec![crate::autoreview::Round {
+                    head: "abc".into(),
+                    since: None,
+                    stage: ReviewStage::Failed,
+                    at: before_at,
+                    ended_at: Some(before_at),
+                    comment: None,
+                    note: Some(codealong_github::DIDNT_ANSWER.into()),
+                    parts: Vec::new(),
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                    diff_hash: None,
+                    reply_at: None,
+                    held: None,
+                }],
+                ..Default::default()
+            },
+        );
+        while crate::util::now_ms() <= before_at {
+            std::thread::yield_now();
+        }
+        engine.on_github(ghpoll::Event::Glance(Ok(crate::github::Glance {
+            login: Some("gwen".into()),
+            repos: HashMap::from([(slug, Some("g1".into()))]),
+            ..Default::default()
+        })));
+        assert!(engine.dirty, "a newer GitHub answer unlocking an unreached retry must mark dirty");
+        engine.publish();
+        assert_eq!(emitted.load(Ordering::SeqCst), after_first + 1);
     }
 }
