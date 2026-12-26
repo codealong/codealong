@@ -3,8 +3,9 @@
 // make way, each from where it was; a push that moves nothing, and a search, slide none. With the
 // list scrolled, what's in view stays where it is as a session comes in above. While the pointer
 // moves over the list the order waits, the row saying what it does meanwhile, and comes once the
-// pointer rests; your own archiving doesn't wait. A working row's words change at a readable pace,
-// and what it asks you shows at once.
+// pointer rests. A working row's words change at a readable pace, and what it asks you shows at
+// once. A heading opened at the top of a scrolled list stays there. Slides last long enough here
+// for a busy machine to see one under way (`--dur-base`).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/list-glide-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark PREVIEW_GLASS=1 scripts/preview.sh sessions '' scripts/preview/list-glide-check.js
 (function () {
@@ -58,6 +59,7 @@
 
   until(function () { return ids.length === N && row(N - 1); }, 20000, 'the sessions')
     .then(function () {
+      document.documentElement.style.setProperty('--dur-base', '60s');
       check('they start in the order they began to work', order() === first, order());
       check('a list that just opened slides nothing', moving().length === 0, numbers(moving()).join(' '));
       push(3, { detail: 'Read b.rs', statusSince: boardNow.lanes[0] && t0 - 3600e3 + 3000 });
@@ -97,7 +99,8 @@
     .then(function () {
       overList();
       push(5, { status: 'needs', statusSince: Date.now(), detail: 'Asks you · Which region?' });
-      return until(function () { return words(5).indexOf('Which region') >= 0; }, 3000, 'its words');
+      // Moving all the while its words take to show.
+      return until(function () { overList(); return words(5).indexOf('Which region') >= 0; }, 3000, 'its words');
     })
     .then(function () {
       check('while the pointer moves over the list the order waits, its row saying what it does', order().indexOf('3 12 0') === 0 && /needs/i.test(row(5).innerHTML), order());
@@ -128,6 +131,24 @@
     .then(function () {
       check('and then are its latest', true);
       stop();
+      // The heading of what's working, at the top of the view as it's folded and opened again.
+      var head = heading('Working');
+      body().scrollTop += head.getBoundingClientRect().top - body().getBoundingClientRect().top;
+      window.__headAt = Math.round(head.getBoundingClientRect().top);
+      window.__scrolled = body().scrollTop;
+      q('.ca-bay-toggle', head).click();
+      return until(function () { return !row(7); }, 3000, 'the heading folded');
+    })
+    .then(function () {
+      stop();
+      q('.ca-bay-toggle', heading('Working')).click();
+      return until(function () { return row(7); }, 3000, 'the heading opened');
+    })
+    .then(function () {
+      stop();
+      var at = Math.round(heading('Working').getBoundingClientRect().top);
+      check('a heading opened at the top of a scrolled list stays in view', window.__scrolled > 0 && at >= window.__headAt && at < body().getBoundingClientRect().bottom, window.__headAt + ' > ' + at + ' from ' + window.__scrolled);
+      body().scrollTop = 0;
       // A search is another list: what it finds is just there.
       pressFind();
       return until(function () { return q('.ca-listfind input'); }, 3000, 'the filter');
@@ -142,6 +163,9 @@
     .then(done)
     .catch(stopped);
 
+  function heading(word) {
+    return all('.ca-sessionlist .ca-bay').filter(function (h) { return h.textContent.indexOf(word) === 0; })[0];
+  }
   function pressFind() {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: true, altKey: true, bubbles: true, cancelable: true }));
   }

@@ -31,6 +31,8 @@ export function heldBy(before: RowPlaces, after: RowPlaces, view: number): numbe
     .filter(([k, s]) => inView(s, view) && after.has(k))
     .sort(([, a], [, b]) => a.top - b.top)
     .map(([k, s]) => after.get(k)!.top - s.top);
+  // Where the topmost stayed, nothing came in above it: a heading there was opened or folded.
+  if (moved.length > 0 && Math.abs(moved[0]) < 1) return 0;
   const together = moved.find((d, i) => moved.some((e, j) => j !== i && Math.abs(e - d) < 1));
   return together ?? moved[0] ?? 0;
 }

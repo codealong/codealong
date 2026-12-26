@@ -146,16 +146,22 @@ function ListAdd({ view, onTodo, onSchedule }: { view: string; onTodo: () => voi
   );
 }
 
-/** What the list's rows glide by (ListGlide.tsx): the rows a view lists, in order and under which
- *  headings, and what you chose to see there and how. The Kanban's columns scroll each on its own,
- *  so its cards don't. */
-export function glideOf({ prefs, lists, query, bayFilter, facets, deviceFilter, cutoff }: Pick<MainBoardListProps, 'prefs' | 'lists' | 'query' | 'bayFilter' | 'facets' | 'deviceFilter' | 'cutoff'>): { order: string; scene: string } {
+type Glided = Pick<MainBoardListProps, 'query' | 'bayFilter' | 'facets' | 'deviceFilter' | 'cutoff'> & {
+  prefs: Pick<MainBoardListProps['prefs'], 'view' | 'sessionSort' | 'sessionGroup' | 'sessionStarted' | 'sessionLines' | 'prSort' | 'prGroup' | 'prLines' | 'prTab' | 'todoSort' | 'todoGroup' | 'todoLines'>;
+  lists: { current: string; teammates: { picked: readonly string[] } } & Record<'sessionRows' | 'prVisible' | 'todoVisible', Rows> & Record<'sessionSecs' | 'prSecs' | 'todoSecs', readonly { id: string; rows: Rows }[]>;
+};
+type Rows = readonly { key: string }[];
+
+/** What the list's rows glide by (ListGlide.tsx): the rows a view lists, in order, and which
+ *  heading each is under, as one can go to the next without passing another; and what you chose to
+ *  see there and how. The Kanban's columns scroll each on its own, so its cards don't. */
+export function glideOf({ prefs, lists, query, bayFilter, facets, deviceFilter, cutoff }: Glided): { order: string; scene: string } {
   const { view } = prefs;
-  const listed: { rows: readonly { key: string }[]; heads: readonly { id: string }[] } =
-    view === 'sessions' ? { rows: lists.sessionRows, heads: lists.sessionSecs } : view === 'prs' ? { rows: lists.prVisible, heads: lists.prSecs } : view === 'todo' ? { rows: lists.todoVisible, heads: lists.todoSecs } : { rows: [], heads: [] };
-  const how = view === 'sessions' ? [prefs.sessionSort, prefs.sessionGroup, prefs.sessionStarted, prefs.sessionLines] : view === 'prs' ? [prefs.prSort, prefs.prGroup, prefs.prLines, prefs.prTab] : [prefs.todoSort, prefs.todoGroup, prefs.todoLines];
+  const [rows, heads] = view === 'sessions' ? [lists.sessionRows, lists.sessionSecs] : view === 'prs' ? [lists.prVisible, lists.prSecs] : view === 'todo' ? [lists.todoVisible, lists.todoSecs] : [[], []];
+  const how = view === 'sessions' ? [prefs.sessionSort, prefs.sessionGroup, prefs.sessionStarted, prefs.sessionLines, lists.teammates.picked] : view === 'prs' ? [prefs.prSort, prefs.prGroup, prefs.prLines, prefs.prTab] : [prefs.todoSort, prefs.todoGroup, prefs.todoLines];
+  const keys = (list: Rows) => list.map((r) => r.key).join(' ');
   return {
-    order: [...listed.heads.map((h) => h.id), ...listed.rows.map((r) => r.key)].join('\n'),
+    order: [...heads.map((h) => `${h.id}: ${keys(h.rows)}`), keys(rows)].join('\n'),
     scene: JSON.stringify([view, lists.current, query, how, bayFilter, facets, deviceFilter, cutoff]),
   };
 }
