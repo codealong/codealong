@@ -3404,7 +3404,7 @@ done
             let st = state();
             let h = &st.sessions[&key];
             assert!(h.pending_model.is_none() && h.pending_effort.is_none(), "in-flight target moved out of pending_*");
-            super::super::apply_hosted_overlay(&mut s, h, None, true, false, 0);
+            super::super::apply_hosted_overlay(&mut s, h, None, false, true, false, 0);
         }
         assert_eq!(s.model.as_deref(), Some("opus"), "board overlay must show in-flight model target");
         assert_eq!(s.effort.as_deref(), Some("high"), "board overlay must show in-flight effort target");
@@ -3416,7 +3416,7 @@ done
         let mut s2 = crate::model::Session::new(Harness::Claude, acct, "s1");
         {
             let st = state();
-            super::super::apply_hosted_overlay(&mut s2, &st.sessions[&key], None, true, false, 0);
+            super::super::apply_hosted_overlay(&mut s2, &st.sessions[&key], None, false, true, false, 0);
         }
         assert_eq!(s2.model.as_deref(), Some("haiku"), "newer queued model must take precedence over in-flight target");
         assert_eq!(s2.effort.as_deref(), Some("xhigh"), "newer queued effort must take precedence over in-flight target");

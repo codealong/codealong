@@ -220,6 +220,9 @@ impl Engine {
                 if b.current && archived.contains(&b.id) && !crate::automate::in_turn(s) {
                     s.archived = true;
                 }
+                if b.asks_first {
+                    s.accept_all = false;
+                }
                 s.bot = Some(b.clone());
             }
         }
@@ -708,11 +711,20 @@ impl Engine {
                 out.extend(r.sessions(a, &look));
             }
         }
+        // Bots set to ask before changing anything (`asks_first`): computed once from the
+        // engine's in-memory tables so `acp::overlay_at_defer_wake` never hits disk under lock.
+        let asks_first: HashSet<&str> = self
+            .bots
+            .bots
+            .iter()
+            .filter(|b| b.asks_first)
+            .filter_map(|b| self.schedule_runs.of.get(&b.id)?.thread.as_deref())
+            .collect();
         // What only the process knows: about the sessions Codealong runs, the modes it pressed
         // sessions in terminals to (cycle.rs), the permission requests Claude Code's hook holds
         // here, and the commands agents ask to run in your terminal (terminal.rs).
         for s in &mut out {
-            crate::acp::overlay_at_defer_wake(s, self.seen.seen_at(&s.key), now, wakes);
+            crate::acp::overlay_at_defer_wake(s, self.seen.seen_at(&s.key), now, asks_first.contains(s.key.as_str()), wakes);
             crate::cycle::overlay(s);
             harness::adapter(s.harness).overlay_held(s);
             crate::terminal::overlay(s);

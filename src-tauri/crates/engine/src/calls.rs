@@ -728,8 +728,10 @@ calls! {
     }
 
     /// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a
-    /// hosted session (`api::SESSION_ACCEPT_ALL`).
+    /// hosted session (`api::SESSION_ACCEPT_ALL`). Only Codealong's own windows ask it (`app_only`),
+    /// as the command may not.
     fn set_session_accept_all(c, key: String, on: bool) -> Result<String, String> {
+        app_only(c, actions::ACCEPT_ALL_IS_ITS_USERS)?;
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_ACCEPT_ALL, &key, actions::params::AcceptAll { on, ..Default::default() })?)
     }
 
@@ -2289,6 +2291,45 @@ mod tests {
         // Codealong's own window gets past it, to the session it names.
         let window = connected(true);
         assert_ne!(used(&ctx(model::Board::default(), Caller::Pid(app))), actions::HELD_IS_ITS_USERS);
+        drop(window);
+        crate::views::test_gone(app);
+    }
+
+    /// Accept all is toggled only from Codealong's own windows: an agent's session, a local
+    /// process that isn't a window, and an unverified view are all refused before anything runs.
+    #[test]
+    fn accept_all_is_toggled_only_from_codealongs_window() {
+        let _t = crate::views::test_turn();
+        let ctx = |board: model::Board, caller: Caller| Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let toggled = |c: &Ctx| call(c, "set_session_accept_all", serde_json::json!({ "key": "antigravity:antigravity:gone", "on": true })).expect("a call the server knows").unwrap_err();
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let refused = [
+            ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
+            ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
+            ctx(model::Board::default(), Caller::Pid(std::process::id())),
+        ];
+        for c in &refused {
+            assert_eq!(toggled(c), actions::ACCEPT_ALL_IS_ITS_USERS, "{:?}", c.caller);
+        }
+        assert_eq!(toggled(&ctx(model::Board::default(), Caller::Unverified)), "Couldn't verify caller process.");
+        let connected = |window: bool| {
+            let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+            std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window, ..Default::default() }, Vec::new));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            client
+        };
+        let unseen = connected(false);
+        assert_eq!(toggled(&ctx(model::Board::default(), Caller::Pid(app))), actions::ACCEPT_ALL_IS_ITS_USERS);
+        drop(unseen);
+        crate::views::test_gone(app);
+        let window = connected(true);
+        assert_ne!(toggled(&ctx(model::Board::default(), Caller::Pid(app))), actions::ACCEPT_ALL_IS_ITS_USERS);
         drop(window);
         crate::views::test_gone(app);
     }

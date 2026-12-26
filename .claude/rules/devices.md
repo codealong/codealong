@@ -116,7 +116,9 @@ pass on an unknown request from its command, so the gate stays on the receiving 
 commands for a session (`api::SESSION_RUN`) and allowing `Run in your terminal` prompts
 (`api::SESSION_ANSWER` with `actions::is_terminal_allow`) from another Mac's windows follow the
 same pattern behind `proto::MAC_RUN` (`DeviceView.runs`), gated in `peers/answer.rs`, `elsewhere`,
-`run_is_yours` and `deny_only`. The viewing
+`run_is_yours` and `deny_only`; toggling Accept all (`api::SESSION_ACCEPT_ALL`) follows the same
+pattern behind `proto::MAC_ACCEPT_ALL`, gated in `peers/answer.rs`, `elsewhere`, `app_only` and
+`accept_all_is_its_users`. The viewing
 Mac keeps which session a remote terminal is under from the last listing (a terminal keeps its id
 as it moves to another session there), relays its frames to the windows under `@short:id` and
 keeps a whole screen for a second window (remote_terminals.rs). Its windows show the drawer only

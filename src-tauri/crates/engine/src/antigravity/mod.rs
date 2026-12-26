@@ -3529,12 +3529,14 @@ mod tests {
             }
         });
 
-        // Hosted parent in ACP `default` mode (which `acp::options::overlay` maps to `ModeKind::Asks`
-        // with `id: "default"`): does NOT pass `--dangerously-skip-permissions` unconditionally, and
-        // evaluates `settings.json` live on each `session/request_permission` (matching `auto_allows`).
+        // Hosted parent in ACP `default` mode (`Acp::mode` maps it to `ModeKind::Skips` / "Always
+        // proceed" under `toolPermission: "always-proceed"` with `id: "default"`): must STILL use
+        // `Approval::DefaultSettings` (never `--dangerously-skip-permissions`), evaluating
+        // `settings.json` live on each `session/request_permission` (matching `auto_allows`).
         let mut s = Session::new(Harness::Antigravity, "antigravity", "s-hosted");
         s.hosted = true;
-        s.mode = Antigravity.mode("default").map(|m| m.with_id("default"));
+        s.mode = crate::harness::Acp::mode(&Antigravity, &app_home, "default").map(|m| m.with_id("default"));
+        assert_eq!(s.mode.as_ref().map(|m| m.kind), Some(ModeKind::Skips));
         let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
         assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
         let (_, r) = recipe.dialect.hear(&perm_req);

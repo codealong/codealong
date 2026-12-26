@@ -2128,7 +2128,7 @@ mod tests {
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" | "terminal-watch" => Ok(Value::Null),
-                    "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER => Ok(json!(true)),
+                    "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER | codealong_peer::api::SESSION_ACCEPT_ALL => Ok(json!(true)),
                     "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
                     // before it does (and a stop timeout or nested operation error reaches the
@@ -2566,6 +2566,51 @@ mod tests {
         until("the Mini's hello", || phone.knows_terminals(&pd.short));
         assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_RUN, run_req, Duration::from_secs(5)).unwrap(), json!(true));
         assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_ANSWER, allow_run, Duration::from_secs(5)).unwrap(), json!(true));
+    }
+
+    /// Another Mac's windows can toggle Accept all (`SESSION_ACCEPT_ALL`) here only once it
+    /// advertises `proto::MAC_ACCEPT_ALL` and remote control is on. An older Mac without that word
+    /// is refused before the handler runs (since its command would forward an agent's unknown
+    /// request), while a phone is unaffected.
+    #[test]
+    fn another_macs_windows_toggle_accept_all_only_with_capability() {
+        let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("antigravity:antigravity:s2", Status::Needs)])]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let short = short_of(&key_of(&mini)).to_string();
+        until("the Mini's hello", || book.peers.knows(&short, peerproto::MAC_ACCEPT_ALL) == Some(true));
+
+        let req = json!({ "key": "antigravity:antigravity:s2", "on": true });
+        assert!(book.peers.ask(&short, codealong_peer::api::SESSION_ACCEPT_ALL, req.clone(), Duration::from_secs(5)).unwrap_err().contains("Remote control is off on Mini"));
+
+        let on = DevicesCfg { remote_control: true, ..mini.peers.0.lock().cfg.clone() };
+        mini.board.lock().unwrap().devices = on.clone();
+        mini.peers.configure(&on);
+        assert_eq!(book.peers.ask(&short, codealong_peer::api::SESSION_ACCEPT_ALL, req.clone(), Duration::from_secs(5)).unwrap(), json!(true));
+
+        // An older Mac (without `MAC_ACCEPT_ALL`) is refused before `mini.asked` runs.
+        let secret = "33445566778899001122".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let older = codealong_peer::client::Client::new(mini.dir.with_extension("older-accept-all"), SecretKey::generate(), "Studio".into(), "0.1.0".into(), peerproto::MAC, Box::new(|| {}));
+        assert_eq!(older.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let d = older.devices().remove(0);
+        until("the Mini's hello", || older.knows_terminals(&d.short));
+        let before = mini.asked.lock().unwrap().len();
+        let err = older.ask(&d.short, codealong_peer::api::SESSION_ACCEPT_ALL, req.clone(), Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("Update Codealong on Studio to toggle Accept all on Mini from there."), "{err}");
+        assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran it");
+
+        // A linked phone (which does not advertise `MAC_ACCEPT_ALL`) still succeeds.
+        let secret = "44556677889900112233".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let phone = codealong_peer::client::Client::new(mini.dir.with_extension("phone-accept-all"), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+        assert_eq!(phone.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let pd = phone.devices().remove(0);
+        until("the Mini's hello", || phone.knows_terminals(&pd.short));
+        assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_ACCEPT_ALL, req, Duration::from_secs(5)).unwrap(), json!(true));
     }
 
     #[test]
