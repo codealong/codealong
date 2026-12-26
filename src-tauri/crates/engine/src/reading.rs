@@ -41,12 +41,14 @@ struct Open {
 struct Reading(HashMap<String, Open>);
 
 impl Reading {
-    /// Notes a read of the session `key`: whether its record's files are still to be found.
-    fn read(&mut self, key: &str, now: i64) -> bool {
+    /// Notes a read of the session `key`: whether its record's files are to be looked for. They are
+    /// again as it's read from its end (`anew`), as a window does when a copy that went on from
+    /// another session's record begins its own, and once a file of it has gone.
+    fn read(&mut self, key: &str, anew: bool, now: i64) -> bool {
         self.0.retain(|_, o| now - o.read < KEPT_MS);
         let o = self.0.entry(key.to_string()).or_insert(Open { files: Vec::new(), read: now, looked: i64::MIN / 2 });
         o.read = now;
-        let look = o.files.is_empty() && now - o.looked >= LOOK_AGAIN_MS;
+        let look = anew || (now - o.looked >= LOOK_AGAIN_MS && !o.files.first().is_some_and(|f| f.is_file()));
         if look {
             o.looked = now;
         }
@@ -71,10 +73,11 @@ fn reading<T>(f: impl FnOnce(&mut Reading) -> T) -> Option<T> {
     READING.lock().ok().map(|mut r| f(r.get_or_insert_default()))
 }
 
-/// A window read the conversation of `key`, a session on this device. Its record's files are found
-/// off its read's thread: a harness can walk its folders for them.
-pub(crate) fn note(engine: &Handle, key: &str) {
-    if reading(|r| r.read(key, crate::util::now_ms())) != Some(true) {
+/// A window read the conversation of `key`, a session on this device, from its end (`anew`) or what's
+/// new in it. Its record's files are found off its read's thread: a harness can walk its folders
+/// for them.
+pub(crate) fn note(engine: &Handle, key: &str, anew: bool) {
+    if reading(|r| r.read(key, anew, crate::util::now_ms())) != Some(true) {
         return;
     }
     let (engine, key) = (engine.clone(), key.to_string());
@@ -114,34 +117,57 @@ mod tests {
     use super::*;
 
     const T: i64 = 1_790_200_000_000;
-    fn p(s: &str) -> PathBuf {
-        PathBuf::from(s)
+
+    /// A record of a session's, there on disk.
+    fn record(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, "").unwrap();
+        p
     }
 
     #[test]
     fn a_conversation_being_read_is_known_by_its_records_files() {
+        let dir = crate::store::test_dir("reading-known");
+        let (a, b) = (record(&dir, "a.jsonl"), record(&dir, "b.jsonl"));
         let mut r = Reading::default();
-        assert!(r.read("claude:atlas:a", T), "its files are to be found");
-        assert!(!r.read("claude:atlas:a", T + 10), "which one read is on already");
-        r.found("claude:atlas:a", vec![p("/h/a.jsonl"), p("/real/a.jsonl")]);
-        r.read("claude:atlas:b", T);
-        r.found("claude:atlas:b", vec![p("/h/b.jsonl")]);
-        assert_eq!(r.grown(&[p("/h/x"), p("/real/a.jsonl")], T + 20), ["claude:atlas:a"]);
-        assert!(r.grown(&[p("/h/c.jsonl")], T + 20).is_empty());
+        assert!(r.read("claude:atlas:a", true, T), "its files are to be found");
+        assert!(!r.read("claude:atlas:a", false, T + 10), "which one read is on already");
+        r.found("claude:atlas:a", vec![a.clone(), dir.join("real/a.jsonl")]);
+        r.read("claude:atlas:b", true, T);
+        r.found("claude:atlas:b", vec![b]);
+        assert_eq!(r.grown(&[dir.join("x"), dir.join("real/a.jsonl")], T + 20), ["claude:atlas:a"]);
+        assert!(r.grown(&[dir.join("c.jsonl")], T + 20).is_empty());
         // One nobody reads any more isn't told of, and goes with the next read of another.
-        assert!(r.grown(&[p("/h/a.jsonl")], T + 10 + KEPT_MS).is_empty());
-        r.read("claude:atlas:b", T + 10 + KEPT_MS);
+        assert!(r.grown(&[a], T + 10 + KEPT_MS).is_empty());
+        r.read("claude:atlas:b", false, T + 10 + KEPT_MS);
         assert_eq!(r.0.len(), 1);
     }
 
     #[test]
-    fn a_record_that_isnt_there_yet_is_looked_for_again_as_its_read_goes_on() {
+    fn a_record_that_isnt_there_yet_or_has_gone_is_looked_for_again_as_its_read_goes_on() {
+        let dir = crate::store::test_dir("reading-gone");
         let mut r = Reading::default();
-        assert!(r.read("k", T));
+        assert!(r.read("k", true, T));
         r.found("k", Vec::new());
-        assert!(!r.read("k", T + LOOK_AGAIN_MS - 1));
-        assert!(r.read("k", T + LOOK_AGAIN_MS));
-        r.found("k", vec![p("/h/k.jsonl")]);
-        assert!(!r.read("k", T + 60_000));
+        assert!(!r.read("k", false, T + LOOK_AGAIN_MS - 1));
+        assert!(r.read("k", false, T + LOOK_AGAIN_MS));
+        let file = record(&dir, "k.jsonl");
+        r.found("k", vec![file.clone()]);
+        assert!(!r.read("k", false, T + 60_000));
+        std::fs::remove_file(file).unwrap();
+        assert!(r.read("k", false, T + 60_001));
+    }
+
+    #[test]
+    fn a_copy_that_begins_a_record_of_its_own_is_known_by_that_once_its_read_from_the_end() {
+        let dir = crate::store::test_dir("reading-copy");
+        let (its_parents, own) = (record(&dir, "parent.jsonl"), record(&dir, "own.jsonl"));
+        let mut r = Reading::default();
+        r.read("k", true, T);
+        r.found("k", vec![its_parents.clone()]);
+        assert!(!r.read("k", false, T + 60_000));
+        assert!(r.read("k", true, T + 60_001));
+        r.found("k", vec![own.clone()]);
+        assert_eq!((r.grown(&[own], T + 60_002).len(), r.grown(&[its_parents], T + 60_002).len()), (1, 0));
     }
 }
