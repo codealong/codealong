@@ -191,7 +191,8 @@ enum Do {
     Tell(Vec<String>),
     /// Read out their reply, which ends like this.
     Reply(String),
-    Say(String),
+    /// Say that they wait on you at a prompt, for this.
+    Prompt(String),
     End(String),
 }
 
@@ -268,7 +269,7 @@ impl Talk {
         if self.at_prompt != seen.at_prompt {
             self.at_prompt = seen.at_prompt.clone();
             if let Some(what) = &seen.at_prompt {
-                out.push(Do::Say(format!("{what}. That has to be answered on screen; what you say now waits until it is.")));
+                out.push(Do::Prompt(what.clone()));
                 self.said_at = now;
             }
         }
@@ -314,21 +315,20 @@ fn told(words: &str, first: bool) -> String {
     format!("{SAID}\n\n{words}\n\n{how}")
 }
 
+/// `text` without its blocks of code, and whether it had any. A reply's tail, on one line and cut
+/// at its start (`util::tail`), can begin inside a block, when its fences come out odd.
+fn without_code(text: &str) -> (String, bool) {
+    let parts: Vec<&str> = text.split("```").collect();
+    let inside_first = parts.len() % 2 == 0 && text.starts_with('…');
+    let prose = parts.iter().enumerate().filter(|(i, _)| (i % 2 == 1) == inside_first).map(|(_, part)| *part);
+    (prose.collect::<Vec<_>>().join(""), parts.len() > 1)
+}
+
 /// A reply as it's read out: without the blocks of code in it, and no more of a long one than
 /// anyone would listen to, with where the rest is.
 fn spoken(reply: &str) -> String {
-    let mut kept = Vec::new();
-    let mut fence = false;
-    let mut left_out = false;
-    for line in reply.trim().lines() {
-        if line.trim_start().starts_with("```") {
-            fence = !fence;
-            left_out = true;
-        } else if !fence {
-            kept.push(line);
-        }
-    }
-    let mut text = kept.join("\n").trim().to_string();
+    let (text, mut left_out) = without_code(reply.trim());
+    let mut text = text.trim_start_matches('…').trim().to_string();
     if text.chars().count() > SPOKEN_CHARS {
         let cut: String = text.chars().take(SPOKEN_CHARS).collect();
         let end = cut.rfind("\n\n").or_else(|| cut.rfind(". ").map(|at| at + 1)).filter(|at| *at > SPOKEN_CHARS / 3).unwrap_or(cut.len());
@@ -339,6 +339,14 @@ fn spoken(reply: &str) -> String {
         text.push_str("\n\nThe rest is on screen.");
     }
     text.trim().to_string()
+}
+
+/// Whether `text` is the reply whose end the board has as `tail`: on one line, and cut at its start
+/// where it's long, as each harness's reader keeps it (`util::tail`).
+fn ends_as(text: &str, tail: &str) -> bool {
+    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let tail = line(tail.trim_start().trim_start_matches('…'));
+    !tail.is_empty() && line(text).ends_with(&tail)
 }
 
 // Who's called.
@@ -355,27 +363,42 @@ fn called<'a>(board: &'a Board, with: &str) -> (Option<(&'a Lane, &'a Session)>,
     (found, item)
 }
 
-/// Whether the voice of `a` may read out what a session on `account` says (boundary.rs).
-fn may_hear(cfg: &Config, board: &Board, a: &AccountCfg, account: &str) -> bool {
-    boundary::may_read(cfg, Some(&Reader { account: a.name.clone(), qualifies: crate::start::qualifies_on(Some(board), a, util::now_ms()) }), account)
+/// Whether the voice of `a` may have what's said on a call with a session on `account`, or with
+/// `bot`, or both: inside every boundary group that keeps them (boundary.rs). A bot is kept by
+/// where it starts and where its sessions ran (`bots::kept_out`), whether or not it has one now.
+fn may_hear(cfg: &Config, board: &Board, a: &AccountCfg, account: Option<&str>, bot: Option<&crate::bots::Item>) -> bool {
+    let voice = Reader { account: a.name.clone(), qualifies: crate::start::qualifies_on(Some(board), a, util::now_ms()) };
+    account.is_none_or(|of| boundary::may_read(cfg, Some(&voice), of)) && bot.is_none_or(|i| !crate::bots::kept_out(cfg, &voice, i))
 }
 
 fn speaks(a: &AccountCfg) -> bool {
     !a.disabled && crate::harness::of(a).is_some_and(|h| h.speaks())
 }
 
-/// The account whose voice a call with a session on `account` is on: one with a voice, inside the
-/// boundary group that keeps the session, with room left (`start::pick_account_where`).
-fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, project: Option<&str>) -> Result<&'a AccountCfg> {
+/// The account whose voice a call with a session on `account`, or with `bot`, is on: one with a
+/// voice that may have what they say (`may_hear`), with room left, as Auto picks one in `project`
+/// (`start::pick_account_where`). Where Auto keeps to a routing group with no such account in it,
+/// one is picked from them all: the group says where sessions start, and this starts none.
+fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Option<&crate::bots::Item>, project: Option<&str>) -> Result<&'a AccountCfg> {
     if !cfg.accounts.iter().any(speaks) {
         let with_one: Vec<&str> = crate::harness::all().into_iter().filter(|h| h.speaks()).map(|h| h.harness().word()).collect();
         bail!("A call needs an account with a voice, and none is turned on here: add one of {}, signed in on a plan with voice.", with_one.join(" or "));
     }
-    let may = |a: &AccountCfg| speaks(a) && account.is_none_or(|of| may_hear(cfg, board, a, of));
+    let may = |a: &AccountCfg| speaks(a) && may_hear(cfg, board, a, account, bot);
     if !cfg.accounts.iter().any(may) {
         bail!("Its boundary group keeps what it says to accounts in the group, and none of those has a voice.");
     }
-    let picked = crate::start::pick_account_where(cfg, project, &board.usage, &[], None, util::now_ms(), may);
+    let auto = config::auto_group(cfg, project);
+    let group = cfg.routing.groups.iter().find(|g| !auto.is_empty() && g.name == auto).filter(|g| !g.members.is_empty());
+    let in_group = |a: &AccountCfg| group.is_none_or(|g| g.members.iter().any(|m| m.account.trim() == a.name));
+    let pick = |cfg: &Config, project| crate::start::pick_account_where(cfg, project, &board.usage, &[], None, util::now_ms(), may);
+    let picked = if cfg.accounts.iter().any(|a| may(a) && in_group(a)) {
+        pick(cfg, project)
+    } else {
+        let mut any = cfg.clone();
+        any.routing.auto.clear();
+        pick(&any, None)
+    };
     picked.and_then(|name| cfg.accounts.iter().find(|a| a.name == name)).ok_or_else(|| anyhow!("No account with a voice has room left in its limits just now."))
 }
 
@@ -395,7 +418,7 @@ pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
     }
     let session = found.map(|(_, s)| s);
     let account = session.map(|s| s.account.as_str());
-    let voice = voice_for(cfg, board, account, found.map(|(l, _)| l.project.as_str()).filter(|p| !p.is_empty()))?;
+    let voice = voice_for(cfg, board, account, bot, found.map(|(l, _)| l.project.as_str()).filter(|p| !p.is_empty()))?;
     Ok(Plan {
         // A bot's by its id, so the call goes on with the session that takes over.
         with: bot.map_or_else(|| with.to_string(), |i| crate::bots::stand_in_key(&i.bot.id)),
@@ -416,7 +439,7 @@ pub fn plan_here(engine: &Handle, with: &str) -> Result<Plan> {
 fn whole_reply(board: &Board, cfg: &Config, key: &str, tail: &str) -> String {
     let read = crate::transcript::page(board, cfg, key, None, REPLY_ITEMS);
     let last = read.ok().and_then(|p| p.items.into_iter().rev().find(|i| i.kind == "agent")).map(|i| i.text);
-    last.filter(|text| text.trim_end().ends_with(tail.trim())).unwrap_or_else(|| tail.to_string())
+    last.filter(|text| ends_as(text, tail)).unwrap_or_else(|| tail.to_string())
 }
 
 /// Tells whoever `with` names what you said, resuming a session that had stopped and starting one
@@ -554,7 +577,7 @@ fn going(engine: &Handle, id: &str) -> bool {
     let now = util::now_ms();
     let Ok(cfg) = config::current() else { return true };
     let board = engine.board();
-    let Some((with, line, over, gone)) = with_call(id, |c| (c.plan.with.clone(), c.line.clone(), c.talk.over.clone(), now - c.alive_at >= GONE_MS)) else { return false };
+    let Some((with, voice, line, over, gone)) = with_call(id, |c| (c.plan.with.clone(), c.plan.account.clone(), c.line.clone(), c.talk.over.clone(), now - c.alive_at >= GONE_MS)) else { return false };
     let why = match over {
         Some(why) => Some(why),
         None if !cfg.experimental.voice => Some(Some("voice was turned off".into())),
@@ -565,8 +588,11 @@ fn going(engine: &Handle, id: &str) -> bool {
         end(id, why);
         return false;
     }
-    let found = called(&board, &with).0;
+    let (found, bot) = called(&board, &with);
     let seen = found.map(|(_, s)| Seen::of(s));
+    // Asked as something is to be said, not once: a bot's next session can be in a boundary group its
+    // last wasn't, and an account can stop qualifying for one.
+    let allowed = || cfg.accounts.iter().find(|a| a.name == voice).is_some_and(|a| may_hear(&cfg, &board, a, found.map(|(_, s)| s.account.as_str()), bot));
     let todo = with_call(id, |c| c.talk.look(seen.as_ref(), now)).unwrap_or_default();
     let say = |text: &str| {
         if let Some(Err(e)) = line.as_ref().map(|l| l.say(text)) {
@@ -575,8 +601,11 @@ fn going(engine: &Handle, id: &str) -> bool {
     };
     for what in todo {
         match what {
-            Do::Say(text) => say(&text),
-            Do::Reply(tail) => say(&read_out(&board, &cfg, id, found.map(|(_, s)| s), &tail)),
+            Do::Prompt(what) => say(&prompted(&what, allowed())),
+            Do::Reply(tail) => say(&match found.filter(|_| allowed()) {
+                Some((_, s)) => spoken(&whole_reply(&board, &cfg, &s.key, &tail)),
+                None => KEPT.to_string(),
+            }),
             Do::Tell(words) => {
                 let first = !with_call(id, |c| std::mem::replace(&mut c.briefed, true)).unwrap_or(true);
                 match tell(engine, &with, &words.join("\n"), first) {
@@ -584,7 +613,9 @@ fn going(engine: &Handle, id: &str) -> bool {
                         with_call(id, |c| c.plan.with = copy);
                     }
                     Ok(None) => {}
-                    Err(e) => say(&format!("That didn't get through. {}", util::words(e))),
+                    // Why can name the session, or say what it waits on.
+                    Err(e) if allowed() => say(&format!("That didn't get through. {}", util::words(e))),
+                    Err(_) => say("That didn't get through."),
                 }
             }
             Do::End(why) => {
@@ -596,15 +627,14 @@ fn going(engine: &Handle, id: &str) -> bool {
     true
 }
 
-/// A reply of `session`'s as call `id` reads it out, or that it's to be read on screen, where its
-/// boundary group doesn't let the call's voice have it.
-fn read_out(board: &Board, cfg: &Config, id: &str, session: Option<&Session>, tail: &str) -> String {
-    let voice = with_call(id, |c| c.plan.account.clone()).unwrap_or_default();
-    let allowed = |s: &Session| cfg.accounts.iter().find(|a| a.name == voice).is_some_and(|a| may_hear(cfg, board, a, &s.account));
-    match session {
-        Some(s) if allowed(s) => spoken(&whole_reply(board, cfg, &s.key, tail)),
-        _ => "It replied, but its boundary group keeps that from this voice: it's on screen.".into(),
-    }
+/// What's said in place of a reply its boundary group doesn't let the call's voice have.
+const KEPT: &str = "It replied, but its boundary group keeps that from this voice: it's on screen.";
+
+/// What's said of a prompt they wait on you at: for what (`waits_for`) only where the voice is
+/// `allowed` it, since that's the command or the question itself.
+fn prompted(what: &str, allowed: bool) -> String {
+    let what = if allowed { what } else { "It needs you" };
+    format!("{what}. That has to be answered on screen; what you say now waits until it is.")
 }
 
 /// Its window says it's still there. Whether the call is still on.
@@ -684,7 +714,7 @@ mod tests {
         let at = Seen { at_prompt: Some("It needs your approval: npm publish".into()), reply: Some(String::new()), ..Seen::default() };
         t.hear(Heard::Asked("yes".into()), NOW);
         let said = t.look(Some(&at), NOW);
-        assert!(matches!(&said[..], [Do::Say(s)] if s.starts_with("It needs your approval: npm publish. That has to be answered on screen")), "{said:?}");
+        assert_eq!(said, [Do::Prompt("It needs your approval: npm publish".into())]);
         assert_eq!((t.phase(), t.look(Some(&at), NOW + 1)), (Phase::ByHand, vec![]));
         assert_eq!(t.look(Some(&seen(true, "")), NOW + 2), [Do::Tell(vec!["yes".into()])]);
     }
@@ -739,12 +769,36 @@ mod tests {
     #[test]
     fn code_and_the_end_of_a_long_reply_are_left_on_screen() {
         assert_eq!(spoken("All 40 pass.\n"), "All 40 pass.");
-        assert_eq!(spoken("Fixed it:\n\n```rust\nlet x = 1;\n```\n\nShall I push?"), "Fixed it:\n\n\nShall I push?\n\nThe rest is on screen.");
+        assert_eq!(spoken("Fixed it:\n\n```rust\nlet x = 1;\n```\n\nShall I push?"), "Fixed it:\n\n\n\nShall I push?\n\nThe rest is on screen.");
+        // As the board has a reply's end: on one line, and cut at its start, perhaps inside a block.
+        assert_eq!(spoken("Fixed it: ```rust let x = 1; ``` Shall I push?"), "Fixed it:  Shall I push?\n\nThe rest is on screen.");
+        assert_eq!(spoken("…let x = 1; ``` Shall I push?"), "Shall I push?\n\nThe rest is on screen.");
+        assert_eq!(spoken("…and the rest pass."), "and the rest pass.");
         let long = format!("{}\n\n{}", "First thing. ".repeat(80), "é".repeat(SPOKEN_CHARS));
         let said = spoken(&long);
         assert!(said.starts_with("First thing.") && !said.contains('é') && said.ends_with("The rest is on screen."), "{said}");
         // One with nowhere to break is cut between characters.
         assert!(spoken(&"é".repeat(SPOKEN_CHARS * 2)).ends_with("é\n\nThe rest is on screen."));
+    }
+
+    #[test]
+    fn a_reply_is_known_by_its_end_as_the_board_keeps_it() {
+        let is = |text: &str| ends_as(text, &util::tail(text, 600));
+        assert!(is("All 40 pass."));
+        assert!(is("Two failed:\n\n- the login redirect\n- the cart\n\nShall I fix them?"));
+        assert!(is("Fixed it:\n\n```rust\nlet x = 1;\n```\n\nShall I push?"));
+        let long = format!("It began here.\n\n{}\nDone.", "Then this happened. ".repeat(60));
+        assert!(util::tail(&long, 600).starts_with('…') && is(&long));
+        // Cursor's app keeps its end as it was written.
+        assert!(ends_as(&long, &long[long.len() - 600..]));
+        assert!(!ends_as("Running them.", &util::tail("All 40 pass.", 600)), "the message before it");
+        assert!(!ends_as("Anything", ""));
+    }
+
+    #[test]
+    fn what_a_prompt_is_for_is_said_only_to_a_voice_that_may_have_it() {
+        assert!(prompted("It needs your approval: npm publish", true).starts_with("It needs your approval: npm publish. That has to be answered on screen"));
+        assert!(!prompted("It needs your approval: npm publish", false).contains("npm"));
     }
 
     #[test]
@@ -770,7 +824,7 @@ mod tests {
     #[test]
     fn a_boundary_groups_session_is_heard_only_by_a_voice_inside_it() {
         let board = Board::default();
-        let voice = |cfg: &Config, account: &str| voice_for(cfg, &board, Some(account), None).map(|a| a.name.clone()).map_err(|e| e.to_string());
+        let voice = |cfg: &Config, account: &str| voice_for(cfg, &board, Some(account), None, None).map(|a| a.name.clone()).map_err(|e| e.to_string());
         assert!(voice(&cfg_with(&[]), "claude").unwrap().starts_with("codex"));
         assert_eq!(voice(&cfg_with(&["claude", "codex-work"]), "claude").unwrap(), "codex-work");
         assert!(voice(&cfg_with(&["claude"]), "claude").unwrap_err().contains("boundary group"));
@@ -781,5 +835,38 @@ mod tests {
         let mut none = cfg_with(&[]);
         none.accounts.truncate(1);
         assert!(voice(&none, "claude").unwrap_err().contains("needs an account with a voice"));
+    }
+
+    #[test]
+    fn a_boundary_groups_bot_is_heard_only_inside_it_before_it_has_a_session() {
+        let board = Board::default();
+        let bot = |account: &str| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: account.into(), ..Default::default() }, ..Default::default() };
+        let voice = |cfg: &Config, bot: &crate::bots::Item| voice_for(cfg, &board, None, Some(bot), None).map(|a| a.name.clone()).map_err(|e| e.to_string());
+        assert_eq!(voice(&cfg_with(&["claude", "codex-work"]), &bot("claude")).unwrap(), "codex-work");
+        assert!(voice(&cfg_with(&["claude"]), &bot("claude")).unwrap_err().contains("boundary group"));
+        // One that starts on Auto and has run in the group is kept by that.
+        let ran = crate::bots::Item { kept: Some("claude:claude:s1".into()), ..bot("") };
+        assert!(voice(&cfg_with(&["claude"]), &ran).unwrap_err().contains("boundary group"));
+        assert!(voice(&cfg_with(&["claude"]), &bot("codex")).is_ok());
+    }
+
+    #[test]
+    fn autos_group_without_a_voice_doesnt_stop_a_call() {
+        let board = Board::default();
+        let group = |members: &[&str]| crate::config::RoutingGroupCfg {
+            name: "mine".into(),
+            members: members.iter().map(|m| crate::config::GroupMemberCfg { account: m.to_string(), model: String::new(), effort: String::new() }).collect(),
+            ..Default::default()
+        };
+        let on = |mut cfg: Config, members: &[&str]| {
+            cfg.routing.groups = vec![group(members)];
+            cfg.routing.auto = "mine".into();
+            voice_for(&cfg, &board, Some("claude"), None, None).map(|a| a.name.clone()).map_err(|e| e.to_string())
+        };
+        // Auto keeps to accounts with none; its own is taken where it has one.
+        assert!(on(cfg_with(&[]), &["claude"]).unwrap().starts_with("codex"));
+        assert_eq!(on(cfg_with(&[]), &["claude", "codex-work"]).unwrap(), "codex-work");
+        // Auto's group has a voice, and the session's boundary group has another.
+        assert_eq!(on(cfg_with(&["claude", "codex-work"]), &["codex"]).unwrap(), "codex-work");
     }
 }

@@ -500,11 +500,15 @@ export function toldIn(text: string): Told | null {
 /** How what you said on a call begins as its session is told it (call.rs `SAID`). */
 const CALLED = 'On a call, your user said to you, as a machine heard it:\n\n';
 
+/** How a message begins that resumed its session to say it (marks.rs `RESUMED_TO_TELL`). */
+const RESUMED = 'You had stopped, and Codealong resumed you to tell you this.';
+
 /** What you said on a call, from Codealong's message that carried it: your words alone, without
  *  what it tells the session of how to answer (call.rs `told`), which is the last paragraph. Null
  *  for anything else. */
 export function saidOnCall(text: string): string | null {
-  const t = text.trim();
+  const all = text.trim();
+  const t = all.startsWith(RESUMED) ? all.slice(RESUMED.length).trimStart() : all;
   if (!t.startsWith(CALLED)) return null;
   const end = t.lastIndexOf('\n\n');
   return end > CALLED.length ? t.slice(CALLED.length, end).trim() : null;

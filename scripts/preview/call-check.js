@@ -64,6 +64,13 @@
       check('it says they’re at work', /Working on it/.test(text()), text());
       check('the latest words are in sight', cut(last, q('.ca-live-window', card())) === 0, String(cut(last, q('.ca-live-window', card()))));
       check('yours are told from the voice’s by color', getComputedStyle(lines[0]).color !== getComputedStyle(lines[2]).color);
+      var yours = getComputedStyle(lines[0]).color;
+      window.__emit('call', Object.assign({}, now, { phase: 'working', lines: [line(true, 'How’s the release looking?'), line(true, 'Hold it for the settings page.')] }));
+      return until(function () { return /Hold it for the settings page/.test(text()); }, 3000, 'your line settled').then(function () { return yours; });
+    })
+    .then(function (yours) {
+      var settled = all('.ca-live-line', card()).pop();
+      check('the latest line keeps your color once it has settled', getComputedStyle(settled).color === yours, getComputedStyle(settled).color + ' not ' + yours);
       check('Mute and Hang up are whole in the card', cut(button('Mute'), card()) === 0 && cut(button('Hang up'), card()) === 0);
       return goes({ phase: 'byHand', waitsFor: 'It needs your approval: Bash · npm publish --access public --tag latest' }, function () { return /needs your approval/.test(text()); }, 'what it waits on');
     })

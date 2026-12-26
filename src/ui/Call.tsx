@@ -50,6 +50,7 @@ function useCall() {
   const [shows, setShows] = useState<Shows>({ is: 'nothing' });
   const [muted, setMuted] = useState(false);
   const line = useRef<OnCall | null>(null);
+  const quiet = useRef(false);
   // Which asking this is: one given up on, or taken over by the next, changes nothing any more.
   const asking = useRef(0);
 
@@ -70,11 +71,19 @@ function useCall() {
     (plan: CallPlan) => {
       const mine = ++asking.current;
       const stale = () => asking.current !== mine;
+      quiet.current = false;
       setMuted(false);
       setShows({ is: 'dialing', plan });
       placeCall(plan.with, (why) => !stale() && over(plan, endedSays(why)), stale).then(
         ({ on, call }) => {
+          // Hung up while its voice was answering: there was no line yet to end.
+          if (stale()) {
+            on.hangUp();
+            return;
+          }
           line.current = on;
+          // The engine can say it's on, and Mute be pressed, before its line is here.
+          on.mute(quiet.current);
           setShows((was) => (was.is === 'on' && was.call.id === call.id ? was : { is: 'on', call }));
         },
         (e: unknown) => !stale() && over(plan, errorText(e)),
@@ -129,16 +138,17 @@ function useCall() {
   );
 
   // One you ended goes by itself; one that ended for a reason stays to be read.
-  const quick = shows.is === 'over' && shows.why === endedSays(null);
+  const yours = shows.is === 'over' && shows.why === endedSays(null);
   useEffect(() => {
-    if (!quick) return;
+    if (!yours) return;
     const t = window.setTimeout(close, CLOSES_MS);
     return () => window.clearTimeout(t);
-  }, [quick, close]);
+  }, [yours, close]);
 
   const mute = () => {
-    line.current?.mute(!muted);
-    setMuted(!muted);
+    quiet.current = !quiet.current;
+    line.current?.mute(quiet.current);
+    setMuted(quiet.current);
   };
   return { shows, muted, mute, dial, close };
 }
