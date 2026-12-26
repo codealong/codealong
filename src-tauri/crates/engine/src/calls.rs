@@ -1231,11 +1231,6 @@ calls! {
         crate::sharing::network::preview(&c.engine, &project, options).map_err(words)
     }
 
-    fn team_page(c, project: String, member: String, session: String, before: Option<u64>) -> Result<codealong_peer::sharing::SharedPage, String> {
-        team_caller(c)?;
-        crate::sharing::network::page(&c.engine, &project, &member, &session, before).map_err(words)
-    }
-
     /// Your other devices as Settings › Devices and the views show them (peers.rs).
     fn devices(c) -> Result<peers::DevicesView, String> {
         Ok(c.peers.view())
@@ -1972,7 +1967,6 @@ mod tests {
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
-            assert!(team_page(&c, "P".into(), "other".into(), "anything".into(), None).is_err());
         }
     }
 

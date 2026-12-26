@@ -326,7 +326,7 @@ pub fn page_by_key(engine: &Handle, key: &super::teamlanes::Key, before: Option<
     page(engine, &project, &key.owner, &key.id, before)
 }
 
-pub fn page(engine: &Handle, project: &str, member: &str, session: &str, before: Option<u64>) -> Result<SharedPage> {
+fn page(engine: &Handle, project: &str, member: &str, session: &str, before: Option<u64>) -> Result<SharedPage> {
     let s = started(engine)?;
     let (id, mine) = {
         let state = s.lock();
