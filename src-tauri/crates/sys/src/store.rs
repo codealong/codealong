@@ -63,6 +63,16 @@ pub fn read_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// Moves `path` to `<path>.1` once it reaches `max_bytes`, keeping one old copy so a log file
+/// stays bounded on disk.
+pub fn rotate_log(path: &Path, max_bytes: u64) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= max_bytes) {
+        let mut rotated = path.as_os_str().to_owned();
+        rotated.push(".1");
+        let _ = std::fs::rename(path, rotated);
+    }
+}
+
 /// Writes a file in one step: a temporary file beside it, then a rename over it.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
     put(path, bytes.as_ref(), 0o666, false)
@@ -435,6 +445,23 @@ mod tests {
             assert!(of.windows(2).all(|w| w[0][1..].parse::<usize>().unwrap() < w[1][1..].parse::<usize>().unwrap()), "each thread's in its order");
         }
         assert_eq!(files(&dir), ["list.json", "list.json.lock"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rotate_log_moves_file_once_it_reaches_the_limit() {
+        let dir = test_dir("store-rotate");
+        let path = dir.join("sample.log");
+        let rotated = dir.join("sample.log.1");
+        std::fs::write(&path, "0123456789").unwrap();
+        rotate_log(&path, 20);
+        assert!(path.exists() && !rotated.exists(), "under limit stays put");
+        rotate_log(&path, 10);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&rotated).unwrap(), "0123456789");
+        std::fs::write(&path, "new-entry-0123456789").unwrap();
+        rotate_log(&path, 10);
+        assert_eq!(std::fs::read_to_string(&rotated).unwrap(), "new-entry-0123456789");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

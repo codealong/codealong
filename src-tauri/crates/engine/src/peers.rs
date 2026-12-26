@@ -1905,14 +1905,23 @@ fn log_closed(name: &str, hex: &str, via: Via, open: Duration, why: &str) {
     log_device(&format!("{} {name} ({}) connection {} closed after {}: {why}\n", crate::perf::stamp(), short_of(hex), via_words(via), open_for(open)));
 }
 
+/// How big `devices.log` grows before moving to `devices.log.1`.
+const DEVICES_LOG_MAX: u64 = 2 << 20;
+
 /// A line in `~/Library/Logs/Codealong/devices.log`. Not from tests, whose devices are their own.
 fn log_device(line: &str) {
     if crate::os::in_tests() {
         return;
     }
-    let dir = crate::config::logs_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("devices.log")) {
+    append_device_log(&crate::config::logs_dir().join("devices.log"), line, DEVICES_LOG_MAX);
+}
+
+fn append_device_log(path: &Path, line: &str, max_bytes: u64) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    crate::store::rotate_log(path, max_bytes);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
     }
 }
@@ -4752,5 +4761,18 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&a.dir);
         let _ = std::fs::remove_dir_all(&b.dir);
+    }
+
+    #[test]
+    fn devices_log_rotates_once_it_reaches_its_limit() {
+        let dir = crate::fixtures::scratch("devices-log-rotate");
+        let path = dir.join("devices.log");
+        append_device_log(&path, "first line\n", 20);
+        append_device_log(&path, "second line\n", 20);
+        assert!(!dir.join("devices.log.1").exists());
+        append_device_log(&path, "third line\n", 20);
+        assert_eq!(std::fs::read_to_string(dir.join("devices.log.1")).unwrap(), "first line\nsecond line\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "third line\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -16,17 +16,25 @@ use crate::model::Session;
 /// (2026-11-28).
 const WORKER_LOGS_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// How big the front `agy-acp-<account>.log` grows before moving to `.1` on the next start.
+const FRONT_LOG_MAX: u64 = 2 << 20;
+
 /// `agy acp` is built in; `--process-per-session` gives each session its own worker process so
 /// workspace roots, rules and `.agents/hooks.json` don't bleed across sessions, and its log goes
 /// into Codealong's logs folder rather than `~/.gemini/antigravity-cli/log`. Its workers' logs
-/// from more than a week ago go as it starts.
+/// from more than a week ago go as it starts, and an oversized front log rotates to `.1`.
 pub(super) fn command(account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
     let log = crate::config::logs_dir().join(format!("agy-acp-{}.log", account.name));
     // Tests run in your home: the command they build leaves your logs alone.
     if !crate::os::in_tests() {
-        prune_worker_logs(&log, SystemTime::now());
+        prepare_logs(&log, SystemTime::now(), FRONT_LOG_MAX);
     }
     Ok((format!("{} acp --process-per-session --log-file {}", super::cli_command(account), crate::util::sh_quote(&log.to_string_lossy())), Vec::new()))
+}
+
+fn prepare_logs(log: &Path, now: SystemTime, max_bytes: u64) {
+    crate::store::rotate_log(log, max_bytes);
+    prune_worker_logs(log, now);
 }
 
 /// Removes the workers' logs beside `log` (`<log>.<pid>`) that nothing has written to for
@@ -562,5 +570,23 @@ mod tests {
         assert_eq!(crate::harness::adapter(Harness::Claude).effective_skips_permissions_without_account(&s), Some(true));
         assert_eq!(crate::harness::adapter(Harness::Codex).effective_skips_permissions_without_account(&s), Some(true));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_logs_rotates_oversized_front_log_and_prunes_stale_workers() {
+        use super::{prepare_logs, WORKER_LOGS_KEPT};
+        use std::time::{Duration, SystemTime};
+        let dir = crate::fixtures::scratch("agy-acp-front-log");
+        let log = dir.join("agy-acp-demo.log");
+        let old_worker = dir.join("agy-acp-demo.log.12345");
+        let now = SystemTime::now();
+        std::fs::write(&log, "0123456789").unwrap();
+        std::fs::write(&old_worker, "old").unwrap();
+        crate::os::files::set_modified(&old_worker, now - WORKER_LOGS_KEPT - Duration::from_secs(60)).unwrap();
+        prepare_logs(&log, now, 10);
+        assert!(!log.exists());
+        assert_eq!(std::fs::read_to_string(dir.join("agy-acp-demo.log.1")).unwrap(), "0123456789");
+        assert!(!old_worker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
