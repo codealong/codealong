@@ -16,7 +16,7 @@ import { setSessionAcceptAll } from '../api';
 import type { ModeKind, Session, SessionMode } from '../types';
 import { BoxMenu } from './ModelMenu';
 import { cx, Icon } from './primitives';
-import { keysIn } from '../platform';
+import { bare, keysIn } from '../platform';
 
 /** An icon for how much it does without asking. */
 const MODE_ICON: Record<ModeKind, string> = {
@@ -64,18 +64,29 @@ export interface ModeAcceptAll {
 const ACCEPT_ALL_ON_TITLE = 'Codealong is automatically allowing tool-call permission prompts for this session (plans, questions and links still ask). Click to turn off.';
 const ACCEPT_ALL_OFF_TITLE = 'Dangerously accept all: have Codealong automatically allow tool-call permission prompts for this session (plans, questions and links still ask).';
 
-/** Accept all switch rendered in `ModeMenu`'s foot for hosted sessions. */
+/** Accept all switch rendered in `ModeMenu`'s foot for hosted sessions. Uses `aria-disabled`
+ *  rather than HTML `disabled` while a toggle is in flight so keyboard focus isn't dropped. */
 function AcceptAllFoot({ on, disabled, onToggle }: { on: boolean; disabled: boolean; onToggle: () => void }) {
+  const toggle = () => {
+    if (!disabled) onToggle();
+  };
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      disabled={disabled}
+      aria-disabled={disabled || undefined}
       className={cx('ca-mode-acceptall', on && 'is-on')}
       title={on ? ACCEPT_ALL_ON_TITLE : ACCEPT_ALL_OFF_TITLE}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={onToggle}
+      onKeyDown={(e) => {
+        if ((e.key === ' ' || e.key === 'Enter') && bare(e) && !e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggle();
+        }
+      }}
+      onClick={toggle}
     >
       <Icon name="bolt" size={14} />
       <span className="ca-mode-acceptall-text">

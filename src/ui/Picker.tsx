@@ -8,10 +8,10 @@
 // that have each word of it, in their order, unless the menu finds its own way (`find`: an agent
 // menu's, best first, find.ts).
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useDismiss } from './useDismiss';
 import { cx, Icon } from './primitives';
-import { cmd, emacsCtrl } from '../platform';
+import { bare, cmd, emacsCtrl, typed as typedMods } from '../platform';
 
 export interface PickerOption {
   id: string;
@@ -89,6 +89,48 @@ function findListed(sections: PickerSection[], filter: string): PickerSection[] 
   return sections.map((s) => ({ ...s, options: s.options.filter((o) => matches(o, words)) })).filter((s) => s.options.length > 0);
 }
 
+const FOOT_FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/** Enabled focusable controls in the picker's foot, in DOM order. */
+function footFocusables(foot: HTMLElement | null): HTMLElement[] {
+  return foot ? Array.from(foot.querySelectorAll<HTMLElement>(FOOT_FOCUSABLE)) : [];
+}
+
+/** Tab from the filter input moves into the foot when it has a focusable control; Shift+Tab or
+ *  an empty foot closes the picker. */
+function handleFilterTab(e: ReactKeyboardEvent<HTMLInputElement>, foot: HTMLElement | null, onClose: () => void) {
+  const first = bare(e) ? footFocusables(foot)[0] : undefined;
+  if (first) {
+    e.preventDefault();
+    first.focus();
+  } else {
+    onClose();
+  }
+}
+
+/** Keyboard navigation inside `.ca-picker-foot`: Escape closes without leaking to ancestors,
+ *  Shift+Tab returns to the filter input from the first control, and Tab closes past the last. */
+function handleFootKeyDown(e: ReactKeyboardEvent<HTMLDivElement>, foot: HTMLElement | null, filter: HTMLInputElement | null, onClose: () => void) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    onClose();
+    return;
+  }
+  if (e.key !== 'Tab' || !typedMods(e)) return;
+  const items = footFocusables(foot);
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (e.shiftKey) {
+    e.preventDefault();
+    (at > 0 ? items[at - 1] : filter)?.focus();
+  } else if (at >= 0 && at < items.length - 1) {
+    e.preventDefault();
+    items[at + 1].focus();
+  } else {
+    onClose();
+  }
+}
+
 export function Picker({ sections, value, placeholder, onPick, onClose, empty = 'Nothing matches.', className, foot, onStep, onFilter, find = findListed }: PickerProps) {
   const [filter, setFilter] = useState('');
   const typed = (text: string) => {
@@ -113,6 +155,8 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
     return o ? lineOf(o) : value;
   });
   const box = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const footRef = useRef<HTMLDivElement>(null);
   const activeOption = pickable.find((o) => lineOf(o) === active) ?? pickable.find((o) => o.id === active) ?? pickable[0] ?? null;
   const activeId = activeOption?.id ?? null;
   const highlight = (o: PickerOption | undefined) => setActive(o ? lineOf(o) : null);
@@ -171,6 +215,7 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
       <label className="ca-picker-find">
         <Icon name="search" size={14} />
         <input
+          ref={filterRef}
           className="ca-picker-filter"
           value={filter}
           autoFocus
@@ -197,7 +242,7 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
               e.stopPropagation();
               onClose();
             } else if (e.key === 'Tab') {
-              onClose();
+              handleFilterTab(e, footRef.current, onClose);
             } else if (onStep && !filter && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !cmd(e) && !e.altKey && !e.shiftKey) {
               e.preventDefault();
               onStep(e.key === 'ArrowLeft' ? -1 : 1);
@@ -234,7 +279,11 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
           </div>
         ))}
       </div>
-      {foot && <div className="ca-picker-foot">{foot}</div>}
+      {foot && (
+        <div ref={footRef} className="ca-picker-foot" onKeyDown={(e) => handleFootKeyDown(e, footRef.current, filterRef.current, onClose)}>
+          {foot}
+        </div>
+      )}
     </div>
   );
 }
