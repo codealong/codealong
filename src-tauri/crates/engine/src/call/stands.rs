@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn a_sessions_voice_is_told_what_its_on_and_the_two_of_you_said() {
         let item = |kind: &'static str, text: &str| crate::transcript::item(NOW - 3 * MIN, kind, text);
-        let said = lately(of_items(vec![item("you", "Fix the redirect"), item("tool", "Bash · `npm test`"), item("peer", "Heads up"), item("codealong", "CI failed on #212"), item("agent", "Fixed. Shall I push?"), item("codealong", &crate::call::told("Yes, push it", false))]), NOW);
+        let said = lately(of_items(vec![item("you", "Fix the redirect"), item("tool", "Bash · `npm test`"), item("peer", "Heads up"), item("codealong", "CI failed on #212"), item("agent", "Fixed. Shall I push?"), item("codealong", &crate::call::told(&crate::call::Asked { words: vec!["Yes, push it".into()], before: vec![] }, false))]), NOW);
         assert_eq!(said.unwrap(), "What was said lately, oldest first:\n- 3 minutes ago, your user: Fix the redirect\n- 3 minutes ago, you: Fixed. Shall I push?\n- 3 minutes ago, your user: Yes, push it");
         // One whose record isn't there to read has what the board does.
         let mut s = Session { title: "Checkout redirect".into(), status: Status::Working, excerpt: Some("Running `npm test`".into()), first_prompt: Some("Fix the redirect".into()), reply_tail: Some("Fixed. Shall I push?".into()), last_activity: NOW, branch: Some("redirect".into()), ..crate::fixtures::session("claude:claude:s9") };

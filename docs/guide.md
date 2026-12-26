@@ -5776,7 +5776,8 @@ its box, has you talk with it out loud, both ways at once and hands free. The vo
 knowing where things stand, so “what's going on?” is answered at once: what a session is on, or what
 a bot looks after, its status line and what it asks you, and the last of what the two of you said.
 Anything more than that, and whatever you want done, goes to the session as you say it, as if you'd
-typed it, and its reply is read out when its turn ends. You can talk over
+typed it, with what was said on the call just before, so that it knows what “that” is; and its reply
+is read out when its turn ends. You can talk over
 the voice, which stops it, and you hear when it finishes something you didn't ask for too, such as a
 long build. Anything Codealong can write to can be called, whatever its harness. A call to a bot
 goes on with it as its sessions change, starts a session for one with none, and is in its
