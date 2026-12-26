@@ -48,6 +48,11 @@ fn parse_stat_bytes(bytes: &[u8]) -> Option<Stat> {
     })
 }
 
+/// Linux has `ps`, which procs.rs runs for the whole table and parses.
+pub fn table() -> Option<Vec<super::Row>> {
+    None
+}
+
 enum StatRead {
     Ok(Stat),
     Gone,

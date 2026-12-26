@@ -42,7 +42,7 @@ the app's windows, not this. Paths are under
   parent pid outlives the parent and can be the next process's, so a parent that started after
   its child isn't taken for it.
 - Windows has no `ps`: `os::procs::table` reads every process for `procs::list`, `find_child` and
-  hygiene, and is None on macOS and Linux, which keep running `ps`.
+  hygiene, as macOS's does (`tauri.md`), and is None on Linux, which keeps running `ps`.
 - Nor does Codealong read which files a process has open there (`os/procs/windows.rs`
   `open_files`), so a command a session left running that waits its turn behind another build
   for a lock (procs.rs `CommandTree::waits_behind`) is taken for one left sitting after 15 quiet

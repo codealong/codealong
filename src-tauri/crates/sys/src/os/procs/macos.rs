@@ -344,22 +344,30 @@ fn kinfo_start(kinfo: &[u8; 648]) -> u64 {
 /// that had stalled, took minutes, and a send waiting on it gave up on the session's terminal.
 /// None once it's gone.
 pub(crate) fn listed(pid: u32) -> Option<Listed> {
+    Some(listed_in(&kinfo_proc(pid)?))
+}
+
+/// `listed`, from a process's `kinfo_proc`.
+fn listed_in(bytes: &[u8; 648]) -> Listed {
     const P_COMM: usize = 243;
     const COMM_LEN: usize = 17;
     const E_TDEV: usize = 572;
     const E_TPGID: usize = 576;
-    let bytes = kinfo_proc(pid)?;
     let int = |at: usize| i32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
     let comm = &bytes[P_COMM..P_COMM + COMM_LEN];
     let name = String::from_utf8_lossy(&comm[..comm.iter().position(|&b| b == 0).unwrap_or(COMM_LEN)]).into_owned();
-    Some(Listed { ppid: int(E_PPID) as u32, name, tdev: int(E_TDEV) as u32, tpgid: int(E_TPGID) })
+    Listed { ppid: int(E_PPID) as u32, name, tdev: int(E_TDEV) as u32, tpgid: int(E_TPGID) }
 }
 
 /// The terminal a process runs in (`/dev/ttys006`), from the kernel; None for one with no
 /// terminal, such as a background job, or once it's gone.
 pub fn tty(pid: u32) -> Option<std::path::PathBuf> {
-    // A process without a terminal has NODEV, all ones.
-    let dev = listed(pid)?.tdev;
+    tty_of(listed(pid)?.tdev)
+}
+
+/// The terminal with device number `dev`; None for NODEV, all ones, which a process without a
+/// terminal has.
+fn tty_of(dev: u32) -> Option<std::path::PathBuf> {
     if dev == u32::MAX {
         return None;
     }
@@ -433,14 +441,8 @@ const TSI_S_ESTABLISHED: i32 = 4;
 fn your_processes() -> Vec<(libc::c_int, libc::proc_bsdshortinfo)> {
     // SAFETY: getuid can't fail.
     let me = unsafe { libc::getuid() };
-    // SAFETY: with no buffer, proc_listallpids says how many processes there are.
-    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize;
-    let mut pids = vec![0 as libc::c_int; count + 64];
-    // SAFETY: proc_listallpids writes at most the buffer's size in pids, and says how many.
-    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, (pids.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int) }.max(0) as usize;
-    pids.truncate(n.min(pids.len()));
-    pids.into_iter()
-        .filter(|&p| p > 0)
+    all_pids()
+        .into_iter()
         .filter_map(|pid| {
             // SAFETY: proc_pidinfo fills a plain-old-data struct of the size we pass.
             let short = unsafe {
@@ -452,6 +454,18 @@ fn your_processes() -> Vec<(libc::c_int, libc::proc_bsdshortinfo)> {
             short.filter(|i| i.pbsi_uid == me).map(|i| (pid, i))
         })
         .collect()
+}
+
+/// Every process there is, whoever's; none when the kernel doesn't say.
+fn all_pids() -> Vec<libc::c_int> {
+    // SAFETY: with no buffer, proc_listallpids says how many processes there are.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize;
+    let mut pids = vec![0 as libc::c_int; count + 64];
+    // SAFETY: proc_listallpids writes at most the buffer's size in pids, and says how many.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, (pids.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int) }.max(0) as usize;
+    pids.truncate(n.min(pids.len()));
+    pids.retain(|&p| p > 0);
+    pids
 }
 
 /// Each TCP socket among `pid`'s descriptors `fds`, as `socket_fdinfo`'s bytes.
@@ -610,21 +624,31 @@ pub fn tree(pid: u32) -> Option<super::Tree> {
     pids.truncate(super::TREE_MOST);
     let mut ticks: u64 = 0;
     for (at, &p) in pids.iter().enumerate() {
-        // SAFETY: proc_pid_rusage fills a plain-old-data struct of the flavor asked for.
-        let used = unsafe {
-            let mut info: libc::rusage_info_v0 = std::mem::zeroed();
-            let ok = libc::proc_pid_rusage(p as libc::c_int, libc::RUSAGE_INFO_V0, &mut info as *mut libc::rusage_info_v0 as *mut libc::rusage_info_t) == 0;
-            ok.then(|| info.ri_user_time.saturating_add(info.ri_system_time))
-        };
-        match used {
+        match cpu_ticks(p) {
             Some(t) => ticks = ticks.saturating_add(t),
             None if at == 0 => return None,
             // One that ended between the listing and now: the next look won't list it.
             None => {}
         }
     }
+    Some(super::Tree { pids, cpu_ns: ticks_ns(ticks) })
+}
+
+/// The CPU one of your processes has used, in the clock's ticks. None once it's gone, and for
+/// another user's process.
+fn cpu_ticks(pid: u32) -> Option<u64> {
+    // SAFETY: proc_pid_rusage fills a plain-old-data struct of the flavor asked for.
+    unsafe {
+        let mut info: libc::rusage_info_v0 = std::mem::zeroed();
+        let ok = libc::proc_pid_rusage(pid as libc::c_int, libc::RUSAGE_INFO_V0, &mut info as *mut libc::rusage_info_v0 as *mut libc::rusage_info_t) == 0;
+        ok.then(|| info.ri_user_time.saturating_add(info.ri_system_time))
+    }
+}
+
+/// The clock's ticks in nanoseconds (`timebase`).
+fn ticks_ns(ticks: u64) -> u64 {
     let (numer, denom) = timebase();
-    Some(super::Tree { pids, cpu_ns: (u128::from(ticks) * u128::from(numer) / u128::from(denom.max(1))) as u64 })
+    (u128::from(ticks) * u128::from(numer) / u128::from(denom.max(1))) as u64
 }
 
 /// How the clock's ticks turn into nanoseconds: one to one on an Intel Mac, 125 to 3 on arm64.
@@ -832,6 +856,64 @@ pub fn child_commands(pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
     Some(out)
 }
 
+/// Every process, as `ps` lists them (`procs::list`), without running it. `ps` reads the whole
+/// table in one call (KERN_PROC_ALL), and that call waits for any process working on becoming
+/// another program (an exec) until it has: 25 s in a test here with 300 background threads
+/// busy, and minutes on a Mac starting an iOS simulator, whose `ps` ran out of its 20 s ten times
+/// in a row (2026-12-25). So does KERN_PROC_PID asked of that process, but of no other, and what
+/// `proc_pidinfo` and KERN_PROCARGS2 say of your own answers meanwhile. So each process is asked
+/// by itself: yours with those, and KERN_PROC_PID only for the rest, another user's or one that
+/// has ended. 1,175 processes took 16 ms, where `ps` took about 90.
+///
+/// Of another user's process the kernel says neither the arguments nor the CPU it has used,
+/// which `ps` reads as root: its command is its program's path.
+pub fn table() -> Option<Vec<super::Row>> {
+    let pids = all_pids();
+    (!pids.is_empty()).then(|| pids.into_iter().filter_map(|pid| row(pid as u32)).collect())
+}
+
+/// One process of the table. None once it's gone.
+fn row(pid: u32) -> Option<super::Row> {
+    let terminal = |dev: u32| tty_of(dev).and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_else(|| "??".into());
+    if let Some(info) = bsd_info(pid) {
+        // One whose arguments can't be read is named in parentheses, as `ps` has it.
+        let command = procargs(pid).and_then(|buf| procargs_command(&buf)).unwrap_or_else(|| {
+            let name: Vec<u8> = info.pbi_comm.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+            format!("({})", String::from_utf8_lossy(&name))
+        });
+        return Some(super::Row {
+            pid,
+            ppid: info.pbi_ppid,
+            tty: terminal(info.e_tdev),
+            cpu_ms: cpu_ticks(pid).map(|t| ticks_ns(t) / 1_000_000),
+            started_ms: Some((bsd_start(&info) / 1000) as i64),
+            command: as_ps_writes(&command),
+        });
+    }
+    let kinfo = kinfo_proc(pid)?;
+    let l = listed_in(&kinfo);
+    let command = match kinfo[P_STAT] {
+        SZOMB => "<defunct>".into(),
+        _ if ended_in(&kinfo) => format!("({})", l.name),
+        _ => exe_of(pid).map_or_else(|| format!("({})", l.name), |p| p.to_string_lossy().into_owned()),
+    };
+    Some(super::Row { pid, ppid: l.ppid, tty: terminal(l.tdev), cpu_ms: None, started_ms: Some((kinfo_start(&kinfo) / 1000) as i64), command: as_ps_writes(&command) })
+}
+
+/// A command line with each control character in octal, as `ps` writes a tab and a newline
+/// (`\011`, `\012`): what reads the table goes by that (`harness::listed_as`). Without the space an
+/// empty last argument leaves at its end, as `procs.rs` reads `ps`'s.
+fn as_ps_writes(command: &str) -> String {
+    let written = command.chars().fold(String::with_capacity(command.len()), |mut out, c| {
+        match c.is_ascii_control() {
+            true => out.push_str(&format!("\\{:03o}", c as u32)),
+            false => out.push(c),
+        }
+        out
+    });
+    written.trim().to_string()
+}
+
 /// The environment in KERN_PROCARGS2's bytes: the argument count, the executable's path and
 /// the NULs that pad it, the arguments and then the environment, each ending in a NUL, and an
 /// empty string after the last. An argument can be empty (`--tools ''`), so they're counted
@@ -921,6 +1003,57 @@ mod tests {
         let null_dev = std::fs::metadata("/dev/null").unwrap().rdev() as u32;
         assert_eq!(tty_cached(&cache, null_dev, |_| Some("null".into())), None);
         assert!(!cache.lock().unwrap().contains_key(&null_dev));
+    }
+
+    /// The table says what `ps` does of a process: its parent, its terminal and its command line,
+    /// empty arguments, a tab and a newline in it too. One that has ended and isn't reaped yet
+    /// is in it (the server reaps what a build before it left by it), and so is another user's.
+    #[test]
+    fn the_table_says_what_ps_does() {
+        use std::process::{Command, Stdio};
+        let row = |found: &dyn Fn(&crate::os::procs::Row) -> bool| {
+            let since = std::time::Instant::now();
+            loop {
+                if let Some(r) = table().expect("the kernel lists the processes").into_iter().find(|r| found(r)) {
+                    return r;
+                }
+                assert!(since.elapsed() < std::time::Duration::from_secs(60), "never listed");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let by_ps = |pid: u32| {
+            let out = crate::os::procs::spawn(Command::new("/bin/ps").args(["-ww", "-o", "ppid=,tty=,command=", "-p", &pid.to_string()]).env("LC_ALL", "en_US.UTF-8").stdout(Stdio::piped())).unwrap().wait_with_output().unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            let (ppid, rest) = said.trim_start().split_once(' ').unwrap();
+            let (tty, command) = rest.trim_start().split_once(' ').unwrap();
+            (ppid.parse::<u32>().unwrap(), tty.to_string(), command.trim().to_string())
+        };
+        let said = |r: &crate::os::procs::Row| (r.ppid, r.tty.clone(), r.command.clone());
+        let me = std::process::id();
+
+        // Waiting on its input, so there until it's ended.
+        let mut waiting = crate::os::procs::spawn(Command::new("/bin/sh").args(["-c", "read x; :", "one\ttwo\nthree", "", "caf\u{e9}  au lait", ""]).stdin(Stdio::piped())).unwrap();
+        let listed = row(&|r| r.pid == waiting.id() && r.command.contains("read x"));
+        assert_eq!(said(&listed), by_ps(waiting.id()));
+        assert_eq!((listed.ppid, listed.command.as_str()), (me, "/bin/sh -c read x; : one\\011two\\012three  caf\u{e9}  au lait"));
+        assert!(listed.cpu_ms.is_some());
+        assert_eq!(listed.started_ms, proc_start_ms(waiting.id()));
+
+        // `script` gives what it runs a terminal of its own.
+        let mut on_terminal = crate::os::procs::spawn(Command::new("/usr/bin/script").args(["-q", "/dev/null", "/bin/cat"]).stdin(Stdio::piped()).stdout(Stdio::null())).unwrap();
+        let cat = row(&|r| r.ppid == on_terminal.id() && r.command == "/bin/cat");
+        assert!(cat.tty.starts_with("ttys"), "{cat:?}");
+        assert_eq!(said(&cat), by_ps(cat.pid));
+
+        let mut ended = crate::os::procs::spawn(&mut Command::new("/usr/bin/true")).unwrap();
+        let left = row(&|r| r.pid == ended.id() && r.command == "<defunct>");
+        assert_eq!((left.ppid, left.tty.as_str()), (me, "??"));
+
+        let launchd = row(&|r| r.pid == 1);
+        assert_eq!((launchd.ppid, launchd.tty.as_str(), launchd.command.as_str()), (0, "??", "/sbin/launchd"));
+        assert!(launchd.started_ms.is_some());
+
+        let _ = (waiting.kill(), waiting.wait(), on_terminal.kill(), on_terminal.wait(), ended.wait());
     }
 
     #[test]

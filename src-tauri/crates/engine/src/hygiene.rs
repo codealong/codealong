@@ -441,9 +441,9 @@ fn word(status: &Status) -> String {
 
 // ---- the Mac (its load and memory are os::system's) ----
 
-/// Every process, from one `ps`; an error when it doesn't answer, so nothing is judged on half a
-/// table. `ps` on a Mac that stalls can take a long while, so it's given one. Windows' table is
-/// read instead, having no `ps`.
+/// Every process; an error when they can't be listed, so nothing is judged on half a table. From
+/// the kernel on macOS and Windows (`os::procs::table`), from one `ps` on Linux, which can take a
+/// long while on a machine that stalls, so it's given one.
 pub fn processes() -> anyhow::Result<Vec<Proc>> {
     if let Some(rows) = crate::os::procs::table() {
         let now = crate::util::now_ms();

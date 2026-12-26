@@ -29,13 +29,7 @@ pub fn alive(pid: u32) -> bool {
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// macOS and Linux have `ps`, which procs.rs runs for the whole table and parses: there's no table
-/// of the OS's own to read here.
-pub fn table() -> Option<Vec<super::Row>> {
-    None
-}
-
-/// Nor a process's command line, which `ps` says.
+/// macOS and Linux have `ps`, which says one process's command line.
 pub fn command_line(_pid: u32) -> Option<String> {
     None
 }
