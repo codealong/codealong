@@ -33,6 +33,10 @@ export interface BotRow {
   mentionHandle?: string;
   /** Stripped prompt body when triggered by an `@<slug> <prompt>` mention (empty while waiting). */
   mentionPrompt?: string;
+  /** Reason a completed `@<handle>` matching a known bot cannot send (ambiguous slug or offline/locked Mac). */
+  mentionBlocked?: string;
+  /** Custom title for a blocked `@<handle>` row (e.g. when a bare slug matches bots on multiple machines). */
+  mentionBlockedTitle?: string;
 }
 
 /** Normalizes any bot id (`b-1`, `bot:b-1`, `@mini:b-1`, `@mini:bot:b-1`) to its bare id (`b-1`),

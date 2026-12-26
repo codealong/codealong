@@ -4,8 +4,8 @@
 // waiting for Jev.
 
 import { useMemo, type RefObject } from 'react';
-import type { BotRow } from '../quickBots';
-import { botMentionAt, completedBotMention, mentionBotRows, mentionedHandOffRow, resolvedBotMention, sendableBotsFor } from '../quickMentions';
+import { canSendBot, type BotRow } from '../quickBots';
+import { blockedMentionRow, botMentionAt, completedBotMention, knownBotsFor, mentionBotRows, mentionedHandOffRow, resolvedBotMention, sendableBotsFor } from '../quickMentions';
 import type { Board, DevicesView, Lane } from '../types';
 
 export interface QuickMentionsArgs {
@@ -29,22 +29,29 @@ export interface QuickMentionsArgs {
 export function useQuickMentions(args: QuickMentionsArgs) {
   const { board, devicesOn, knownLanes, current, text, textNow, caret, setCaret, setText, input, disabled, improveShots, attachedCount, setActiveKey, setError } = args;
 
+  const knownBots = useMemo(() => (disabled ? [] : knownBotsFor(board, devicesOn)), [board, devicesOn, disabled]);
   const sendableBots = useMemo(() => (disabled ? [] : sendableBotsFor(board, devicesOn)), [board, devicesOn, disabled]);
   const typingMention = useMemo(() => (disabled || sendableBots.length === 0 ? null : botMentionAt(text, Math.min(caret, text.length))), [disabled, sendableBots.length, text, caret]);
   const mentionCandidates = useMemo(
     () => (typingMention ? mentionBotRows(board, devicesOn, knownLanes, current, typingMention.query) : []),
     [board, devicesOn, knownLanes, current, typingMention],
   );
-  const resolvedMention = useMemo(
-    () => (disabled || typingMention || sendableBots.length === 0 ? null : resolvedBotMention(text, sendableBots, knownLanes, devicesOn)),
-    [disabled, typingMention, sendableBots, text, knownLanes, devicesOn],
+  const resolvedMention = useMemo(() => {
+    if (disabled || typingMention || knownBots.length === 0) return null;
+    const hit = resolvedBotMention(text, knownBots, knownLanes, devicesOn);
+    return hit && canSendBot(hit.bot, devicesOn) ? hit : null;
+  }, [disabled, typingMention, knownBots, text, knownLanes, devicesOn]);
+  const blockedMention = useMemo(
+    () => (disabled || typingMention || resolvedMention || knownBots.length === 0 ? null : blockedMentionRow(text, knownBots, knownLanes, devicesOn)),
+    [disabled, typingMention, resolvedMention, knownBots, text, knownLanes, devicesOn],
   );
-  const mentionActive = !!typingMention || !!resolvedMention;
+  const mentionActive = !!typingMention || !!resolvedMention || !!blockedMention;
   const mentionRows: BotRow[] = useMemo(() => {
     if (typingMention) return mentionCandidates;
     if (resolvedMention) return [mentionedHandOffRow(resolvedMention, knownLanes, devicesOn, improveShots, attachedCount > 0)];
+    if (blockedMention) return [blockedMention];
     return [];
-  }, [typingMention, mentionCandidates, resolvedMention, knownLanes, devicesOn, improveShots, attachedCount]);
+  }, [typingMention, mentionCandidates, resolvedMention, blockedMention, knownLanes, devicesOn, improveShots, attachedCount]);
 
   const pickMention = (r: BotRow) => {
     const at = typingMention ?? botMentionAt(textNow.current, textNow.current.length);
@@ -80,6 +87,7 @@ export function activateBotRow(
   alt: boolean,
   acts: { pickMention: (r: BotRow) => void; showBot: (b: BotRow['bot']) => void; revealBot: (b: BotRow['bot']) => void; sendBot: (b: BotRow['bot'], s: BotRow['session'] extends { session: infer S } | null ? S | null : never, overrideText?: string) => void },
 ) {
+  if (row.mentionBlocked) return;
   if (row.group === 'mention') {
     if (alt) acts.revealBot(row.bot);
     else acts.pickMention(row);

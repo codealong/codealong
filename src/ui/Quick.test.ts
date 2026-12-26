@@ -1177,5 +1177,35 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(rows()[0]).toBe('bot-mention:b-nw');
     const [, mentionCalls] = await key('Enter');
     expect(mentionCalls).toContain(`send_to_bot ${JSON.stringify({ id: 'b-nw', text: 'tighten the button spacing', now: false })}`);
+
+    // 6. An ambiguous shared slug or disconnected linked bot keeps the mention blocked so Enter
+    // never falls through to the project's default bot or starts a standalone session.
+    const localRel = { ...botItem, id: 'b-rel-here', slug: 'release', name: 'Release captain' };
+    const miniRel = { ...botItem, id: `@${MINI}:b-rel-mini`, slug: 'release', name: 'Release captain' };
+    const offOps = { ...botItem, id: '@offdev:b-ops', slug: 'ops', name: 'Ops' };
+    const linkedBoard = {
+      ...withDefaultBot({ devices: { ...DEVICES_OFF, enabled: true } }),
+      bots: [botItem, localRel],
+    };
+    const linkedDevs = fx.devicesView({
+      devices: [
+        fx.deviceView({ short: MINI, name: 'Mac mini', online: true, remoteControl: true, delegation: true }),
+        fx.deviceView({ short: 'offdev', name: 'Studio', online: false, remoteControl: true, delegation: true }),
+      ],
+      bots: [miniRel, offOps],
+    });
+    await panel({ board: linkedBoard, devices: linkedDevs, open: { project: 'Northwind' } });
+    // Shared bare slug `@release`: blocked row leads, Enter sends and starts nothing.
+    await write('@release Draft the notes');
+    expect(rows()[0]).toBe('bot-mention-blocked:release');
+    expect(selected()).toBe('bot-mention-blocked:release');
+    const [, ambigCalls] = await key('Enter');
+    expect(ambigCalls.some((c) => c.startsWith('send_to_bot') || c.startsWith('start_from_quick'))).toBe(false);
+    // Disconnected linked Mac bot `@ops`: blocked row leads, Enter sends and starts nothing.
+    await write('@ops Restart staging');
+    expect(rows()[0]).toBe('bot-mention-blocked:@offdev:b-ops');
+    expect(selected()).toBe('bot-mention-blocked:@offdev:b-ops');
+    const [, offlineCalls] = await key('Enter');
+    expect(offlineCalls.some((c) => c.startsWith('send_to_bot') || c.startsWith('start_from_quick'))).toBe(false);
   });
 });

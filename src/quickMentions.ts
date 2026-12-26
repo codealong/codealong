@@ -3,7 +3,7 @@
 // or stand-in) for Tab/Enter completion; once a bot handle (`@<slug>`) is followed by whitespace
 // and a prompt, `⏎` sends the stripped prompt straight to that bot without waiting for Jev.
 
-import { deviceLabel, shortOf } from './devices';
+import { deviceLabel, replyUnavailable, shortOf } from './devices';
 import { queryWords, titleMarks } from './quick';
 import { availableBots, bareBotId, botDevice, botSession, canSendBot, handOffRow, projectDefaultBot, type BotRow } from './quickBots';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, Session } from './types';
@@ -132,9 +132,74 @@ export function resolvedBotMention(
   };
 }
 
+/** All non-archived bots known to this window (local bots plus linked Macs' cached bots, even when
+ *  a linked Mac is currently offline or has remote control turned off), deduplicated by bare id. */
+export function knownBotsFor(board: Pick<Board, 'bots'> | null | undefined, devices: DevicesView | null | undefined): BotItem[] {
+  const out: BotItem[] = [];
+  const seen = new Set<string>();
+  const add = (bot: BotItem) => {
+    if (bot.archivedAt != null) return;
+    const bare = bareBotId(bot.id);
+    if (!bare || seen.has(bare)) return;
+    seen.add(bare);
+    out.push(bot);
+  };
+  for (const b of board?.bots ?? []) add(b);
+  if (devices?.enabled) {
+    for (const b of devices.bots ?? []) {
+      if (shortOf(b.id)) add(b);
+    }
+  }
+  return out;
+}
+
 /** Sendable non-archived bots reachable from this window. */
 export function sendableBotsFor(board: Pick<Board, 'bots'> | null | undefined, devices: DevicesView | null | undefined): BotItem[] {
   return availableBots(board, devices).filter((b) => canSendBot(b, devices));
+}
+
+/** Builds a disabled quick-panel row when a completed `@<handle> <prompt>` names a known bot that
+ *  cannot currently be sent to (ambiguous shared slug across machines, or a linked Mac that is
+ *  offline / locked / lacks delegation), so Enter never falls through to a different bot or starts
+ *  a new session. Returns `null` when the handle matches no known bot (routes as ordinary text). */
+export function blockedMentionRow(
+  text: string,
+  knownBots: readonly BotItem[],
+  lanes: readonly Lane[],
+  devices: DevicesView | null | undefined,
+): BotRow | null {
+  const tok = leadingAtToken(text);
+  if (!tok || !tok.raw) return null;
+  const rest = text.slice(tok.end);
+  if (!/^\s/.test(rest)) return null;
+  const handle = (tok.raw.toLowerCase().startsWith('bot:') ? tok.raw.slice(4) : tok.raw).toLowerCase();
+  if (!handle) return null;
+
+  const matched = resolvedBotMention(text, knownBots, lanes, devices);
+  if (matched) {
+    if (canSendBot(matched.bot, devices)) return null;
+    const dev = botDevice(matched.bot, devices);
+    const reason = replyUnavailable(dev, true) ?? `${matched.bot.name} can’t be reached from here right now.`;
+    return {
+      ...handOffRow(matched.bot, lanes, devices),
+      key: `bot-mention-blocked:${matched.bot.id}`,
+      mentionBlocked: reason,
+    };
+  }
+
+  if (handle.includes('/') || handle.includes(':')) return null;
+  const bySlug = knownBots.filter((b) => b.slug.toLowerCase() === handle);
+  const colliding = bySlug.length > 1 ? bySlug : knownBots.filter((b) => b.name.trim().toLowerCase() === handle);
+  if (colliding.length <= 1) return null;
+  const options = colliding.map((b) => `@${botMentionHandle(b, knownBots, devices)}`);
+  const list = options.length === 2 ? `${options[0]} or ${options[1]}` : options.join(', ');
+  return {
+    ...handOffRow(colliding[0], lanes, devices),
+    key: `bot-mention-blocked:${handle}`,
+    device: null,
+    mentionBlockedTitle: `Pick which @${handle} bot`,
+    mentionBlocked: `More than one machine has @${handle} — use ${list}.`,
+  };
 }
 
 function mentionScore(bot: BotItem, handle: string, query: string, defaultBare: string | null, project: string, device: DeviceView | null): number {
@@ -163,6 +228,7 @@ export function mentionBotRows(
 ): BotRow[] {
   const bots = sendableBotsFor(board, devices);
   if (bots.length === 0) return [];
+  const known = knownBotsFor(board, devices);
   const defaultBot = projectDefaultBot(board, devices, project);
   const defaultBare = defaultBot ? bareBotId(defaultBot.id) : null;
   const q = query.trim().toLowerCase();
@@ -170,7 +236,7 @@ export function mentionBotRows(
   const matched = bots
     .map((bot) => {
       const device = botDevice(bot, devices);
-      const handle = botMentionHandle(bot, bots, devices);
+      const handle = botMentionHandle(bot, known, devices);
       const hay = [handle, bot.name, bot.slug, `bot:${bot.slug}`, bot.takes ?? '', bot.project ?? '', device ? deviceLabel(device.name) : ''].join('\n').toLowerCase();
       const ok = !q || handle.toLowerCase().includes(q) || bot.slug.toLowerCase().includes(q) || bot.name.toLowerCase().includes(q) || hay.includes(q);
       return { bot, device, handle, ok, score: mentionScore(bot, handle, q, defaultBare, project, device) };

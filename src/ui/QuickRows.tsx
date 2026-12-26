@@ -199,24 +199,30 @@ export function GroupLabel({ s, count, working, withArchived, archivedFound, onA
  *  stand-in bot found by search (`found`). */
 function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
   const isMention = r.group === 'mention';
-  const isSend = r.group === 'handoff' || r.group === 'bots';
-  const waitingPrompt = r.mentionPrompt !== undefined && !r.mentionPrompt.trim() && !(r.shots ?? 0) && !r.hasAttachment;
-  const why = waitingPrompt
-    ? `Type a message to send to ${r.bot.name}.`
-    : r.group === 'found'
-      ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
-      : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
-  const titleText = r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name;
-  const where = isMention ? `@${r.mentionHandle ?? r.bot.slug}` : `bot:${r.bot.slug}`;
+  const isBlocked = !!r.mentionBlocked;
+  const isSend = !isBlocked && (r.group === 'handoff' || r.group === 'bots');
+  const waitingPrompt = !isBlocked && r.mentionPrompt !== undefined && !r.mentionPrompt.trim() && !(r.shots ?? 0) && !r.hasAttachment;
+  const why = isBlocked
+    ? r.mentionBlocked!
+    : waitingPrompt
+      ? `Type a message to send to ${r.bot.name}.`
+      : r.group === 'found'
+        ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
+        : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
+  const titleText = r.mentionBlockedTitle ?? (r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name);
+  const handle = r.mentionHandle ?? r.bot.slug;
+  const where = isMention ? `@${handle}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
-    isMention
-      ? `${r.bot.name}\n${why}\n@${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⇥ or ⏎ finishes @${r.bot.slug} · ⌥⏎ shows the bot in the main window`
-      : isSend
-        ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
-        : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
+    isBlocked
+      ? `${titleText}\n${why}`
+      : isMention
+        ? `${r.bot.name}\n${why}\n@${handle}${r.device ? ` · on ${r.device.name}` : ''}\n⇥ or ⏎ finishes @${handle} · ⌥⏎ shows the bot in the main window`
+        : isSend
+          ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
+          : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
   );
   return (
-    <div role="option" aria-selected={active} className={cx('ca-quick-row', r.group === 'handoff' && 'is-suggest', active && 'is-active', waitingPrompt && 'is-disabled', extraClass)} title={tip} {...handlers}>
+    <div role="option" aria-selected={active} aria-disabled={isBlocked || undefined} className={cx('ca-quick-row', r.group === 'handoff' && 'is-suggest', active && 'is-active', (waitingPrompt || isBlocked) && 'is-disabled', extraClass)} title={tip} {...handlers}>
       {r.bot.face?.picture || r.bot.face?.emoji ? (
         <span className="ca-quick-botface">
           <SessionEmblem emblem={r.bot.face} of={r.session?.session.key ?? r.bot.id} size={20} />
@@ -227,15 +233,15 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         </span>
       )}
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{r.group === 'handoff' ? titleText : <Marked text={r.bot.name} marks={r.marks} />}</span>
+        <span className="ca-quick-row-title">{r.group === 'handoff' || isBlocked ? titleText : <Marked text={r.bot.name} marks={r.marks} />}</span>
         <span className="ca-quick-row-why">{why}</span>
       </span>
       {r.device && <DeviceBadge device={r.device} now={now} />}
-      <span className="ca-quick-row-where">{where}</span>
+      {!r.mentionBlockedTitle && <span className="ca-quick-row-where">{where}</span>}
       {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
       {active && isMention && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⇥ Complete')}</span>}
       {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⏎ Send')}</span>}
-      {r.group === 'handoff' && active && !waitingPrompt ? <Kbd keys={['⏎']} /> : !isMention && n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
+      {r.group === 'handoff' && active && !waitingPrompt && !isBlocked ? <Kbd keys={['⏎']} /> : !isMention && !isBlocked && n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
     </div>
   );
 }

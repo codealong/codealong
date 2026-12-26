@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMentionAt, completedBotMention, mentionBotRows, mentionedHandOffRow, resolvedBotMention } from './quickMentions';
+import { blockedMentionRow, botMentionAt, completedBotMention, knownBotsFor, mentionBotRows, mentionedHandOffRow, resolvedBotMention } from './quickMentions';
 import type { Board, BotItem, DevicesView, Lane } from './types';
 
 function bot(over: Partial<BotItem> = {}): BotItem {
@@ -153,5 +153,29 @@ describe('quickMentions', () => {
       ['@dev2:b-b', 'dev2/deploy'],
     ]);
     expect(resolvedBotMention('@dev2/deploy run it', [studioA, studioB], [], twoSameLabel)?.bot.id).toBe('@dev2:b-b');
+  });
+
+  it('produces a blocked row for ambiguous shared slugs and offline/locked linked bots, leaving unknown handles alone', () => {
+    const localRel = bot({ id: 'b-local', slug: 'release', name: 'Release captain' });
+    const miniRel = bot({ id: '@mini:b-mini', slug: 'release', name: 'Release captain' });
+    const offlineOps = bot({ id: '@off:b-ops', slug: 'ops', name: 'Ops' });
+    const devs = devices({
+      devices: [
+        { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-off', short: 'off', name: 'Studio', color: 'green', online: false, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+      ],
+      bots: [miniRel, offlineOps],
+    });
+    const known = knownBotsFor({ bots: [localRel] }, devs);
+
+    const ambiguous = blockedMentionRow('@release draft notes', known, [], devs);
+    expect(ambiguous?.mentionBlockedTitle).toBe('Pick which @release bot');
+    expect(ambiguous?.mentionBlocked).toContain('@here/release or @mac-mini/release');
+
+    const offline = blockedMentionRow('@ops restart staging', known, [], devs);
+    expect(offline?.bot.id).toBe('@off:b-ops');
+    expect(offline?.mentionBlocked).toContain("Studio isn't connected");
+
+    expect(blockedMentionRow('@unknown hello', known, [], devs)).toBeNull();
   });
 });
