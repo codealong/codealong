@@ -8,6 +8,14 @@ import type { Board, BotItem, Lane, PrItem, ScheduleItem, Session, Todo } from '
 /** A lane without its sessions. */
 type LaneHead = Omit<Lane, 'sessions'>;
 
+/** What changed on an existing item of a list sent field by field (`botPatches`, `schedulePatches`). */
+export type ItemPatch<T> = {
+  /** Fields of the item that changed, or appeared. */
+  fields?: Partial<T>;
+  /** Fields the item no longer has. */
+  gone?: string[];
+};
+
 export type BoardPush =
   | { rev: number; full: Board }
   | {
@@ -32,23 +40,28 @@ export type BoardPush =
       prs?: PrItem[];
       scheduleOrder?: string[];
       schedules?: ScheduleItem[];
+      /** Schedules already sent that changed only in some fields, keyed by id. */
+      schedulePatches?: Record<string, ItemPatch<ScheduleItem>>;
       todoOrder?: string[];
       todos?: Todo[];
       botOrder?: string[];
       bots?: BotItem[];
+      /** Bots already sent that changed only in some fields, keyed by id. */
+      botPatches?: Record<string, ItemPatch<BotItem>>;
     };
 
 /** The board `push` makes of `prev`, or null when it can't be made from `prev` (it changes
  *  another board, or names a session, PR, schedule, todo or bot `prev` doesn't have). Lanes,
- *  sessions, PRs, schedules, todos and bots that didn't change are `prev`'s own objects. */
+ *  sessions, PRs, schedules, todos and bots that didn't change — and unchanged fields on patched
+ *  schedules and bots — are `prev`'s own objects. */
 export function applyPush(prev: Board | null, push: BoardPush): Board | null {
   if ('full' in push) return push.full;
   if (!prev || (prev.rev ?? 0) !== push.base) return null;
   const lanes = lanesOf(prev.lanes, push);
   const prs = listOf(prev.prs, push.prOrder, push.prs, (p) => p.key);
-  const schedules = listOf(prev.schedules, push.scheduleOrder, push.schedules, (s) => s.id);
+  const schedules = listOf(prev.schedules, push.scheduleOrder, push.schedules, (s) => s.id, push.schedulePatches);
   const todos = listOf(prev.todos, push.todoOrder, push.todos, (t) => t.id);
-  const bots = listOf(prev.bots, push.botOrder, push.bots, (b) => b.id);
+  const bots = listOf(prev.bots, push.botOrder, push.bots, (b) => b.id, push.botPatches);
   if (!lanes || prs === null || schedules === null || todos === null || bots === null) return null;
   const next = { ...prev, ...push.fields, rev: push.rev, lanes };
   // A list the board doesn't have stays missing, not written in as undefined.
@@ -96,27 +109,61 @@ function sessionsOf(prev: Session[], keys: string[] | undefined, changed: Sessio
   return out;
 }
 
-/** One of the board's lists sent an item at a time: `prev` with the items that `changed` in
- *  place of its own, in the new `order` when there is one; null when the order names an item
- *  neither has, or an item comes without an order that `prev` doesn't have (the engine sends the
- *  order whenever its keys change, so `prev` isn't the list the push changes). A list `prev`
- *  doesn't have stays missing until a push sends it. */
-function listOf<T>(prev: T[], order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string): T[] | null;
-function listOf<T>(prev: T[] | undefined, order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string): T[] | undefined | null;
-function listOf<T>(prev: T[] | undefined, order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string): T[] | undefined | null {
-  if (!order && !changed?.length) return prev;
+function applyItemPatch<T extends object>(old: T, patch: ItemPatch<T>, expectedKey: string, keyOf: (item: T) => string): T | null {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
+  if (patch.fields !== undefined && (typeof patch.fields !== 'object' || patch.fields === null || Array.isArray(patch.fields))) return null;
+  if (patch.gone !== undefined && !Array.isArray(patch.gone)) return null;
+  const next = { ...old, ...patch.fields } as Record<string, unknown>;
+  for (const name of patch.gone ?? []) delete next[name];
+  const item = next as T;
+  return keyOf(item) === expectedKey ? item : null;
+}
+
+/** One of the board's lists sent an item at a time (and for bots and schedules, field by field
+ *  once an item has been sent): `prev` with the items that `changed` or `patches` update in place
+ *  of its own, in the new `order` when there is one; null when the order names an item neither
+ *  has, a patch names an item `prev` doesn't have or collides with a whole item, or an item comes
+ *  without an order that `prev` doesn't have (the engine sends the order whenever its keys change,
+ *  so `prev` isn't the list the push changes). A list `prev` doesn't have stays missing until a
+ *  push sends it. */
+function listOf<T extends object>(prev: T[], order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string, patches?: Record<string, ItemPatch<T>>): T[] | null;
+function listOf<T extends object>(prev: T[] | undefined, order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string, patches?: Record<string, ItemPatch<T>>): T[] | undefined | null;
+function listOf<T extends object>(prev: T[] | undefined, order: string[] | undefined, changed: T[] | undefined, keyOf: (item: T) => string, patches?: Record<string, ItemPatch<T>>): T[] | undefined | null {
+  const patchEntries = patches ? Object.entries(patches) : [];
+  if (!order && !changed?.length && !patchEntries.length) return prev;
   const fresh = new Map((changed ?? []).map((item) => [keyOf(item), item]));
+  if (fresh.size !== (changed?.length ?? 0)) return null;
+  const patchMap = new Map(patchEntries);
   const had = new Map((prev ?? []).map((item) => [keyOf(item), item]));
+  if (had.size !== (prev?.length ?? 0)) return null;
+  for (const key of patchMap.keys()) if (!had.has(key) || fresh.has(key)) return null;
   if (!order) {
     for (const key of fresh.keys()) if (!had.has(key)) return null;
-    return (prev ?? []).map((item) => fresh.get(keyOf(item)) ?? item);
-  }
+  } else if (new Set(order).size !== order.length) return null;
+  const keys = order ?? (prev ?? []).map(keyOf);
   const out: T[] = [];
-  for (const key of order) {
-    const item = fresh.get(key) ?? had.get(key);
-    if (!item) return null;
-    out.push(item);
+  for (const key of keys) {
+    const replaced = fresh.get(key);
+    if (replaced) {
+      fresh.delete(key);
+      out.push(replaced);
+      continue;
+    }
+    const patch = patchMap.get(key);
+    if (patch) {
+      patchMap.delete(key);
+      const old = had.get(key);
+      if (!old) return null;
+      const patched = applyItemPatch(old, patch, key, keyOf);
+      if (!patched) return null;
+      out.push(patched);
+      continue;
+    }
+    const kept = had.get(key);
+    if (!kept) return null;
+    out.push(kept);
   }
+  if (patchMap.size > 0 || fresh.size > 0) return null;
   return out;
 }
 

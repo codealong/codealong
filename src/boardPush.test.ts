@@ -29,20 +29,79 @@ describe('applyPush', () => {
     expect(second.bots).toBe(first.bots);
   });
 
-  it('takes schedules, todos and bots an item at a time, keeping the rest', () => {
+  it('takes schedules, todos and bots an item at a time, keeping the rest and unchanged fields on patched items', () => {
     let board: Board | null = null;
     for (const { push } of run.slice(0, 5)) board = applyPush(board, push);
     const before = board!;
     const after = applyPush(before, run[5].push)!;
-    // One schedule's check moved it on: the other is the same object.
+    // One schedule's check moved it on: the other is the same object, and the patched one keeps its run and runs.
     expect(after.schedules![0]).toBe(before.schedules![0]);
     expect(after.schedules![1]).not.toBe(before.schedules![1]);
+    expect(after.schedules![1].run).toBe(before.schedules![1].run);
+    expect(after.schedules![1].runs).toBe(before.schedules![1].runs);
     // A todo came first and one changed; the one that didn't is kept.
     expect(after.todos.map((t) => t.id)).toEqual(['t-3', 't-1', 't-2']);
     expect(after.todos[2]).toBe(before.todos[1]);
-    // One bot's next run moved on: the other is the same object.
+    // One bot's next run moved on: the other is the same object, and the patched one keeps its past and runs.
     expect(after.bots![0]).toBe(before.bots![0]);
     expect(after.bots![1]).not.toBe(before.bots![1]);
+    expect(after.bots![1].past).toBe(before.bots![1].past);
+    expect(after.bots![1].runs).toBe(before.bots![1].runs);
+  });
+
+  it('applies long-field patches, removes gone fields, and handles add/remove/reorder with patches', () => {
+    let board: Board | null = null;
+    for (const { push } of run.slice(0, 7)) board = applyPush(board, push);
+    const beforeLong = board!;
+    const afterLong = applyPush(beforeLong, run[7].push)!;
+    expect(afterLong).toEqual(run[7].board);
+    // Optional fields in `gone` are deleted from the object, not left as undefined.
+    expect('status' in afterLong.bots![0]).toBe(false);
+    expect('nextAt' in afterLong.bots![0]).toBe(false);
+    expect('check' in afterLong.schedules![0]).toBe(false);
+    // Untouched long fields on patched items keep their references.
+    expect(afterLong.bots![0].past).toBe(beforeLong.bots![0].past);
+    expect(afterLong.bots![0].runs).toBe(beforeLong.bots![0].runs);
+    expect(afterLong.bots![1].prompt).toBe(beforeLong.bots![1].prompt);
+    expect(afterLong.schedules![0].runs).toBe(beforeLong.schedules![0].runs);
+    expect(afterLong.schedules![1].run).toBe(beforeLong.schedules![1].run);
+
+    // Add, remove, reorder, and patch in one push, followed by a pure reorder.
+    const afterMixed = applyPush(afterLong, run[8].push)!;
+    expect(afterMixed).toEqual(run[8].board);
+    expect(afterMixed.bots!.map((b) => b.id)).toEqual(['b-3', 'b-2']);
+    expect(afterMixed.bots![1].past).toBe(afterLong.bots![1].past);
+    expect(afterMixed.schedules!.map((s) => s.id)).toEqual(['s-3', 's-2']);
+    expect(afterMixed.schedules![1].runs).toBe(afterLong.schedules![1].runs);
+
+    const afterReorder = applyPush(afterMixed, run[9].push)!;
+    expect(afterReorder).toEqual(run[9].board);
+    expect(afterReorder.bots![0]).toBe(afterMixed.bots![1]);
+    expect(afterReorder.bots![1]).toBe(afterMixed.bots![0]);
+    expect(afterReorder.schedules![0]).toBe(afterMixed.schedules![1]);
+    expect(afterReorder.schedules![1]).toBe(afterMixed.schedules![0]);
+  });
+
+  it('rejects invalid item patches so the window reads the board whole', () => {
+    const first = applyPush(null, run[0].push)!;
+    const base = first.rev ?? 0;
+    const { bots: _, schedules: __, ...withoutLists } = first;
+    // Patch for an item the board doesn't have (or when the list is missing).
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { nowhere: { fields: { nextAt: 1 } } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botOrder: ['b-1', 'b-2', 'nowhere'], botPatches: { nowhere: { fields: { nextAt: 1 } } } })).toBeNull();
+    expect(applyPush(withoutLists, { rev: base + 1, base, botPatches: { 'b-1': { fields: { nextAt: 1 } } } })).toBeNull();
+    expect(applyPush(withoutLists, { rev: base + 1, base, schedulePatches: { 's-1': { fields: { nextAt: 1 } } } })).toBeNull();
+    // Patch colliding with a whole replacement for the same id.
+    expect(applyPush(first, { rev: base + 1, base, bots: [first.bots![0]], botPatches: { 'b-1': { fields: { nextAt: 1 } } } })).toBeNull();
+    // Patch for an item dropped by the new order, or a duplicate id in order.
+    expect(applyPush(first, { rev: base + 1, base, botOrder: ['b-1'], botPatches: { 'b-2': { fields: { nextAt: 1 } } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botOrder: ['b-1', 'b-1'] })).toBeNull();
+    // Patch mutating or deleting the item's key (`id`), or with non-object `fields`.
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { 'b-1': { fields: { id: 'b-9' } } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { 'b-1': { gone: ['id'] } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { 'b-1': { fields: null as unknown as Record<string, unknown> } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { 'b-1': { gone: 'nextAt' as unknown as string[] } } })).toBeNull();
+    expect(applyPush(first, { rev: base + 1, base, botPatches: { 'b-1': null as unknown as { fields?: Record<string, unknown> } } })).toBeNull();
   });
 
   it('can’t order a schedule, todo or bot the board doesn’t have', () => {
@@ -164,5 +223,29 @@ describe('Pushes', () => {
     p.take(run[1].push);
     p.take(run[1].push);
     expect(handed).toEqual([board(0).rev, board(1).rev]);
+  });
+
+  it('reads the board whole when a patched push misses its base or names an unknown bot', async () => {
+    const read = vi.fn(() => Promise.resolve(board(8)));
+    const { p, handed } = pushes(read);
+    p.saw(board(5));
+    // Missed push 6 and 7: patched push 8 has base 8 instead of 6, so Pushes reads whole.
+    p.take(run[8].push);
+    expect(read).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handed).toEqual([board(8).rev]);
+    // Subsequent push 9 (pure reorder) chains onto the whole board read.
+    p.take(run[9].push);
+    expect(handed).toEqual([board(8).rev, board(9).rev]);
+    // A patch targeting an unknown bot id also triggers a whole-board read.
+    const read2 = vi.fn(() => Promise.resolve({ ...board(9), rev: (board(9).rev ?? 0) + 1 }));
+    const { p: p2, handed: handed2 } = pushes(read2);
+    p2.saw(board(9));
+    p2.take({ rev: (board(9).rev ?? 0) + 1, base: board(9).rev ?? 0, botPatches: { ghost: { fields: { nextAt: 1 } } } });
+    expect(read2).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handed2).toEqual([(board(9).rev ?? 0) + 1]);
   });
 });

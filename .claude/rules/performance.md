@@ -51,8 +51,12 @@ paths:
 - The windows are sent what changed in each board, a session at a time (windowfeed.rs), and the
   log's `windows sent` lines say how much, and its `feed to <device>` lines what each linked
   device was fed (peerfeed.rs `perf_line`); only the first push, and a read after a window missed
-  one, carry the whole board. The PRs, schedules and todos go an item at a time too
-  (windowfeed.rs `LISTS`), and any other field of the board whole when it changes: until
+  one, carry the whole board. The PRs, schedules, todos and bots go an item at a time too
+  (windowfeed.rs `LISTS`), and once a bot or schedule has been sent, changes to it go field by
+  field (`botPatches`, `schedulePatches`, leaving new items whole under `bots`/`schedules`), so a
+  watch or time tick sends a few hundred bytes instead of resending a bot's standing prompt, past
+  sessions and run history (12 to 28 KB an item) or a schedule's run config and history (up to
+  15 KB). Any other field of the board goes whole when it changes: until
   2026-11-28 the schedules did (some 270 KB, changed by a check every few minutes), 1.5 GB of
   the 2.1 GB the windows were sent from 2026-11-21 to 11-28, a send of 230 to 290 KB with
   "0 sessions in 0 lanes" some thousand times a day. A whole board's cost in a window is

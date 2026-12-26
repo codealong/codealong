@@ -11,33 +11,45 @@
 //! a later one. The board is written out once, as it was when it went whole, and its parts are cut
 //! from that text (`RawValue`), hashed, and pasted into the push as they were written.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use serde_json::value::RawValue;
 
 use crate::model::Board;
 
 /// A list of the board's sent an item at a time, as the sessions are: its field's name as
-/// written, the name its order goes by in a push, and its items' keys on the board, in order.
-/// Any other field goes whole when it changes. The schedules (some 270 KB, one of them changed by
-/// a check every few minutes), the todos (some 900 KB) and the bots (some 94 KB, changed as their
-/// schedules and runs moved: 53% of all window push bytes in the week to 2026-12-12) did: the
-/// schedules were 1.5 GB of the 2.1 GB the windows were sent in a week (perf.log, 2026-11-21 to
-/// 11-28).
+/// written, the name its order goes by in a push, an optional push key for field-level patches of
+/// items already sent (`patches`), and its items' keys on the board, in order. Any other field
+/// goes whole when it changes.
+///
+/// The schedules (some 270 KB, grown past 400 KB; checks tick every few minutes), the todos and
+/// the bots (some 100 KB, up to 25 KB an item from their standing prompts, past sessions and
+/// runs) used to go whole, and then an item at a time. Sending bots and schedules field by field
+/// once an item has been sent (`botPatches`, `schedulePatches`) keeps a watch tick or status
+/// change to a few hundred bytes without resending their long fields, while a change to a prompt,
+/// past sessions or runs still goes out immediately as only that field.
 struct List {
     name: &'static str,
     order: &'static str,
+    /// When set, an item already sent goes as only its changed and removed fields under this
+    /// push key (`{ "<id>": { "fields": { ... }, "gone": [ ... ] } }`), while new items (or
+    /// items whose patch wouldn't be smaller) still go whole under `name`.
+    patches: Option<&'static str>,
     keys: for<'a> fn(&'a Board) -> Vec<&'a str>,
 }
 
 const LISTS: [List; 4] = [
-    List { name: "prs", order: "prOrder", keys: |b| b.prs.iter().map(|p| p.key.as_str()).collect() },
-    List { name: "schedules", order: "scheduleOrder", keys: |b| b.schedules.iter().map(|s| s.schedule.id.as_str()).collect() },
-    List { name: "todos", order: "todoOrder", keys: |b| b.todos.iter().map(|t| t.id.as_str()).collect() },
-    List { name: "bots", order: "botOrder", keys: |b| b.bots.iter().map(|i| i.bot.id.as_str()).collect() },
+    List { name: "prs", order: "prOrder", patches: None, keys: |b| b.prs.iter().map(|p| p.key.as_str()).collect() },
+    List { name: "schedules", order: "scheduleOrder", patches: Some("schedulePatches"), keys: |b| b.schedules.iter().map(|s| s.schedule.id.as_str()).collect() },
+    List { name: "todos", order: "todoOrder", patches: None, keys: |b| b.todos.iter().map(|t| t.id.as_str()).collect() },
+    List { name: "bots", order: "botOrder", patches: Some("botPatches"), keys: |b| b.bots.iter().map(|i| i.bot.id.as_str()).collect() },
 ];
+
+type ParsedFields<'a> = BTreeMap<&'a str, &'a RawValue>;
+type ParsedList<'a> = HashMap<&'a str, ParsedFields<'a>>;
 
 /// What the windows were last sent, part by part.
 #[derive(Default)]
@@ -52,11 +64,14 @@ pub struct Feed {
     lists: Vec<ListSent>,
 }
 
-/// One of `LISTS` as last sent: its items' keys in order, and each item's hash by its key.
+/// One of `LISTS` as last sent: its items' keys in order, each item's whole-JSON hash by key,
+/// and for a list with `patches`, each item's top-level field hashes (shared via `Arc` so
+/// unchanged items carry their field map forward with no re-parsing or cloning).
 #[derive(Default)]
 struct ListSent {
     keys: Vec<String>,
     items: HashMap<String, u64>,
+    fields: HashMap<String, Arc<HashMap<String, u64>>>,
 }
 
 /// A lane as last sent: the lane without its sessions, and its sessions by key, in order.
@@ -114,12 +129,18 @@ impl Feed {
                 return Err(e);
             }
         };
-        let next = sent(&cut, board.rev);
+        let (next, parsed) = match self.sent(&cut, board.rev) {
+            Ok(pair) => pair,
+            Err(e) => {
+                *self = Feed::default();
+                return Err(e);
+            }
+        };
         // Two lanes with one id, or two sessions in a lane or two items of a list with one key,
         // can't be told apart in what changed.
         let told_apart = next.lane.len() == cut.lanes.len() && next.lists.iter().zip(&cut.lists).all(|(sent, items)| sent.items.len() == items.len()) && cut.lanes.iter().all(|l| next.lane[l.id].sessions.len() == l.sessions.len());
         let delta = match self.rev {
-            Some(base) if told_apart => Some(self.delta(&cut, &next, base, board.rev)),
+            Some(base) if told_apart => Some(self.delta(&cut, &next, &parsed, base, board.rev)),
             _ => None,
         };
         // Whole when most of it changed anyway, as at launch or once the repos are read again.
@@ -140,9 +161,56 @@ impl Feed {
         Ok(push)
     }
 
+    /// What the windows have once `cut` is sent, along with the parsed top-level JSON fields of
+    /// any changed existing item in a patched list so `delta` doesn't parse those items twice.
+    fn sent<'a>(&self, cut: &Cut<'a>, rev: u64) -> serde_json::Result<(Feed, Vec<ParsedList<'a>>)> {
+        let lane = cut
+            .lanes
+            .iter()
+            .map(|l| (l.id.to_string(), LaneSent { head: hash(&l.head), keys: l.sessions.iter().map(|(k, _)| k.to_string()).collect(), sessions: l.sessions.iter().map(|(k, v)| (k.to_string(), hash(v.get()))).collect() }))
+            .collect();
+        let mut lists = Vec::with_capacity(LISTS.len());
+        let mut parsed_lists = Vec::with_capacity(LISTS.len());
+        for (i, kind) in LISTS.iter().enumerate() {
+            let prev = self.lists.get(i);
+            let mut keys = Vec::with_capacity(cut.lists[i].len());
+            let mut items = HashMap::with_capacity(cut.lists[i].len());
+            let mut fields = HashMap::new();
+            let mut parsed = HashMap::new();
+            for &(k, raw) in &cut.lists[i] {
+                let h = hash(raw.get());
+                keys.push(k.to_string());
+                items.insert(k.to_string(), h);
+                if kind.patches.is_none() {
+                    continue;
+                }
+                if let Some(reused) = prev.and_then(|p| (p.items.get(k) == Some(&h)).then(|| p.fields.get(k)).flatten()) {
+                    fields.insert(k.to_string(), Arc::clone(reused));
+                    continue;
+                }
+                let obj: ParsedFields<'a> = serde_json::from_str(raw.get())?;
+                let map: HashMap<String, u64> = obj.iter().map(|(fk, fv)| ((*fk).to_string(), hash(fv.get()))).collect();
+                fields.insert(k.to_string(), Arc::new(map));
+                if self.rev.is_some() && prev.is_some_and(|p| p.fields.contains_key(k)) {
+                    parsed.insert(k, obj);
+                }
+            }
+            lists.push(ListSent { keys, items, fields });
+            parsed_lists.push(parsed);
+        }
+        let feed = Feed {
+            rev: Some(rev),
+            fields: cut.fields.iter().map(|(k, v)| (k.to_string(), hash(v.get()))).collect(),
+            lanes: cut.lanes.iter().map(|l| l.id.to_string()).collect::<Vec<_>>(),
+            lane,
+            lists,
+        };
+        Ok((feed, parsed_lists))
+    }
+
     /// What changed from what was last sent to `next`, as the push's JSON, with how many lanes and
     /// sessions it carries.
-    fn delta(&self, cut: &Cut, next: &Feed, base: u64, rev: u64) -> (String, usize, usize) {
+    fn delta(&self, cut: &Cut<'_>, next: &Feed, parsed: &[ParsedList<'_>], base: u64, rev: u64) -> (String, usize, usize) {
         let mut out = format!(r#"{{"rev":{rev},"base":{base}"#);
         let changed: Vec<String> = cut.fields.iter().filter(|(k, _)| self.fields.get(*k) != next.fields.get(*k)).map(|(k, v)| format!("{}:{}", quoted(k), v.get())).collect();
         if !changed.is_empty() {
@@ -187,17 +255,76 @@ impl Feed {
         let none = ListSent::default();
         for (i, kind) in LISTS.iter().enumerate() {
             let (was, now) = (self.lists.get(i).unwrap_or(&none), &next.lists[i]);
-            if now.keys != was.keys {
-                let _ = write!(out, r#","{}":{}"#, kind.order, list(now.keys.iter().map(String::as_str)));
-            }
-            let changed: Vec<&str> = cut.lists[i].iter().filter(|(k, _)| was.items.get(*k) != now.items.get(*k)).map(|(_, v)| v.get()).collect();
-            if !changed.is_empty() {
-                let _ = write!(out, r#","{}":[{}]"#, kind.name, changed.join(","));
-            }
+            write_list_delta(&mut out, kind, &cut.lists[i], was, now, &parsed[i]);
         }
         out.push('}');
         (out, lanes, sessions)
     }
+}
+
+fn write_list_delta(
+    out: &mut String,
+    kind: &List,
+    items: &[(&str, &RawValue)],
+    was: &ListSent,
+    now: &ListSent,
+    parsed: &ParsedList<'_>,
+) {
+    if now.keys != was.keys {
+        let _ = write!(out, r#","{}":{}"#, kind.order, list(now.keys.iter().map(String::as_str)));
+    }
+    let (mut changed, mut patches) = (Vec::new(), Vec::new());
+    for &(k, raw) in items {
+        if was.items.get(k) == now.items.get(k) {
+            continue;
+        }
+        if kind.patches.is_some() {
+            if let Some(patch) = item_patch(k, was, now, parsed) {
+                let entry = format!("{}:{patch}", quoted(k));
+                if entry.len() < raw.get().len() {
+                    patches.push(entry);
+                    continue;
+                }
+            }
+        }
+        changed.push(raw.get());
+    }
+    if !changed.is_empty() {
+        let _ = write!(out, r#","{}":[{}]"#, kind.name, changed.join(","));
+    }
+    if let Some(patch_name) = kind.patches {
+        if !patches.is_empty() {
+            let _ = write!(out, r#","{}":{{{}}}"#, patch_name, patches.join(","));
+        }
+    }
+}
+
+/// The field-level patch turning an existing list item (`was`) into `now`, or `None` for a new
+/// item or when no field hash differed (so the caller falls back to sending the whole item).
+fn item_patch(key: &str, was: &ListSent, now: &ListSent, parsed: &ParsedList<'_>) -> Option<String> {
+    let (was_f, now_f, obj) = (was.fields.get(key)?, now.fields.get(key)?, parsed.get(key)?);
+    let changed: Vec<String> = obj
+        .iter()
+        .filter(|(fk, _)| was_f.get(**fk) != now_f.get(**fk))
+        .map(|(fk, fv)| format!("{}:{}", quoted(fk), fv.get()))
+        .collect();
+    let mut gone: Vec<&str> = was_f.keys().filter(|fk| !now_f.contains_key(*fk)).map(String::as_str).collect();
+    gone.sort_unstable();
+    if changed.is_empty() && gone.is_empty() {
+        return None;
+    }
+    let mut out = String::from("{");
+    if !changed.is_empty() {
+        let _ = write!(out, r#""fields":{{{}}}"#, changed.join(","));
+    }
+    if !gone.is_empty() {
+        if !changed.is_empty() {
+            out.push(',');
+        }
+        let _ = write!(out, r#""gone":{}"#, list(gone.into_iter()));
+    }
+    out.push('}');
+    Some(out)
 }
 
 /// `text`, the board written out, cut into its parts; the lanes' ids and the keys of sessions and
@@ -233,22 +360,6 @@ fn cut<'a>(text: &'a str, board: &'a Board) -> serde_json::Result<Cut<'a>> {
         lanes: cut_lanes,
         lists,
     })
-}
-
-/// What the windows have once `cut` is sent.
-fn sent(cut: &Cut, rev: u64) -> Feed {
-    let lane = cut
-        .lanes
-        .iter()
-        .map(|l| (l.id.to_string(), LaneSent { head: hash(&l.head), keys: l.sessions.iter().map(|(k, _)| k.to_string()).collect(), sessions: l.sessions.iter().map(|(k, v)| (k.to_string(), hash(v.get()))).collect() }))
-        .collect();
-    Feed {
-        rev: Some(rev),
-        fields: cut.fields.iter().map(|(k, v)| (k.to_string(), hash(v.get()))).collect(),
-        lanes: cut.lanes.iter().map(|l| l.id.to_string()).collect::<Vec<_>>(),
-        lane,
-        lists: cut.lists.iter().map(|items| ListSent { keys: items.iter().map(|(k, _)| k.to_string()).collect(), items: items.iter().map(|(k, v)| (k.to_string(), hash(v.get()))).collect() }).collect(),
-    }
 }
 
 fn hash(text: &str) -> u64 {
@@ -302,7 +413,8 @@ pub fn notices_push(base: u64, rev: u64, notices: &[crate::model::Notice]) -> se
 /// Translates a server `BoardPush` JSON payload for window fan-out, rewriting `rev` and `base` to
 /// the app's own revision sequence and patching `fields.notices` only when local app notices
 /// changed or overlapped with a server notice update. Unchanged `lanes`/`sessions`/`prs`/
-/// `schedules`/`todos`/`bots` payloads pass through verbatim without re-serialization or re-hashing.
+/// `schedules`/`schedulePatches`/`todos`/`bots`/`botPatches` payloads pass through verbatim
+/// without re-serialization or re-hashing.
 pub fn translate_push(
     push_json: &str,
     board: &Board,
@@ -389,6 +501,14 @@ pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_js
     apply_push_with_notices(prev, None, push_json)
 }
 
+#[derive(serde::Deserialize)]
+struct RawPatch {
+    #[serde(default)]
+    fields: Option<serde_json::Value>,
+    #[serde(default)]
+    gone: Option<Vec<String>>,
+}
+
 /// Like `apply_push_from`, letting the caller supply the baseline's server-only `notices`
 /// (`server_notices`) without cloning the mirror `Board` beforehand to strip local app notices.
 pub fn apply_push_with_notices(
@@ -415,10 +535,12 @@ pub fn apply_push_with_notices(
         prs: Option<Vec<crate::model::PrItem>>,
         schedule_order: Option<Vec<String>>,
         schedules: Option<Vec<crate::schedules::Item>>,
+        schedule_patches: Option<HashMap<String, RawPatch>>,
         todo_order: Option<Vec<String>>,
         todos: Option<Vec<crate::todos::Todo>>,
         bot_order: Option<Vec<String>>,
         bots: Option<Vec<crate::bots::Item>>,
+        bot_patches: Option<HashMap<String, RawPatch>>,
     }
 
     let push: WirePush<'_> = serde_json::from_str(push_json)?;
@@ -433,16 +555,16 @@ pub fn apply_push_with_notices(
     let Some(lanes) = apply_lanes(&prev.lanes, push.lane_order.as_deref(), push.lanes.as_deref(), push.sessions_of.as_ref(), push.sessions)? else {
         return Ok(None);
     };
-    let Some(prs) = apply_list(&prev.prs, push.pr_order.as_deref(), push.prs, |p| p.key.as_str()) else {
+    let Some(prs) = apply_list(&prev.prs, push.pr_order.as_deref(), push.prs, None, |p| p.key.as_str())? else {
         return Ok(None);
     };
-    let Some(schedules) = apply_list(&prev.schedules, push.schedule_order.as_deref(), push.schedules, |s| s.schedule.id.as_str()) else {
+    let Some(schedules) = apply_list(&prev.schedules, push.schedule_order.as_deref(), push.schedules, push.schedule_patches, |s| s.schedule.id.as_str())? else {
         return Ok(None);
     };
-    let Some(todos) = apply_list(&prev.todos, push.todo_order.as_deref(), push.todos, |t| t.id.as_str()) else {
+    let Some(todos) = apply_list(&prev.todos, push.todo_order.as_deref(), push.todos, None, |t| t.id.as_str())? else {
         return Ok(None);
     };
-    let Some(bots) = apply_list(&prev.bots, push.bot_order.as_deref(), push.bots, |b| b.bot.id.as_str()) else {
+    let Some(bots) = apply_list(&prev.bots, push.bot_order.as_deref(), push.bots, push.bot_patches, |b| b.bot.id.as_str())? else {
         return Ok(None);
     };
 
@@ -563,39 +685,89 @@ fn apply_sessions(
     }
 }
 
-fn apply_list<T: Clone>(
+fn apply_item_patch<T: serde::Serialize + serde::de::DeserializeOwned>(
+    old: &T,
+    patch: RawPatch,
+    expected_key: &str,
+    key_of: &impl Fn(&T) -> &str,
+) -> serde_json::Result<Option<T>> {
+    let mut map = match serde_json::to_value(old)? {
+        serde_json::Value::Object(m) => m,
+        _ => return Ok(None),
+    };
+    if let Some(raw_fields) = patch.fields {
+        let serde_json::Value::Object(fields) = raw_fields else {
+            return Ok(None);
+        };
+        for (k, v) in fields {
+            map.insert(k, v);
+        }
+    }
+    if let Some(gone) = patch.gone {
+        for k in gone {
+            map.remove(&k);
+        }
+    }
+    let next: T = serde_json::from_value(serde_json::Value::Object(map))?;
+    Ok((key_of(&next) == expected_key).then_some(next))
+}
+
+fn apply_list<T: Clone + serde::Serialize + serde::de::DeserializeOwned>(
     prev: &[T],
     order: Option<&[String]>,
     changed: Option<Vec<T>>,
+    patches: Option<HashMap<String, RawPatch>>,
     key_of: impl Fn(&T) -> &str,
-) -> Option<Vec<T>> {
-    if order.is_none() && changed.is_none() {
-        return Some(prev.to_vec());
+) -> serde_json::Result<Option<Vec<T>>> {
+    let has_changed = changed.as_ref().is_some_and(|c| !c.is_empty());
+    let has_patches = patches.as_ref().is_some_and(|p| !p.is_empty());
+    if order.is_none() && !has_changed && !has_patches {
+        return Ok(Some(prev.to_vec()));
     }
-    let mut fresh: HashMap<String, T> = changed.unwrap_or_default().into_iter().map(|x| (key_of(&x).to_string(), x)).collect();
-    match order {
+    let changed = changed.unwrap_or_default();
+    let changed_len = changed.len();
+    let mut fresh: HashMap<String, T> = changed.into_iter().map(|x| (key_of(&x).to_string(), x)).collect();
+    if fresh.len() != changed_len {
+        return Ok(None);
+    }
+    let mut patches = patches.unwrap_or_default();
+    let had: HashMap<&str, &T> = prev.iter().map(|x| (key_of(x), x)).collect();
+    if had.len() != prev.len() || patches.keys().any(|k| !had.contains_key(k.as_str()) || fresh.contains_key(k)) {
+        return Ok(None);
+    }
+    let keys: Vec<&str> = match order {
         None => {
-            let had: HashMap<&str, usize> = prev.iter().enumerate().map(|(i, x)| (key_of(x), i)).collect();
             if fresh.keys().any(|k| !had.contains_key(k.as_str())) {
-                return None;
+                return Ok(None);
             }
-            Some(prev.iter().map(|x| fresh.remove(key_of(x)).unwrap_or_else(|| x.clone())).collect())
+            prev.iter().map(&key_of).collect()
         }
         Some(keys) => {
-            let had: HashMap<&str, &T> = prev.iter().map(|x| (key_of(x), x)).collect();
-            let mut out = Vec::with_capacity(keys.len());
-            for k in keys {
-                if let Some(x) = fresh.remove(k) {
-                    out.push(x);
-                } else if let Some(&x) = had.get(k.as_str()) {
-                    out.push(x.clone());
-                } else {
-                    return None;
-                }
+            let unique: HashSet<&str> = keys.iter().map(String::as_str).collect();
+            if unique.len() != keys.len() {
+                return Ok(None);
             }
-            Some(out)
+            keys.iter().map(String::as_str).collect()
+        }
+    };
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        if let Some(x) = fresh.remove(k) {
+            out.push(x);
+        } else if let Some(p) = patches.remove(k) {
+            let Some(&old) = had.get(k) else { return Ok(None) };
+            let Some(x) = apply_item_patch(old, p, k, &key_of)? else { return Ok(None) };
+            out.push(x);
+        } else if let Some(&old) = had.get(k) {
+            out.push(old.clone());
+        } else {
+            return Ok(None);
         }
     }
+    if !patches.is_empty() || !fresh.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(out))
 }
 
 fn list<'a>(items: impl Iterator<Item = &'a str>) -> String {
@@ -624,8 +796,15 @@ mod tests {
     }
 
     fn schedule(id: &str, next_at: i64) -> crate::schedules::Item {
-        let schedule = crate::schedules::Schedule { id: id.into(), name: format!("Schedule {id}"), ..Default::default() };
-        crate::schedules::Item { schedule, next_at: Some(next_at), ..Default::default() }
+        let schedule = crate::schedules::Schedule {
+            id: id.into(),
+            name: format!("Schedule {id}"),
+            run: crate::schedules::Run { prompt: format!("Run prompt for {id}."), ..Default::default() },
+            ..Default::default()
+        };
+        let runs = vec![crate::schedules::RunRecord { at: 1_000, why: "9:00".into(), outcome: crate::schedules::Outcome::Sent, said: format!("Sent {id}"), ..Default::default() }];
+        let check = Some(crate::schedules::Check { at: 1_000, ok: true, said: "0 new lines".into(), failures: 0, since: None });
+        crate::schedules::Item { schedule, next_at: Some(next_at), check, runs, ..Default::default() }
     }
 
     fn todo(id: &str, title: &str) -> crate::todos::Todo {
@@ -633,8 +812,11 @@ mod tests {
     }
 
     fn bot(id: &str, next_at: i64) -> crate::bots::Item {
-        let bot = crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), ..Default::default() };
-        crate::bots::Item { bot, next_at: Some(next_at), ..Default::default() }
+        let bot = crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), prompt: format!("Standing prompt for {id}."), ..Default::default() };
+        let past = vec![crate::schedules::PastSession { key: format!("claude:a:{id}-old"), n: 1, from: 100, to: 500, ended: crate::schedules::Ended::Stale, ..Default::default() }];
+        let runs = vec![crate::schedules::RunRecord { at: 900, why: "tick".into(), outcome: crate::schedules::Outcome::Sent, said: format!("Woke {id}"), ..Default::default() }];
+        let status = Some(crate::bots::voice::StatusLine { line: format!("{id} watching"), at: 900, session: format!("claude:a:{id}") });
+        crate::bots::Item { bot, next_at: Some(next_at), past, runs, status, ..Default::default() }
     }
 
     /// The boards a run of pushes goes through, each changing the one before as publishes do.
@@ -689,6 +871,31 @@ mod tests {
         });
         // Only the time.
         next(&|_| {});
+        // Only long fields change on existing bots and schedules, and optional fields disappear.
+        next(&|b| {
+            b.bots[0].bot.prompt = "Updated standing prompt for b-1.".into();
+            b.bots[0].status = None;
+            b.bots[0].next_at = None;
+            b.bots[1].past.push(crate::schedules::PastSession { key: "claude:a:b-2-older".into(), n: 2, from: 500, to: 800, ended: crate::schedules::Ended::Fresh, ..Default::default() });
+            b.bots[1].runs.insert(0, crate::schedules::RunRecord { at: 1_500, why: "watch".into(), outcome: crate::schedules::Outcome::Sent, said: "Woke b-2 again".into(), ..Default::default() });
+            b.schedules[0].schedule.run.prompt = "Updated prompt for s-1.".into();
+            b.schedules[0].check = None;
+            b.schedules[1].runs.insert(0, crate::schedules::RunRecord { at: 1_500, why: "9:30".into(), outcome: crate::schedules::Outcome::Sent, said: "Sent s-2 again".into(), ..Default::default() });
+        });
+        // A bot and schedule come, one of each goes, the new one goes first, and the kept one patches.
+        next(&|b| {
+            b.bots.remove(0);
+            b.bots[0].status = Some(crate::bots::voice::StatusLine { line: "All green".into(), at: 2_000, session: "claude:a:b-2".into() });
+            b.bots.insert(0, bot("b-3", 15_000));
+            b.schedules.remove(0);
+            b.schedules[0].next_at = Some(18_000);
+            b.schedules.insert(0, schedule("s-3", 15_000));
+        });
+        // Bots and schedules reordered with no field changes.
+        next(&|b| {
+            b.bots.swap(0, 1);
+            b.schedules.swap(0, 1);
+        });
         boards
     }
 
@@ -715,7 +922,7 @@ mod tests {
         assert_eq!(one["sessions"]["/work/app"].as_array().map(|s| s.len()), Some(1));
         assert_eq!(one["sessions"]["/work/app"][0]["key"], "claude:a:2");
         assert_eq!(one["fields"].as_object().map(|f| f.keys().cloned().collect::<Vec<_>>()), Some(vec!["generatedAt".to_string()]));
-        for absent in ["lanes", "laneOrder", "sessionsOf", "prs", "prOrder", "schedules", "scheduleOrder", "todos", "todoOrder", "bots", "botOrder", "gone"] {
+        for absent in ["lanes", "laneOrder", "sessionsOf", "prs", "prOrder", "schedules", "scheduleOrder", "schedulePatches", "todos", "todoOrder", "bots", "botOrder", "botPatches", "gone"] {
             assert!(one.get(absent).is_none(), "{absent}");
         }
 
@@ -739,20 +946,52 @@ mod tests {
         assert_eq!(prs["gone"], json!(["githubCurrent"]));
         assert_eq!(prs["fields"]["loading"], true);
 
-        // Schedules, todos and bots by id, as PRs go: only the ones that changed, and the order
-        // when it did, never the whole list as a field.
+        // Todos go an item at a time; existing bots and schedules go as field patches so a tick
+        // doesn't resend their prompt, past sessions, run config or run history.
         let lists = value(&pushes[5]);
         let ids = |v: &Value| v.as_array().map(|items| items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>());
-        assert_eq!(ids(&lists["schedules"]), Some(vec![json!("s-2")]));
+        assert!(lists.get("schedules").is_none(), "existing schedule ticks go as schedulePatches");
         assert!(lists.get("scheduleOrder").is_none(), "the schedules' order didn't change");
+        assert_eq!(lists["schedulePatches"], json!({ "s-2": { "fields": { "nextAt": 12_000 } } }));
         assert_eq!(ids(&lists["todos"]), Some(vec![json!("t-3"), json!("t-1")]));
         assert_eq!(lists["todoOrder"], json!(["t-3", "t-1", "t-2"]));
-        assert_eq!(ids(&lists["bots"]), Some(vec![json!("b-2")]));
+        assert!(lists.get("bots").is_none(), "existing bot ticks go as botPatches");
         assert!(lists.get("botOrder").is_none(), "the bots' order didn't change");
+        assert_eq!(lists["botPatches"], json!({ "b-2": { "fields": { "nextAt": 12_000 } } }));
         assert_eq!(lists["fields"].as_object().map(|f| f.keys().cloned().collect::<Vec<_>>()), Some(vec!["generatedAt".to_string()]));
 
         // Nothing but the time: a few bytes.
         assert!(pushes[6].json.get().len() < 80, "{}", pushes[6].json.get());
+
+        // Long-field-only changes and removed optional fields go in patches without resending untouched fields.
+        let long_changes = value(&pushes[7]);
+        assert!(long_changes.get("bots").is_none() && long_changes.get("schedules").is_none());
+        assert_eq!(long_changes["botPatches"]["b-1"]["fields"], json!({ "prompt": "Updated standing prompt for b-1." }));
+        assert_eq!(long_changes["botPatches"]["b-1"]["gone"], json!(["nextAt", "status"]));
+        assert!(long_changes["botPatches"]["b-2"]["fields"].get("past").is_some());
+        assert!(long_changes["botPatches"]["b-2"]["fields"].get("runs").is_some());
+        assert!(long_changes["botPatches"]["b-2"]["fields"].get("prompt").is_none());
+        assert_eq!(long_changes["schedulePatches"]["s-1"]["fields"]["run"]["prompt"], "Updated prompt for s-1.");
+        assert_eq!(long_changes["schedulePatches"]["s-1"]["gone"], json!(["check"]));
+        assert!(long_changes["schedulePatches"]["s-2"]["fields"].get("runs").is_some());
+        assert!(long_changes["schedulePatches"]["s-2"]["fields"].get("run").is_none());
+
+        // Added items go whole with the new order, removed items drop out, and kept items patch.
+        let mixed = value(&pushes[8]);
+        assert_eq!(mixed["botOrder"], json!(["b-3", "b-2"]));
+        assert_eq!(ids(&mixed["bots"]), Some(vec![json!("b-3")]));
+        assert_eq!(mixed["botPatches"]["b-2"]["fields"]["status"]["line"], "All green");
+        assert_eq!(mixed["scheduleOrder"], json!(["s-3", "s-2"]));
+        assert_eq!(ids(&mixed["schedules"]), Some(vec![json!("s-3")]));
+        assert_eq!(mixed["schedulePatches"], json!({ "s-2": { "fields": { "nextAt": 18_000 } } }));
+
+        // Pure reorder sends only the new orders.
+        let reordered = value(&pushes[9]);
+        assert_eq!(reordered["botOrder"], json!(["b-2", "b-3"]));
+        assert_eq!(reordered["scheduleOrder"], json!(["s-2", "s-3"]));
+        for absent in ["bots", "botPatches", "schedules", "schedulePatches"] {
+            assert!(reordered.get(absent).is_none(), "{absent}");
+        }
     }
 
     #[test]
@@ -934,5 +1173,313 @@ mod tests {
         let t3 = translate_push(p3.json.get(), &b3, 3, 4, &[], false).unwrap();
         assert_eq!((p3.lanes, p3.sessions), (1, 1));
         assert_eq!((t3.lanes, t3.sessions), (1, 1));
+    }
+
+    fn heavy_bot(id: &str, next_at: i64) -> crate::bots::Item {
+        let prompt = (0..200).map(|i| format!("Standing rule {i:03}: inspect open work and report anything needing attention.\n")).collect::<String>();
+        let past = (0..30)
+            .map(|i| crate::schedules::PastSession {
+                key: format!("claude:acct:bot-{id}-session-{i:02}"),
+                n: i + 1,
+                from: 1_700_000_000_000 + i as i64 * 100_000,
+                to: 1_700_000_050_000 + i as i64 * 100_000,
+                ended: crate::schedules::Ended::Stale,
+                full: i % 3 == 0,
+                watched: vec![Some(format!("org/repo#{i}")), Some(format!("org/repo#{}", i + 100))],
+            })
+            .collect();
+        let runs = (0..25)
+            .map(|i| crate::schedules::RunRecord {
+                at: 1_700_000_000_000 + i as i64 * 60_000,
+                due: Some(1_700_000_000_000 + i as i64 * 60_000),
+                why: format!("Watch tick {i}"),
+                outcome: crate::schedules::Outcome::Sent,
+                said: format!("Sent update {i} to the active bot session with summary details."),
+                session: Some(format!("claude:acct:bot-{id}-current")),
+                ..Default::default()
+            })
+            .collect();
+        let bot = crate::bots::Bot {
+            id: id.into(),
+            slug: id.into(),
+            name: format!("Bot {id}"),
+            prompt,
+            folder: "/work/app".into(),
+            account: "acct".into(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_001_000_000,
+            ..Default::default()
+        };
+        crate::bots::Item {
+            bot,
+            session: Some(format!("claude:acct:bot-{id}-current")),
+            kept: Some(format!("claude:acct:bot-{id}-current")),
+            n: 31,
+            since: Some(1_700_001_000_000),
+            triggers: vec![format!("sched-{id}-watch"), format!("sched-{id}-daily")],
+            next_at: Some(next_at),
+            past,
+            runs,
+            project: Some("Demo".into()),
+            worktree: Some("/work/app".into()),
+            notes: "/work/app/.bot-notes.md".into(),
+            notes_at: Some(1_700_001_500_000),
+            status: Some(crate::bots::voice::StatusLine {
+                line: "Watching pull requests and builds".into(),
+                at: 1_700_001_500_000,
+                session: format!("claude:acct:bot-{id}-current"),
+            }),
+            said: Some(1_700_001_500_000),
+            ..Default::default()
+        }
+    }
+
+    fn heavy_watch_schedule(id: &str, bot_id: &str, next_at: i64) -> crate::schedules::Item {
+        let runs = (0..25)
+            .map(|i| crate::schedules::RunRecord {
+                at: 1_700_000_000_000 + i as i64 * 60_000,
+                why: format!("1 new line from watch {i}"),
+                outcome: crate::schedules::Outcome::Sent,
+                said: format!("Woke bot {bot_id} with item {i} from watch check output."),
+                session: Some(format!("claude:acct:bot-{bot_id}-current")),
+                ..Default::default()
+            })
+            .collect();
+        let schedule = crate::schedules::Schedule {
+            id: id.into(),
+            name: format!("Watch {id}"),
+            when: crate::schedules::When::Watch { command: "check-feed --since 5m".into(), every: "2m".into(), mode: crate::schedules::WatchMode::Lines },
+            run: crate::schedules::Run { to: crate::schedules::To::Bot, bot: bot_id.into(), prompt: "Inspect new items and update status.".into(), ..Default::default() },
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_001_000_000,
+            ..Default::default()
+        };
+        crate::schedules::Item {
+            schedule,
+            when_words: "Every 2m".into(),
+            next_at: Some(next_at),
+            check: Some(crate::schedules::Check { at: 1_700_001_500_000, ok: true, said: "0 new lines".into(), failures: 0, since: None }),
+            runs,
+            ..Default::default()
+        }
+    }
+
+    fn heavy_time_schedule(id: &str, next_at: i64) -> crate::schedules::Item {
+        let prompt = (0..180).map(|i| format!("Scheduled check step {i:03}: verify metrics and summarize any regressions.\n")).collect::<String>();
+        let runs = (0..16)
+            .map(|i| crate::schedules::RunRecord {
+                at: 1_700_000_000_000 + i as i64 * 3_600_000,
+                due: Some(1_700_000_000_000 + i as i64 * 3_600_000),
+                why: "Every 30m".into(),
+                outcome: crate::schedules::Outcome::Started,
+                said: format!("Started scheduled review session {i} in project checkout."),
+                session: Some(format!("claude:acct:sched-{id}-{i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schedule = crate::schedules::Schedule {
+            id: id.into(),
+            name: format!("Time {id}"),
+            when: crate::schedules::When::Time { rule: "every 30m".into() },
+            run: crate::schedules::Run { to: crate::schedules::To::New, folder: "/work/app".into(), prompt, ..Default::default() },
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_001_000_000,
+            ..Default::default()
+        };
+        crate::schedules::Item { schedule, when_words: "Every 30m".into(), next_at: Some(next_at), runs, ..Default::default() }
+    }
+
+    #[test]
+    fn bot_and_schedule_ticks_send_only_changed_fields_and_round_trip() {
+        let base = Board {
+            rev: 1,
+            generated_at: 1_700_002_000_000,
+            lanes: vec![lane("/work/app", vec![session("claude:acct:1"), session("claude:acct:2")])],
+            bots: vec![heavy_bot("alpha", 1_700_002_120_000), heavy_bot("beta", 1_700_002_180_000), heavy_bot("gamma", 1_700_002_240_000)],
+            schedules: vec![heavy_watch_schedule("sched-alpha-watch", "alpha", 1_700_002_120_000), heavy_time_schedule("sched-daily", 1_700_003_800_000)],
+            ..Default::default()
+        };
+        let bot_sz = serde_json::to_string(&base.bots[0]).unwrap().len();
+        let watch_sz = serde_json::to_string(&base.schedules[0]).unwrap().len();
+        let time_sz = serde_json::to_string(&base.schedules[1]).unwrap().len();
+        assert!(bot_sz > 20_000 && watch_sz > 4_000 && time_sz > 15_000);
+
+        let measure = |label: &str, max_bytes: usize, mutate: &dyn Fn(&mut Board)| -> Value {
+            let mut feed = Feed::default();
+            let _ = feed.push(&base).unwrap();
+            let mut next = base.clone();
+            next.rev = 2;
+            next.generated_at += 60_000;
+            mutate(&mut next);
+            let p = feed.push(&next).unwrap();
+            let len = p.json.get().len();
+            assert!(!p.whole, "{label} should be a delta");
+            assert!(len <= max_bytes, "{label} sent {len} bytes, over {max_bytes}: {}", p.json.get());
+            let applied = apply_push(Some(&base), p.json.get()).unwrap().expect("delta applies");
+            assert_eq!(serde_json::to_value(&applied).unwrap(), serde_json::to_value(&next).unwrap(), "{label} apply_push round-trip");
+            let translated = translate_push(p.json.get(), &next, 1, 2, &[], false).unwrap();
+            let via_translate = apply_push(Some(&base), translated.json.get()).unwrap().expect("translated delta applies");
+            assert_eq!(serde_json::to_value(&via_translate).unwrap(), serde_json::to_value(&next).unwrap(), "{label} translate_push round-trip");
+            value(&p)
+        };
+
+        let v = measure("bot_next_at_tick", 250, &|b| b.bots[0].next_at = Some(1_700_002_240_000));
+        assert!(v.get("bots").is_none());
+        assert_eq!(v["botPatches"], json!({ "alpha": { "fields": { "nextAt": 1_700_002_240_000_i64 } } }));
+
+        let v = measure("bot_status_change", 400, &|b| {
+            b.bots[0].status = Some(crate::bots::voice::StatusLine {
+                line: "All checks green on 3 open PRs".into(),
+                at: 1_700_002_060_000,
+                session: "claude:acct:bot-alpha-current".into(),
+            });
+        });
+        assert!(v.get("bots").is_none());
+        assert_eq!(v["botPatches"]["alpha"]["fields"]["status"]["line"], "All checks green on 3 open PRs");
+
+        let v = measure("watch_schedule_and_bot_tick", 500, &|b| {
+            b.bots[0].next_at = Some(1_700_002_240_000);
+            b.schedules[0].next_at = Some(1_700_002_240_000);
+            b.schedules[0].check = Some(crate::schedules::Check { at: 1_700_002_060_000, ok: true, said: "0 new lines".into(), failures: 0, since: None });
+        });
+        assert!(v.get("bots").is_none() && v.get("schedules").is_none());
+        assert!(v["schedulePatches"]["sched-alpha-watch"]["fields"].get("runs").is_none());
+        assert!(v["schedulePatches"]["sched-alpha-watch"]["fields"].get("run").is_none());
+
+        let v = measure("time_schedule_next_at_tick", 250, &|b| b.schedules[1].next_at = Some(1_700_005_600_000));
+        assert!(v.get("schedules").is_none());
+        assert_eq!(v["schedulePatches"], json!({ "sched-daily": { "fields": { "nextAt": 1_700_005_600_000_i64 } } }));
+
+        let v = measure("bot_runs_only_change", 6_500, &|b| {
+            b.bots[0].runs.insert(0, crate::schedules::RunRecord { at: 1_700_002_060_000, why: "New watch item".into(), outcome: crate::schedules::Outcome::Sent, said: "Sent to session".into(), ..Default::default() });
+        });
+        assert!(v["botPatches"]["alpha"]["fields"].get("runs").is_some());
+        assert!(v["botPatches"]["alpha"]["fields"].get("prompt").is_none());
+        assert!(v["botPatches"]["alpha"]["fields"].get("past").is_none());
+
+        let v = measure("bot_prompt_only_change", 17_500, &|b| b.bots[0].bot.prompt.push_str("One new standing rule.\n"));
+        assert!(v["botPatches"]["alpha"]["fields"].get("prompt").is_some());
+        assert!(v["botPatches"]["alpha"]["fields"].get("runs").is_none());
+        assert!(v["botPatches"]["alpha"]["fields"].get("past").is_none());
+
+        // Chained sequence: add, remove, reorder, long-field-only edit, gone optional field,
+        // and replacing every field of an existing bot (which falls back to sending it whole).
+        let mut feed = Feed::default();
+        let p0 = feed.push(&base).unwrap();
+        let mut cur = apply_push(None, p0.json.get()).unwrap().unwrap();
+        let mut step = |expected: &Board| -> Value {
+            let p = feed.push(expected).unwrap();
+            assert!(!p.whole, "rev {} should stay a delta", expected.rev);
+            let next = apply_push(Some(&cur), p.json.get()).unwrap().expect("chained delta applies");
+            assert_eq!(serde_json::to_value(&next).unwrap(), serde_json::to_value(expected).unwrap(), "rev {}", expected.rev);
+            cur = next;
+            value(&p)
+        };
+
+        let mut b2 = base.clone();
+        b2.rev = 2;
+        b2.bots[0].past.push(crate::schedules::PastSession { key: "claude:acct:bot-alpha-31".into(), n: 31, from: 1_700_001_000_000, to: 1_700_002_000_000, ended: crate::schedules::Ended::Done, ..Default::default() });
+        b2.bots[1].status = None;
+        let v2 = step(&b2);
+        assert!(v2["botPatches"]["alpha"]["fields"].get("past").is_some());
+        assert_eq!(v2["botPatches"]["beta"]["gone"], json!(["status"]));
+
+        let mut b3 = b2.clone();
+        b3.rev = 3;
+        b3.bots.remove(2); // remove gamma
+        b3.bots.swap(0, 1); // reorder beta before alpha
+        b3.bots.insert(1, bot("delta", 1_700_003_000_000)); // add delta
+        b3.bots[0].next_at = Some(1_700_002_500_000); // patch beta while reordered
+        let v3 = step(&b3);
+        assert_eq!(v3["botOrder"], json!(["beta", "delta", "alpha"]));
+        assert_eq!(v3["bots"].as_array().map(|a| a.len()), Some(1));
+        assert_eq!(v3["bots"][0]["id"], "delta");
+        assert_eq!(v3["botPatches"], json!({ "beta": { "fields": { "nextAt": 1_700_002_500_000_i64 } } }));
+
+        // When every field of a tiny existing bot changes, the patch isn't smaller than the item,
+        // so it falls back to sending the item whole under `bots` instead of `botPatches`.
+        let mut b4 = b3.clone();
+        b4.rev = 4;
+        b4.bots[1] = crate::bots::Item {
+            bot: crate::bots::Bot {
+                id: "delta".into(),
+                slug: "delta-2".into(),
+                name: "Delta Renamed".into(),
+                prompt: "Completely replaced.".into(),
+                folder: "/work/other".into(),
+                account: "other".into(),
+                fresh_after: "1d".into(),
+                quiet: false,
+                paused: true,
+                may: crate::bots::May { send: false, start: false, wake: true },
+                created_at: 42,
+                updated_at: 99,
+                ..Default::default()
+            },
+            n: 5,
+            waiting: 2,
+            triggers: vec!["t-1".into()],
+            next_at: Some(9_999),
+            past: vec![],
+            runs: vec![],
+            notes: "/work/other/notes.md".into(),
+            status: Some(crate::bots::voice::StatusLine { line: "Replaced".into(), at: 99, session: "k".into() }),
+            ..Default::default()
+        };
+        let v4 = step(&b4);
+        assert!(v4.get("botPatches").is_none(), "full rewrite should fall back to whole item: {v4}");
+        assert_eq!(v4["bots"].as_array().map(|a| a[0]["id"].clone()), Some(json!("delta")));
+
+        // Removing a bot and later re-adding one with the same id sends it whole, then patches it again.
+        let mut b5 = b4.clone();
+        b5.rev = 5;
+        b5.bots.push(bot("gamma", 1_700_004_000_000));
+        let v5 = step(&b5);
+        assert_eq!(v5["botOrder"], json!(["beta", "delta", "alpha", "gamma"]));
+        assert_eq!(v5["bots"].as_array().map(|a| a[0]["id"].clone()), Some(json!("gamma")));
+        assert!(v5.get("botPatches").is_none());
+
+        let mut b6 = b5.clone();
+        b6.rev = 6;
+        b6.bots[3].next_at = Some(1_700_005_000_000);
+        let v6 = step(&b6);
+        assert!(v6.get("bots").is_none());
+        assert_eq!(v6["botPatches"], json!({ "gamma": { "fields": { "nextAt": 1_700_005_000_000_i64 } } }));
+    }
+
+    #[test]
+    fn apply_push_rejects_invalid_item_patches() {
+        let base = Board {
+            rev: 1,
+            bots: vec![bot("b-1", 5_000), bot("b-2", 9_000)],
+            schedules: vec![schedule("s-1", 5_000)],
+            ..Default::default()
+        };
+        let whole_b1 = serde_json::to_value(&base.bots[0]).unwrap();
+
+        // Missing target item (without and with order).
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botPatches":{"missing":{"fields":{"nextAt":1}}}}"#).unwrap().is_none());
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botOrder":["b-1","b-2","missing"],"botPatches":{"missing":{"fields":{"nextAt":1}}}}"#).unwrap().is_none());
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"schedulePatches":{"missing":{"fields":{"nextAt":1}}}}"#).unwrap().is_none());
+
+        // Patch colliding with a whole replacement for the same key.
+        let collide = json!({ "rev": 2, "base": 1, "bots": [whole_b1], "botPatches": { "b-1": { "fields": { "nextAt": 1 } } } });
+        assert!(apply_push(Some(&base), &collide.to_string()).unwrap().is_none());
+
+        // Patch targeting an item removed by botOrder.
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botOrder":["b-1"],"botPatches":{"b-2":{"fields":{"nextAt":1}}}}"#).unwrap().is_none());
+
+        // Duplicate key in order.
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botOrder":["b-1","b-1"]}"#).unwrap().is_none());
+
+        // Patch changing or deleting the item's key (`id`).
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botPatches":{"b-1":{"fields":{"id":"b-9"}}}}"#).unwrap().is_none());
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botPatches":{"b-1":{"gone":["id"]}}}"#).unwrap().is_none());
+
+        // Patch with non-object `fields`.
+        assert!(apply_push(Some(&base), r#"{"rev":2,"base":1,"botPatches":{"b-1":{"fields":[1,2]}}}"#).unwrap().is_none());
+
+        // Base mismatch returns None so caller falls back to full board read.
+        assert!(apply_push(Some(&base), r#"{"rev":3,"base":2,"botPatches":{"b-1":{"fields":{"nextAt":1}}}}"#).unwrap().is_none());
     }
 }

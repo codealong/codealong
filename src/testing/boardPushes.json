@@ -27,12 +27,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -52,12 +72,32 @@
           "name": "Bot b-2",
           "nextAt": 9000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -399,6 +439,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -412,12 +458,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -427,6 +480,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -440,12 +499,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -547,12 +613,32 @@
             "name": "Bot b-1",
             "nextAt": 5000,
             "notes": "",
-            "past": [],
+            "past": [
+              {
+                "ended": "stale",
+                "from": 100,
+                "key": "claude:a:b-1-old",
+                "n": 1,
+                "to": 500
+              }
+            ],
             "paused": false,
-            "prompt": "",
+            "prompt": "Standing prompt for b-1.",
             "quiet": true,
-            "runs": [],
+            "runs": [
+              {
+                "at": 900,
+                "outcome": "sent",
+                "said": "Woke b-1",
+                "why": "tick"
+              }
+            ],
             "slug": "b-1",
+            "status": {
+              "at": 900,
+              "line": "b-1 watching",
+              "session": "claude:a:b-1"
+            },
             "triggers": [],
             "updatedAt": 0,
             "waiting": 0
@@ -572,12 +658,32 @@
             "name": "Bot b-2",
             "nextAt": 9000,
             "notes": "",
-            "past": [],
+            "past": [
+              {
+                "ended": "stale",
+                "from": 100,
+                "key": "claude:a:b-2-old",
+                "n": 1,
+                "to": 500
+              }
+            ],
             "paused": false,
-            "prompt": "",
+            "prompt": "Standing prompt for b-2.",
             "quiet": true,
-            "runs": [],
+            "runs": [
+              {
+                "at": 900,
+                "outcome": "sent",
+                "said": "Woke b-2",
+                "why": "tick"
+              }
+            ],
             "slug": "b-2",
+            "status": {
+              "at": 900,
+              "line": "b-2 watching",
+              "session": "claude:a:b-2"
+            },
             "triggers": [],
             "updatedAt": 0,
             "waiting": 0
@@ -919,6 +1025,12 @@
           {
             "asked": 0,
             "catchUp": "once",
+            "check": {
+              "at": 1000,
+              "failures": 0,
+              "ok": true,
+              "said": "0 new lines"
+            },
             "createdAt": 0,
             "id": "s-1",
             "name": "Schedule s-1",
@@ -932,12 +1044,19 @@
               "account": "",
               "folder": "",
               "freshAfter": "",
-              "prompt": "",
+              "prompt": "Run prompt for s-1.",
               "session": "",
               "to": "new",
               "worktree": false
             },
-            "runs": [],
+            "runs": [
+              {
+                "at": 1000,
+                "outcome": "sent",
+                "said": "Sent s-1",
+                "why": "9:00"
+              }
+            ],
             "updatedAt": 0,
             "when": {
               "kind": "fired"
@@ -947,6 +1066,12 @@
           {
             "asked": 0,
             "catchUp": "once",
+            "check": {
+              "at": 1000,
+              "failures": 0,
+              "ok": true,
+              "said": "0 new lines"
+            },
             "createdAt": 0,
             "id": "s-2",
             "name": "Schedule s-2",
@@ -960,12 +1085,19 @@
               "account": "",
               "folder": "",
               "freshAfter": "",
-              "prompt": "",
+              "prompt": "Run prompt for s-2.",
               "session": "",
               "to": "new",
               "worktree": false
             },
-            "runs": [],
+            "runs": [
+              {
+                "at": 1000,
+                "outcome": "sent",
+                "said": "Sent s-2",
+                "why": "9:00"
+              }
+            ],
             "updatedAt": 0,
             "when": {
               "kind": "fired"
@@ -1070,12 +1202,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -1095,12 +1247,32 @@
           "name": "Bot b-2",
           "nextAt": 9000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -1442,6 +1614,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -1455,12 +1633,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -1470,6 +1655,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -1483,12 +1674,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -1631,12 +1829,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -1656,12 +1874,32 @@
           "name": "Bot b-2",
           "nextAt": 9000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -2003,6 +2241,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -2016,12 +2260,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -2031,6 +2282,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -2044,12 +2301,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -2191,12 +2455,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -2216,12 +2500,32 @@
           "name": "Bot b-2",
           "nextAt": 9000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -2563,6 +2867,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -2576,12 +2886,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -2591,6 +2908,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -2604,12 +2927,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -2820,12 +3150,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -2845,12 +3195,32 @@
           "name": "Bot b-2",
           "nextAt": 9000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -3189,6 +3559,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -3202,12 +3578,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -3217,6 +3600,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -3230,12 +3619,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -3421,12 +3817,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -3446,12 +3862,32 @@
           "name": "Bot b-2",
           "nextAt": 12000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -3790,6 +4226,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -3803,12 +4245,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -3818,6 +4267,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -3831,12 +4286,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -3927,67 +4389,24 @@
     },
     "push": {
       "base": 5,
-      "bots": [
-        {
-          "account": "",
-          "createdAt": 0,
-          "folder": "",
-          "freshAfter": "",
-          "id": "b-2",
-          "may": {
-            "send": true,
-            "start": true,
-            "wake": false
-          },
-          "n": 0,
-          "name": "Bot b-2",
-          "nextAt": 12000,
-          "notes": "",
-          "past": [],
-          "paused": false,
-          "prompt": "",
-          "quiet": true,
-          "runs": [],
-          "slug": "b-2",
-          "triggers": [],
-          "updatedAt": 0,
-          "waiting": 0
+      "botPatches": {
+        "b-2": {
+          "fields": {
+            "nextAt": 12000
+          }
         }
-      ],
+      },
       "fields": {
         "generatedAt": 6000
       },
       "rev": 6,
-      "schedules": [
-        {
-          "asked": 0,
-          "catchUp": "once",
-          "createdAt": 0,
-          "id": "s-2",
-          "name": "Schedule s-2",
-          "nextAt": 12000,
-          "notes": false,
-          "onlyIf": "",
-          "overlap": "skip",
-          "paused": false,
-          "quiet": false,
-          "run": {
-            "account": "",
-            "folder": "",
-            "freshAfter": "",
-            "prompt": "",
-            "session": "",
-            "to": "new",
-            "worktree": false
-          },
-          "runs": [],
-          "updatedAt": 0,
-          "when": {
-            "kind": "fired"
-          },
-          "whenWords": ""
+      "schedulePatches": {
+        "s-2": {
+          "fields": {
+            "nextAt": 12000
+          }
         }
-      ],
+      },
       "todoOrder": [
         "t-3",
         "t-1",
@@ -4055,12 +4474,32 @@
           "name": "Bot b-1",
           "nextAt": 5000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-1.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
           "slug": "b-1",
+          "status": {
+            "at": 900,
+            "line": "b-1 watching",
+            "session": "claude:a:b-1"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -4080,12 +4519,32 @@
           "name": "Bot b-2",
           "nextAt": 12000,
           "notes": "",
-          "past": [],
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
           "paused": false,
-          "prompt": "",
+          "prompt": "Standing prompt for b-2.",
           "quiet": true,
-          "runs": [],
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
           "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
           "triggers": [],
           "updatedAt": 0,
           "waiting": 0
@@ -4424,6 +4883,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-1",
           "name": "Schedule s-1",
@@ -4437,12 +4902,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-1.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -4452,6 +4924,12 @@
         {
           "asked": 0,
           "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
           "createdAt": 0,
           "id": "s-2",
           "name": "Schedule s-2",
@@ -4465,12 +4943,19 @@
             "account": "",
             "folder": "",
             "freshAfter": "",
-            "prompt": "",
+            "prompt": "Run prompt for s-2.",
             "session": "",
             "to": "new",
             "worktree": false
           },
-          "runs": [],
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
           "updatedAt": 0,
           "when": {
             "kind": "fired"
@@ -4565,6 +5050,2074 @@
         "generatedAt": 7000
       },
       "rev": 7
+    }
+  },
+  {
+    "board": {
+      "apps": {
+        "editor": "",
+        "editorId": "",
+        "editors": [],
+        "newTerminal": "project",
+        "runIn": "codealong",
+        "terminal": "",
+        "terminalId": ""
+      },
+      "archivedRev": 0,
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-1-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
+          "paused": false,
+          "prompt": "Updated standing prompt for b-1.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-1",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            },
+            {
+              "ended": "fresh",
+              "from": 500,
+              "key": "claude:a:b-2-older",
+              "n": 2,
+              "to": 800
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-2.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Woke b-2 again",
+              "why": "watch"
+            },
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-2",
+          "status": {
+            "at": 900,
+            "line": "b-2 watching",
+            "session": "claude:a:b-2"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
+      "chatShortcut": "",
+      "cliVersions": [],
+      "decisions": {
+        "default": "jev",
+        "prompts": false,
+        "pull_requests": false,
+        "quick_panel": false,
+        "sessions": false,
+        "todos": false
+      },
+      "devices": {
+        "automations": "first",
+        "enabled": false,
+        "in_bar": true,
+        "iroh": true,
+        "name": "",
+        "port": 47471,
+        "remote_control": false,
+        "sync_dashboards": false,
+        "tailscale": true
+      },
+      "experimental": {
+        "analytics": false,
+        "boards": false,
+        "dashboards": false,
+        "experiments": false,
+        "voice": false
+      },
+      "generatedAt": 8000,
+      "githubAt": null,
+      "githubLogin": null,
+      "githubPolled": false,
+      "glass": false,
+      "improve": {},
+      "improveShortcut": "",
+      "labels": [],
+      "lanes": [
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app-fix",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app-fix",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app-fix",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:3",
+              "key": "claude:a:3",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:3|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:3",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:5",
+              "key": "claude:a:5",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:5|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:5",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        },
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:2",
+              "key": "claude:a:2",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:2|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "working",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:2",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:1",
+              "key": "claude:a:1",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:1|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:1",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        }
+      ],
+      "listenShortcut": "",
+      "load": null,
+      "loading": true,
+      "logoStatus": "idle",
+      "mainWindowShortcut": "",
+      "mcp": [],
+      "notices": [],
+      "nudgeAbout": "everything",
+      "perfLog": false,
+      "pinned": [],
+      "pinnedPrs": [],
+      "pinnedWorktrees": [],
+      "prStopped": {},
+      "projects": [],
+      "prs": [
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#1",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 1,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Add teams and roles",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/1"
+        },
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#3",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 3,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Bump deps",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/3"
+        }
+      ],
+      "queue": {
+        "due_within": 0,
+        "newest_first": false,
+        "order": [
+          "needs",
+          "reviews",
+          "merges",
+          "due",
+          "unread",
+          "ready"
+        ]
+      },
+      "quickShortcut": "",
+      "repos": {},
+      "resets": [],
+      "rev": 8,
+      "reviews": {
+        "account": "",
+        "auto": false,
+        "drafts": true,
+        "effort": "",
+        "model": "",
+        "other_harness": true,
+        "own": {
+          "account": "",
+          "auto": false,
+          "drafts": false,
+          "effort": "",
+          "max_rounds": 3,
+          "model": "",
+          "other_harness": true,
+          "prompt": "",
+          "send": true,
+          "send_comments": false
+        },
+        "post": "draft",
+        "prompt": "",
+        "start": "no-terminal",
+        "submit": "never",
+        "verify": true,
+        "verify_account": "",
+        "verify_model": ""
+      },
+      "schedules": [
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "createdAt": 0,
+          "id": "s-1",
+          "name": "Schedule s-1",
+          "nextAt": 5000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Updated prompt for s-1.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-1",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        },
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-2",
+          "name": "Schedule s-2",
+          "nextAt": 12000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-2.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Sent s-2 again",
+              "why": "9:30"
+            },
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        }
+      ],
+      "sessions": {
+        "agent_move": "ask",
+        "block_flagged_sessions": true,
+        "continue_after_network_error": true,
+        "continue_after_restart": true,
+        "continue_after_sign_in": true,
+        "hibernate_after": 0,
+        "keep_done_worktrees": 3,
+        "live_replies": false,
+        "resume_for_any_session": true,
+        "resume_for_pr_news": true,
+        "resume_for_sessions_it_started": true,
+        "show_started": false
+      },
+      "showKeys": false,
+      "showStarted": false,
+      "sides": {},
+      "talkOrchestratorShortcut": "",
+      "talkShortcut": "",
+      "teamFiles": [],
+      "theme": "system",
+      "today": "",
+      "todoHints": {},
+      "todoQueue": {
+        "due": [],
+        "ready": []
+      },
+      "todos": [
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-3",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Bump deps",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-1",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Write the guide's first part",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-2",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Fix the bar",
+          "updatedAt": 0,
+          "worktrees": []
+        }
+      ],
+      "tools": "folded",
+      "training": [],
+      "usage": [],
+      "waitingShortcut": "",
+      "whenLimited": "suggest",
+      "zoom": 0
+    },
+    "push": {
+      "base": 7,
+      "botPatches": {
+        "b-1": {
+          "fields": {
+            "prompt": "Updated standing prompt for b-1."
+          },
+          "gone": [
+            "nextAt",
+            "status"
+          ]
+        },
+        "b-2": {
+          "fields": {
+            "past": [
+              {
+                "ended": "stale",
+                "from": 100,
+                "key": "claude:a:b-2-old",
+                "n": 1,
+                "to": 500
+              },
+              {
+                "ended": "fresh",
+                "from": 500,
+                "key": "claude:a:b-2-older",
+                "n": 2,
+                "to": 800
+              }
+            ],
+            "runs": [
+              {
+                "at": 1500,
+                "outcome": "sent",
+                "said": "Woke b-2 again",
+                "why": "watch"
+              },
+              {
+                "at": 900,
+                "outcome": "sent",
+                "said": "Woke b-2",
+                "why": "tick"
+              }
+            ]
+          }
+        }
+      },
+      "fields": {
+        "generatedAt": 8000
+      },
+      "rev": 8,
+      "schedulePatches": {
+        "s-1": {
+          "fields": {
+            "run": {
+              "account": "",
+              "folder": "",
+              "freshAfter": "",
+              "prompt": "Updated prompt for s-1.",
+              "session": "",
+              "to": "new",
+              "worktree": false
+            }
+          },
+          "gone": [
+            "check"
+          ]
+        },
+        "s-2": {
+          "fields": {
+            "runs": [
+              {
+                "at": 1500,
+                "outcome": "sent",
+                "said": "Sent s-2 again",
+                "why": "9:30"
+              },
+              {
+                "at": 1000,
+                "outcome": "sent",
+                "said": "Sent s-2",
+                "why": "9:00"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "board": {
+      "apps": {
+        "editor": "",
+        "editorId": "",
+        "editors": [],
+        "newTerminal": "project",
+        "runIn": "codealong",
+        "terminal": "",
+        "terminalId": ""
+      },
+      "archivedRev": 0,
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-3",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-3",
+          "nextAt": 15000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-3-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-3.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-3",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-3",
+          "status": {
+            "at": 900,
+            "line": "b-3 watching",
+            "session": "claude:a:b-3"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            },
+            {
+              "ended": "fresh",
+              "from": 500,
+              "key": "claude:a:b-2-older",
+              "n": 2,
+              "to": 800
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-2.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Woke b-2 again",
+              "why": "watch"
+            },
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-2",
+          "status": {
+            "at": 2000,
+            "line": "All green",
+            "session": "claude:a:b-2"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
+      "chatShortcut": "",
+      "cliVersions": [],
+      "decisions": {
+        "default": "jev",
+        "prompts": false,
+        "pull_requests": false,
+        "quick_panel": false,
+        "sessions": false,
+        "todos": false
+      },
+      "devices": {
+        "automations": "first",
+        "enabled": false,
+        "in_bar": true,
+        "iroh": true,
+        "name": "",
+        "port": 47471,
+        "remote_control": false,
+        "sync_dashboards": false,
+        "tailscale": true
+      },
+      "experimental": {
+        "analytics": false,
+        "boards": false,
+        "dashboards": false,
+        "experiments": false,
+        "voice": false
+      },
+      "generatedAt": 9000,
+      "githubAt": null,
+      "githubLogin": null,
+      "githubPolled": false,
+      "glass": false,
+      "improve": {},
+      "improveShortcut": "",
+      "labels": [],
+      "lanes": [
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app-fix",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app-fix",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app-fix",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:3",
+              "key": "claude:a:3",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:3|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:3",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:5",
+              "key": "claude:a:5",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:5|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:5",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        },
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:2",
+              "key": "claude:a:2",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:2|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "working",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:2",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:1",
+              "key": "claude:a:1",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:1|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:1",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        }
+      ],
+      "listenShortcut": "",
+      "load": null,
+      "loading": true,
+      "logoStatus": "idle",
+      "mainWindowShortcut": "",
+      "mcp": [],
+      "notices": [],
+      "nudgeAbout": "everything",
+      "perfLog": false,
+      "pinned": [],
+      "pinnedPrs": [],
+      "pinnedWorktrees": [],
+      "prStopped": {},
+      "projects": [],
+      "prs": [
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#1",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 1,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Add teams and roles",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/1"
+        },
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#3",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 3,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Bump deps",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/3"
+        }
+      ],
+      "queue": {
+        "due_within": 0,
+        "newest_first": false,
+        "order": [
+          "needs",
+          "reviews",
+          "merges",
+          "due",
+          "unread",
+          "ready"
+        ]
+      },
+      "quickShortcut": "",
+      "repos": {},
+      "resets": [],
+      "rev": 9,
+      "reviews": {
+        "account": "",
+        "auto": false,
+        "drafts": true,
+        "effort": "",
+        "model": "",
+        "other_harness": true,
+        "own": {
+          "account": "",
+          "auto": false,
+          "drafts": false,
+          "effort": "",
+          "max_rounds": 3,
+          "model": "",
+          "other_harness": true,
+          "prompt": "",
+          "send": true,
+          "send_comments": false
+        },
+        "post": "draft",
+        "prompt": "",
+        "start": "no-terminal",
+        "submit": "never",
+        "verify": true,
+        "verify_account": "",
+        "verify_model": ""
+      },
+      "schedules": [
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-3",
+          "name": "Schedule s-3",
+          "nextAt": 15000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-3.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-3",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        },
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-2",
+          "name": "Schedule s-2",
+          "nextAt": 18000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-2.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Sent s-2 again",
+              "why": "9:30"
+            },
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        }
+      ],
+      "sessions": {
+        "agent_move": "ask",
+        "block_flagged_sessions": true,
+        "continue_after_network_error": true,
+        "continue_after_restart": true,
+        "continue_after_sign_in": true,
+        "hibernate_after": 0,
+        "keep_done_worktrees": 3,
+        "live_replies": false,
+        "resume_for_any_session": true,
+        "resume_for_pr_news": true,
+        "resume_for_sessions_it_started": true,
+        "show_started": false
+      },
+      "showKeys": false,
+      "showStarted": false,
+      "sides": {},
+      "talkOrchestratorShortcut": "",
+      "talkShortcut": "",
+      "teamFiles": [],
+      "theme": "system",
+      "today": "",
+      "todoHints": {},
+      "todoQueue": {
+        "due": [],
+        "ready": []
+      },
+      "todos": [
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-3",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Bump deps",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-1",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Write the guide's first part",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-2",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Fix the bar",
+          "updatedAt": 0,
+          "worktrees": []
+        }
+      ],
+      "tools": "folded",
+      "training": [],
+      "usage": [],
+      "waitingShortcut": "",
+      "whenLimited": "suggest",
+      "zoom": 0
+    },
+    "push": {
+      "base": 8,
+      "botOrder": [
+        "b-3",
+        "b-2"
+      ],
+      "botPatches": {
+        "b-2": {
+          "fields": {
+            "status": {
+              "at": 2000,
+              "line": "All green",
+              "session": "claude:a:b-2"
+            }
+          }
+        }
+      },
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-3",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-3",
+          "nextAt": 15000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-3-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-3.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-3",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-3",
+          "status": {
+            "at": 900,
+            "line": "b-3 watching",
+            "session": "claude:a:b-3"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
+      "fields": {
+        "generatedAt": 9000
+      },
+      "rev": 9,
+      "scheduleOrder": [
+        "s-3",
+        "s-2"
+      ],
+      "schedulePatches": {
+        "s-2": {
+          "fields": {
+            "nextAt": 18000
+          }
+        }
+      },
+      "schedules": [
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-3",
+          "name": "Schedule s-3",
+          "nextAt": 15000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-3.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-3",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        }
+      ]
+    }
+  },
+  {
+    "board": {
+      "apps": {
+        "editor": "",
+        "editorId": "",
+        "editors": [],
+        "newTerminal": "project",
+        "runIn": "codealong",
+        "terminal": "",
+        "terminalId": ""
+      },
+      "archivedRev": 0,
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-2-old",
+              "n": 1,
+              "to": 500
+            },
+            {
+              "ended": "fresh",
+              "from": 500,
+              "key": "claude:a:b-2-older",
+              "n": 2,
+              "to": 800
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-2.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Woke b-2 again",
+              "why": "watch"
+            },
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-2",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-2",
+          "status": {
+            "at": 2000,
+            "line": "All green",
+            "session": "claude:a:b-2"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-3",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-3",
+          "nextAt": 15000,
+          "notes": "",
+          "past": [
+            {
+              "ended": "stale",
+              "from": 100,
+              "key": "claude:a:b-3-old",
+              "n": 1,
+              "to": 500
+            }
+          ],
+          "paused": false,
+          "prompt": "Standing prompt for b-3.",
+          "quiet": true,
+          "runs": [
+            {
+              "at": 900,
+              "outcome": "sent",
+              "said": "Woke b-3",
+              "why": "tick"
+            }
+          ],
+          "slug": "b-3",
+          "status": {
+            "at": 900,
+            "line": "b-3 watching",
+            "session": "claude:a:b-3"
+          },
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
+      "chatShortcut": "",
+      "cliVersions": [],
+      "decisions": {
+        "default": "jev",
+        "prompts": false,
+        "pull_requests": false,
+        "quick_panel": false,
+        "sessions": false,
+        "todos": false
+      },
+      "devices": {
+        "automations": "first",
+        "enabled": false,
+        "in_bar": true,
+        "iroh": true,
+        "name": "",
+        "port": 47471,
+        "remote_control": false,
+        "sync_dashboards": false,
+        "tailscale": true
+      },
+      "experimental": {
+        "analytics": false,
+        "boards": false,
+        "dashboards": false,
+        "experiments": false,
+        "voice": false
+      },
+      "generatedAt": 10000,
+      "githubAt": null,
+      "githubLogin": null,
+      "githubPolled": false,
+      "glass": false,
+      "improve": {},
+      "improveShortcut": "",
+      "labels": [],
+      "lanes": [
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app-fix",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app-fix",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app-fix",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:3",
+              "key": "claude:a:3",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:3|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:3",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:5",
+              "key": "claude:a:5",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:5|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:5",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        },
+        {
+          "bay": "idle",
+          "branch": null,
+          "callsign": "work/app",
+          "defaultTarget": null,
+          "detached": null,
+          "detail": null,
+          "git": null,
+          "glyph": "idle",
+          "headline": "",
+          "hidden": false,
+          "id": "/work/app",
+          "lastActivity": 0,
+          "looksFinished": false,
+          "origin": "main",
+          "parked": false,
+          "path": "/work/app",
+          "pr": null,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": null,
+          "sessions": [
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:2",
+              "key": "claude:a:2",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:2|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "working",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:2",
+              "visitor": null
+            },
+            {
+              "account": "claude",
+              "appAccount": false,
+              "archived": false,
+              "attachCommand": null,
+              "branch": null,
+              "cwd": "/r",
+              "detail": null,
+              "excerpt": null,
+              "harness": "claude",
+              "headline": "",
+              "id": "claude:a:1",
+              "key": "claude:a:1",
+              "lastActivity": 0,
+              "lastPromptAt": 0,
+              "live": true,
+              "name": null,
+              "openTarget": "s|claude:a:1|focus",
+              "pid": null,
+              "resumeCommand": null,
+              "shortId": "claude:",
+              "stalledSince": null,
+              "startedAt": null,
+              "status": "idle",
+              "statusSince": null,
+              "surface": "cli",
+              "title": "Title claude:a:1",
+              "visitor": null
+            }
+          ],
+          "targets": []
+        }
+      ],
+      "listenShortcut": "",
+      "load": null,
+      "loading": true,
+      "logoStatus": "idle",
+      "mainWindowShortcut": "",
+      "mcp": [],
+      "notices": [],
+      "nudgeAbout": "everything",
+      "perfLog": false,
+      "pinned": [],
+      "pinnedPrs": [],
+      "pinnedWorktrees": [],
+      "prStopped": {},
+      "projects": [],
+      "prs": [
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#1",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 1,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Add teams and roles",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/1"
+        },
+        {
+          "additions": 1,
+          "author": "ana",
+          "base": null,
+          "changedFiles": 1,
+          "checks": {
+            "failed": 0,
+            "failing": [],
+            "passed": 0,
+            "pending": 0,
+            "skipped": 0
+          },
+          "closedAt": null,
+          "createdAt": 1,
+          "deletions": 0,
+          "head": "b",
+          "key": "o/r#3",
+          "lanes": [],
+          "merge": "unknown",
+          "mergedAt": null,
+          "mine": false,
+          "number": 3,
+          "project": "P",
+          "repo": "r",
+          "repoSlug": "o/r",
+          "requestedBy": null,
+          "reviewRequested": false,
+          "sessions": [],
+          "state": "open",
+          "title": "Bump deps",
+          "updatedAt": 2,
+          "url": "https://github.com/o/r/pull/3"
+        }
+      ],
+      "queue": {
+        "due_within": 0,
+        "newest_first": false,
+        "order": [
+          "needs",
+          "reviews",
+          "merges",
+          "due",
+          "unread",
+          "ready"
+        ]
+      },
+      "quickShortcut": "",
+      "repos": {},
+      "resets": [],
+      "rev": 10,
+      "reviews": {
+        "account": "",
+        "auto": false,
+        "drafts": true,
+        "effort": "",
+        "model": "",
+        "other_harness": true,
+        "own": {
+          "account": "",
+          "auto": false,
+          "drafts": false,
+          "effort": "",
+          "max_rounds": 3,
+          "model": "",
+          "other_harness": true,
+          "prompt": "",
+          "send": true,
+          "send_comments": false
+        },
+        "post": "draft",
+        "prompt": "",
+        "start": "no-terminal",
+        "submit": "never",
+        "verify": true,
+        "verify_account": "",
+        "verify_model": ""
+      },
+      "schedules": [
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-2",
+          "name": "Schedule s-2",
+          "nextAt": 18000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-2.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1500,
+              "outcome": "sent",
+              "said": "Sent s-2 again",
+              "why": "9:30"
+            },
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-2",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        },
+        {
+          "asked": 0,
+          "catchUp": "once",
+          "check": {
+            "at": 1000,
+            "failures": 0,
+            "ok": true,
+            "said": "0 new lines"
+          },
+          "createdAt": 0,
+          "id": "s-3",
+          "name": "Schedule s-3",
+          "nextAt": 15000,
+          "notes": false,
+          "onlyIf": "",
+          "overlap": "skip",
+          "paused": false,
+          "quiet": false,
+          "run": {
+            "account": "",
+            "folder": "",
+            "freshAfter": "",
+            "prompt": "Run prompt for s-3.",
+            "session": "",
+            "to": "new",
+            "worktree": false
+          },
+          "runs": [
+            {
+              "at": 1000,
+              "outcome": "sent",
+              "said": "Sent s-3",
+              "why": "9:00"
+            }
+          ],
+          "updatedAt": 0,
+          "when": {
+            "kind": "fired"
+          },
+          "whenWords": ""
+        }
+      ],
+      "sessions": {
+        "agent_move": "ask",
+        "block_flagged_sessions": true,
+        "continue_after_network_error": true,
+        "continue_after_restart": true,
+        "continue_after_sign_in": true,
+        "hibernate_after": 0,
+        "keep_done_worktrees": 3,
+        "live_replies": false,
+        "resume_for_any_session": true,
+        "resume_for_pr_news": true,
+        "resume_for_sessions_it_started": true,
+        "show_started": false
+      },
+      "showKeys": false,
+      "showStarted": false,
+      "sides": {},
+      "talkOrchestratorShortcut": "",
+      "talkShortcut": "",
+      "teamFiles": [],
+      "theme": "system",
+      "today": "",
+      "todoHints": {},
+      "todoQueue": {
+        "due": [],
+        "ready": []
+      },
+      "todos": [
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-3",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Bump deps",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-1",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Write the guide's first part",
+          "updatedAt": 0,
+          "worktrees": []
+        },
+        {
+          "createdAt": 0,
+          "dependsOn": [],
+          "description": "",
+          "doneAt": null,
+          "id": "t-2",
+          "labels": [],
+          "pending": [],
+          "project": "",
+          "sessions": [],
+          "status": "todo",
+          "title": "Fix the bar",
+          "updatedAt": 0,
+          "worktrees": []
+        }
+      ],
+      "tools": "folded",
+      "training": [],
+      "usage": [],
+      "waitingShortcut": "",
+      "whenLimited": "suggest",
+      "zoom": 0
+    },
+    "push": {
+      "base": 9,
+      "botOrder": [
+        "b-2",
+        "b-3"
+      ],
+      "fields": {
+        "generatedAt": 10000
+      },
+      "rev": 10,
+      "scheduleOrder": [
+        "s-2",
+        "s-3"
+      ]
     }
   }
 ]
