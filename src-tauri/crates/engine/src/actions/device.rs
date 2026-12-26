@@ -480,6 +480,16 @@ mod tests {
     use crate::listen::Ask;
 
     #[test]
+    fn only_a_phone_ends_a_listening_by_its_name() {
+        // Its session is what a boundary group is checked by, which another's name would go past.
+        let engine = Handle::for_tests();
+        for from in [From::Device, From::Command(Some("claude:claude:agent".into()))] {
+            let refused = listen(&engine, &Call { key: "claude:claude:one", params: &serde_json::json!({ "on": false, "listening": "l-1" }), from: &from }).unwrap_err();
+            assert!(refused.contains("Only a phone"), "{from:?}: {refused}");
+        }
+    }
+
+    #[test]
     fn a_listening_hears_where_you_asked_for_it() {
         let asks = |ask: Ask| params::Listen { on: true, device: "phone00001".into(), ask: Ask { mic: true, ..ask }, ..Default::default() };
         let talk = asks(Ask::default());

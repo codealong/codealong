@@ -408,6 +408,17 @@ impl Client {
         went
     }
 
+    /// Lends this device's ear again for `listening` of session `key` on `device`, asked for before
+    /// this client was made (the app was ended meanwhile) and not over there: that Mac asks for the
+    /// ear once it's back, and is handed what it hasn't got.
+    pub fn lend_again(&self, device: &str, key: &str, listening: &str) {
+        let Ok(hex) = self.linked_key(device) else { return };
+        let mut st = self.0.lock();
+        if !listening.is_empty() && !st.lent.iter().any(|l| l.device == hex && l.listening == listening) {
+            st.lent.push(Lent { device: hex, session: key.to_string(), listening: listening.to_string(), on: 0 });
+        }
+    }
+
     /// Ends `listening` of session `key` on `device`, or with it empty (its Mac never named it),
     /// whatever that session listens to. The ear is taken back first, whatever that Mac says or
     /// whether it can be asked.
@@ -1687,6 +1698,14 @@ mod tests {
         assert!(client.end_listening(&mini, "claude:claude:before", "l-4").unwrap_err().contains("isn't connected"));
         on(proto::PHONE_EARS);
         assert!(!client.heard(&mini, "l-4", words()), "it's lent for it no more");
+
+        // One from before the app was ended, with words its Mac hasn't got: they go once it asks.
+        assert!(!ask(api::EAR_START, "l-5", "claude:claude:a"));
+        client.lend_again(&mini, "claude:claude:a", "l-5");
+        client.lend_again(&mini, "claude:claude:a", "");
+        assert!(!client.heard(&mini, "l-5", words()) && !ask(api::EAR_START, "l-6", "claude:claude:a"));
+        assert!(ask(api::EAR_START, "l-5", "claude:claude:a") && client.heard(&mini, "l-5", words()));
+        while asked.try_recv().is_ok() {}
         assert!(!ask(api::EAR_START, "l-4", "claude:claude:a"));
         assert!(asked.try_recv().is_err());
     }
