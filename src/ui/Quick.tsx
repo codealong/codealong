@@ -170,6 +170,7 @@ export function Quick() {
   // How tall the window can be on its screen; the card keeps within it (useQuickSize.ts).
   const [room, setRoom] = useState<number | null>(null);
   const [opener, setOpener] = useState<string | null>(null);
+  const [standalone, setStandalone] = useState(false);
   const [project, setProject] = useState<string>(() => readStored(PROJECT_KEY, asText, ALL_PROJECTS));
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
@@ -628,6 +629,7 @@ export function Quick() {
     setPlace,
     setDevice,
     setNewWorktree,
+    setStandalone,
     setActiveKey,
     aim,
     opening,
@@ -646,7 +648,7 @@ export function Quick() {
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
-    start: { opens, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current },
+    start: { standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current },
     prompt: { query, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
     list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },

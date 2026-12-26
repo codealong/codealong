@@ -431,8 +431,7 @@ html.is-quick body {
 .ca-quick-under {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-weight: 500;
+  gap: var(--space-1);
   color: var(--ink-2);
 }
 .ca-quick-sure {
