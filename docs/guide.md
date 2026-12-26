@@ -1278,6 +1278,8 @@ final reply, with approvals, questions, errors, artifacts and sent files. ⌘F f
 hidden and opens it while it matches. The notch, the peek, a kept session and the waiting window
 follow the setting too.
 
+While you're at the end, what comes in slides up from below, a message you send among it, which comes to full once
+the session's record has it, in the same place. Scrolled up, nothing moves (nor slides with macOS's Reduce motion on).
 A conversation you come back to is there at once, as this window last showed it, and what's new
 since comes in after it: a window keeps the last eight it showed, but none a teammate shares.
 

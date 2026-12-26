@@ -710,6 +710,15 @@
 .ca-thread-you :is(.ca-ic, pre, th) {
   background: var(--surface);
 }
+/* As its session's record has it, it's the same row (ThreadRows.tsx `sentKey`), and comes to full. */
+.ca-thread-you {
+  transition: opacity var(--dur-base) ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ca-thread-you {
+    transition: none;
+  }
+}
 .ca-thread-said.is-ahead .ca-thread-you {
   opacity: 0.7;
 }

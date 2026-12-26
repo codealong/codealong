@@ -1,6 +1,6 @@
 // Checks that a message the session's harness holds for its turn shows in its conversation
 // as queued for as long as the board says so, not as one that may not have reached it, and as sent
-// once it's out of the queue (ahead.ts `settled`, SessionThread.tsx `Unsaid`): a session runs, a
+// once it's out of the queue (ahead.ts `settled`, ThreadRows.tsx `sentRow`): a session runs, a
 // message goes to it, and boards come that show it held (`queuedAt`), then taken. Then the board
 // lists what's held (`queued`, the Codex app's queue, Claude Code's): a message sent from here, by the id its send
 // said it was queued under, shows once; one sent into the turn stays sent while another waits

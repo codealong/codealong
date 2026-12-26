@@ -133,8 +133,10 @@ export function noteSide(side: Side): void {
   if (side.turns.length > 0) sides.set(side.key, side);
   else sides.delete(side.key);
   if (side.turns.length === 0 || before?.id !== side.id || ended(before) !== ended(side)) readKept(side.key);
-  // A question being asked has its copy now, or the copy is gone: the engine says which.
-  if (viewOf(side.key)?.kind === 'starting') showSides(side.key, null);
+  // A question being asked has its copy now, or the copy is gone: the engine says which. Told only
+  // of the answer before it, it's on its way still.
+  const view = viewOf(side.key);
+  if (view?.kind === 'starting' && (!view.asks || side.turns.length === 0 || side.ended || side.turns.some((t) => t.question.trim() === view.asks?.trim() && !(t.at != null && t.at < view.at - ASKED_SLACK_MS)))) showSides(side.key, null);
   tell();
 }
 
@@ -183,6 +185,8 @@ const VIEW = 'codealong.sideview.';
 /** How long a question waits for the engine to say its copy started before its box is the
  *  session's again: a window that quit while one was starting never hears. */
 export const STARTING_MS = 2 * 60 * 1000;
+/** How long before it was asked here a question's turn may say it was: another machine's clock. */
+const ASKED_SLACK_MS = 60_000;
 
 /** A view as it's kept: JSON. What doesn't read as one reads as none. */
 export const viewCodec: Codec<SideView> = {
@@ -335,6 +339,13 @@ export function shownSide(key: string): string | null {
  *  side conversation's, while the engine starts the copy, in every window. */
 export function startingSide(key: string, asks: string): void {
   showSides(key, { kind: 'starting', at: Date.now(), asks });
+}
+
+/** The engine took a question asked of a session's side conversation: it's among the turns of
+ *  `side`, what it answered with, unless this window has been told of something newer. */
+export function askedSide(key: string, side: Side | null): void {
+  if (side?.rev) noteSide(side);
+  if (viewOf(key)?.kind === 'starting') showSides(key, null);
 }
 
 /** A question that couldn't be asked: its box stays the side conversation's, with the open one

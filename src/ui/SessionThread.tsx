@@ -102,6 +102,7 @@ import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
+import { goToEnd } from './slide';
 import { SessionActivity } from './Working';
 import { held, keysIn } from '../platform';
 import { asCue, saysNothing, toldIn, withCalls } from '../listening';
@@ -112,7 +113,7 @@ import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { useToolDisplay } from '../toolDisplay';
 import { feetOf, foldTurns, hasAnswers, itemKey as keyOf, rowKey, rowsOf, type ThreadRow } from '../turnFolds';
 import type { ThreadNote } from '../sessionComments';
-import { flash, queuedKey, questionsLine, RowsAndNotes, Said, SentCard, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, WithWhen, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, queuedKey, questionsLine, RowsAndNotes, Said, SentCard, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, sentKey, sentRow, useSaidKey, useToolOutputLoader, WithWhen, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -245,8 +246,9 @@ export function headingsOf(items: TranscriptItem[]): { headed: Map<string, numbe
 
 type Scrolls = { scrollTop: number; scrollHeight: number; clientHeight: number };
 
-/** How a view lands once what's read in has laid out: at its end, or as far from it as it was. */
-type Anchor = { kind: 'end' } | { kind: 'keep'; fromEnd: number };
+/** How a view lands once what's read in has laid out: at its end, going on to it with what came in
+ *  there, or as far from it as it was. */
+type Anchor = { kind: 'end'; slides?: boolean } | { kind: 'keep'; fromEnd: number };
 const keptAt = (el: Scrolls | null): Anchor => ({ kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 });
 
 /** How a view you scrolled as its record was read lands: where it is, with what's new below, or where
@@ -424,8 +426,11 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // the view there be heard, before the image's load is.
   const endAt = useRef<number | null>(null);
   const heard = useRef<Heard>({ top: 0, height: 0, view: 0 });
-  const toEnd = useCallback((el: HTMLElement) => {
-    el.scrollTop = el.scrollHeight;
+  // The prompt pinned over it goes by where the rows are once they rest.
+  const pinNow = useRef(() => {});
+  /** Puts the view at its end, with `slides` as a scroll there would (slide.ts). */
+  const toEnd = useCallback((el: HTMLElement, slides = false) => {
+    goToEnd(el, slides, () => pinNow.current());
     endAt.current = el.scrollTop;
     atEnd.current = true;
     heard.current = heardOf(el);
@@ -657,7 +662,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         if (p.items.length === 0) return;
         noteRead(p.items);
         after.current = p.after;
-        if (follows()) anchor.current = { kind: 'end' };
+        if (follows()) anchor.current = { kind: 'end', slides: true };
         const fresh = new Set(p.items.map((it) => it.cursor));
         setItems((old) => [...old.filter((it) => !fresh.has(it.cursor)), ...p.items]);
       })
@@ -680,8 +685,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     const a = anchor.current;
     if (!el || !a) return;
     anchor.current = null;
-    if (a.kind === 'end') toEnd(el);
-    else el.scrollTop = el.scrollHeight - a.fromEnd;
+    if (a.kind === 'keep') el.scrollTop = el.scrollHeight - a.fromEnd;
+    else toEnd(el, a.slides);
     // A first page too short to scroll can't be scrolled up to load more: load it now.
     if (el.scrollHeight <= el.clientHeight + NEAR_TOP) loadOlder();
   }, [loadOlder, toEnd]);
@@ -789,6 +794,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     setPinned((was) => (was?.key === next?.key && was?.text === next?.text ? was : next));
   };
 
+  pinNow.current = pin;
+
   /** Brings one of your prompts to the top of the view, and marks it for a moment. */
   const bringUp = (el: HTMLElement, to: { el: HTMLElement; key: string; at: number }) => {
     el.scrollTop = to.at - padOf(el);
@@ -890,6 +897,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   const { queued, visibleSends } = queue;
   const { showing: sent, found } = useMemo(() => inRecord(queue.sends, items, claimedIn(s.key)), [queue.sends, items, s.key]);
   const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
+  const saidKey = useSaidKey(s.key, found);
   // A live reply goes on showing after the record has it, until the stream lets it go: an ACP
   // stream at the next call or the turn's end, a Claude Code session's as the next message begins
   // or a read asks (claude/live.rs). What the record says (`recordedOf`), wherever a call or a
@@ -942,7 +950,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     const of = (text: string) => snippet(text, 1200) || 'Image';
     if (before != null && earlier) words.set(keyOf(earlier), pinText(earlier));
     for (const it of folded) if (it.kind === 'you' && !(brief && it === first)) words.set(keyOf(it), pinText(it));
-    for (const a of showing) if (a.change.kind === 'send') words.set(`ahead:${a.id}`, of(a.change.text));
+    for (const a of showing) if (a.change.kind === 'send') words.set(sentKey(a.id), of(a.change.text));
     for (const m of queued) words.set(queuedKey(m), of(m.text));
     return words;
   }, [folded, before, earlier, showing, queued, brief, first]);
@@ -953,7 +961,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // The working line, and its tip, keep you at the end as they come.
   const follow = useCallback(() => {
     const el = scroller.current;
-    if (el && follows()) toEnd(el);
+    if (el && follows()) toEnd(el, true);
   }, [toEnd, follows]);
   // So does the line that says its machine is away (AwayLine.tsx), as it comes and goes.
   useLayoutEffect(follow, [isAway, follow]);
@@ -962,7 +970,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   const shownSends = useRef(0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && yours > shownSends.current) toEnd(el);
+    if (el && yours > shownSends.current) toEnd(el, true);
     shownSends.current = yours;
   }, [yours, toEnd]);
   // The latest prompt the session took back goes back in the box below, as Claude Code puts it
@@ -1008,7 +1016,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
       const rewind = onRewind && r.questions.length > 0 && !r.result.earlier ? { label: `${rewindTitle(r.questions.length > 1)}…`, run: () => onRewind(r.result, r.questions) } : undefined;
       const head = headings.headed.get(keyOf(r.result));
       const foot = feet.get(rowKey(r));
-      return <Said key={keyOf(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} action={rewind} />;
+      return <Said key={saidKey(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} action={rewind} />;
     }
     const it = r.item;
     if (it.kind === 'tool') return calls(inBox(it) ? null : <ToolLine item={it} result={r.result} state={stateOf(it)} compact={compactTools} onOpen={askHere} />);
@@ -1044,7 +1052,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
     const foot = feet.get(keyOf(it));
-    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? you : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
+    return <Said key={saidKey(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? you : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
   };
 
   if (lastWords)
@@ -1089,12 +1097,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
               {!loaded && <Reading what="Reading the conversation…" place="session" late />}
               {/* The start of the session says itself: the first prompt is at the top. */}
               {loaded && before != null && <div className="ca-thread-start">{earlierWords(away)}</div>}
-              <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} loaded={loaded} render={renderRow} />
-              {/* Opening a session Codealong runs itself shows this conversation again: there's
-                  nowhere else to look for the message. */}
-              {showing.map((a) => (
-                <Unsaid key={a.id} ahead={a} now={now} sessionKey={s.key} onOpen={s.hosted ? undefined : onOpen} />
-              ))}
+              {/* Yours on their way come after the record's. Opening a session Codealong runs itself
+                  shows this conversation again: there's nowhere else to look for one. */}
+              <RowsAndNotes rows={rows} notes={notes} fromStart={fromStart} loaded={loaded} render={renderRow} sent={showing.map((a) => sentRow(a, { now, sessionKey: s.key, onOpen: s.hosted ? undefined : onOpen, who: you }))} />
               <Writing
                 reply={reply}
                 active={live}

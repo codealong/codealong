@@ -22,7 +22,7 @@ import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
 import { asideable, seenable, stoppable } from '../lanes';
-import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
+import { askedSide, beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
 import { COMMANDS, commandWords, doneCommandRefused, slashCommand, slashMatches } from '../slash';
 import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
@@ -683,7 +683,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     const ask = (seen: boolean) =>
       sideAsk(key, full, from, seen, now)
         .then(
-          () => true,
+          (side) => (askedSide(key, side), true),
           (e: unknown) => {
             const why = errorText(e);
             const side = sideDraft(key);
