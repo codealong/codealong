@@ -233,6 +233,10 @@ pub const BOT_SETTINGS: &str = "bot-settings-1";
 /// bots/home.rs `Action::Archive`, `Action::Remove`): one from before refuses either as a request
 /// it can't parse.
 pub const BOT_PUT_AWAY: &str = "bot-put-away-1";
+/// A Mac's word that its `Bot` and `api::BOT_HOME` preserve a bot's quick-panel `takes` routing
+/// note across linked settings edits and bot moves: one from before ignores the unknown field and
+/// would silently drop it.
+pub const BOT_TAKES: &str = "bot-takes-1";
 pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
@@ -284,7 +288,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 48] = [SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 49] = [SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

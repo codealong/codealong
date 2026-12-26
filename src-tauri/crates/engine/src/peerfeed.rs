@@ -838,8 +838,9 @@ pub fn bots_for_windows(short: &str, me: &str, cards: &[BotCard], lanes: &[Lane]
     cards.iter().map(|card| {
         let id = qualify(&card.id);
         let here = |l: &&Lane| l.device.as_ref().is_some_and(|d| d.short == short);
+        let worktree_lane = card.worktree.as_ref().and_then(|key| lanes.iter().find(|l| l.id == qualify(key)));
         let lane = lanes.iter().filter(here).find(|l| l.sessions.iter().any(|s| s.bot.as_ref().is_some_and(|b| b.id == id && b.current)))
-            .or_else(|| card.worktree.as_ref().and_then(|key| lanes.iter().find(|l| l.id == qualify(key))))
+            .or(worktree_lane)
             .or_else(|| lanes.iter().filter(here).find(|l| card.project.as_ref().map_or(l.starts_chats, |p| p == &l.project)));
         let mut status = card.status.clone();
         if let Some(line) = status.as_mut().filter(|s| !s.session.is_empty()) { line.session = history(&line.session); }
@@ -857,7 +858,7 @@ pub fn bots_for_windows(short: &str, me: &str, cards: &[BotCard], lanes: &[Lane]
         Item {
             bot, past, asks, carried: card.carried.iter().map(history).collect(), n: card.n, since: card.since, waiting: card.waiting as usize, starting: card.starting,
             face: card.face.clone(), status, next_at: card.next_at, problem: card.problem.clone(), said: card.said,
-            project: card.project.as_ref().map(|p| lane.map_or_else(|| p.clone(), |l| l.project.clone())), worktree: lane.map(|l| l.id.clone()).or_else(|| card.worktree.as_ref().map(qualify)),
+            project: card.project.as_ref().map(|p| worktree_lane.or(lane).map_or_else(|| p.clone(), |l| l.project.clone())), worktree: lane.map(|l| l.id.clone()).or_else(|| card.worktree.as_ref().map(qualify)),
             session: card.session.as_ref().map(qualify), kept: card.kept.as_ref().map(qualify), ..Default::default()
         }
     }).collect()

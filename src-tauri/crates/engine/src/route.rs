@@ -1700,8 +1700,33 @@ mod tests {
         bot_session.bot = Some(SessionBot { id: "@abc:b-1".into(), slug: "coord".into(), name: "Coordinator".into(), n: 4, current: true, ..Default::default() });
         let mut many: Vec<Session> = (0..ELSEWHERE_SESSIONS + 3).map(|i| session(&format!("@abc:c:{i}"), &format!("Session {i}"), Status::Idle, true, NOW - i as i64 * 60_000)).collect();
         many.push(bot_session);
-        let kept = kept_elsewhere(&[there("abc", true, "Acme", many)], NOW);
-        assert!(kept[0].sessions.iter().any(|s| s.key == "@abc:c:bot"), "stopped current linked bot does not expire");
+        // Verify through `peerfeed::bots_for_windows` that a linked bot whose current session still
+        // sits in Chats (Elsewhere) while its configured worktree is in Acme keeps `project = Acme`
+        // and is offered when routing in Acme.
+        let mut chats_lane = there("abc", true, ELSEWHERE, vec![{
+            let mut cs = session("@abc:c:chatbot", "Chat Coord", Status::Idle, true, stale);
+            cs.bot = Some(SessionBot { id: "@abc:b-3".into(), slug: "chat-coord".into(), name: "Chat Coord".into(), n: 1, current: true, ..Default::default() });
+            cs
+        }]);
+        chats_lane.id = "@abc:/chats".into();
+        chats_lane.starts_chats = true;
+        let acme_lane = there("abc", true, "Acme", vec![]);
+        let card = codealong_peer::bots::BotCard {
+            id: "b-3".into(),
+            slug: "chat-coord".into(),
+            name: "Chat Coord".into(),
+            takes: Some("Coordinates Acme from Chats.".into()),
+            project: Some("Acme".into()),
+            worktree: Some("/p/remote".into()),
+            session: Some("c:chatbot".into()),
+            ..Default::default()
+        };
+        let mut acme_worktree = acme_lane;
+        acme_worktree.id = "@abc:/p/remote".into();
+        let via_feed = crate::peerfeed::bots_for_windows("abc", "me", &[card], &[chats_lane.clone(), acme_worktree]);
+        assert_eq!(via_feed[0].project.as_deref(), Some("Acme"));
+        let kept_with_chats = kept_elsewhere(&[there("abc", true, "Acme", many), chats_lane], NOW);
+        assert!(kept_with_chats[0].sessions.iter().any(|s| s.key == "@abc:c:bot"), "stopped current linked bot does not expire");
 
         let online: HashSet<&str> = ["abc"].into_iter().collect();
         let linked_bots = kept_elsewhere_bots(
@@ -1712,6 +1737,7 @@ mod tests {
                     session: Some("@abc:c:bot".into()),
                     ..Default::default()
                 },
+                via_feed[0].clone(),
                 crate::bots::Item {
                     bot: crate::bots::Bot { id: "@off:b-2".into(), slug: "away".into(), name: "Away".into(), takes: "Offline".into(), ..Default::default() },
                     project: Some("Acme".into()),
@@ -1720,10 +1746,11 @@ mod tests {
             ],
             &online,
         );
-        assert_eq!(linked_bots.len(), 1);
+        assert_eq!(linked_bots.len(), 2);
         let cfg = crate::config::Config::default();
         let jev = crate::decisions::for_project(&cfg, None).unwrap();
-        let req = request_with_elsewhere(&board(), &kept, &linked_bots, &[], Some(&cfg), Some(&jev), "Acme", "tweak the button", &[], "m", NOW).unwrap();
+        let req = request_with_elsewhere(&board(), &kept_with_chats, &linked_bots, &[], Some(&cfg), Some(&jev), "Acme", "tweak the button", &[], "m", NOW).unwrap();
+        assert!(req.sessions.iter().any(|k| k == "@abc:c:chatbot"), "linked bot running in Chats with configured Acme worktree is offered in Acme");
         let idx = req.sessions.iter().position(|k| k == "@abc:c:bot").expect("exempt from ELSEWHERE_SESSIONS cap");
         let card = &req.body["state"]["sessions"][format!("s{}", idx + 1)];
         assert_eq!(card["what the bot is for"], "Small UI tweaks and follow-ups.");
