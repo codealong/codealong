@@ -3,6 +3,7 @@ import {
   availableBots,
   bareBotId,
   botAheadCount,
+  botParentRef,
   botRowWhy,
   canSendBot,
   composePromptRows,
@@ -12,6 +13,8 @@ import {
   projectDefaultBot,
   quickActiveKey,
   sendBotTargets,
+  startUnderNote,
+  startUnderTarget,
   withoutListedBotSessions,
 } from './quickBots';
 import { ALL_PROJECTS } from './quick';
@@ -297,5 +300,40 @@ describe('quickBots', () => {
     expect(availableBots(boardOk, devs).map((b) => b.id)).toEqual(['@noc:b-nc', '@nod:b-nd', '@mini:b-ok']);
     expect(findStandInBots(boardOk, devs, [], 'Acme', 'no').map((r) => r.bot.id)).toEqual(['@noc:b-nc', '@nod:b-nd']);
     expect(defaultBotProfiles(availableBots(boardOk, devs), devs, '').map((o) => o.id)).toEqual(['', 'b-nc', 'b-nd', 'b-ok']);
+  });
+
+  it('builds bot parent refs and resolves start-under-bot eligibility across Cases A–E', () => {
+    const localBot = bot({ id: 'b-1', name: 'Atlas' });
+    const miniBot = bot({ id: '@mini:b-2', name: 'Patrol' });
+    const lockedBot = bot({ id: '@noc:b-3', name: 'Locked' });
+    const devs = devices({
+      devices: [
+        { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-noc', short: 'noc', name: 'Locked Mac', color: 'amber', online: true, remoteControl: false, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-off', short: 'off', name: 'Studio', color: 'green', online: false, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+      ],
+    });
+    const normalLane = lane();
+    const chatLane = lane({ startsChats: true });
+
+    expect(botParentRef(localBot)).toBe('bot:b-1');
+    expect(botParentRef(miniBot)).toBe('@mini:bot:b-2');
+
+    // Case A (local+local), B (mini+mini), C (mini bot + local lane), D (local bot + mini lane) all eligible.
+    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toEqual({ bot: localBot, device: null });
+    expect(startUnderTarget(miniBot, devs, { deviceNow: 'mini', lane: normalLane, forTodos: 0, listen: false, appSelected: false })?.device?.short).toBe('mini');
+    expect(startUnderTarget(miniBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })?.device?.short).toBe('mini');
+    expect(startUnderTarget(localBot, devs, { deviceNow: 'mini', lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toEqual({ bot: localBot, device: null });
+
+    // Case E (mini bot + studio lane), locked linked Mac, and non-eligible starts (chat, todos, listen, app) return null.
+    expect(startUnderTarget(miniBot, devs, { deviceNow: 'studio', lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
+    expect(startUnderTarget(lockedBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
+    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: chatLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
+    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 1, listen: false, appSelected: false })).toBeNull();
+    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: true, appSelected: false })).toBeNull();
+    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: true })).toBeNull();
+
+    expect(startUnderNote(localBot, null)).toBe('Reports back to Atlas. ');
+    expect(startUnderNote(miniBot, devs.devices[0])).toBe('Reports back to Patrol on Mac mini. ');
   });
 });

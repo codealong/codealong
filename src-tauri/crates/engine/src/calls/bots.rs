@@ -197,6 +197,105 @@ pub(super) fn send_to_bot(c: &Ctx, id: String, text: String, now: bool) -> Resul
     Err(format!("There's no bot named {id} on this machine or any connected machine."))
 }
 
+/// Parses a bot parent reference from `StartSpec::from` (`bot:<id>` or `@<device>:bot:<id>`).
+fn parse_bot_parent(raw: &str) -> Option<(Option<String>, String)> {
+    let trimmed = raw.trim();
+    if let Some((device, own)) = crate::peerfeed::split_remote(trimmed) {
+        let bare = own.strip_prefix(crate::bots::PREFIX)?;
+        return (!bare.is_empty()).then(|| (Some(device.to_string()), bare.to_string()));
+    }
+    let bare = trimmed.strip_prefix(crate::bots::PREFIX)?;
+    (!bare.is_empty()).then(|| (None, bare.to_string()))
+}
+
+/// Starts a session from the quick panel, either standalone or as a reporting helper under a local
+/// or linked bot when `spec.from` names one with `spec.helper && spec.report`.
+pub(super) fn start_from_quick(c: &Ctx, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+    let started = if spec.helper && spec.report && spec.from.as_deref().and_then(parse_bot_parent).is_some() {
+        start_under_bot(c, spec.clone())?
+    } else {
+        actions::typed(actions::run(&c.engine, &c.peers, api::START, &spec.lane_id, actions::params::Start { spec: spec.clone() })?)?
+    };
+    if crate::peerfeed::split_remote(&spec.lane_id).is_none() {
+        crate::start::note(&c.engine, &spec);
+    }
+    Ok(started)
+}
+
+fn start_under_bot(c: &Ctx, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+    let cfg = config::current().map_err(words)?;
+    start_under_bot_with_cfg(c, &cfg, spec)
+}
+
+fn start_under_bot_with_cfg(c: &Ctx, cfg: &config::Config, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+    app_only(c, "Starting a session under a bot from the quick panel is for Codealong's windows: use `codealong start --helper --report` from the bot itself.")?;
+    let (mut bot_device, bare_id) = spec.from.as_deref().and_then(parse_bot_parent).ok_or("Missing target bot.")?;
+    let board = c.engine.board();
+    // If the bot moved to a linked Mac since the project config was written, follow its bare id.
+    if bot_device.is_none() && crate::bots::find_item(&board.bots, &bare_id).is_none() {
+        if let Some(remote) = c.peers.remote_bot_by_bare_id(&bare_id) {
+            if let Some((dev, own)) = crate::peerfeed::split_remote(&remote) {
+                bot_device = Some(dev.to_string());
+                let _ = own;
+            }
+        }
+    }
+    let lane_remote = crate::peerfeed::split_remote(&spec.lane_id).map(|(d, own)| (d.to_string(), own.to_string()));
+    let now = util::now_ms();
+    match (bot_device, lane_remote) {
+        // Case A: local bot + local lane.
+        (None, None) => {
+            let item = crate::bots::check_start_under(&board, cfg, &bare_id, &spec.account, now)?;
+            let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).map(|l| l.callsign.clone()).unwrap_or_default();
+            let run_spec = crate::start::StartSpec { from: Some(format!("bot:{}", item.bot.id)), helper: true, report: true, ..spec };
+            let author = crate::acp::QueueAuthor::from_sender(&crate::send::Sender::You);
+            let started = crate::start::start_here_as(&c.engine, &run_spec, author, None).map_err(words)?;
+            if let Some(ref key) = started.key {
+                let _ = crate::bots::queue_started_under(&config::support_dir(), &item.bot.id, key, &lane_label, Some(key), None);
+            }
+            Ok(started)
+        }
+        // Case B: linked bot + lane on that same linked Mac.
+        (Some(bot_dev), Some((lane_dev, own_lane))) if bot_dev == lane_dev => {
+            let remote_spec = crate::start::StartSpec { lane_id: own_lane, todos: Vec::new(), from: None, helper: true, report: true, ..spec };
+            actions::linked::remote_start_helper(c, &bot_dev, bare_id, None, remote_spec)
+        }
+        // Case C: linked bot on Mac B + local lane on Mac A.
+        (Some(bot_dev), None) => {
+            if crate::boundary::group_of(cfg, &spec.account).is_some() {
+                return Err("A helper in a boundary stays on its own machine.".into());
+            }
+            let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or("That worktree just changed. Try again.")?.callsign.clone();
+            let ticket = crate::start::new_session_id();
+            actions::linked::remote_register_helper(c, &bot_dev, bare_id.clone(), ticket.clone(), lane_label)?;
+            let owner = crate::peerfeed::remote_key(&bot_dev, &format!("bot:{bare_id}"));
+            let run_spec = crate::start::StartSpec { from: Some(format!("{owner}#{ticket}")), helper: true, report: true, ..spec };
+            let author = crate::acp::QueueAuthor::from_sender(&crate::send::Sender::You);
+            crate::start::start_here_as(&c.engine, &run_spec, author, None).map_err(words)
+        }
+        // Case D: local bot on Mac A + remote lane on Mac B.
+        (None, Some((lane_dev, own_lane))) => {
+            let (b, archived) = c.engine.snapshot();
+            let item = crate::bots::find_item(&b.bots, &bare_id).ok_or_else(|| format!("There's no bot named {bare_id}."))?;
+            crate::bots::available(&item.bot).map_err(words)?;
+            let reader = actions::boundary_reader_for(cfg, &b, &archived, &actions::From::Device);
+            if reader.as_ref().is_some_and(|r| crate::bots::kept_out(cfg, r, item)) {
+                return Err("This bot works inside a boundary and can't take helpers on another machine.".into());
+            }
+            let ticket = crate::start::new_session_id();
+            let owner = format!("bot:{}", item.bot.id);
+            let session = item.session.as_deref().or(item.kept.as_deref()).unwrap_or("");
+            crate::delegation::register(&ticket, &lane_dev, &owner, session)?;
+            let remote_spec = crate::start::StartSpec { lane_id: own_lane, todos: Vec::new(), from: None, helper: true, report: true, ..spec };
+            let started = actions::linked::remote_start_helper(c, &lane_dev, item.bot.id.clone(), Some(ticket.clone()), remote_spec)?;
+            let _ = crate::bots::queue_started_under(&config::support_dir(), &item.bot.id, started.key.as_deref().unwrap_or(&ticket), &lane_dev, started.key.as_deref(), Some(&lane_dev));
+            Ok(started)
+        }
+        // Case E: bot on Mac B, lane on Mac C.
+        (Some(_), Some(_)) => Err("Start under a bot on its own machine or this machine (or switch to On its own).".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +321,9 @@ mod tests {
         assert_eq!(normalize_bot_id("bot:b-1"), "b-1");
         assert_eq!(normalize_bot_id("@mini:b-1"), "@mini:b-1");
         assert_eq!(normalize_bot_id("@mini:bot:b-1"), "@mini:b-1");
+        assert_eq!(parse_bot_parent("bot:b-1"), Some((None, "b-1".into())));
+        assert_eq!(parse_bot_parent("@mini:bot:b-1"), Some((Some("mini".into()), "b-1".into())));
+        assert_eq!(parse_bot_parent("claude:a:1"), None);
     }
 
     #[test]
@@ -271,5 +373,54 @@ mod tests {
         };
         let err = send_to_bot(&ctx, "b-1".into(), "!git status".into(), false).unwrap_err();
         assert!(err.contains("`!` command"), "{err}");
+    }
+
+    #[test]
+    fn start_under_bot_enforces_window_caller_boundaries_and_machine_topology() {
+        let mut cfg = crate::config::Config::default();
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "corp".into(), accounts: vec!["corp-claude".into()], require_commercial: false, decisions: None, emblems: None });
+        let archived_bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-arch".into(), slug: "arch".into(), name: "Archived".into(), archived_at: Some(10), ..Default::default() },
+            ..Default::default()
+        };
+        let board = Board { lanes: vec![crate::fixtures::lane("/p/api", vec![])], bots: vec![archived_bot], ..Default::default() };
+        let spec = crate::start::StartSpec {
+            lane_id: "/p/api".into(),
+            account: "corp-claude".into(),
+            place: crate::start::Place::Background,
+            prompt: "Tweak button".into(),
+            model: None,
+            effort: None,
+            worktree: false,
+            todos: vec![],
+            from: Some("bot:b-arch".into()),
+            helper: true,
+            report: true,
+        };
+        // Non-window callers cannot use the quick-panel start-under-bot path.
+        let cmd_ctx = Ctx {
+            engine: crate::engine::Handle::over(board.clone()),
+            peers: peers::Peers::for_tests(),
+            reviews: Default::default(),
+            caller: crate::calls::Caller::Agent("claude:a:1".into()),
+        };
+        assert!(start_under_bot(&cmd_ctx, spec.clone()).unwrap_err().contains("Codealong's windows"));
+
+        let user_ctx = Ctx { caller: crate::calls::Caller::User, ..cmd_ctx };
+        // Case E (two distinct remote devices) is refused clearly.
+        let case_e = crate::start::StartSpec { lane_id: "@studio:/p/api".into(), from: Some("@mini:bot:b-1".into()), ..spec.clone() };
+        assert!(start_under_bot(&user_ctx, case_e).unwrap_err().contains("On its own"));
+
+        // Case C refuses when local lane is missing (without needing a connected peer) or account is in a boundary.
+        let missing_lane = crate::start::StartSpec { lane_id: "/p/missing".into(), account: "personal".into(), from: Some("@mini:bot:b-1".into()), ..spec.clone() };
+        let err = start_under_bot_with_cfg(&user_ctx, &cfg, missing_lane).unwrap_err();
+        assert!(err.contains("worktree"), "{err}");
+        let boundary_c = crate::start::StartSpec { from: Some("@mini:bot:b-1".into()), ..spec.clone() };
+        let err = start_under_bot_with_cfg(&user_ctx, &cfg, boundary_c).unwrap_err();
+        assert!(err.contains("boundary"), "{err}");
+
+        // Case A refuses archived bot.
+        let err = start_under_bot_with_cfg(&user_ctx, &cfg, spec).unwrap_err();
+        assert!(err.contains("archived"), "{err}");
     }
 }

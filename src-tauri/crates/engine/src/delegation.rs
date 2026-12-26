@@ -44,7 +44,11 @@ type Receipts = BTreeMap<String, Receipt>;
 const WHAT: &str = "helpers started on linked machines";
 
 fn change(f: impl FnOnce(&mut Receipts) -> bool) -> Result<Receipts, String> {
-    store::change(&config::support_dir().join("remote-helpers.json"), WHAT, f).map_err(util::words)
+    change_in(&config::support_dir(), f)
+}
+
+fn change_in(support: &std::path::Path, f: impl FnOnce(&mut Receipts) -> bool) -> Result<Receipts, String> {
+    store::change(&support.join("remote-helpers.json"), WHAT, f).map_err(util::words)
 }
 
 fn load() -> Result<Receipts, String> {
@@ -57,8 +61,12 @@ pub(crate) fn confirms(ticket: &str, device: &str, parent: &str) -> Result<bool,
 }
 
 pub fn register(ticket: &str, device: &str, owner: &str, session: &str) -> Result<(), String> {
+    register_in(&config::support_dir(), ticket, device, owner, session)
+}
+
+pub(crate) fn register_in(support: &std::path::Path, ticket: &str, device: &str, owner: &str, session: &str) -> Result<(), String> {
     let at = util::now_ms();
-    change(|all| {
+    change_in(support, |all| {
         all.retain(|_, r| at - r.at < 90 * util::DAY_MS);
         all.insert(ticket.into(), Receipt { device: device.into(), owner: owner.into(), session: session.into(), at, last: BTreeMap::new() });
         true

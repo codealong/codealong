@@ -1113,7 +1113,7 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
     let lane = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or_else(|| anyhow!("That worktree just changed. Try again."))?;
     let account = cfg.accounts.iter().find(|a| a.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
     account.ensure_on()?;
-    check_start_exhausted(board, cfg, spec, now_ms())?;
+    check_start_exhausted(board, cfg, spec, author, now_ms())?;
     let offered = ordered_places(account, &home());
     if !offered.as_ref().is_ok_and(|ps| ps.contains(&spec.place)) {
         bail!(offered.err().unwrap_or_else(|| format!("{} can't start a session there.", account.name)));
@@ -1127,11 +1127,12 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
     Ok(Launched { started: Started { message: with_instead(started.message, instead), ..started }, in_terminal, place, named })
 }
 
-/// Refuses an agent's start (`spec.from.is_some()`) when the resolved account is currently at an
-/// active usage-limit refusal for the model it would run on (exhausted.rs). Human starts
-/// (`spec.from.is_none()`, from Codealong's windows or a person's own terminal) are never gated.
-fn check_start_exhausted(board: &Board, cfg: &Config, spec: &StartSpec, now: i64) -> Result<()> {
-    if spec.from.is_none() {
+/// Refuses an agent's start (`spec.from.is_some()` and not user-authored) when the resolved
+/// account is currently at an active usage-limit refusal for the model it would run on
+/// (exhausted.rs). Human starts (from Codealong's windows, including quick-panel starts under a
+/// bot, or a person's own terminal) are never gated.
+fn check_start_exhausted(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, now: i64) -> Result<()> {
+    if spec.from.is_none() || author == Some(crate::acp::QueueAuthor::User) {
         return Ok(());
     }
     if let Some(out) = crate::exhausted::check(board, cfg, &spec.account, spec.model.as_deref(), now) {
@@ -3794,10 +3795,12 @@ accounts = ["work"]
         let s = Session { account: "claude-work".into(), status: crate::model::Status::Error, last_activity: now - 60_000, limit: Some(lim), ..crate::fixtures::session("claude:claude-work:s1") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Board::default() };
         let agent_spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "hi".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:boss".into()), helper: true, report: true };
-        let err = check_start_exhausted(&board, &cfg, &agent_spec, now).unwrap_err().to_string();
+        let err = check_start_exhausted(&board, &cfg, &agent_spec, Some(crate::acp::QueueAuthor::Agent), now).unwrap_err().to_string();
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
+        let under_bot = StartSpec { from: Some("bot:b-1".into()), ..agent_spec.clone() };
+        assert!(check_start_exhausted(&board, &cfg, &under_bot, Some(crate::acp::QueueAuthor::User), now).is_ok());
         let human_spec = StartSpec { from: None, helper: false, report: false, ..agent_spec };
-        assert!(check_start_exhausted(&board, &cfg, &human_spec, now).is_ok());
+        assert!(check_start_exhausted(&board, &cfg, &human_spec, Some(crate::acp::QueueAuthor::User), now).is_ok());
     }
 
     #[test]

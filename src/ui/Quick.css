@@ -428,6 +428,13 @@ html.is-quick body {
   width: 20px;
   height: 20px;
 }
+.ca-quick-under {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
 .ca-quick-sure {
   flex: none;
   min-width: 34px;
@@ -627,6 +634,12 @@ html.is-quick body {
 .ca-quick-chip:disabled {
   color: var(--ink-3);
   cursor: default;
+}
+.ca-quick-under-chip {
+  max-width: 190px;
+}
+.ca-quick-under-chip.is-standalone {
+  color: var(--ink-3);
 }
 /* The agent, with where it runs, at the right of the bar. */
 .ca-quick-agent {

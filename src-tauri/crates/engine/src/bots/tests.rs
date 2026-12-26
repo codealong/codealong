@@ -1127,3 +1127,30 @@ fn a_bots_ask_for_its_helpers_names_only_its_own_and_tells_it_they_get_your_answ
     assert!(sent.text.ends_with("Codealong passes this answer on to [claude:claude:paid](codealong://session/claude:claude:paid), [claude:claude:nested](codealong://session/claude:claude:nested) as your user's own words: don't send it to them again."), "{}", sent.text);
     assert!(open_ask_in(&dir, "b-1", Some(&asked.id), 0).is_none(), "answered");
 }
+
+#[test]
+fn start_under_validates_boundaries_and_queues_non_waking_notice() {
+    let dir = support("start-under-bot");
+    let mut cfg = atlas();
+    cfg.accounts.push(crate::config::AccountCfg { name: "corp".into(), ..cfg.accounts[0].clone() });
+    cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, decisions: None, emblems: None });
+    let active = crate::bots::Item { bot: Bot { account: "atlas".into(), ..bot("b-1", "coord") }, ..Default::default() };
+    let archived = crate::bots::Item { bot: Bot { archived_at: Some(100), ..bot("b-2", "old") }, ..Default::default() };
+    let board = Board { bots: vec![active, archived], ..Board::default() };
+
+    assert!(check_start_under(&board, &cfg, "b-1", "atlas", 200).is_ok());
+    assert!(check_start_under(&board, &cfg, "missing", "atlas", 200).is_err());
+    assert!(check_start_under(&board, &cfg, "b-2", "atlas", 200).unwrap_err().contains("archived"));
+    assert!(check_start_under(&board, &cfg, "b-1", "corp", 200).unwrap_err().contains("boundary"));
+
+    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None).unwrap();
+    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None).unwrap();
+    queue_started_under(&dir, "b-1", "ticket:abc", "api", None, Some("mini")).unwrap();
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    assert!(runs.fired.is_empty(), "must not wake the bot on start");
+    let notices = &runs.of["b-1"].next_wake;
+    assert_eq!(notices.len(), 2);
+    assert!(notices[0].text.contains("codealong://session/claude:atlas:h1"));
+    assert!(notices[0].text.contains("in api (main)"));
+    assert!(notices[1].text.contains("in api on mini"));
+}

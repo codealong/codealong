@@ -1322,12 +1322,11 @@ calls! {
     }
 
     /// A start from the quick panel, kept for how your past starts weigh a new one (starts.rs).
+    /// When `spec.from` names a local or linked bot (`bot:<id>` or `@<device>:bot:<id>`) with
+    /// `spec.helper && spec.report`, starts a reporting helper under that bot instead of a standalone
+    /// session and queues a non-waking notice on the bot.
     fn start_from_quick(c, spec: start::StartSpec) -> Result<start::Started, String> {
-        let started = actions::typed(actions::run(&c.engine, &c.peers, api::START, &spec.lane_id, actions::params::Start { spec: spec.clone() })?)?;
-        if crate::peerfeed::split_remote(&spec.lane_id).is_none() {
-            start::note(&c.engine, &spec);
-        }
-        Ok(started)
+        bots::start_from_quick(c, spec)
     }
 
     /// Moves or hands off a session to another account (`handoff::execute`), or, with `lane`, to

@@ -12,6 +12,7 @@ import { sessionHomes } from '../lanes';
 import { showsStart } from '../newSession';
 import { openWhere, where } from '../open';
 import type { TodoRow } from '../quick';
+import { botParentRef } from '../quickBots';
 import { errorText } from '../report';
 import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
@@ -67,6 +68,7 @@ export interface QuickActionsArgs {
   skillNow: SkillRow | null;
   forTodos: Todo[];
   todoIds: string[];
+  startUnder: BotItem | null;
   improve: { shots: Attachment[] } | null;
   withShots: (words: string) => string;
   deviceInfo: DeviceView | null;
@@ -94,6 +96,11 @@ function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
   else if (sg.kind === 'look') acts.lookAt(sg.teammate);
   else if (sg.kind === 'start') acts.start({ lane: sg.lane, newWorktree: sg.newWorktree, agent: sg.agent, only: sg.needs?.accounts });
   else acts.saveTodo(sg.lane);
+}
+
+/** Helper fields added to `StartSpec` when the bottom start row starts under a coordinator bot. */
+function startUnderFields(over: unknown, startUnder: BotItem | null): Partial<StartSpec> {
+  return !over && startUnder ? { from: botParentRef(startUnder), helper: true, report: true } : {};
 }
 
 export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>, picks: ReturnType<typeof useStartPicks>) {
@@ -141,6 +148,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     skillNow,
     forTodos,
     todoIds,
+    startUnder,
     improve,
     withShots,
     deviceInfo,
@@ -317,7 +325,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const base = skillNow && harness && !over ? writtenFor(text, [skillNow.skill], harness) : text;
     const written = withAttachments(base, attached);
     const prompt = over?.prompt ?? withShots(written);
-    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id) };
+    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder) };
     if (!over) noteDone({ kind: 'start', target: whereLane.id, newWorktree: newTree }, 'start-row');
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
     const shows = !!prompt.trim() && showsStart(targetPlace, showOn, flip);

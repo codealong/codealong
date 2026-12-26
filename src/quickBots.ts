@@ -37,6 +37,33 @@ export function bareBotId(id: string): string {
   return own.startsWith('bot:') ? own.slice(4) : own;
 }
 
+/** Parent reference placed in `StartSpec.from` when starting a reporting helper under `bot`
+ *  (`bot:<id>` for a local bot, `@<device>:bot:<id>` for a linked bot). */
+export function botParentRef(bot: Pick<BotItem, 'id'>): string {
+  const short = shortOf(bot.id);
+  const bare = bareBotId(bot.id);
+  return short ? `@${short}:bot:${bare}` : `bot:${bare}`;
+}
+
+/** Resolves whether `⌘⏎` can start a reporting helper under `bot` (Cases A–D: local+local, same
+ *  linked Mac, or either one local; skips incompatible 3-machine hops, general chats, todos,
+ *  listening, and external app handoffs). */
+export function startUnderTarget(
+  bot: BotItem | null,
+  devices: DevicesView | null | undefined,
+  opts: { deviceNow: string | null; lane: Lane | null; forTodos: number; listen: boolean; appSelected: boolean },
+): { bot: BotItem; device: DeviceView | null } | null {
+  if (!bot || !canSendBot(bot, devices) || opts.listen || !opts.lane || opts.lane.startsChats || opts.forTodos > 0 || opts.appSelected) return null;
+  const botShort = shortOf(bot.id);
+  if (botShort && opts.deviceNow && botShort !== opts.deviceNow) return null;
+  return { bot, device: botDevice(bot, devices) };
+}
+
+/** Note prepended to the start row's subtitle when `⌘⏎` starts a reporting helper under `bot`. */
+export function startUnderNote(bot: Pick<BotItem, 'name'>, device: DeviceView | null): string {
+  return `Reports back to ${bot.name}${device ? ` on ${deviceLabel(device.name)}` : ''}. `;
+}
+
 /** The linked device `bot` runs on, or null when it runs on this machine. */
 export function botDevice(bot: Pick<BotItem, 'id'>, devices: DevicesView | null | undefined): DeviceView | null {
   const short = shortOf(bot.id);

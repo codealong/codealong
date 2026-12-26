@@ -110,7 +110,7 @@ impl Inner {
         // An agent return address is always relative to the authenticated connection.
         let mut params = params;
         // So is the Mac whose ear a listening hears with (farear.rs): the one asking.
-        if matches!(method, codealong_peer::api::BOT_HOME | codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE | codealong_peer::api::SESSION_LISTEN | codealong_peer::api::EAR_START | codealong_peer::api::EAR_STOP) {
+        if matches!(method, codealong_peer::api::BOT_HOME | codealong_peer::api::BOT_DESKTOP | codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE | codealong_peer::api::SESSION_LISTEN | codealong_peer::api::EAR_START | codealong_peer::api::EAR_STOP) {
             let object = params.as_object_mut().ok_or("Missing agent request.")?;
             object.insert("device".into(), Value::String(short_of(from).to_string()));
         }
