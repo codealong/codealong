@@ -1132,13 +1132,14 @@ mod tests {
         }
         const UTILITY: i32 = 20;
         let background = libc::qos_class_t::QOS_CLASS_BACKGROUND;
-        // Its priority as the scheduler has it now; None once it has ended. The background class is
-        // 4, and the one above it 20, which is as high as any thread goes where the whole process
-        // is held to that class, as CI's are.
+        // The priority its class gives it, and a raise; None once it has ended. The background class
+        // is 4, and the one above it 20, which is as high as any thread goes where the whole process
+        // is held to that class, as CI's are. Not `pth_curpri`, what the scheduler has it at this
+        // instant: that's 0 for any thread that has just yielded, and other tests' threads do.
         let priority = |t: libc::mach_port_t| unsafe {
             let mut info: libc::thread_extended_info = std::mem::zeroed();
             let mut n = libc::THREAD_EXTENDED_INFO_COUNT;
-            (libc::thread_info(t, libc::THREAD_EXTENDED_INFO as u32, (&raw mut info).cast(), &mut n) == libc::KERN_SUCCESS).then_some(info.pth_curpri)
+            (libc::thread_info(t, libc::THREAD_EXTENDED_INFO as u32, (&raw mut info).cast(), &mut n) == libc::KERN_SUCCESS).then_some(info.pth_priority)
         };
 
         let (ready, is_ready) = std::sync::mpsc::channel();
