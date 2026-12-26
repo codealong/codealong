@@ -5,6 +5,8 @@
 // (`showBotSession`), through its menu's Show the session or a turn's In the session.
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { Ahead } from './aheadModel';
+import { botStepId, type Found } from './inRecord';
 import { saidOnCall } from './listening';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
 import { shortOf } from './devices';
@@ -186,6 +188,65 @@ export function botRows(logged: readonly BotEntry[]): BotRow[] {
     }
   }
   return rows;
+}
+
+/** An item rendered in a bot's conversation: a logged row or an optimistic send not yet read back. */
+export type BotPlaced = { kind: 'row'; row: BotRow } | { kind: 'sent'; send: Ahead };
+
+/** When `r` begins in the conversation's timeline. */
+export function botRowAt(r: BotRow): number {
+  return r.kind === 'quiet' || r.kind === 'updates' ? r.entries[0].at : r.entry.at;
+}
+
+/** Where an optimistic send `a` sits in the timeline: its local send time, floored by any session
+ *  activity already seen when it was sent (`afterAt`, on the session's device clock) so remote
+ *  clock skew ahead never places a new message above the reply it answered. */
+function sendPlaceAt(a: Ahead): number {
+  const after = a.change.kind === 'send' ? (a.change.afterAt ?? 0) : 0;
+  return Math.max(a.at, after);
+}
+
+/** Context for matching logged `you` rows back to this window's own local send times. */
+export interface BotSendOrder {
+  /** Every optimistic send for this session, used with `found` on the render before `delivered` runs. */
+  allSends?: readonly Ahead[];
+  /** Matches returned by `inBotConversation` on this render. */
+  found?: readonly Found[];
+  /** Local send time previously recorded for a claimed step id (`ahead.ts` `sentAt`). */
+  claimedAt?: (step: string) => number | undefined;
+}
+
+/**
+ * `rows` with optimistic `sends` placed in chronological order among them, each before the first
+ * row that came strictly after it. `order`, when provided, supplies the local send time for a
+ * `you` row read back from this window's own send so a remote device's clock being behind doesn't
+ * put a later message ahead of an earlier optimistic send.
+ */
+export function placeBotSends(rows: readonly BotRow[], sends: readonly Ahead[], order?: BotSendOrder): BotPlaced[] {
+  if (sends.length === 0) return rows.map((row) => ({ kind: 'row', row }));
+  const foundAt = new Map<string, number>();
+  if (order?.found?.length && order.allSends?.length) {
+    const byId = new Map(order.allSends.map((a) => [a.id, a.at]));
+    for (const f of order.found) {
+      const at = f.as ? byId.get(f.id) : undefined;
+      if (f.as && at !== undefined) foundAt.set(f.as, at);
+    }
+  }
+  const ordered = [...sends].sort((a, b) => sendPlaceAt(a) - sendPlaceAt(b) || a.at - b.at);
+  const out: BotPlaced[] = [];
+  let i = 0;
+  for (const row of rows) {
+    const step = row.kind === 'you' ? botStepId(row.entry.at) : null;
+    const localAt = step ? (foundAt.get(step) ?? order?.claimedAt?.(step) ?? 0) : 0;
+    const at = Math.max(botRowAt(row), localAt);
+    while (i < ordered.length && sendPlaceAt(ordered[i]) < at) {
+      out.push({ kind: 'sent', send: ordered[i] });
+      i += 1;
+    }
+    out.push({ kind: 'row', row });
+  }
+  for (; i < ordered.length; i += 1) out.push({ kind: 'sent', send: ordered[i] });
+  return out;
 }
 
 /** What you wrote, as a conversation's row draws it (ThreadRows.tsx `Said`): a command you ran in

@@ -84,6 +84,10 @@ export type Change =
        *  prompt, so the session has it once the engine says it went: the words of a No, or what
        *  you answered its questions, which its thread shows as it shows your answers. */
       given?: 'words' | { answers: Answers; questions: Question[] };
+      /** Latest session activity seen before this send (on the session's device clock), so an
+       *  optimistic row placed in time order stays below earlier entries even when that device's
+       *  clock is ahead of this Mac's. */
+      afterAt?: number;
     };
 
 export interface Ahead {

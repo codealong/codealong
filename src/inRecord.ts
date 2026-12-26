@@ -127,14 +127,18 @@ export function inRecord(sends: readonly Ahead[], items: readonly TranscriptItem
   return readBack(sends, steps, claimed, true);
 }
 
+/** The step id a bot conversation entry at `at` is claimed under (`inBotConversation`). */
+export const botStepId = (at: number) => `bot:${at}`;
+
 /** What of `sends` a bot's conversation has as `you`: noted as it's sent, in the words it was sent
  *  in, so only by those. Not your answers to its asks, which go through `bot_answer` rather than
- *  the reply box. */
+ *  the reply box. Only closing replies (`!e.along`) count as `agent` steps that let an unmatched
+ *  send go, so mid-turn progress updates never hide a queued message still waiting to be logged. */
 export function inBotConversation(sends: readonly Ahead[], entries: readonly BotEntry[], claimed: (step: string) => boolean = () => false): { showing: Ahead[]; found: Found[] } {
   if (sends.length === 0) return NONE;
   const steps = entries.flatMap((e): Step[] => {
-    const kind = e.kind === 'you' ? (e.replyTo ? null : 'prompt') : e.kind === 'reply' ? 'agent' : null;
-    return kind ? [{ id: `bot:${e.at}`, at: e.at, kind, says: [e.text ?? ''] }] : [];
+    const kind = e.kind === 'you' ? (e.replyTo ? null : 'prompt') : e.kind === 'reply' && !e.along ? 'agent' : null;
+    return kind ? [{ id: botStepId(e.at), at: e.at, kind, says: [e.text ?? ''] }] : [];
   });
   return readBack(sends, steps, claimed, false);
 }

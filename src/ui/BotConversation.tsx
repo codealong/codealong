@@ -10,10 +10,10 @@
 // for its turn show below with Send now, Edit and Remove (QueuedMessages.tsx).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { claimedIn, delivered } from '../ahead';
+import { claimedIn, delivered, sentAt } from '../ahead';
 import { earlierWords, type Away } from '../away';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutLinks, answersYou, BOT_PAGE, botRows, landingWords, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
+import { aboutLinks, answersYou, BOT_PAGE, botRows, landingWords, placeBotSends, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { shortOf } from '../devices';
@@ -181,6 +181,10 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
     shownSends.current = yours;
   }, [yours, toEnd]);
   const rows = useMemo(() => botRows(entries), [entries]);
+  const placed = useMemo(
+    () => (session ? placeBotSends(rows, showing, { allSends: queue.sends, found, claimedAt: (step) => sentAt(session.key, step) }) : placeBotSends(rows, [])),
+    [rows, showing, found, queue.sends, session],
+  );
   const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
   // A turn of its session now shows in its record, found by its words; one of another session's
@@ -205,12 +209,15 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
         {!!mine && mine.start > 0 && <Earlier away={away} onRead={readEarlier} />}
         {failed && <Unread failed={failed} away={away} session={session} shown={!!mine} now={now} />}
         {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
-        {rows.map((r) => (
-          <ImagesFrom.Provider key={rowKey(r)} value={saidOn(bot, ('entries' in r ? r.entries[0] : r.entry).session)}>
-            <Row row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
-          </ImagesFrom.Provider>
-        ))}
-        {session && showing.map((a) => sentRow(a, { now, sessionKey: session.key, onOpen: session.hosted ? undefined : onOpen }))}
+        {placed.map((p) =>
+          p.kind === 'sent' ? (
+            sentRow(p.send, { now, sessionKey: session!.key, onOpen: session!.hosted ? undefined : onOpen })
+          ) : (
+            <ImagesFrom.Provider key={rowKey(p.row)} value={saidOn(bot, ('entries' in p.row ? p.row.entries[0] : p.row.entry).session)}>
+              <Row row={p.row} bot={bot} now={now} away={isAway} inSession={inSession} />
+            </ImagesFrom.Provider>
+          ),
+        )}
         {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
         {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
         {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}

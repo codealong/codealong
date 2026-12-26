@@ -4,9 +4,10 @@ import { act, engine, mountHook, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { botAskDraftKey, botAskUiOf, botViewOf, selectBotAsk, showBotConversation, showBotSession } from '../botConversation';
+import { dismiss, sendAhead } from '../ahead';
 import { readDraft, writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
-import type { BotItem, QueuedMessage } from '../types';
+import type { BotEntry, BotItem, QueuedMessage } from '../types';
 import type { FindAsk } from './ThreadFind';
 import { BotConversation, useBotPanel } from './BotConversation';
 
@@ -410,6 +411,50 @@ describe('a bot’s session’s panel', () => {
     act(() => alert!.querySelector<HTMLButtonElement>('button[aria-label="Stop showing this"]')!.click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
 
+    act(() => root.unmount());
+  });
+
+  it('renders an earlier optimistic Sent message above a later message that already landed in the conversation', async () => {
+    const t0 = Date.now();
+    const busy = { ...s, key: 'claude:claude:bot-order-test', status: 'working' as const, lastActivity: t0 - 5_000, lastPromptAt: t0 - 5_000 };
+    const orderBot = { ...bot, id: 'b-order', said: t0 } as unknown as BotItem;
+    let conv: { start: number; entries: BotEntry[] } = {
+      start: 0,
+      entries: [{ kind: 'reply', at: t0 - 10_000, from: t0 - 20_000, session: busy.key, n: 3, text: 'Everything is published.' }],
+    };
+    engine.answer('bot_conversation', () => conv);
+    engine.answer('send_to_session', () => ({ message: 'Sent.', opened: false, fellBack: false, uncertain: false, toBot: false }));
+
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: orderBot, session: busy, now: t0, onShowSession: () => {} })));
+    await settle();
+
+    // Send Message 1 first, then Message 2; suppose Message 2 lands in conversation.jsonl before Message 1.
+    await act(async () => {
+      await sendAhead(busy, 'First message about floorplans');
+    });
+    const t2 = Date.now() + 50;
+    await act(async () => {
+      await sendAhead(busy, 'Second message about fun spaces');
+    });
+    conv = {
+      start: 0,
+      entries: [...conv.entries, { kind: 'you', at: t2, session: busy.key, n: 3, text: 'Second message about fun spaces' }],
+    };
+    act(() => root.render(createElement(BotConversation, { bot: { ...orderBot, said: t2 } as unknown as BotItem, session: busy, now: t2 + 100, onShowSession: () => {} })));
+    await settle();
+
+    const bubbles = [...host.querySelectorAll('.ca-thread-said.is-you')].map((el) => el.textContent ?? '');
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0]).toContain('First message about floorplans');
+    expect(bubbles[0]).toContain('Sent');
+    expect(bubbles[1]).toContain('Second message about fun spaces');
+    expect(bubbles[1]).not.toContain('Sent');
+
+    // Clean up optimistic send left in module-level `ahead` store.
+    const aheadId = host.querySelector('.ca-thread-said.is-ahead')?.getAttribute('data-prompt')?.replace(/^ahead:/, '');
+    if (aheadId) act(() => dismiss(aheadId));
     act(() => root.unmount());
   });
 });
