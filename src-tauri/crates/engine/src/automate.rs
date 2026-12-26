@@ -66,11 +66,22 @@ pub fn in_turn(s: &Session) -> bool {
     s.status == Status::Working || (s.status == Status::Needs && !s.asks)
 }
 
+/// The longest a wake loop sleeps at once. A thread's sleep stands still while the machine is
+/// asleep, so a wait slept whole would end as much too late as the machine slept.
+const NAP_MS: i64 = 60_000;
+
+/// How long to sleep at `now` on the way to `at`; none once it has come.
+fn nap(at: i64, now: i64) -> Option<Duration> {
+    (now < at).then(|| Duration::from_millis((at - now).min(NAP_MS) as u64))
+}
+
 /// Runs a named background wake loop through `throttle::background`: sleeps until `first_at`,
 /// invokes `on_wake(at)`, and repeats while it returns a next wake timestamp.
 pub fn spawn_wake_loop(name: &'static str, mut at: i64, mut on_wake: impl FnMut(i64) -> Option<i64> + Send + 'static) {
     spawn_worker(name, move || loop {
-        std::thread::sleep(Duration::from_millis((at - crate::util::now_ms()).max(0) as u64));
+        while let Some(wait) = nap(at, crate::util::now_ms()) {
+            std::thread::sleep(wait);
+        }
         let Some(next) = on_wake(at) else { return };
         at = next;
     });
@@ -157,6 +168,20 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The clock goes on while the machine is asleep, and a thread's sleep doesn't.
+    #[test]
+    fn a_wake_comes_on_time_though_the_machine_slept_on_the_way() {
+        const HOUR: i64 = 60 * 60_000;
+        let mut now = 0;
+        // Asleep for 9 of the 10 hours, a moment into the first nap.
+        now += 9 * HOUR + nap(10 * HOUR, now).unwrap().as_millis() as i64;
+        while let Some(wait) = nap(10 * HOUR, now) {
+            now += wait.as_millis() as i64;
+        }
+        assert_eq!(now, 10 * HOUR);
+        assert_eq!(nap(HOUR, 2 * HOUR), None, "one whose time came while it was asleep is woken for at once");
+    }
 
     #[test]
     fn copy_tracker_follows_and_prunes_after_window() {
