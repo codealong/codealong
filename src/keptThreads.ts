@@ -45,9 +45,10 @@ export function forgetKept(): void {
 }
 
 export const keptBot = (id: string): BotShown | null => bots.get(id) ?? null;
-export const keepBot = (shown: BotShown): void => {
-  if (shown.entries.length <= MOST) keepIn(bots, shown.bot, shown);
-};
+export function keepBot(shown: BotShown): void {
+  const past = shown.entries.length <= MOST ? 0 : shown.entries.length - END;
+  keepIn(bots, shown.bot, past === 0 ? shown : { ...shown, start: shown.start + past, entries: shown.entries.slice(past) });
+}
 
 export const NOTHING_KEPT: KeptThread = { items: [], before: null, whole: false };
 

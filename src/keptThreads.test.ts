@@ -49,5 +49,8 @@ describe('the conversations a window keeps', () => {
     expect(keptBot('b-1')).toBeNull();
     keepBot(shown);
     expect(keptBot('b-1')).toBe(shown);
+    // The end of a long one, by where in it that is.
+    keepBot({ ...shown, entries: Array.from({ length: 700 }, (_, at) => ({ kind: 'you' as const, at, text: '' })) });
+    expect([keptBot('b-1')?.start, keptBot('b-1')?.entries.length, keptBot('b-1')?.entries[0].at]).toEqual([504, 200, 500]);
   });
 });

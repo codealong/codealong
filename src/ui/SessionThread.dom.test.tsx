@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { lane, session } from '../testing/fixtures';
 import { boardView, BY_CODEALONG, observe, type Ahead } from '../ahead';
 import type { Session, TranscriptItem, TranscriptPage } from '../types';
-import { SessionThread } from './SessionThread';
+import { scrolledIn, SessionThread } from './SessionThread';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -65,6 +65,15 @@ describe('a conversation you come back to', () => {
     expect(again.host.textContent).toContain('It’s deployed.');
     expect(again.host.querySelector('.is-agent')).toBe(row);
     again.close();
+  });
+});
+
+describe('scrolledIn', () => {
+  const el = { scrollTop: 100, scrollHeight: 1_000, clientHeight: 300 };
+  it('leaves the view where you scrolled it with what’s new below, and keeps its place where rows went from above', () => {
+    const kept = [item(0, 'you', 'Check the build.'), item(10, 'agent', 'It passes.')];
+    expect(scrolledIn(kept, [...kept, item(20, 'agent', 'Deployed.')], el)).toBeNull();
+    expect(scrolledIn(kept, [item(90, 'you', 'And now?'), item(100, 'agent', 'Done.')], el)).toEqual({ kind: 'keep', fromEnd: 900 });
   });
 });
 
