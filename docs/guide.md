@@ -3579,9 +3579,10 @@ tiles, a list 500 items, and a feed keeps its latest 200 entries.
 ### Sidebar
 
 Holds the places to go: the views (Sessions, PRs, Todo, Schedules, Board, Dashboards, Team) with
-the boards and dashboards pinned to it, and Team's channels and people (*Project teams*), whichever
-view shows. It starts folded to a rail of the views' icons and Team's people, each person's face
-with their presence and what they sent you unread; ⌃⌘S (from a session's box too), or the button
+the boards and dashboards pinned to it, your bots (with **New bot**), and Team's channels and
+people (*Project teams*), whichever view shows. It starts folded to a rail of the views' icons,
+your bots' faces and Team's people, each person's face with their presence and what they sent you
+unread; ⌃⌘S (from a session's box too), or the button
 beside the traffic lights, opens and folds it, and it stays as you left it. While a panel takes
 the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back with the
 sidebar open. In full screen, where macOS hides the traffic lights, that button takes their corner,
@@ -3833,8 +3834,9 @@ lists Codealong, on Linux it's an entry in `~/.config/autostart`, and on Windows
 Startup apps, and turning it off there shows here); Appearance has the theme, glass (see *Glass*), whether keyboard shortcuts always show (see
 *Keyboard shortcuts beside what they do*), how tool calls show in conversations (see *Finished
 turns*) and session emblems (see *Emblems*),
-and says the keys that zoom (see *Zoom*); Queue has what waits on you and in what order (see *What
-waits on you, and in what order*); Sounds has the sound for each thing that starts to
+and says the keys that zoom (see *Zoom*); Queue has what waits on you, in what order, and whether
+each kind shows oldest first or most recent first (see *What waits on you, and in what order*);
+Sounds has the sound for each thing that starts to
 wait on you, and how loud (see *Sounds*); Decisions has the decision models and each
 provider's key (kept in the keychain), the default model, what their requests used and cost (see
 *Decision models*), and a switch per feature, each saying what it sends; Accounts adds, edits, turns off, removes and
@@ -3844,7 +3846,9 @@ used and cost*), tags one whose command line isn't on this machine (Cursor's app
 starts nothing that needs it, and offers to have an agent on another account install it (and
 Cursor's, when `cursor-agent` has switched itself to Grok Build: see *Signed out*), and under Found
 on this machine lists the ones Codealong could read but doesn't, to add
-with a click (with the agent skill, unless you untick it); Routing has Auto's rule, routing groups
+with a click (with the agent skill, unless you untick it); Boundaries defines trust boundaries
+(`[[boundaries]]`), each with its member accounts, commercial-plan requirement, decision model and
+emblem rule (see *Boundaries*); Routing has Auto's rule, routing groups
 (each edited in a dialog of its own) and the decision model's routing instructions; Automation has what Codealong does by itself:
 the agent that reviews the pull requests that wait on your review (the account, model and effort it
 runs on, picked in the agent menu at the foot of a box like a session's that holds what it's told,
@@ -3857,7 +3861,8 @@ Code and the skill for other agents; Devices links your other machines, turns re
 personal todo sync (`sync_todos`) and dashboard sync (`sync_dashboards`) on or off, says where this
 one stands for the automations they share (*Your other devices*), and manages your project-team
 identity and its 1Password backup (*Keep your identity when you replace a computer*); Projects
-groups repos by pattern, with each one's Auto group and routing instructions; Advanced turns
+groups repos by pattern, with each project's icon, Auto group, routing instructions, decision
+model and transcript archive target; Advanced turns
 the performance log on and shows where the files are; Experimental turns on features still being
 tried out, each off until you do and each in a part of its own: boards (see *Boards*); voice,
 with its language and then its settings under Talk (the shortcuts held to talk, and sending to
@@ -5778,7 +5783,7 @@ voice. So, unlike the rest of voice, **what you say on a call leaves your Mac**:
 and so do the replies it reads out. The first call says so, and which account speaks, and waits for
 your OK; Codealong keeps no audio. The call uses that account's plan for as long as you're
 connected, quiet or not. Which account is Auto's rule among those with a voice, and a session a
-boundary group keeps (*Boundary groups*) is called only on an account in its group: with none there
+boundary keeps (*Boundaries*) is called only on an account in its boundary: with none there
 that has a voice, it can't be called. It's part of Codex that OpenAI calls experimental, so it may
 change under Codealong, or need a newer Codex.
 
@@ -7764,7 +7769,7 @@ their own on an item, which quotes it as what the dashboard says. While your com
 have its last copy. Their agents aren't given it.
 
 - **What stays with you.** Live sections and custom pages, what a session on an account in a
-  boundary group wrote (*Boundary groups*; of headline numbers and feeds, the numbers and entries it
+  boundary wrote (*Boundaries*; of headline numbers and feeds, the numbers and entries it
   added, whoever adds to them since), who wrote each section and where it's from, earlier
   versions and the lines drawn from them, its keeper, links to your sessions and todos, and which
   items are flagged, since a flag is for you.
@@ -8374,8 +8379,8 @@ for each of its duties, the scripts it runs, reports and scratch, in folders of 
 likes. Each of its sessions is told where it is, and the schedules that wake it have their shell
 checks told it as `CODEALONG_BOT_DIR`, so neither needs a path of this machine's. What's there moves
 with it to another machine (*Moving a bot*), so keep the bot's files there rather than in a folder
-beside it. `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json` and `merging.json`
-there are Codealong's: the bot leaves them be.
+beside it. `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json`, `merging.json` and
+`team-memory.md` there are Codealong's: the bot leaves them be.
 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
@@ -8520,8 +8525,8 @@ as from a session's box; a pick there is saved to the bot, as its settings would
 its sessions starts from them. An account picked there that can't start sessions where they run runs
 them out of sight. A bot that starts on a routing group or Auto goes on to another of its accounts
 with each new session: the next session leaves out the account the last one ran on, where another
-member has room to start it, keeping to the last one's side of a boundary group (*Boundary
-groups*): another account inside the group, else the last one again while it has room, and
+member has room to start it, keeping to the last one's side of a boundary (*Boundaries*): another
+account inside the boundary, else the last one again while it has room, and
 outside only once none inside has, which it asks you about first (below). Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
@@ -8994,8 +8999,14 @@ reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
 `made-worktrees.json`, done sessions' worktrees waiting for the sweep to remove them in
 `done-worktrees.json`, and the finished background jobs that stayed when they were due, with why,
 in `finished-jobs.json`; where each PR's automatic reviews stand in `reviews.json`;
-replies suggested for sessions, until the sessions move on, in `suggestions.json`; each session's
-emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; side
+replies suggested for sessions, until the sessions move on, in `suggestions.json`; agent tags on
+sessions in `tags.json`; each session's
+emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; files and
+folders sessions presented (`codealong present`) in `presented.json`, and remote files fetched for
+preview in `fetched/`; worktrees' preview URLs and Chrome profiles in `previews.json`; sessions
+Codealong runs itself remembered across restarts (including per-session Accept all) in
+`hosted.json`, and sessions hosted by `[apps.session_target]` in `session-target-hosted.json`;
+provider-flagged sessions kept out of automatic actions in `provider-flags-v1.json`; side
 conversations' history (the latest 300) in `sides.json`, throwaway
 Antigravity side conversation IDs kept off the board in `antigravity-sides.json`, and side
 conversations a previous build of the server started that still run, in `side-copies.json`; the
@@ -9020,7 +9031,8 @@ marked done stood); what transcript archiving has uploaded, each session's revis
 starting git delta, in `archive.sqlite`.
 Todos and labels are in `todos.json`, which is watched, so an agent or an editor can add to it.
 The listenings (*Voice*) are in `listenings.json`, and each one's transcript and notes in a folder
-of its own in `listenings/`; a meeting taken from your calendar has its folder in `meetings/`
+of its own in `listenings/`; ears lent to sessions on another Mac or your phone in
+`lent-ears.json`; a meeting taken from your calendar has its folder in `meetings/`
 instead (or where `[voice] meetings_folder` says), and the meetings you took or passed on are
 noted in `meetings.json`, so one isn't offered twice.
 The schedules are in `schedules.json`, watched the same way, and what happened to each (its runs,
@@ -9028,8 +9040,8 @@ the session it keeps going, what its watch saw, the runs asked for) in `schedule
 schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
 each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
 changes` cursor among them), its conversation (`bots/<id>/conversation.jsonl`), status line
-(`status.json`), queued user messages (`queued.json`), boundary-crossing asks (`crossing.json`) and
-in-flight PR merges (`merging.json`); what's
+(`status.json`), queued user messages (`queued.json`), boundary-crossing asks (`crossing.json`),
+in-flight PR merges (`merging.json`) and shared team memory (`team-memory.md`); what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
 `schedule-runs.json` under its id, beside the schedules'. In-flight bot moves between linked
 machines are journaled in `bot-moves.json`, with old state folders kept under `moved-bots/` on the
@@ -9043,14 +9055,17 @@ build, takes it back and reads only what the sessions wrote since. It's removed 
 what was said is off (`days = 0`), and one that's missing or won't read is built again.
 Attachments are kept by their content: images in `images/`, other files in `files/<hash>/<name>`;
 ones no todo uses are cleared after 30 days. The devices this one is linked with are in
-`devices.json`, and what each last said in `device-feeds.json`; this device's key is in the login
+`devices.json`, what each last said in `device-feeds.json`, and the last page you read of another
+Mac's sessions or bots (for while it is away) in `device-pages/`; this device's key is in the login
 keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager). Your local
 project-team person identity pin is in `person.json` (its recovery secret stays in the OS secret
 store), and project team memberships, sharing choices, saved offline work and messages are in
 `project-sharing.json`; what teammates asked your bots, for a week, in `team-asks.json`; and your
 copies of the dashboards teammates share in `team-dashboards.json`.
 The server answers on `codealong.sock`; its launchd job is described by `server.plist`, and what
-it prints goes to `server.log` in the logs folder (*Codealong's server*). Antigravity's In
+it prints goes to `server.log` in the logs folder (*Codealong's server*), beside `notices.log`
+(board notice transitions, rotated to `notices.log.1`), `stops.log`, `kills.log` (from `codealong
+hygiene --kill`) and `perf.log` (when `[debug] perf_log` is on). Antigravity's In
 Codealong sessions log to `agy-acp-<account>.log` there, and each session's own log beside it is
 removed once it's a week old.
 
