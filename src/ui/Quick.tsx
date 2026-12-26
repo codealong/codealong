@@ -130,6 +130,7 @@ import { QuickBar } from './QuickBar';
 import { QuickInput } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
 import { useQuickBots } from './useQuickBots';
+import { activateBotRow, useQuickMentions } from './useQuickMentions';
 import { quickActiveKey } from '../quickBots';
 import { useQuickDictation } from './useQuickDictation';
 import { useQuickImprove } from './useQuickImprove';
@@ -502,9 +503,11 @@ export function Quick() {
 
   /* ---- The list & Jev routing ---- */
 
+  const mentionLanes = useMemo(() => [...(board?.lanes ?? []), ...deviceLanes], [board?.lanes, deviceLanes]);
+  const { mentionActive, mentionRows, mentionEmptyNote, pickMention } = useQuickMentions({ board, devicesOn, knownLanes: mentionLanes, current, text, textNow, caret, setCaret, setText, input, disabled: !!todo || slash || listen || inSendTo, improveShots: shots.length, attachedCount: attached.length, setActiveKey, setError });
   const prompted = text.trim().length > 0 || attached.length > 0;
-  const query = todo || slash || listen ? '' : text.trim();
-  const listing = !query && attached.length === 0 && !todo && !slash && !listen;
+  const query = todo || slash || mentionActive || listen ? '' : text.trim();
+  const listing = !query && attached.length === 0 && !todo && !slash && !mentionActive && !listen;
   const readyList = useMemo(() => (board && listing ? readyTodos(board, current) : null), [board, current, listing]);
   const attention = useMemo(() => (board && listing ? attentionRows(board, current, MAX_ROWS - (readyList?.rows.length ?? 0)) : null), [board, current, listing, readyList]);
   const recent = useMemo(() => (board && attention ? recentRows(board, current, new Set(attention.rows.map((r) => r.key)), now) : null), [board, current, attention, now]);
@@ -642,7 +645,7 @@ export function Quick() {
 
   const ranked = rankedBy(foundSessions, route ?? lastRoute);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
-  const asSearch = (route ?? lastRoute)?.action === 'find';
+  const asSearch = !mentionActive && (route ?? lastRoute)?.action === 'find';
   const { startUnder, underBotOption, foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
     board,
     searchBoard,
@@ -653,7 +656,7 @@ export function Quick() {
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
     list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },
   });
-  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : hasPromptInput ? promptList.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
+  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : mentionActive ? mentionRows : hasPromptInput ? promptList.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
   const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo, hasHandOff: !!promptList.handOffKey && hasPromptInput });
   const rows: Row[] = sections.flatMap((s) => s.rows);
   const toggleArchived = () => {
@@ -678,7 +681,7 @@ export function Quick() {
   useEffect(() => {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
-  const active = quickActiveKey({ activeKey, keys, asSearch, inSendTo, handOffKey: promptList.handOffKey, handOffLeads: promptList.handOffLeads, startLeads, appLeads: !!(query && startPicks.appName) });
+  const active = quickActiveKey({ activeKey, keys, asSearch, inSendTo, handOffKey: promptList.handOffKey, handOffLeads: promptList.handOffLeads, startLeads: !mentionActive && startLeads, appLeads: !!(query && startPicks.appName) });
 
   // A scroll of yours stands until the list starts afresh or the keys pick a row (`move`): a row the
   // pointer picked leaving the list as it changed took the list back up to the row that leads.
@@ -863,9 +866,7 @@ export function Quick() {
     if (!row) {
       if (!inSendTo) start(undefined, alt);
     } else if (row.kind === 'bot') {
-      if (row.group === 'found') showBot(row.bot);
-      else if (alt) revealBot(row.bot);
-      else sendBot(row.bot, row.session?.session ?? null);
+      activateBotRow(row, alt, { pickMention, showBot, revealBot, sendBot });
     } else if (row.kind === 'suggest') suggest(row.s, alt);
     else if (row.kind === 'sendto') openSendTo();
     else if (row.kind === 'todo') (alt ? revealTodo : openTodo)(row);
@@ -952,7 +953,7 @@ export function Quick() {
   };
 
   const onInputKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
-    onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
+    onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
   useQuickKeys({ askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places: barActions.destinations, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
 
   /* ---- Render ---- */
@@ -1063,6 +1064,7 @@ export function Quick() {
                   </p>
                 )}
                 {typing && rows.length === 0 && <p className="ca-quick-note">{listedSkills ? (repos.length === 0 ? 'No skill of your accounts starts like that, and no repo here to read others from.' : `No skill of ${current === ALL_PROJECTS || chatting ? 'these repos' : `${current}’s repos`} or your accounts starts like that.`) : 'Reading skills…'}</p>}
+                {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
                 {sections.map((s) => (
                   <div key={s.group} ref={s.group === 'suggested' ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={GROUP_WORD[s.group]}>
                     <GroupLabel

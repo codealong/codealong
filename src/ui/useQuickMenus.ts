@@ -41,7 +41,7 @@ export interface QuickMenusArgs {
   startsTree: (sg: Suggestion & { kind: 'start' }) => boolean;
   start: (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip?: boolean) => void;
   send: (session: Session) => void;
-  sendBot: (bot: BotItem, session?: Session | null) => void;
+  sendBot: (bot: BotItem, session?: Session | null, overrideText?: string) => void;
   saveTodo: (where: Lane) => void;
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
 }
@@ -52,7 +52,7 @@ function botRowMenuSpec(r: BotRow, noted: NotedFn, sendBot: QuickMenusArgs['send
   const target = `bot:${bareBotId(r.bot.id)}`;
   const sendItem: MenuSpec =
     r.group === 'handoff' || r.group === 'bots'
-      ? [{ label: `Send this prompt to ${r.bot.name}`, run: noted({ kind: 'send', target }, r.group === 'handoff' ? 'suggested' : 'send-to', () => sendBot(r.bot, r.session?.session ?? null)) }, 'separator']
+      ? [{ label: `Send this prompt to ${r.bot.name}`, run: noted({ kind: 'send', target }, r.group === 'handoff' ? 'suggested' : 'send-to', () => sendBot(r.bot, r.session?.session ?? null, r.mentionPrompt)) }, 'separator']
       : [];
   const rest: MenuSpec = r.session ? sessionMenuSpec(r.session.lane, r.session.session) : [{ label: 'Show in Codealong', run: () => revealBot(r.bot) }];
   return [...sendItem, ...rest];

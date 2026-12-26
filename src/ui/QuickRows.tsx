@@ -194,19 +194,29 @@ export function GroupLabel({ s, count, working, withArchived, archivedFound, onA
   );
 }
 
-/** One bot row in the quick panel: the project's default hand-off target (`handoff`), a target in
- *  Send to's Bots group (`bots`), or a stand-in bot found by search (`found`). */
+/** One bot row in the quick panel: the project's default hand-off target (`handoff`), an `@`
+ *  mention completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a
+ *  stand-in bot found by search (`found`). */
 function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
+  const isMention = r.group === 'mention';
   const isSend = r.group === 'handoff' || r.group === 'bots';
-  const why = r.group === 'found' ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one' : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
+  const waitingPrompt = r.mentionPrompt !== undefined && !r.mentionPrompt.trim() && !(r.shots ?? 0) && !r.hasAttachment;
+  const why = waitingPrompt
+    ? `Type a message to send to ${r.bot.name}.`
+    : r.group === 'found'
+      ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
+      : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
   const titleText = r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name;
+  const where = isMention ? `@${r.bot.slug}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
-    isSend
-      ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
-      : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
+    isMention
+      ? `${r.bot.name}\n${why}\n@${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⇥ or ⏎ finishes @${r.bot.slug} · ⌥⏎ shows the bot in the main window`
+      : isSend
+        ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
+        : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
   );
   return (
-    <div role="option" aria-selected={active} className={cx('ca-quick-row', r.group === 'handoff' && 'is-suggest', active && 'is-active', extraClass)} title={tip} {...handlers}>
+    <div role="option" aria-selected={active} className={cx('ca-quick-row', r.group === 'handoff' && 'is-suggest', active && 'is-active', waitingPrompt && 'is-disabled', extraClass)} title={tip} {...handlers}>
       {r.bot.face?.picture || r.bot.face?.emoji ? (
         <span className="ca-quick-botface">
           <SessionEmblem emblem={r.bot.face} of={r.session?.session.key ?? r.bot.id} size={20} />
@@ -221,10 +231,11 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         <span className="ca-quick-row-why">{why}</span>
       </span>
       {r.device && <DeviceBadge device={r.device} now={now} />}
-      <span className="ca-quick-row-where">bot:{r.bot.slug}</span>
+      <span className="ca-quick-row-where">{where}</span>
       {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
+      {active && isMention && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⇥ Complete')}</span>}
       {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⏎ Send')}</span>}
-      {r.group === 'handoff' && active ? <Kbd keys={['⏎']} /> : n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
+      {r.group === 'handoff' && active && !waitingPrompt ? <Kbd keys={['⏎']} /> : !isMention && n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
     </div>
   );
 }
