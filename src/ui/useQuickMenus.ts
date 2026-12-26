@@ -48,10 +48,12 @@ export interface QuickMenusArgs {
 
 type NotedFn = (did: RouteChoice, via: RouteNote['via'], run: () => void) => () => void;
 
-function botRowMenuSpec(r: BotRow, noted: NotedFn, sendBot: QuickMenusArgs['sendBot'], revealBot: QuickMenusArgs['revealBot'], sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec {
+export function botRowMenuSpec(r: BotRow, noted: NotedFn, sendBot: QuickMenusArgs['sendBot'], revealBot: QuickMenusArgs['revealBot'], sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec | null {
+  if (r.mentionBlockedTitle) return null;
   const target = `bot:${bareBotId(r.bot.id)}`;
+  const waitingPrompt = r.mentionPrompt !== undefined && !r.mentionPrompt.trim() && !(r.shots ?? 0) && !r.hasAttachment;
   const sendItem: MenuSpec =
-    r.group === 'handoff' || r.group === 'bots'
+    !r.mentionBlocked && !waitingPrompt && (r.group === 'handoff' || r.group === 'bots')
       ? [{ label: `Send this prompt to ${r.bot.name}`, run: noted({ kind: 'send', target }, r.group === 'handoff' ? 'suggested' : 'send-to', () => sendBot(r.bot, r.session?.session ?? null, r.mentionPrompt)) }, 'separator']
       : [];
   const rest: MenuSpec = r.session ? sessionMenuSpec(r.session.lane, r.session.session) : [{ label: 'Show in Codealong', run: () => revealBot(r.bot) }];
@@ -177,7 +179,8 @@ export function useQuickMenus(args: QuickMenusArgs) {
       return;
     }
     if (r.kind === 'bot') {
-      show(botRowMenuSpec(r, noted, sendBot, revealBot, sessionMenuSpec));
+      const spec = botRowMenuSpec(r, noted, sendBot, revealBot, sessionMenuSpec);
+      if (spec) show(spec);
       return;
     }
     if (r.kind === 'session') {

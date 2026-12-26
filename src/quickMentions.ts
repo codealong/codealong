@@ -84,9 +84,10 @@ export function completedBotMention(text: string, mention: BotMention, bot: Pick
   return { text: next, caret };
 }
 
-/** Matches a device-qualified handle (`here/slug`, `mac-mini/slug`, `<short>/slug`, `<short>:slug`). */
-function matchQualifiedHandle(handle: string, bots: readonly BotItem[], devices: DevicesView | null | undefined): BotItem | null {
-  const hits = bots.filter((b) => {
+/** All bots in `bots` matching a device-qualified handle (`here/slug`, `mac-mini/slug`,
+ *  `<short>/slug`, `<short>:slug`). */
+function qualifiedHandleMatches(handle: string, bots: readonly BotItem[], devices: DevicesView | null | undefined): BotItem[] {
+  return bots.filter((b) => {
     const slug = b.slug.toLowerCase();
     const qualified = botMentionHandle(b, bots, devices).toLowerCase();
     if (qualified === handle) return true;
@@ -94,7 +95,6 @@ function matchQualifiedHandle(handle: string, bots: readonly BotItem[], devices:
     const label = short === 'here' ? 'here' : deviceSlug(b, devices);
     return handle === `${short}/${slug}` || handle === `${short}:${slug}` || (!!label && (handle === `${label}/${slug}` || handle === `${label}:${slug}`));
   });
-  return hits.length === 1 ? hits[0] : null;
 }
 
 /** Matches a completed leading `@<handle>` (followed by whitespace) against `bots` by device-
@@ -114,7 +114,8 @@ export function resolvedBotMention(
   if (!handle) return null;
   let bot: BotItem | null = null;
   if (handle.includes('/') || handle.includes(':')) {
-    bot = matchQualifiedHandle(handle, bots, devices);
+    const hits = qualifiedHandleMatches(handle, bots, devices);
+    if (hits.length === 1) bot = hits[0];
   } else {
     const bySlug = bots.filter((b) => b.slug.toLowerCase() === handle);
     if (bySlug.length === 1) bot = bySlug[0];
@@ -187,15 +188,20 @@ export function blockedMentionRow(
     };
   }
 
-  if (handle.includes('/') || handle.includes(':')) return null;
-  const bySlug = knownBots.filter((b) => b.slug.toLowerCase() === handle);
-  const colliding = bySlug.length > 1 ? bySlug : knownBots.filter((b) => b.name.trim().toLowerCase() === handle);
+  const colliding =
+    handle.includes('/') || handle.includes(':')
+      ? qualifiedHandleMatches(handle, knownBots, devices)
+      : (() => {
+          const bySlug = knownBots.filter((b) => b.slug.toLowerCase() === handle);
+          return bySlug.length > 1 ? bySlug : knownBots.filter((b) => b.name.trim().toLowerCase() === handle);
+        })();
   if (colliding.length <= 1) return null;
   const options = colliding.map((b) => `@${botMentionHandle(b, knownBots, devices)}`);
   const list = options.length === 2 ? `${options[0]} or ${options[1]}` : options.join(', ');
   return {
     ...handOffRow(colliding[0], lanes, devices),
     key: `bot-mention-blocked:${handle}`,
+    session: null,
     device: null,
     mentionBlockedTitle: `Pick which @${handle} bot`,
     mentionBlocked: `More than one machine has @${handle} — use ${list}.`,

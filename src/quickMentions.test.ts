@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { blockedMentionRow, botMentionAt, completedBotMention, knownBotsFor, mentionBotRows, mentionedHandOffRow, resolvedBotMention } from './quickMentions';
+import { botRowMenuSpec } from './ui/useQuickMenus';
 import type { Board, BotItem, DevicesView, Lane } from './types';
 
 function bot(over: Partial<BotItem> = {}): BotItem {
@@ -171,10 +172,36 @@ describe('quickMentions', () => {
     const ambiguous = blockedMentionRow('@release draft notes', known, [], devs);
     expect(ambiguous?.mentionBlockedTitle).toBe('Pick which @release bot');
     expect(ambiguous?.mentionBlocked).toContain('@here/release or @mac-mini/release');
+    expect(ambiguous?.session).toBeNull();
 
     const offline = blockedMentionRow('@ops restart staging', known, [], devs);
     expect(offline?.bot.id).toBe('@off:b-ops');
     expect(offline?.mentionBlocked).toContain("Studio isn't connected");
+
+    // Ambiguous device-qualified handles (two linked Macs sharing both label and slug) also block
+    // rather than falling through as ordinary text.
+    const studioA = bot({ id: '@dev1:b-a', slug: 'deploy', name: 'Deploy' });
+    const studioB = bot({ id: '@dev2:b-b', slug: 'deploy', name: 'Deploy' });
+    const twoStudios = devices({
+      devices: [
+        { key: 'k-1', short: 'dev1', name: 'Mac Studio', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-2', short: 'dev2', name: 'Mac Studio', color: 'green', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+      ],
+      bots: [studioA, studioB],
+    });
+    const studioKnown = knownBotsFor({ bots: [] }, twoStudios);
+    for (const typed of ['@mac-studio/deploy run it', '@mac-studio:deploy run it']) {
+      const blocked = blockedMentionRow(typed, studioKnown, [], twoStudios);
+      expect(blocked?.mentionBlockedTitle).toBe('Pick which @mac-studio' + (typed.includes('/') ? '/' : ':') + 'deploy bot');
+      expect(blocked?.mentionBlocked).toContain('@dev1/deploy or @dev2/deploy');
+      expect(blocked?.session).toBeNull();
+    }
+
+    // Context menu omits Send on blocked rows (and returns null for ambiguous multi-bot placeholders).
+    const noopNoted = (_d: unknown, _v: unknown, run: () => void) => run;
+    expect(botRowMenuSpec(ambiguous!, noopNoted as never, vi.fn(), vi.fn(), () => [])).toBeNull();
+    const offMenu = botRowMenuSpec(offline!, noopNoted as never, vi.fn(), vi.fn(), () => []);
+    expect(offMenu?.every((item) => item === 'separator' || !item.label.startsWith('Send this prompt'))).toBe(true);
 
     expect(blockedMentionRow('@unknown hello', known, [], devs)).toBeNull();
   });
