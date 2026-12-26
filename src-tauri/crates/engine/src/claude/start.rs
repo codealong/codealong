@@ -346,7 +346,7 @@ pub(super) fn start_background_env(account: &AccountCfg, cwd: &Path, command: &s
         cmd.env_remove(name);
     }
     cmd.envs(env).envs(extra_env.iter().copied());
-    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("couldn't start {shell}: {e}"))?;
+    let mut child = crate::os::procs::spawn(&mut cmd).map_err(|e| anyhow::anyhow!("couldn't start {shell}: {e}"))?;
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {

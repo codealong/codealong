@@ -122,13 +122,9 @@ pub fn start_detached(program: &str, args: &[&str], timeout: Duration) -> Result
 fn start_detached_here(program: &str, args: &[&str]) -> Result<()> {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
-    let mut child = std::process::Command::new(program)
-        .args(args)
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args).creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut child = super::procs::spawn(&mut cmd)
         .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("{program} is not installed") } else { anyhow!("{program} couldn't start: {e}") })?;
     std::thread::sleep(Duration::from_millis(300));
     match child.try_wait() {

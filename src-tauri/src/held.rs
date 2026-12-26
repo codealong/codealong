@@ -101,7 +101,7 @@ pub fn switch() -> Result<(), String> {
 /// quits it, and one that stops first ("Not switched", say) is reaped rather than left a zombie
 /// under the app for each Switch, as `start_detached` (os/background.rs) does. Its pid.
 fn start_apart(cmd: &mut std::process::Command) -> std::io::Result<u32> {
-    let mut child = cmd.spawn()?;
+    let mut child = crate::os::procs::spawn(cmd)?;
     let pid = child.id();
     std::thread::spawn(move || child.wait());
     Ok(pid)

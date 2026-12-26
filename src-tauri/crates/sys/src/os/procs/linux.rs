@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn pidfd_signal_verified_pins_child_identity() {
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
+        let mut child = crate::os::procs::spawn(std::process::Command::new("/bin/sleep").arg("30")).expect("spawn sleep");
         let pid = child.id();
         let key = proc_start_key(pid).expect("start key");
         // Wrong start key must refuse to signal.

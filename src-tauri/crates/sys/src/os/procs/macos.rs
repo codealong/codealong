@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(other_group_members_with(42, &[], |_, _| (0, libc::ESRCH)), Some(false));
         // A live child with zero children scans as complete and empty; injecting `(0, EPERM)` on
         // the same live child must report `complete == false`.
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
+        let mut child = crate::os::procs::spawn(std::process::Command::new("/bin/sleep").arg("30")).expect("spawn sleep");
         let pid = child.id();
         let scan = snapshot_descendants(pid);
         assert!(scan.complete, "empty child list on live process must scan complete");
@@ -967,7 +967,7 @@ mod tests {
         // This process runs; a child that has exited and isn't reaped is a zombie, gone as far as
         // a tree's workers go, and a scan from it is complete.
         assert!(matches!(seen(std::process::id()), Seen::Running { .. }));
-        let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("spawn true");
+        let mut child = crate::os::procs::spawn(&mut std::process::Command::new("/usr/bin/true")).expect("spawn true");
         let pid = child.id();
         let start = proc_start_key(pid);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -988,7 +988,7 @@ mod tests {
     fn a_process_starts_when_both_tables_say() {
         let me = std::process::id();
         assert_eq!(Some(kinfo_start(&kinfo_proc(me).unwrap())), proc_start_key(me));
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
+        let mut child = crate::os::procs::spawn(std::process::Command::new("/bin/sleep").arg("30")).expect("spawn sleep");
         let pid = child.id();
         assert_eq!(seen(pid), Seen::Running { ppid: me, start: kinfo_start(&kinfo_proc(pid).unwrap()) });
         let _ = child.kill();
@@ -1101,13 +1101,7 @@ mod tests {
         }
         let arg = "eval 'echo codealong-child-commands' < /dev/null; read _";
         let child = Kill(
-            std::process::Command::new("/bin/sh")
-                .args(["-c", arg])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .expect("spawn sh"),
+            crate::os::procs::spawn(std::process::Command::new("/bin/sh").args(["-c", arg]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())).expect("spawn sh"),
         );
         let pid = child.0.id();
         let found = child_commands(std::process::id()).expect("kernel child listing");
