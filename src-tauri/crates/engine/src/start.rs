@@ -564,7 +564,6 @@ pub fn resolve_group(
 
 /// Like `resolve_group`, for a configured `[apps.session_target]` handoff: the receiving app runs
 /// the session itself, so an account it lists doesn't need a local CLI installed to be picked.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_group_for_target(
     cfg: &Config,
     board: Option<&Board>,

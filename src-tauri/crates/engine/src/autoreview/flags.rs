@@ -121,7 +121,6 @@ fn lifted_by(t: &Tracked, seat: &Seat, board: &Board) -> Option<(&'static str, i
 
 /// Keeps in `t` what `board` says of flags on the conversations that reviewed `pr`, and whether
 /// an account of another provider can take its reviews over. True when that changed.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn judge(t: &mut Tracked, pr: Option<&PrItem>, reviews: impl Fn(&PrItem) -> ReviewsCfg, cfg: &Config, board: &Board, flagged: &HashSet<&str>, now: i64) -> bool {
     if !board.sessions.block_flagged_sessions {
         let kept = t.no_other || !t.flags.is_empty();
