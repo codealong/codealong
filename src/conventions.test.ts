@@ -1345,6 +1345,18 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(said).toEqual([]);
   });
 
+  it('starts every program through os::procs::spawn', () => {
+    // On macOS a program started while another's pipes are being made is given them, and the other
+    // can wait for the end of its input as long as the first runs (os/procs/start.rs): one start
+    // that takes no turn undoes it for all. `.status()` and `.output()` start one too, counted
+    // where they're called on the command as it's made (a response has a `status()` of its own).
+    const STARTS = /\.\s*spawn\(\s*\)|\bCommand::new\([^;]*?\.\s*(?:status|output)\(\s*\)/g;
+    expect('Command::new(a).arg("b").spawn(); cmd\n    .spawn()?; Command::new(a)\n    .arg(b)\n    .status()'.match(STARTS)?.length).toBe(3);
+    expect('std::thread::spawn(f); builder.spawn(move || f()); procs::spawn(&mut cmd)?; let r = get(a); r.status()'.match(STARTS)).toBe(null);
+    const found = inEngine(STARTS, (file) => /\/os\/procs\/(?:start|windows)\.rs$/.test(file));
+    expect(drift(found, {}, 'Start it with `os::procs::spawn(&mut cmd)`, then `wait()` or `wait_with_output()`, so that no program is given the pipes of another started beside it.')).toEqual([]);
+  });
+
   it('uses os::in_tests() instead of cfg!(test) outside os/', () => {
     // `cfg!(test)` turns false inside dependency crates during `cargo test`, which would disable
     // test isolation guards (ledger, stops log, prices, lockfiles) once modules move into crates.

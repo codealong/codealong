@@ -21,6 +21,10 @@ mod posix;
 #[cfg(unix)]
 pub use posix::*;
 #[cfg(unix)]
+mod start;
+#[cfg(unix)]
+pub use start::*;
+#[cfg(unix)]
 mod lifeline;
 #[cfg(unix)]
 pub use lifeline::Lifeline;

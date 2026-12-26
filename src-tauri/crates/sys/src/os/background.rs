@@ -139,7 +139,7 @@ fn detach(cmd: &mut std::process::Command) -> std::io::Result<std::process::Chil
             Ok(())
         });
     }
-    cmd.spawn()
+    super::procs::spawn(cmd)
 }
 
 /// Starts it with no console and in a process group of its own, so a closing console or its
@@ -151,7 +151,7 @@ fn detach(cmd: &mut std::process::Command) -> std::io::Result<std::process::Chil
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-    cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().or_else(|_| cmd.creation_flags(flags).spawn())
+    super::procs::spawn(cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)).or_else(|_| super::procs::spawn(cmd.creation_flags(flags)))
 }
 
 /// Where the server's output goes: beside Codealong's other logs.

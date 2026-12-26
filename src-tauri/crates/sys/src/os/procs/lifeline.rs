@@ -46,12 +46,12 @@ impl Lifeline {
     /// Starts a watcher in `group`, the process group a child of this process leads (started
     /// with `own_group`): the child's own pid.
     pub fn watch(group: u32) -> std::io::Result<Lifeline> {
-        let (read, write) = std::io::pipe()?;
+        let (read, write) = super::unshared(std::io::pipe)?;
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", WATCH, NAME]).env_clear().env("PATH", "/usr/bin:/bin").stdin(read).stdout(Stdio::null()).stderr(Stdio::null());
         // Joins the group as it's started (`POSIX_SPAWN_SETPGROUP`), so it's never outside it.
         cmd.process_group(group as i32);
-        let watcher = cmd.spawn()?.id();
+        let watcher = super::spawn(&mut cmd)?.id();
         Ok(Lifeline { watcher, pipe: Some(write), done: false })
     }
 
@@ -137,7 +137,7 @@ mod tests {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", "sleep 60 & echo $!; wait"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         super::super::own_group(&mut cmd);
-        let mut leader = cmd.spawn().unwrap();
+        let mut leader = crate::os::procs::spawn(&mut cmd).unwrap();
         let mut line = String::new();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(leader.stdout.take().unwrap()), &mut line).unwrap();
         (leader, line.trim().parse().unwrap())

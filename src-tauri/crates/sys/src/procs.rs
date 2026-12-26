@@ -773,7 +773,7 @@ fn drive_raw(cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duratio
 fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duration, background: bool, limit: Option<usize>, group: bool) -> Result<Raw> {
     let deadline = Instant::now() + timeout;
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| not_started(program, e))?;
+    let mut child = crate::os::procs::spawn(&mut cmd).map_err(|e| not_started(program, e))?;
     let mut group_handle = if group {
         Some(crate::os::procs::Group::attach(&mut child).map_err(|e| not_started(program, e))?)
     } else {
@@ -1524,7 +1524,7 @@ mod tests {
     /// while nothing starts or ends and next to no CPU is used.
     #[test]
     fn a_process_tree_lists_what_runs_under_it_and_counts_its_cpu() {
-        let mut child = std::process::Command::new(crate::procs::posix_tool("sleep")).arg("30.25").spawn().unwrap();
+        let mut child = crate::os::procs::spawn(std::process::Command::new(crate::procs::posix_tool("sleep")).arg("30.25")).unwrap();
         let me = std::process::id();
         // On Windows, once the snapshot of its processes has the child.
         let listed = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -1584,7 +1584,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(10));
             return;
         }
-        let mut child = Command::new(std::env::current_exe().unwrap()).args([NAME, "--exact"]).env("CODEALONG_TEST_VAR", "from the parent").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("this test");
+        let mut child = crate::os::procs::spawn(Command::new(std::env::current_exe().unwrap()).args([NAME, "--exact"]).env("CODEALONG_TEST_VAR", "from the parent").stdout(Stdio::null()).stderr(Stdio::null())).expect("this test");
         // Linux lets `spawn` return a moment before the kernel has said where the new program's
         // environment is, and reads none, or the starter's, meanwhile.
         let started = Instant::now();
@@ -1618,7 +1618,7 @@ mod tests {
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().expect("sleep");
+        let mut child = crate::os::procs::spawn(&mut cmd).expect("sleep");
         let started = Instant::now();
         let mut group = None;
         while started.elapsed() < Duration::from_secs(5) && group != Some(child.id()) {
@@ -1683,7 +1683,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_processes_descriptors_are_counted_by_kind() {
-        let mut cat = std::process::Command::new(crate::procs::posix_tool("cat")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut cat = crate::os::procs::spawn(std::process::Command::new(crate::procs::posix_tool("cat")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())).unwrap();
         let kinds = open_kinds(cat.id());
         let _ = cat.kill();
         let _ = cat.wait();
@@ -1949,7 +1949,7 @@ mod tests {
         let mut cmd = std::process::Command::new(crate::procs::posix_tool("sleep"));
         crate::os::procs::own_group(&mut cmd);
         cmd.arg("30");
-        let mut child = cmd.spawn().unwrap();
+        let mut child = crate::os::procs::spawn(&mut cmd).unwrap();
         let _group = crate::os::procs::Group::attach(&mut child).unwrap();
         let pid = child.id();
         refresh_snapshot();

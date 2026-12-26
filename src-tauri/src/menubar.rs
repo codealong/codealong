@@ -444,7 +444,7 @@ fn quit_with_server() {
     crate::view::leave();
     let stopping = crate::serve::this_binary()
         .ok_or_else(|| std::io::Error::other("Codealong couldn't find its own program"))
-        .and_then(|exe| Command::new(exe).args(["server", "stop"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn());
+        .and_then(|exe| crate::os::procs::spawn(Command::new(exe).args(["server", "stop"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())));
     if let Err(e) = stopping {
         eprintln!("Couldn't run codealong server stop ({e}); stopping the server from the app.");
         std::thread::spawn(|| {

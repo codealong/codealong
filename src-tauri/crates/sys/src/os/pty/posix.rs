@@ -11,7 +11,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, ExitStatus, Stdio};
 
 use super::{Pty, Size, Spawn};
-use crate::os::procs::Fd;
+use crate::os::procs::{self, Fd};
 
 fn winsize(size: Size) -> libc::winsize {
     libc::winsize {
@@ -22,21 +22,27 @@ fn winsize(size: Size) -> libc::winsize {
     }
 }
 
+/// A new terminal's two sides, Codealong's and its process's. Neither is for the other processes
+/// Codealong starts, so it's made while none is being (`procs::unshared`).
+fn both_sides(size: Size) -> io::Result<(OwnedFd, OwnedFd)> {
+    let (mut master, mut slave): (RawFd, RawFd) = (-1, -1);
+    let mut ws = winsize(size);
+    // SAFETY: openpty fills the two descriptors; the name and settings may be null, the size is
+    // ours.
+    if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openpty gave both, and nothing else owns them.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    cloexec(master.as_raw_fd())?;
+    cloexec(slave.as_raw_fd())?;
+    Ok((master, slave))
+}
+
 impl Pty {
     /// Opens a terminal of `size` and starts `spawn` on it.
     pub fn open(spawn: &Spawn<'_>, size: Size) -> io::Result<Pty> {
-        let (mut master, mut slave): (RawFd, RawFd) = (-1, -1);
-        let mut ws = winsize(size);
-        // SAFETY: openpty fills the two descriptors; the name and settings may be null, the size
-        // is ours.
-        if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: openpty gave both, and nothing else owns them.
-        let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        // Neither is for the other processes Codealong starts.
-        cloexec(master.as_raw_fd())?;
-        cloexec(slave.as_raw_fd())?;
+        let (master, slave) = procs::unshared(|| both_sides(size))?;
         let stdio = |fd: &OwnedFd| fd.try_clone().map(|fd| Stdio::from(File::from(fd)));
         let mut cmd = Command::new(spawn.program);
         cmd.arg0(OsStr::new(spawn.arg0)).args(spawn.args).current_dir(spawn.cwd).env_clear().envs(spawn.env.iter().map(|(k, v)| (k, v))).stdin(stdio(&slave)?).stdout(stdio(&slave)?).stderr(stdio(&slave)?);
@@ -54,7 +60,7 @@ impl Pty {
             });
         }
         let tty = tty_name(slave.as_raw_fd());
-        let child = cmd.spawn()?;
+        let child = procs::spawn(&mut cmd)?;
         // The process has its own copies; this one would keep the terminal open after it ends.
         drop(slave);
         Ok(Pty { master: Master(File::from(master)), child, tty })
@@ -425,9 +431,9 @@ mod tests {
     /// signal that ended it; a process that's no child of this one's has nothing to wait for.
     #[test]
     fn a_child_waited_on_by_its_pid_says_how_it_ended() {
-        let exits = Command::new("/bin/sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let exits = procs::spawn(Command::new("/bin/sh").args(["-c", "exit 3"])).unwrap();
         assert_eq!(wait_child(exits.id()), Some(3));
-        let killed = Command::new("/bin/sh").args(["-c", "kill -TERM $$"]).spawn().unwrap();
+        let killed = procs::spawn(Command::new("/bin/sh").args(["-c", "kill -TERM $$"])).unwrap();
         assert_eq!(wait_child(killed.id()), Some(128 + libc::SIGTERM));
         assert_eq!(wait_child(exits.id()), None, "reaped already");
         assert_eq!(wait_child(1), None, "not this process's child");

@@ -406,7 +406,7 @@ pub fn open_as_the_dock_does() -> Option<i32> {
     }
     let bundle = exe.ancestors().nth(3)?;
     let env = dock_environment(|name| std::env::var(name).ok(), &crate::launch::login_shell(), crate::os::dirs::user_temp_dir().as_deref(), launchd_ssh_agent().as_deref());
-    let open = || std::process::Command::new("/usr/bin/open").arg("-n").arg(bundle).env_clear().envs(env.iter().cloned()).env(HANDED_OVER, "1").status();
+    let open = || crate::os::procs::spawn(std::process::Command::new("/usr/bin/open").arg("-n").arg(bundle).env_clear().envs(env.iter().cloned()).env(HANDED_OVER, "1"))?.wait();
     // macOS turns an open away while the app's last copy is still quitting (error -600), as the
     // copy an update restarted finds when that copy has only just gone: once more, a moment on.
     let opened = match open() {

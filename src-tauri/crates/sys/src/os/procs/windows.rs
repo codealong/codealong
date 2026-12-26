@@ -681,6 +681,12 @@ pub fn write_within(
     })
 }
 
+/// Starts `cmd`. Rust starts one program at a time on Windows, so that none is given another's
+/// handles, and it needs no turn of ours (POSIX's `start.rs`).
+pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+
 /// Starts `cmd` apart from this process, so it outlives it. A child there does already: nothing
 /// ends a process with the one that started it unless a job says so, and none is made here.
 pub fn detach(_cmd: &mut std::process::Command) {}

@@ -761,7 +761,7 @@ impl Client {
             Stderr::Log(file) => Stdio::from(file),
             Stderr::Tail => Stdio::piped(),
         });
-        let mut child = cmd.spawn()?;
+        let mut child = crate::os::procs::spawn(&mut cmd)?;
         let mut group = if grouped { Some(procs::Group::attach_kill_on_close(&mut child)?) } else { None };
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             if let Some(g) = group.as_mut() {
