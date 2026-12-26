@@ -301,32 +301,53 @@ pub fn set_accept_all(key: &str, on: bool) -> Result<usize> {
     if on && super::slot::above().bot_tools(key).is_some_and(|t| t.asks_first) {
         bail!("This bot is set to ask before it changes anything.");
     }
-    let waiting: Vec<(String, i64)> = {
+    if on {
+        {
+            let st = state();
+            let h = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+            if h.teardown.is_active() {
+                bail!("It's being archived.");
+            }
+        }
+        super::note_accept_all(key, true).map_err(|e| anyhow!("Accept all couldn't be saved ({e})."))?;
+        let waiting: Vec<(String, i64)> = {
+            let mut st = state();
+            let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+            if h.teardown.is_active() {
+                bail!("It's being archived.");
+            }
+            h.accept_all = true;
+            h.permissions.iter().filter(|p| auto_accept_eligible(p)).map(|p| (p.tool_call.clone(), p.asked_at)).collect()
+        };
+        let mut allowed = 0;
+        for (tool_call, asked_at) in waiting {
+            let res = reply_to_instance(key, &tool_call, Some(asked_at), |p| {
+                let picked = pick(p, Answer::Allow).map_err(|e| anyhow!(e))?;
+                Ok(json!({ "outcome": { "outcome": "selected", "optionId": picked.id } }))
+            });
+            if res.is_ok() {
+                allowed += 1;
+            }
+        }
+        notify(Change::Board);
+        return Ok(allowed);
+    }
+    {
         let mut st = state();
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
         if h.teardown.is_active() {
             bail!("It's being archived.");
         }
-        h.accept_all = on;
-        if on {
-            h.permissions.iter().filter(|p| auto_accept_eligible(p)).map(|p| (p.tool_call.clone(), p.asked_at)).collect()
-        } else {
-            Vec::new()
-        }
-    };
-    super::note_accept_all(key);
-    let mut allowed = 0;
-    for (tool_call, asked_at) in waiting {
-        let res = reply_to_instance(key, &tool_call, Some(asked_at), |p| {
-            let picked = pick(p, Answer::Allow).map_err(|e| anyhow!(e))?;
-            Ok(json!({ "outcome": { "outcome": "selected", "optionId": picked.id } }))
-        });
-        if res.is_ok() {
-            allowed += 1;
-        }
+        h.accept_all = false;
     }
     notify(Change::Board);
-    Ok(allowed)
+    if let Err(e) = super::note_accept_all(key, false) {
+        // Keep it off in memory and already published on the board even though the file still
+        // holds `accept_all: true`, so the user sees it's off now and is warned it may come back
+        // after a restart.
+        bail!("Accept all is off for now, but couldn't be saved ({e}); it may turn back on after a restart.");
+    }
+    Ok(0)
 }
 
 /// A form the agent asks you to fill in (forms.rs), which waits as a permission request does.
@@ -997,6 +1018,65 @@ mod tests {
         let ids: Vec<i64> = replies.iter().filter_map(|r| r["id"].as_i64()).collect();
         assert_eq!(ids, vec![1, 5]);
         assert!(replies.iter().all(|r| r.pointer("/result/outcome/optionId") == Some(&json!("allow"))));
+
+        {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.agents.remove(acct);
+        }
+        drop(ag);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accept_all_save_failure_keeps_off_in_memory_and_fails_closed_when_turning_on() {
+        init(|_| {});
+        let acct = "test-accept-all-save-fail";
+        let key = "antigravity:test-accept-all-save-fail:s1";
+        let dir = store::test_dir("acp-accept-all-save-fail");
+        let hosted_path = dir.join("hosted.json");
+        let ag = test_agent(acct);
+        let mut row = super::super::Remembered::new(crate::model::Harness::Antigravity, acct.into(), "s1".into(), "/w".into());
+        row.accept_all = true;
+        super::super::remember_in(&hosted_path, row).unwrap();
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(
+                key.into(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    running: true,
+                    accept_all: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+        }
+        // Corrupt hosted.json so `store::change` refuses to overwrite it.
+        std::fs::write(&hosted_path, "{broken").unwrap();
+
+        // Turning Accept all off must keep it off in memory, stop auto-allowing, and return an error.
+        let err = set_accept_all(key, false).unwrap_err().to_string();
+        assert!(err.contains("off for now") && err.contains("couldn't be saved"), "{err}");
+        assert!(!state().sessions[key].accept_all, "accept_all must stay off in memory");
+        let options = json!([
+            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "deny", "name": "Deny", "kind": "reject_once" },
+        ]);
+        let run_call = json!({ "toolCallId": "c1", "name": "run_command", "kind": "execute", "title": "git status", "rawInput": { "CommandLine": "git status" } });
+        on_permission(acct, &ag.client, json!(1), &json!({ "sessionId": "s1", "toolCall": run_call, "options": options }));
+        assert_eq!(state().sessions[key].permissions.len(), 1, "subsequent tool call must ask once turned off");
+
+        // Turning Accept all on when saving fails must fail closed (revert in-memory flag and keep waiting call).
+        let err_on = set_accept_all(key, true).unwrap_err().to_string();
+        assert!(err_on.contains("couldn't be saved"), "{err_on}");
+        assert!(!state().sessions[key].accept_all, "turning on must fail closed when save fails");
+        assert_eq!(state().sessions[key].permissions.len(), 1, "waiting tool call must not be auto-allowed on failed save");
 
         {
             let mut st = state();

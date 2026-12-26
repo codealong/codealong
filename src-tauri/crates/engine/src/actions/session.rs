@@ -140,8 +140,9 @@ pub(super) fn set_accept_all(engine: &Handle, c: &Call) -> Result<Value, String>
     let key = c.session()?;
     let board = engine.board();
     let title = board.session(key).map(|(_, s)| format!("“{}”", s.title)).unwrap_or_else(|| "This session".into());
-    let allowed = acp::set_accept_all(key, p.on).map_err(words)?;
+    let res = acp::set_accept_all(key, p.on);
     engine.hosted_changed();
+    let allowed = res.map_err(words)?;
     let msg = match (p.on, allowed) {
         (true, n) if n > 0 => format!("Accept all is on for {title}: allowed what it waited on; plans, questions and links still ask."),
         (true, _) => format!("Accept all is on for {title}: Codealong will allow future tool calls automatically (plans, questions and links still ask)."),
