@@ -521,6 +521,7 @@ pub use reposcan::RepoScan;
 pub use trouble::*;
 // What only tests outside its part name.
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) use publish::board_hash;
 #[cfg(test)]
 use watch::is_noise;
@@ -1716,7 +1717,10 @@ impl Engine {
         // Even if the first poll failed, finishing it clears `Board::github_prs_loading` so peers
         // stop holding their cached startup PR list.
         let first_end = matches!(event, ghpoll::Event::PollEnded) && !self.github.ended_once() && self.seeds.iter().any(|s| s.repo_slug.is_some());
-        if self.github.on_event(event, &self.seeds, Now::real()) || first_end {
+        let unreached_before = crate::autoreview::unreached_ready(&self.reviews, self.github.at());
+        let changed = self.github.on_event(event, &self.seeds, Now::real());
+        let unreached_after = crate::autoreview::unreached_ready(&self.reviews, self.github.at());
+        if changed || first_end || unreached_after != unreached_before {
             self.mark_dirty("github");
         }
         if searched {

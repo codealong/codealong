@@ -395,6 +395,9 @@ pub struct GhPoll {
     /// that read them, or whose glance found them unchanged. A repo whose read fails, or is still
     /// on its way, keeps its earlier time.
     current: HashMap<String, i64>,
+    /// Count of local approvals/merges confirmed by a later GitHub answer, so the board publishes
+    /// with the confirmed `github_current` even when the optimistic PR state already matched.
+    confirmed: u64,
     /// Its search for the PRs that wait on your review has answered, once at least.
     searched: bool,
     /// A poll has ended since the search first answered, so every answer that poll brought is
@@ -447,6 +450,7 @@ impl GhPoll {
             asked_ms: None,
             asked_slugs: Vec::new(),
             current: HashMap::new(),
+            confirmed: 0,
             searched: false,
             polled: false,
             ended_once: false,
@@ -597,6 +601,13 @@ impl GhPoll {
     /// When GitHub last answered.
     pub fn at(&self) -> Option<i64> {
         self.at
+    }
+
+    /// Monotonic counter bumped whenever a later GitHub poll confirms an optimistic local review
+    /// or merge (`approved_here` / `merged_here`), so the published board advances `github_current`
+    /// for `changes::since` even if the PR payload already matched the optimistic edit.
+    pub fn confirmed(&self) -> u64 {
+        self.confirmed
     }
 
     /// Whether a poll has ended since GitHub's search for the PRs that wait on your review first
@@ -753,18 +764,20 @@ impl GhPoll {
 
     /// Takes in what came back from the background. True when the board has changed.
     pub fn on_event(&mut self, event: Event, seeds: &[LaneSeed], now: Now) -> bool {
-        match event {
+        let before_notice = self.notice();
+        let changed = match event {
             Event::Glance(seen) => self.on_glance(seen, now),
             Event::Repo(slug, result, stamp) => {
                 // Current as of when its answer was read from GitHub: a kept one, given while
                 // GitHub refuses, is as old as its stamp.
                 let asked = self.asked_ms.unwrap_or(now.ms);
                 let read_at = result.is_ok().then(|| stamp.as_ref().map_or(asked, |s| s.at.min(asked)));
+                let newly_current = read_at.is_some() && !self.current.contains_key(&slug);
                 self.on_read(&slug, result.as_ref().err(), stamp, now);
                 if let Some(at) = read_at {
                     self.current.insert(slug.clone(), at);
                 }
-                self.on_repo(slug, result, now)
+                self.on_repo(slug, result, now) || newly_current
             }
             Event::Requested(result, stamp) => {
                 self.on_read(github::REQUESTED, result.as_ref().err(), stamp, now);
@@ -794,7 +807,8 @@ impl GhPoll {
             }
             Event::RepoNames(names) => self.names.answered(names),
             Event::Heads(asked) => self.on_heads(asked, now),
-        }
+        };
+        changed || self.notice() != before_notice
     }
 
     /// The end of the one pass `take` was handed, which asked about `asked` (`--snapshot`), as
@@ -840,20 +854,23 @@ impl GhPoll {
         }
     }
 
-    /// What a poll saw at a glance: GitHub answered, so the board is as GitHub has it now
-    /// whether or not anything is read again.
+    /// What a poll saw at a glance: advances `at` and unchanged repos' `current` timestamps, and
+    /// returns true only when something visible on the board changed (first answer, login change,
+    /// or a repo becoming current for the first time; notice changes are checked in `on_event`).
     fn on_glance(&mut self, seen: Result<Glance, Failure>, now: Now) -> bool {
         match seen {
             Ok(seen) => {
-                if seen.login.is_some() {
+                let mut changed = false;
+                if seen.login.is_some() && seen.login != self.login {
                     self.login = seen.login;
+                    changed = true;
                 }
                 self.schedule.answered(seen.points, now.ms);
                 // A repo whose mark is the one it was read at hasn't changed since.
                 let asked = self.asked_ms.unwrap_or(now.ms);
                 for (slug, mark) in &seen.repos {
                     if mark.as_ref().is_some_and(|m| self.schedule.stamps.get(slug).is_some_and(|s| &s.glance == m)) && self.prs.contains_key(slug) {
-                        self.current.insert(slug.clone(), asked);
+                        changed |= self.current.insert(slug.clone(), asked).is_none();
                     }
                 }
                 // GitHub answered, so a refusal for want of points is over, whatever refused. A
@@ -861,16 +878,17 @@ impl GhPoll {
                 self.failures.remove(GLANCE);
                 self.failures.retain(|_, f| !f.rate_limited());
                 self.heard.0 = true;
-                self.at = Some(now.ms);
+                changed |= self.at.replace(now.ms).is_none();
+                changed
             }
             Err(e) => {
                 if let Failure::RateLimited { resets } = e {
                     self.schedule.refused(resets, now);
                 }
                 self.failures.insert(GLANCE.to_string(), e);
+                false
             }
         }
-        true
     }
 
     /// A poll's answer for a repo, or for the search (`github::REQUESTED`): what it was read at
@@ -941,9 +959,11 @@ impl GhPoll {
     /// What you did here to the PRs of `slug`'s repo that an answer GitHub was asked for before
     /// doesn't have yet. One sent before you reviewed a PR here still asks for your review,
     /// without it, and one sent before you merged it still has it open; one sent after has
-    /// GitHub's word on them, and what was done here is let go.
-    fn as_done_here(&mut self, slug: &str, prs: &mut [PrRaw]) {
+    /// GitHub's word on them, and what was done here is let go. True when an optimistic entry was
+    /// confirmed and retired by a later poll.
+    fn as_done_here(&mut self, slug: &str, prs: &mut [PrRaw]) -> bool {
         let asked = self.schedule.last;
+        let before = (self.approved_here.len(), self.merged_here.len());
         self.approved_here.retain(|(s, n), (at, review)| {
             if !s.eq_ignore_ascii_case(slug) {
                 return true;
@@ -971,6 +991,11 @@ impl GhPoll {
             }
             true
         });
+        let confirmed = (self.approved_here.len(), self.merged_here.len()) != before;
+        if confirmed {
+            self.confirmed += 1;
+        }
+        confirmed
     }
 
     fn on_repo(&mut self, slug: String, result: Result<RepoPrs, Failure>, now: Now) -> bool {
@@ -978,19 +1003,25 @@ impl GhPoll {
             Ok(mut repo) => {
                 // From GitHub's answer as it came: a merge done here is shown before GitHub
                 // has it, at the head the answer had, which may not be the one that merged.
-                self.heads.learn(&slug, &repo.prs, now.ms);
-                self.as_done_here(&slug, &mut repo.prs);
+                let mut changed = self.heads.learn(&slug, &repo.prs, now.ms);
+                changed |= self.as_done_here(&slug, &mut repo.prs);
                 self.answered(&slug, None);
+                changed |= self.deploys.get(&slug) != Some(&repo.deploys);
                 self.deploys.insert(slug.clone(), repo.deploys);
+                changed |= self.prs.get(&slug) != Some(&repo.prs);
                 self.prs.insert(slug, repo.prs);
-                if repo.login.is_some() {
+                if repo.login.is_some() && repo.login != self.login {
                     self.login = repo.login;
+                    changed = true;
                 }
-                self.at = Some(now.ms);
+                changed |= self.at.replace(now.ms).is_none();
+                changed
             }
-            Err(e) => self.answered(&slug, Some(e)),
+            Err(e) => {
+                self.answered(&slug, Some(e));
+                false
+            }
         }
-        true
     }
 
     /// The PRs sessions made in repos whose PRs aren't read, filed under the repo each was asked
@@ -1000,17 +1031,18 @@ impl GhPoll {
             Ok(found) => found,
             Err(e) => {
                 self.answered(github::MADE, Some(e));
-                return true;
+                return false;
             }
         };
         let mut made: HashMap<String, Vec<PrRaw>> = HashMap::new();
         for (slug, pr) in found.prs {
             made.entry(slug).or_default().push(pr);
         }
+        let mut changed = false;
         for (slug, prs) in made.iter_mut() {
             // From GitHub's answer as it came, as `on_repo` learns.
-            self.heads.learn(slug, prs, now.ms);
-            self.as_done_here(slug, prs);
+            changed |= self.heads.learn(slug, prs, now.ms);
+            changed |= self.as_done_here(slug, prs);
         }
         // A repo no longer read keeps its last read (`board::pr_items`), which a PR read by its
         // number brings up to date: once later PRs crowd it out of the ones read, the board shows
@@ -1020,18 +1052,23 @@ impl GhPoll {
             for prs in self.prs.iter_mut().filter(|(s, _)| s.eq_ignore_ascii_case(slug)).map(|(_, prs)| prs) {
                 for pr in prs.iter_mut() {
                     if let Some(now) = read.iter().find(|p| p.number == pr.number && p.updated_at >= pr.updated_at) {
-                        *pr = now.clone();
+                        if *pr != *now {
+                            *pr = now.clone();
+                            changed = true;
+                        }
                     }
                 }
             }
         }
+        changed |= self.made != made;
         self.made = made;
-        if found.login.is_some() {
+        if found.login.is_some() && found.login != self.login {
             self.login = found.login;
+            changed = true;
         }
         self.answered(github::MADE, None);
-        self.at = Some(now.ms);
-        true
+        changed |= self.at.replace(now.ms).is_none();
+        changed
     }
 
     /// GitHub's search for the PRs that wait on your review, each filed under the repo it's in
@@ -1042,7 +1079,7 @@ impl GhPoll {
             Ok(found) => found,
             Err(e) => {
                 self.answered(github::REQUESTED, Some(e));
-                return true;
+                return false;
             }
         };
         let here = self.here(seeds);
@@ -1056,6 +1093,7 @@ impl GhPoll {
         // As with a repo's own PRs (`on_repo`): an answer asked for before you approved a PR
         // here still lists it.
         let asked = self.schedule.last;
+        let before = (self.approved_here.len(), self.merged_here.len());
         self.approved_here.retain(|(s, n), (at, _)| {
             if asked.is_some_and(|t| t >= *at) {
                 return false;
@@ -1084,14 +1122,20 @@ impl GhPoll {
             true
         });
         requested.retain(|_, prs| !prs.is_empty());
+        let mut changed = (self.approved_here.len(), self.merged_here.len()) != before;
+        if changed {
+            self.confirmed += 1;
+        }
+        changed |= requested != previous;
         self.requested = requested;
-        if found.login.is_some() {
+        if found.login.is_some() && found.login != self.login {
             self.login = found.login;
+            changed = true;
         }
         self.answered(github::REQUESTED, None);
-        self.at = Some(now.ms);
+        changed |= self.at.replace(now.ms).is_none();
         self.searched = true;
-        true
+        changed
     }
 }
 
@@ -1266,28 +1310,30 @@ mod tests {
         let now = clock();
         let stamp = Stamp { glance: "a".into(), at: 1 };
         let unloaded = || Failure::Other("GitHub: couldn't load PRs for a/b".into());
-        let glance = |gh: &mut GhPoll, seen: Result<Glance, Failure>, now: Now| assert!(gh.on_event(Event::Glance(seen), &[], now), "a glance changes the board");
+        let glance = |gh: &mut GhPoll, seen: Result<Glance, Failure>, now: Now, changed: bool| {
+            assert_eq!(gh.on_event(Event::Glance(seen), &[], now), changed);
+        };
 
         // A glance: GitHub answered, whatever is read after it. A repo's failure is the repo's
         // to clear.
         gh.failures.insert(GLANCE.into(), Failure::Other("GitHub didn't answer".into()));
         gh.failures.insert("a/b".into(), unloaded());
         let points = |left: u64, resets: i64| Some(Points { left, resets: now.ms + resets });
-        glance(&mut gh, Ok(Glance { login: Some("gwen".into()), points: points(120, 60_000), ..Glance::default() }), now);
+        glance(&mut gh, Ok(Glance { login: Some("gwen".into()), points: points(120, 60_000), ..Glance::default() }), now, true);
         assert_eq!((gh.failures.keys().map(String::as_str).collect::<Vec<_>>(), gh.login()), (vec!["a/b"], Some("gwen")));
         assert_eq!(gh.at(), Some(now.ms));
         // GitHub's other counter answers, with plenty left; then the first again, with fewer.
-        // What's left is the fewest, until that hour ends.
-        glance(&mut gh, Ok(Glance { points: points(4800, 1_800_000), ..Glance::default() }), now);
-        glance(&mut gh, Ok(Glance { points: points(110, 60_000), ..Glance::default() }), now);
+        // What's left is the fewest, until that hour ends. Points alone change nothing on the board.
+        glance(&mut gh, Ok(Glance { points: points(4800, 1_800_000), ..Glance::default() }), now, false);
+        glance(&mut gh, Ok(Glance { points: points(110, 60_000), ..Glance::default() }), now, false);
         gh.schedule.points.sort_by_key(|p| p.left);
         assert_eq!(gh.schedule.points.iter().map(|p| p.left).collect::<Vec<_>>(), vec![110, 4800]);
         assert!(gh.schedule.thrifty(now.ms));
         // A counter whose hour has ended is forgotten at the next glance.
-        glance(&mut gh, Ok(Glance { points: points(4790, 1_800_000), ..Glance::default() }), after(now, 61));
+        glance(&mut gh, Ok(Glance { points: points(4790, 1_800_000), ..Glance::default() }), after(now, 61), false);
         assert_eq!(gh.schedule.points.iter().map(|p| p.left).collect::<Vec<_>>(), vec![4790]);
         // A repo GitHub doesn't show you: its failure, which comes next, isn't cleared first.
-        glance(&mut gh, Ok(Glance { repos: HashMap::from([("a/b".to_string(), None)]), ..Glance::default() }), now);
+        glance(&mut gh, Ok(Glance { repos: HashMap::from([("a/b".to_string(), None)]), ..Glance::default() }), now, false);
         assert!(gh.failures.contains_key("a/b"));
         // Until it answers.
         gh.on_event(Event::Repo("a/b".into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![] }), None), &[], now);
@@ -1305,7 +1351,7 @@ mod tests {
         assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS));
         gh.schedule.hold = None;
         let refusal = |resets: Option<i64>| Err(Failure::RateLimited { resets });
-        glance(&mut gh, refusal(None), now);
+        glance(&mut gh, refusal(None), now, true);
         assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS), "nothing said when the hour ends");
         assert_eq!(gh.failures.get(GLANCE), Some(&refused));
         let said = gh.notice().unwrap();
@@ -1315,11 +1361,11 @@ mod tests {
         // the notice says when.
         let ends = now.ms + 120_000;
         gh.schedule.points = vec![Points { left: 4000, resets: now.ms + 60_000 }, Points { left: 12, resets: ends }];
-        glance(&mut gh, refusal(None), now);
+        glance(&mut gh, refusal(None), now, true);
         assert_eq!(gh.schedule.hold, Some(ends + 5_000), "until the hour ends, and a moment more");
         assert_eq!(gh.notice().unwrap().until, Some(ends));
         // The refusal itself says when: that's GitHub's word.
-        glance(&mut gh, refusal(Some(ends + 60_000)), now);
+        glance(&mut gh, refusal(Some(ends + 60_000)), now, true);
         assert_eq!(gh.notice().unwrap().until, Some(ends + 60_000));
         assert_eq!(gh.schedule.hold, Some(ends + 65_000));
         // No poll goes meanwhile, and one does once the hour has ended.
@@ -1335,7 +1381,7 @@ mod tests {
         gh.failures.insert(GLANCE.into(), refusal_was);
         // A read refused the same way: the next glance that's answered ends both.
         gh.on_event(Event::Repo("a/b".into(), Err(refused.clone()), None), &[], now);
-        glance(&mut gh, Ok(Glance::default()), now);
+        glance(&mut gh, Ok(Glance::default()), now, true);
         assert!(gh.schedule.hold.is_none() && gh.failures.is_empty() && gh.notice().is_none());
         assert!(gh.ask(&seeds, true, now).is_some());
     }
@@ -1975,5 +2021,51 @@ mod tests {
         let mut snap = quiet();
         snap.took_all(vec![]);
         assert!(snap.ended_once());
+    }
+
+    #[test]
+    fn unchanged_polls_advance_times_without_dirtying_the_board() {
+        let mut gh = quiet();
+        let t = clock();
+        let slug = "sprucehq/spark".to_string();
+        let seeds = [seed("/x/spark-app4", &slug, "app4")];
+        let p = PrRaw { review_requested: true, ..pr(42) };
+        let stamp = Stamp { glance: "m1".into(), at: t.ms };
+        let glance_ok = || Event::Glance(Ok(Glance { login: Some("gwen".into()), repos: HashMap::from([(slug.clone(), Some("m1".into()))]), ..Glance::default() }));
+        let repo_ok = |prs: Vec<PrRaw>, s: Stamp| Event::Repo(slug.clone(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs }), Some(s));
+        let req_ok = |prs: Vec<(String, PrRaw)>| Event::Requested(Ok(Requested { login: Some("gwen".into()), prs }), None);
+
+        // Initial poll: first answer, first repo read, and PollEnded all dirty the board.
+        gh.ask(&seeds, true, t).unwrap();
+        assert!(gh.on_event(glance_ok(), &seeds, after(t, 1)));
+        assert!(gh.on_event(repo_ok(vec![p.clone()], stamp.clone()), &seeds, after(t, 2)));
+        assert!(!gh.on_event(req_ok(vec![]), &seeds, after(t, 2)));
+        assert!(gh.on_event(Event::PollEnded, &seeds, after(t, 3)));
+
+        // Quiet next poll: glance and requested find nothing changed. Times advance, board stays clean.
+        let t2 = after(t, 60);
+        gh.ask(&seeds, true, t2).unwrap();
+        assert!(!gh.on_event(glance_ok(), &seeds, after(t2, 1)));
+        assert!(!gh.on_event(req_ok(vec![]), &seeds, after(t2, 2)));
+        assert!(!gh.on_event(Event::PollEnded, &seeds, after(t2, 3)));
+        assert_eq!(gh.at(), Some(after(t2, 2).ms));
+        assert_eq!(gh.current().get(&slug), Some(&Some(t2.ms)));
+
+        // Identical repo answer also stays clean.
+        let t3 = after(t, 120);
+        gh.ask(&seeds, true, t3).unwrap();
+        assert!(!gh.on_event(repo_ok(vec![p.clone()], Stamp { glance: "m1".into(), at: t3.ms }), &seeds, after(t3, 1)));
+        assert!(!gh.on_event(Event::PollEnded, &seeds, after(t3, 2)));
+
+        // Optimistic merge confirmed by a later poll bumps `confirmed()` and dirties even if the
+        // PR payload matches the optimistic merged state.
+        let t4 = after(t, 180);
+        assert!(gh.on_merged(slug.clone(), 42, &seeds, t4));
+        let merged = gh.prs()[&slug][0].clone();
+        let confirmed_before = gh.confirmed();
+        // `on_merged` kicked off a refetch poll (`schedule.last = Some(t4.at)`), so end it or
+        // deliver its answer directly as the later poll.
+        assert!(gh.on_event(repo_ok(vec![merged], Stamp { glance: "m2".into(), at: t4.ms }), &seeds, after(t4, 1)));
+        assert_eq!(gh.confirmed(), confirmed_before + 1);
     }
 }
