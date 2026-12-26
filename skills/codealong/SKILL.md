@@ -508,7 +508,8 @@ A bot's own folder, `<dataDir>/bots/<bot-id>/` (`codealong bot notes <slug>` nam
 it whole, scripts still executable: keep everything a bot needs between sessions there (runbooks,
 a state file per duty, scripts, reports, scratch), never in a folder beside it, and have its wake
 schedules' `--watch` and `--only-if` commands find it as `$CODEALONG_BOT_DIR`, not by this machine's
-path. Its `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json` and `merging.json` are Codealong's.
+path. Its `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json`, `merging.json` and
+`team-memory.md` are Codealong's.
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
@@ -580,8 +581,10 @@ doesn't use it up), and wait on what it's for rather than a time where you can: 
 deploy, or `--at "daily 9:00" --only-if <check>` for the first day the check holds.
 `--watch "<command>" --every 5m` runs when a command prints a line it hasn't before (a deploy's id;
 its first look only notes what's there), `--on pr-merged|checks-failed|todo-ready` when that
-happens on the board, and `--when-fired` only when a script runs `codealong schedule fire
-"<name>" --key <id>`. `codealong schedule times "<when>"` reads a time back before you add it.
+happens on the board, `--spare` (with optional `--left` percent and `--before-reset` duration) when
+an account it starts on has spare plan usage left before its weekly reset, and `--when-fired` only
+when a script runs `codealong schedule fire "<name>" --key <id>`. `codealong schedule times "<when>"`
+reads a time back before you add it.
 To change one (its time, prompt, account, anything `add` takes), `codealong schedule edit
 "<name>" --at "daily 8:00"` changes only what you give it: never remove one and add it again,
 which gives it a new id and loses its runs and notes.
