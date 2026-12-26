@@ -122,6 +122,7 @@ mod prlinks;
 mod prpictures;
 pub mod pulse;
 mod providerflags;
+mod reading;
 mod reconnect;
 pub mod remote_terminals;
 mod repos;

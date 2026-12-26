@@ -134,6 +134,15 @@ paths:
   took a second or more (the first five, and how many more; perf.rs `batch_at`), and a big one
   the folders most were in. Before 2026-12-05 one of 4 to 999 paths named none, however long it
   took.
+- What you send and what comes of it are in the log by window (from 2026-12-25): `ui[<window>]
+  sent: went in … ms, taken by … ms, read back by … ms` says how long after you sent it a message
+  was in the session, on the board and in its conversation's record as read there (ahead.ts
+  `delivered`), and `ui[<window>] read: <n> new, the last … ms after it was written` how far behind
+  its session an open conversation was. Before then a conversation read its record only as a board
+  said the session had done something, about a second after it had and three at worst; from then the
+  watcher tells the windows reading it as the record grows (the engine's reading.rs), ahead of its
+  batches and the board. A read of a step written long before (a reply its harness held back, a
+  first read after a while away) says so in the same words, so go by the middle of many.
 - Git is the engine's biggest cost and starts during load by construction. `throttle.rs` spaces
   runs in one worktree two seconds apart and publishes git-only changes in two-second batches
   (session changes still go out at once); `procs.rs` runs git at nice 10

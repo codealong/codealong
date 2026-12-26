@@ -76,7 +76,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { claimedIn, delivered, startsNewTurn } from '../ahead';
 import { briefOf } from '../briefs';
 import { earlierWords, type Away } from '../away';
-import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
+import { onHostedStream, perfMark, sessionNewer, sessionPage, sessionStream } from '../api';
 import { putBack } from '../drafts';
 import { snippet } from '../todos';
 import type { DeviceTag, Question, Session, TranscriptItem, TranscriptPage } from '../types';
@@ -96,6 +96,7 @@ import { errorText } from '../report';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
 import { inRecord } from '../inRecord';
+import { useRecordGrew } from '../useRecordGrew';
 import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
@@ -134,6 +135,12 @@ interface NewerReads {
   landed: number;
 }
 const newerReads = (key: string): NewerReads => ({ key, ready: false, asked: 0, landed: 0 });
+
+/** How far behind its session a conversation was as it read these new steps, for the perf log. */
+function noteRead(items: TranscriptItem[]): void {
+  const written = Math.max(...items.map((it) => it.at));
+  if (written > 0) perfMark(`read: ${items.length} new, the last ${Date.now() - written} ms after it was written`);
+}
 
 /** What ⌘F searches: your prompts, the replies (another session's message among them, which
  *  reads as one), what Codealong sent by itself (its card opens while the find is in it), notes, the calls' lines, a call's input and output once it's open, the commands
@@ -612,10 +619,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // after a read asked later, which has all it has, and taken in after it would put what came
   // before after what's new. One read on its way doesn't hold up the next, which may come back
   // first from a machine away for a moment.
-  const askNewer = useCallback(() => {
+  const askNewer = useCallback((): Promise<void> => {
     const reads = newer.current;
     // Before its first page lands, that read has the end.
-    if (!reads.ready) return;
+    if (!reads.ready) return Promise.resolve();
     const asking = ++readsAsked.current;
     reads.asked = asking;
     // Only this read's: another session's, a read from the start or a panel gone takes it over.
@@ -624,7 +631,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     // session's going on asked again after it says nothing, however it ends.
     const notice = `conversation:${reads.key}`;
     const says = () => ours() && reads.asked === asking;
-    sessionNewer(reads.key, after.current)
+    return sessionNewer(reads.key, after.current)
       .then((p) => {
         if (!ours() || asking < reads.landed) return;
         reads.landed = asking;
@@ -634,17 +641,20 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         askStream(reads.key, () => ours() && reads.landed === asking);
         setReadLanded(asking);
         if (p.items.length === 0) return;
+        noteRead(p.items);
         after.current = p.after;
         if (follows()) anchor.current = { kind: 'end' };
         const fresh = new Set(p.items.map((it) => it.cursor));
         setItems((old) => [...old.filter((it) => !fresh.has(it.cursor)), ...p.items]);
       })
-      .catch((e: unknown) => says() && !awayNow.current && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${title.current}”; it’s asked again as the session goes on`, e)));
+      .catch((e: unknown) => void (says() && !awayNow.current && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${title.current}”; it’s asked again as the session goes on`, e))));
   }, [askStream, follows, title, awayNow]);
+  // As its record grows, and as a board says it did something, for one whose record says nothing.
+  useRecordGrew(s.key, askNewer);
   // And once its machine is back, whatever its feed says changed: what was kept here can be from
   // long before it went.
   useEffect(() => {
-    if (loaded && !error && current && !isAway) askNewer();
+    if (loaded && !error && current && !isAway) void askNewer();
   }, [s.lastActivity, s.status, loaded, error, current, isAway, askNewer, reloads]);
   // A panel gone asks nothing more.
   useEffect(() => () => void (newer.current = newerReads('')), []);
@@ -887,7 +897,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   useEffect(() => {
     reply.onLeave = (text) => {
       if (recordHas(text, recordedNow.current)) return null;
-      askNewer();
+      void askNewer();
       return turnNow.current;
     };
     return () => {

@@ -620,6 +620,8 @@ impl Engine {
                 let dropped = ev.need_rescan() && ev.info().is_some_and(|i| i.ends_with("dropped"));
                 let paths: Vec<PathBuf> = ev.paths.into_iter().filter(|p| !is_noise(p)).collect();
                 if !paths.is_empty() {
+                    // A conversation a window reads is told of as it grows, not in the batch.
+                    crate::reading::changed(&paths);
                     let _ = tx.send(if dropped { Msg::Dropped(paths) } else { Msg::Fs(paths) });
                 }
             }

@@ -16,7 +16,16 @@ pub(super) fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
         boundary_may_read_in(&cfg, &board, &archived, c.from, key)
     };
     let page = to_value(transcript::page_with(&board, &archived, &cfg, c.session()?, p.before, 60, may_read).map_err(words)?)?;
+    read_here(engine, c)?;
     Ok(say_may_keep(page, c.from, outside.get()))
+}
+
+/// A window here read a conversation, and is told as it grows (reading.rs).
+fn read_here(engine: &Handle, c: &Call) -> Result<(), String> {
+    if matches!(c.from, From::Here) {
+        crate::reading::note(engine, c.session()?);
+    }
+    Ok(())
 }
 
 /// What it said and did after `after`, as it goes on.
@@ -25,6 +34,7 @@ pub(super) fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let (board, archived) = engine.snapshot();
     let cfg = cfg()?;
     let page = to_value(transcript::newer_with(&board, &archived, &cfg, c.session()?, p.after).map_err(words)?)?;
+    read_here(engine, c)?;
     Ok(say_may_keep(page, c.from, boundary_may_read_in(&cfg, &board, &archived, &From::Device, c.session()?).is_ok()))
 }
 
