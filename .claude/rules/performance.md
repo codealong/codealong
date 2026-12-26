@@ -115,7 +115,8 @@ paths:
   before and after.
 - A new line in a session's record reaches the board only when the engine's thread gets to
   it, so nothing on that thread may wait on another program: at a load of 200 to 700, `ps`
-  took 3 to 7 s and an `lsof` half a second (2026-10-16). The tick's process table is listed on
+  took 3 to 7 s and an `lsof` half a second (2026-10-16), and it can take minutes on macOS, which
+  is why the table is read without it there (`tauri.md`). The tick's process table is listed on
   a thread of its own (`engine/readers.rs` `Engine::list_processes`), the readers look at it as it lands
   (`Reader::processes`) and every look after has it, and open files come from the kernel
   (`procs::open_files`). Antigravity's reader goes over every conversation of an account at each

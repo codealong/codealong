@@ -435,6 +435,7 @@ pub fn table() -> Option<Vec<super::Row>> {
             super::Row {
                 pid: e.pid,
                 ppid: e.ppid,
+                tty: "??".into(),
                 cpu_ms: times.map(|(_, cpu)| cpu / 10_000),
                 started_ms: times.and_then(|(created, _)| ticks(created).checked_sub(EPOCH_TICKS)).map(|t| (t / 10_000) as i64),
                 command: command_line(e.pid).unwrap_or_else(|| e.name.clone()),

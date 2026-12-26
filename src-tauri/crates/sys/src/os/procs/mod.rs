@@ -57,12 +57,14 @@ pub enum Wrote {
     Part,
 }
 
-/// A process as one look at the whole table finds it: its parent, the CPU it has used, when it
-/// started, and its command line, its arguments joined with spaces (`table`).
+/// A process as one look at the whole table finds it: its parent, its terminal as `ps` names it
+/// (`ttys004`, or `??` for none), the CPU it has used, when it started, and its command line, its
+/// arguments joined with spaces (`table`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub pid: u32,
     pub ppid: u32,
+    pub tty: String,
     pub cpu_ms: Option<u64>,
     pub started_ms: Option<i64>,
     pub command: String,

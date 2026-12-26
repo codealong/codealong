@@ -507,21 +507,21 @@ pub struct PsLine {
     pub command: String,
 }
 
-/// The processes one `ps` listed, and when.
+/// The processes one look listed, and when.
 #[derive(Debug, Default, PartialEq)]
 pub struct Listed {
-    /// When `ps` began: a process that started since may not be in it, so what's written after
+    /// When the look began: a process that started since may not be in it, so what's written after
     /// is no sign that nothing runs it.
     pub at: i64,
-    /// None when `ps` failed or ran out of time.
+    /// None when it failed or ran out of time.
     pub lines: Vec<PsLine>,
 }
 
-/// Every process on this Mac, from one `ps` run, kept. The harnesses' readers each look for
+/// Every process on this Mac, listed once (`list`) and kept. The harnesses' readers each look for
 /// their own processes in it, so a tick or parallel scan that asks them all (`harness::Look`)
-/// runs `ps` once, even across clones. The engine lists them off its thread (`list`), as `ps`
-/// takes seconds at a high load, and hands every look the latest it has; one made empty runs
-/// `ps` the first time it's asked.
+/// lists them once, even across clones. The engine lists them off its thread, as `ps` takes
+/// seconds at a high load, and hands every look the latest it has; one made empty lists them the
+/// first time it's asked.
 #[derive(Default, Clone)]
 pub struct Listing(Arc<OnceLock<Arc<Listed>>>);
 
@@ -550,13 +550,14 @@ impl Listing {
     }
 }
 
-/// Every process, from one `ps` run; none when it fails or `timeout` passes. Full command lines
-/// (`-ww`), with each process's parent and CPU time for its command trees. Windows has no `ps`:
-/// its process table is read for the same, no process with a terminal.
+/// Every process, with its full command line, and its parent and CPU time for its command trees.
+/// Read from the kernel on macOS, whose `ps` can wait minutes for one process
+/// (`os::procs::table`), and on Windows, which has no `ps` and no process with a terminal. From
+/// one `ps` run on Linux; none when it fails or `timeout` passes.
 pub fn list(timeout: Duration) -> Listed {
     let at = now_ms();
     if let Some(rows) = crate::os::procs::table() {
-        let lines = rows.into_iter().map(|r| PsLine { pid: r.pid, ppid: r.ppid, tty: "??".into(), cpu: r.cpu_ms.map(|ms| ms / 10), command: r.command }).collect();
+        let lines = rows.into_iter().map(|r| PsLine { pid: r.pid, ppid: r.ppid, tty: r.tty, cpu: r.cpu_ms.map(|ms| ms / 10), command: r.command }).collect();
         return Listed { at, lines };
     }
     let lines = run("/bin/ps", &["-axww", "-o", "pid=,ppid=,tty=,time=,command="], None, timeout).map(|out| ps_lines(&out)).unwrap_or_default();
@@ -1352,6 +1353,20 @@ mod tests {
         assert_eq!(crate::os::procs::exe_of(std::process::id()), super::this_binary());
         assert!(super::this_binary().is_some());
         assert_eq!(crate::os::procs::exe_of(u32::MAX - 1), None, "no such process");
+    }
+
+    /// macOS's `ps` waits for any process in the middle of becoming another program, minutes on a
+    /// busy Mac, and the board had no processes to go by meanwhile (2026-12-25): the listing
+    /// doesn't run it there.
+    #[test]
+    fn the_processes_are_listed_without_ps_where_the_os_has_a_table() {
+        if !crate::os::is_macos() && !crate::os::is_windows() {
+            return;
+        }
+        super::stand_in::set(Some(Box::new(|program, _, _, _| Err(anyhow::anyhow!("{program} never came back")))));
+        let listed = super::list(std::time::Duration::from_secs(1));
+        super::stand_in::set(None);
+        assert!(listed.lines.iter().any(|l| l.pid == std::process::id()), "{} listed", listed.lines.len());
     }
 
     #[test]

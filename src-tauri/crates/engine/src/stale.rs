@@ -388,7 +388,7 @@ pub fn device_times(lines: &[PsLine]) -> Vec<(String, i64)> {
     ttys.into_iter().filter_map(|tty| Some((tty.to_string(), last_used(&Path::new("/dev").join(tty))?))).collect()
 }
 
-/// The tabs on this Mac now: one `ps`, and the kernel asked about each tab's shell and device,
+/// The tabs on this Mac now: one listing of the processes, and the kernel asked about each tab's shell and device,
 /// with what the engine's looks saw of them before (`uses`), which this look adds to.
 pub fn tabs_now(mut uses: Uses) -> Vec<Tab> {
     let listed = crate::procs::list(Duration::from_secs(10));
