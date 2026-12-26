@@ -106,6 +106,11 @@ function startUnderFields(over: unknown, startUnder: BotItem | null): Partial<St
   return !over && startUnder ? { from: botParentRef(startUnder), helper: true, report: true } : {};
 }
 
+/** Composes the prompt to deliver for a session or bot, stripping the `@slug` prefix when present. */
+function deliveryPrompt(words: string, overrideText: string | undefined, attached: Attachment[], withShots: (s: string) => string): string {
+  return withShots(withAttachments(overrideText ?? words, attached));
+}
+
 export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>, picks: ReturnType<typeof useStartPicks>) {
   const {
     board,
@@ -379,16 +384,17 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       });
   };
 
-  /** Delivers what's typed (plus attachments and Improve screenshots) to a session or bot. */
-  const deliver = (label: string, run: (prompt: string) => Promise<{ message: string }>) => {
+  /** Delivers what's typed (plus attachments and Improve screenshots) to a session or bot.
+   *  `overrideText` lets `@<slug> <prompt>` mentions strip the leading handle before delivery
+   *  while preserving the original box text for history and error restoration. */
+  const deliver = (label: string, run: (prompt: string) => Promise<{ message: string }>, overrideText?: string) => {
     const words = textNow.current;
     const keptAttached = attachedNow.current;
-    const full = withAttachments(words, keptAttached);
-    const prompt = withShots(full);
+    const prompt = deliveryPrompt(words, overrideText, keptAttached, withShots);
     const kept = improve;
     const id = Date.now();
     const to = opener ?? 'main';
-    keepPrompt(full);
+    keepPrompt(withAttachments(words, keptAttached));
     clearPrompt();
     setImprove(null);
     setActiveKey(null);
@@ -412,7 +418,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
   const send = (session: Session) => deliver(`Sending to ${session.title}…`, (prompt) => sendTargetAhead(session, prompt, { toDraft: false }));
 
   /** Sends what's typed (including Improve Codealong screenshots) to a bot, local or linked. */
-  const sendBot = (bot: BotItem, session: Session | null = null) => deliver(`Sending to ${bot.name}…`, (prompt) => sendBotAhead(bot.id, session, prompt, { toDraft: false }));
+  const sendBot = (bot: BotItem, session: Session | null = null, overrideText?: string) =>
+    deliver(`Sending to ${bot.name}…`, (prompt) => sendBotAhead(bot.id, session, prompt, { toDraft: false }), overrideText);
 
   /** Keeps what's typed as a todo, linked to the worktree. */
   const saveTodo = (whereLane: Lane) => {

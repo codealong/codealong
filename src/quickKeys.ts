@@ -16,6 +16,7 @@ import { useLatest } from './latest';
 import { CALMER_CHORD, type Calmer } from './machineLoad';
 import { projectChordDigit } from './menus';
 import { bare, chordPressed, cmd, emacsCtrl, held as modsHeld } from './platform';
+import type { BotRow } from './quickBots';
 import type { Row } from './quickRows';
 import { errorText } from './report';
 import type { SkillRow } from './skills';
@@ -51,6 +52,7 @@ export interface QuickBoxKeys {
   closeSendTo: () => void;
   move: (delta: number) => void;
   pickSkill: (row: SkillRow) => void;
+  pickMention?: (row: BotRow) => void;
   answerSession: (lane: Lane, session: Session) => void;
   answerIn: (key: string) => void;
   /** Starts a session; `flip` (⌥⌘⏎) shows it as it starts, or doesn't, the other way from the
@@ -62,7 +64,7 @@ export interface QuickBoxKeys {
 
 /** Does what a key pressed in the panel's box does. */
 export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: QuickBoxKeys): void {
-  const { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, answerSession, answerIn, start, recallAt } = box;
+  const { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start, recallAt } = box;
   if (e.nativeEvent.isComposing) return;
   // While a press is heard into the box, what it shows isn't what it holds yet, so nothing is
   // done with it. ⏎ ends a press begun with the microphone: what was said is typed, to read.
@@ -108,6 +110,11 @@ export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: Q
     if (row?.kind === 'skill') {
       e.preventDefault();
       pickSkill(row);
+      return;
+    }
+    if (row?.kind === 'bot' && row.group === 'mention' && pickMention) {
+      e.preventDefault();
+      pickMention(row);
       return;
     }
     const at =

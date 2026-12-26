@@ -1128,7 +1128,9 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(searchCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
 
     // 3. Improve Codealong with no source project does not offer stored project's default bot or send screenshots there.
-    await panel({ board: withDefaultBot(), open: { project: 'Northwind' } });
+    await panel({ board: withDefaultBot() });
+    await key('Alt+Cmd+1'); // persist Northwind in localStorage as the stored project
+    expect(project()).toBe('Northwind');
     await open({ improve: { shots: [{ kind: 'image', path: 'images/window.png', name: 'window.png' }] } }, withDefaultBot());
     await write('fix the spacing here');
     expect(rows()).not.toContain('bot-handoff:b-nw');
@@ -1163,5 +1165,17 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(freshSpec.from).toBe('bot:b-nw');
     expect(freshSpec.helper).toBe(true);
     expect(freshSpec.report).toBe(true);
+
+    // 5. Typing @ completes a bot handle with Tab and sends the stripped prompt via send_to_bot on Enter.
+    engine.answer('send_to_bot', { message: 'Sent.', opened: false });
+    await panel({ board: withDefaultBot() });
+    await write('@nw');
+    expect(rows()[0]).toBe('mention:b-nw');
+    await key('Tab');
+    expect(box().value).toBe('@nw-coord ');
+    await write('@nw-coord tighten the button spacing');
+    expect(rows()[0]).toBe('bot-mention:b-nw');
+    const [, mentionCalls] = await key('Enter');
+    expect(mentionCalls).toContain(`send_to_bot ${JSON.stringify({ id: 'b-nw', text: 'tighten the button spacing', now: false })}`);
   });
 });

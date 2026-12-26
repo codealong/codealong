@@ -9,12 +9,13 @@ import { ALL_PROJECTS, CHATS, hasWords, queryWords, titleMarks, type PrRow, type
 import { COMPOSE, type MoreRow, type Row, type SendToRow, type SuggestRow } from './quickRows';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session } from './types';
 
-/** A bot row in the quick panel: the project's default hand-off target (`handoff`), a target in
- *  Send to's Bots group (`bots`), or a stand-in bot found by search (`found`). */
+/** A bot row in the quick panel: the project's default hand-off target (`handoff`), an `@` mention
+ *  completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a stand-in bot
+ *  found by search (`found`). */
 export interface BotRow {
   kind: 'bot';
   key: string;
-  group: 'handoff' | 'bots' | 'found';
+  group: 'handoff' | 'mention' | 'bots' | 'found';
   bot: BotItem;
   /** The bot's current session when one exists on the board or a connected machine. */
   session: { lane: Lane; session: Session } | null;
@@ -26,6 +27,10 @@ export interface BotRow {
   p?: number;
   /** Captured window screenshots carried with Improve Codealong. */
   shots?: number;
+  /** Whether pasted/attached files or images are ready to send with an `@` mention. */
+  hasAttachment?: boolean;
+  /** Stripped prompt body when triggered by an `@<slug> <prompt>` mention (empty while waiting). */
+  mentionPrompt?: string;
 }
 
 /** Normalizes any bot id (`b-1`, `bot:b-1`, `@mini:b-1`, `@mini:bot:b-1`) to its bare id (`b-1`),
