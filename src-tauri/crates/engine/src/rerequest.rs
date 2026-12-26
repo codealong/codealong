@@ -53,6 +53,7 @@ impl Job {
 #[derive(Default)]
 pub struct Rerequester {
     tried: HashMap<(String, String, String), Tried>,
+    wake: crate::automate::WakeTimer,
 }
 
 #[derive(Clone, Copy)]
@@ -80,24 +81,46 @@ impl Rerequester {
     /// has it everywhere (`global`). Each is marked asked as it's handed out, so a board that
     /// comes while the request goes doesn't ask again.
     pub fn due(&mut self, board: &Board, global: &PullRequestsCfg, now: i64) -> Vec<Job> {
+        self.wake.observe(board.rev);
         self.tried.retain(|(pr, ..), _| board.prs.iter().any(|p| &p.key == pr));
         let mut jobs = Vec::new();
+        let mut look_again: Option<i64> = None;
         for job in board.prs.iter().filter(|p| p.mine && p.state.is_open()).flat_map(|pr| owed(board, pr, global, now)) {
-            let due = match self.tried.get(&job.id()) {
-                None => true,
-                Some(t) => match t.went {
-                    Went::Sent => false,
-                    Went::Failed => t.refused < TRIES && now - t.at >= RETRY_MS,
-                    Went::Skipped => now - t.at >= RETRY_MS,
-                },
-            };
+            let next_try = self.tried.get(&job.id()).and_then(|t| match t.went {
+                Went::Failed if t.refused < TRIES && now - t.at < RETRY_MS => Some(t.at + RETRY_MS),
+                Went::Skipped if now - t.at < RETRY_MS => Some(t.at + RETRY_MS),
+                _ => None,
+            });
+            if let Some(at) = next_try {
+                look_again = Some(look_again.map_or(at, |w| w.min(at)));
+                continue;
+            }
+            let due = self.tried.get(&job.id()).is_none_or(|t| match t.went {
+                Went::Sent => false,
+                Went::Failed => t.refused < TRIES && now - t.at >= RETRY_MS,
+                Went::Skipped => now - t.at >= RETRY_MS,
+            });
             if due {
                 let refused = self.tried.get(&job.id()).map_or(0, |t| t.refused);
                 self.tried.insert(job.id(), Tried { went: Went::Sent, refused, at: now });
                 jobs.push(job);
             }
         }
+        self.wake.schedule(look_again);
         jobs
+    }
+
+    /// Timestamp when `RerequestAutomation` next needs a wake-up look for a retry, if none is
+    /// scheduled at or before it.
+    pub fn wake(&mut self) -> Option<i64> {
+        self.wake.take_wake()
+    }
+
+    /// Runs `due` when the wake scheduled for `at` fires on `board` at `now` (unless a newer
+    /// board superseded it), returning due jobs and any next wake timestamp.
+    pub fn woke(&mut self, at: i64, board: &Board, global: &PullRequestsCfg, now: i64) -> (Vec<Job>, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due(board, global, now) } else { Vec::new() };
+        (due, self.wake())
     }
 
     /// How a request went: one that didn't is tried again later.
@@ -106,6 +129,9 @@ impl Rerequester {
             t.went = went;
             t.at = now;
             t.refused += u32::from(went == Went::Failed);
+            if went == Went::Skipped || (went == Went::Failed && t.refused < TRIES) {
+                self.wake.schedule_at(now + RETRY_MS);
+            }
         }
     }
 }
@@ -403,5 +429,25 @@ mod tests {
         let mut b = board(p, Status::Idle);
         b.lanes.push(crate::fixtures::lane("/main", vec![Session { status: Status::Working, ..crate::fixtures::session("bot") }]));
         assert!(allowed(&b, &b.prs[0], &ON));
+    }
+
+    #[test]
+    fn failed_and_skipped_rerequests_schedule_wake_and_retry_without_another_board() {
+        let mut r = Rerequester::default();
+        let b = Board { rev: 5, ..board(pr(unsaid(NOW - SETTLE_MS)), Status::Idle) };
+        let jobs = r.due(&b, &ON, NOW);
+        assert_eq!(jobs.len(), 1);
+        r.went(&jobs[0], Went::Failed, NOW);
+        let wake1 = r.wake().expect("failed rerequest must schedule retry wake");
+        assert_eq!(wake1, NOW + RETRY_MS);
+        let (again, next) = r.woke(wake1, &b, &ON, wake1);
+        assert_eq!(again.len(), 1);
+        assert_eq!(next, None);
+
+        r.went(&again[0], Went::Skipped, wake1);
+        let wake2 = r.wake().expect("skipped rerequest must schedule retry wake");
+        assert_eq!(wake2, wake1 + RETRY_MS);
+        let (again2, _) = r.woke(wake2, &b, &ON, wake2);
+        assert_eq!(again2.len(), 1);
     }
 }
