@@ -142,7 +142,7 @@ fn about(lane: &Lane, s: &Session) -> String {
 }
 
 /// Where things stand with who's called, for `reader`'s voice: "" when there's nothing it's told.
-pub(super) fn of(board: &Board, cfg: &Config, support: &std::path::Path, reader: &Reader, found: Option<(&Lane, &Session)>, bot: Option<&crate::bots::Item>, now: i64) -> String {
+pub(super) fn of(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, support: &std::path::Path, reader: &Reader, found: Option<(&Lane, &Session)>, bot: Option<&crate::bots::Item>, now: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(item) = bot {
         let page = codealong_peer::api::params::BotPage { bot: item.bot.id.clone(), before: None, limit: ENTRIES };
@@ -157,7 +157,11 @@ pub(super) fn of(board: &Board, cfg: &Config, support: &std::path::Path, reader:
     } else if let Some((lane, s)) = found.filter(|(_, s)| crate::boundary::may_read(cfg, Some(reader), &s.account)) {
         parts.push(about(lane, s));
         parts.push(at(s));
-        let said = crate::transcript::page(board, cfg, &s.key, None, ITEMS).map(|p| of_items(p.items)).unwrap_or_default();
+        let may_read = |k: &str| {
+            let acc = board.session(k).or_else(|| archived.get(k)).map(|(_, x)| x.account.as_str()).or_else(|| crate::boundary::account_of_key(k));
+            if acc.is_some_and(|a| crate::boundary::may_read(cfg, Some(reader), a)) { Ok(()) } else { Err(String::new()) }
+        };
+        let said = crate::transcript::page_with(board, archived, cfg, &s.key, None, ITEMS, may_read).map(|p| of_items(p.items)).unwrap_or_default();
         // A record that doesn't read still has the end of its last reply on the board.
         let tail = || s.reply_tail.iter().map(|t| Said { at: s.last_activity, who: ME.into(), text: t.clone() }).collect();
         parts.extend(lately(if said.is_empty() { tail() } else { said }, now));
@@ -216,7 +220,7 @@ mod tests {
     fn a_bots_voice_starts_from_what_it_looks_after_and_said_last() {
         let dir = crate::store::test_dir("call-stands-bot");
         let board = bot(&dir);
-        let told = of(&board, &cfg(), &dir, &reader(), None, board.bots.first(), NOW);
+        let told = of(&board, &crate::archived::ArchivedIndex::default(), &cfg(), &dir, &reader(), None, board.bots.first(), NOW);
         assert_eq!(
             told,
             "What you look after: You keep the shop's pull requests moving.\n\nYour status line, from 10 minutes ago: 2 sessions need you\n\nWaiting on your user's answer:\n- Checkout redirect. Merge it now? (Merge now / Hold it)\n\nWhat was said lately, oldest first:\n- an hour ago, your user: Is the importer done?\n- an hour ago, you: It's merged: #212. It skipped 14 rows.\n- an hour ago, you, asking your user: Rows. Import them anyway? (Yes / No)\n- 5 minutes ago, you, working by yourself (the morning watch): Nothing changed overnight."
@@ -229,10 +233,10 @@ mod tests {
         let mut board = bot(&dir);
         let mut cfg = cfg();
         cfg.boundaries = vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude".into()], require_commercial: false, ..Default::default() }];
-        assert_eq!(of(&board, &cfg, &dir, &reader(), None, board.bots.first(), NOW), "");
+        assert_eq!(of(&board, &crate::archived::ArchivedIndex::default(), &cfg, &dir, &reader(), None, board.bots.first(), NOW), "");
         // Nor of one that has left the group, while its conversation is still what it said there.
         board.bots[0].bot.account = "codex".into();
-        assert_eq!(of(&board, &cfg, &dir, &reader(), None, board.bots.first(), NOW), "");
+        assert_eq!(of(&board, &crate::archived::ArchivedIndex::default(), &cfg, &dir, &reader(), None, board.bots.first(), NOW), "");
     }
 
     #[test]
@@ -243,7 +247,7 @@ mod tests {
         // One whose record isn't there to read has what the board does.
         let mut s = Session { title: "Checkout redirect".into(), status: Status::Working, excerpt: Some("Running `npm test`".into()), first_prompt: Some("Fix the redirect".into()), reply_tail: Some("Fixed. Shall I push?".into()), last_activity: NOW, branch: Some("redirect".into()), ..crate::fixtures::session("claude:claude:s9") };
         let lane = Lane { project: "Northwind".into(), ..crate::fixtures::lane("/tmp/northwind", vec![]) };
-        let told = |s: &Session| of(&Board::default(), &cfg(), std::path::Path::new("/nonexistent"), &reader(), Some((&lane, s)), None, NOW);
+        let told = |s: &Session| of(&Board::default(), &crate::archived::ArchivedIndex::default(), &cfg(), std::path::Path::new("/nonexistent"), &reader(), Some((&lane, s)), None, NOW);
         assert_eq!(
             told(&s),
             "You're a session of a coding agent, called “Checkout redirect”, project “Northwind”, branch “redirect”.\nYour user started you with: Fix the redirect\n\nAt work now: Running `npm test`\n\nWhat was said lately, oldest first:\n- just now, you: Fixed. Shall I push?"
@@ -252,7 +256,7 @@ mod tests {
         assert!(told(&s).contains("Not at work on anything just now."));
         let mut kept = cfg();
         kept.boundaries = vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude".into()], require_commercial: false, ..Default::default() }];
-        assert_eq!(of(&Board::default(), &kept, std::path::Path::new("/nonexistent"), &reader(), Some((&lane, &s)), None, NOW), "", "a boundary keeps it from this voice");
+        assert_eq!(of(&Board::default(), &crate::archived::ArchivedIndex::default(), &kept, std::path::Path::new("/nonexistent"), &reader(), Some((&lane, &s)), None, NOW), "", "a boundary keeps it from this voice");
     }
 
     #[test]

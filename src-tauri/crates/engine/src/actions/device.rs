@@ -333,9 +333,52 @@ fn ear_of<'a>(from: &From, p: &'a params::Listen, hears: impl Fn(&str) -> bool) 
     }
 }
 
+/// Takes an archived session out of the archive before `listen::start`, when asked by a user
+/// (`unarchives`: never the `codealong` command), refusing moved-away stubs, archived bot
+/// sessions, and sessions waiting on you — and validating voice / sources first so invalid asks
+/// never unarchive anything.
+fn unarchive_to_listen_with(
+    engine: &Handle,
+    cfg: &config::Config,
+    from: &From,
+    key: &str,
+    ask: &crate::listen::Ask,
+    ear: Option<&str>,
+    unarchive: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if !unarchives(from, true) {
+        return Ok(());
+    }
+    match ear {
+        Some(_) if !cfg.experimental.voice => return Err("Voice is turned off on the Mac this session runs on: turn it on there, in Settings › Experimental.".into()),
+        Some(_) if ask.file.is_some() => return Err("A recording is heard on the Mac whose session listens: have it listen there.".into()),
+        Some(_) => {}
+        None => crate::listen::turned_on(cfg).map_err(words)?,
+    }
+    ask.sources().map_err(words)?;
+    let (board, archived) = engine.snapshot();
+    if board.session(key).is_some_and(|(_, s)| !s.archived) {
+        return Ok(());
+    }
+    let Some((_, session)) = board.session(key).or_else(|| archived.get(key)) else {
+        return Ok(());
+    };
+    if session.moved_to.is_some() {
+        return Err(format!("{} moved to another session: have that one listen instead.", send::quoted(&session.title)));
+    }
+    if session.bot.is_some() || crate::bots::gone_on_from_in(&board, &archived, key).is_some() {
+        return Err(format!("{} is an archived session of a bot: have its current session listen instead.", send::quoted(&session.title)));
+    }
+    if send::waits_on_you(session) {
+        return Err(format!("{} waits on you to answer something. Answer it first, then have it listen.", send::quoted(&session.title)));
+    }
+    unarchive(key)
+}
+
 /// Starts or ends a session's listening: the listening as it is now. A meeting's that you end
 /// moments after it began, with nothing heard, was started by mistake, and is put away with its
-/// session (meetings.rs `put_away`).
+/// session (meetings.rs `put_away`). An archived session (other than a moved-away stub or a bot's
+/// archived session) is unarchived first when asked by a user, not the `codealong` command.
 ///
 /// Asked by another Mac, or a phone that hears, the session hears with that one's ear (farear.rs):
 /// it's where you are.
@@ -347,7 +390,18 @@ pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
         return Err("Only a phone ends a listening by its name.".into());
     }
     let ear = ear_of(c.from, &p, crate::farear::is_phone)?;
-    let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key, &p.listening) }.map_err(words)?;
+    let listening = if p.on {
+        let cfg = cfg()?;
+        unarchive_to_listen_with(engine, &cfg, c.from, key, &p.ask, ear, |k| {
+            engine.archive(k, false).map_err(words)?;
+            crate::dismissed::undone(k);
+            Ok(())
+        })?;
+        crate::listen::start(engine, key, &p.ask, ear)
+    } else {
+        crate::listen::stop(key, &p.listening)
+    }
+    .map_err(words)?;
     // Done with as it ended (`listen::stop`), so its session was never told to finish up.
     if !p.on && listening.done && crate::meetings::stray(&listening) {
         crate::meetings::put_away(engine, &listening);
@@ -508,5 +562,68 @@ mod tests {
         assert!(of(&From::Phone, &asks(Ask { file: Some("/tmp/standup.m4a".into()), ..Ask::default() })).is_err());
         // Ending one hears with nothing, whoever asks.
         assert_eq!(of(&From::Phone, &params::Listen { on: false, device: String::new(), ..talk }), Ok(None));
+    }
+
+    #[test]
+    fn an_archived_session_is_unarchived_to_listen_when_asked_by_the_user() {
+        use crate::fixtures::{lane, session};
+        use crate::model::{Board, Session, Status};
+
+        let active = Session { title: "Active".into(), ..session("claude:c:active") };
+        let archived_here = Session { title: "Home Wireless".into(), archived: true, ..session("antigravity:antigravity:home") };
+        let archived_remote = Session { title: "Remote Call".into(), archived: true, ..session("claude:c:remote") };
+        let moved = Session { title: "Moved".into(), archived: true, moved_to: Some("claude:c:copy".into()), ..session("claude:c:moved") };
+        let old_bot = Session {
+            title: "Bot 1".into(),
+            archived: true,
+            bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), n: 1, current: false, ..Default::default() }),
+            ..session("claude:c:bot1")
+        };
+        let done_bot_kept = Session { title: "Bot 2".into(), archived: true, ..session("claude:c:bot2") };
+        let waiting = Session { title: "Waiting".into(), archived: true, status: Status::Needs, ..session("claude:c:wait") };
+        let board = Board {
+            lanes: vec![lane("/r", vec![active, archived_here, archived_remote, moved, old_bot, done_bot_kept, waiting])],
+            bots: vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-2".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() }, kept: Some("claude:c:bot2".into()), ..Default::default() }],
+            ..Board::default()
+        };
+        let engine = Handle::for_tests_extracted(board);
+        let mut cfg = config::Config::default();
+        let mic = Ask { mic: true, ..Ask::default() };
+        let unarchived = std::cell::RefCell::new(Vec::<String>::new());
+        let run = |cfg: &config::Config, from: &From, key: &str, ask: &Ask, ear: Option<&str>| {
+            unarchive_to_listen_with(&engine, cfg, from, key, ask, ear, |k| {
+                unarchived.borrow_mut().push(k.to_string());
+                engine.archive(k, false).map(|_| ()).map_err(words)
+            })
+        };
+
+        // Voice off or invalid sources refuse before touching the archive.
+        assert!(run(&cfg, &From::Here, "antigravity:antigravity:home", &mic, None).unwrap_err().contains("Voice is an experiment"));
+        cfg.experimental.voice = true;
+        assert!(run(&cfg, &From::Here, "antigravity:antigravity:home", &Ask::default(), None).unwrap_err().contains("Pick something to listen to"));
+        assert!(run(&cfg, &From::Device, "antigravity:antigravity:home", &Ask { file: Some("/tmp/a.m4a".into()), ..Ask::default() }, Some("mini")).unwrap_err().contains("recording is heard on the Mac"));
+        assert!(unarchived.borrow().is_empty());
+
+        // Active sessions and command-initiated starts leave the archive alone.
+        assert_eq!(run(&cfg, &From::Here, "claude:c:active", &mic, None), Ok(()));
+        assert_eq!(run(&cfg, &From::Command(None), "antigravity:antigravity:home", &mic, None), Ok(()));
+        assert!(unarchived.borrow().is_empty());
+        assert!(engine.snapshot().1.contains("antigravity:antigravity:home"));
+
+        // Moved-away stubs, archived bot sessions, and sessions waiting on you stay archived.
+        assert!(run(&cfg, &From::Here, "claude:c:moved", &mic, None).unwrap_err().contains("moved to another session"));
+        assert!(run(&cfg, &From::Here, "claude:c:bot1", &mic, None).unwrap_err().contains("archived session of a bot"));
+        assert!(run(&cfg, &From::Here, "claude:c:bot2", &mic, None).unwrap_err().contains("archived session of a bot"));
+        assert!(run(&cfg, &From::Here, "claude:c:wait", &mic, None).unwrap_err().contains("waits on you"));
+        assert!(unarchived.borrow().is_empty());
+
+        // User-initiated starts (local window, linked Mac, or phone) unarchive onto the live board.
+        assert_eq!(run(&cfg, &From::Here, "antigravity:antigravity:home", &mic, None), Ok(()));
+        assert_eq!(run(&cfg, &From::Device, "claude:c:remote", &mic, Some("mini")), Ok(()));
+        assert_eq!(*unarchived.borrow(), vec!["antigravity:antigravity:home", "claude:c:remote"]);
+        assert!(engine.board().session("antigravity:antigravity:home").is_some_and(|(_, s)| !s.archived));
+        assert!(engine.board().session("claude:c:remote").is_some_and(|(_, s)| !s.archived));
+        assert!(!engine.snapshot().1.contains("antigravity:antigravity:home"));
+        assert!(!engine.snapshot().1.contains("claude:c:remote"));
     }
 }
