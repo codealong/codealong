@@ -1055,4 +1055,84 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(rows()).not.toContain('sendto');
     expect(await key('Cmd+F')).toEqual([false, []]);
   });
+
+  it('keeps explicit app destination, empty searches, and Improve without source from routing Enter to an unintended default bot', async () => {
+    setPlatform(platform);
+    const botItem = {
+      id: 'b-nw',
+      slug: 'nw-coord',
+      name: 'Northwind Coord',
+      emoji: '🤖',
+      prompt: 'Coordinate.',
+      folder: APP,
+      account: 'northwind',
+      freshAfter: '',
+      quiet: true,
+      paused: false,
+      may: { start: true, send: true, wake: false },
+      createdAt: 1,
+      updatedAt: 100,
+      n: 1,
+      notes: '',
+      past: [],
+      triggers: [],
+      runs: [],
+      waiting: 0,
+      starting: false,
+      asks: [],
+      carried: [],
+      attached: [],
+      project: 'Northwind',
+    };
+    const withDefaultBot = (over: Partial<Board> = {}) => {
+      const base = board(over);
+      return {
+        ...base,
+        bots: [botItem],
+        projects: base.projects.map((p) => (p.name === 'Northwind' ? { ...p, defaultBot: 'b-nw' } : p)),
+      };
+    };
+
+    // 1. Explicit Runs-in app destination keeps COMPOSE active and Enter calls start_in_app, never send_to_bot.
+    const appBoard = withDefaultBot({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts: ['northwind'] } } });
+    await panel({ board: appBoard, open: { project: 'Northwind' } });
+    await write(PROMPT);
+    await pickAtlas();
+    expect(selected()).toBe(COMPOSE);
+    engine.answer('start_in_app', null);
+    const [, appCalls] = await key('Enter');
+    expect(appCalls).toEqual([HIDE, atlasStart()]);
+
+    // 2. Search (Jev action=find) with no matching rows does not fall back to Hand to <Bot>.
+    const jevBoard = withDefaultBot({ decisions: { ...board().decisions, quick_panel: true } });
+    engine.answer('route_quick', {
+      action: 'find',
+      actions: [['find', 0.9]],
+      sessions: [],
+      noSession: 0.9,
+      lanes: [{ id: APP, p: 0.8 }],
+      repos: [{ id: 'Northwind/app', p: 0.8 }],
+      ownWorktree: 0,
+      ownWorktreeAsked: 0,
+      habit: { new: 0, of: 0 },
+      duplicate: null,
+      model: 'jev',
+      ms: 10,
+      inputTokens: 100,
+    });
+    await panel({ board: jevBoard, open: { project: 'Northwind' } });
+    await write('completely unmatched query text');
+    await pause(400);
+    expect(selected()).not.toBe('bot-handoff:b-nw');
+    const [, searchCalls] = await key('Enter');
+    expect(searchCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
+
+    // 3. Improve Codealong with no source project does not offer stored project's default bot or send screenshots there.
+    await panel({ board: withDefaultBot(), open: { project: 'Northwind' } });
+    await open({ improve: { shots: [{ kind: 'image', path: 'images/window.png', name: 'window.png' }] } }, withDefaultBot());
+    await write('fix the spacing here');
+    expect(rows()).not.toContain('bot-handoff:b-nw');
+    const [, impCalls] = await key('Enter');
+    expect(impCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
+  });
 });

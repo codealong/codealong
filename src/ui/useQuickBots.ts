@@ -4,7 +4,7 @@
 // bots during search.
 
 import { useMemo } from 'react';
-import { FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
+import { ALL_PROJECTS, FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
 import { composePromptRows, findStandInBots, projectDefaultBot, sendBotTargets, withoutListedBotSessions } from '../quickBots';
 import type { MoreRow, SendToRow, SuggestRow } from '../quickRows';
 import { worthRouting } from '../route';
@@ -18,6 +18,7 @@ export interface QuickBotsArgs {
   deviceLanes: readonly Lane[];
   current: string;
   improve: boolean;
+  improveProject: string | null;
   improveShots: number;
   query: string;
   attachedCount: number;
@@ -52,6 +53,7 @@ export function useQuickBots(args: QuickBotsArgs) {
     deviceLanes,
     current,
     improve,
+    improveProject,
     improveShots,
     query,
     attachedCount,
@@ -79,15 +81,18 @@ export function useQuickBots(args: QuickBotsArgs) {
   } = args;
 
   const knownLanes = useMemo(() => [...(searchBoard?.lanes ?? []), ...deviceLanes], [searchBoard?.lanes, deviceLanes]);
-  const improveProject = improve ? (board?.improve?.project ?? null) : null;
-  const defaultBot = useMemo(() => projectDefaultBot(board, devicesOn, current, improveProject), [board, devicesOn, current, improveProject]);
+  // While Improve Codealong is open, only route to the actual Codealong source project (local or
+  // linked), never to whatever unrelated stored project `current` fell back to when no source exists.
+  const botProject = improve ? improveProject : current;
+  const defaultBot = useMemo(() => projectDefaultBot(board, devicesOn, botProject), [board, devicesOn, botProject]);
+  const sendScope = improve ? (improveProject ?? ALL_PROJECTS) : current;
   const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query) : []), [searchBoard, devicesOn, knownLanes, current, query, searching]);
-  const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, current, '', [], improveProject).length : 0), [board, devicesOn, knownLanes, current, query, inSendTo, improveProject]);
+  const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, sendScope, '', []).length : 0), [board, devicesOn, knownLanes, sendScope, query, inSendTo]);
   const sendable = sendableSessions + sendableBots;
   const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: routeFor && !asSearch ? 'suggested' : 'found', count: sendable, ...(sendableBots > 0 ? { bots: sendableBots } : {}) }] : [];
   const sendToIn = sendToRow[0]?.group ?? null;
 
-  const sendBots = useMemo(() => (searchBoard && inSendTo ? sendBotTargets(searchBoard, devicesOn, knownLanes, current, sendTo ?? '', jevPicks ?? [], improveProject) : []), [searchBoard, devicesOn, knownLanes, current, inSendTo, sendTo, jevPicks, improveProject]);
+  const sendBots = useMemo(() => (searchBoard && inSendTo ? sendBotTargets(searchBoard, devicesOn, knownLanes, sendScope, sendTo ?? '', jevPicks ?? []) : []), [searchBoard, devicesOn, knownLanes, sendScope, inSendTo, sendTo, jevPicks]);
   const sendList = useMemo(() => {
     if (!searchBoard || !inSendTo) return null;
     const base = sendTargets(searchBoard, current, sendTo ?? '', [...(jevPicks ?? [])], now, said, archivedMode);

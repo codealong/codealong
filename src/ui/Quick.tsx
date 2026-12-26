@@ -129,6 +129,7 @@ import { QuickBar } from './QuickBar';
 import { QuickInput } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
 import { useQuickBots } from './useQuickBots';
+import { quickActiveKey } from '../quickBots';
 import { useQuickDictation } from './useQuickDictation';
 import { useQuickImprove } from './useQuickImprove';
 import { useQuickListen } from './useQuickListen';
@@ -351,7 +352,7 @@ export function Quick() {
     refocus,
     startNow: startRef,
   });
-  const { improve, setImprove, improveNow, setDevAsk, improveFollowed, shots, withShots, improveNote, askingDev, askingDevNow, devSource, setUpDev, closeDevAsk, addCodealongProject } = improveState;
+  const { improve, setImprove, improveNow, setDevAsk, improveFollowed, improveProject, shots, withShots, improveNote, askingDev, askingDevNow, devSource, setUpDev, closeDevAsk, addCodealongProject } = improveState;
 
   const laneWith = (isolates: string[]) =>
     lanes.find((l) => l.id === laneId) ??
@@ -646,6 +647,7 @@ export function Quick() {
     deviceLanes: quickArchived.deviceLanes,
     current,
     improve: !!improve,
+    improveProject,
     improveShots: shots.length,
     query,
     attachedCount: attached.length,
@@ -696,8 +698,7 @@ export function Quick() {
   useEffect(() => {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
-  const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE && k !== promptList.handOffKey) ?? keys[0]) : keys[0];
-  const active = activeKey && keys.includes(activeKey) ? activeKey : !promptList.handOffLeads && (startLeads || (query && startPicks.appName)) && !inSendTo ? COMPOSE : firstFound;
+  const active = quickActiveKey({ activeKey, keys, asSearch, inSendTo, handOffKey: promptList.handOffKey, handOffLeads: promptList.handOffLeads, startLeads, appLeads: !!(query && startPicks.appName) });
 
   // A scroll of yours stands until the list starts afresh or the keys pick a row (`move`): a row the
   // pointer picked leaving the list as it changed took the list back up to the row that leads.

@@ -4,11 +4,13 @@ import {
   bareBotId,
   botAheadCount,
   botRowWhy,
+  canSendBot,
   composePromptRows,
   defaultBotName,
   defaultBotProfiles,
   findStandInBots,
   projectDefaultBot,
+  quickActiveKey,
   sendBotTargets,
   withoutListedBotSessions,
 } from './quickBots';
@@ -83,8 +85,8 @@ function devices(over: Partial<DevicesView> = {}): DevicesView {
     enabled: true,
     me: { key: 'me', short: 'me', name: 'Book' },
     devices: [
-      { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true } as DevicesView['devices'][number],
-      { key: 'k-off', short: 'off', name: 'Studio', color: 'green', online: false, remoteControl: true } as DevicesView['devices'][number],
+      { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+      { key: 'k-off', short: 'off', name: 'Studio', color: 'green', online: false, remoteControl: true, delegation: true } as DevicesView['devices'][number],
     ],
     lanes: [],
     bots: [],
@@ -167,23 +169,50 @@ describe('quickBots', () => {
     expect(immediate.handOffLeads).toBe(true);
     expect(immediate.rows[0].kind).toBe('bot');
 
-    // Jev picks the same bot: deduplicated into one Hand to row carrying Jev's probability.
-    const sameBotSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:bot', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:bot', lane: l, session: botSess, p: 0.87 } };
-    const dedup = composePromptRows({ ...base, suggested: [sameBotSuggest] });
+    // Jev picks the same bot at #1 with a runner-up session behind it: Hand to still leads with
+    // Jev's probability, keeping the runner-up second rather than letting it hijack Enter.
+    const sameBotSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:bot', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:bot', lane: l, session: botSess, p: 0.91 } };
+    const otherSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:other', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:other', lane: l, session: otherSess, p: 0.09 } };
+    const dedup = composePromptRows({ ...base, suggested: [sameBotSuggest, otherSuggest] });
     expect(dedup.handOffLeads).toBe(true);
-    expect(dedup.rows.filter((r) => r.kind === 'suggest')).toHaveLength(0);
-    expect(dedup.rows[0].kind === 'bot' && dedup.rows[0].p).toBe(0.87);
+    expect(dedup.rows[0].key).toBe('bot-handoff:b-coord');
+    expect(dedup.rows[0].kind === 'bot' && dedup.rows[0].p).toBe(0.91);
+    expect(dedup.rows[1].key).toBe('send:claude:a:other');
 
     // Jev explicitly matches another session at #1: that session leads, Hand to sits after Suggested.
-    const otherSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:other', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:other', lane: l, session: otherSess, p: 0.9 } };
-    const yielded = composePromptRows({ ...base, suggested: [otherSuggest] });
+    const otherFirst: SuggestRow = { kind: 'suggest', key: 'send:claude:a:other', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:other', lane: l, session: otherSess, p: 0.9 } };
+    const yielded = composePromptRows({ ...base, suggested: [otherFirst] });
     expect(yielded.handOffLeads).toBe(false);
     expect(yielded.rows[0].key).toBe('send:claude:a:other');
     expect(yielded.rows[1].key).toBe('bot-handoff:b-coord');
 
-    // Jev says search: Hand to does not hijack Enter.
+    // Jev says search: Hand to does not hijack Enter, even when search found no rows.
     const search = composePromptRows({ ...base, suggested: [], asSearch: true });
     expect(search.handOffLeads).toBe(false);
+    expect(
+      quickActiveKey({
+        activeKey: null,
+        keys: [search.handOffKey!, 'sendto', 'compose'],
+        asSearch: true,
+        inSendTo: false,
+        handOffKey: search.handOffKey,
+        handOffLeads: search.handOffLeads,
+        startLeads: false,
+        appLeads: false,
+      }),
+    ).toBe('sendto');
+    expect(
+      quickActiveKey({
+        activeKey: null,
+        keys: [search.handOffKey!, 'compose'],
+        asSearch: true,
+        inSendTo: false,
+        handOffKey: search.handOffKey,
+        handOffLeads: search.handOffLeads,
+        startLeads: false,
+        appLeads: false,
+      }),
+    ).toBe('compose');
   });
 
   it('lists stand-in and linked bots at the top of Send to and deduplicates their sessions below', () => {
@@ -239,5 +268,34 @@ describe('quickBots', () => {
     expect(defaultBotName('b-2', [local, linked], devs)).toBe('Patrol · Mac mini');
     expect(defaultBotName('b-offline', [local, linked], devs)).toBe('b-offline (offline or missing)');
     expect(defaultBotName(null, [local, linked], devs)).toBeNull();
+  });
+
+  it('excludes linked bots on Macs without remote control or delegation from send targets while keeping them in search and Settings', () => {
+    const noControl = bot({ id: '@noc:b-nc', slug: 'noc', name: 'No Control', project: 'Acme' });
+    const noDeleg = bot({ id: '@nod:b-nd', slug: 'nod', name: 'No Delegation', project: 'Acme' });
+    const ready = bot({ id: '@mini:b-ok', slug: 'ok', name: 'Ready Remote', project: 'Acme' });
+    const devs = devices({
+      devices: [
+        { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-nc', short: 'noc', name: 'Locked Mac', color: 'amber', online: true, remoteControl: false, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-nd', short: 'nod', name: 'Old Mac', color: 'green', online: true, remoteControl: true, delegation: false } as DevicesView['devices'][number],
+      ],
+      bots: [noControl, noDeleg, ready],
+    });
+    const boardNc = { bots: [], projects: [{ name: 'Acme', lanes: 1, repos: [], defaultBot: 'b-nc' }] } as unknown as Pick<Board, 'bots' | 'projects'>;
+    const boardNd = { bots: [], projects: [{ name: 'Acme', lanes: 1, repos: [], defaultBot: 'b-nd' }] } as unknown as Pick<Board, 'bots' | 'projects'>;
+    const boardOk = { bots: [], projects: [{ name: 'Acme', lanes: 1, repos: [], defaultBot: 'b-ok' }] } as unknown as Pick<Board, 'bots' | 'projects'>;
+
+    expect(canSendBot(noControl, devs)).toBe(false);
+    expect(canSendBot(noDeleg, devs)).toBe(false);
+    expect(canSendBot(ready, devs)).toBe(true);
+    expect(projectDefaultBot(boardNc, devs, 'Acme')).toBeNull();
+    expect(projectDefaultBot(boardNd, devs, 'Acme')).toBeNull();
+    expect(projectDefaultBot(boardOk, devs, 'Acme')?.id).toBe('@mini:b-ok');
+    expect(sendBotTargets(boardOk, devs, [], 'Acme', '').map((r) => r.bot.id)).toEqual(['@mini:b-ok']);
+    // Search and Settings picker still see all online bots so they can be viewed or kept configured.
+    expect(availableBots(boardOk, devs).map((b) => b.id)).toEqual(['@noc:b-nc', '@nod:b-nd', '@mini:b-ok']);
+    expect(findStandInBots(boardOk, devs, [], 'Acme', 'no').map((r) => r.bot.id)).toEqual(['@noc:b-nc', '@nod:b-nd']);
+    expect(defaultBotProfiles(availableBots(boardOk, devs), devs, '').map((o) => o.id)).toEqual(['', 'b-nc', 'b-nd', 'b-ok']);
   });
 });
