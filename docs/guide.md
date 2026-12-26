@@ -5843,14 +5843,15 @@ Studio's audio*). Stop here stops this Mac hearing at once, whether or not the o
 If the two lose each other, this Mac stops hearing, since nothing it heard could reach the session,
 and its strip says so; once they're back, the session's Mac asks again, and the transcript says
 some of what was said is missing. It takes Voice on at both Macs, remote control on at the
-session's (the listening tells its agent what's heard, as sending does), and both updated.
+session's (the listening tells its agent what's heard, as sending does), and both updated. It ends
+once either is turned off at the session's.
 
 Your iPhone lends its ear too, away from any Mac: the microphone in a session's or a bot's box there
 talks with it, and held, offers the other kinds. The phone turns what it hears into words itself,
 with Apple's own speech model, and the session's Mac runs the listening, telling its agent that it's
 heard on your phone. It hears only its microphone, so the room and you, never a call on the phone or
 what an app there plays, and goes on with the phone locked. It takes Voice and remote control on at
-the session's Mac.
+the session's Mac, and ends once either is turned off there.
 
 Speakers or headphones isn't asked. On speakers the microphone hears the others too, so what they
 say is heard twice, once from the Mac and once as you; headphones keep the two apart. Codealong
