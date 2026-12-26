@@ -90,8 +90,8 @@ function AcceptAllFoot({ on, disabled, onToggle }: { on: boolean; disabled: bool
     >
       <Icon name="bolt" size={14} />
       <span className="ca-mode-acceptall-text">
-        <span className="ca-mode-acceptall-title">Accept all</span>
-        <span className="ca-mode-acceptall-detail">Allows tool calls; plans and questions still ask.</span>
+        <span className="ca-mode-acceptall-title">Dangerously accept all</span>
+        <span className="ca-mode-acceptall-detail">Codealong automatically allows tool calls for this session. Plans, questions, and links still ask.</span>
       </span>
       <span className={cx('ca-switch', on && 'is-on')} aria-hidden="true" />
     </button>

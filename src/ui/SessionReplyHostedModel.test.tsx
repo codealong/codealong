@@ -275,7 +275,8 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     expect(toggle).not.toBeNull();
     expect(toggle?.getAttribute('role')).toBe('switch');
     expect(toggle?.getAttribute('aria-checked')).toBe('false');
-    expect(toggle?.textContent).toContain('Accept all');
+    expect(toggle?.textContent).toContain('Dangerously accept all');
+    expect(toggle?.textContent).toContain('Codealong automatically allows tool calls for this session. Plans, questions, and links still ask.');
 
     act(() => toggle!.click());
     await settle();
