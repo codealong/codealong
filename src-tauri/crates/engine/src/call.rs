@@ -189,11 +189,20 @@ fn waits_for(s: &Session) -> String {
     }
 }
 
+/// What you asked, in the order you said it, with what was said on the call just before: the voice
+/// answers some of what you say itself, which they never see, so your “that” can be something only
+/// it said (2026-12-26: a bot told “we got an extension on that” had to guess on what).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Asked {
+    words: Vec<String>,
+    before: Vec<Spoken>,
+}
+
 /// What to do after a look.
 #[derive(Clone, Debug, PartialEq)]
 enum Do {
-    /// Tell them what you said, in the order you said it.
-    Tell(Vec<String>),
+    /// Tell them what you said.
+    Tell(Asked),
     /// Read out their reply, which ends like this.
     Reply(String),
     /// Say that they wait on you at a prompt, for this.
@@ -207,7 +216,9 @@ struct Talk {
     connected: bool,
     lines: Vec<Spoken>,
     /// What you asked that they haven't been told.
-    asked: Vec<String>,
+    asked: Asked,
+    /// The first of `lines` said since you last asked something: the ones before went with that.
+    since: usize,
     /// What was passed on last, until you say something more: a voice can pass the same words on
     /// twice (seen 2026-12-26), and they're told once.
     passed_on: Option<String>,
@@ -245,12 +256,15 @@ impl Talk {
                 }
                 // A sound it made no words of.
                 self.lines.retain(|l| l.saying || !l.text.is_empty());
+                self.since = self.since.min(self.lines.len());
             }
             Heard::Asked(words) => {
                 let words = words.trim();
                 if !words.is_empty() && self.passed_on.as_deref() != Some(words) {
-                    self.asked.push(words.to_string());
-                    self.passed_on = Some(words.to_string());
+                    let (before, since) = self.before(words);
+                    self.asked.before.extend(before);
+                    self.asked.words.push(words.to_string());
+                    (self.passed_on, self.since) = (Some(words.to_string()), since);
                 }
             }
             Heard::Over(why) => {
@@ -261,6 +275,21 @@ impl Talk {
         self.said_at = now;
         let extra = self.lines.len().saturating_sub(LINES);
         self.lines.drain(..extra);
+        self.since = self.since.saturating_sub(extra);
+    }
+
+    /// What was said since you last asked something and before `words`, which you ask now, and where
+    /// what comes after them starts. Their own caption is often there already, not yet settled, and
+    /// the voice can have begun to answer them.
+    fn before(&self, words: &str) -> (Vec<Spoken>, usize) {
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let words = plain(words);
+        let theirs = |l: &Spoken| {
+            let line = plain(&l.text);
+            words.contains(&line) || line.contains(&words)
+        };
+        let last = self.lines.iter().rposition(|l| l.mine).filter(|at| *at >= self.since && theirs(&self.lines[*at]));
+        (self.lines[self.since..last.unwrap_or(self.lines.len())].to_vec(), last.map_or(self.lines.len(), |at| at + 1))
     }
 
     /// What to do at `now`, whoever you called being as `seen` (None for a bot with no session yet,
@@ -288,7 +317,7 @@ impl Talk {
                 self.said_at = now;
             }
         }
-        if seen.at_prompt.is_none() && !self.asked.is_empty() {
+        if seen.at_prompt.is_none() && !self.asked.words.is_empty() {
             out.push(Do::Tell(std::mem::take(&mut self.asked)));
         }
         let quiet = now - self.said_at;
@@ -325,15 +354,24 @@ fn prompt(name: &str, stands: &str) -> String {
 /// after it as yours by it (src/listening.ts `toldIn`), so the two change together.
 pub const SAID: &str = "On a call, your user said to you, as a machine heard it:";
 
+/// How much of one line said before your words goes with them: its end, which they follow on.
+const BEFORE_CHARS: usize = 600;
+
 /// What's told of what you said: the words, a paragraph of their own (a bot's conversation finds
-/// them so, bots/voice.rs `holds`), and how to answer, in full the first time.
-fn told(words: &str, first: bool) -> String {
+/// them so, bots/voice.rs `holds`), and how to answer, in full the first time, with what was said
+/// before them. All of that is the last paragraph, which the windows leave out (`said_on_call`).
+fn told(asked: &Asked, first: bool) -> String {
     let how = if first {
         "They're talking with you out loud through Codealong, hands free, and may not be looking at a screen. Take this as you'd take what they type: answer it, and do the work it asks for. Your reply is read out to them once your turn ends, so make it a few plain sentences: what they'd want to hear first, no lists, tables, code or links. When you need something from them, ask it in the reply, not with a question tool. Words may be misheard, names most of all: when one could have you do something hard to undo, ask first."
     } else {
         "Your reply is read out to them: a few plain sentences."
     };
-    format!("{SAID}\n\n{words}\n\n{how}")
+    let line = |l: &Spoken| format!("\n- {}: {}", if l.mine { "your user" } else { "the voice" }, util::tail(&l.text, BEFORE_CHARS));
+    let before = match asked.before.iter().map(line).collect::<String>() {
+        none if none.is_empty() => none,
+        lines => format!(" What was said on the call just before, by them and by the voice that speaks for you, which you haven't seen:{lines}\nGo by that for what their words refer to; when it still isn't clear, ask before you change anything."),
+    };
+    format!("{SAID}\n\n{}\n\n{how}{before}", asked.words.join("\n"))
 }
 
 /// What you said on a call, from Codealong's message that told it (`told`), whether or not that
@@ -526,7 +564,7 @@ fn whole_reply(board: &Board, cfg: &Config, key: &str, tail: &str) -> String {
 
 /// Tells whoever `with` names what you said, resuming a session that had stopped and starting one
 /// for a bot with none. Says who the call goes on with, when resuming it made a copy.
-fn tell(engine: &Handle, with: &str, words: &str, first: bool) -> Result<Option<String>> {
+fn tell(engine: &Handle, with: &str, asked: &Asked, first: bool) -> Result<Option<String>> {
     let cfg = config::current()?;
     let board = engine.board();
     let (found, bot) = called(&board, with);
@@ -534,11 +572,11 @@ fn tell(engine: &Handle, with: &str, words: &str, first: bool) -> Result<Option<
     let Some(session) = session else {
         let Some(item) = bot else { bail!("That session isn't on the board any more.") };
         // Its next session is started with it, and its conversation has it as yours.
-        let send = crate::actions::params::BotSend { bot: item.bot.slug.clone(), text: told(words, true) };
+        let send = crate::actions::params::BotSend { bot: item.bot.slug.clone(), text: told(asked, true) };
         crate::actions::bots::send_in(&config::support_dir(), &cfg, &board, &send, util::now_ms()).map_err(|e| anyhow!(e))?;
         return Ok(None);
     };
-    let (key, text, at) = (session.key.clone(), told(words, first), util::now_ms());
+    let (key, text, at) = (session.key.clone(), told(asked, first), util::now_ms());
     let goes_on_as = if session.live {
         send::send_here(engine, &key, &text, send::Sender::OutLoud, false)?;
         None
@@ -549,7 +587,7 @@ fn tell(engine: &Handle, with: &str, words: &str, first: bool) -> Result<Option<
         }
     };
     if let Some(bot) = crate::bots::voice::speaks_for(&board, &key) {
-        crate::bots::voice::heard(&config::support_dir(), &bot, &key, words, at);
+        crate::bots::voice::heard(&config::support_dir(), &bot, &key, &asked.words.join("\n"), at);
     }
     Ok(goes_on_as.filter(|_| bot.is_none()))
 }
@@ -736,9 +774,9 @@ fn going(engine: &Handle, id: &str) -> bool {
                 Some((_, s)) => spoken(&whole_reply(&board, &cfg, &s.key, &tail)),
                 None => KEPT.to_string(),
             }),
-            Do::Tell(words) => {
+            Do::Tell(asked) => {
                 let first = !with_call(id, |c| std::mem::replace(&mut c.briefed, true)).unwrap_or(true);
-                match tell(engine, &with, &words.join("\n"), first) {
+                match tell(engine, &with, &asked, first) {
                     Ok(Some(copy)) => {
                         with_call(id, |c| c.plan.with = copy);
                     }
@@ -806,6 +844,14 @@ mod tests {
         Seen { working, at_prompt: None, reply: Some(reply.into()) }
     }
 
+    fn asked(words: &str) -> Asked {
+        Asked { words: vec![words.into()], before: vec![] }
+    }
+
+    fn tell(words: &str) -> Do {
+        Do::Tell(asked(words))
+    }
+
     /// A call under way, the session's last reply from before it being `reply`.
     fn on(reply: &str) -> Talk {
         let mut t = Talk { said_at: NOW, ..Talk::default() };
@@ -818,7 +864,7 @@ mod tests {
     fn what_you_ask_is_told_and_the_reply_read_out_once_the_turn_is_over() {
         let mut t = on("Merged it.");
         t.hear(Heard::Asked(" Run the tests ".into()), NOW);
-        assert_eq!(t.look(Some(&seen(false, "Merged it.")), NOW + 1), [Do::Tell(vec!["Run the tests".into()])]);
+        assert_eq!(t.look(Some(&seen(false, "Merged it.")), NOW + 1), [tell("Run the tests")]);
         assert_eq!(t.look(Some(&seen(false, "Merged it.")), NOW + 2), [], "told once, and the old reply isn't the answer");
         // What it says on the way isn't read out; how the turn ends is, once.
         assert_eq!(t.look(Some(&seen(true, "Running them.")), NOW + 3), []);
@@ -835,7 +881,7 @@ mod tests {
     fn what_you_say_into_a_turn_goes_at_once() {
         let mut t = on("");
         t.hear(Heard::Asked("Actually, only the unit tests".into()), NOW);
-        assert_eq!(t.look(Some(&seen(true, "")), NOW), [Do::Tell(vec!["Actually, only the unit tests".into()])]);
+        assert_eq!(t.look(Some(&seen(true, "")), NOW), [tell("Actually, only the unit tests")]);
     }
 
     #[test]
@@ -845,7 +891,7 @@ mod tests {
         let saying = || Heard::Saying { mine: true, more: "Go ahead".into() };
         t.hear(saying(), NOW);
         t.hear(Heard::Asked("Go ahead".into()), NOW);
-        assert_eq!(told(&mut t), [Do::Tell(vec!["Go ahead".into()])]);
+        assert_eq!(told(&mut t), [tell("Go ahead")]);
         // Its words settle after they're passed on, and then the voice passes them on again.
         t.hear(Heard::Said { mine: true, text: "Go ahead".into() }, NOW);
         t.hear(Heard::Asked("Go ahead ".into()), NOW);
@@ -853,7 +899,42 @@ mod tests {
         // Said again, it's meant again.
         t.hear(saying(), NOW);
         t.hear(Heard::Asked("Go ahead".into()), NOW);
-        assert_eq!(told(&mut t), [Do::Tell(vec!["Go ahead".into()])]);
+        assert_eq!(told(&mut t), [tell("Go ahead")]);
+    }
+
+    #[test]
+    fn your_words_go_with_what_was_said_before_them() {
+        let mut t = on("");
+        let line = |mine, text: &str| Spoken { mine, text: text.into(), saying: false };
+        let said = |t: &mut Talk, mine, text: &str| t.hear(Heard::Said { mine, text: text.into() }, NOW);
+        let tells = |t: &mut Talk| match t.look(Some(&seen(true, "")), NOW).pop() {
+            Some(Do::Tell(asked)) => asked,
+            other => panic!("{other:?}"),
+        };
+        // Two answers the voice gave by itself, and your words' own caption, still being said, with the
+        // voice's answer to them begun.
+        said(&mut t, true, "What's on Monday?");
+        said(&mut t, false, "Returning the van, and the forms.\n\nShall I go on?");
+        t.hear(Heard::Saying { mine: true, more: "We got an extension on that ,so".into() }, NOW);
+        t.hear(Heard::Saying { mine: false, more: "I'll pass".into() }, NOW);
+        t.hear(Heard::Asked("We got an extension on that, so it's due the 18th".into()), NOW);
+        let first = tells(&mut t);
+        assert_eq!(first.before, [line(true, "What's on Monday?"), line(false, "Returning the van, and the forms.\n\nShall I go on?")]);
+        let text = told(&first, true);
+        assert!(text.contains("\n- your user: What's on Monday?\n- the voice: Returning the van, and the forms. Shall I go on?\n"), "{text}");
+        assert_eq!(said_on_call(&text), Some("We got an extension on that, so it's due the 18th"), "the windows show your words alone");
+        // The next goes with what's been said since, though its caption isn't there yet.
+        said(&mut t, true, "We got an extension on that, so it's due the 18th");
+        said(&mut t, false, "I'll pass that on.");
+        said(&mut t, false, "It's moved to the 18th.");
+        t.hear(Heard::Asked("Is the office open then?".into()), NOW);
+        assert_eq!(tells(&mut t).before, [line(false, "I'll pass that on."), line(false, "It's moved to the 18th.")]);
+        // However much is said in between, no more than its captions keep.
+        for i in 0..LINES * 2 {
+            said(&mut t, false, &format!("line {i}"));
+        }
+        t.hear(Heard::Asked("And now?".into()), NOW);
+        assert_eq!(tells(&mut t).before.len(), LINES);
     }
 
     #[test]
@@ -864,7 +945,7 @@ mod tests {
         let said = t.look(Some(&at), NOW);
         assert_eq!(said, [Do::Prompt("It needs your approval: npm publish".into())]);
         assert_eq!((t.phase(), t.look(Some(&at), NOW + 1)), (Phase::ByHand, vec![]));
-        assert_eq!(t.look(Some(&seen(true, "")), NOW + 2), [Do::Tell(vec!["yes".into()])]);
+        assert_eq!(t.look(Some(&seen(true, "")), NOW + 2), [tell("yes")]);
     }
 
     #[test]
@@ -872,7 +953,7 @@ mod tests {
         let mut t = Talk { said_at: NOW, ..Talk::default() };
         assert_eq!(t.look(None, NOW), []);
         t.hear(Heard::Asked("What came in overnight?".into()), NOW);
-        assert_eq!(t.look(None, NOW), [Do::Tell(vec!["What came in overnight?".into()])]);
+        assert_eq!(t.look(None, NOW), [tell("What came in overnight?")]);
         assert_eq!(t.look(Some(&Seen { working: true, ..Seen::default() }), NOW), []);
         assert_eq!(t.look(Some(&seen(false, "Two advisories.")), NOW), [Do::Reply("Two advisories.".into())]);
     }
@@ -960,13 +1041,13 @@ mod tests {
     #[test]
     fn what_youre_told_reads_back_as_yours() {
         for first in [true, false] {
-            let text = told("Run the tests", first);
+            let text = told(&asked("Run the tests"), first);
             // As bots/voice.rs `holds` finds what you wrote, and listening.ts `toldIn` draws it.
             assert!(text.starts_with(&format!("{SAID}\n\nRun the tests\n\n")), "{text}");
         }
-        assert!(told("x", true).len() > told("x", false).len());
-        assert_eq!(said_on_call(&told("Run the tests\n\nThen push", true)), Some("Run the tests\n\nThen push"));
-        assert_eq!(said_on_call(&format!("{}\n\n{}", send::RESUMED_TO_TELL, told("Go on", false))), Some("Go on"));
+        assert!(told(&asked("x"), true).len() > told(&asked("x"), false).len());
+        assert_eq!(said_on_call(&told(&asked("Run the tests\n\nThen push"), true)), Some("Run the tests\n\nThen push"));
+        assert_eq!(said_on_call(&format!("{}\n\n{}", send::RESUMED_TO_TELL, told(&asked("Go on"), false))), Some("Go on"));
         assert_eq!(said_on_call("CI failed on #212"), None);
     }
 
