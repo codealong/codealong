@@ -563,7 +563,8 @@ OpenCode's service, or straight to the agent, for a session Codealong runs. Past
 
 - **stop** a turn (Esc twice or ⌘.), **send now** to slip a message into the running turn (⌃⏎),
   **send and mark done** once the turn finishes cleanly (⌥⌘⏎), or turn on **Accept all** for a
-  session Codealong runs so it answers routine tool approvals on its own;
+  session Codealong runs so it allows tool calls on its own (plans, questions and sign-in links
+  still wait on you);
 - **switch a session's model or effort** without starting over (a running Claude Code session, a
   Codex app thread, or any session run in Codealong);
 - **ask on the side**: `/side <question>` asks a throwaway copy of a Claude Code, Codex or Antigravity session,
@@ -1123,7 +1124,7 @@ home = "~/.cursor"             # the command line's folder; the Cursor app's cha
 
 # [transcript_archive]         # per-project transcript archiving to GCS, S3/R2 or a local folder (off per project until opted in)
 # idle_minutes = 10            # minutes after last activity before snapshotting an idle session (0 for immediately on idle)
-# redact = "redact"            # "redact" (scrub secrets with placeholders), "quarantine" (refuse upload on a match), or "off"
+# redact = "redact"            # "redact" (scrub recognized secrets with placeholders), "quarantine" (refuse upload on a high-severity match), or "off" (no scrubbing)
 # include_images = false       # keep inline base64 images in raw transcripts (false strips them)
 # normalize_paths = true       # rewrite your home folder path to ~ before uploading
 # include_git_diff = true      # capture lightweight git start and end diffs alongside transcripts
@@ -1171,8 +1172,9 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
 ## Privacy and safety
 
 - **Nothing of your work leaves your machine unless you turn it on.** Transcripts stay on the
-  machine that ran them (per-project transcript archiving is off by default and scrubs secrets and
-  `.env` values before upload when opted in), and Codealong keeps only titles, statuses, short excerpts and a local
+  machine that ran them (per-project transcript archiving is off by default; when opted in, default
+  redaction scrubs recognized secret patterns and selected `.env` values before upload, though
+  other sensitive values can still remain and `redact = "off"` disables scrubbing), and Codealong keeps only titles, statuses, short excerpts and a local
   search index (`search-index` in the cache folder, only yours to read) on this machine.
   There's no sign-up, and no Codealong server holds anything of yours. Codealong talks only to
   your agents' providers, with their own sign-ins, for plan usage and training settings; to them,
