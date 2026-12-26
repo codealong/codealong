@@ -20,6 +20,7 @@ import { shortOf } from '../devices';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
 import { inBotConversation } from '../inRecord';
+import { keepBot, keptBot } from '../keptThreads';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { AboutLinks } from './AboutLinks';
@@ -67,7 +68,12 @@ export interface BotConversationProps {
 /** What's read of a bot's conversation, for the bot shown now, why the last read didn't work, unless
  *  its device was away, and the way to a page further back, `adding` being heard as that goes in. */
 function useBotPages(bot: BotItem, isAway: boolean, awayNow: { readonly current: boolean }, adding: () => void) {
-  const [shown, setShown] = useState<BotShown | null>(null);
+  const [read, setShown] = useState<BotShown | null>(null);
+  // As this window last showed it (keptThreads.ts), until it's read now.
+  const mine = read?.bot === bot.id ? read : keptBot(bot.id);
+  useEffect(() => {
+    if (read) keepBot(read);
+  }, [read]);
   const [failed, setFailed] = useState<{ why: string; away: boolean } | null>(null);
   // Its last page, read again as it's added to (`said`, which the server watches), as its device
   // goes away, for the page this Mac kept, and as it comes back.
@@ -76,7 +82,7 @@ function useBotPages(bot: BotItem, isAway: boolean, awayNow: { readonly current:
     botConversation(bot.id, null, BOT_PAGE).then(
       (page) => {
         if (!live) return;
-        setShown((was) => withTail(was, bot.id, page));
+        setShown((was) => withTail(was?.bot === bot.id ? was : keptBot(bot.id), bot.id, page));
         setFailed(null);
       },
       (e: unknown) => live && setFailed({ why: String(e), away: awayNow.current }),
@@ -86,16 +92,19 @@ function useBotPages(bot: BotItem, isAway: boolean, awayNow: { readonly current:
     };
   }, [bot.id, bot.said, isAway, awayNow]);
   const readEarlier = () => {
-    if (!shown) return;
-    botConversation(bot.id, shown.start, BOT_PAGE).then(
+    if (!mine) return;
+    botConversation(bot.id, mine.start, BOT_PAGE).then(
       (page) => {
         adding();
-        setShown((was) => (was && was.bot === bot.id ? withEarlier(was, page) : was));
+        setShown((was) => {
+          const from = was?.bot === bot.id ? was : keptBot(bot.id);
+          return from ? withEarlier(from, page) : was;
+        });
       },
       (e: unknown) => setFailed({ why: String(e), away: awayNow.current }),
     );
   };
-  return { mine: shown?.bot === bot.id ? shown : null, failed, readEarlier };
+  return { mine, failed, readEarlier };
 }
 
 export function BotConversation({ bot, session, away = null, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
