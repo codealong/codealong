@@ -79,6 +79,26 @@ describe('inRecord', () => {
     expect(ids(inRecord([send('n', NOW, 'Use staging', {}, { given: 'words' })], [said('you', NOW + 500, 'Use staging')])).found).toEqual(['n']);
   });
 
+  it('finds words written in place of picking an answer as the answer a hosted session keeps, or a prompt', () => {
+    const words = send('w', NOW, 'Use the main repo', {}, { given: 'words' });
+    const answers = (says: string) => said('result', NOW + 800, '', { answers: { 'What should I change?': [says], 'And where?': [says] } });
+    expect(ids(inRecord([words], [answers('Use the main repo')]))).toEqual({ showing: [], found: ['w'] });
+    // Answers given otherwise aren't it, nor is it theirs by when it was sent.
+    expect(ids(inRecord([words], [answers('Phone only')])).showing).toEqual(['w']);
+    expect(ids(inRecord([words], [answers('Phone only'), said('you', NOW + 900, 'Use the main repo')])).found).toEqual(['w']);
+    // A prompt that says what an answer says is another message.
+    expect(ids(inRecord([send('p', NOW, 'Use the main repo')], [answers('Use the main repo')])).showing).toEqual(['p']);
+  });
+
+  it('finds a prompt its record gives only the minute of', () => {
+    const minute = Math.floor(NOW / 60_000) * 60_000;
+    const sent = send('a', minute + 30_000, 'Fix the build');
+    expect(ids(inRecord([sent], [said('you', minute, 'Fix the build')])).found).toEqual(['a']);
+    // By its words alone: another prompt of that minute isn't it, nor one from the minute before.
+    expect(ids(inRecord([sent], [said('you', minute, 'Then the docs')])).showing).toEqual(['a']);
+    expect(ids(inRecord([sent], [said('you', minute - 60_000, 'Fix the build')])).showing).toEqual(['a']);
+  });
+
   it('finds a message of Codealong’s own, sent into the turn, as Codealong’s, and only that', () => {
     // Its harness held it, and Send now sent it as it was held: its line first. The record has it
     // as Codealong's, so it went, rather than saying it may not have reached the session.

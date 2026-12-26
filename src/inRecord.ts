@@ -16,6 +16,8 @@ import { wordsOf } from './liveReply';
 import { hasAnswers, itemKey } from './turnFolds';
 import type { BotEntry, TranscriptItem } from './types';
 
+type SendChange = Extract<Ahead['change'], { kind: 'send' }>;
+
 /** A step of a record a message of yours could be, or that shows the agent went on past it. */
 export interface Step {
   /** Which it is in its record, for good. */
@@ -23,7 +25,8 @@ export interface Step {
   at: number;
   /** A prompt, a message of Codealong's own, your answers to questions, or the agent's doing. */
   kind: 'prompt' | 'codealong' | 'answers' | 'agent';
-  text: string;
+  /** What it says: each answer, of answers to several questions. */
+  says: readonly string[];
 }
 
 /** A message the record has, as which of its steps: none for one the agent went on past. */
@@ -32,13 +35,22 @@ export interface Found {
   as: string | null;
 }
 
-/** Which kind of step a message is once its record has it. One of Codealong's own that its harness
- *  held and you sent into the turn (Send now) is Codealong's there (transcript.rs). */
-function kindOf(a: Ahead): Step['kind'] {
-  const c = a.change;
-  if (c.kind !== 'send') return 'agent';
-  if (c.given && c.given !== 'words') return 'answers';
-  return fromCodealong(c.text) ? 'codealong' : 'prompt';
+/** Whether a step could be the message: a prompt of yours, or one of Codealong's own that its harness
+ *  held and you sent into the turn (Send now), which is Codealong's there (transcript.rs). Your
+ *  answers are what you picked, whatever they say, or words you wrote in place of picking, which a
+ *  session Codealong runs keeps as the answer (acp/forms.rs `Form::saying`) and others as a prompt. */
+function couldBe({ given, text }: SendChange, s: Step, worded: boolean): boolean {
+  if (given && given !== 'words') return s.kind === 'answers';
+  if (given && worded && s.kind === 'answers') return true;
+  return s.kind === (fromCodealong(text) ? 'codealong' : 'prompt');
+}
+
+const MINUTE = 60_000;
+
+/** Whether a step is from when the message was sent, or since: `worded`, one its record gives only
+ *  the minute of (Cursor's command line, cli_chats.rs `prompt_time`) is by that. */
+function since(a: Ahead, s: Step, worded: boolean): boolean {
+  return s.at >= a.at - SLACK_MS || (worded && s.at > 0 && s.at === Math.floor(a.at / MINUTE) * MINUTE);
 }
 
 /** Words as both a box and a record would have them: without the pictures and files named in them
@@ -83,10 +95,10 @@ export function readBack(sends: readonly Ahead[], steps: readonly Step[], claime
   const left = sends.filter((a) => a.readAs === undefined && !a.queued).sort((x, y) => x.at - y.at);
   for (const worded of byTime ? [true, false] : [true]) {
     for (const a of left) {
-      if (as.has(a.id) || a.change.kind !== 'send') continue;
-      const kind = kindOf(a);
-      const { text } = a.change;
-      const step = steps.find((s) => s.kind === kind && s.at >= a.at - SLACK_MS && !used.has(s.id) && !claimed(s.id) && (!worded || kind === 'answers' || saysSame(text, s.text)));
+      const c = a.change;
+      if (as.has(a.id) || c.kind !== 'send') continue;
+      const picked = !!c.given && c.given !== 'words';
+      const step = steps.find((s) => couldBe(c, s, worded) && since(a, s, worded) && !used.has(s.id) && !claimed(s.id) && (!worded || picked || s.says.some((x) => saysSame(c.text, x))));
       if (!step) continue;
       used.add(step.id);
       as.set(a.id, step.id);
@@ -110,7 +122,7 @@ export function inRecord(sends: readonly Ahead[], items: readonly TranscriptItem
   if (sends.length === 0) return NONE;
   const steps = items.flatMap((it): Step[] => {
     const kind = it.kind === 'you' || it.kind === 'peer' || (it.kind === 'note' && it.text.startsWith('From another session')) ? 'prompt' : it.kind === 'codealong' ? 'codealong' : hasAnswers(it) ? 'answers' : it.kind === 'agent' || it.kind === 'tool' ? 'agent' : null;
-    return kind ? [{ id: itemKey(it), at: it.at, kind, text: it.text }] : [];
+    return kind ? [{ id: itemKey(it), at: it.at, kind, says: kind === 'answers' ? Object.values(it.answers ?? {}).flat() : [it.text] }] : [];
   });
   return readBack(sends, steps, claimed, true);
 }
@@ -122,7 +134,7 @@ export function inBotConversation(sends: readonly Ahead[], entries: readonly Bot
   if (sends.length === 0) return NONE;
   const steps = entries.flatMap((e): Step[] => {
     const kind = e.kind === 'you' ? (e.replyTo ? null : 'prompt') : e.kind === 'reply' ? 'agent' : null;
-    return kind ? [{ id: `bot:${e.at}`, at: e.at, kind, text: e.text ?? '' }] : [];
+    return kind ? [{ id: `bot:${e.at}`, at: e.at, kind, says: [e.text ?? ''] }] : [];
   });
   return readBack(sends, steps, claimed, false);
 }

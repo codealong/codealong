@@ -546,6 +546,16 @@ describe('settled', () => {
     expect(dropped?.takenAt).toBe(NOW + 2_000);
   });
 
+  it('doesn’t take one the session has for held as a later one is, where the harness lists none', () => {
+    // Antigravity's command line says only when the latest it holds came.
+    const later = view(NOW, { status: 'working', statusSince: NOW + 400, lastPromptAt: NOW + 700, queuedAt: NOW + 3_000 });
+    const taken = recorded(send('a', { doneAt: NOW + 500 }), NOW + 1_000);
+    expect(settled(taken, later, NOW + 3_100)).toBe(taken);
+    const read = { ...taken, readAs: '9:0' };
+    expect(settled(read, later, NOW + 3_100)).toBe(read);
+    expect(settled(send('b', { at: NOW + 3_000, doneAt: NOW + 3_050 }, true), later, NOW + 3_100)?.queued).toBe(true);
+  });
+
   it('keeps a message queued while the board lists the id it went under, and no other', () => {
     const q = (id: string, at: number) => ({ id, at, text: id });
     const a = send('a', { doneAt: NOW + 500, queuedAs: 'q-a' });
