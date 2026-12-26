@@ -561,12 +561,17 @@ pub fn moved(id: &str, key: &str) {
     }
 }
 
-/// Whether the Mac whose ear a listening hears with may be shown what session `key` says: its
+/// Whether the device whose ear a listening hears with may be shown what session `key` says: its
 /// notes, its cue. A Mac a boundary group keeps from reading the session isn't (actions.rs
-/// `READS_TEXT`), though it hears.
-fn may_show(board: &crate::model::Board, key: &str) -> bool {
-    let Ok(cfg) = crate::config::current() else { return false };
-    actions::boundary_may_read_in(&cfg, board, &crate::archived::ArchivedIndex::default(), &actions::From::Device, key).is_ok()
+/// `READS_TEXT`), though it hears; a phone runs no agents, so it's you who reads there (`phone`,
+/// peers/answer.rs).
+fn may_show(board: &crate::model::Board, phone: bool, key: &str) -> bool {
+    crate::config::current().is_ok_and(|cfg| may_show_in(&cfg, board, phone, key))
+}
+
+fn may_show_in(cfg: &crate::config::Config, board: &crate::model::Board, phone: bool, key: &str) -> bool {
+    let from = if phone { actions::From::Phone } else { actions::From::Device };
+    actions::boundary_may_read_in(cfg, board, &crate::archived::ArchivedIndex::default(), &from, key).is_ok()
 }
 
 /// Tells Mac `device` that listening `id` here, which heard with its ear, has ended, when that ear
@@ -607,10 +612,15 @@ pub fn relay<T: Serialize>(event: &str, payload: &T) {
         (relaying(&st.borrowed, session), st.engine.clone())
     };
     let (Some(peers), Some(engine)) = (peers(), engine) else { return };
-    if going.is_empty() || !may_show(&engine.snapshot().0, session) {
+    if going.is_empty() {
         return;
     }
+    let board = engine.snapshot().0;
     for (listening, device) in going {
+        // A phone shows only where a listening stands (`Ears::Glance`).
+        if peers.watches(&device) || !may_show(&board, false, session) {
+            continue;
+        }
         peers.ears(&device, Ears::Shown { listening, event: event.to_string(), payload: payload.clone() });
     }
 }
@@ -624,12 +634,16 @@ fn relaying(borrowed: &HashMap<String, Borrowing>, session: &str) -> Vec<(String
 /// (`Board::listenings`), when that changed since it was last told; and that it isn't hearing any
 /// more, once it's not. A Mac a boundary group keeps from the session is told only that it hears.
 pub fn relay_glances(board: &crate::model::Board) {
-    let (going, peers) = {
+    // Before this one's lock: the devices have one of their own.
+    let mut phones: Vec<String> = state().borrowed.values().map(|b| b.device.clone()).collect();
+    let peers = peers();
+    phones.retain(|d| peers.as_ref().is_some_and(|p| p.watches(d)));
+    let going = {
         let mut st = state();
         let mut now: HashMap<(String, String), (String, String)> = HashMap::new();
         for (id, b) in &st.borrowed {
             let Some(glance) = board.listenings.get(&b.session) else { continue };
-            let glance = match may_show(board, &b.session) {
+            let glance = match may_show(board, phones.contains(&b.device), &b.session) {
                 true => glance.clone(),
                 false => Glance { cue: None, cue_at: 0, ..glance.clone() },
             };
@@ -644,7 +658,7 @@ pub fn relay_glances(board: &crate::model::Board) {
             .collect();
         going.extend(st.sent.iter().filter(|(at, _)| !now.contains_key(*at)).map(|((device, id), (session, _))| (device.clone(), id.clone(), session.clone(), None)));
         st.sent = now;
-        (going, st.peers.clone())
+        going
     };
     let Some(peers) = peers else { return };
     for (device, listening, session, glance) in going {
@@ -680,6 +694,16 @@ mod tests {
         assert!(rekey(&mut all, "mini000001", "l-moves", "claude:claude:after"));
         assert_eq!(all.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude:after", "claude:claude:before", "claude:claude:other"]);
         assert!(!rekey(&mut all, "mini000001", "", "claude:claude:after"));
+    }
+
+    #[test]
+    fn what_a_session_in_a_boundary_group_says_is_shown_on_your_phone_and_not_another_mac() {
+        use crate::config::{BoundaryCfg, Config};
+        let cfg = Config { boundaries: vec![BoundaryCfg { name: "Northwind".into(), accounts: vec!["northwind".into()], ..Default::default() }], ..Default::default() };
+        let of = |account: &str, id: &str| crate::model::Session { account: account.into(), ..crate::fixtures::session(id) };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/work/app", vec![of("northwind", "claude:northwind:one"), of("claude", "claude:claude:two")])], ..Default::default() };
+        assert!(may_show_in(&cfg, &board, true, "claude:northwind:one"), "a coach there has its lines read on your phone");
+        assert!(!may_show_in(&cfg, &board, false, "claude:northwind:one"));
     }
 
     #[test]

@@ -318,6 +318,21 @@ pub(super) fn listen_now(engine: &Handle, c: &Call) -> Result<Value, String> {
     serde_json::to_value(listening).map_err(|e| e.to_string())
 }
 
+/// The device whose ear the listening `p` asks for hears with, by who asked: this Mac's own for
+/// none. `hears` says whether a phone does.
+fn ear_of<'a>(from: &From, p: &'a params::Listen, hears: impl Fn(&str) -> bool) -> Result<Option<&'a str>, String> {
+    match from {
+        _ if !p.on => Ok(None),
+        From::Device if p.device.is_empty() => Err("The Mac that asked didn't say which it is: update Codealong there.".into()),
+        From::Phone if !hears(&p.device) => Err("Update Codealong on your phone to have a session listen from it.".into()),
+        // It has no way to hear a call or what another app plays.
+        From::Phone if p.ask.system || !p.ask.apps.is_empty() => Err("A phone hears only with its microphone.".into()),
+        From::Phone if p.ask.file.is_some() => Err("A recording is heard on the Mac it's on: have the session listen to it there.".into()),
+        From::Device | From::Phone => Ok(Some(&p.device)),
+        _ => Ok(None),
+    }
+}
+
 /// Starts or ends a session's listening: the listening as it is now. A meeting's that you end
 /// moments after it began, with nothing heard, was started by mistake, and is put away with its
 /// session (meetings.rs `put_away`).
@@ -327,15 +342,7 @@ pub(super) fn listen_now(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Listen = c.read()?;
     let key = c.session()?;
-    let ear = match c.from {
-        From::Device if p.on && !p.device.is_empty() => Some(p.device.as_str()),
-        From::Device if p.on => return Err("The Mac that asked didn't say which it is: update Codealong there.".into()),
-        From::Phone if p.on && !crate::farear::is_phone(&p.device) => return Err("Update Codealong on your phone to have a session listen from it.".into()),
-        // It has no way to hear a call or what another app plays.
-        From::Phone if p.on && (p.ask.system || !p.ask.apps.is_empty()) => return Err("A phone hears only with its microphone.".into()),
-        From::Phone if p.on => Some(p.device.as_str()),
-        _ => None,
-    };
+    let ear = ear_of(c.from, &p, crate::farear::is_phone)?;
     let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key) }.map_err(words)?;
     // Done with as it ended (`listen::stop`), so its session was never told to finish up.
     if !p.on && listening.done && crate::meetings::stray(&listening) {
@@ -461,4 +468,31 @@ pub(super) fn sign_in_cancel(_engine: &Handle, c: &Call) -> Result<Value, String
     let p: params::SignInStep = c.read()?;
     crate::signinrun::cancel(&p.id);
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listen::Ask;
+
+    #[test]
+    fn a_listening_hears_where_you_asked_for_it() {
+        let asks = |ask: Ask| params::Listen { on: true, device: "phone00001".into(), ask: Ask { mic: true, ..ask }, ..Default::default() };
+        let talk = asks(Ask::default());
+        let of = |from: &From, p: &params::Listen| ear_of(from, p, |device| device == "phone00001").map(|ear| ear.map(str::to_string));
+        assert_eq!(of(&From::Phone, &talk), Ok(Some("phone00001".into())));
+        assert_eq!(of(&From::Device, &talk), Ok(Some("phone00001".into())));
+        assert_eq!(of(&From::Here, &talk), Ok(None));
+        // A phone from before says it knows a Mac's ear and hears nothing.
+        assert!(of(&From::Phone, &params::Listen { device: "phone00002".into(), ..talk.clone() }).unwrap_err().contains("Update Codealong on your phone"));
+        assert!(of(&From::Device, &params::Listen { device: String::new(), ..talk.clone() }).unwrap_err().contains("update Codealong there"));
+        // Its microphone is all it has.
+        for more in [Ask { system: true, ..Ask::default() }, Ask { apps: vec!["us.zoom.xos".into()], ..Ask::default() }] {
+            assert!(of(&From::Phone, &asks(more.clone())).unwrap_err().contains("only with its microphone"));
+            assert_eq!(of(&From::Device, &asks(more)), Ok(Some("phone00001".into())));
+        }
+        assert!(of(&From::Phone, &asks(Ask { file: Some("/tmp/standup.m4a".into()), ..Ask::default() })).is_err());
+        // Ending one hears with nothing, whoever asks.
+        assert_eq!(of(&From::Phone, &params::Listen { on: false, device: String::new(), ..talk }), Ok(None));
+    }
 }

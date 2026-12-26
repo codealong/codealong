@@ -4175,6 +4175,10 @@ folder?: string,
  */
 earOn?: string, 
 /**
+ * That ear is a phone's: its session is told so, since you're away from the Mac.
+ */
+onPhone?: boolean, 
+/**
  * A talk that hears what this Mac plays only to leave it out of your words (`Ask::leave_out`): nothing the Mac plays is shown, written down or told to its session.
  */
 filters?: boolean, };
