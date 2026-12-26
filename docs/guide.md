@@ -5804,7 +5804,12 @@ and the session is told that, and to ask before doing something hard to undo.
 You're on one call at a time. It ends when you hang up; after three minutes in which nobody says
 anything, or fifteen while the session works; when its window goes, or voice is turned off; and
 when the provider ends it, which it does after two hours. A session on another of your Macs is
-called from that Mac, and your phone can't make calls yet.
+called from that Mac.
+
+*Call* is on your phone too, in a session's or a bot's menu there: the sound goes straight between the
+phone and the voice's provider, and this Mac does the rest, so it has to be awake, with remote control
+on for the phone. The call goes on with the phone locked, and as it changes networks; this Mac ends it
+once it hasn't heard from the phone for a minute.
 
 **A session that listens.** *Listen…* in a session's menu has it hear you talk, or a meeting as
 it's said. Tell the session first what you want from the meeting, as you'd tell it anything, then

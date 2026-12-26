@@ -332,6 +332,20 @@ pub const EAR_STOP: &str = "ear-stop";
 /// Where a session's (`key`) listening stands, as the engine's listen.rs `tail` has it, for a
 /// window at another Mac that starts showing it. Null for a session that never listened.
 pub const LISTENING_TAIL: &str = "listening-tail";
+/// Who a call to a session or a bot (`key`: its session's, or `bot:<id>`) would be with, and on whose
+/// voice (`calls::CallPlan`), or why there can't be one: for a phone to say before it calls
+/// (the engine's call.rs). Asked, as the other three are, by a phone alone, and only of a Mac that
+/// says it knows `proto::PHONE_CALLS`.
+pub const CALL_PLAN: &str = "call-plan";
+/// Calls `key` from the phone whose WebRTC `offer` it is (`params::CallStart`): its voice's answer and
+/// the call (`calls::CallAnswer`). The sound goes between the phone and the voice's provider.
+pub const CALL_START: &str = "call-start";
+/// How a call this phone is on stands (`params::CallNow`), once it's changed since `seen`, or after
+/// some seconds as it was (`calls::CallStands`). Asked again each time it's answered, which is also how
+/// that Mac knows the phone is there: a call ends once it hasn't been asked for a while.
+pub const CALL_NOW: &str = "call-now";
+/// Hangs up a call (`params::CallEnd`).
+pub const CALL_END: &str = "call-end";
 /// Signs one of the device's accounts in (`params::AccountSignIn`) for you at another device: its
 /// harness's own sign-in runs there, out of sight, and the answer (`SignInRun`) carries the page it
 /// prints for a browser anywhere, where you sign in with the provider. The sign-in is made and kept
@@ -409,7 +423,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 102] = [
+pub const REQUESTS: [(&str, Reach); 106] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -418,6 +432,12 @@ pub const REQUESTS: [(&str, Reach); 102] = [
     (EAR_START, Reach::Read),
     (EAR_STOP, Reach::Read),
     (LISTENING_TAIL, Reach::Read),
+    (CALL_PLAN, Reach::Read),
+    // What you say on a call is told its session as a prompt is, on an account's plan. How the call
+    // stands is read, and it can be hung up whatever has been turned off since.
+    (CALL_START, Reach::Control),
+    (CALL_NOW, Reach::Read),
+    (CALL_END, Reach::Read),
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),

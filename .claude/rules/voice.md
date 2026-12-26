@@ -168,6 +168,10 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   microphone, putting the window away leaves the call hearing and playing. wry answers WebKit's own
   question (`requestMediaCapturePermission`) with yes where the app sets no handler; macOS's is the
   app's, as hold-to-talk's is.
+- A phone's call (codealong-ios, `core/src/line.rs`, 2026-12-26): str0m in Rust and Apple's own Opus
+  held one with OpenAI's voice from this Mac, connected 0.25 s after the answer and with no packet
+  lost of 1,253 in 25 s. The provider's end is `ice-lite`, on UDP 3478 (and TCP 443, unused). WebKit
+  in an iOS app wasn't tried: reports of its microphone behind a locked screen contradict each other.
 - What others offer (their docs, 2026-12-25), none of it open to another app: the Claude app calls
   one of its sessions (cloud ones on a phone), and Antigravity's voice mode is for the conversation
   it was started in. No link was found that starts any of them, Codex's among them.

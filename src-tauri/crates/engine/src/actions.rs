@@ -24,6 +24,7 @@ use crate::util::{now_ms, words};
 use crate::{acp, config, harness, peerfeed, send, stops, transcript};
 mod aside;
 pub(crate) mod bots;
+mod calls;
 mod device;
 mod done;
 mod files;
@@ -527,6 +528,12 @@ const REQUESTS: &[Request] = &[
     Request { name: api::EAR_STOP, here: ear_stop, command: in_windows_only, knows: ears, ..ANY },
     // Where a listening stands, for a window at another Mac that shows it.
     Request { name: api::LISTENING_TAIL, here: listening_tail, knows: ears, ..ANY },
+    // A call made from your phone to a session or a bot here (call.rs): the phone's alone to make,
+    // which says what goes where and turns its own microphone on (actions/calls.rs).
+    Request { name: api::CALL_PLAN, here: calls::plan, command: calls::from_the_phone, ..ANY },
+    Request { name: api::CALL_START, here: calls::start, command: calls::from_the_phone, ..ANY },
+    Request { name: api::CALL_NOW, here: calls::now, command: calls::from_the_phone, ..ANY },
+    Request { name: api::CALL_END, here: calls::end, command: calls::from_the_phone, ..ANY },
     // What this Mac can hear with, about no session: asked of the server, whose hearing it is.
     Request { name: HEARING, only_here: Some("What a Mac can hear with is asked on that Mac."), here: hearing, ..ANY },
     // A meeting in your calendar is taken, or passed on, at this Mac: taking one turns on its

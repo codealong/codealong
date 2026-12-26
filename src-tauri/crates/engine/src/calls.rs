@@ -1654,12 +1654,12 @@ calls! {
 
     /// Who a call to `with`, a session's key or a bot's stand-in, would be with (call.rs `plan`).
     fn call_plan(c, with: String) -> Result<crate::call::Plan, String> {
-        yours_to_call(c).and_then(|_| crate::call::plan_here(&c.engine, &with).map_err(words))
+        yours_to_call(c).and_then(|_| crate::call::plan_here(&c.engine, &with, crate::call::By::Window).map_err(words))
     }
 
     /// Calls `with` from the window whose WebRTC `offer` it is: its voice's answer (call.rs `start`).
     fn call_start(c, with: String, offer: String) -> Result<crate::call::Answered, String> {
-        yours_to_call(c).and_then(|_| crate::call::start(&c.engine, &with, &offer).map_err(words))
+        yours_to_call(c).and_then(|_| crate::call::start(&c.engine, &with, crate::call::By::Window, &offer).map_err(words))
     }
 
     /// A call's window says it's still there, every few seconds: whether the call is still on.
