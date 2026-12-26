@@ -260,6 +260,7 @@ export function App() {
   const lists = useBoardLists({
     sessionsOpen: view === 'sessions' && !loading,
     board,
+    ahead,
     deviceLanes,
     devices,
     deviceFilter,

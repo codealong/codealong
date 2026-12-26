@@ -51,8 +51,9 @@
    over composited layers in WebKit. */
 .ca-board { clip-path: inset(0); }
 /* What scrolls under the list's head (ListBar.tsx): a scroller of its own below it, so its
-   scrollbar starts under the head rather than running over it. */
-.ca-board-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding-bottom: var(--space-6); isolation: isolate; }
+   scrollbar starts under the head rather than running over it. It holds its own place as rows come
+   in above (ListGlide.tsx), which WebKit doesn't, so Chrome, where it's checked, isn't to either. */
+.ca-board-body { overflow-anchor: none; flex: 1; min-width: 0; min-height: 0; overflow: auto; padding-bottom: var(--space-6); isolation: isolate; }
 /* On its page a row (rows.css .ca-lane) is set in from the edges and rounded, so hover and selection
    float on the page rather than run edge to edge, and nothing parts one row from the next but its
    own room. */

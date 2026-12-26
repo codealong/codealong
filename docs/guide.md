@@ -157,8 +157,12 @@ soonest back first; with no groups, every one in that order under no heading. A 
 reporting, its going from waiting on them to working itself, or a turn starting on the heels of
 the last doesn't move it. One that comes back goes by when its status began: after a turn of
 yours, at Working's end; after its helper's ask took it to Needs you, where it was, since it
-never stopped working. Started puts the newest session first, under each heading or with no groups
-in all of them, and each row's age then says when it started. A row leads with the session's title, then what it's doing or said last; one
+never stopped working. A row that changes places slides to its new one, the ones around it making way, and one that's new fades in
+(macOS's Reduce motion turns both off). In a list you've scrolled, what you're looking at stays where it is as
+rows come in above it. While your pointer moves over the list the order waits until it rests, two seconds
+at most, so a row doesn't move out from under a click; what you do yourself shows at once. Started puts the newest session first, under each heading or with no groups
+in all of them, and each row's age then says when it started. A row leads with the session's title, then what it's doing or said last, which
+while it works changes every two seconds at most; one
 that needs you has a label beside its title for what it waits on (Asks you, Needs approval,
 Message, Stuck, Error). Its second line says where and why: its worktree, its todo, its
 [labels](#labels) and Jev's read, then its account, with the worktree's PR and diff at the right: that's on two lines (Rows, in
