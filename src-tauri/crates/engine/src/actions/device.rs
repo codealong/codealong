@@ -322,15 +322,18 @@ pub(super) fn listen_now(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// moments after it began, with nothing heard, was started by mistake, and is put away with its
 /// session (meetings.rs `put_away`).
 ///
-/// Asked by another Mac, the session hears with that Mac's ear (farear.rs): it's where you are.
-/// A phone has none to lend, and is told so.
+/// Asked by another Mac, or a phone that hears, the session hears with that one's ear (farear.rs):
+/// it's where you are.
 pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Listen = c.read()?;
     let key = c.session()?;
     let ear = match c.from {
         From::Device if p.on && !p.device.is_empty() => Some(p.device.as_str()),
         From::Device if p.on => return Err("The Mac that asked didn't say which it is: update Codealong there.".into()),
-        From::Phone if p.on => return Err("A session hears with the Mac you're at: have it listen from there.".into()),
+        From::Phone if p.on && !crate::farear::is_phone(&p.device) => return Err("Update Codealong on your phone to have a session listen from it.".into()),
+        // It has no way to hear a call or what another app plays.
+        From::Phone if p.on && (p.ask.system || !p.ask.apps.is_empty()) => return Err("A phone hears only with its microphone.".into()),
+        From::Phone if p.on => Some(p.device.as_str()),
         _ => None,
     };
     let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key) }.map_err(words)?;

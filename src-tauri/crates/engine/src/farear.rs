@@ -22,6 +22,10 @@
 //! A lent ear stops when the Mac it hears for is lost (what it heard can't be handed over), and
 //! hears again only when that Mac asks once it's back. What's heard goes only between your own
 //! linked Macs that say they know `proto::EARS`.
+//!
+//! A phone of yours lends its ear the same way, where there's no Mac: it asks for the listening
+//! (actions/device.rs `listen`), and is asked in turn to hear, with its microphone and speech
+//! recognition of its own, when it says it can (`proto::HEARS`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -471,6 +475,11 @@ pub struct Borrowed {
 /// Whether Mac `device` can be asked for its ear now: it's connected, and knows how.
 pub fn reachable(device: &str) -> bool {
     peers().is_some_and(|p| p.knows(device, peerproto::EARS) == Some(true))
+}
+
+/// Whether `device` is a phone that hears for a listening here.
+pub fn is_phone(device: &str) -> bool {
+    peers().is_some_and(|p| p.knows(device, peerproto::HEARS) == Some(true))
 }
 
 /// What Mac `device` is called, for words about it.

@@ -1,7 +1,7 @@
 //! A device that only watches: it links with devices by their link codes, keeps each one's feed,
 //! and asks them things (a page of a conversation, what a session waits on you for, and, where
 //! remote control is on, to send a prompt, answer an approval or ask on the side), but has no
-//! board to share and answers nothing. The phone app (codealong-ios) runs one, and the engine's tests run one against
+//! board to share and answers nothing but a Mac whose session listens with its ear (`hears`). The phone app (codealong-ios) runs one, and the engine's tests run one against
 //! its peers.rs.
 //!
 //! It keeps what it knows in a folder of its own, in the shapes the Mac app uses for the same
@@ -141,8 +141,39 @@ struct State {
     /// The screens of the terminals this device watches (`terminal_watch`), by device key, then
     /// terminal id, kept from the frames each sends (`Msg::Terminal`).
     terminals: HashMap<String, HashMap<String, terminal::Screen>>,
+    /// Where each listening this device's ear is lent for stands, as its Mac last said, by device
+    /// key, then the session's key there.
+    listenings: HashMap<String, HashMap<String, Value>>,
     cache_dirty: bool,
 }
+
+/// What a Mac asks of this device's ear, for a listening it asked that Mac for (`Client::listen`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum EarAsk {
+    /// Hear, and hand what's heard over (`Client::heard`): words likely to be said come with it.
+    Start { listening: String, key: String, hints: Vec<String> },
+    /// Stop once the last words heard are handed over, for good (`done`) or until asked again.
+    Stop { listening: String, done: bool },
+}
+
+impl EarAsk {
+    /// As the engine's actions.rs `params::EarStart` and `params::EarStop` write themselves.
+    fn of(method: &str, params: &Value) -> Option<EarAsk> {
+        let text = |key: &str| params.get(key).and_then(Value::as_str).map(String::from);
+        let listening = text("listening").filter(|id| !id.is_empty())?;
+        match method {
+            api::EAR_START => {
+                let hints = params.get("hints").and_then(Value::as_array).into_iter().flatten().filter_map(|h| h.as_str().map(String::from)).collect();
+                Some(EarAsk::Start { listening, key: text("key").unwrap_or_default(), hints })
+            }
+            api::EAR_STOP => Some(EarAsk::Stop { listening, done: params.get("done").and_then(Value::as_bool).unwrap_or(false) }),
+            _ => None,
+        }
+    }
+}
+
+/// This device's ear: does what the Mac, by its key, asks of it, or says why not.
+type Hear = dyn Fn(&str, EarAsk) -> std::result::Result<(), String> + Send + Sync;
 
 /// High-water mark for a closed or stopped side conversation, by id. Compares the server's
 /// monotonic `rev` when non-zero so stopping or unqueueing (which shrinks `turns`) never causes a
@@ -274,6 +305,8 @@ struct Inner {
     /// Held while an image goes to a Mac (`keep_image`): one at a time, since one whose answer
     /// doesn't come in time stays queued on its connection, and they'd pile up.
     sending_image: std::sync::Mutex<()>,
+    /// This device's ear, once its app hands it one (`Client::hears`).
+    ear: std::sync::OnceLock<Box<Hear>>,
 }
 
 #[derive(Clone)]
@@ -286,7 +319,42 @@ impl Client {
     pub fn new(dir: PathBuf, secret: SecretKey, name: String, app: String, kind: &str, on_change: Box<dyn Fn() + Send + Sync>) -> Client {
         let key = secret.public();
         let st = State { linked: load_linked(&dir), replicas: load_cache(&dir), ..Default::default() };
-        Client(Arc::new(Inner { hex: proto::key_hex(&key), key, secret, name, app, kind: kind.to_string(), dir, on_change, st: Mutex::new(st), gen: AtomicU64::new(0), ids: AtomicU64::new(1), iroh: Mutex::new(None), sending_image: std::sync::Mutex::new(()) }))
+        Client(Arc::new(Inner { hex: proto::key_hex(&key), key, secret, name, app, kind: kind.to_string(), dir, on_change, st: Mutex::new(st), gen: AtomicU64::new(0), ids: AtomicU64::new(1), iroh: Mutex::new(None), sending_image: std::sync::Mutex::new(()), ear: std::sync::OnceLock::new() }))
+    }
+
+    /// Hands this device's ear to the listenings of its Macs' sessions it asks for (`listen`), and
+    /// says so to the Macs it connects to from then. `ear` runs on a thread of its own, and its
+    /// answer is the Mac's: a start is answered once it hears.
+    pub fn hears(&self, ear: impl Fn(&str, EarAsk) -> std::result::Result<(), String> + Send + Sync + 'static) {
+        let _ = self.0.ear.set(Box::new(ear));
+    }
+
+    /// Has session `key` on `device` listen as `ask` says (the engine's listen.rs `Ask`), with this
+    /// device's ear, or with none, ends its listening. The Mac asks for the ear before it answers.
+    pub fn listen(&self, device: &str, key: &str, ask: Option<Value>) -> std::result::Result<Value, String> {
+        let on = ask.is_some();
+        self.ask(device, api::SESSION_LISTEN, json!({ "key": key, "on": on, "ask": ask.unwrap_or_else(|| json!({})) }), ACT_WAIT)
+    }
+
+    /// Whether `device` said as it connected that its sessions listen with a phone's ear
+    /// (`proto::PHONE_EARS`), and lets this one ask: not while it's away.
+    pub fn takes_ears(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_EARS))
+    }
+
+    /// Hands `device` what this device's ear heard for its `listening`, each an event as the
+    /// engine's ear.rs `Event` writes itself, in order: whether it went.
+    pub fn heard(&self, device: &str, listening: &str, events: Vec<Value>) -> bool {
+        let st = self.0.lock();
+        let conn = st.conns.iter().find(|(key, _)| *key == device || short_of(key) == device);
+        conn.is_some_and(|(_, c)| c.tx.send(Msg::Ears(crate::ears::Ears::Heard { listening: listening.into(), events })).is_ok())
+    }
+
+    /// Where the listenings of `device`'s sessions that hear with this device's ear stand, by their
+    /// keys there, each as codealong-model's `listen::Glance` writes itself.
+    pub fn listenings(&self, device: &str) -> HashMap<String, Value> {
+        let st = self.0.lock();
+        st.listenings.iter().find(|(key, _)| *key == device || short_of(key) == device).map(|(_, l)| l.clone()).unwrap_or_default()
     }
 
     /// This device's key, as hex.
@@ -451,6 +519,9 @@ impl Client {
             }
             if TERMINAL_REQUESTS.contains(&method) && !conn.knows.iter().any(|k| k == proto::TERMINALS) {
                 return Err(format!("Update Codealong on {name} to use its terminals from here."));
+            }
+            if method == api::SESSION_LISTEN && !conn.knows.iter().any(|k| k == proto::PHONE_EARS) {
+                return Err(format!("Update Codealong on {name} to have its sessions listen from here."));
             }
             let tx = conn.tx.clone();
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
@@ -1120,7 +1191,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
     set_timeout(Some(HANDSHAKE_TIMEOUT));
     let my_nonce = proto::nonce();
-    let knows = watcher_knows();
+    let knows = watcher_knows(inner.ear.get().is_some());
     let _ = tx.send(Msg::Hello { v: VERSION, key: inner.hex.clone(), name: inner.name.clone(), app: inner.app.clone(), nonce: my_nonce.clone(), kind: Some(inner.kind.clone()), knows });
     let shook = (|| -> std::result::Result<(String, String, Vec<String>), String> {
         let Ok(Some(Msg::Hello { v, key, name, app, nonce, knows, .. })) = proto::read_msg(&mut reader) else { return Err("The other device didn't say hello.".into()) };
@@ -1211,6 +1282,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
         // A reply half written when the connection went is no longer being written, as far as
         // this device can tell.
         st.streams.remove(&hex);
+        st.listenings.remove(&hex);
     }
     drop(st);
     inner.changed();
@@ -1234,7 +1306,18 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
             c.last_seen = now_ms();
             st.cache_dirty = true;
         }
-        Msg::Req { id, .. } => {
+        Msg::Req { id, method, params } => {
+            // A Mac this device is linked with asks for its ear for a listening asked for here. On
+            // a thread of its own: starting to hear can wait on the person.
+            let ask = EarAsk::of(&method, &params).filter(|_| inner.ear.get().is_some() && st.linked.iter().any(|l| l.key == key));
+            if let Some(ask) = ask {
+                let (inner, tx, key) = (inner.clone(), tx.clone(), key.to_string());
+                std::thread::spawn(move || {
+                    let got = inner.ear.get().map_or_else(|| Err("It has no ear.".into()), |ear| ear(&key, ask));
+                    let _ = tx.send(Msg::Res { id, ok: got.is_ok(), result: Some(Value::Null), error: got.err() });
+                });
+                return;
+            }
             let _ = tx.send(Msg::Res { id, ok: false, result: None, error: Some(format!("{} only watches, so it has nothing to answer.", inner.name)) });
             return;
         }
@@ -1311,7 +1394,15 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         }
         // This device has no feed to pick up.
         Msg::Have { .. } => return,
-        // A phone hears for no Mac's listening, and has none of its own: it never says `EARS`.
+        // What this device hears, it shows itself: a Mac's word is wanted only for where a
+        // listening stands.
+        Msg::Ears(crate::ears::Ears::Glance { session, glance, .. }) => {
+            let theirs = st.listenings.entry(key.to_string()).or_default();
+            match glance {
+                Some(glance) => theirs.insert(session, glance),
+                None => theirs.remove(&session),
+            };
+        }
         Msg::Ears(_) => return,
         Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
     }
@@ -1352,9 +1443,10 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// A device that only watches runs no schedules and does not yet query archives on demand, so it
 /// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
 /// inline on `FeedMsg::lanes`. It reads what a bot says along a turn of yours (`proto::BOT_ALONG`):
-/// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21).
-fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
+/// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
+/// whose app handed it an ear says it hears (`proto::HEARS`).
+fn watcher_knows(hears: bool) -> Vec<String> {
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1474,7 +1566,7 @@ mod tests {
 
     #[test]
     fn watching_client_opts_out_of_schedules_and_on_demand_archived() {
-        let knows = watcher_knows();
+        let knows = watcher_knows(false);
         assert!(!knows.iter().any(|k| k == proto::SCHEDULES));
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
