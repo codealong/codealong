@@ -489,6 +489,13 @@ pub fn to_end(l: &listen::Listening, key: &str, only: &str) -> bool {
     l.ended_at.is_none() && if only.is_empty() { l.session == key } else { l.id == only }
 }
 
+/// Why `l` may hear with another device's ear no more: it needs remote control on here for as long
+/// as it goes on, as it did to begin (`api::Reach::Control`), since it tells its session what's
+/// said there. One that hears with this Mac's own ear needs none.
+pub fn turned_off(l: &listen::Listening, cfg: &crate::config::Config) -> Option<&'static str> {
+    (l.ear_on.is_some() && !cfg.devices.remote_control).then_some("remote control was turned off")
+}
+
 /// What Mac `device` is called, for words about it.
 pub fn name(device: &str) -> String {
     peers().map(|p| p.name(device)).unwrap_or_else(|| "another Mac".into())
@@ -712,6 +719,27 @@ mod tests {
         assert_eq!(ends("claude:claude:a", "l-old"), None, "it's over, and the newer isn't what was meant");
         assert_eq!(ends("claude:claude:before", "l-moved"), Some("l-moved"));
         assert_eq!(ends("claude:claude:b", ""), None);
+    }
+
+    #[test]
+    fn remote_control_turned_off_ends_what_hears_with_another_devices_ear_and_nothing_else() {
+        use listen::{Hearer, Listening, Step, Talking};
+        const NOW: i64 = 1_000_000_000_000;
+        let mut cfg = crate::config::Config::default();
+        let here = Listening { id: "l-here".into(), session: "claude:claude:a".into(), started_at: NOW - 60_000, heard_at: NOW - 2000, told_at: NOW - 60_000, lines: 4, told: 4, ..Default::default() };
+        let there = Listening { ear_on: Some("phone00001".into()), on_phone: true, ..here.clone() };
+        cfg.devices.remote_control = true;
+        assert_eq!((turned_off(&here, &cfg), turned_off(&there, &cfg)), (None, None));
+        cfg.devices.remote_control = false;
+        let step = |l: &Listening, hearer| listen::step(l, hearer, NOW, 20_000, turned_off(l, &cfg), Talking::default());
+        // Whatever its session is doing, or whether the board has it.
+        for hearer in [Some(Hearer { busy: false, live: true }), Some(Hearer { busy: true, live: true }), None] {
+            assert_eq!(step(&there, hearer), Step::End("remote control was turned off".into()));
+        }
+        let idle = Some(Hearer { busy: false, live: true });
+        assert_eq!(step(&here, idle), Step::Wait);
+        // Ended, its session is told so, with what was said before.
+        assert_eq!(step(&Listening { ended_at: Some(NOW), lines: 5, ..there }, idle), Step::Tell { from: 5, to: 5, last: true });
     }
 
     #[test]

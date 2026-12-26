@@ -383,15 +383,15 @@ pub enum Step {
 }
 
 /// What to do about `l` at `now`, its session being `hearer` (None when the board has it no
-/// more), `every_ms` the least time between two tellings, and `on` whether voice is turned on:
-/// turned off, nothing goes on hearing, whoever started it and whenever. `talking` is how you've
+/// more), `every_ms` the least time between two tellings, and `off` why it may hear no more, when
+/// something it needs was turned off, whoever started it and whenever. `talking` is how you've
 /// been heard talking, for a talk.
-pub fn step(l: &Listening, hearer: Option<Hearer>, now: i64, every_ms: i64, on: bool, talking: Talking) -> Step {
+pub fn step(l: &Listening, hearer: Option<Hearer>, now: i64, every_ms: i64, off: Option<&str>, talking: Talking) -> Step {
     if l.done {
         return Step::Wait;
     }
-    if l.hearing() && !on {
-        return Step::End("voice was turned off".into());
+    if let Some(why) = off.filter(|_| l.hearing()) {
+        return Step::End(why.into());
     }
     // Started ahead of its session, which is still on its way: it hears, and there's nobody to
     // tell yet. One whose session never came has nobody to tell at all.
@@ -1718,9 +1718,9 @@ fn look(engine: &Handle) {
     }
     let now = util::now_ms();
     let every_ms = i64::from(cfg.voice.tell_every.max(crate::config::TELL_EVERY_MIN)) * 1000;
-    let on = cfg.experimental.voice;
     for l in all.iter().filter(|l| !l.done) {
-        if l.hearing() && on {
+        let off = (!cfg.experimental.voice).then_some("voice was turned off").or_else(|| crate::farear::turned_off(l, &cfg));
+        if l.hearing() && off.is_none() {
             revive(l, now);
             if let Some((_, session)) = board.session(&l.session) {
                 cue(l, session, now);
@@ -1728,12 +1728,12 @@ fn look(engine: &Handle) {
         }
         written(l);
         let hearer = hearer(&board, &l.session);
-        if waits_for_board(on, hearer.is_some(), awaited(&state(), &l.id, now)) {
+        if waits_for_board(off.is_none(), hearer.is_some(), awaited(&state(), &l.id, now)) {
             continue;
         }
         let talking = state().running.get(&l.id).map_or_else(Talking::default, |r| r.talking);
         let talking = Talking { held: state().held.get(&l.id).is_some_and(Repeats::holds_yours), ..talking };
-        match step(l, hearer, now, every_ms, on, talking) {
+        match step(l, hearer, now, every_ms, off, talking) {
             Step::Wait => {}
             Step::Drop if l.session.is_empty() => {
                 // Nobody's when this look read it: `attach` may have given it its session since,
@@ -1843,8 +1843,8 @@ fn written(l: &Listening) {
 const MOVED_WAIT_MS: i64 = 2 * 60 * 1000;
 
 /// Whether a look leaves a listening as it is for now, because its session isn't on the board
-/// yet rather than gone from it (`awaited`). Never with voice turned off: what's hearing ends
-/// then, whatever it waits for.
+/// yet rather than gone from it (`awaited`). Never with something it needs turned off: what's
+/// hearing ends then, whatever it waits for.
 fn waits_for_board(on: bool, on_board: bool, awaited: bool) -> bool {
     on && !on_board && awaited
 }
@@ -2013,6 +2013,11 @@ mod tests {
     /// You've said nothing since the server started, so a talk goes by its lines.
     const UNHEARD: Talking = Talking { at: 0, since: 0, held: false };
     const BUSY: Option<Hearer> = Some(Hearer { busy: true, live: true });
+
+    /// `step`, by whether voice is on.
+    fn step(l: &Listening, hearer: Option<Hearer>, now: i64, every_ms: i64, on: bool, talking: Talking) -> Step {
+        super::step(l, hearer, now, every_ms, (!on).then_some("voice was turned off"), talking)
+    }
 
     #[test]
     fn a_microphone_that_hears_again_has_no_problem_any_more() {
