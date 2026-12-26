@@ -184,6 +184,9 @@ pub(super) fn send_to_bot(c: &Ctx, id: String, text: String, now: bool) -> Resul
         if let Some(key) = crate::bots::live_session(&board, item, now) {
             return actions::send_live_bot(&c.engine, key, text, now);
         }
+        if crate::send::shell_command(&text) {
+            return Err("A `!` command runs only in a live session that isn't waiting on a prompt or past its context cap.".into());
+        }
         let cfg = config::current().map_err(words)?;
         crate::bots::apply_op(crate::bots::Op::Send { id: item.bot.id.clone(), text }, None, Some(&board), &cfg, util::now_ms()).map_err(words)?;
         return Ok(crate::send::to_bot(queued_bot_message(&board, item)));
@@ -258,5 +261,15 @@ mod tests {
         let (b, item) = board_with(None);
         assert_eq!(crate::bots::live_session(&b, &item, false), None);
         assert!(queued_bot_message(&b, &item).contains("a session starts for it"));
+
+        // A `!` shell command is refused rather than queued via Op::Send when the bot has no live session.
+        let ctx = Ctx {
+            engine: crate::engine::Handle::over(b),
+            peers: peers::Peers::for_tests(),
+            reviews: Default::default(),
+            caller: crate::calls::Caller::User,
+        };
+        let err = send_to_bot(&ctx, "b-1".into(), "!git status".into(), false).unwrap_err();
+        assert!(err.contains("`!` command"), "{err}");
     }
 }

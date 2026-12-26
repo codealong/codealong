@@ -192,6 +192,9 @@ fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate:
         let sent = prompts::send_prompt_as(engine, &call, send, send::Sender::Elsewhere)?;
         return to_value(Reply::Live(typed(sent)?));
     }
+    if live && matches!(&op, Op::Send { text, .. } if crate::send::shell_command(text)) {
+        return Err("A `!` command runs only in a live session that isn't waiting on a prompt or past its context cap.".into());
+    }
     // Your answer to an ask for its helpers goes on to them here, where they run.
     let passing = super::bots::passing_on(support, &board, &op);
     let done = local::apply_op_in(support, op, None, Some(&board), cfg, crate::util::now_ms()).map_err(words)?;
@@ -367,6 +370,15 @@ mod tests {
             let out = desktop_in(&engine, &call, &dir, &cfg).unwrap();
             let reply: Reply = typed(out).unwrap();
             assert!(matches!(reply, Reply::Sent(_)), "expected queued Reply::Sent for live={live} status={status:?}");
+            // A `!` shell command is refused rather than queued as plain words for the next turn.
+            let bang = to_value(Desktop {
+                op: Op::Send { id: bot.id.clone(), text: "!git status".into() },
+                live: true,
+                now: false,
+            }).unwrap();
+            let bang_call = Call { key: "", params: &bang, from: &From::Device };
+            let err = desktop_in(&engine, &bang_call, &dir, &cfg).unwrap_err();
+            assert!(err.contains("`!` command"), "{err}");
         }
     }
 }

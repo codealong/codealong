@@ -91,7 +91,10 @@ enum Action {
 /// What another machine must say it knows to be asked `params`, a `Request`: a read or an edit of
 /// a bot's settings came after moves and wake schedules (actions.rs `Request::knows`).
 pub(crate) fn knows(params: &serde_json::Value) -> (&'static str, &'static str) {
-    if params["action"].get("Settings").is_some() {
+    if let Some(settings) = params["action"].get("Settings") {
+        if settings["takes"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+            return (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel.");
+        }
         return (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here.");
     }
     if ["Archive", "Remove"].iter().any(|a| params["action"].get(a).is_some()) {
@@ -478,6 +481,13 @@ fn keeps_along(log: &[super::voice::Entry], along: bool, device: &str) -> Result
     Ok(())
 }
 
+/// Whether a machine (`device`, which says `proto::BOT_TAKES` or not: `supports_takes`) preserves
+/// a non-empty `Bot::takes` value across linked edits and bot moves.
+fn keeps_takes(takes: &str, supports_takes: bool, device: &str, why: &str) -> Result<()> {
+    ensure!(supports_takes || takes.trim().is_empty(), "Update Codealong on {device} {why}");
+    Ok(())
+}
+
 pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<Plan> {
     let dir = config::support_dir();
     let board = engine.board();
@@ -488,6 +498,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     ensure!(d.online && d.remote_control, "Connect {} and enable remote control there.", d.name);
     ensure!(peers.knows(&d.short, codealong_peer::proto::BOT_HOME) == Some(true), "Update Codealong on {} to move bots.", d.name);
     keeps_along(&super::voice::read_in(&dir, &item.bot.id), peers.knows(&d.short, codealong_peer::proto::BOT_ALONG) == Some(true), &d.name)?;
+    keeps_takes(&item.bot.takes, peers.knows(&d.short, codealong_peer::proto::BOT_TAKES) == Some(true), &d.name, "to move this bot: that version would drop what it takes in the quick panel.")?;
     let cfg = config::current()?;
     let offer = Offer::source(&dir, &board, item, &cfg)?;
     let mut plan: Plan = ask(peers, &d.short, Action::Check(offer.clone(), choice.clone()))?;
@@ -712,7 +723,8 @@ fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::Device
 
 fn send(dir: &Path, engine: &Handle, peers: &Peers, out: Outgoing) -> Result<()> {
     let view = peers.view();
-    let capable = peers.knows(&out.device, codealong_peer::proto::BOT_HOME) == Some(true);
+    let capable = peers.knows(&out.device, codealong_peer::proto::BOT_HOME) == Some(true)
+        && (out.offer.bot.takes.trim().is_empty() || peers.knows(&out.device, codealong_peer::proto::BOT_TAKES) == Some(true));
     if !out.frozen && !freeze(dir, engine, config::current()?.as_ref(), &view, capable, &out)? { return Ok(()) }
     ensure!(view.me.short == out.from, "This transfer belongs to another machine.");
     let request = |action| -> Result<Receipt> {
@@ -1356,6 +1368,15 @@ mod tests {
         let ask = |action| serde_json::to_value(Request { device: String::new(), action }).unwrap();
         let settings = ask(Action::Settings { bot: "b-1".into(), save: None, takes: None });
         assert_eq!(knows(&settings), (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here."));
+        let empty_takes = ask(Action::Settings { bot: "b-1".into(), save: None, takes: Some("  ".into()) });
+        assert_eq!(knows(&empty_takes).0, codealong_peer::proto::BOT_SETTINGS);
+        let with_takes = ask(Action::Settings { bot: "b-1".into(), save: None, takes: Some("UI polish".into()) });
+        assert_eq!(knows(&with_takes), (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel."));
+        // Peers without BOT_TAKES allow empty takes (edits and moves) and refuse non-empty takes.
+        assert!(keeps_takes("", false, "Studio", "to move this bot.").is_ok());
+        assert!(keeps_takes("   ", false, "Studio", "to save takes.").is_ok());
+        assert!(keeps_takes("UI polish", true, "Studio", "to move this bot.").is_ok());
+        assert!(keeps_takes("UI polish", false, "Studio", "to move this bot.").unwrap_err().to_string().starts_with("Update Codealong on Studio"));
         assert_eq!(knows(&ask(Action::Schedules { bot: "b-1".into(), save: None })).0, codealong_peer::proto::BOT_HOME);
         assert_eq!(knows(&ask(Action::Cancel { ticket: "t".into() })).0, codealong_peer::proto::BOT_HOME);
         for action in [Action::Archive { bot: "b-1".into() }, Action::Remove { bot: "b-1".into(), shown: Vec::new() }] {
