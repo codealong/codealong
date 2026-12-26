@@ -152,6 +152,21 @@ struct State {
     cache_dirty: bool,
 }
 
+impl State {
+    /// Where `device` says its `listening`, of its session `session`, stands; none once it's over.
+    fn stands(&mut self, device: &str, listening: String, session: String, glance: Option<Value>) {
+        // The session may have gone on as a copy, under another key, which ending it names.
+        if let Some(l) = self.lent.iter_mut().find(|l| l.device == device && l.listening == listening) {
+            l.session = session.clone();
+        }
+        let theirs = self.listenings.entry(device.to_string()).or_default();
+        match glance {
+            Some(glance) => theirs.insert(listening.clone(), Listening { id: listening, session, glance }),
+            None => theirs.remove(&listening),
+        };
+    }
+}
+
 /// This device's ear, lent for the listening of a session as it was asked for here (the engine's
 /// farear.rs `Lent`).
 struct Lent {
@@ -459,6 +474,8 @@ impl Client {
                 }
             }
             st.cache_dirty = true;
+            // One that ends meanwhile says so to nobody.
+            st.listenings.clear();
             st.conns.drain().map(|(_, c)| c.close).collect()
         };
         for close in closes {
@@ -1350,6 +1367,32 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
     close();
 }
 
+/// Answers a device's request: a Mac this one is linked with may ask for its ear (`ask`), and
+/// there's nothing else to ask of a device that only watches.
+fn answer(inner: &Arc<Inner>, st: &mut State, key: &str, tx: &Sender<Msg>, id: u64, ask: Option<EarAsk>) {
+    let no = |why: String| {
+        let _ = tx.send(Msg::Res { id, ok: false, result: None, error: Some(why) });
+    };
+    let Some(ask) = ask.filter(|_| inner.ear.get().is_some() && st.linked.iter().any(|l| l.key == key)) else {
+        return no(format!("{} only watches, so it has nothing to answer.", inner.name));
+    };
+    match &ask {
+        // Only for a listening asked for here and not ended: a Mac that missed its end, being away,
+        // asks for the ear again once it's back.
+        EarAsk::Start { listening, key: session, .. } if !bind(&mut st.lent, key, listening, session) => {
+            return no(format!("{} hears for a session only when it's asked to there.", inner.name));
+        }
+        EarAsk::Stop { listening, done: true } => st.lent.retain(|l| !(l.device == key && l.listening == *listening)),
+        _ => {}
+    }
+    // On a thread of its own: starting to hear can wait on the person.
+    let (inner, tx, key) = (inner.clone(), tx.clone(), key.to_string());
+    std::thread::spawn(move || {
+        let got = inner.ear.get().map_or_else(|| Err("It has no ear.".into()), |ear| ear(&key, ask));
+        let _ = tx.send(Msg::Res { id, ok: got.is_ok(), result: Some(Value::Null), error: got.err() });
+    });
+}
+
 fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg) {
     let mut st = inner.lock();
     // A connection that was replaced or closed is on its way out: it's owed nothing.
@@ -1367,28 +1410,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
             st.cache_dirty = true;
         }
         Msg::Req { id, method, params } => {
-            // A Mac this device is linked with asks for its ear. On a thread of its own: starting to
-            // hear can wait on the person.
-            let ask = EarAsk::of(&method, &params).filter(|_| inner.ear.get().is_some() && st.linked.iter().any(|l| l.key == key));
-            if let Some(ask) = ask {
-                match &ask {
-                    // Only for a listening asked for here and not ended: a Mac that missed its end,
-                    // being away, asks for the ear again once it's back.
-                    EarAsk::Start { listening, key: session, .. } if !bind(&mut st.lent, key, listening, session) => {
-                        let _ = tx.send(Msg::Res { id, ok: false, result: None, error: Some(format!("{} hears for a session only when it's asked to there.", inner.name)) });
-                        return;
-                    }
-                    EarAsk::Stop { listening, done: true } => st.lent.retain(|l| !(l.device == key && l.listening == *listening)),
-                    _ => {}
-                }
-                let (inner, tx, key) = (inner.clone(), tx.clone(), key.to_string());
-                std::thread::spawn(move || {
-                    let got = inner.ear.get().map_or_else(|| Err("It has no ear.".into()), |ear| ear(&key, ask));
-                    let _ = tx.send(Msg::Res { id, ok: got.is_ok(), result: Some(Value::Null), error: got.err() });
-                });
-                return;
-            }
-            let _ = tx.send(Msg::Res { id, ok: false, result: None, error: Some(format!("{} only watches, so it has nothing to answer.", inner.name)) });
+            answer(inner, &mut st, key, tx, id, EarAsk::of(&method, &params));
             return;
         }
         Msg::Res { id, ok, result, error } => {
@@ -1466,17 +1488,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         Msg::Have { .. } => return,
         // What this device hears, it shows itself: a Mac's word is wanted only for where a
         // listening stands.
-        Msg::Ears(crate::ears::Ears::Glance { listening, session, glance }) => {
-            // Its session may have gone on as a copy, under another key, which ending it names.
-            if let Some(l) = st.lent.iter_mut().find(|l| l.device == key && l.listening == listening) {
-                l.session = session.clone();
-            }
-            let theirs = st.listenings.entry(key.to_string()).or_default();
-            match glance {
-                Some(glance) => theirs.insert(listening.clone(), Listening { id: listening, session, glance }),
-                None => theirs.remove(&listening),
-            };
-        }
+        Msg::Ears(crate::ears::Ears::Glance { listening, session, glance }) => st.stands(key, listening, session, glance),
         Msg::Ears(_) => return,
         Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
     }
