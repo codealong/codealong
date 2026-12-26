@@ -94,6 +94,10 @@ export interface Placing extends Pulse {
  *  others heard late with it and before it (`LATE_SPREAD_MS`). A beat the reading before placed stays where it
  *  was. The first reading's beats all go where they were made, to start the trace as it was. */
 export function place(reading: Pulse, before: Placing | null, now: number): Placing {
+  // Reuse the empty array across flat readings so the memoized trace skips re-rendering every 2 s.
+  if (reading.beats.length === 0 && before && before.placed.length === 0) {
+    return { ...reading, placed: before.placed };
+  }
   const had = new Map(before?.placed.map((p) => [p.key, p.at]));
   const soonest = now - BEHIND_MS + EDGE_MS;
   const seen = new Map<string, number>();

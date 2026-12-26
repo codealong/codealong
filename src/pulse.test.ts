@@ -207,6 +207,12 @@ describe('the heartbeat’s trace', () => {
     const twins = placed(beat(5_000), beat(5_000));
     expect(new Set(twins.map((p) => p.key)).size).toBe(2);
   });
+
+  it('keeps the same empty placed array across flat readings so the trace stays memoized', () => {
+    const first = place(reading([]), null, NOW);
+    const second = place(reading([]), first, NOW + 2_000);
+    expect(second.placed).toBe(first.placed);
+  });
 });
 
 describe('the heartbeat’s card, for fun', () => {
