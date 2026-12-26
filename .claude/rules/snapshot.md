@@ -211,6 +211,8 @@ Starting is checked without starting one.
   (ear.rs), asking the person for nothing.
 - `--snapshot --transcribe <sound file> [locale]`: a recording's words as a listening would write
   them to its transcript, the file in place of the microphone.
+- `--snapshot --call-plan <session key | bot>`: who a call would be with, on whose voice, and what
+  that voice would be told before anything is said (call.rs `rehearse`), calling nobody.
 - `--snapshot --listen-plan [what you'd type] [--in <worktree folder>]`: what Listen now would
   start for a meeting that's in no calendar (meetings.rs `plan`), hearing nothing.
 

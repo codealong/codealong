@@ -13,6 +13,10 @@
 //!   a throwaway one, and each turn it begins is interrupted as it does (10 to 33 ms).
 //! - `thread/realtime/appendSpeech` has it say something, whether or not you asked: in its own
 //!   words, shorter, never word for word.
+//! - `prompt` goes to OpenAI as the voice's instructions, and it goes by none of them: told in it who
+//!   it was and what was going on, it said it was ChatGPT all the same (0.180.0, 2026-12-26, twice).
+//!   The same words as a `developer` item of `initialItems` it does go by. Those take 128 items
+//!   and 8,192 tokens in all, by Codex's own count (four bytes to one), and v3 alone has them.
 //! - Talking over it stops it. Silence is billed as talk is (`session.usage.updated` counts the
 //!   time connected), and a session is over after two hours (`session.started`'s `expires_at`).
 
@@ -35,6 +39,9 @@ const START: Duration = Duration::from_secs(20);
 /// How long it has to take what it's given to say, and to be told the call is over.
 const SAY: Duration = Duration::from_secs(5);
 const STOP: Duration = Duration::from_secs(2);
+
+/// How much a voice can be told before a call: what Codex takes, by its count (module header).
+const TOLD_BYTES: usize = 8_192 * 4;
 
 /// What the thread's own agent is told: it's never to answer, for the moment before it's
 /// interrupted.
@@ -91,6 +98,12 @@ fn read(line: &Value, thread: &str) -> Option<Wrote> {
     })
 }
 
+/// What of `text` a voice can be told: its start, where it's more than Codex takes, which would
+/// refuse the call.
+fn told(text: &str) -> &str {
+    &text[..text.floor_char_boundary(TOLD_BYTES)]
+}
+
 fn ask(client: &rpc::Client, method: &str, params: Value, wait: Duration) -> Result<Value> {
     client.request(method, params, Some(wait)).map_err(|e| match e {
         Failure::Timeout => anyhow!("Codex didn't answer in time."),
@@ -131,7 +144,9 @@ fn dial_with(cmd: std::process::Command, cwd: &Path, dial: &Dial, on: Box<dyn Fn
         "transport": { "type": "webrtc", "sdp": dial.offer },
         "clientManagedHandoffs": true,
         "includeStartupContext": false,
-        "prompt": dial.prompt,
+        // Not in place of what it's told: without one Codex sends instructions of its own.
+        "prompt": "",
+        "initialItems": [{ "role": "developer", "text": told(&dial.prompt) }],
     });
     ask(&client, "thread/realtime/start", params, START)?;
     match answer.recv_timeout(START) {
@@ -204,6 +219,13 @@ mod tests {
         assert_eq!(at(json!({"id":"interrupt-u1","result":{}})), None);
     }
 
+    #[test]
+    fn a_voice_is_told_no_more_than_codex_takes() {
+        assert_eq!(told("You are “Northwind”."), "You are “Northwind”.");
+        let long = told(&"“".repeat(TOLD_BYTES)).len();
+        assert!(long <= TOLD_BYTES && long > TOLD_BYTES - 3);
+    }
+
     /// A shell that answers as an app-server does, each line it's sent kept in `heard`.
     #[cfg(unix)]
     fn stand_in(heard: &Path, to_start: &str) -> std::process::Command {
@@ -241,7 +263,9 @@ esac; done"#
         assert_eq!(sent("initialize")["params"]["capabilities"]["experimentalApi"], true);
         assert_eq!((&sent("thread/start")["params"]["ephemeral"], &sent("thread/start")["params"]["sandbox"]), (&json!(true), &json!("read-only")));
         let started = sent("thread/realtime/start");
-        assert_eq!((&started["params"]["transport"], &started["params"]["clientManagedHandoffs"], &started["params"]["prompt"]), (&json!({ "type": "webrtc", "sdp": "offer" }), &json!(true), &json!("You are a voice.")));
+        assert_eq!((&started["params"]["transport"], &started["params"]["clientManagedHandoffs"]), (&json!({ "type": "webrtc", "sdp": "offer" }), &json!(true)));
+        // What it's told is where it goes by it: `prompt` isn't.
+        assert_eq!((&started["params"]["initialItems"], &started["params"]["prompt"]), (&json!([{ "role": "developer", "text": "You are a voice." }]), &json!("")));
         assert_eq!(sent("turn/interrupt")["params"], json!({ "threadId": "t1", "turnId": "u1" }));
         assert_eq!(sent("thread/realtime/appendSpeech")["params"]["text"], "Kestrel passed.");
     }

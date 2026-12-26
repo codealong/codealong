@@ -526,16 +526,24 @@ pub fn one_line(s: &str, max: usize) -> String {
     truncate(&strip_links(&collapsed).replace("**", ""), max)
 }
 
-/// `[#1017](https://github.com/...)` → `#1017`.
-fn strip_links(s: &str) -> String {
+/// `[#1017](https://github.com/...)` → `#1017`, and so for one whose address was cut short. Other
+/// brackets are left as they are (`[deploy]`).
+pub fn strip_links(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(open) = rest.find('[') {
-        let Some(close) = rest[open..].find("](").map(|i| open + i) else { break };
-        let Some(end) = rest[close..].find(')').map(|i| close + i) else { break };
+    while let Some(first) = rest.find('[') {
+        let Some(close) = rest[first..].find("](").map(|i| first + i) else { break };
+        // The nearest bracket before it is the link's: `[deploy] then [#1017](…)`.
+        let open = rest[..close].rfind('[').unwrap_or(first);
+        let after = match rest[close..].find(')') {
+            Some(end) => &rest[close + end + 1..],
+            None if rest[close..].contains(char::is_whitespace) => break,
+            None if rest.ends_with('…') => "…",
+            None => "",
+        };
         out.push_str(&rest[..open]);
         out.push_str(&rest[open + 1..close]);
-        rest = &rest[end + 1..];
+        rest = after;
     }
     out.push_str(rest);
     out
@@ -1198,6 +1206,10 @@ mod tests {
         assert_eq!(one_line("Implemented in [#1017](https://github.com/x/y/pull/1017) and **merged**", 80), "Implemented in #1017 and merged");
         assert_eq!(one_line(":::writing{variant=\"standard\" id=\"83147\"}\nW&M 3 is ready.\n:::", 40), "W&M 3 is ready.");
         assert_eq!(one_line(":::\n\nAfter the block", 40), "After the block");
+        // Brackets that aren't a link's, before one that is; and a link whose address was cut short.
+        assert_eq!(one_line("Live with the next [deploy], with [#1017](https://github.com/x/y/pull/1017)", 80), "Live with the next [deploy], with #1017");
+        assert_eq!(one_line("Asked [the importer](codealong://session/a:b…", 80), "Asked the importer…");
+        assert_eq!(one_line("An odd [one](left open for good", 80), "An odd [one](left open for good");
     }
 
     /// A network checkout keeps its server and share, whichever way its separators lean.

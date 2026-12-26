@@ -63,6 +63,13 @@ describe('the call window', () => {
     expect(engine.sent('call_asked')).toHaveLength(2);
   });
 
+  it('says it again to one told before what was said earlier went too', async () => {
+    localStorage.setItem('codealong.callTold.OpenAI', '1');
+    await up();
+    expect(text()).toContain('as do the last of what was said here and the replies');
+    expect(place).not.toHaveBeenCalled();
+  });
+
   it('puts itself away with nothing heard when you say not now', async () => {
     await up();
     await press('Not now');
@@ -70,7 +77,7 @@ describe('the call window', () => {
   });
 
   it('shows what’s said and where they are with it', async () => {
-    localStorage.setItem('codealong.callTold.OpenAI', '1');
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
     await up();
     await act(async () => engine.emit('call', call({ phase: 'working', lines: [{ mine: true, text: 'Run the tests', saying: false }, { mine: false, text: 'I’ll pass', saying: true }] })));
     expect(text()).toContain('Working on it');
@@ -81,7 +88,7 @@ describe('the call window', () => {
   });
 
   it('stays up to say why a call ended by itself, and another’s end isn’t its own', async () => {
-    localStorage.setItem('codealong.callTold.OpenAI', '1');
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
     await up();
     await act(async () => engine.emit('call', call({ id: 'c0', ended: true, whyEnded: 'an earlier one' })));
     expect(text()).toContain('Listening');
@@ -93,7 +100,7 @@ describe('the call window', () => {
   });
 
   it('hangs up, and mutes, what you hung up or muted before its line was here', async () => {
-    localStorage.setItem('codealong.callTold.OpenAI', '1');
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
     const answers: ((v: unknown) => void)[] = [];
     place.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
     await up();

@@ -5772,8 +5772,11 @@ key goes down, before the speech model has loaded, so the first words aren't los
 never comes up is let go of after three minutes, and so is the microphone's click.
 
 **Calling a session.** *Call* in a session's or a bot's menu, or the phone beside the microphone in
-its box, has you talk with it out loud, both ways at once and hands free: what you say goes to it as
-you say it, as if you'd typed it, and its reply is read out when its turn ends. You can talk over
+its box, has you talk with it out loud, both ways at once and hands free. The voice starts out
+knowing where things stand, so “what's going on?” is answered at once: what a session is on, or what
+a bot looks after, its status line and what it asks you, and the last of what the two of you said.
+Anything more than that, and whatever you want done, goes to the session as you say it, as if you'd
+typed it, and its reply is read out when its turn ends. You can talk over
 the voice, which stops it, and you hear when it finishes something you didn't ask for too, such as a
 long build. Anything Codealong can write to can be called, whatever its harness. A call to a bot
 goes on with it as its sessions change, starts a session for one with none, and is in its
@@ -5781,7 +5784,8 @@ conversation as what you write to it is.
 
 The voice is a model's, on one of your accounts that has one: today Codex's, on a ChatGPT plan with
 voice. So, unlike the rest of voice, **what you say on a call leaves your Mac**: it goes to OpenAI,
-and so do the replies it reads out. The first call says so, and which account speaks, and waits for
+and so do the last of what was said there before, for it to start from, and the replies it reads
+out. The first call says so, and which account speaks, and waits for
 your OK; Codealong keeps no audio. The call uses that account's plan for as long as you're
 connected, quiet or not. Which account is Auto's rule among those with a voice, and a session a
 boundary keeps (*Boundaries*) is called only on an account in its boundary: with none there
