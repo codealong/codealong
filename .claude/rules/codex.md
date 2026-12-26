@@ -202,8 +202,8 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `loginId`, `verificationUrl`, `userCode`, then `account/login/completed`), unused so far. Its
   output was read as far as the code here, signing nothing in: `codex/mod.rs`
   (`remote_sign_in`, `device_code`).
-- Who an account is signed in as and on what plan, for `codealong account check` and boundary
-  groups: the access token's claims (`chatgpt_account_id`, `chatgpt_plan_type`, the profile's
+- Who an account is signed in as and on what plan, for `codealong account check` and
+  boundaries: the access token's claims (`chatgpt_account_id`, `chatgpt_plan_type`, the profile's
   `email`), and `GET chatgpt.com/backend-api/accounts/check/v4-2023-04-27`, which answered 200 over
   HTTP/1.1 with the account keyed by its id, `structure` `personal` for a Pro account
   (2026-11-17): `codex/signin.rs` (module header).
