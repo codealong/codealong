@@ -620,7 +620,7 @@ fn stance(args: &Args, rest: &[String]) -> Done {
         let project_of = |key: &str| crate::decisions::session_projects(&now, &board.lanes, key);
         let decider = crate::stance::decider(&now, &u, &project_of).filter(|d| trial.as_ref().is_none_or(|t| d.is(&t.models[0])));
         let Some(decider) = decider else {
-            out.push(serde_json::json!({ "prompt": u, "stance": null, "kept": "Its project or boundary group keeps its words from this model." }));
+            out.push(serde_json::json!({ "prompt": u, "stance": null, "kept": "Its project or boundary keeps its words from this model." }));
             continue;
         };
         let answer = crate::decisions::ask(crate::jev::Feature::Prompts, &decider, &crate::stance::request(decider.model(), &u)).map_err(failed)?;

@@ -3277,7 +3277,7 @@ mod tests {
             assert_eq!(yours(method), json!(false), "{method}");
         }
         let watch = json!({ "key": walled, "id": "t-1", "on": true, "byWindow": true });
-        assert!(a.peers.ask(&short, api::TERMINAL_WATCH, watch, Duration::from_secs(5)).unwrap_err().contains("boundary group"));
+        assert!(a.peers.ask(&short, api::TERMINAL_WATCH, watch, Duration::from_secs(5)).unwrap_err().contains("boundary"));
         assert!(!follows() && b.peers.0.lock().by_window.is_empty());
         says(true);
 

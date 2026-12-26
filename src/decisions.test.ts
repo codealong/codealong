@@ -13,7 +13,7 @@ describe('decision models', () => {
     expect(modelsOf({ ...d, models: [luna, pinned] })).toEqual([luna, pinned]);
   });
 
-  it('read a project by its choice, else the default, and a boundary group by its own, Jev when it names none', () => {
+  it('read a project by its choice, else the default, and a boundary by its own, Jev when it names none', () => {
     expect(forProject(d, { name: 'atlas', repos: [], folders: [], decisions: 'luna' })).toBe('luna');
     expect(forProject(d, { name: 'kestrel', repos: [], folders: [], decisions: 'none' })).toBe(null);
     expect(forProject({ ...d, default: 'luna' }, { name: 'northwind', repos: [], folders: [] })).toBe('luna');

@@ -65,7 +65,7 @@ export function copyTitle(d: DashListed): string {
 export const STAYS: Record<DashStaysWhy, string> = {
   live: 'live sessions',
   custom: 'custom page',
-  boundary: 'written in a boundary group',
+  boundary: 'written in a boundary',
 };
 
 /** A severity as its tag says it, and its tone. */

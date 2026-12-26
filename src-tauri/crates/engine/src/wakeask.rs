@@ -150,7 +150,7 @@ fn deliver_approved(engine: &Handle, board: &Board, cfg: &Config, session_key: &
     }
     let account = crate::harness::account_of(cfg, session).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
     if let Some(group) = send::leaves_boundary(board, cfg, sender, session) {
-        bail!("{} is outside the boundary group {group} its sender is in, so nothing was sent.", quoted(&session.title));
+        bail!("{} is outside the boundary {group} its sender is in, so nothing was sent.", quoted(&session.title));
     }
     if !allows_before_wait(session_key) {
         return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: true }.into());

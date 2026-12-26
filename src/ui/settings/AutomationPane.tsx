@@ -73,7 +73,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <span>When an agent asks to move its session</span>
         <Seg className="ca-settings-theme" label="When an agent asks to move its session" options={AGENT_MOVE} value={agentMove} onPick={(id) => id !== agentMove && saveSessions({ agent_move: id })} />
         <small>
-          {AGENT_MOVE.find((m) => m.id === agentMove)?.says} Applies when an agent runs codealong session handoff me to switch accounts (for an MCP server or connector on another account, say). Respects boundary groups and usage limits.
+          {AGENT_MOVE.find((m) => m.id === agentMove)?.says} Applies when an agent runs codealong session handoff me to switch accounts (for an MCP server or connector on another account, say). Respects boundaries and usage limits.
         </small>
       </div>
       <label className="ca-field ca-settings-check">

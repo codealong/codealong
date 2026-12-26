@@ -877,7 +877,7 @@ telling your user you can't, choose between a helper and moving your own session
 - **Ongoing work that belongs on that account** (or when your user asks to move there): move your
   own session with `codealong session handoff me --mcp <service> "<what to do next>"` (or `--to
   <account>` to name an account directly). Codealong picks the best non-exhausted account reaching
-  that service within your boundary group and waits until your current turn ends so your reply
+  that service within your boundary and waits until your current turn ends so your reply
   isn't cut off: wrap up briefly for your user and end your turn without starting more work. By
   default (`[sessions] agent_move = "ask"`), or whenever moving would escalate permissions (from
   asking to skipping permission prompts), Codealong asks your user to confirm in the session before

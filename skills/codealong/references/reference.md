@@ -2964,9 +2964,9 @@ Options:
           of what the words say ("a red shield with eyes"), or with none of the words it
           was drawn as last, else of what it's for. The words go to that account with a
           session's title, or a bot's name and standing prompt, so it's drawn only where
-          their boundary group lets that account read them. Takes a minute or so and an
-          image turn of that account's usage; the command waits for it, and says why if
-          it fails
+          their boundary lets that account read them. Takes a minute or so and an image
+          turn of that account's usage; the command waits for it, and says why if it
+          fails
 
       --reset-face
           Put its face back to the one Codealong gives a bot: the emoji the decision
@@ -3136,9 +3136,9 @@ Options:
           of what the words say ("a red shield with eyes"), or with none of the words it
           was drawn as last, else of what it's for. The words go to that account with a
           session's title, or a bot's name and standing prompt, so it's drawn only where
-          their boundary group lets that account read them. Takes a minute or so and an
-          image turn of that account's usage; the command waits for it, and says why if
-          it fails
+          their boundary lets that account read them. Takes a minute or so and an image
+          turn of that account's usage; the command waits for it, and says why if it
+          fails
 
       --reset-face
           Put its face back to the one Codealong gives a bot: the emoji the decision
@@ -4514,7 +4514,7 @@ Commands:
               to Codealong's files folder and starts a fresh session in the same
               worktree seeded with a tiered handoff brief (workspace, PR, todos, files
               touched, failures, original goal, compacted earlier turns, and verbatim
-              recent turns). Respects boundary groups and usage limits. From inside a
+              recent turns). Respects boundaries and usage limits. From inside a
               session, moving `me` without --keep waits for the current turn to end
               before moving (or asks your user to confirm first, per `[sessions]
               agent_move`, and always asks when moving would escalate permissions). With
@@ -5365,8 +5365,8 @@ Options:
           JSON output. The default when stdout isn't a terminal
 
       --note <NOTE>
-          A short, non-sensitive reason. Sent only with [paging] include_note, never
-          from a boundary group
+          A short, non-sensitive reason. Sent only with [paging] include_note, never for
+          a session in a boundary
 
       --check
           Check permission and whether keys are stored, without contacting the paging
@@ -5426,9 +5426,9 @@ Options:
           of what the words say ("a red shield with eyes"), or with none of the words it
           was drawn as last, else of what it's for. The words go to that account with a
           session's title, or a bot's name and standing prompt, so it's drawn only where
-          their boundary group lets that account read them. Takes a minute or so and an
-          image turn of that account's usage; the command waits for it, and says why if
-          it fails
+          their boundary lets that account read them. Takes a minute or so and an image
+          turn of that account's usage; the command waits for it, and says why if it
+          fails
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
@@ -5519,16 +5519,15 @@ Same-harness Claude Code moves use native lossless resume; every other handoff w
 the full Markdown transcript to Codealong's files folder and starts a fresh session in
 the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files
 touched, failures, original goal, compacted earlier turns, and verbatim recent turns).
-Respects boundary groups and usage limits. From inside a session, moving `me` without
---keep waits for the current turn to end before moving (or asks your user to confirm
-first, per `[sessions] agent_move`, and always asks when moving would escalate
-permissions). With --keep, the original session stays open; without it, the original is
-closed and archived, and the new session takes its place: its todos, its pin with its
-labels (quiet or snoozed as it was), its cards on boards, its terminals, side
-conversations and schedules, its helpers, and the messages held for it (another agent's
-is dropped, with a notice, when the new session skips permission prompts and the
-original didn't). With --dry-run, prints the handoff plan and prompt without launching
-anything
+Respects boundaries and usage limits. From inside a session, moving `me` without --keep
+waits for the current turn to end before moving (or asks your user to confirm first, per
+`[sessions] agent_move`, and always asks when moving would escalate permissions). With
+--keep, the original session stays open; without it, the original is closed and
+archived, and the new session takes its place: its todos, its pin with its labels (quiet
+or snoozed as it was), its cards on boards, its terminals, side conversations and
+schedules, its helpers, and the messages held for it (another agent's is dropped, with a
+notice, when the new session skips permission prompts and the original didn't). With
+--dry-run, prints the handoff plan and prompt without launching anything
 
 Usage: codealong session handoff [OPTIONS] <KEY> [PROMPT]
 
@@ -5706,9 +5705,8 @@ Commands:
           what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an
           agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote
           it, its text, its comments on lines and its verdict), one kept in Codealong
-          too; not to a session outside the boundary group of the one that wrote it, or
-          for a review another of your machines wrote, outside that of a session of the
-          PR's
+          too; not to a session outside the boundary of the one that wrote it, or for a
+          review another of your machines wrote, outside that of a session of the PR's
   link    Link a session to a PR it worked on that Codealong can't see by itself: a PR
           opened another way (the website, an API tool), or one worked on from a
           worktree that isn't on its branch
@@ -5787,8 +5785,8 @@ helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: eve
 where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON,
 the latest review an agent wrote of it is there whole (`agentReview`: the commit it's
 of, who wrote it, its text, its comments on lines and its verdict), one kept in
-Codealong too; not to a session outside the boundary group of the one that wrote it, or
-for a review another of your machines wrote, outside that of a session of the PR's
+Codealong too; not to a session outside the boundary of the one that wrote it, or for a
+review another of your machines wrote, outside that of a session of the PR's
 
 Usage: codealong pr show [OPTIONS] <PR>
 

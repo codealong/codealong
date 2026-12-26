@@ -445,7 +445,7 @@ fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Opt
     }
     let may = |a: &AccountCfg| speaks(a) && may_hear(cfg, board, a, account, bot);
     if !cfg.accounts.iter().any(may) {
-        bail!("Its boundary group keeps what it says to accounts in the group, and none of those has a voice.");
+        bail!("Its boundary keeps what it says to accounts inside it, and none of those has a voice.");
     }
     let auto = config::auto_group(cfg, project);
     let group = cfg.routing.groups.iter().find(|g| !auto.is_empty() && g.name == auto).filter(|g| !g.members.is_empty());
@@ -758,7 +758,7 @@ fn going(engine: &Handle, id: &str) -> bool {
 }
 
 /// What's said in place of a reply its boundary group doesn't let the call's voice have.
-const KEPT: &str = "It replied, but its boundary group keeps that from this voice: it's on screen.";
+const KEPT: &str = "It replied, but its boundary keeps that from this voice: it's on screen.";
 
 /// What's said of a prompt they wait on you at: for what (`waits_for`) only where the voice is
 /// `allowed` it, since that's the command or the question itself.
@@ -986,11 +986,11 @@ mod tests {
         let voice = |cfg: &Config, account: &str| voice_for(cfg, &board, Some(account), None, None).map(|a| a.name.clone()).map_err(|e| e.to_string());
         assert!(voice(&cfg_with(&[]), "claude").unwrap().starts_with("codex"));
         assert_eq!(voice(&cfg_with(&["claude", "codex-work"]), "claude").unwrap(), "codex-work");
-        assert!(voice(&cfg_with(&["claude"]), "claude").unwrap_err().contains("boundary group"));
+        assert!(voice(&cfg_with(&["claude"]), "claude").unwrap_err().contains("boundary"));
         // One that takes commercial plans alone has none of an account whose plan isn't known to be.
         let mut commercial = cfg_with(&["claude", "codex-work"]);
         commercial.boundaries[0].require_commercial = true;
-        assert!(voice(&commercial, "claude").unwrap_err().contains("boundary group"));
+        assert!(voice(&commercial, "claude").unwrap_err().contains("boundary"));
         let mut none = cfg_with(&[]);
         none.accounts.truncate(1);
         assert!(voice(&none, "claude").unwrap_err().contains("needs an account with a voice"));
@@ -1002,10 +1002,10 @@ mod tests {
         let bot = |account: &str| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: account.into(), ..Default::default() }, ..Default::default() };
         let voice = |cfg: &Config, bot: &crate::bots::Item| voice_for(cfg, &board, None, Some(bot), None).map(|a| a.name.clone()).map_err(|e| e.to_string());
         assert_eq!(voice(&cfg_with(&["claude", "codex-work"]), &bot("claude")).unwrap(), "codex-work");
-        assert!(voice(&cfg_with(&["claude"]), &bot("claude")).unwrap_err().contains("boundary group"));
+        assert!(voice(&cfg_with(&["claude"]), &bot("claude")).unwrap_err().contains("boundary"));
         // One that starts on Auto and has run in the group is kept by that.
         let ran = crate::bots::Item { kept: Some("claude:claude:s1".into()), ..bot("") };
-        assert!(voice(&cfg_with(&["claude"]), &ran).unwrap_err().contains("boundary group"));
+        assert!(voice(&cfg_with(&["claude"]), &ran).unwrap_err().contains("boundary"));
         assert!(voice(&cfg_with(&["claude"]), &bot("codex")).is_ok());
     }
 
@@ -1063,7 +1063,7 @@ mod tests {
             let (b, a) = engine.snapshot();
             let planned = plan_in(&b, &a, &cfg, "claude:claude:home").unwrap();
             assert_eq!((planned.with.as_str(), planned.name.as_str(), planned.bot), ("claude:claude:home", "Home Wireless", false));
-            assert!(plan_in(&b, &a, &cfg_with(&["claude"]), "claude:claude:home").unwrap_err().to_string().contains("boundary group"));
+            assert!(plan_in(&b, &a, &cfg_with(&["claude"]), "claude:claude:home").unwrap_err().to_string().contains("boundary"));
             assert!(plan_in(&b, &a, &cfg, "claude:claude:moved").unwrap_err().to_string().contains("moved to another session"));
             assert!(plan_in(&b, &a, &cfg, "claude:claude:bot1").unwrap_err().to_string().contains("archived session of a bot"));
             assert!(plan_in(&b, &a, &cfg, "claude:claude:bot2").unwrap_err().to_string().contains("archived session of a bot"));

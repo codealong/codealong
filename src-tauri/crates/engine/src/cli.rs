@@ -456,7 +456,7 @@ enum SessionCmd {
         /// Only the calling session can page.
         #[arg(value_parser = ["me"])]
         key: String,
-        /// A short, non-sensitive reason. Sent only with [paging] include_note, never from a boundary group.
+        /// A short, non-sensitive reason. Sent only with [paging] include_note, never for a session in a boundary.
         #[arg(long)]
         note: Option<String>,
         /// Check permission and whether keys are stored, without contacting the paging service or ringing.
@@ -483,7 +483,7 @@ enum SessionCmd {
         #[arg(long, value_name = "CURSOR", requires = "prompt")]
         from: Option<u64>,
     },
-    /// Hand off or move a session to another account or provider (Claude Code, Codex, OpenCode, Antigravity, Cursor), named with --to or picked for an MCP server/connector with --mcp. Same-harness Claude Code moves use native lossless resume; every other handoff writes the full Markdown transcript to Codealong's files folder and starts a fresh session in the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files touched, failures, original goal, compacted earlier turns, and verbatim recent turns). Respects boundary groups and usage limits. From inside a session, moving `me` without --keep waits for the current turn to end before moving (or asks your user to confirm first, per `[sessions] agent_move`, and always asks when moving would escalate permissions). With --keep, the original session stays open; without it, the original is closed and archived, and the new session takes its place: its todos, its pin with its labels (quiet or snoozed as it was), its cards on boards, its terminals, side conversations and schedules, its helpers, and the messages held for it (another agent's is dropped, with a notice, when the new session skips permission prompts and the original didn't). With --dry-run, prints the handoff plan and prompt without launching anything.
+    /// Hand off or move a session to another account or provider (Claude Code, Codex, OpenCode, Antigravity, Cursor), named with --to or picked for an MCP server/connector with --mcp. Same-harness Claude Code moves use native lossless resume; every other handoff writes the full Markdown transcript to Codealong's files folder and starts a fresh session in the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files touched, failures, original goal, compacted earlier turns, and verbatim recent turns). Respects boundaries and usage limits. From inside a session, moving `me` without --keep waits for the current turn to end before moving (or asks your user to confirm first, per `[sessions] agent_move`, and always asks when moving would escalate permissions). With --keep, the original session stays open; without it, the original is closed and archived, and the new session takes its place: its todos, its pin with its labels (quiet or snoozed as it was), its cards on boards, its terminals, side conversations and schedules, its helpers, and the messages held for it (another agent's is dropped, with a notice, when the new session skips permission prompts and the original didn't). With --dry-run, prints the handoff plan and prompt without launching anything.
     Handoff(HandoffArgs),
     /// For the Codealong plugin's hooks, with the hook's input on stdin. `permission-request`
     /// hands Claude Code's permission request to the app, to be answered from Codealong as well
@@ -688,7 +688,7 @@ pub(super) struct PictureArgs {
     /// A picture file on this machine: a PNG (on a Mac a JPEG, GIF or WebP too), at most 20 MB and 4096 pixels a side. A copy is kept, never the path, made 64 pixels square as a drawn one is: a plain white background made clear and the picture cut to what's on it; one with nothing clear or white round it, a photo, is cut to its middle square. It shows at 16 to 20 points, so one thing, big, on clear or white suits best, with no text or fine detail.
     #[arg(long, value_name = "FILE", conflicts_with = "draw")]
     pub(super) picture: Option<String>,
-    /// Draw it now, as the account that draws emblems does (Settings › Appearance): of what the words say ("a red shield with eyes"), or with none of the words it was drawn as last, else of what it's for. The words go to that account with a session's title, or a bot's name and standing prompt, so it's drawn only where their boundary group lets that account read them. Takes a minute or so and an image turn of that account's usage; the command waits for it, and says why if it fails.
+    /// Draw it now, as the account that draws emblems does (Settings › Appearance): of what the words say ("a red shield with eyes"), or with none of the words it was drawn as last, else of what it's for. The words go to that account with a session's title, or a bot's name and standing prompt, so it's drawn only where their boundary lets that account read them. Takes a minute or so and an image turn of that account's usage; the command waits for it, and says why if it fails.
     #[arg(long, value_name = "WHAT", num_args = 0..=1, default_missing_value = "")]
     pub(super) draw: Option<String>,
 }
@@ -789,7 +789,7 @@ enum TeamCmd {
 
 #[derive(Subcommand, Debug)]
 enum PrCmd {
-    /// One PR: its state, branches, the worktrees on its branch, the sessions that worked on it (each with how often its records show it pushed to the PR's branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote it, its text, its comments on lines and its verdict), one kept in Codealong too; not to a session outside the boundary group of the one that wrote it, or for a review another of your machines wrote, outside that of a session of the PR's.
+    /// One PR: its state, branches, the worktrees on its branch, the sessions that worked on it (each with how often its records show it pushed to the PR's branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote it, its text, its comments on lines and its verdict), one kept in Codealong too; not to a session outside the boundary of the one that wrote it, or for a review another of your machines wrote, outside that of a session of the PR's.
     Show {
         /// The PR: its URL, owner/name#number, or a number (#123) in the repo of the current folder's worktree.
         pr: String,

@@ -41,7 +41,7 @@ use crate::config::{AccountCfg, BoundaryCfg, Config, EmblemKind, RoutingGroupCfg
 use crate::model::{PrItem, Session};
 
 /// What a session outside a boundary is told when it asks for what one of its sessions said.
-pub const REFUSED: &str = "That session is in a boundary group the session asking isn't in (or whose sign-in doesn't qualify), so what it said stays there: its title, status, worktree, PR and todos are there to see (`codealong sessions`).";
+pub const REFUSED: &str = "That session is in a boundary the session asking isn't in (or whose sign-in doesn't qualify), so what it said stays there: its title, status, worktree, PR and todos are there to see (`codealong sessions`).";
 
 /// The account a session's key names (`<harness>:<account>:<id>`), for a session the board
 /// doesn't list yet.

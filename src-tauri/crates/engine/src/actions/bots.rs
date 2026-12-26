@@ -137,7 +137,7 @@ fn may_read(cfg: &Config, item: &Item, all: &[BotEntry], reader: Option<&crate::
     let Some(r) = reader else { return Ok(()) };
     let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
     if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
-        return Err(format!("{} runs in a boundary group, or did, so what it says is read on its own machine or your phone.", item.bot.name));
+        return Err(format!("{} runs in a boundary, or did, so what it says is read on its own machine or your phone.", item.bot.name));
     }
     Ok(())
 }
@@ -260,7 +260,7 @@ fn missed_words(missed: &[Missed]) -> Option<String> {
     }
     let kept = list(true);
     if !kept.is_empty() {
-        said.push(format!("Your user's answer can't go to {kept} from you, with --yours or otherwise: your boundary group keeps it in. Tell your user that it still waits on their answer, which they give it themselves in Codealong."));
+        said.push(format!("Your user's answer can't go to {kept} from you, with --yours or otherwise: your boundary keeps it in. Tell your user that it still waits on their answer, which they give it themselves in Codealong."));
     }
     (!said.is_empty()).then(|| said.join(" "))
 }
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(at(&atlas(), Some(&outside), "bot:b-1", 20).unwrap(), ask);
         let mut walled = atlas();
         walled.boundaries.push(crate::config::BoundaryCfg { name: "Atlas".into(), accounts: vec!["atlas".into()], ..Default::default() });
-        assert!(at(&walled, Some(&outside), "bot:b-1", 20).unwrap_err().contains("boundary group"));
+        assert!(at(&walled, Some(&outside), "bot:b-1", 20).unwrap_err().contains("boundary"));
         assert_eq!(at(&walled, None, "bot:b-1", 20).unwrap(), ask, "your windows and phone open them");
     }
 
@@ -682,7 +682,7 @@ mod tests {
         // A bot that starts inside the group.
         let (dir, board) = mac("walled", security("work"), Some("claude:work:s1"));
         voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "The key is in vault/prod.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }]).unwrap();
-        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0), true).unwrap_err().contains("boundary group"));
+        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0), true).unwrap_err().contains("boundary"));
         assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0), true).unwrap().entries.len(), 1, "your phone reads it");
         // An Auto bot outside every group now, whose earlier session ran inside one and asked
         // something you answered: no page of it is read, not even one holding only your answer,
@@ -695,7 +695,7 @@ mod tests {
         ];
         voice::append_in(&dir, "b-1", &said).unwrap();
         for asked in [page("b-1", None, 0), page("b-1", None, 1), page("b-1", Some(2), 1)] {
-            assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &asked, true).unwrap_err().contains("boundary group"), "{asked:?}");
+            assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &asked, true).unwrap_err().contains("boundary"), "{asked:?}");
         }
         assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(2), 1), true).unwrap().entries[0].text, "Rotate vault/prod", "your phone reads it");
         // One whose earlier session ran inside a group, though its conversation says nothing of it.

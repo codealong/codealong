@@ -1459,7 +1459,7 @@ pub fn check_attach<'a>(
         return Err(format!("“{}” is already under {}.", sess.title, item.bot.name));
     }
     if !crate::helpers::bot_may_read(Some(cfg), board, item, &sess.account, |a| crate::helpers::qualifies(Some(cfg), a, now)) {
-        return Err(format!("“{}” runs on {}, whose boundary group keeps it from {}.", sess.title, sess.account, item.bot.name));
+        return Err(format!("“{}” runs on {}, whose boundary keeps it from {}.", sess.title, sess.account, item.bot.name));
     }
     Ok((item, lane, sess))
 }

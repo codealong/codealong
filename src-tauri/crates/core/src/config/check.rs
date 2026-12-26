@@ -307,7 +307,7 @@ pub fn transcript_archive_warnings(cfg: &Config) -> Vec<String> {
     for p in &cfg.projects {
         let Some(arch) = &p.archive else { continue };
         if arch.include_boundary && has_boundary {
-            out.push(format!("Project {} sets archive.include_boundary = true: sessions on boundary-group accounts will be archived to target {}.", p.name.trim(), arch.target.trim()));
+            out.push(format!("Project {} sets archive.include_boundary = true: sessions on accounts in a boundary will be archived to target {}.", p.name.trim(), arch.target.trim()));
         }
         if arch.redact == Some(super::RedactMode::Off) || (arch.redact.is_none() && cfg.transcript_archive.redact == super::RedactMode::Off) {
             out.push(format!("Project {} archives to {} with secret redaction turned off.", p.name.trim(), arch.target.trim()));

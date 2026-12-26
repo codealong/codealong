@@ -106,12 +106,12 @@ describe('BotAttachDialog', () => {
   });
 
   it('shows server rejection errors without closing', async () => {
-    vi.mocked(attachBotSession).mockRejectedValue(new Error('Boundary group keeps it out.'));
+    vi.mocked(attachBotSession).mockRejectedValue(new Error('Boundary keeps it out.'));
     const { host, done, closed } = mount(bot());
     await act(async () => {
       host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(host.querySelector('.ca-form-error')?.textContent).toBe('Boundary group keeps it out.');
+    expect(host.querySelector('.ca-form-error')?.textContent).toBe('Boundary keeps it out.');
     expect(done).toEqual([]);
     expect(closed()).toBe(0);
   });

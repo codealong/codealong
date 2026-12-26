@@ -48,7 +48,7 @@ pub(super) fn forward(engine: &Handle, peers: &Peers, req: &Request, from: &From
     let (_, s) = board.session(key).filter(|(_, s)| !s.archived).ok_or("The sending session is no longer here.")?;
     let cfg = cfg()?;
     if crate::boundary::group_of(&cfg, &s.account).is_some() {
-        return Err("A session in a boundary group keeps its work on this machine.".into());
+        return Err("A session in a boundary keeps its work on this machine.".into());
     }
     let bot = local::keeping(&board, key);
     if s.bot.is_some() && bot.is_none() {
@@ -93,7 +93,7 @@ pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
     let owner = remote_key(&e.device, &e.author.owner());
     spec.from = Some(format!("{owner}#{}", e.ticket));
     if crate::boundary::group_of(&*cfg()?, &spec.account).is_some() {
-        return Err("A helper in a boundary group stays on its own machine.".into());
+        return Err("A helper in a boundary stays on its own machine.".into());
     }
     let author = crate::acp::QueueAuthor::for_start(&spec);
     to_value(crate::start::start_here_as(engine, &spec, author, None).map_err(words)?)
@@ -126,7 +126,7 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
         let cfg = cfg()?;
         let reader = boundary_reader_for(&cfg, &board, &Default::default(), &From::Device);
         if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, bot)) {
-            return Err("This bot works inside a boundary group.".into());
+            return Err("This bot works inside a boundary.".into());
         }
         let by = if p.fyi { send::Sender::AgentFyi(Some(sender.clone())) } else { send::Sender::Agent(Some(sender.clone())) };
         let text = send::format_for_question(&board, &p.text, &by);
@@ -178,7 +178,7 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
     let reader = boundary_reader_for(&cfg, &b, &archived, c.from);
     let item = board.bots.iter().find(|i| i.bot.id == *id).ok_or("That bot is gone.")?;
     if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, item)) {
-        return Err("Open this bot on its home machine. It works inside a boundary group.".into());
+        return Err("Open this bot on its home machine. It works inside a boundary.".into());
     }
     if let (true, Op::Send { text, .. }, Some(key)) = (live, &op, &item.session) {
         // Record the verified window's message in the bot conversation. Delivery still uses

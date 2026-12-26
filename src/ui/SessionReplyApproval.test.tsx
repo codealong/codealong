@@ -254,7 +254,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('asks to let a session read one its boundary group keeps from it, and allows on click', async () => {
+  it('asks to let a session read one its boundary keeps from it, and allows on click', async () => {
     const readPending: Pending = {
       id: 'letout-1',
       label: 'Read “Astra review” · kept in authorized',
@@ -272,7 +272,7 @@ describe('Reply approval box on another device', () => {
     const box = host.querySelector('.ca-composer.is-approval');
     const head = box?.querySelector('.ca-approval-head');
     expect(head?.textContent).toContain('Read “Astra review” · kept in authorized');
-    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s in the boundary group authorized, which this session isn’t in. Allow lets this session read it from now on.');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s in the boundary authorized, which this session isn’t in. Allow lets this session read it from now on.');
     const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
     expect(footButtons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Allow']);
 
@@ -283,7 +283,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('holds a message out of a boundary group for you, showing it, and sends it on click', async () => {
+  it('holds a message out of a boundary for you, showing it, and sends it on click', async () => {
     const outPending: Pending = {
       id: 'letout-2',
       label: 'Send to “Multi-file skills” · leaves authorized',
@@ -301,7 +301,7 @@ describe('Reply approval box on another device', () => {
     const box = host.querySelector('.ca-composer.is-approval');
     expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('Send to “Multi-file skills” · leaves authorized');
     expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('The review found two issues.');
-    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s outside the boundary group authorized this session is in. Send lets this message out to it, in Codealong’s name.');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s outside the boundary authorized this session is in. Send lets this message out to it, in Codealong’s name.');
     const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
     expect(footButtons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Send']);
 

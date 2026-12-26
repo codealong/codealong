@@ -842,7 +842,7 @@ pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::
     };
     let p = pick(cfg, Some(board), &asked.account, project_at(board, &lane_id), asked.place, asked.model.as_deref(), asked.effort.as_deref(), asked.helper, now, home)?;
     if asked.helper && crate::boundary::group_of(cfg, &p.account).is_some() {
-        bail!("A helper in a boundary group stays on its own machine.");
+        bail!("A helper in a boundary stays on its own machine.");
     }
     if asked.helper && crate::exhausted::check(board, cfg, &p.account, p.model.as_deref(), now).is_some() {
         bail!("{} is at a usage limit.", p.account);

@@ -232,10 +232,10 @@ fn named(groups: &[String]) -> String {
     }
 }
 
-/// "the boundary group Northwind", or "the boundary groups Northwind and Atlas".
+/// "the boundary Northwind", or "the boundaries Northwind and Atlas".
 fn the_groups(groups: &[String]) -> String {
-    let word = if groups.len() > 1 { "groups" } else { "group" };
-    format!("the boundary {word} {}", named(groups))
+    let word = if groups.len() > 1 { "boundaries" } else { "boundary" };
+    format!("the {word} {}", named(groups))
 }
 
 /// Keep it inside's words, on `inside`.
@@ -619,7 +619,7 @@ mod tests {
         assert_eq!(q.title, "Security's next session would start outside Northwind");
         assert_eq!(
             q.text,
-            "Session 6 would start on kestrel, which isn't in the boundary group Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes, and would take over what's open:\n\n- Its question to you: “Rotate the vault key?”\n- Its status: “Rotating keys”\n\nUntil you answer, what's sent to Security waits."
+            "Session 6 would start on kestrel, which isn't in the boundary Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes, and would take over what's open:\n\n- Its question to you: “Rotate the vault key?”\n- Its status: “Rotating keys”\n\nUntil you answer, what's sent to Security waits."
         );
         let labels: Vec<&str> = q.questions[0].options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, ["Keep it inside · kestrel-team", "Allow on kestrel"]);
@@ -710,7 +710,7 @@ mod tests {
         let runs = schedules::load_runs_in(&dir).unwrap();
         let t = &runs.of["b-1"];
         assert_eq!(t.queued.as_ref().map(|q| q.messages.clone()), Some(vec!["Check the vault.".to_string()]), "kept");
-        assert_eq!(t.runs.last().map(|r| (r.outcome, r.said.as_str())), Some((Outcome::Queued, "You dismissed the question whether its next session may start outside the boundary group Northwind: what waited for it waits for a start inside, or the next message, which asks again, and is dropped after a day.")));
+        assert_eq!(t.runs.last().map(|r| (r.outcome, r.said.as_str())), Some((Outcome::Queued, "You dismissed the question whether its next session may start outside the boundary Northwind: what waited for it waits for a start inside, or the next message, which asks again, and is dropped after a day.")));
         assert!(runs.fired.is_empty(), "the bot isn't told");
         assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty(), "dismissed");
         // The next message, still crossing, asks again.
@@ -751,10 +751,10 @@ mod tests {
         let s = schedule(&security());
         let held = hold(&board, &cfg, &s, &track(), &state(&dir), &start_on("kestrel"), NOW, &dir).expect("held");
         assert_eq!(held.groups, ["Northwind", "Atlas"]);
-        assert!(held.waits().starts_with("Its next session would start outside the boundary groups Northwind and Atlas:"), "{}", held.waits());
+        assert!(held.waits().starts_with("Its next session would start outside the boundaries Northwind and Atlas:"), "{}", held.waits());
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
         assert_eq!(open[0].title, "Security's next session would start outside Northwind and Atlas");
-        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary groups Northwind and Atlas."), "{}", open[0].text);
+        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundaries Northwind and Atlas."), "{}", open[0].text);
     }
 
     /// The session before, as the bot's runs have it, is what its next session is pointed to:
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(held(&dir, &stale, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()], dismissed: false }));
         assert_eq!(state(&dir).crossing.unwrap().sessions, [INSIDE]);
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
-        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary group Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes."), "{}", open[0].text);
+        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes."), "{}", open[0].text);
         let asked = voice::read_in(&dir, "b-1").pop().unwrap();
         assert_eq!((asked.session.as_str(), asked.n), (INSIDE, 5));
         let dir = support("no-item");

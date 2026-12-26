@@ -1171,18 +1171,18 @@ mod tests {
 
         // One its asker may not read (a boundary group's) isn't read back into: no page further
         // back is offered, and one asked for anyway is refused as the session itself would be.
-        let walled = |k: &str| if k == "claude:claude:o1" { Err("“o1” is in the boundary group Work.".to_string()) } else { Ok(()) };
+        let walled = |k: &str| if k == "claude:claude:o1" { Err("“o1” is in the boundary Work.".to_string()) } else { Ok(()) };
         let page = |before: Option<u64>| page_with(&board, &archived, &cfg, "claude:claude:k2", before, 50, walled);
         let back = page(page(None).unwrap().before).unwrap();
         assert_eq!((back.items.len(), back.before), (6, None));
         let refused = page(Some(2 * EARLIER + at(&original, 4))).unwrap_err().to_string();
-        assert!(refused.contains("boundary group Work"), "{refused}");
+        assert!(refused.contains("boundary Work"), "{refused}");
         // Nor the record one it was copied from shows until it writes its own, whoever's that is.
         let mut borrowing = sessions.to_vec();
         borrowing[1].continues = Some("o1".into());
         let borrowing = board_of(borrowing);
         let refused = page_with(&borrowing, &archived, &cfg, "claude:claude:k2", Some(EARLIER + at(&original, 4)), 50, walled).unwrap_err().to_string();
-        assert!(refused.contains("boundary group Work"), "{refused}");
+        assert!(refused.contains("boundary Work"), "{refused}");
         // An id a record names is a file's name, never a path out of the account's projects.
         std::fs::create_dir_all(home.join("projects").join("-y")).unwrap();
         let o1 = dir.join("o1").to_string_lossy().into_owned();

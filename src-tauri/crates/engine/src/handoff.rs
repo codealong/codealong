@@ -690,7 +690,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         if check_boundary {
             let qualifies = crate::signin::current(target, now, crate::signin::Ask::IfStale).qualifies();
             if !crate::boundary::may_send(&cfg, &source_acct.name, &target.name, qualifies) {
-                return Err(format!("“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be handed off there.", s.title, target.name));
+                return Err(format!("“{}” is in a boundary that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be handed off there.", s.title, target.name));
             }
         }
         if check_explicit_exhausted {

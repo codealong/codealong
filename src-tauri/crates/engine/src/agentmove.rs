@@ -257,7 +257,7 @@ pub fn pick_mcp_account(
         );
     }
     if boundary_blocked {
-        bail!("“{}” is in a boundary group that doesn't include any eligible account reaching {primary_service}.", s.title);
+        bail!("“{}” is in a boundary that doesn't include any eligible account reaching {primary_service}.", s.title);
     }
     if model_blocked {
         bail!(
@@ -614,7 +614,7 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     }
     if !crate::boundary::may_send(cfg, &source_acct.name, &target.name, qualifies(target)) {
         return Err(Revalidate::Reject(format!(
-            "“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be moved there.",
+            "“{}” is in a boundary that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be moved there.",
             s.title, target.name
         )));
     }
@@ -900,7 +900,7 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
     }
     if !crate::boundary::may_send(cfg, &source_acct.name, &target_acct.name, qualifies(target_acct)) {
         return AutoCheck::Drop(Some(format!(
-            "Couldn't move “{}” to {}: blocked by its boundary group.",
+            "Couldn't move “{}” to {}: blocked by its boundary.",
             s.title, target_acct.name
         )));
     }

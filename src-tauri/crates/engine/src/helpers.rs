@@ -2646,7 +2646,7 @@ mod tests {
         let plan = plan_delivery(&store, &on("atlas", asking.clone()), None, &asked, NOW);
         assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "no settings to go by: {plan:?}");
         let open = crate::config::Config::default();
-        assert_eq!(plan_delivery(&store, &on("atlas", asking.clone()), Some(&open), &asked, NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: asked.notes.clone() }, "no boundary group");
+        assert_eq!(plan_delivery(&store, &on("atlas", asking.clone()), Some(&open), &asked, NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: asked.notes.clone() }, "no boundary");
         for account in ["atlas", "auto", "northwind"] {
             let plan = plan_delivery(&store, &on(account, asking.clone()), Some(&cfg), &asked, NOW);
             assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "{account}: {plan:?}");
