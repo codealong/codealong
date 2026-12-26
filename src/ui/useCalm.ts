@@ -17,7 +17,7 @@ export function useCalm<T>(words: T, of: string): T {
   const late = shown.current.words !== words;
   useEffect(() => {
     if (!late) return;
-    const timer = window.setTimeout(() => wake((n) => n + 1), Math.max(0, at + CALM_MS - Date.now()));
+    const timer = window.setTimeout(() => wake((n) => n + 1), Math.max(0, at + CALM_MS - Date.now()) + 10);
     return () => window.clearTimeout(timer);
   }, [late, at]);
   return shown.current.words;
