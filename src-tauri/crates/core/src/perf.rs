@@ -497,7 +497,9 @@ impl Counters {
             ("notices", hash_of(&board.notices)),
             ("loading", hash_of(&board.loading)),
             ("githubAt", hash_of(&board.github_at)),
+            ("githubCurrent", hash_of(&board.github_current)),
             ("usage", hash_of(&board.usage)),
+            ("load", hash_of(&board.load)),
             ("pinned", hash_of(&board.pinned)),
             ("pinnedWorktrees", hash_of(&board.pinned_worktrees)),
             ("pinnedPrs", hash_of(&board.pinned_prs)),
@@ -507,6 +509,10 @@ impl Counters {
             ("todos", hash_of(&board.todos)),
             ("bots", hash_of(&board.bots)),
             ("sides", hash_of(&board.sides)),
+            ("teamFiles", hash_of(&board.team_files)),
+            ("signIns", hash_of(&board.sign_ins)),
+            ("mcp", hash_of(&board.mcp)),
+            ("archivedRev", hash_of(&board.archived_rev)),
         ];
         let mut rest: Vec<&str> = parts.iter().filter(|(k, h)| self.rest.get(*k) != Some(h)).map(|(k, _)| *k).collect();
         self.rest = parts.iter().map(|(k, h)| (k.to_string(), *h)).collect();
@@ -850,6 +856,9 @@ Total number in stack (recursive counted multiple, when >=5):
         board.bots.push(codealong_model::bots::Item::default());
         let line = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
         assert!(line.contains("0 of 0 prs, bots;"), "{line}");
+        board.archived_rev = 1;
+        let rev = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
+        assert!(rev.contains("0 of 0 prs, archivedRev;"), "{rev}");
         let unchanged = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
         assert!(unchanged.contains("0 of 0 prs, nothing else;"), "{unchanged}");
     }
