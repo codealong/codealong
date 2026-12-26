@@ -29,6 +29,8 @@ export interface BotRow {
   shots?: number;
   /** Whether pasted/attached files or images are ready to send with an `@` mention. */
   hasAttachment?: boolean;
+  /** Handle inserted by Tab/Enter completion on an `@` mention candidate (`<slug>` or `<device>/<slug>`). */
+  mentionHandle?: string;
   /** Stripped prompt body when triggered by an `@<slug> <prompt>` mention (empty while waiting). */
   mentionPrompt?: string;
 }

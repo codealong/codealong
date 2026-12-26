@@ -19,7 +19,6 @@
 
   say('quick bot mentions check: waiting for quick panel');
   until(function () { return !!input() && rows().length > 0; }, 20000, 'quick panel rows')
-    .then(function () { return wait(200); })
     .then(function () {
       // 1. Typing @rel lists the stand-in bot `Release captain` (`@release`).
       type(input(), '@rel');
