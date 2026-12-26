@@ -1206,8 +1206,8 @@ A PR a reply only names by its number (`#1075`) is that link too, in a session w
 GitHub: its own repo's, or the one the word before it names (`infra #574`). A number the board's PRs
 say nothing of, or too small to be more likely a PR than a place in a list, stays a number. A commit
 by its hash (`732e96062`, as code or not) opens on GitHub on a click, or says that it's only on this
-machine so far, where no branch of the remote has it and GitHub says it hasn't either. A longer
-reply's lines are cut to a length to read, and a line all in bold over what it's about is a heading.
+machine so far, where no branch of the remote has it and GitHub says it hasn't either. A reply's
+lines are as wide as its panel, and a line all in bold over what it's about is a heading.
 A link to a session, todo, schedule or bot, as the codealong skill has an agent write one when it
 names them to you (`[its title](codealong://session/<key>)`, `codealong://todo/<id>`,
 `codealong://schedule/<id>`, `codealong://bot/<slug>`), is that entity:

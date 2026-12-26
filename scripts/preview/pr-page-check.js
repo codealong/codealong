@@ -1,7 +1,7 @@
 // Checks that a PR's page reads as a conversation does (PrInspector.tsx, Markdown.css), in the PRs
 // view's panel and on its card in the waiting window (asked 2026-12-24): its description's words,
-// headings, lists, quotes, code, links and tables are drawn as an agent's reply is, its lines cut to
-// the same length; no rule parts what scrolls from the box at its foot, under which it fades out;
+// headings, lists, quotes, code, links and tables are drawn as an agent's reply is, its lines as wide
+// as the panel; no rule parts what scrolls from the box at its foot, under which it fades out;
 // and all of its header scrolls away under the title, its tabs too, only the files' filter staying
 // at the top; ⌥⌘F from far down the description shows the files from the first, and from among the
 // files leaves them where they were.
@@ -42,7 +42,8 @@
     );
     probe.remove();
     check('its description is drawn as an agent’s reply is', apart.length === 0, apart.join('; '));
-    check('its images have the panel’s width, not its words’', getComputedStyle(q('p:has(> img)', body)).maxWidth === 'none' && getComputedStyle(q('p', body)).maxWidth !== 'none', getComputedStyle(q('p', body)).maxWidth);
+    var wide = getComputedStyle(body).width, narrower = ['h1', 'p', 'ul', 'blockquote'].filter(function (t) { return Math.abs(q(':scope > ' + t, body).getBoundingClientRect().right - body.getBoundingClientRect().right + parseFloat(getComputedStyle(body).paddingRight)) > 1; });
+    check('its lines are as wide as the panel', getComputedStyle(q('p', body)).maxWidth === 'none' && narrower.length === 0, narrower.join(', ') + ' in ' + wide);
     var item = getComputedStyle(q('li > p', body));
     check('an item written as a paragraph sits as one that isn’t', item.marginTop === '0px' && item.marginBottom === '0px', item.marginTop + ' ' + item.marginBottom);
 
