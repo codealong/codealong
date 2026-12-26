@@ -2029,7 +2029,10 @@ window.__TAURI_INTERNALS__ = {
           nextTurns.splice(active + 1, 0, turn);
         } else nextTurns.push(turn);
       } else nextTurns.push(turn);
-      side = { id: side.id, key: side.key, turns: nextTurns, running: true, ended: false, account: side.account, startedAt: side.startedAt };
+      // Numbered as the engine numbers what it says of one, so a window that has read this before
+      // it's told of it doesn't go back to it from something newer.
+      window.__sideRev = (window.__sideRev || 0) + 1;
+      side = { id: side.id, key: side.key, turns: nextTurns, running: true, ended: false, account: side.account, startedAt: side.startedAt, rev: window.__sideRev };
       window.__sides[args.key] = side;
       // The engine tells every window of the question, the one that asked included, and makes
       // the board again, which lists it.

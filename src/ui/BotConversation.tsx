@@ -10,15 +10,16 @@
 // for its turn show below with Send now, Edit and Remove (QueuedMessages.tsx).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { delivered } from '../ahead';
+import { claimedIn, delivered } from '../ahead';
 import { earlierWords, type Away } from '../away';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutLinks, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
+import { aboutLinks, answersYou, BOT_PAGE, botRows, landingWords, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { shortOf } from '../devices';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
+import { inBotConversation } from '../inRecord';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { AboutLinks } from './AboutLinks';
@@ -116,11 +117,11 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   const entries = mine?.entries ?? NONE;
   const queue = useQueuedMessages(session, { userOnly: true });
   const { visibleSends } = queue;
-  const { showing: sent, found } = useMemo(() => inBotConversation(queue.sends, entries), [queue.sends, entries]);
+  const { showing: sent, found } = useMemo(() => inBotConversation(queue.sends, entries, claimedIn(session?.key ?? '')), [queue.sends, entries, session?.key]);
   const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
   const yours = showing.length + queue.queued.length;
   useEffect(() => {
-    for (const id of found) delivered(id);
+    for (const f of found) delivered(f.id, f.as);
   }, [found]);
   const follow = useCallback(() => {
     const el = scroller.current;

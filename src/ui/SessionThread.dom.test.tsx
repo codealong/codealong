@@ -499,14 +499,17 @@ describe('SessionThread message the session shows no sign of', () => {
     observe(boardView(Date.now(), [[lane({ sessions: [s] })]]));
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
-    act(() => {
-      root.render(createElement(SessionThread, { session: s, now: Date.now(), onOpen: () => {}, fallback: null, answeredBelow: true }));
-    });
+    const show = (now: Session) =>
+      act(() => {
+        root.render(createElement(SessionThread, { session: now, now: Date.now(), onOpen: () => {}, fallback: null, answeredBelow: true }));
+      });
+    show(s);
     // The window hears other windows' changes once its listening is set up.
     for (let i = 0; i < 20 && engine.listening('ahead') === 0; i++) await settle();
     for (let i = 0; i < 6; i++) await settle();
     return {
       host,
+      show,
       close: () => {
         act(() => root.unmount());
         host.remove();
@@ -542,6 +545,28 @@ describe('SessionThread message the session shows no sign of', () => {
     expect(opens(hosted.host)).toBe(false);
     hosted.close();
     forget(run);
+  });
+
+  it('shows your answers to its questions as given, as they show once the record has them', async () => {
+    const s = session({ key: 'claude:claude:t6', status: 'working', statusSince: Date.now() - 60_000, live: true });
+    const at = Date.now();
+    const questions = [{ question: 'Which region?', header: 'Region', options: [] }];
+    const t = await thread(s, [item(0, 'you', 'Start work.')]);
+    act(() => engine.emit('ahead', { from: 'other', put: { id: 'other:answers', at, doneAt: null, shownAt: null, change: { kind: 'send', key: s.key, text: '', working: true, starts: false, given: { answers: { 'Which region?': ['West', 'East'] }, questions } } } }));
+    for (let i = 0; i < 6; i++) await settle();
+    const going = t.host.querySelector('.ca-thread-said.is-ahead');
+    expect(going?.querySelector('.ca-thread-answers')?.textContent).toBe('RegionWest, East');
+    expect(going?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Sending…');
+    // Its record has them: they show from there, once.
+    engine.answer('session_newer', () => ({ items: [item(20, 'tool', 'Asks', { id: 'q', questions }), item(21, 'result', '', { id: 'q', at: at + 500, answers: { 'Which region?': ['West', 'East'] } })], before: null, after: 30 }));
+    engine.answer('session_page', () => ({ items: [], before: null, after: 30 }));
+    act(() => engine.emit('ahead', { from: 'other', put: { id: 'other:answers', at, doneAt: at + 100, shownAt: null, change: { kind: 'send', key: s.key, text: '', working: true, starts: false, given: { answers: { 'Which region?': ['West', 'East'] }, questions } } } }));
+    t.show({ ...s, lastActivity: at + 500 });
+    for (let i = 0; i < 6; i++) await settle();
+    expect(t.host.querySelector('.is-ahead')).toBeNull();
+    expect(t.host.querySelectorAll('.ca-thread-answers').length).toBe(1);
+    t.close();
+    act(() => engine.emit('ahead', { from: 'other', drop: 'other:answers' }));
   });
 
   it('says how long one its harness holds without listing it has waited, as a listed one does', async () => {

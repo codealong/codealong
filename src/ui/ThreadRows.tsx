@@ -15,7 +15,7 @@ import { LiveReply, recordHas } from '../liveReply';
 import { placeNotes, type ThreadNote } from '../sessionComments';
 import { plainOf, shownText } from '../threadFind';
 import { callFailed, itemKey as keyOf, summarizeTools, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
-import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
+import type { Answers, Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
 import { errorText } from '../report';
 import { says } from '../windowFind';
 import { ItemAt } from './awayPictures';
@@ -725,10 +725,13 @@ function RanCommand({ item, result }: { item: TranscriptItem; result?: Transcrip
   );
 }
 
+/** Answers as they're given, one of them or several to a question, as a record lists them. */
+const givenLists = (answers: Answers): Record<string, string[]> => Object.fromEntries(Object.entries(answers).map(([q, a]) => [q, [a].flat()]));
+
 /** What you wrote, as you wrote it but for its Markdown, which is drawn (a prompt an agent or a
  *  schedule wrote is mostly headings and lists), with the images you sent shown in place and files
  *  as chips. */
-function YourText({ text }: { text: string }) {
+export function YourText({ text }: { text: string }) {
   return (
     <div className="ca-thread-you">
       <Markdown text={text} written />
@@ -833,11 +836,11 @@ export const uneditable = (words: string | null, aside: boolean) => (words == nu
 
 /** A message of yours the session's record doesn't have yet, faint, saying where it is, and
  *  `action` after that. */
-export function NotYetSaid({ prompt, text, state, action, className, children }: { prompt: string; text: string; state: string; action?: ReactNode; className?: string; children?: ReactNode }) {
+export function NotYetSaid({ prompt, body, state, action, className, children }: { prompt: string | null; body: ReactNode; state: string; action?: ReactNode; className?: string; children?: ReactNode }) {
   return (
-    <div className={cx('ca-thread-said', 'is-you', 'is-ahead', className)} data-prompt={prompt}>
+    <div className={cx('ca-thread-said', 'is-you', 'is-ahead', className)} data-prompt={prompt ?? undefined}>
       <span className="ca-sr">You</span>
-      <YourText text={text} />
+      {body}
       <div className="ca-thread-meta">
         <span className="ca-meta">{state}</span>
         {action}
@@ -868,6 +871,11 @@ export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: 
       <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
     </div>
   );
+  // Your answers to its questions, as they'll show once its record has them (`YourAnswers`).
+  if (c.given && c.given !== 'words')
+    return (
+      <NotYetSaid prompt={null} body={<YourAnswers answers={answeredOf(c.given.questions, givenLists(c.given.answers))} />} state={state} className={cx(ahead.doneAt == null && 'is-going')} />
+    );
   const held = c.held ? heldItem(c.held) : null;
   if (held)
     return (
@@ -877,7 +885,7 @@ export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: 
       </>
     );
   return (
-    <NotYetSaid prompt={`ahead:${ahead.id}`} text={c.text} state={state} className={cx(ahead.doneAt == null && 'is-going', ahead.unconfirmed && 'is-unconfirmed')}>
+    <NotYetSaid prompt={`ahead:${ahead.id}`} body={<YourText text={c.text} />} state={state} className={cx(ahead.doneAt == null && 'is-going', ahead.unconfirmed && 'is-unconfirmed')}>
       {check}
     </NotYetSaid>
   );

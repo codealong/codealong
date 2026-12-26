@@ -23,9 +23,12 @@
 // engine knows, so that waits.
 //
 // A message waits for any other on its way to the same session, so they arrive in order. The box
-// clears as you send, the thread shows the message as sending, then sent, until the session's
-// record has it (SessionThread.tsx), and the session shows as working meanwhile, until the board
-// shows it working or on to what came after (aheadModel.ts `holdsWorking`). A message that
+// clears as you send, the thread shows the message as sending, then sent, until it has read it
+// back from the session's record (inRecord.ts), however long after the board shows the session
+// took it: gone sooner, it would show nowhere. The session shows as working meanwhile, until the
+// board shows it working or on to what came after (aheadModel.ts `holdsWorking`). What you say with
+// an answer to what it waits on (`answerAhead`) and the prompt a new session was started with
+// (`startedAhead`) show in the thread the same way. A message that
 // doesn't go is back in the box with why, with any sent after it. One that its harness holds
 // until the session's turn ends shows as queued for as long as it waits: while the board lists
 // the id its send said it went under (`Session.queued`, the Codex app's queue), or where the
@@ -35,11 +38,11 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, perfMark, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
-import type { AnswerResult, Answers, Label, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
+import type { AnswerResult, Answers, Label, MergeOp, PrItem, Question, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
 import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
 
 export * from './aheadModel';
@@ -135,16 +138,28 @@ export function observe(v: View): void {
   settle();
 }
 
-/** A message the session's record has now: its thread shows it from there. It's taken, not gone:
- *  it holds the session working until the board shows it so (`settled`), as the record can have
- *  the prompt before the board has the turn. Each window's thread takes it in for itself. Not one
- *  the board says its harness still holds (`queued`): what the thread found is a prompt from just
- *  before it, and taking it would only have `settled` hold it again, and the thread find it again. */
-export function delivered(id: string): void {
+/** The steps of records this window's threads read messages of yours back as, `<session> <step>`,
+ *  the latest last: each is that message's for good, so none sent after it is taken for it. */
+let claims: readonly string[] = [];
+const CLAIMS_KEPT = 200;
+
+/** Whether a step of a session's record is a message's that has gone from here since. */
+export const claimedIn = (key: string) => (step: string) => claims.includes(`${key} ${step}`);
+
+/** A message the session's record has now, as its step `as`: its thread shows it from there. Null
+ *  for one the record went on past without it. It's taken, not gone: it holds the session working
+ *  until the board shows it so (`settled`), as the record can have the prompt before the board has
+ *  the turn. Each window's thread takes it in for itself. Not one the board says its harness still
+ *  holds (`queued`). */
+export function delivered(id: string, as: string | null): void {
   const a = all.find((x) => x.id === id);
-  if (!a || a.takenAt != null || a.queued) return;
+  if (!a || a.change.kind !== 'send' || a.queued || a.readAs !== undefined) return;
   const now = Date.now();
-  publish(all.map((x) => (x === a ? recorded(a, now) : x)));
+  if (as !== null) claims = [...claims, `${a.change.key} ${as}`].slice(-CLAIMS_KEPT);
+  publish(all.map((x) => (x === a ? { ...recorded(a, now), readAs: as } : x)));
+  // How long what you sent waited on each step of the way, for the perf log.
+  const after = (at: number | null | undefined) => (at == null ? 'never' : `${at - a.at} ms`);
+  perfMark(`sent${a.queuedAs != null ? ', held till its turn ended' : ''}: went in ${after(a.doneAt)}, taken by ${after(a.takenAt)}, ${as === null ? 'gone past without it' : 'read back'} by ${after(now)}`);
   settle(now);
 }
 
@@ -497,20 +512,25 @@ export function renameAhead(s: Pick<Session, 'key' | 'bot'>, name: string): Prom
 }
 
 /** Answers the call `id` a session waits on (`sessionAnswer`). An answer that lets it go on shows
- *  it working in every window at once; a plain deny waits for the board. Resolves with what
- *  happened; rejects with why it didn't go, the session showing as it was. */
-export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<AnswerResult> {
-  const goesOn = answer !== 'deny' || !!message?.trim();
-  if (!goesOn || s.status !== 'needs' || s.asks) return sessionAnswer(s.key, id, answer, answers, message);
-  const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
-  put(a, true);
+ *  it working in every window at once; a plain deny waits for the board. What you said with it, the
+ *  words of a No or your answers to its questions (`asked`, where its record keeps them), shows in
+ *  its thread at once too, until its record has it. Resolves with what happened; rejects with why
+ *  it didn't go, the session showing as it was. */
+export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string, asked?: Question[]): Promise<AnswerResult> {
+  const words = message?.trim();
+  const goesOn = answer !== 'deny' || !!words;
+  const shown: Ahead[] = [];
+  if (goesOn && s.status === 'needs' && !s.asks) shown.push(made({ kind: 'answer', key: s.key, since: s.statusSince ?? null }));
+  const given = answers && asked?.length ? { answers, questions: asked } : words ? 'words' : null;
+  if (given) shown.push(made({ kind: 'send', key: s.key, text: words ?? '', working: true, starts: false, given }));
+  for (const a of shown) put(a, true);
   return sessionAnswer(s.key, id, answer, answers, message).then(
     (said) => {
-      answered(a.id, null);
+      for (const a of shown) answered(a.id, null);
       return said;
     },
     (e: unknown) => {
-      drop(a.id, true);
+      for (const a of shown) drop(a.id, true);
       throw e;
     },
   );
@@ -613,6 +633,14 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
       throw e;
     },
   );
+}
+
+/** The prompt a new session was started with at `at`, shown in its thread from when that opens until
+ *  its record has it: the panel it was written in goes as the board lists the session, which can be
+ *  before there's a record to read. None where the harness hasn't named the session yet. */
+export function startedAhead(key: string | null | undefined, prompt: string, at: number): void {
+  if (!key || !prompt.trim()) return;
+  put({ ...made({ kind: 'send', key, text: prompt, working: false, starts: true }), at, doneAt: Date.now() }, true);
 }
 
 /**

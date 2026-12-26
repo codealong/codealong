@@ -4,6 +4,7 @@
 // takes its place with the cursor in its box. One the quick panel sent already starts as it opens.
 
 import { useEffect, useState } from 'react';
+import { startedAhead } from './ahead';
 import { startFromQuick, type Reveal } from './api';
 import { readDraft, writeDraft } from './drafts';
 import { useLatest } from './latest';
@@ -47,6 +48,7 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
   const sendNew = (shown: NewSessionShown) => async (prompt: string, written: string) => {
     const mine = (change: (n: NewSessionShown) => NewSessionShown | null) => setNewShown((n) => forOpen(n, shown.opened, change));
     mine((n) => ({ ...n, sending: written, error: null }));
+    const at = Date.now();
     let started: Started | null;
     try {
       started = await startFromQuick({ ...shown.draft.spec, prompt });
@@ -62,6 +64,7 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
       if (started?.message) report.info(started.message);
       return;
     }
+    startedAhead(key, prompt, at);
     const message = started?.message ?? null;
     mine((n) => ({ ...n, started: { key, at: Date.now(), message } }));
     window.setTimeout(() => showStarted.current(), NEW_SESSION_WAIT_MS + 100);

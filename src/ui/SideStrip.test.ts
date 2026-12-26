@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { noteSide, showSides } from '../side';
+import { noteSide, showSides, startingSide } from '../side';
 import { readDraft, sideDraft, writeDraft } from '../drafts';
 import * as fx from '../testing/fixtures';
 import type { Side, SideKept } from '../types';
@@ -377,5 +377,26 @@ describe('SideStrip queued actions and SessionReply side controls', () => {
     await settle();
     expect(stops).toContainEqual({ key: popKey, from: null });
     expect(cancels).toHaveLength(0);
+  });
+});
+
+describe('a question just asked', () => {
+  it('shows above the box at once, and after the open one’s turns, until the engine has it', async () => {
+    const key = nextKey();
+    act(() => startingSide(key, 'Why does the retry wait?'));
+    const host = mountStrip(key);
+    const asked = () => [...host.querySelectorAll('.ca-sidestrip-q')].map((q) => q.textContent);
+    expect(asked()).toEqual(['Why does the retry wait?']);
+    expect(host.querySelector('.ca-sidestrip-doing')?.textContent).toBe(SESSION_SIDES.starting);
+    // The engine has it: it shows once, among the turns.
+    const open: Side = { id: 'just-asked', key, turns: [{ question: 'Why does the retry wait?', answer: '', done: false }], running: true, ended: false };
+    act(() => noteSide(open));
+    expect(asked()).toEqual(['Why does the retry wait?']);
+    // Another shows after what's there while it's on its way.
+    act(() => startingSide(key, 'And the limit?'));
+    expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
+    act(() => noteSide({ ...open, turns: [...open.turns, { question: 'And the limit?', answer: '', done: false }] }));
+    expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
+    await settle();
   });
 });

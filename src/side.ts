@@ -173,9 +173,9 @@ export function useClosing(): ReadonlyMap<string, Side> {
 
 /** What a session's box shows in place of its open side conversation: the list of the ones
  *  kept, or one of them to read, or the question just asked (`starting`, at `at`), until the
- *  engine says its copy has started, which takes seconds on a busy Mac. Null shows the open one,
- *  if there is one. Every window shows the same. */
-export type SideView = { kind: 'list' } | { kind: 'past'; id: string; brought?: boolean } | { kind: 'starting'; at: number } | null;
+ *  engine says its copy has started, which takes seconds on a busy Mac: its words (`asks`) show
+ *  meanwhile. Null shows the open one, if there is one. Every window shows the same. */
+export type SideView = { kind: 'list' } | { kind: 'past'; id: string; brought?: boolean } | { kind: 'starting'; at: number; asks?: string } | null;
 
 /** Each session's view is an item of its own in local storage. */
 const VIEW = 'codealong.sideview.';
@@ -192,7 +192,7 @@ export const viewCodec: Codec<SideView> = {
     const o = v as Record<string, unknown>;
     if (o.kind === 'list') return { kind: 'list' };
     if (o.kind === 'past' && typeof o.id === 'string') return o.brought === true ? { kind: 'past', id: o.id, brought: true } : { kind: 'past', id: o.id };
-    if (o.kind === 'starting' && typeof o.at === 'number') return { kind: 'starting', at: o.at };
+    if (o.kind === 'starting' && typeof o.at === 'number') return typeof o.asks === 'string' ? { kind: 'starting', at: o.at, asks: o.asks } : { kind: 'starting', at: o.at };
     return undefined;
   },
   format: (view) => (view ? JSON.stringify(view) : null),
@@ -331,10 +331,10 @@ export function shownSide(key: string): string | null {
   return beingRead(key) ?? sides.get(key)?.id ?? null;
 }
 
-/** A question goes to a session's side conversation: its box stays the side conversation's
- *  while the engine starts the copy, in every window. */
-export function startingSide(key: string): void {
-  showSides(key, { kind: 'starting', at: Date.now() });
+/** The question `asks` goes to a session's side conversation: it shows there, and the box stays the
+ *  side conversation's, while the engine starts the copy, in every window. */
+export function startingSide(key: string, asks: string): void {
+  showSides(key, { kind: 'starting', at: Date.now(), asks });
 }
 
 /** A question that couldn't be asked: its box stays the side conversation's, with the open one

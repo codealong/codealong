@@ -5,14 +5,14 @@
 import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
 import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
-import type { BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, QueuedMessage, Session, SnoozeWake, Status, TodoQueue, TranscriptItem, Verdict } from './types';
+import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, Question, QueuedMessage, Session, SnoozeWake, Status, TodoQueue, Verdict } from './types';
 
 /** A message the board shows no sign of this long after it went stops showing its session as
  *  working; if the session isn't working either, the thread says it may not have reached it. */
 export const CONFIRM_MS = 20_000;
-/** A message the board shows the session took stays this long, for its thread to read it from
- *  the session's record. */
-const TAKEN_MS = 5_000;
+/** A message its session took stays at least this long, showing the session working where the board
+ *  doesn't yet (`holdsWorking`). Then it only waits for its thread to read it back (`Ahead.readAs`). */
+export const TAKEN_MS = 5_000;
 /** A prompt a little before the send still counts as it: another device's clock may be behind. */
 export const SLACK_MS = 1_000;
 /** A seen, archive or rename the engine gave no board for (a session on another device) goes
@@ -25,7 +25,7 @@ const ANSWER_MS = 8_000;
  *  than this for a session's harness to remove its worktree (idle.rs `REMOVAL_WAIT`). */
 const LONGEST_MS = 60_000;
 /** A message goes after this, whatever the board says, unless its harness still holds it: its
- *  thread has said what it knows. */
+ *  thread has said what it knows, or none has been open here to read it back. */
 const SEND_LONGEST_MS = 10 * 60_000;
 
 export type Change =
@@ -80,6 +80,10 @@ export type Change =
       /** That held message, where it's another session's (`QueuedMessage.said`): its thread shows
        *  it as that session's, as it did while it was held. */
       held?: QueuedMessage;
+      /** It went as the answer to what the session waited on (`answerAhead`) rather than as a
+       *  prompt, so the session has it once the engine says it went: the words of a No, or what
+       *  you answered its questions, which its thread shows as it shows your answers. */
+      given?: 'words' | { answers: Answers; questions: Question[] };
     };
 
 export interface Ahead {
@@ -95,9 +99,13 @@ export interface Ahead {
    *  (`Sent.queued`). */
   queuedAs?: string;
   // A message, as this window reads the board. Each window reads its own; other windows don't hear.
-  /** When the board first showed the session took it. */
+  /** When the board first showed the session took it, or its thread found it in the record. */
   takenAt?: number;
-  /** CONFIRM_MS went by with no sign of it: the session shows as the board has it. */
+  /** Which step of the record its thread read it back as (inRecord.ts), and shows it from there:
+   *  null where the record went on past it without it, and unset until either. */
+  readAs?: string | null;
+  /** It says nothing of its session any more, which shows as the board has it: CONFIRM_MS went by
+   *  with no sign of it, or it was taken a while ago (`TAKEN_MS`). */
   lapsed?: boolean;
   /** Lapsed, and the session isn't working either. */
   unconfirmed?: boolean;
@@ -196,7 +204,7 @@ function movedSince(s: { status: Status; statusSince: number | null }, a: Ahead)
 /** A prompt on its way into a new turn, as opposed to one held or sent into a running turn. */
 export function startsNewTurn(a: Ahead): boolean {
   const c = a.change;
-  return c.kind === 'send' && c.starts && !c.working && !a.queued && a.queuedAs == null && !a.lapsed;
+  return c.kind === 'send' && c.starts && !c.working && !a.queued && a.queuedAs == null && (!a.lapsed || a.takenAt != null);
 }
 
 /** A message that shows its session working while the board doesn't yet: one that starts a turn,
@@ -205,7 +213,7 @@ export function startsNewTurn(a: Ahead): boolean {
  *  can come before the board's status does: a row back in Needs you meanwhile would only jump to
  *  Working after (2026-12-04). */
 function holdsWorking(a: Ahead, s: { status: Status; statusSince: number | null }): boolean {
-  return startsNewTurn(a) && !movedSince(s, a);
+  return startsNewTurn(a) && !a.lapsed && !movedSince(s, a);
 }
 
 /** A message its session's record has: taken, as the board showing the prompt makes it. */
@@ -618,6 +626,20 @@ function took(s: Shown, a: Ahead, c: SendChange): boolean {
   return !c.working && s.statusSince != null && s.statusSince >= from;
 }
 
+/** A message its session took at `takenAt`. It shows the session working while the board doesn't
+ *  yet (`holdsWorking`), until that does or CONFIRM_MS has gone by. Then it stays only for its
+ *  thread, until that has read it back: gone sooner, it showed nowhere until the read came. One
+ *  no thread here reads back goes once its session has been quiet a while, when the record has
+ *  all it will, for a thread opened then to read. */
+function settledTaken(a: Ahead, takenAt: number, s: Shown | undefined, now: number): Ahead | null {
+  if (now - takenAt <= TAKEN_MS) return a;
+  if (s !== undefined && now - takenAt <= CONFIRM_MS && holdsWorking(a, s)) return a;
+  if (a.readAs !== undefined || now - takenAt > SEND_LONGEST_MS) return null;
+  const quiet = s?.status !== 'working' && now - Math.max(takenAt, s?.statusSince ?? 0) >= CONFIRM_MS;
+  if (quiet) return null;
+  return a.lapsed ? a : { ...a, lapsed: true };
+}
+
 /** The change as `v` leaves it at `now`: the same, read further (a message), or null once it
  *  can go. */
 export function settled(a: Ahead, v: View, now: number): Ahead | null {
@@ -664,21 +686,15 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   // elsewhere, while something held came after it.
   const listed = a.queuedAs != null || s?.queued != null;
   const held = listed ? a.queuedAs != null && !!s?.queued?.includes(a.queuedAs) : s?.queuedAt != null && s.queuedAt >= a.at - SLACK_MS;
-  if (held) return a.queued ? a : { ...a, queued: true, takenAt: undefined, lapsed: false, unconfirmed: false };
+  if (held) return a.queued ? a : { ...a, queued: true, takenAt: undefined, readAs: undefined, lapsed: false, unconfirmed: false };
   // A queued message returned to the reply box on Stop or error drops immediately rather than
   // flashing as Sent for TAKEN_MS.
   if (a.queuedAs != null && s?.returnedQueued?.includes(a.queuedAs)) return null;
   // A view that can't see the queue (the bar's) leaves one held as it was.
   if (a.queued && s?.queuedAt === undefined) return a;
   let next = a;
-  if (next.takenAt == null && s && took(s, a, c)) next = recorded(next, now);
-  if (next.takenAt != null) {
-    // Taken, it stays a moment for its thread to read it from the record, and while it shows the
-    // session working that the board doesn't show yet (`holdsWorking`), until the board does or
-    // CONFIRM_MS has gone by.
-    const holds = s !== undefined && now - next.takenAt <= CONFIRM_MS && holdsWorking(next, s);
-    return now - next.takenAt > TAKEN_MS && !holds ? null : next;
-  }
+  if (next.takenAt == null && (c.given || (s && took(s, a, c)))) next = recorded(next, now);
+  if (next.takenAt != null) return settledTaken(next, next.takenAt, s, now);
   // Out of the queue: sent in as the turn ended, or dropped there.
   if (next.queued) return { ...next, takenAt: now, queued: false };
   if (now - a.at > SEND_LONGEST_MS) return null;
@@ -718,32 +734,6 @@ export function fromCodealong(text: string): boolean {
     (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) ||
     t.startsWith(BY_CODEALONG)
   );
-}
-
-/** A message of Codealong's own that its harness held and you sent into the turn (Send now): its
- *  record has it as Codealong's (transcript.rs), not as a prompt of yours. */
-const codealongs = (a: Ahead) => a.change.kind === 'send' && fromCodealong(a.change.text);
-
-/**
- * The messages the thread should still show, and those its items have: a prompt of yours (or
- * another session's message, as a session that took yours as one may record it; a Mac before
- * 2026-10-14 sends that as a note), or for one of Codealong's own, Codealong's message, from about
- * when each was sent, taken in order.
- */
-export function inRecord(sends: Ahead[], items: TranscriptItem[]): { showing: Ahead[]; found: string[] } {
-  const said = items.filter((it) => it.kind === 'you' || it.kind === 'peer' || it.kind === 'codealong' || (it.kind === 'note' && it.text.startsWith('From another session')));
-  const used = new Set<number>();
-  const showing: Ahead[] = [];
-  const found: string[] = [];
-  for (const a of [...sends].sort((x, y) => x.at - y.at)) {
-    const ours = codealongs(a);
-    const i = said.findIndex((it, j) => !used.has(j) && (it.kind === 'codealong') === ours && it.at >= a.at - SLACK_MS);
-    if (i >= 0) {
-      used.add(i);
-      found.push(a.id);
-    } else showing.push(a);
-  }
-  return { showing, found };
 }
 
 /** A held message whose text only names a paste, an image or cut-off words it held
