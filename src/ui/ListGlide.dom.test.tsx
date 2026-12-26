@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from '../testing/dom';
 import { createElement, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { framesOf, heldBy, ListGlide, moveOf, type RowPlaces } from './ListGlide';
+import { framesOf, heldBy, ListGlide, moveOf, noteDrop, type RowPlaces } from './ListGlide';
 
 const ROW = 50;
 const at = (...keys: string[]): RowPlaces => new Map(keys.map((k, i) => [k, { top: i * ROW, height: ROW }]));
@@ -106,6 +106,19 @@ describe('ListGlide', () => {
     show(['a', 'b'], 'another');
     expect(ran).toEqual([]);
     delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+
+  it('has a row you dropped where you dropped it', () => {
+    vi.useFakeTimers({ now: 1_790_200_000_000 });
+    show(['a', 'b', 'c']);
+    noteDrop();
+    show(['c', 'a', 'b']);
+    expect(ran).toEqual([]);
+    // What the board does later slides again.
+    vi.setSystemTime(1_790_200_002_000);
+    show(['a', 'b', 'c']);
+    expect(ran).not.toEqual([]);
+    vi.useRealTimers();
   });
 
   it('keeps the rows you scrolled to where they are as one comes in above', () => {

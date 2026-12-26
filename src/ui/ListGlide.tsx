@@ -5,7 +5,7 @@
 // come in above them: WebKit doesn't hold a scroller's place by itself.
 //
 // Only what the board does. A list you sort, group, filter or search another way (`scene`) is
-// another list: it's just there.
+// another list: it's just there, as a row you dragged is where you dropped it.
 //
 // It wraps the rows with no element of its own. Where each row is, is read just before React
 // changes the page (`getSnapshotBeforeUpdate`, which no hook has) and again after, and only when
@@ -55,6 +55,15 @@ export function framesOf(move: NonNullable<Move>): Keyframe[] {
   return [{ transform: `translateY(${move.by}px)`, zIndex }, { transform: 'none', zIndex }];
 }
 
+/** How long after a drop the list still changes for it. */
+const DROP_MS = 500;
+let droppedAt = -Infinity;
+
+/** A row was dropped at its new place by hand (useRowDrag.tsx). */
+export function noteDrop(): void {
+  droppedAt = Date.now();
+}
+
 interface ListGlideProps {
   /** The element the rows are in, and the one that scrolls it. */
   list: RefObject<HTMLElement | null>;
@@ -101,7 +110,7 @@ export class ListGlide extends Component<ListGlideProps> {
       const went = el.scrollTop - at;
       if (went !== 0) after = new Map([...after].map(([k, s]) => [k, { ...s, top: s.top - went }]));
     }
-    if (!movesHere()) return;
+    if (!movesHere() || Date.now() - droppedAt < DROP_MS) return;
     const timing = { duration: baseMs(list), easing: 'ease-out' };
     for (const row of list.querySelectorAll<HTMLElement>('.ca-lane, .ca-bay')) {
       const now = after.get(row.id || row);
