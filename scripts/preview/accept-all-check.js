@@ -1,7 +1,7 @@
-// Checks Codealong's per-session Accept all mode: the quiet toggle chip beside the mode menu in
-// a hosted session's composer footer (turning into an alert-tinted Accepting all pill when on) and
-// the Accept all button on a hosted tool-call approval card (clicking it invokes
-// `set_session_accept_all` with `on: true`).
+// Checks Codealong's per-session Accept all mode: the switch setting in the foot of a hosted
+// session's mode dropdown (turning the mode chip into an alert-tinted pill showing Accepting all
+// when active, without taking a second chip in the composer footer) and the Accept all button on a
+// hosted tool-call approval card (clicking it invokes `set_session_accept_all` with `on: true`).
 // @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accept-all-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
@@ -60,7 +60,9 @@
   var row = function () { return picked && document.getElementById('row-' + picked.lane + '::' + picked.key); };
   var panel = function () { return q('.ca-sessinsp'); };
   var card = function () { return q('.ca-composer.is-approval', panel()); };
-  var toggle = function () { return q('.ca-composer-who .ca-acceptall', panel()); };
+  var modeChip = function () { return q('.ca-composer-who .ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip', panel()); };
+  var standaloneToggle = function () { return q('.ca-composer-who .ca-acceptall', panel()); };
+  var menuSwitch = function () { return q('.ca-composer-who .ca-modemenu:not(.ca-boxplace) .ca-picker-foot .ca-mode-acceptall', panel()); };
   var cardBtn = function (words) {
     return all('button', card()).filter(function (b) { return b.textContent.trim().indexOf(words) === 0; })[0];
   };
@@ -70,30 +72,47 @@
     .then(function () {
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       row().click();
-      return until(function () { return card() && toggle() && cardBtn('Accept all'); }, 5000, 'approval card and accept-all toggle');
+      return until(function () { return card() && modeChip() && cardBtn('Accept all'); }, 5000, 'approval card and mode chip');
     })
     .then(function () { return wait(150); })
     .then(function () {
       check('approval card shows Accept all alongside Deny and Allow', !!cardBtn('Deny') && !!cardBtn('Accept all') && !!cardBtn('Allow'));
-      check('footer toggle sits beside the mode chip and starts off', toggle().getAttribute('aria-pressed') === 'false' && toggle().textContent.trim() === 'Accept all', toggle().textContent);
-      var who = toggle().closest('.ca-composer-who');
-      check('footer toggle does not overflow its container', who.scrollWidth <= who.clientWidth + 1, who.scrollWidth + ' vs ' + who.clientWidth);
+      check('no standalone Accept all chip sits beside the mode dropdown', !standaloneToggle(), standaloneToggle() && standaloneToggle().textContent);
+      check('mode chip starts quiet without Accepting all', !modeChip().classList.contains('is-acceptall') && modeChip().textContent.trim() === 'Auto', modeChip().textContent);
+      var who = modeChip().closest('.ca-composer-who');
+      check('mode chip does not overflow its container', who.scrollWidth <= who.clientWidth + 1, who.scrollWidth + ' vs ' + who.clientWidth);
       if (window.__accept_all_screenshot === 'off') return;
-      // Toggle on via the footer chip first, verify active state, then turn off and test the card button.
-      toggle().click();
-      return until(function () { return calls('set_session_accept_all').length === 1 && toggle().classList.contains('is-on'); }, 3000, 'toggle on')
+      modeChip().click();
+      return until(function () { return menuSwitch(); }, 3000, 'Accept all switch inside mode menu')
         .then(function () {
-          check('active toggle reads Accepting all with aria-pressed=true', toggle().getAttribute('aria-pressed') === 'true' && toggle().textContent.trim() === 'Accepting all', toggle().textContent);
-          if (window.__accept_all_screenshot === 'on') return;
-          toggle().click();
-          return until(function () { return calls('set_session_accept_all').length === 2 && !toggle().classList.contains('is-on'); }, 3000, 'toggle off')
+          check('mode dropdown foot shows Accept all switch starting off', menuSwitch().getAttribute('role') === 'switch' && menuSwitch().getAttribute('aria-checked') === 'false', menuSwitch().getAttribute('aria-checked'));
+          if (window.__accept_all_screenshot === 'menu-off') return;
+          menuSwitch().click();
+          return until(function () { return calls('set_session_accept_all').length === 1 && menuSwitch().classList.contains('is-on'); }, 3000, 'switch on')
             .then(function () {
-              cardBtn('Accept all').click();
-              return until(function () { return calls('set_session_accept_all').length === 3 && !card(); }, 3000, 'card Accept all click');
-            })
-            .then(function () {
-              var last = calls('set_session_accept_all')[2][1];
-              check('card Accept all enables accept-all for the session and clears the card', last.key === picked.key && last.on === true && !card(), JSON.stringify(last));
+              check('active switch has aria-checked=true and mode chip turns alert-tinted', menuSwitch().getAttribute('aria-checked') === 'true' && modeChip().classList.contains('is-acceptall') && modeChip().textContent.trim() === 'Auto · Accepting all', modeChip().textContent);
+              var whoOn = modeChip().closest('.ca-composer-who');
+              check('active mode chip does not overflow its container', whoOn.scrollWidth <= whoOn.clientWidth + 1, whoOn.scrollWidth + ' vs ' + whoOn.clientWidth);
+              if (window.__accept_all_screenshot === 'menu-on') return;
+              if (window.__accept_all_screenshot === 'on') {
+                modeChip().click();
+                return until(function () { return !menuSwitch(); }, 3000, 'close mode menu');
+              }
+              menuSwitch().click();
+              return until(function () { return calls('set_session_accept_all').length === 2 && !menuSwitch().classList.contains('is-on'); }, 3000, 'switch off')
+                .then(function () {
+                  check('toggling off restores quiet mode chip', !modeChip().classList.contains('is-acceptall') && modeChip().textContent.trim() === 'Auto', modeChip().textContent);
+                  modeChip().click();
+                  return until(function () { return !menuSwitch(); }, 3000, 'close mode menu');
+                })
+                .then(function () {
+                  cardBtn('Accept all').click();
+                  return until(function () { return calls('set_session_accept_all').length === 3 && !card(); }, 3000, 'card Accept all click');
+                })
+                .then(function () {
+                  var last = calls('set_session_accept_all')[2][1];
+                  check('card Accept all enables accept-all for the session and clears the card', last.key === picked.key && last.on === true && !card(), JSON.stringify(last));
+                });
             });
         });
     })

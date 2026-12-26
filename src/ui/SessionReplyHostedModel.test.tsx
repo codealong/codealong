@@ -236,7 +236,7 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     }
   });
 
-  it('shows Accept all toggle beside mode on hosted sessions and toggles set_session_accept_all', async () => {
+  it('shows Accept all switch inside the mode dropdown on hosted sessions and toggles set_session_accept_all', async () => {
     const calls: Array<{ key: string; on: boolean }> = [];
     engine.answer('set_session_accept_all', (args: unknown) => {
       const a = args as { key: string; on: boolean };
@@ -261,17 +261,29 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     await settle();
     await settle();
 
-    const toggle = host.querySelector<HTMLButtonElement>('.ca-acceptall');
+    // No separate Accept all chip beside the mode menu.
+    expect(host.querySelector('.ca-acceptall')).toBeNull();
+    const modeChip = host.querySelector<HTMLButtonElement>('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip');
+    expect(modeChip).not.toBeNull();
+    expect(modeChip?.textContent?.trim()).toBe('Auto');
+    expect(modeChip?.classList.contains('is-acceptall')).toBe(false);
+
+    act(() => modeChip!.click());
+    await settle();
+
+    const toggle = host.querySelector<HTMLButtonElement>('.ca-modemenu .ca-picker-foot .ca-mode-acceptall');
     expect(toggle).not.toBeNull();
-    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
-    expect(toggle?.textContent?.trim()).toBe('Accept all');
+    expect(toggle?.getAttribute('role')).toBe('switch');
+    expect(toggle?.getAttribute('aria-checked')).toBe('false');
+    expect(toggle?.textContent).toContain('Accept all');
 
     act(() => toggle!.click());
     await settle();
     expect(calls).toEqual([{ key: s.key, on: true }]);
-    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle?.getAttribute('aria-checked')).toBe('true');
     expect(toggle?.classList.contains('is-on')).toBe(true);
-    expect(toggle?.textContent?.trim()).toBe('Accepting all');
+    expect(modeChip?.classList.contains('is-acceptall')).toBe(true);
+    expect(modeChip?.textContent?.trim()).toBe('Auto · Accepting all');
 
     act(() => toggle!.click());
     await settle();
@@ -279,13 +291,26 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
       { key: s.key, on: true },
       { key: s.key, on: false },
     ]);
-    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.getAttribute('aria-checked')).toBe('false');
+    expect(modeChip?.classList.contains('is-acceptall')).toBe(false);
+    expect(modeChip?.textContent?.trim()).toBe('Auto');
     unmount();
 
-    // Omitted for non-hosted sessions and asks-first bots.
+    // Falls back to the standalone footer toggle when a hosted session has no mode menu (e.g. unloaded).
+    const unloaded = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-unloaded', live: false, mode: undefined, modes: [] }), null);
+    await settle();
+    expect(unloaded.host.querySelector('.ca-acceptall')).not.toBeNull();
+    unloaded.unmount();
+
+    // Omitted from the mode dropdown (and footer) for non-hosted sessions and asks-first bots.
     const terminal = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-term', hosted: false }), { kind: 'type', pid: 1 });
     await settle();
     expect(terminal.host.querySelector('.ca-acceptall')).toBeNull();
+    const termChip = terminal.host.querySelector<HTMLButtonElement>('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip');
+    expect(termChip).not.toBeNull();
+    act(() => termChip!.click());
+    await settle();
+    expect(terminal.host.querySelector('.ca-mode-acceptall')).toBeNull();
     terminal.unmount();
 
     const asksBot = renderReply(
@@ -297,6 +322,11 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     );
     await settle();
     expect(asksBot.host.querySelector('.ca-acceptall')).toBeNull();
+    const botChip = asksBot.host.querySelector<HTMLButtonElement>('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip');
+    expect(botChip).not.toBeNull();
+    act(() => botChip!.click());
+    await settle();
+    expect(asksBot.host.querySelector('.ca-mode-acceptall')).toBeNull();
     asksBot.unmount();
   });
 });
