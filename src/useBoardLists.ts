@@ -279,7 +279,7 @@ export function useBoardLists(input: ListsInput) {
   const settledSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first);
   // In the order you're reading them in while your pointer moves over them (ui/heldOrder.ts), but
   // for what you chose to see and what you've done.
-  const sessionSecs = useHeldOrder(settledSecs, [sessionSort, sessionStarted, sessionGroup, board?.queue?.newest_first, current, query, filter, facets, cutoff, deviceFilter, helpersShown, sessionPins.set, ahead]);
+  const sessionSecs = useHeldOrder(settledSecs, [sessionSort, sessionStarted, sessionGroup, board?.queue?.newest_first, current, query, filter, facets, cutoff, deviceFilter, helpersShown, sessionPins.set, teammates.picked.join(), ahead]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
   const sessionPlace = placeBy(sessionGroup);

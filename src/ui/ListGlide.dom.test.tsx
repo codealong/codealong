@@ -15,6 +15,13 @@ describe('heldBy', () => {
     expect(heldBy(before, after, 200)).toBe(ROW);
   });
 
+  it('leaves the view where it is as the heading at its top is opened or folded', () => {
+    const folded = at('head', 'after', 'last');
+    const opened = new Map([['head', { top: 0, height: ROW }], ['new', { top: ROW, height: ROW }], ['after', { top: 5 * ROW, height: ROW }], ['last', { top: 6 * ROW, height: ROW }]]);
+    expect(heldBy(folded, opened, 400)).toBe(0);
+    expect(heldBy(opened, folded, 400)).toBe(0);
+  });
+
   it('doesn’t follow a row that left the view on its own', () => {
     const before = at('a', 'b', 'c');
     expect(heldBy(before, new Map([['a', { top: 900, height: ROW }], ['b', { top: 0, height: ROW }], ['c', { top: ROW, height: ROW }]]), 200)).toBe(-ROW);
