@@ -1523,10 +1523,10 @@ Antigravity `agy acp`, switching to Auto mid-turn takes effect for commands on t
 notes both when you pick it).
 
 Inside the mode dropdown, every session Codealong runs itself (except a bot set to ask before it
-changes anything) also has an **Accept all** switch at the bottom — and standard hosted tool-call
-approval cards offer an **Accept all** button beside Deny and Allow (when a hosted session has no
-mode dropdown, such as while unloaded, the toggle appears in the footer directly). Turning it on
-has Codealong answer tool-call permission prompts (`allow_once`) automatically on your behalf for
+changes anything) also has a **Dangerously accept all** switch at the bottom — and standard hosted
+tool-call approval cards offer an **Accept all** button beside Deny and Allow (when a hosted session
+has no mode dropdown, such as while unloaded, the toggle appears in the footer directly). Turning it
+on has Codealong answer tool-call permission prompts (`allow_once`) automatically on your behalf for
 that session, without changing the harness's own mode, and answers any waiting tool-call prompts
 right away; the mode chip turns into a red pill showing **Accepting all** (and it shows as a badge
 in Details and while its device is away). Plans, interactive questions, MCP sign-in links, and

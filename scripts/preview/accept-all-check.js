@@ -85,7 +85,14 @@
       modeChip().click();
       return until(function () { return menuSwitch(); }, 3000, 'Accept all switch inside mode menu')
         .then(function () {
-          check('mode dropdown foot shows Accept all switch starting off', menuSwitch().getAttribute('role') === 'switch' && menuSwitch().getAttribute('aria-checked') === 'false', menuSwitch().getAttribute('aria-checked'));
+          check(
+            'mode dropdown foot shows Dangerously accept all switch starting off',
+            menuSwitch().getAttribute('role') === 'switch' &&
+              menuSwitch().getAttribute('aria-checked') === 'false' &&
+              menuSwitch().textContent.indexOf('Dangerously accept all') !== -1 &&
+              menuSwitch().textContent.indexOf('Codealong automatically allows tool calls for this session.') !== -1,
+            menuSwitch().textContent,
+          );
           if (window.__accept_all_screenshot === 'menu-off') return;
           menuSwitch().click();
           return until(function () { return calls('set_session_accept_all').length === 1 && menuSwitch().classList.contains('is-on'); }, 3000, 'switch on')
