@@ -57,6 +57,39 @@ const START_SLACK_MS: i64 = 60_000;
 /// A look this long after the last means the Mac slept, or the scheduler just started.
 const WOKE_AFTER_MS: i64 = 60_000;
 
+/// Cached schedule/bot/run files for the 5 s scheduler loop, avoiding repeated multi-hundred-KB
+/// JSON reads on an idle Mac while re-reading immediately whenever a file's stamp changes.
+#[derive(Default)]
+struct Files {
+    schedules: crate::store::Cached<File>,
+    bots: crate::store::Cached<crate::bots::File>,
+    runs: crate::store::Cached<Runs>,
+    merged: Option<(Arc<File>, Arc<crate::bots::File>, Arc<File>)>,
+}
+
+impl Files {
+    fn schedules(&self) -> Result<Arc<File>> {
+        self.schedules.read(&path(), WHAT)
+    }
+
+    fn runs(&self) -> Result<Arc<Runs>> {
+        self.runs.read(&runs_path(), WHAT_RUNS)
+    }
+
+    fn all(&mut self) -> Result<Arc<File>> {
+        let sched = self.schedules()?;
+        let bots = self.bots.read(&crate::bots::path(), "a list of bots")?;
+        if let Some((s, b, merged)) = &self.merged {
+            if Arc::ptr_eq(s, &sched) && Arc::ptr_eq(b, &bots) {
+                return Ok(Arc::clone(merged));
+            }
+        }
+        let merged = Arc::new(crate::bots::with_bots((*sched).clone(), &bots));
+        self.merged = Some((sched, bots, Arc::clone(&merged)));
+        Ok(merged)
+    }
+}
+
 /// What's under way: a schedule with a run or a check going has nothing else started for it.
 #[derive(Default)]
 pub struct Scheduler {
@@ -67,6 +100,7 @@ pub struct Scheduler {
     last_tick: i64,
     /// When the Mac last woke, or the scheduler started.
     woke_at: i64,
+    files: Files,
 }
 
 /// What a plan goes by beyond the schedules and the board.
@@ -301,8 +335,8 @@ impl Scheduler {
         }
         self.last_tick = now;
         let Ok((_guard, busy)) = crate::bots::home::planning(&self.busy) else { return Vec::new() };
-        sync(&board.machines, now);
-        let (Ok(file), Ok(runs), Ok(cfg)) = (load_all(), load_runs(), crate::config::current()) else { return Vec::new() };
+        sync(&board.machines, now, &self.files);
+        let (Ok(file), Ok(runs), Ok(cfg)) = (self.files.all(), self.files.runs(), crate::config::current()) else { return Vec::new() };
         let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::holding, team };
         let (jobs, notes, noticed) = plan_in(&file, &runs, board, &busy, &cx, now, zone);
         for (id, due) in noticed {
@@ -640,11 +674,11 @@ fn hands_over(s: &Schedule) -> bool {
 /// latest notes of the ones that run on one of them: a copy that's newer, one that's new here, one
 /// that went; notes written elsewhere since this machine's were. What's changed here is left to the
 /// next feed to tell the others of.
-fn sync(others: &crate::shared::Machines, now: i64) {
+fn sync(others: &crate::shared::Machines, now: i64, files: &Files) {
     if others.others.is_empty() {
         return;
     }
-    let Ok(file) = load() else { return };
+    let Ok(file) = files.schedules() else { return };
     if machines::merged(&file, others, now).is_some() {
         // Under the lock, from the file as it is then; nothing to write is an error that writes nothing.
         let _ = change(|f| match machines::merged(f, others, now) {
@@ -671,7 +705,7 @@ fn sync(others: &crate::shared::Machines, now: i64) {
             }
         }
     }
-    let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return };
+    let (Ok(file), Ok(runs)) = (files.schedules(), files.runs()) else { return };
     for s in file.schedules.iter().filter(|s| s.notes && matches!(s.runs_on, RunsOn::One { .. })) {
         let path = folder(&s.id).join("notes.md");
         let kept = runs.of.get(&s.id).and_then(|t| t.notes.clone());

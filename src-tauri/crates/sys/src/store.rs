@@ -13,8 +13,8 @@ use std::io::Write;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Result};
 use serde::de::DeserializeOwned;
@@ -61,6 +61,97 @@ pub fn read<T: DeserializeOwned>(path: &Path, what: &str) -> Result<Option<T>> {
 /// memory and saves whole is read with `load_whole` instead.
 pub fn read_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Caches a parsed JSON file across polling ticks while its on-disk `FileStamp` stays unchanged.
+/// Only files whose modification time is at least `RACY_WINDOW` older than the read time are
+/// cached (git's racy-clean rule), so rapid same-tick overwrites on coarse-mtime filesystems are
+/// never served stale.
+pub struct Cached<T> {
+    slot: Mutex<Option<CachedEntry<T>>>,
+}
+
+struct CachedEntry<T> {
+    path: PathBuf,
+    stamp: crate::os::files::FileStamp,
+    value: Arc<T>,
+}
+
+const RACY_WINDOW: Duration = Duration::from_secs(2);
+
+impl<T> Default for Cached<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Cached<T> {
+    pub const fn new() -> Self {
+        Self { slot: Mutex::new(None) }
+    }
+
+    /// Reads and caches `path` (default when missing, error when unparseable), reusing the parsed
+    /// value while the file's `FileStamp` is unchanged.
+    pub fn read(&self, path: &Path, what: &str) -> Result<Arc<T>>
+    where
+        T: DeserializeOwned + Default,
+    {
+        self.read_at(path, what, SystemTime::now(), false)
+    }
+
+    /// Like `read`, returning the default instead of an error when `path` cannot be read or parsed
+    /// (never caching a failed parse).
+    pub fn read_or_default(&self, path: &Path) -> Arc<T>
+    where
+        T: DeserializeOwned + Default,
+    {
+        self.read_at(path, "", SystemTime::now(), true).unwrap_or_else(|_| Arc::new(T::default()))
+    }
+
+    fn read_at(&self, path: &Path, what: &str, now: SystemTime, lenient: bool) -> Result<Arc<T>>
+    where
+        T: DeserializeOwned + Default,
+    {
+        if let Some(current) = crate::os::files::stamp(path) {
+            let g = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = g.as_ref() {
+                if entry.path == path && entry.stamp == current {
+                    return Ok(Arc::clone(&entry.value));
+                }
+            }
+        }
+        let mut f = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return Ok(Arc::new(T::default()));
+            }
+            Err(_) if lenient => return Ok(Arc::new(T::default())),
+            Err(e) => bail!("Couldn't read {}: {e}", path.display()),
+        };
+        let file_stamp = crate::os::files::stamp_file(&f);
+        let mut text = String::new();
+        if let Err(e) = std::io::Read::read_to_string(&mut f, &mut text) {
+            if lenient {
+                return Ok(Arc::new(T::default()));
+            }
+            bail!("Couldn't read {}: {e}", path.display());
+        }
+        let value = match parse::<T>(path, what, &text) {
+            Ok(v) => v,
+            Err(_) if lenient => return Ok(Arc::new(T::default())),
+            Err(e) => return Err(e),
+        };
+        let arc = Arc::new(value);
+        if let Some(st) = file_stamp.filter(|s| s.modified.is_some_and(|m| now.duration_since(m).is_ok_and(|age| age >= RACY_WINDOW))) {
+            *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedEntry {
+                path: path.to_path_buf(),
+                stamp: st,
+                value: Arc::clone(&arc),
+            });
+        }
+        Ok(arc)
+    }
 }
 
 /// Moves `path` to `<path>.1` once it reaches `max_bytes`, keeping one old copy so a log file
@@ -462,6 +553,48 @@ mod tests {
         std::fs::write(&path, "new-entry-0123456789").unwrap();
         rotate_log(&path, 10);
         assert_eq!(std::fs::read_to_string(&rotated).unwrap(), "new-entry-0123456789");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cached_reuses_settled_file_and_invalidates_on_change_or_racy_write() {
+        let dir = test_dir("store-cached");
+        let path = dir.join("items.json");
+        let cache: Cached<Vec<String>> = Cached::new();
+
+        // Missing file returns default without poisoning the cache.
+        assert!(cache.read(&path, "a list").unwrap().is_empty());
+
+        // Freshly written file (< RACY_WINDOW old) is NOT cached, so a same-tick overwrite is seen.
+        std::fs::write(&path, r#"["aaa"]"#).unwrap();
+        let a = cache.read(&path, "a list").unwrap();
+        assert_eq!(*a, ["aaa"]);
+        std::fs::write(&path, r#"["bbb"]"#).unwrap();
+        let b = cache.read(&path, "a list").unwrap();
+        assert_eq!(*b, ["bbb"]);
+
+        // Once older than RACY_WINDOW, repeated reads reuse the exact Arc without re-parsing.
+        let past = SystemTime::now() - Duration::from_secs(10);
+        crate::os::files::set_modified(&path, past).unwrap();
+        let first = cache.read(&path, "a list").unwrap();
+        let second = cache.read(&path, "a list").unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "settled unchanged file must hit cache");
+
+        // Replacing the file via atomic store::save invalidates immediately.
+        save(&path, &vec!["ccc".to_string()]).unwrap();
+        let third = cache.read(&path, "a list").unwrap();
+        assert_eq!(*third, ["ccc"]);
+        assert!(!Arc::ptr_eq(&first, &third));
+
+        // Corrupt JSON is never cached even in lenient mode.
+        std::fs::write(&path, "[").unwrap();
+        crate::os::files::set_modified(&path, past).unwrap();
+        assert!(cache.read(&path, "a list").is_err());
+        assert!(cache.read_or_default(&path).is_empty());
+        std::fs::write(&path, r#"["ddd"]"#).unwrap();
+        crate::os::files::set_modified(&path, past).unwrap();
+        assert_eq!(*cache.read_or_default(&path), ["ddd"]);
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
