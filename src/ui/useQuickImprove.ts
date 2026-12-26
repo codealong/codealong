@@ -102,6 +102,7 @@ export function useQuickImprove(args: QuickImproveArgs) {
   const improveFollowed = useRef(false);
   const remoteSourceId = board && !board.loading && !board.improve?.source ? (remoteSource?.id ?? null) : null;
   const remoteSourceProject = remoteSource?.project ?? null;
+  const improveProject = improve ? (board?.improve?.project ?? (remoteSourceId ? remoteSourceProject : null)) : null;
   const setLaneIdNow = useLatest(setLaneId);
   const setDeviceNow = useLatest(setDevice);
   const setProjectNow = useLatest(setProject);
@@ -136,6 +137,7 @@ export function useQuickImprove(args: QuickImproveArgs) {
     improveNow,
     setDevAsk,
     improveFollowed,
+    improveProject,
     shots,
     withShots,
     improveNote,

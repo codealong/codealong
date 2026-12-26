@@ -4,9 +4,9 @@
 // (including stand-in and linked bots) at the top of Send to, and finding stand-in bots in
 // search. Kept free of React so the rules have tests.
 
-import { deviceLabel, shortOf } from './devices';
+import { deviceLabel, replyUnavailable, shortOf } from './devices';
 import { ALL_PROJECTS, CHATS, hasWords, queryWords, titleMarks, type PrRow, type SessionRow, type TodoRow } from './quick';
-import type { MoreRow, Row, SendToRow, SuggestRow } from './quickRows';
+import { COMPOSE, type MoreRow, type Row, type SendToRow, type SuggestRow } from './quickRows';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session } from './types';
 
 /** A bot row in the quick panel: the project's default hand-off target (`handoff`), a target in
@@ -78,22 +78,31 @@ export function botSession(bot: Pick<BotItem, 'session'>, lanes: readonly Lane[]
   return null;
 }
 
-/** Resolves a project's configured `default_bot` (stored as a bare id) against all reachable local
- *  and online linked bots. In `All projects` / `General chat`, returns null unless `fallbackProject`
- *  names a concrete project (such as Improve Codealong's project). */
+/** Whether this window can send a message to `bot`: always true locally, and on a linked Mac only
+ *  when it is online, supports bot delegation, and has remote control enabled (`devices.ts`). */
+export function canSendBot(bot: Pick<BotItem, 'id'>, devices: DevicesView | null | undefined): boolean {
+  const short = shortOf(bot.id);
+  if (!short) return true;
+  const dev = botDevice(bot, devices);
+  return !!dev && !replyUnavailable(dev, true);
+}
+
+/** Resolves a project's configured `default_bot` (stored as a bare id) against sendable local and
+ *  linked bots. Returns null for `All projects` / `General chat`, or when the bot's linked Mac
+ *  does not accept remote bot sends. */
 export function projectDefaultBot(
   board: Pick<Board, 'projects' | 'bots'> | null | undefined,
   devices: DevicesView | null | undefined,
-  project: string,
+  project: string | null | undefined,
   fallbackProject?: string | null,
 ): BotItem | null {
   if (!board) return null;
-  const target = project !== ALL_PROJECTS && project !== CHATS ? project : (fallbackProject ?? null);
+  const target = project && project !== ALL_PROJECTS && project !== CHATS ? project : (fallbackProject ?? null);
   if (!target || target === ALL_PROJECTS || target === CHATS) return null;
   const configured = board.projects.find((p) => p.name === target)?.defaultBot;
   if (!configured) return null;
   const want = bareBotId(configured);
-  return availableBots(board, devices).find((b) => bareBotId(b.id) === want) ?? null;
+  return availableBots(board, devices).find((b) => bareBotId(b.id) === want && canSendBot(b, devices)) ?? null;
 }
 
 /** How many items are currently ahead of a new message sent to `bot`: queued messages/triggers plus
@@ -172,7 +181,7 @@ export function sendBotTargets(
   picks: readonly RoutePick[] = [],
   fallbackProject?: string | null,
 ): BotRow[] {
-  const bots = availableBots(board, devices);
+  const bots = availableBots(board, devices).filter((b) => canSendBot(b, devices));
   if (bots.length === 0) return [];
   const defaultBot = projectDefaultBot(board, devices, project, fallbackProject);
   const defaultBare = defaultBot ? bareBotId(defaultBot.id) : null;
@@ -326,17 +335,40 @@ export function composePromptRows(args: PromptRowsArgs): { rows: Row[]; handOffL
   const matched = suggested.find(sameBot);
   const restSuggested = matched ? suggested.filter((r) => !sameBot(r)) : suggested;
   const handOff = handOffRow(defaultBot, allLanes, devices, { p: matched?.s.p, shots: improveShots });
-  // If Jev explicitly matched a *different* session at #1 above start, keep that session first and
-  // place the default bot right after Suggested; otherwise Hand to <Bot> leads immediately for ⏎.
-  const otherSessionLeads = !asSearch && (restSuggested[0]?.s.kind === 'send' || restSuggested[0]?.s.kind === 'open');
-  const top: Row[] = otherSessionLeads
+  // Decide whether another session leads from the original top suggestion before deduplication,
+  // so when Jev ranks the default bot #1 ahead of a runner-up session the bot keeps ⏎.
+  const top = suggested[0];
+  const otherSessionLeads = !asSearch && !!top && !sameBot(top) && (top.s.kind === 'send' || top.s.kind === 'open');
+  const topRows: Row[] = otherSessionLeads
     ? [...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : []), handOff]
     : [handOff, ...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : [])];
   return {
-    rows: [...top, ...found, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs],
+    rows: [...topRows, ...found, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs],
     handOffLeads: !asSearch && !otherSessionLeads,
     handOffKey: handOff.key,
   };
+}
+
+/** Resolves the active row key in the quick panel: explicit keyboard/pointer selection first,
+ *  then an explicit Runs-in app start (`appLeads`) or leading native start row (`COMPOSE`), then
+ *  the first search match (never falling back to `handOffKey` on an empty search), else `keys[0]`. */
+export function quickActiveKey(args: {
+  activeKey: string | null;
+  keys: readonly string[];
+  asSearch: boolean;
+  inSendTo: boolean;
+  handOffKey: string | null;
+  handOffLeads: boolean;
+  startLeads: boolean;
+  appLeads: boolean;
+}): string {
+  const { activeKey, keys, asSearch, inSendTo, handOffKey, handOffLeads, startLeads, appLeads } = args;
+  if (activeKey && keys.includes(activeKey)) return activeKey;
+  if (!inSendTo && (appLeads || (!handOffLeads && startLeads))) return COMPOSE;
+  if (asSearch && !inSendTo) {
+    return keys.find((k) => k !== 'sendto' && k !== COMPOSE && k !== handOffKey) ?? keys.find((k) => k !== handOffKey) ?? keys[0];
+  }
+  return keys[0];
 }
 
 /** Filters out sessions that belong to bots already listed in Send to's top Bots group so the same
