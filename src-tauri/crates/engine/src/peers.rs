@@ -2456,7 +2456,7 @@ mod tests {
         assert_eq!(mac.peers.knows(&short, peerproto::HEARS), Some(true));
         assert!(phone.takes_ears(&there) && mac.peers.watches(&short));
         // What it asks says which phone it is, for the Mac to hear with that one.
-        phone.listen(&there, "claude:claude:s2", Some(json!({ "mic": true, "role": "talk" }))).unwrap();
+        phone.listen(&there, "claude:claude:s2", json!({ "mic": true, "role": "talk" })).unwrap();
         let (method, asks) = mac.asked.lock().unwrap().last().cloned().unwrap();
         let asks = &asks["params"];
         assert_eq!((method.as_str(), &asks["device"], &asks["on"], &asks["ask"]["role"]), ("session-listen", &json!(short), &json!(true), &json!("talk")));
@@ -2466,7 +2466,7 @@ mod tests {
         start("l-1", "claude:claude:s2").unwrap();
         assert_eq!(asked.recv().unwrap(), EarAsk::Start { listening: "l-1".into(), key: "claude:claude:s2".into(), hints: vec!["Kestrel".into()] });
         assert!(start("l-no", "claude:claude:s3").unwrap_err().contains("only when it's asked to there"));
-        phone.listen(&there, "claude:claude:s3", Some(json!({ "mic": true, "role": "notes" }))).unwrap();
+        phone.listen(&there, "claude:claude:s3", json!({ "mic": true, "role": "notes" })).unwrap();
         assert!(start("l-no", "claude:claude:s3").unwrap_err().contains("microphone is turned off"));
 
         // What it hears comes to the listening as a Mac's would, and it's told where that stands.
@@ -2480,6 +2480,11 @@ mod tests {
         until("where it stands", || phone.listenings(&there).first().is_some_and(|l| (l.session.as_str(), &l.glance["cue"]) == ("claude:claude:s2", &json!("Ask about the date"))));
         mac.peers.ears(&short, Ears::Glance { listening: "l-1".into(), session: "claude:claude:s2".into(), glance: None });
         until("its end", || phone.listenings(&there).is_empty());
+        // Ending one names it, since its session can have begun another since.
+        phone.end_listening(&there, "claude:claude:s2", "l-1").unwrap();
+        let (_, asks) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((&asks["params"]["on"], &asks["params"]["listening"]), (&json!(false), &json!("l-1")));
+        assert!(!phone.heard(&there, "l-1", vec![serde_json::to_value(&said).unwrap()]), "nothing more is heard for it");
         mac.peers.ask(&short, "ear-stop", json!({ "listening": "l-1", "done": true }), Duration::from_secs(5)).unwrap();
         assert_eq!(asked.recv().unwrap(), EarAsk::Stop { listening: "l-1".into(), done: true });
 

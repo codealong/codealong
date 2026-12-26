@@ -343,7 +343,7 @@ pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Listen = c.read()?;
     let key = c.session()?;
     let ear = ear_of(c.from, &p, crate::farear::is_phone)?;
-    let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key) }.map_err(words)?;
+    let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key, &p.listening) }.map_err(words)?;
     // Done with as it ended (`listen::stop`), so its session was never told to finish up.
     if !p.on && listening.done && crate::meetings::stray(&listening) {
         crate::meetings::put_away(engine, &listening);
