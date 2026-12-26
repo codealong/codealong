@@ -12,6 +12,7 @@ import './tauri';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach } from 'vitest';
+import { forgetKept } from '../keptThreads';
 import { parseChord, platform, platformChord, setPlatform } from '../platform';
 
 export { act } from 'react';
@@ -139,12 +140,14 @@ export function press(chord: string): KeyboardEvent {
   return type(keyOf(chord));
 }
 
-// Each test starts on an empty page that remembers nothing (stored.ts), on the platform the page
+// Each test starts on an empty page that remembers nothing (stored.ts), the conversations it showed
+// among it (keptThreads.ts), on the platform the page
 // says it is, with nothing mounted.
 afterEach(() => {
   for (const root of roots) act(() => root.unmount());
   roots.clear();
   document.body.replaceChildren();
+  forgetKept();
   window.localStorage.clear();
   setPlatform(null);
 });
