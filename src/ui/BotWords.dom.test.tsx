@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import { botAddress } from '../botConversation';
-import { forgetKept } from '../keptThreads';
 import * as fx from '../testing/fixtures';
 import { BOT_SAID, type BotEntry, type BotItem, type DeviceView, type FileAt, type TranscriptItem } from '../types';
 import { BotAskOver } from './BotAsk';
@@ -35,8 +34,6 @@ let root: Root | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
-  // Each case's conversation is another.
-  forgetKept();
 });
 
 async function show(node: ReactNode): Promise<HTMLElement> {
