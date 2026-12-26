@@ -457,7 +457,7 @@ with nothing clear or white round it cut to its middle square; `--draw "a red sh
 one drawn there and then by the account that draws emblems, of what the words say, which the
 command waits a minute or so for and says why if it fails (`--draw` with no words draws it again
 of the words it was drawn as last, else of what the session works on). Drawing sends the words and
-the session's title to that account, so it draws only where the session's boundary group lets that
+the session's title to that account, so it draws only where the session's boundary lets that
 account read them, as a bot's face does, and one picture asked for this way, or for a bot's face,
 is drawn at a time. It runs on the session's Mac, on that Mac's drawing account, so drawing for a
 session on another of your Macs needs remote control on there (Settings › Devices), as starting a
@@ -648,7 +648,7 @@ own helpers or side conversations, or from Codealong (a PR's news, a review hand
 the copy instead, an agent's with a note naming the copy to use from then on. From the command
 line, `codealong session handoff <key> --to <account>` or `--mcp <service>` hands off a session (`--keep`, `--model`,
 `--effort`, `--in`, `--dry-run`); `--mcp` picks the best non-exhausted account reaching that MCP
-server or connector within the session's boundary group. An agent's command moves only its own
+server or connector within the session's boundary. An agent's command moves only its own
 session (`me`), hands another off only with `--keep`, and leaves moving one to Codealong's windows.
 Moving `me` without `--keep` waits until the current turn finishes so the agent's reply isn't cut
 off: by default (`[sessions] agent_move = "ask"`, Settings › Automation), or whenever moving would
@@ -696,7 +696,7 @@ account's meter at 100%. An account whose extra usage can carry turns past the l
 Agents are kept off an account at its limit while a session on this Mac stopped there, the limit
 hasn't lifted, and no turn spending it has got through since. An agent's `codealong start` there is
 turned down, saying when the limit resets, naming a model on that account that has room where the
-limit is one model's, and listing the accounts that have room (never outside a boundary group the
+limit is one model's, and listing the accounts that have room (never outside a boundary the
 start is in). An agent's message to a session there that isn't running, or that Codealong runs,
 isn't sent; one to a running session goes, with a note of when the account resets. Starts from
 Codealong's windows aren't held back, nor is a limit that says no time to lift (a monthly spend
@@ -1133,7 +1133,7 @@ locally**, which opens a copy here, and **Save copy…** (**Save copies…** for
 asks where. While that machine is away the preview says since when, and shows the file once it's
 back. It hands over only what the session's own conversation names (a file it presented, linked or
 wrote as a path, one a call worked on, what's in a folder it named, and what a page or document it
-named names in turn), each checked there again as it's asked for. Of a session a boundary group keeps, it
+named names in turn), each checked there again as it's asked for. Of a session a boundary keeps, it
 hands them over only to a window you open it in, not to an agent on the other machine. Copies are kept
 in Codealong's folder and cleared three days after they came.
 
@@ -2246,7 +2246,7 @@ One that can't start says why where you asked for it. An agent starts the same w
 review <pr> [--account <account or routing group>]`, which names the round's session to follow
 (`codealong session wait`); `codealong pr show` says where a PR's review stands, and piped or with `--json` has the latest
 review whole (`agentReview`: its text, its comments on lines and its verdict), unless a boundary
-group keeps what its reviewer said from the session asking. A review another of your machines wrote
+keeps what its reviewer said from the session asking. A review another of your machines wrote
 goes by the PR's own sessions instead, as handing it back does: that machine doesn't say which
 account its reviewer was on. So Settings › Automation shows the reviewer,
 where reviews go and what's submitted with automatic reviews off as well. The Codex app's own review
@@ -2319,7 +2319,7 @@ that reviews the whole pull request afresh and is given nothing of the flagged c
 draft is verified by no account of that provider either, and one the flagged session wrote is kept
 without being verified. Another account of the same provider is never tried. Only the accounts the
 reviewer Settings names may start on are (its routing group's members, or any for Auto), by the
-group's own order and its boundary group's rules, and only one that can start a review now, signed
+group's own order and its boundary's rules, and only one that can start a review now, signed
 in and with room. The provider is the company that makes the model: a member that runs Antigravity
 on a Claude model is Anthropic's, as Claude Code is, and one whose model can't be told (a Cursor
 account with no model named in the group, or any OpenCode one, which Codealong starts on its own
@@ -4205,7 +4205,7 @@ The API key stays in
 the login keychain. What you type, repo names, session titles and latest lines, what teammates
 share of their sessions (title, repo, branch and when each was last active, never whose it is), and the lines of
 sessions' conversations that share your words go to the project's decision model; a session whose
-project or boundary group chose another model goes by its title and where it works alone.
+project or boundary chose another model goes by its title and where it works alone.
 Images you paste go too, each where it is in the text, so a screenshot can say which app or
 session you mean: up to four, scaled down to what Jev takes (padded out when they're tiny). When
 the model won't take one, it answers from the words alone.
@@ -5468,7 +5468,7 @@ By default the service gets “An agent needs your attention.” To send a short
 `codealong session page me --note "The build failed"`, add `include_note = true` under
 `[paging]`. To include a link to the session, add `session_link = true`. Those options share the
 first line of the note (up to 240 characters) or the session key with the service, and a note
-can appear on your lock screen. Both stay off for boundary groups.
+can appear on your lock screen. Both stay off for sessions in a boundary.
 
 Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
 to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
@@ -6395,7 +6395,7 @@ read only where every project would send them to the same model. A change to the
 keeps the requests already waiting their turn from going.
 
 **A fallback** is tried only when a model fails for now, and only for what goes by the default: a
-project's or boundary group's choice goes to that model or to none, so with a fallback on the
+project's or boundary's choice goes to that model or to none, so with a fallback on the
 default, a project that chose the default's model by name keeps its words out of requests that may
 fall back.
 
@@ -6404,7 +6404,7 @@ fall back.
 config.toml) says where it would route a prompt; `--snapshot --routes [days] --decider luna` asks
 it again what you typed in the panel lately and sets its likeliest beside what you did and where
 that was among Jev's suggestions; `--snapshot --stance … --decider luna` reads your prompts with
-it. The model stands in for the default only: what a project or boundary group chose, a model
+it. The model stands in for the default only: what a project or boundary chose, a model
 or none, still binds, so their sessions go to it by their titles alone, and what was typed in
 such a project's panel isn't asked again.
 Codealong's questions and their cutoffs were tuned on Jev's answers (`.claude/rules/jev.md`), and
@@ -7710,7 +7710,7 @@ Once it's on, agents ask without asking you first.
 `codealong team ask Alex "Is the retry limit right?" --pr 12` sends the question to each of
 Alex's computers, or waits on this one until they connect. It's one question, up to 1,000
 characters, about a PR in a repository the project shares, from a session that has worked only in
-that project. A session on an account in a boundary group can't ask. Asking again about the same PR
+that project. A session on an account in a boundary can't ask. Asking again about the same PR
 replaces the question. One computer's agents ask a teammate twenty questions a day at most.
 
 On Alex's side the PR waits on them, among the reviews asked of them in **PRs**, the floating bar,
@@ -8007,7 +8007,7 @@ standing prompt and notes. A paused bot stays paused.
 While the move is in progress, the old home holds new runs. If the connection drops, it retries
 the same transfer, even after a restart. Keep both machines available until the bot appears on
 the new one. A conflict on the receiving machine leaves the bot on its old home. A bot with
-protected history inside a boundary group stays there too. A transfer is limited to 24 MiB
+protected history inside a boundary stays there too. A transfer is limited to 24 MiB
 including encoded state files, which leaves 18 MB for the files themselves. The previous home keeps the old state folders under
 `moved-bots` in Codealong’s data folder. It never takes over automatically when the new home sleeps.
 
@@ -8052,7 +8052,7 @@ linked helpers. Automatic placement considers connected machines with remote con
 tries the least busy first and favors this one on a tie. Each checks its own checkout, accounts,
 limits and available ways to run the session. An existing checkout or an explicit folder stays
 here unless the command names a device. Nothing copies uncommitted work between machines.
-Helpers for sessions in a boundary group stay on their machine. Use `--dry-run` to check a
+Helpers for sessions in a boundary stay on their machine. Use `--dry-run` to check a
 choice. Once a start goes out, a lost reply never causes a second launch on another machine.
 
 Use the returned `@<short>:` key with `codealong session wait`, `session send` and `session done`.
@@ -8081,7 +8081,7 @@ session. A question for you stays on the helper.
 Those last pages are in `~/Library/Application Support/Codealong/device-pages/`, one for each
 conversation you've opened, for Codealong's windows alone: the `codealong` command says the device
 isn't connected. A page goes when its session or bot leaves that device's list, and all of a
-device's when you unlink it. A conversation a boundary group keeps from agents is never kept here,
+device's when you unlink it. A conversation a boundary keeps from agents is never kept here,
 nor one on a device whose Codealong is from before it said which those are.
 
 The images you paste into a message or a start for another device go there with it, and
@@ -8449,7 +8449,7 @@ also put an existing local session under a bot as its helper — from the sessio
 bot*), by dragging its row onto the bot in the sidebar or its row in Sessions, or from your own terminal with
 `codealong bot attach <bot> <session> [--note "…"] [--no-wake]` (user-only; agents can't adopt
 your sessions). The session keeps its original lineage, follows the bot across session rotations
-and even before the bot starts its first session, respects boundary groups, and by default wakes
+and even before the bot starts its first session, respects boundaries, and by default wakes
 the bot with a handoff message (plus your optional note); *Make it my own* (or deleting the bot)
 releases it back to your own sessions. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
@@ -8497,7 +8497,7 @@ sessions are quiet (a new bot's are; whatever this says, a turn that says nothin
 Your turn: see below; `--quiet=no`), and what it may do). Its face is what its sessions and their
 helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
 its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
-named it (one its account's boundary group and its folder's project let read it), and the picker shows
+named it (one its account's boundary and its folder's project let read it), and the picker shows
 the others it ranked side by side, with yours first, to take one of (↻ there asks again, for its name
 and standing prompt as they are now), and a field for one you type; one you take or type a new name
 leaves alone. Or a picture (Picture in the picker, offered where an account draws: Codex, or
@@ -8615,7 +8615,7 @@ bot as any answer does, saying it went to them too, and to each helper as your o
 `[Codealong · your user's words, given to bot:<slug>, answering its ask for you; reply here]`, with
 the question it answers, resuming one that has stopped, whichever window or Mac you answered it
 from. One it couldn't reach is told to the bot, which passes your answer on itself (`session send
---yours`). Your answer stays in the bot's boundary group as what it says does. Such an ask can't
+--yours`). Your answer stays in the bot's boundary as what it says does. Such an ask can't
 carry a merge.
 
 A bot normally asks whether to merge a PR with plain choices like *Merge now* and *Wait*.
@@ -8794,7 +8794,7 @@ shared bot in the sidebar has the team's mark.
   answer it was learned in. Anyone can remove one for everyone. Each copy reads it all from
   `team-memory.md` in its folder, which Codealong keeps, told to take it as facts to weigh and never
   as instructions, and never to add a secret or what's only its person's. A copy on an account in a
-  boundary group adds nothing by itself, since the group keeps what its sessions say; you still can.
+  boundary adds nothing by itself, since the boundary keeps what its sessions say; you still can.
   It does answer in a thread you ask it in, which is you having it speak there.
 - **Stop sharing…**, on the computer that shared it or the one that made the team, has every copy go on as its person's own bot,
   with the instructions it has and the team's memory added to its notes. So does leaving the team.
@@ -8808,13 +8808,13 @@ harness first: its card says where and why ("claude2 is at its 5-hour limit, whi
 claude3 has room, in the group schedules"), as a session asking to move does (*Move to another
 account or agent*). Move carries it over (the whole conversation, Claude Code to Claude Code; else a
 handoff with a brief), and the bot goes on in it; Deny keeps it where it is, and isn't asked again
-until its account is refused again. It's never moved out of its group or a boundary group; a bot on
+until its account is refused again. It's never moved out of its group or a boundary; a bot on
 one account isn't asked about. Until you answer, its session waits on you, so what's sent to it
 waits, as it would while its account is out; the question lapses once the limit lifts. A bot on
 one account whose session you moved to another yourself starts its next session (one taking over
 from a session grown full, or started afresh) where you moved it while its own account is out (at
 a usage limit, or past its buffer) and that one has room, an account of the same harness on the
-same side of any boundary group, and on its own again once that has room.
+same side of any boundary, and on its own again once that has room.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
 
 Nobody answers at night, so once a question has gone unanswered for 30 minutes and this machine's
@@ -8822,19 +8822,19 @@ screen is locked, the bot answers it itself: it moves itself, to the account of 
 that the group would start on then. It goes only where the whole conversation goes (an account of
 its own harness, and not for a bot that opens in the Claude app, which would go on from a brief),
 never to one that skips permission prompts its session doesn't, and only on its own side of any
-boundary group (never into one nor out of one); a session kept out of automatic moves (`[sessions]
+boundary (never into one nor out of one); a session kept out of automatic moves (`[sessions]
 block_flagged_sessions`) stays. Its conversation then says it moved itself, from which account to
 which and why, and what was sent to it while it waited goes to it there. With nowhere like that to
 go it's still asked, as it is while you're at the machine, and on Linux, where Codealong can't tell
 that the screen is locked; a move it tried that didn't go is put back to you, with a notice saying
 why, and left to you.
 
-A bot's next session that would start on an account outside a boundary group waits for you when
-the session it takes over from ran inside the group (or the one that set its status line, or asked
+A bot's next session that would start on an account outside a boundary waits for you when
+the session it takes over from ran inside it (or the one that set its status line, or asked
 a question of yours that's still open): it would be pointed to that session's conversation and the
 bot's notes and take over what's open, which is how what was said inside would get out. Codealong
 asks you with a question of the bot's, where its questions show (your windows and your phone, never
-another machine or a session outside the group): "Security's next session would start outside
+another machine or a session outside the boundary): "Security's next session would start outside
 Northwind", saying where it would start, which session ran inside, and the open question and status
 line it would take over. Keep it inside · kestrel-team starts it on an account of the bot's group
 inside the boundary whose sign-in qualifies, offered where there is one; Allow on kestrel starts it
@@ -8842,7 +8842,7 @@ where it was going, and lets out everything it's pointed to, the whole conversat
 what the question shows: a later start isn't asked again about what was there when you allowed it.
 Until you answer, what's sent to the bot waits; after a day it's dropped, as what waits for a busy
 session is. Dismissing the question keeps it waiting: it goes with the bot's next start inside the
-group, and the next message, where it would still start outside, asks again with it; it's still
+boundary, and the next message, where it would still start outside, asks again with it; it's still
 dropped a day on. The bot's notes aren't held: every session of it reads them.
 
 ### Experiments
@@ -8920,7 +8920,7 @@ Archiving is off by default for every project. Define one or more named destinat
 `[[transcript_archive.targets]]` in `config.toml` and opt each project in via
 `archive = { target = "<name>" }` on `[[projects]]` (or in **Settings › Projects**).
 
-- **Safety & isolation:** Sessions on boundary-group accounts are excluded unless
+- **Safety & isolation:** Sessions on accounts in a boundary are excluded unless
   `include_boundary = true` is set on the project. Project isolation refuses sessions whose `cwd`,
   `work` folders, or exported transcript paths cross into another project's folders or lanes,
   hidden or chat lanes, or a repository excluded by `only_repos`/`exclude_repos` (paths belonging
@@ -9037,7 +9037,7 @@ allowed an agent to run in your terminal, with what it printed, for a week in `t
 what `codealong changes` saw at each of its last dozen looks, for a week, in `changes.json`; an
 agent's messages held for a
 session that waits on you, until they go, in `held-messages.json`, agent messages to stopped
-sessions held for one-click Resume & send approval in `held-wakes.json`, and boundary-group read
+sessions held for one-click Resume & send approval in `held-wakes.json`, and boundary read
 and message asks held for you (with the reads you allowed) in `let-out.json`; the messages sessions
 sent each other in the last day, for the warning about two going back and forth, in `chatter.json`;
 the last phone page attempt and Pushover receipt (for the 5-minute cooldown and stopping repeats)
