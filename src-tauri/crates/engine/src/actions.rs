@@ -453,7 +453,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_MODEL, here: switch_model, ..ANY },
     Request { name: api::SESSION_EFFORT, here: switch_effort, ..ANY },
     Request { name: api::SESSION_MODE, here: switch_mode, command: mode_is_its_users, ..ANY },
-    Request { name: api::SESSION_ACCEPT_ALL, here: set_accept_all, command: accept_all_is_its_users, ..ANY },
+    Request { name: api::SESSION_ACCEPT_ALL, here: set_accept_all, command: accept_all_is_its_users, knows: mac_accept_all, ..ANY },
     // A fork into a terminal opens one, and closing one ends it: both need someone at that Mac.
     Request { name: FORK_TERMINAL, only_here: Some("Fork it on the machine it runs on."), here: fork_terminal, ..ANY },
     // A move opens a terminal too, and closes the session's own. Which account a conversation
@@ -610,10 +610,14 @@ fn mode_is_its_users(_: &Value) -> Result<(), String> {
     Err("A session's mode is its user's to switch, in Codealong or where the session runs.".into())
 }
 
+/// Refusal when something other than Codealong's windows tries to toggle Accept all: shared by
+/// `command` (`accept_all_is_its_users`), `elsewhere`, and `calls.rs` `app_only`.
+pub(crate) const ACCEPT_ALL_IS_ITS_USERS: &str = "Accept all is its user's to turn on or off, in Codealong's windows.";
+
 /// The command never toggles Codealong's auto-acceptance of permission prompts: an agent may have
 /// typed it, and letting a session run without asking is its user's to choose.
 fn accept_all_is_its_users(_: &Value) -> Result<(), String> {
-    Err("Accept all is its user's to turn on or off, in Codealong's windows.".into())
+    Err(ACCEPT_ALL_IS_ITS_USERS.into())
 }
 
 /// The command never turns on the microphone or hears what the Mac plays: an agent may have typed
@@ -663,6 +667,12 @@ fn from_a_mac(_: &Value) -> Option<(&'static str, &'static str)> {
 /// runs them only at its own windows or from a phone.
 fn mac_run(_: &Value) -> Option<(&'static str, &'static str)> {
     Some((codealong_peer::proto::MAC_RUN, "to run commands there from here."))
+}
+
+/// What a Mac must say to toggle Accept all for its sessions from here (`SESSION_ACCEPT_ALL`):
+/// one from before doesn't know the request and would pass on what an agent there asked.
+fn mac_accept_all(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::MAC_ACCEPT_ALL, "to toggle Accept all there from here."))
 }
 
 /// Allowing a `Run in your terminal` prompt on another Mac needs `proto::MAC_RUN`; denying one and
@@ -980,6 +990,11 @@ fn elsewhere(req: &Request, from: &From) -> Result<(), String> {
     // The command is turned down before this (`run_is_yours`).
     if req.name == api::SESSION_RUN && !matches!(from, From::Here) {
         return Err("Run it in Codealong, or on the machine the session runs on.".into());
+    }
+    // Accept all is toggled on another Mac only from this Mac's windows: you (`MAC_ACCEPT_ALL`).
+    // The command is turned down before this (`accept_all_is_its_users`).
+    if req.name == api::SESSION_ACCEPT_ALL && !matches!(from, From::Here) {
+        return Err(ACCEPT_ALL_IS_ITS_USERS.into());
     }
     // It types into a terminal of its, opens, sizes or closes one only for this Mac's windows: you
     // (actions/terminals.rs). The command is turned down before this (`terminal_is_yours`).
@@ -1822,6 +1837,7 @@ mod tests {
         // `knows` requires `MAC_RUN` for `SESSION_RUN` and terminal-run `allow`, not for `deny` or
         // normal tool approvals.
         assert_eq!((find(api::SESSION_RUN).unwrap().knows)(&run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
+        assert_eq!((find(api::SESSION_ACCEPT_ALL).unwrap().knows)(&json!({ "on": true })).map(|(k, _)| k), Some(codealong_peer::proto::MAC_ACCEPT_ALL));
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&allow_run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "run-123", "answer": "deny" })), None);
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "tool-1", "answer": "allow" })), None);

@@ -54,13 +54,16 @@ fn settings(home: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(super::cli_settings(home)?).ok()?).ok()
 }
 
-/// Whether the command line's `settings.json` puts its default mode in `always-proceed` with no
-/// saved non-default `agentMode` overriding it.
-fn skips_in_default_mode(home: &Path) -> bool {
-    let Some(v) = settings(home) else { return false };
+fn skips_in_default_settings(v: &Value) -> bool {
     let perm = v.get("toolPermission").and_then(Value::as_str) == Some("always-proceed");
     let agent_mode = v.get("agentMode").and_then(Value::as_str).unwrap_or("");
     perm && (agent_mode.is_empty() || agent_mode == "default")
+}
+
+/// Whether the command line's `settings.json` puts its default mode in `always-proceed` with no
+/// saved non-default `agentMode` overriding it.
+fn skips_in_default_mode(home: &Path) -> bool {
+    settings(home).is_some_and(|v| skips_in_default_settings(&v))
 }
 
 /// Effective permission verdict for an Antigravity session in ACP `default` mode, matching
@@ -93,11 +96,14 @@ pub(super) fn auto_allows(home: &Path, mode: Option<&str>, call: &Value) -> bool
 /// `Strict`, `Proceed in sandbox`, or `Request review`) and `auto` notes when `toolPermission`
 /// (`always-proceed` or `strict`) causes `agy acp` to ignore Auto mode (`autoModeInEffect`).
 pub(super) fn acp_mode(home: &Path, id: &str) -> Option<crate::model::SessionMode> {
+    if !matches!(id, "default" | "auto") {
+        return None;
+    }
     let v = settings(home)?;
     let perm = v.get("toolPermission").and_then(Value::as_str);
     match id {
         "default" => match perm {
-            Some("always-proceed") => skips_in_default_mode(home).then(|| super::permission_mode("always-proceed")).flatten(),
+            Some("always-proceed") => skips_in_default_settings(&v).then(|| super::permission_mode("always-proceed")).flatten(),
             Some(other) => super::permission_mode(other),
             None => None,
         },
@@ -127,9 +133,10 @@ pub(super) fn mode_switch_note(home: &Path, mode: &str, turn_running: bool) -> O
     if mode != "auto" {
         return None;
     }
-    let perm = settings(home).and_then(|v| v.get("toolPermission").and_then(Value::as_str).map(String::from));
-    match perm.as_deref() {
-        Some("always-proceed") if skips_in_default_mode(home) => {
+    let v = settings(home);
+    let perm = v.as_ref().and_then(|v| v.get("toolPermission").and_then(Value::as_str));
+    match perm {
+        Some("always-proceed") if v.as_ref().is_some_and(skips_in_default_settings) => {
             Some("Antigravity ignores Auto while toolPermission is always-proceed, so commands will ask — switch back to Always proceed or turn on Accept all.")
         }
         Some("always-proceed") => {

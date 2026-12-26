@@ -1654,10 +1654,12 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
 /// Like `overlay`, using the timestamp `scan_started` when the caller began reading harness
 /// records so an older Idle snapshot never clears newer ACP autonomous-turn activity.
 #[cfg(test)]
-pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) { overlay_at_defer_wake(s, seen_at, scan_started, &mut OverlayWakes::default()); }
+pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) { overlay_at_defer_wake(s, seen_at, scan_started, false, &mut OverlayWakes::default()); }
 
 /// Like `overlay_at`, collecting post-overlay idle wakes in `wakes` for board publish.
-pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started: i64, wakes: &mut OverlayWakes) {
+/// `asks_first` comes from the engine's in-memory bot/run tables so board builds never read
+/// `bots.json` / `schedule-runs.json` from disk under the ACP state lock.
+pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started: i64, asks_first: bool, wakes: &mut OverlayWakes) {
     let bg_waiting = s.left_running();
     let harness_busy = (s.status == crate::model::Status::Working || s.turn_open) && !bg_waiting;
     let retry_cut_adapter_pid = {
@@ -1688,7 +1690,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
             if h.autonomous_busy && h.teardown != release::TearDown::Closing { h.autonomous_busy = false; became_idle = true; }
         }
         if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
-        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
+        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), asks_first, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
         (became_idle || (was_bg && !h.background_waiting)).then_some((account, became_idle, close_pending))
@@ -1699,8 +1701,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
     }
 }
 
-fn apply_hosted_overlay(s: &mut Session, h: &Hosted, account_home: Option<&Path>, alive: bool, clear_adapter_worker: bool, seen_at: i64) {
-        let asks_first = slot::above().bot_tools(&s.key).is_some_and(|t| t.asks_first);
+fn apply_hosted_overlay(s: &mut Session, h: &Hosted, account_home: Option<&Path>, asks_first: bool, alive: bool, clear_adapter_worker: bool, seen_at: i64) {
         s.hosted = true;
         s.accept_all = h.accept_all && !asks_first;
         // You're at it here, whatever started it: one taken on from a `claude -p` run included.

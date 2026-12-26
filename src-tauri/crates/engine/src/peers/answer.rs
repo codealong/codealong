@@ -84,6 +84,11 @@ impl Inner {
                 return Err(format!("Update Codealong on {them} to allow commands in {me}'s terminal from there."));
             }
         }
+        // Toggling Accept all from another Mac's windows needs `proto::MAC_ACCEPT_ALL`, which
+        // promises its command never asks for it.
+        if method == codealong_peer::api::SESSION_ACCEPT_ALL && !watching && !knows.iter().any(|k| k == peerproto::MAC_ACCEPT_ALL) {
+            return Err(format!("Update Codealong on {them} to toggle Accept all on {me} from there."));
+        }
         let by_window = !watching && crate::actions::asked_by_window(method, &params, &knows);
         let yours = watching || by_window;
         if by_window {

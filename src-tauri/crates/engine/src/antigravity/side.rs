@@ -18,7 +18,6 @@ use crate::side::{Dialect, Event, Recipe, Steer};
 use crate::util::truncate;
 use super::{folder_of, turn_mode, turn_model, Antigravity};
 use crate::harness::Ctx;
-use crate::harness::Permissions as _;
 
 /// How much of the end of a session's transcript to read when seeding a side copy.
 const TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;
@@ -710,10 +709,15 @@ impl crate::harness::Sides for Antigravity {
         let dir = folder_of(ctx.account, s);
         let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
         let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
-        let approval = if matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips)) {
+        let hosted_default = s.hosted && mode.as_ref().is_some_and(|m| !m.expected && m.id == "default");
+        let approval = if hosted_default {
+            if super::acp::default_mode_skips(&ctx.account.home_path()) == Some(true) {
+                Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
+            } else {
+                Approval::Deny
+            }
+        } else if matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips)) {
             Approval::Always
-        } else if self.skips_permission_prompts(ctx, s) {
-            Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
         } else {
             Approval::Deny
         };
