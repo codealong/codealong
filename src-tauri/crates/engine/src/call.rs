@@ -208,6 +208,9 @@ struct Talk {
     lines: Vec<Spoken>,
     /// What you asked that they haven't been told.
     asked: Vec<String>,
+    /// What was passed on last, until you say something more: a voice can pass the same words on
+    /// twice (seen 2026-12-26), and they're told once.
+    passed_on: Option<String>,
     /// Their last reply at the last look; the outer None before the first, whose reply was written
     /// before the call.
     reply: Option<Option<String>>,
@@ -226,7 +229,12 @@ impl Talk {
             Heard::Saying { mine, more } => {
                 match self.lines.iter_mut().rev().find(|l| l.saying && l.mine == mine) {
                     Some(line) => line.text.push_str(&more),
-                    None => self.lines.push(Spoken { mine, text: more.trim_start().to_string(), saying: true }),
+                    None => {
+                        if mine {
+                            self.passed_on = None;
+                        }
+                        self.lines.push(Spoken { mine, text: more.trim_start().to_string(), saying: true });
+                    }
                 }
             }
             Heard::Said { mine, text } => {
@@ -239,8 +247,10 @@ impl Talk {
                 self.lines.retain(|l| l.saying || !l.text.is_empty());
             }
             Heard::Asked(words) => {
-                if !words.trim().is_empty() {
-                    self.asked.push(words.trim().to_string());
+                let words = words.trim();
+                if !words.is_empty() && self.passed_on.as_deref() != Some(words) {
+                    self.asked.push(words.to_string());
+                    self.passed_on = Some(words.to_string());
                 }
             }
             Heard::Over(why) => {
@@ -737,6 +747,24 @@ mod tests {
         let mut t = on("");
         t.hear(Heard::Asked("Actually, only the unit tests".into()), NOW);
         assert_eq!(t.look(Some(&seen(true, "")), NOW), [Do::Tell(vec!["Actually, only the unit tests".into()])]);
+    }
+
+    #[test]
+    fn what_you_said_once_is_told_once() {
+        let mut t = on("");
+        let told = |t: &mut Talk| t.look(Some(&seen(true, "")), NOW);
+        let saying = || Heard::Saying { mine: true, more: "Go ahead".into() };
+        t.hear(saying(), NOW);
+        t.hear(Heard::Asked("Go ahead".into()), NOW);
+        assert_eq!(told(&mut t), [Do::Tell(vec!["Go ahead".into()])]);
+        // Its words settle after they're passed on, and then the voice passes them on again.
+        t.hear(Heard::Said { mine: true, text: "Go ahead".into() }, NOW);
+        t.hear(Heard::Asked("Go ahead ".into()), NOW);
+        assert_eq!(told(&mut t), []);
+        // Said again, it's meant again.
+        t.hear(saying(), NOW);
+        t.hear(Heard::Asked("Go ahead".into()), NOW);
+        assert_eq!(told(&mut t), [Do::Tell(vec!["Go ahead".into()])]);
     }
 
     #[test]

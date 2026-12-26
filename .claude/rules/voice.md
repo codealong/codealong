@@ -154,12 +154,12 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   `crates/engine/src/codex/voice.rs` (module header). Two calls on 2026-12-25, recorded speech
   through headless Chrome: it began to speak 1.5 to 2.0 s after the speech ended, and went quiet
   within 2 s of being talked over.
-- The first call in the app (2026-12-26) had a bot's voice answer “what's going on?” as ChatGPT: it
-  goes by none of `prompt`, and what the bot is on had never been given it. The same questions,
-  asked the same way, before and after it was told both as a `developer` item: before, it passed on
-  the ones about something in particular and answered the plain ones as itself; after, five plain
-  ones out of five were answered from where things stood and what wasn't there was passed on.
-  `--snapshot --call-plan <session key | bot>` prints what a voice would be told.
+- The first call in the app (2026-12-26) had a bot's voice answer a plain question without passing it
+  on. Asked “what's going on?” on calls of ours, the voice said it was ChatGPT: it goes by none of
+  `prompt`, and passes on by itself only what's about something in particular. Told who it was and
+  where things stood as a `developer` item, in five calls it answered every plain question from that
+  or passed it on, and passed on what wasn't there. One question it passed on twice (call.rs
+  `Talk::passed_on`). `--snapshot --call-plan <session key | bot>` prints what a voice would be told.
 - A page in a WKWebView on the app's `tauri://localhost` (macOS 27.2, 2026-12-25, a Swift harness
   with WebKit's mock microphone, `_setMockCaptureDevicesEnabled:`): it's a secure context with
   `navigator.mediaDevices` and `RTCPeerConnection`, its content security policy stops neither, and
