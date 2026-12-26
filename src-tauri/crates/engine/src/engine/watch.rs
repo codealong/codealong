@@ -908,16 +908,22 @@ mod tests {
         }
         engine.lane_checkout.insert(other.clone(), other.clone());
 
+        // A busy worktree runs git right away on a drop; quiet worktrees defer to `Drops::due`.
+        engine.drops.on_change(nested.clone(), Instant::now());
         let rest = engine.on_dropped(vec![root.clone(), PathBuf::from("/records"), root.clone()]);
         assert_eq!(rest, vec![PathBuf::from("/records"), gone.clone()], "a harness's folder and a worktree that's gone are handed back");
         let running: BTreeSet<&PathBuf> = [&root, &nested, &gone, &linked, &other].into_iter().filter(|p| engine.git_queue.request((*p).clone(), Instant::now()) == Verdict::Running).collect();
-        assert_eq!(running, [&root, &nested, &linked].into(), "not the other repo, nor where nothing is");
+        assert_eq!(running, [&nested].into(), "only the busy worktree runs immediately");
+        assert!(engine.drops.next_due().is_some(), "quiet worktrees are scheduled in Drops");
 
-        // A build overflows the watcher again: nothing more yet.
+        // A build overflows the watcher again: nothing more yet; busy owes at 30 s, quiet at 10 min.
         engine.git_queue = GitQueue::default();
         assert_eq!(engine.on_dropped(vec![root.clone()]), vec![gone]);
         assert_eq!(engine.git_queue.running(), 0);
-        assert!(engine.drops.next_due().is_some(), "a run is owed");
+        let due_busy: BTreeSet<PathBuf> = engine.drops.due(Instant::now() + throttle::DROPPED_BUSY_EVERY).into_iter().collect();
+        assert_eq!(due_busy, [nested].into(), "busy worktree's owed run fires at 30 s");
+        let due_quiet: BTreeSet<PathBuf> = engine.drops.due(Instant::now() + throttle::DROPPED_QUIET_EVERY).into_iter().collect();
+        assert_eq!(due_quiet, [root, linked].into(), "quiet worktrees (including linked outside root, excluding other repo and gone) sweep at 10 min");
         let _ = std::fs::remove_dir_all(&work);
     }
 
