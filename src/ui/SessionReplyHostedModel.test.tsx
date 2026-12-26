@@ -329,4 +329,95 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     expect(asksBot.host.querySelector('.ca-mode-acceptall')).toBeNull();
     asksBot.unmount();
   });
+
+  it('reaches and turns off Accept all inside the mode dropdown using keyboard events', async () => {
+    const calls: Array<{ key: string; on: boolean }> = [];
+    engine.answer('set_session_accept_all', (args: unknown) => {
+      const a = args as { key: string; on: boolean };
+      calls.push(a);
+      return a.on ? 'Accept all is on.' : 'Accept all is off.';
+    });
+    const s = fx.session({
+      key: 'antigravity:antigravity:s-accept-kbd',
+      title: 'Keyboard toggle',
+      harness: 'antigravity',
+      account: 'antigravity',
+      status: 'working',
+      live: true,
+      hosted: true,
+      acceptAll: true,
+      mode: { kind: 'auto', label: 'Auto', detail: '', id: 'auto' },
+      modes: [
+        { kind: 'skips', label: 'Always proceed', detail: '', id: 'default' },
+        { kind: 'auto', label: 'Auto', detail: '', id: 'auto' },
+      ],
+    });
+    const { host, unmount } = renderReply(s);
+    await settle();
+    await settle();
+
+    const modeChip = host.querySelector<HTMLButtonElement>('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip')!;
+    expect(modeChip.tabIndex).toBe(0);
+    expect(modeChip.classList.contains('is-acceptall')).toBe(true);
+    expect(modeChip.textContent?.trim()).toBe('Auto · Accepting all');
+
+    act(() => modeChip.click());
+    await settle();
+
+    const filter = host.querySelector<HTMLInputElement>('.ca-modemenu .ca-picker-filter')!;
+    const toggle = host.querySelector<HTMLButtonElement>('.ca-modemenu .ca-picker-foot .ca-mode-acceptall')!;
+    filter.focus();
+    expect(document.activeElement).toBe(filter);
+
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      act(() => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+      });
+    };
+
+    // Tab moves from the filter into the Accept all switch, and Space turns it off.
+    press('Tab');
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    press(' ');
+    await settle();
+    expect(calls).toEqual([{ key: s.key, on: false }]);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(modeChip.classList.contains('is-acceptall')).toBe(false);
+    expect(modeChip.textContent?.trim()).toBe('Auto');
+    // Focus stays on the switch after toggling so keyboard users aren't dropped to document.body.
+    expect(document.activeElement).toBe(toggle);
+
+    // Enter toggles it back on, and Shift+Tab moves back to the filter.
+    press('Enter');
+    await settle();
+    expect(calls).toEqual([
+      { key: s.key, on: false },
+      { key: s.key, on: true },
+    ]);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    press('Tab', { shiftKey: true });
+    expect(document.activeElement).toBe(filter);
+
+    // Escape from the switch closes the menu and returns focus to the composer.
+    press('Tab');
+    expect(document.activeElement).toBe(toggle);
+    press('Escape');
+    await settle();
+    expect(host.querySelector('.ca-modemenu .ca-picker')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('textarea'));
+
+    // Tabbing past the switch closes the menu.
+    act(() => modeChip.click());
+    await settle();
+    host.querySelector<HTMLInputElement>('.ca-modemenu .ca-picker-filter')!.focus();
+    press('Tab');
+    expect(document.activeElement).toBe(host.querySelector('.ca-mode-acceptall'));
+    press('Tab');
+    await settle();
+    expect(host.querySelector('.ca-modemenu .ca-picker')).toBeNull();
+    unmount();
+  });
 });

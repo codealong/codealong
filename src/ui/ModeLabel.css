@@ -141,11 +141,11 @@
 .ca-mode-acceptall.is-on .ca-switch.is-on {
   background: var(--alert);
 }
-.ca-mode-acceptall:disabled {
+.ca-mode-acceptall[aria-disabled='true'] {
   cursor: default;
   opacity: 0.6;
 }
-.ca-mode-acceptall:disabled:hover {
+.ca-mode-acceptall[aria-disabled='true']:hover {
   background: transparent;
 }
 /* Fallback standalone Accept all toggle when a hosted session has no mode menu (`AcceptAllToggle`)
