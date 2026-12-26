@@ -135,10 +135,18 @@ pub fn noted_if<T, E: std::fmt::Display>(what: Stop, key: &str, title: &str, who
     got.map(|(v, _)| v)
 }
 
+/// How big `stops.log` grows before moving to `stops.log.1`.
+const STOPS_LOG_MAX: u64 = 2 << 20;
+
 fn append(path: &Path, line: &str) {
+    append_capped(path, line, STOPS_LOG_MAX);
+}
+
+fn append_capped(path: &Path, line: &str, max_bytes: u64) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    crate::store::rotate_log(path, max_bytes);
     // A stop that can't be logged still happened: the log is for finding out afterwards.
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
@@ -240,9 +248,30 @@ pub fn attribute(page: &mut Page, key: &str) {
     attribute_from(page, key, &log_path(), claims.get_or_insert_with(HashMap::new));
 }
 
+fn read_recent(log: &Path, max_bytes: u64) -> String {
+    let tail = |p: &Path, cap: u64| -> String {
+        if cap == 0 {
+            return String::new();
+        }
+        let Ok(len) = std::fs::metadata(p).map(|m| m.len()) else { return String::new() };
+        crate::util::read_range(p, len.saturating_sub(cap), len).unwrap_or_default()
+    };
+    let current = tail(log, max_bytes);
+    let rem = max_bytes.saturating_sub(current.len() as u64);
+    if rem == 0 {
+        return current;
+    }
+    let mut rotated = log.as_os_str().to_owned();
+    rotated.push(".1");
+    let prev = tail(Path::new(&rotated), rem);
+    if prev.is_empty() { current } else { prev + &current }
+}
+
 fn attribute_from(page: &mut Page, key: &str, log: &Path, claims: &mut Claims) {
-    let Ok(len) = std::fs::metadata(log).map(|m| m.len()) else { return };
-    let Some(text) = crate::util::read_range(log, len.saturating_sub(READ_BYTES), len) else { return };
+    let text = read_recent(log, READ_BYTES);
+    if text.is_empty() {
+        return;
+    }
     let stops: Vec<Logged> = logged(&text).into_iter().filter(|l| l.key == key).collect();
     for it in page.items.iter_mut().filter(|it| it.stop) {
         let note = (it.cursor, it.n);
@@ -389,5 +418,28 @@ mod tests {
         let a = asked(Stop::SendNow, KEY, WINDOW, 100_000);
         let log = asked_line("t", &a) + &went_line("t", &a, 100_050, Some("not interrupted"));
         assert_eq!(said(&log, &[101_000]), [STOPPED]);
+    }
+
+    #[test]
+    fn stops_log_rotates_and_attribution_reads_across_rollover() {
+        let dir = crate::fixtures::scratch("stops-rotate");
+        let log = dir.join("stops.log");
+        let first = went(Stop::Stop, KEY, WINDOW, 100_000);
+        let second = went(Stop::Deny, KEY, "your phone", 105_000);
+        let limit = first.len() as u64;
+        append_capped(&log, &first, limit);
+        assert!(!dir.join("stops.log.1").exists());
+        append_capped(&log, &second, limit);
+        assert_eq!(std::fs::read_to_string(dir.join("stops.log.1")).unwrap(), first);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), second);
+        let mut page = Page {
+            items: vec![Item { cursor: 10, ..stopped(101_000) }, Item { cursor: 20, ..stopped(106_000) }],
+            before: None,
+            after: 0,
+        };
+        attribute_from(&mut page, KEY, &log, &mut Claims::new());
+        let texts: Vec<String> = page.items.into_iter().map(|it| it.text).collect();
+        assert_eq!(texts, ["Stopped · Codealong", "Denied · phone"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

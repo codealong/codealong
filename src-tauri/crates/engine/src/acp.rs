@@ -645,10 +645,17 @@ fn log_path(account: &str) -> PathBuf {
     dir.join(format!("acp-{account}.log"))
 }
 
-fn log_file(account: &str) -> std::fs::File {
-    let path = log_path(account);
+/// How big an account's `acp-<account>.log` grows before moving to `.1` on the next adapter start.
+const ACP_LOG_MAX: u64 = 2 << 20;
+
+fn open_log_file(path: &Path, max_bytes: u64) -> std::fs::File {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/tmp")));
-    std::fs::OpenOptions::new().create(true).append(true).open(&path).or_else(|_| std::fs::File::create("/dev/null")).expect("/dev/null opens")
+    crate::store::rotate_log(path, max_bytes);
+    std::fs::OpenOptions::new().create(true).append(true).open(path).or_else(|_| std::fs::File::create("/dev/null")).expect("/dev/null opens")
+}
+
+fn log_file(account: &str) -> std::fs::File {
+    open_log_file(&log_path(account), ACP_LOG_MAX)
 }
 
 /// A message from an account's process that isn't the answer to a request of Codealong's.
@@ -8680,6 +8687,24 @@ done"#,
             st.sessions.remove(&key);
             st.agents.remove(account);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adapter_log_rotates_once_it_reaches_its_limit() {
+        let dir = crate::fixtures::scratch("acp-log-rotate");
+        let path = dir.join("acp-demo.log");
+        {
+            let mut f = open_log_file(&path, 10);
+            std::io::Write::write_all(&mut f, b"0123456789").unwrap();
+        }
+        assert!(!dir.join("acp-demo.log.1").exists());
+        {
+            let mut f = open_log_file(&path, 10);
+            std::io::Write::write_all(&mut f, b"next").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("acp-demo.log.1")).unwrap(), "0123456789");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "next");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
