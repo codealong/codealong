@@ -41,6 +41,12 @@ pub(super) fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
     }
 }
 
+/// Refuses anything about a call (call.rs) that isn't asked in one of Codealong's own windows: it
+/// turns the microphone on and sends what it hears to a voice's provider, on an account's plan.
+pub(super) fn yours_to_call(c: &Ctx) -> Result<(), String> {
+    app_only(c, "A call is yours to make, in Codealong's windows: it turns this Mac's microphone on.")
+}
+
 /// Whether the call is one of Codealong's own windows' (`app_only`), for a call that's open to
 /// others in part.
 pub(super) fn by_app(c: &Ctx) -> bool {
