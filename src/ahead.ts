@@ -138,13 +138,15 @@ export function observe(v: View): void {
   settle();
 }
 
-/** The steps of records this window's threads read messages of yours back as, `<session> <step>`,
- *  the latest last: each is that message's for good, so none sent after it is taken for it. */
-let claims: readonly string[] = [];
+/** The steps of records this window's threads read messages of yours back as, the latest last: each
+ *  is that message's for good, so none sent after it is taken for it. */
+let claims: readonly { key: string; step: string; id: string }[] = [];
 const CLAIMS_KEPT = 200;
 
+/** The message a step of a session's record was read back as, by its id. */
+export const sentAs = (key: string, step: string): string | undefined => claims.find((c) => c.step === step && c.key === key)?.id;
 /** Whether a step of a session's record is a message's that has gone from here since. */
-export const claimedIn = (key: string) => (step: string) => claims.includes(`${key} ${step}`);
+export const claimedIn = (key: string) => (step: string) => sentAs(key, step) !== undefined;
 
 /** A message the session's record has now, as its step `as`: its thread shows it from there. Null
  *  for one the record went on past without it. It's taken, not gone: it holds the session working
@@ -155,7 +157,7 @@ export function delivered(id: string, as: string | null): void {
   const a = all.find((x) => x.id === id);
   if (!a || a.change.kind !== 'send' || a.queued || a.readAs !== undefined) return;
   const now = Date.now();
-  if (as !== null) claims = [...claims, `${a.change.key} ${as}`].slice(-CLAIMS_KEPT);
+  if (as !== null) claims = [...claims, { key: a.change.key, step: as, id }].slice(-CLAIMS_KEPT);
   publish(all.map((x) => (x === a ? { ...recorded(a, now), readAs: as } : x)));
   // How long what you sent waited on each step of the way, for the perf log.
   const after = (at: number | null | undefined) => (at == null ? 'never' : `${at - a.at} ms`);

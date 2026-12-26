@@ -67,9 +67,12 @@
 
   var thread = function () { return q('.ca-sessinsp .ca-thread'); };
   var gap = function () { var el = thread(); return el.scrollHeight - el.scrollTop - el.clientHeight; };
-  // Two frames: the scroll a change made is heard, and what a batch laid out is placed.
+  // Two frames: the scroll a change made is heard, and what a batch laid out is placed. What slid in
+  // rests then (slide.ts): rows on their way make what's scrolled that much taller.
   var frames = function () {
-    return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }).then(function () { return wait(60); });
+    return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }).then(function () { return wait(60); }).then(function () {
+      document.getAnimations().forEach(function (a) { if (a.effect && a.effect.target && a.effect.target.parentElement === thread() && !a.transitionProperty) a.finish(); });
+    });
   };
   var n = 0;
   var stream = function (paragraphs) {

@@ -620,6 +620,32 @@ describe('SessionThread message the session shows no sign of', () => {
     act(() => engine.emit('ahead', { from: 'other', drop: 'other:answers' }));
   });
 
+  it('has a prompt go on as the same row once the record has it, its words and pictures drawn already', async () => {
+    const s = session({ key: 'claude:claude:t7', status: 'idle', statusSince: Date.now() - 60_000, live: true });
+    const at = Date.now();
+    const t = await thread(s, [item(0, 'you', 'Start work.')]);
+    act(() => engine.emit('ahead', { from: 'other', put: { id: 'other:same', at, doneAt: at, shownAt: null, change: { kind: 'send', key: s.key, text: 'Also the docs', working: false, starts: true } } }));
+    for (let i = 0; i < 4; i++) await settle();
+    const row = t.host.querySelector('.ca-thread-said.is-ahead');
+    const words = row?.querySelector('.ca-thread-you');
+    expect(row?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Sent');
+    engine.answer('session_newer', () => ({ items: [item(20, 'you', 'Also the docs', { at: at + 400 })], before: null, after: 30 }));
+    t.show({ ...s, lastActivity: at + 500 });
+    for (let i = 0; i < 6; i++) await settle();
+    const rows = [...t.host.querySelectorAll('.ca-thread-said.is-you')];
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toBe(row);
+    expect(row?.querySelector('.ca-thread-you')).toBe(words);
+    expect(row?.classList.contains('is-ahead')).toBe(false);
+    expect(row?.getAttribute('data-prompt')).toBe('20:0');
+    // And goes on as it once the message has gone from what's on its way.
+    act(() => engine.emit('ahead', { from: 'other', drop: 'other:same' }));
+    t.show({ ...s, lastActivity: at + 900 });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(t.host.querySelectorAll('.ca-thread-said.is-you')[1]).toBe(row);
+    t.close();
+  });
+
   it('says how long one its harness holds without listing it has waited, as a listed one does', async () => {
     // Antigravity's command line says only when it took something to hold (`queuedAt`), never what.
     const at = Date.now() - 6 * 60_000 - 20_000;

@@ -4,13 +4,14 @@
 
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
-import { dismiss, type Ahead } from '../ahead';
+import { dismiss, sentAs, type Ahead } from '../ahead';
 import type { Brief } from '../briefs';
 import { callLine, fileLine, phrasesOf, runsSubagent, type CallLine } from '../callLine';
 import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useLooked } from '../fileLooks';
 import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
+import type { Found } from '../inRecord';
 import { LiveReply, recordHas } from '../liveReply';
 import { placeNotes, type ThreadNote } from '../sessionComments';
 import { plainOf, shownText } from '../threadFind';
@@ -603,7 +604,7 @@ function SaidWords({ item, result, answers, brief }: { item: TranscriptItem; res
  *  (`action`). A command has its own Copy. A reply that went to you elsewhere has an
  *  edge that says so. A `brief`, a prompt of the record's you didn't write (briefs.ts), is its
  *  card's body: no bubble, and none of the prompts ⌘⇧↑ goes to or the top pins. */
-function SaidView({ item, result, asked, now, label, who, head, foot, toYou, brief = false, onPutBack, onMenu, action }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; brief?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; action?: MenuAction }) {
+function SaidView({ item, result, asked, now, label, who, head, foot, toYou, brief = false, onPutBack, onMenu, action, sent }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; brief?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; action?: MenuAction; sent?: SentState }) {
   const ran = item.kind === 'you' && item.input != null;
   const answers = item.kind === 'result' ? answeredOf(asked ?? [], item.answers ?? {}) : null;
   const words = answers ? answers.map((a) => `${a.header ?? a.question}: ${a.answer}`).join('\n') : item.text;
@@ -632,15 +633,16 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, bri
     onMenu(items);
   };
   return (
-    <div className={cx('ca-thread-said', brief ? 'is-brief' : answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn', toYou && 'is-to-you')} data-prompt={item.kind === 'you' && !brief ? keyOf(item) : undefined} title={toYou ? 'Said to you in the conversation' : undefined} onContextMenu={menu}>
+    <div className={cx('ca-thread-said', brief ? 'is-brief' : answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn', toYou && 'is-to-you', sent?.className)} data-prompt={sent ? sent.prompt : item.kind === 'you' && !brief ? keyOf(item) : undefined} title={toYou ? 'Said to you in the conversation' : undefined} onContextMenu={menu}>
       {/* Who said it, out of sight but for a screen reader, ahead of it: a label under it (who sent
           it, Writing) comes only after it's been read. */}
       {head !== undefined && <span className="ca-sr">{who}</span>}
       <SaidWords item={item} result={result} answers={answers} brief={brief} />
       {/* When, under it, and what's said of it: who sent it where that's said, Writing while it's
           being written, Taken back. */}
-      {(label || (foot !== undefined && (foot > 0 || item.withdrawn))) && (
+      {(sent || label || (foot !== undefined && (foot > 0 || item.withdrawn))) && (
         <div className="ca-thread-meta">
+          {sent && <span className="ca-meta">{sent.says}</span>}
           {/* Said already, ahead of it, where it's who sent it. */}
           {label && (
             <span className="ca-thread-who" aria-hidden={label === who || undefined}>
@@ -654,6 +656,7 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, bri
           )}
         </div>
       )}
+      {sent?.check}
       {unCopied && (
         <p className="ca-thread-uncopied" role="alert">
           Couldn’t copy it.
@@ -836,9 +839,9 @@ export const uneditable = (words: string | null, aside: boolean) => (words == nu
 
 /** A message of yours the session's record doesn't have yet, faint, saying where it is, and
  *  `action` after that. */
-export function NotYetSaid({ prompt, body, state, action, className, children }: { prompt: string | null; body: ReactNode; state: string; action?: ReactNode; className?: string; children?: ReactNode }) {
+export function NotYetSaid({ prompt, body, state, action, className, children }: { prompt: string; body: ReactNode; state: string; action?: ReactNode; className?: string; children?: ReactNode }) {
   return (
-    <div className={cx('ca-thread-said', 'is-you', 'is-ahead', className)} data-prompt={prompt ?? undefined}>
+    <div className={cx('ca-thread-said', 'is-you', 'is-ahead', className)} data-prompt={prompt}>
       <span className="ca-sr">You</span>
       {body}
       <div className="ca-thread-meta">
@@ -850,51 +853,83 @@ export function NotYetSaid({ prompt, body, state, action, className, children }:
   );
 }
 
+/** Where a message of yours the record doesn't have yet is: what's said under it, and the class it
+ *  goes by; its key among the prompts; and for one the session shows no sign of having taken, a way
+ *  to look. */
+interface SentState {
+  says: string;
+  className: string;
+  prompt?: string;
+  check?: ReactNode;
+}
+
+/** One held says how long by the window's `now`, as a listed one does: it's the only row of one whose
+ *  harness says only that it holds something (Antigravity's command line sets `queuedAt` and no
+ *  list). `onOpen` opens where it runs to look for it there: none for a session Codealong runs
+ *  itself, whose conversation is this one. */
+function sentState(a: Ahead, key: string, now: number, onOpen?: () => void): SentState {
+  return {
+    says: a.doneAt == null ? 'Sending…' : a.queued ? queuedState(harnessOfKey(key), a.at, now) : a.unconfirmed ? 'Not in the session yet' : 'Sent',
+    className: cx('is-ahead', a.doneAt == null && 'is-going', a.unconfirmed && 'is-unconfirmed'),
+    prompt: sentKey(a.id),
+    check: a.unconfirmed && (
+      <div className="ca-thread-askrow">
+        <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
+        {onOpen && (
+          <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+            Open to check
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(a.id)} />
+      </div>
+    ),
+  };
+}
+
+/** A sent message's key among the rows and the prompts, which the prompt the record has for it keeps
+ *  as its row's (ahead.ts `sentAs`): the row that said Sent is the one that says when, its pictures
+ *  drawn already. */
+export const sentKey = (id: string) => `ahead:${id}`;
+
+/** Each prompt's key among the rows of the session's conversation: the one it had as you sent it,
+ *  where it was read back as that (`found`, now or before), else its own. */
+export function useSaidKey(session: string, found: readonly Found[]): (it: TranscriptItem) => string {
+  const readAs = useMemo(() => new Map(found.map((f) => [f.as, f.id])), [found]);
+  return (it) => {
+    const own = keyOf(it);
+    const id = readAs.get(own) ?? sentAs(session, own);
+    return id === undefined ? own : sentKey(id);
+  };
+}
+
 /** A message of yours on its way, one its harness holds until the turn ends, or one the session
- *  shows no sign of having taken. Another session's that its harness held, sent into the turn
- *  (Send now), shows as that session's card, as it did held. `onOpen` opens where it runs to look
- *  for it there: none for a session Codealong runs itself, whose conversation is this one. One held
- *  says how long by the window's `now`, as a listed one does: it's the only row of one whose harness
- *  says only that it holds something (Antigravity's command line sets `queuedAt` and no list). */
-export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: number; sessionKey?: string; onOpen?: () => void }) {
-  const c = ahead.change;
+ *  shows no sign of having taken, as the row it will be once the record has it: a prompt of yours,
+ *  your answers to its questions, or another session's card where its harness held that one and you
+ *  sent it into the turn (Send now). */
+export function sentRow(a: Ahead, { now, sessionKey, onOpen, who = 'You' }: { now: number; sessionKey?: string; onOpen?: () => void; who?: string }): ReactNode {
+  const c = a.change;
   if (c.kind !== 'send') return null;
-  const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key), ahead.at, now) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
-  const check = ahead.unconfirmed && (
-    <div className="ca-thread-askrow">
-      <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
-      {onOpen && (
-        <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
-          Open to check
-        </Button>
-      )}
-      <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
-    </div>
-  );
-  // Your answers to its questions, as they'll show once its record has them (`YourAnswers`).
-  if (c.given && c.given !== 'words')
-    return (
-      <NotYetSaid prompt={null} body={<YourAnswers answers={answeredOf(c.given.questions, givenLists(c.given.answers))} />} state={state} className={cx(ahead.doneAt == null && 'is-going')} />
-    );
+  const key = sentKey(a.id);
+  const sent = sentState(a, c.key, now, onOpen);
   const held = c.held ? heldItem(c.held) : null;
   if (held)
     return (
-      <>
-        <SentCard item={held} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>} />
-        {check}
-      </>
+      <Fragment key={key}>
+        <SentCard item={held} at={a.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{sent.says}</span>} />
+        {sent.check}
+      </Fragment>
     );
-  return (
-    <NotYetSaid prompt={`ahead:${ahead.id}`} body={<YourText text={c.text} />} state={state} className={cx(ahead.doneAt == null && 'is-going', ahead.unconfirmed && 'is-unconfirmed')}>
-      {check}
-    </NotYetSaid>
-  );
+  const given = c.given && c.given !== 'words' ? c.given : null;
+  const item: TranscriptItem = { at: a.at, kind: given ? 'result' : 'you', text: c.text, failed: false, cursor: 0, n: 0, ...(given && { answers: givenLists(given.answers) }) };
+  return <Said key={key} item={item} asked={given?.questions} now={0} who={who} head={a.at} sent={given ? { ...sent, prompt: undefined } : sent} />;
 }
 
 /** The conversation's rows with what a team said about it among them, each where its time falls
  *  (sessionComments.ts `placeNotes`), once the conversation is read: until then none is drawn,
- *  since it isn't known yet which go where and which wait for a page further back. */
-export function RowsAndNotes({ rows, notes, fromStart, loaded, render }: { rows: ThreadRow[]; notes: readonly ThreadNote[]; fromStart: boolean; loaded: boolean; render: (r: ThreadRow) => ReactNode }) {
+ *  since it isn't known yet which go where and which wait for a page further back. What you've `sent`
+ *  that the record doesn't have comes after them, in one list with them, so that a row goes on
+ *  as the record's once that has it (`sentKey`). */
+export function RowsAndNotes({ rows, notes, fromStart, loaded, render, sent }: { rows: ThreadRow[]; notes: readonly ThreadNote[]; fromStart: boolean; loaded: boolean; render: (r: ThreadRow) => ReactNode; sent: ReactNode[] }) {
   const placed = useMemo(() => placeNotes(rows, loaded ? notes : [], fromStart), [rows, notes, fromStart, loaded]);
-  return <>{placed.map((p) => ('note' in p ? <Fragment key={`note:${p.note.id}`}>{p.note.node}</Fragment> : render(p.row)))}</>;
+  return <>{[...placed.map((p) => ('note' in p ? <Fragment key={`note:${p.note.id}`}>{p.note.node}</Fragment> : render(p.row))), ...sent]}</>;
 }

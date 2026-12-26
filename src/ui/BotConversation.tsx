@@ -36,7 +36,8 @@ import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { ThreadGrows } from './SentFiles';
-import { Placed, Said, Unsaid, Writing } from './ThreadRows';
+import { goToEnd } from './slide';
+import { Placed, Said, sentRow, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Waiting, Working, WorkingLine } from './Working';
 
@@ -117,8 +118,8 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   // Where the view was last put at the end: while it hasn't moved from there it's at the end,
   // whatever has taken room below since and isn't heard of yet (SessionThread.tsx `endAt`).
   const endAt = useRef<number | null>(null);
-  const toEnd = useCallback((el: HTMLElement) => {
-    el.scrollTop = el.scrollHeight;
+  const toEnd = useCallback((el: HTMLElement, slides = false) => {
+    goToEnd(el, slides, () => {});
     endAt.current = el.scrollTop;
     atEnd.current = true;
   }, []);
@@ -132,10 +133,13 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
   useEffect(() => {
     for (const f of found) delivered(f.id, f.as);
   }, [found]);
-  const follow = useCallback(() => {
-    const el = scroller.current;
-    if (el && atEnd.current) toEnd(el);
-  }, [toEnd]);
+  const follow = useCallback(
+    (slides = false) => {
+      const el = scroller.current;
+      if (el && atEnd.current) toEnd(el, slides);
+    },
+    [toEnd],
+  );
   // A picture takes its room once it comes, long after the view was placed: at the end it stays
   // there, and one above what's in view leaves that where it was, as in a session's conversation.
   const grew = useCallback(
@@ -147,6 +151,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
     },
     [toEnd],
   );
+  const read = useRef(false);
   // The view gets shorter as what's under it grows (a picture coming in what it asks you, over the
   // box): one at the end stays there.
   useEffect(() => {
@@ -165,12 +170,14 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
     const el = scroller.current;
     if (el && before.current != null) el.scrollTop += el.scrollHeight - before.current;
     before.current = null;
-    follow();
+    // What's added since it was read slides in (slide.ts).
+    follow(read.current);
+    read.current = entries.length > 0;
   }, [entries, queue.unheld, isAway, follow]);
   const shownSends = useRef(0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && yours > shownSends.current) toEnd(el);
+    if (el && yours > shownSends.current) toEnd(el, true);
     shownSends.current = yours;
   }, [yours, toEnd]);
   const rows = useMemo(() => botRows(entries), [entries]);
@@ -203,7 +210,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
             <Row row={r} bot={bot} now={now} away={isAway} inSession={inSession} />
           </ImagesFrom.Provider>
         ))}
-        {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
+        {session && showing.map((a) => sentRow(a, { now, sessionKey: session.key, onOpen: session.hosted ? undefined : onOpen }))}
         {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
         {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
         {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}

@@ -49,7 +49,7 @@ import { reloadWindow } from '../reload';
 import { errorText, type Report } from '../report';
 import { againFor, againTitle, approvedWords, askAccounts, askOn, reAskedWords, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
 import { showSince, useSince } from '../since';
-import { beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
+import { askedSide, beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
 import { useStartAccounts, useStartGroups } from '../startAccounts';
 import { AUTO, effortPhrase, isAuto, modelName, ownModels } from '../start';
 import { asText, readStored, writeStored } from '../stored';
@@ -298,6 +298,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     setStarting(true);
     // One with an agent goes on on what it was made on.
     prSideAsk(pr.key, asks && !bound ? asks : { account: answerer ?? asks?.account ?? '', model: null, effort: null }, question, from)
+      .then((side) => askedSide(pr.key, side))
       .catch((e: unknown) => {
         setAskText((now_) => [question, now_].filter((t) => t.trim()).join('\n\n'));
         notAsked(pr.key);

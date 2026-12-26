@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { noteSide, showSides, startingSide } from '../side';
+import { askedSide, noteSide, showSides, startingSide } from '../side';
 import { readDraft, sideDraft, writeDraft } from '../drafts';
 import * as fx from '../testing/fixtures';
 import type { Side, SideKept } from '../types';
@@ -395,7 +395,14 @@ describe('a question just asked', () => {
     // Another shows after what's there while it's on its way.
     act(() => startingSide(key, 'And the limit?'));
     expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
+    // Its copy answers the one before meanwhile.
+    act(() => noteSide({ ...open, turns: [{ ...open.turns[0], answer: 'So sends keep their order.' }] }));
+    expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
     act(() => noteSide({ ...open, turns: [...open.turns, { question: 'And the limit?', answer: '', done: false }] }));
+    expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
+    // Taken, whatever the engine has told of yet, it stops waiting to be.
+    act(() => startingSide(key, 'And then?'));
+    act(() => askedSide(key, null));
     expect(asked()).toEqual(['Why does the retry wait?', 'And the limit?']);
     await settle();
   });
