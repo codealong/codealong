@@ -626,6 +626,13 @@ function took(s: Shown, a: Ahead, c: SendChange): boolean {
   return !c.working && s.statusSince != null && s.statusSince >= from;
 }
 
+/** Whether a message is what a harness that lists nothing says it holds, the latest of which came at
+ *  `queuedAt`: not one sent before it that the session took by then, or that its thread has read
+ *  back. */
+function heldSince(a: Ahead, queuedAt: number): boolean {
+  return a.readAs === undefined && queuedAt >= a.at - SLACK_MS && !(a.takenAt != null && queuedAt > a.takenAt);
+}
+
 /** A message its session took at `takenAt`. It shows the session working while the board doesn't
  *  yet (`holdsWorking`), until that does or CONFIRM_MS has gone by. Then it stays only for its
  *  thread, until that has read it back: gone sooner, it showed nowhere until the read came. One
@@ -685,7 +692,7 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   // id it went under, and one that went into the turn (Send now) isn't, whatever was queued after;
   // elsewhere, while something held came after it.
   const listed = a.queuedAs != null || s?.queued != null;
-  const held = listed ? a.queuedAs != null && !!s?.queued?.includes(a.queuedAs) : s?.queuedAt != null && s.queuedAt >= a.at - SLACK_MS;
+  const held = listed ? a.queuedAs != null && !!s?.queued?.includes(a.queuedAs) : s?.queuedAt != null && heldSince(a, s.queuedAt);
   if (held) return a.queued ? a : { ...a, queued: true, takenAt: undefined, readAs: undefined, lapsed: false, unconfirmed: false };
   // A queued message returned to the reply box on Stop or error drops immediately rather than
   // flashing as Sent for TAKEN_MS.
