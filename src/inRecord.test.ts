@@ -151,8 +151,10 @@ describe('inBotConversation', () => {
     expect(ids(inBotConversation([send('a3', 1_200, 'Apply')], noted))).toEqual({ showing: ['a3'], found: [] });
   });
 
-  it('lets one go once a reply came well after it was taken', () => {
+  it('lets one go once a closing reply came well after it was taken, not on mid-turn along updates', () => {
     const taken = send('a', 1_000, '/compact', { takenAt: 1_500 });
+    expect(ids(inBotConversation([taken], [entry('reply', 20_000, { text: 'Working on it.', along: 'update' })]))).toEqual({ showing: ['a'], found: [] });
+    expect(ids(inBotConversation([taken], [entry('reply', 20_000, { text: 'Got it.', along: 'answer' })]))).toEqual({ showing: ['a'], found: [] });
     expect(ids(inBotConversation([taken], [entry('reply', 20_000, { text: 'Done.' })]))).toEqual({ showing: [], found: ['a'] });
   });
 });

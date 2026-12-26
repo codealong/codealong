@@ -33,7 +33,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Board, QueuedMessage, Status};
+use crate::model::{Board, Status};
 use crate::transcript::Item;
 
 /// How many items of a session's record a page of a look reads: the turns since the last look.
@@ -522,8 +522,9 @@ pub enum Job {
     /// transcript prompts (distinguishing actual delivery from native removal like `popAll`).
     Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool, still_queued: HashSet<String>, board_at: i64 },
     /// Its turn goes on: read what it's said along the way since `from` into its conversation
-    /// (`take_along`), closing nothing.
-    Along { bot: String, key: String, n: u32, from: i64 },
+    /// (`take_along`), closing nothing, and reconcile durable non-hosted queued entries that left
+    /// `still_queued` (delivered mid-turn or natively removed).
+    Along { bot: String, key: String, n: u32, from: i64, still_queued: HashSet<String>, board_at: i64 },
     /// Session `key` took over for the bot, said as `text` (`took_over_words`).
     TookOver { bot: String, key: String, n: u32, at: i64, text: String },
 }
@@ -630,15 +631,16 @@ pub fn take_queued_in(support: &Path, bot: &str, key: &str, id: &str, at: i64) {
     }
 }
 
-/// Marks queued messages currently visible on `board` as `seen` and reports whether `key` has any
-/// pending non-hosted queued message that has left `still_queued` and needs transcript
-/// reconciliation (either delivered or natively removed).
-fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[QueuedMessage], in_turn: bool, last_activity: i64, board_at: i64) -> bool {
+/// Marks queued messages currently visible on `board` as `seen` and reports whether `s` has any
+/// pending non-hosted queued message that has left `s.queued` and needs transcript reconciliation
+/// (either delivered — including mid-turn — or natively removed).
+fn sync_queued_seen_in(support: &Path, bot: &str, s: &crate::model::Session, in_turn: bool, prev_along_last: Option<i64>, board_at: i64) -> bool {
+    let key = s.key.as_str();
     let current = read_queued_in(support, bot);
     if !current.iter().any(|q| q.session == key) {
         return false;
     }
-    let ids: HashSet<&str> = still_queued.iter().map(|m| m.id.as_str()).collect();
+    let ids: HashSet<&str> = s.queued.iter().map(|m| m.id.as_str()).collect();
     let needs_seen = current.iter().any(|q| q.session == key && ids.contains(q.id.as_str()) && (!q.seen || q.gone_at.is_some()));
     let list = if needs_seen {
         change_queued_in(support, bot, |list| {
@@ -656,9 +658,10 @@ fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[Que
     } else {
         current
     };
+    let prompt_moved = |q: &QueuedUser| in_turn && s.last_prompt_at >= q.at && prev_along_last.is_none_or(|prev| s.last_activity > prev);
     list.iter().filter(|q| q.session == key && !ids.contains(q.id.as_str())).any(|q| match q.gone_at {
-        Some(since) => board_at >= since + SLACK_MS,
-        None => q.seen || (!in_turn && last_activity > q.at) || board_at > q.at + 5_000,
+        Some(since) => board_at >= since + SLACK_MS || prompt_moved(q),
+        None => q.seen || (!in_turn && s.last_activity > q.at) || board_at > q.at + 5_000 || prompt_moved(q),
     })
 }
 
@@ -670,24 +673,6 @@ fn taken_prompt<'a>(prompts: &[&'a Item], used: &mut HashSet<usize>, from: i64, 
     Some(prompts[i])
 }
 
-/// What you sent session `key` that still waits in `queued.json` though `items` show its session
-/// took it (a prompt with your words, from when it was queued), with when that prompt came: as the
-/// look once the turn's over logs it (`reconcile_queued_in`), which a look along the turn doesn't
-/// do, writing nothing of yours. `logged` is what you wrote that the log has, whose prompts aren't
-/// these.
-fn taken_from_queue(support: &Path, bot: &str, key: &str, items: &[Item], logged: &[(i64, String)]) -> Vec<(i64, String)> {
-    let queued: Vec<QueuedUser> = read_queued_in(support, bot).into_iter().filter(|q| q.session == key).collect();
-    if queued.is_empty() {
-        return Vec::new();
-    }
-    let prompts: Vec<&Item> = items.iter().filter(|it| is_prompt(it) && !it.withdrawn).collect();
-    let mut used = HashSet::new();
-    for (at, text) in logged {
-        taken_prompt(&prompts, &mut used, at - SLACK_MS, text);
-    }
-    queued.into_iter().filter_map(|q| taken_prompt(&prompts, &mut used, q.at - SLACK_MS, &q.text).map(|p| (p.at, q.text))).collect()
-}
-
 /// Reconciles pending non-hosted queued messages for `(bot, key)` against real transcript `items`:
 /// - Prompts already claimed by messages still `awaiting` a reply (`awaiting(&log)`) are excluded
 ///   first so a queued duplicate cannot steal an unanswered turn's prompt, while already-answered
@@ -696,8 +681,10 @@ fn taken_from_queue(support: &Path, bot: &str, key: &str, items: &[Item], logged
 ///   returned as a `Kind::You` entry at `p.at`, and removed from `queued.json`.
 /// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
 ///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
+///   `ended_at` is `Some(last)` once the turn ended (`take_in_seen`), or `None` while `in_turn`
+///   (`take_along`) so an ongoing turn's tool activity never marks an unseen queued entry gone.
 #[allow(clippy::too_many_arguments)]
-fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_you: &[(i64, String)], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
+fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_you: &[(i64, String)], items: &[Item], still_queued: &HashSet<String>, ended_at: Option<i64>, board_at: i64) -> Vec<Entry> {
     if !queued_path_in(support, bot).exists() {
         return Vec::new();
     }
@@ -724,7 +711,7 @@ fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_yo
                 changed = true;
                 continue;
             }
-            let gone = !still_queued.contains(&q.id) && (q.seen || last > q.at || board_at > q.at + 5_000);
+            let gone = !still_queued.contains(&q.id) && (q.seen || ended_at.is_some_and(|last| last > q.at) || board_at > q.at + 5_000);
             if !gone {
                 changed |= q.gone_at.take().is_some();
                 keep.push(q);
@@ -766,14 +753,14 @@ impl Voice {
     /// for a session or a bot. A copy that takes its session's place (the same number) goes on
     /// from where its original was read, and isn't a session taking over.
     pub fn due(&mut self, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
-        self.due_with(board, None, known, last, |_, _, _, _, _, _| false)
+        self.due_with(board, None, known, last, |_, _, _, _, _| false)
     }
 
     /// `due` backed by Codealong's data folder `support`, also syncing `seen` flags on durable
     /// non-hosted queued user entries (`queued.json`) and requesting a transcript read whenever
     /// one leaves `Session::queued` so delivery can be distinguished from native removal.
     pub fn due_in(&mut self, support: &Path, board: &Board, archived: Option<&crate::archived::ArchivedIndex>, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
-        self.due_with(board, archived, known, last, |bot, key, queued, in_turn, last_activity, board_at| sync_queued_seen_in(support, bot, key, queued, in_turn, last_activity, board_at))
+        self.due_with(board, archived, known, last, |bot, s, in_turn, prev_along_last, board_at| sync_queued_seen_in(support, bot, s, in_turn, prev_along_last, board_at))
     }
 
     fn due_with(
@@ -782,7 +769,7 @@ impl Voice {
         archived: Option<&crate::archived::ArchivedIndex>,
         known: impl Fn(&str, &str, u32) -> Known,
         last: impl Fn(&str) -> Option<(String, u32)>,
-        check_queued: impl Fn(&str, &str, &[QueuedMessage], bool, i64, i64) -> bool,
+        check_queued: impl Fn(&str, &crate::model::Session, bool, Option<i64>, i64) -> bool,
     ) -> Vec<Job> {
         let mut jobs = Vec::new();
         // The last reply can land on the same board update that hides the bot's session.
@@ -811,7 +798,8 @@ impl Voice {
             // Needs (`Stuck polling`) once stale — even though its reply is already written.
             // Read it into the conversation rather than hushing until the background work ends.
             let in_turn = crate::automate::in_turn(s) && !s.left_running();
-            let queued_vanished = check_queued(&bot.id, &s.key, &s.queued, in_turn, s.last_activity, board.generated_at);
+            let prev_along_last = self.along.get(&s.key).map(|&(_, last)| last);
+            let queued_vanished = check_queued(&bot.id, s, in_turn, prev_along_last, board.generated_at);
             // Read from where its log left off; a new session from its start; and a bot whose
             // conversation begins now from this turn, or from now if it's not in one.
             let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key, bot.n) {
@@ -827,11 +815,13 @@ impl Voice {
                     self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
                 }
                 // What it says along a turn of yours goes in as it's said, not once the turn's
-                // over: a look every so often, once it's done something since the last.
+                // over: a look every so often, once it's done something since the last, and right
+                // away when a queued message of yours leaves the queue so it's logged as delivered.
                 let due = self.along.get(&s.key).is_none_or(|&(at, last)| s.last_activity > last && board.generated_at - at >= ALONG_EVERY);
-                if s.last_activity > read && due && self.reading.insert(s.key.clone()) {
+                if ((s.last_activity > read && due) || queued_vanished) && self.reading.insert(s.key.clone()) {
                     self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
-                    jobs.push(Job::Along { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read });
+                    let still_queued = s.queued.iter().map(|m| m.id.clone()).collect();
+                    jobs.push(Job::Along { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, still_queued, board_at: board.generated_at });
                 }
                 continue;
             }
@@ -902,8 +892,8 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
                 let to = look(engine, &support, &bot, &key, n, from, last, failed, &still_queued, board_at).map(|to| to.max(last));
                 voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, to);
             }
-            Job::Along { bot, key, n, from } => {
-                look_along(engine, &support, &bot, &key, n, from);
+            Job::Along { bot, key, n, from, still_queued, board_at } => {
+                look_along(engine, &support, &bot, &key, n, from, &still_queued, board_at);
                 // Read no further: the look once the turn's over reads it whole.
                 voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, None);
             }
@@ -964,10 +954,11 @@ fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n:
 }
 
 /// A look along a turn of session `key` going on (`Job::Along`).
-fn look_along(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64) {
+#[allow(clippy::too_many_arguments)]
+fn look_along(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, still_queued: &HashSet<String>, board_at: i64) {
     let Ok(cfg) = crate::config::current() else { return };
     let archived = engine.archived();
-    if let Err(e) = take_along(support, bot, key, n, from, pages(|f| engine.read(f), &archived, &cfg, key)) {
+    if let Err(e) = take_along(support, bot, key, n, from, still_queued, board_at, pages(|f| engine.read(f), &archived, &cfg, key)) {
         eprintln!("codealong: {e:#}");
     }
 }
@@ -1002,23 +993,40 @@ fn unsaid(entries: &mut Vec<Entry>, log: &[Entry], key: &str, n: u32) {
 
 /// Reads what session `key` has said along the turn it's taking, of what it recorded since `from`,
 /// `read` reading its pages, into bot `bot`'s conversation, leaving the turn and any before it to
-/// be closed once it's over (`take_in_seen`, which reads from `from` again). Only while something
-/// you wrote is still to be answered: a turn that isn't yours says nothing along the way. Its
-/// session stays quiet: it's at work, and the look once the turn's over says whether it spoke.
-fn take_along(support: &Path, bot: &str, key: &str, n: u32, from: i64, read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>) -> Result<()> {
+/// be closed once it's over (`take_in_seen`, which reads from `from` again). Also reconciles
+/// durable non-hosted queued entries (`queued.json`) against the transcript so messages taken
+/// mid-turn are logged as `Kind::You` right away rather than waiting until the turn ends. Only
+/// runs while something you wrote is awaiting a reply or queued. Its session stays quiet: it's
+/// at work, and the look once the turn's over says whether it spoke.
+#[allow(clippy::too_many_arguments)]
+fn take_along(
+    support: &Path,
+    bot: &str,
+    key: &str,
+    n: u32,
+    from: i64,
+    still_queued: &HashSet<String>,
+    board_at: i64,
+    read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>,
+) -> Result<()> {
     let log = read_in(support, bot);
     let mut yours = awaiting(&log);
     if yours.is_empty() && !read_queued_in(support, bot).iter().any(|q| q.session == key) {
         return Ok(());
     }
     let items = since(read, from).context("couldn't read a bot's session for its conversation")?;
-    // What you sent while it was at work and its session took from its queue, which the log has
-    // once the turn's over: its answer is one already.
-    let queued = taken_from_queue(support, bot, key, &items, &yours);
-    yours.extend(queued);
+    let session_awaiting: Vec<(i64, String)> = awaiting_entries(&log)
+        .filter(|e| e.session.is_empty() || same_session(e, key, n))
+        .map(|e| (e.at, e.text.clone()))
+        .collect();
+    let confirmed = reconcile_queued_in(support, bot, key, n, &session_awaiting, &items, still_queued, None, board_at);
+    yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
     yours.sort_by_key(|(at, _)| *at);
-    let mut entries = read_turns(&items, &yours, &[], key, n, false, None, true);
-    unsaid(&mut entries, &log, key, n);
+    let mut along = read_turns(&items, &yours, &[], key, n, false, None, true);
+    unsaid(&mut along, &log, key, n);
+    let mut entries = confirmed;
+    entries.extend(along);
+    entries.sort_by_key(|e| (e.at, e.kind != Kind::You));
     append_in(support, bot, &entries).context("couldn't write a bot's conversation")
 }
 
@@ -1073,7 +1081,7 @@ fn take_in_seen(
         .filter(|e| e.session.is_empty() || same_session(e, key, n))
         .map(|e| (e.at, e.text.clone()))
         .collect();
-    let confirmed = reconcile_queued_in(support, bot, key, n, &session_awaiting, &items, still_queued, last, board_at);
+    let confirmed = reconcile_queued_in(support, bot, key, n, &session_awaiting, &items, still_queued, Some(last), board_at);
     let mut yours = awaiting(&log);
     yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
     yours.sort_by_key(|(at, _)| *at);

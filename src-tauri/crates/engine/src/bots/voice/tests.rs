@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use super::*;
-use crate::model::{Session, SessionBot};
+use crate::model::{QueuedMessage, Session, SessionBot};
 use crate::transcript::{item, Item};
 
 /// A turn you started (what you sent came before its prompt) is closed by its reply, its last
@@ -260,11 +260,12 @@ fn a_look_along_a_turn_writes_what_it_said_once() {
         item(1_900, "agent", "It's out."),
     ];
     let said = |dir: &Path| read_in(dir, "b-1").iter().map(|e| (e.kind, e.along, e.text.clone())).collect::<Vec<_>>();
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..3])).unwrap();
+    let none = HashSet::new();
+    take_along(&dir, "b-1", "k", 1, 900, &none, 1_250, page(&items[..3])).unwrap();
     assert_eq!(said(&dir), [(Kind::You, None, "Ship the release.".to_string())], "its latest words aren't yet");
     heard_in(&dir, "b-1", "", 0, "How long?", 1_290).unwrap();
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..6])).unwrap();
-    take_along(&dir, "b-1", "k", 1, 900, page(&items[..8])).unwrap();
+    take_along(&dir, "b-1", "k", 1, 900, &none, 1_550, page(&items[..6])).unwrap();
+    take_along(&dir, "b-1", "k", 1, 900, &none, 1_750, page(&items[..8])).unwrap();
     // In the order they were written, which a window puts in the order they were said.
     assert_eq!(
         said(&dir),
@@ -275,20 +276,21 @@ fn a_look_along_a_turn_writes_what_it_said_once() {
             (Kind::Reply, Some(Along::Answer), "Two minutes.".into()),
         ]
     );
-    let (to, speaks) = take_in_with(&dir, "b-1", "k", 1, 900, 1_900, false, &HashSet::new(), 2_000, page(&items)).unwrap();
+    let (to, speaks) = take_in_with(&dir, "b-1", "k", 1, 900, 1_900, false, &none, 2_000, page(&items)).unwrap();
     assert_eq!((to, speaks), (1_900, Some(true)));
     let log = read_in(&dir, "b-1");
     assert_eq!(log[4..].iter().map(|e| (e.kind, e.along, e.text.as_str(), e.heard)).collect::<Vec<_>>(), [(Kind::Reply, Some(Along::Update), "Notarizing.", None), (Kind::Reply, None, "It's out.", Some(1_290))]);
     // Nothing waits for an answer once it's over: a look along whatever comes next adds nothing.
-    take_along(&dir, "b-1", "k", 1, 1_900, page(&[item(2_000, "codealong", "A sweep."), item(2_100, "agent", "Nothing new."), item(2_200, "tool", "Bash · ls"), item(2_300, "agent", "Still nothing.")])).unwrap();
+    take_along(&dir, "b-1", "k", 1, 1_900, &none, 2_400, page(&[item(2_000, "codealong", "A sweep."), item(2_100, "agent", "Nothing new."), item(2_200, "tool", "Bash · ls"), item(2_300, "agent", "Still nothing.")])).unwrap();
     assert_eq!(read_in(&dir, "b-1").len(), 6);
     // Nor is it the last turn's kind a promptless continuation follows.
     assert_eq!(last_turn_kind(&log[..4], "k", 1), None);
 }
 
-/// What you sent a bot in a terminal while it was at work waits in its queue (`queued.json`) till
-/// its turn's over, when the log has it: a look along the turn finds its session took it all the
-/// same, and its answer goes in as one, once.
+/// What you sent a bot in a terminal while it was at work waits in its queue (`queued.json`) until
+/// its session takes it into the turn: a look along the turn confirms it from the transcript, logs
+/// `Kind::You` right away (so later messages or updates never appear ahead of it), and logs its
+/// answer as one, once, without duplicating it when the turn ends.
 #[test]
 fn an_answer_to_a_message_taken_from_its_queue_goes_in_as_one() {
     let dir = crate::fixtures::scratch("bot-voice-along-queued");
@@ -307,14 +309,120 @@ fn an_answer_to_a_message_taken_from_its_queue_goes_in_as_one() {
         item(1_700, "tool", "Bash · `git tag v0.4.0`"),
         item(1_900, "agent", "Released and tagged v0.4.0."),
     ];
-    take_along(&dir, "b-1", key, 1, 900, page(&items[..8])).unwrap();
+    let none = HashSet::new();
+    take_along(&dir, "b-1", key, 1, 900, &none, 1_800, page(&items[..8])).unwrap();
     let alongs = |dir: &Path| read_in(dir, "b-1").into_iter().filter_map(|e| e.along.map(|a| (a, e.text))).collect::<Vec<_>>();
     assert_eq!(alongs(&dir), [(Along::Update, "On it.".to_string()), (Along::Answer, "Will do: I'll tag it once it's built.".into())]);
-    assert_eq!(read_in(&dir, "b-1").iter().filter(|e| e.kind == Kind::You).count(), 1, "a look along writes nothing of yours");
-    take_in_with(&dir, "b-1", key, 1, 900, 1_900, false, &HashSet::new(), 2_000, page(&items)).unwrap();
+    assert_eq!(
+        read_in(&dir, "b-1").iter().filter(|e| e.kind == Kind::You).map(|e| (e.at, e.text.as_str())).collect::<Vec<_>>(),
+        [(990, "Ship the release."), (1_300, "Tag it too.")],
+        "confirmed mid-turn dequeue logs Kind::You right away",
+    );
+    assert!(read_queued_in(&dir, "b-1").is_empty(), "confirmed entry leaves queued.json");
+    take_in_with(&dir, "b-1", key, 1, 900, 1_900, false, &none, 2_000, page(&items)).unwrap();
     assert_eq!(alongs(&dir), [(Along::Update, "On it.".to_string()), (Along::Answer, "Will do: I'll tag it once it's built.".into()), (Along::Update, "Built.".into())]);
     let log = read_in(&dir, "b-1");
+    assert_eq!(log.iter().filter(|e| e.kind == Kind::You).count(), 2, "end of turn must not duplicate Kind::You");
     assert_eq!(log.last().map(|e| (e.text.as_str(), e.heard)), Some(("Released and tagged v0.4.0.", Some(1_300))));
+}
+
+/// When a non-hosted bot session takes a queued message mid-turn (`in_turn == true`), `Voice::due_in`
+/// schedules `Job::Along` right away (without waiting for `ALONG_EVERY` or turn end) and logs
+/// `Kind::You` as soon as the prompt appears in the transcript — both when the message was seen in
+/// `Session::queued` and when it was dequeued before a board scan saw it — while leaving unseen
+/// still-queued messages untouched during tool activity and pruning natively cancelled ones after
+/// the grace window.
+#[test]
+fn mid_turn_dequeued_bot_message_is_logged_immediately_before_later_steered_send() {
+    let dir = crate::fixtures::scratch("bot-voice-midturn-dequeue");
+    let key = "claude:claude:bot-midturn";
+    let mut v = Voice::default();
+    let known_at = |_: &str, _: &str, _: u32| Known::Read(1_000);
+    let last_k = |_: &str| Some((key.into(), 1));
+
+    // A schedule wakes the bot (`in_turn == true`).
+    let mut s = bot_session(key, 1, Status::Working, 2_000);
+    s.last_prompt_at = 1_500;
+    assert_eq!(v.due_in(&dir, &Board { generated_at: 2_000, ..board(vec![s.clone()]) }, None, known_at, last_k), vec![Job::Hush { key: key.into() }]);
+
+    // 1. User queues Message 1 and a message later popped natively; board sees both in `s.queued`.
+    note_queued_in(&dir, "b-1", key, "q-1", 1, "First floorplan feedback", 2_100);
+    note_queued_in(&dir, "b-1", key, "q-pop", 1, "Cancelled in terminal", 2_150);
+    s.queued = vec![QueuedMessage::new("q-1", 2_100, "First floorplan feedback"), QueuedMessage::new("q-pop", 2_150, "Cancelled in terminal")];
+    s.last_activity = 2_200;
+    assert!(v.due_in(&dir, &Board { generated_at: 2_300, ..board(vec![s.clone()]) }, None, known_at, last_k).is_empty());
+
+    // 2. Claude Code takes `q-1` mid-turn (500ms later — well before `ALONG_EVERY`), while
+    // `q-pop` is popped natively and a brand-new unseen `q-fresh` was just queued.
+    note_queued_in(&dir, "b-1", key, "q-fresh", 1, "Still waiting to be scanned", 2_700);
+    s.queued.clear();
+    s.last_prompt_at = 2_120;
+    s.last_activity = 2_800;
+    let jobs = v.due_in(&dir, &Board { generated_at: 2_800, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    assert_eq!(jobs.len(), 1, "vanished queued message triggers Job::Along right away: {jobs:?}");
+    let Job::Along { bot, key: jkey, n, from, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+
+    let mid = vec![
+        item(1_500, "codealong", "Schedule tick"),
+        item(2_120, "you", "First floorplan feedback"),
+        item(2_800, "agent", "On it."),
+    ];
+    take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid.clone(), before: None, after: 3 })).unwrap();
+    v.looked(jkey, None);
+
+    // Message 1 is logged right away; `q-pop` enters grace window; unseen `q-fresh` is NOT marked gone.
+    assert_eq!(
+        read_in(&dir, "b-1").iter().map(|e| (e.kind, e.at, e.text.as_str())).collect::<Vec<_>>(),
+        [(Kind::You, 2_120, "First floorplan feedback")],
+    );
+    let kept = read_queued_in(&dir, "b-1");
+    assert_eq!(kept.iter().map(|q| (q.id.as_str(), q.gone_at)).collect::<Vec<_>>(), [("q-pop", Some(2_800)), ("q-fresh", None)]);
+
+    // 3. Another fast-dequeued message (`q-fast`) is taken before any board scan sees it in
+    // `s.queued`, while `q-pop` passes its `SLACK_MS` grace window and `q-fresh` is scanned.
+    note_queued_in(&dir, "b-1", key, "q-fast", 1, "Fast follow-up", 3_000);
+    s.queued = vec![QueuedMessage::new("q-fresh", 2_700, "Still waiting to be scanned")];
+    s.last_prompt_at = 3_050;
+    s.last_activity = 3_100;
+    let jobs = v.due_in(&dir, &Board { generated_at: 3_100, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    assert_eq!(jobs.len(), 1, "fast-dequeued unseen message triggers Job::Along when prompt moves: {jobs:?}");
+    let Job::Along { bot, key: jkey, n, from, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    let mid2 = vec![
+        item(1_500, "codealong", "Schedule tick"),
+        item(2_120, "you", "First floorplan feedback"),
+        item(2_800, "agent", "On it."),
+        item(3_050, "you", "Fast follow-up"),
+        item(3_100, "agent", "Got that too."),
+    ];
+    take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid2.clone(), before: None, after: 5 })).unwrap();
+    v.looked(jkey, None);
+
+    // 4. After `SLACK_MS` passes, `q-pop` is pruned cleanly without logging `Kind::You`; meanwhile
+    // Message 2 is steered with Send now (`take_queued_in`) and `q-fresh` stays queued.
+    note_queued_in(&dir, "b-1", key, "q-steer", 1, "Steered message", 3_200);
+    take_queued_in(&dir, "b-1", key, "q-steer", 3_300);
+    let jobs = v.due_in(&dir, &Board { generated_at: 5_000, ..board(vec![s.clone()]) }, None, known_at, last_k);
+    assert_eq!(jobs.len(), 1, "grace-window expiry triggers prune check");
+    let Job::Along { bot, key: jkey, n, from, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    take_along(&dir, bot, jkey, *n, *from, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: mid2.clone(), before: None, after: 5 })).unwrap();
+    v.looked(jkey, None);
+    assert_eq!(read_queued_in(&dir, "b-1").iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["q-fresh"]);
+    assert_eq!(
+        read_in(&dir, "b-1").iter().filter(|e| e.kind == Kind::You).map(|e| (e.at, e.text.as_str())).collect::<Vec<_>>(),
+        [(2_120, "First floorplan feedback"), (3_050, "Fast follow-up"), (3_300, "Steered message")],
+    );
+
+    // 5. Turn finishes: none of the mid-turn logged messages are duplicated.
+    drop_queued_in(&dir, "b-1", key, "q-fresh", &[]);
+    let end_items = [mid2, vec![item(3_250, "you", "Steered message"), item(5_500, "agent", "All done.")]].concat();
+    let (_, speaks) = take_in_with(&dir, "b-1", key, 1, 1_000, 5_500, false, &HashSet::new(), 5_600, |_| Ok(crate::transcript::Page { items: end_items.clone(), before: None, after: 7 })).unwrap();
+    assert_eq!(speaks, Some(true));
+    let final_log = read_in(&dir, "b-1");
+    assert_eq!(
+        final_log.iter().filter(|e| e.kind == Kind::You).map(|e| (e.at, e.text.as_str())).collect::<Vec<_>>(),
+        [(2_120, "First floorplan feedback"), (3_050, "Fast follow-up"), (3_300, "Steered message")],
+    );
+    assert_eq!(final_log.last().map(|e| (e.kind, e.text.as_str(), e.heard)), Some((Kind::Reply, "All done.", Some(3_300))));
 }
 
 /// While its turn goes on, a bot's session is looked along every so often, from a while after
@@ -325,14 +433,14 @@ fn a_bots_turn_is_looked_along_every_so_often_as_it_goes_on() {
     let mut v = Voice::default();
     let read_to = |_: &str, _: &str, _: u32| Known::Read(1_000);
     let at = |status: Status, last: i64, generated_at: i64| Board { generated_at, ..board(vec![bot_session("k1", 1, status, last)]) };
-    let along = |from: i64| Job::Along { bot: "b-1".into(), key: "k1".into(), n: 1, from };
+    let along = |from: i64, board_at: i64| Job::Along { bot: "b-1".into(), key: "k1".into(), n: 1, from, still_queued: HashSet::new(), board_at };
     assert_eq!(v.due(&at(Status::Working, 2_000, 50_000), read_to, |_| None), vec![Job::Hush { key: "k1".into() }], "a turn just begun has said nothing");
     assert!(v.due(&at(Status::Working, 3_000, 55_000), read_to, |_| None).is_empty(), "not so soon");
-    assert_eq!(v.due(&at(Status::Working, 3_000, 60_000), read_to, |_| None), vec![along(1_000)]);
+    assert_eq!(v.due(&at(Status::Working, 3_000, 60_000), read_to, |_| None), vec![along(1_000, 60_000)]);
     assert!(v.due(&at(Status::Working, 4_000, 75_000), read_to, |_| None).is_empty(), "once while it's read");
     v.looked("k1", None);
     assert!(v.due(&at(Status::Working, 4_000, 65_000), read_to, |_| None).is_empty(), "not again so soon");
-    assert_eq!(v.due(&at(Status::Working, 4_000, 75_000), read_to, |_| None), vec![along(1_000)]);
+    assert_eq!(v.due(&at(Status::Working, 4_000, 75_000), read_to, |_| None), vec![along(1_000, 75_000)]);
     v.looked("k1", None);
     assert!(v.due(&at(Status::Working, 4_000, 99_000), read_to, |_| None).is_empty(), "nothing done since");
     assert!(matches!(&v.due(&at(Status::Unread, 5_000, 99_500), read_to, |_| None)[..], [Job::Read { from: 1_000, last: 5_000, .. }]));

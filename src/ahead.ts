@@ -140,11 +140,13 @@ export function observe(v: View): void {
 
 /** The steps of records this window's threads read messages of yours back as, the latest last: each
  *  is that message's for good, so none sent after it is taken for it. */
-let claims: readonly { key: string; step: string; id: string }[] = [];
+let claims: readonly { key: string; step: string; id: string; at: number }[] = [];
 const CLAIMS_KEPT = 200;
 
 /** The message a step of a session's record was read back as, by its id. */
 export const sentAs = (key: string, step: string): string | undefined => claims.find((c) => c.step === step && c.key === key)?.id;
+/** When the message a step of a session's record was read back as was sent on this window's clock. */
+export const sentAt = (key: string, step: string): number | undefined => claims.find((c) => c.step === step && c.key === key)?.at;
 /** Whether a step of a session's record is a message's that has gone from here since. */
 export const claimedIn = (key: string) => (step: string) => sentAs(key, step) !== undefined;
 
@@ -157,7 +159,7 @@ export function delivered(id: string, as: string | null): void {
   const a = all.find((x) => x.id === id);
   if (!a || a.change.kind !== 'send' || a.queued || a.readAs !== undefined) return;
   const now = Date.now();
-  if (as !== null) claims = [...claims, { key: a.change.key, step: as, id }].slice(-CLAIMS_KEPT);
+  if (as !== null) claims = [...claims, { key: a.change.key, step: as, id, at: a.at }].slice(-CLAIMS_KEPT);
   publish(all.map((x) => (x === a ? { ...recorded(a, now), readAs: as } : x)));
   // How long what you sent waited on each step of the way, for the perf log.
   const after = (at: number | null | undefined) => (at == null ? 'never' : `${at - a.at} ms`);
@@ -601,7 +603,8 @@ export function sentWorthSaying(sent: Sent): boolean {
  */
 export function sendAhead(s: Session, text: string, { toDraft = true, now = false, doneAfter = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; doneAfter?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
   const key = s.key;
-  const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s), starts });
+  const afterAt = Math.max(s.lastActivity, s.lastPromptAt) || undefined;
+  const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s), starts, ...(afterAt != null && { afterAt }) });
   put(a, true);
   const mine = { id: a.id, text, toDraft, failed: undefined as unknown };
   queued.set(key, [...(queued.get(key) ?? []), mine]);
@@ -676,7 +679,8 @@ export function steerAhead(s: Session, m: QueuedMessage): Promise<string> {
   // doesn't go.
   const was = all.find((x) => x.change.kind === 'send' && x.change.key === s.key && x.queuedAs === m.id);
   const text = was && was.change.kind === 'send' ? was.change.text : m.text;
-  const a = made({ kind: 'send', key: s.key, text, working: true, starts: false, steers: m.id, ...(m.said != null && { held: m }) });
+  const afterAt = Math.max(s.lastActivity, s.lastPromptAt) || undefined;
+  const a = made({ kind: 'send', key: s.key, text, working: true, starts: false, steers: m.id, ...(m.said != null && { held: m }), ...(afterAt != null && { afterAt }) });
   if (was) drop(was.id, true);
   put(a, true);
   return sessionSteer(s.key, m.id).then(

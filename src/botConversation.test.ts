@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { aboutLinks, answersYou, backToConversation, botRows, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, saidOn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
+import { aboutLinks, answersYou, backToConversation, botRows, placeBotSends, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, saidOn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
+import type { Ahead } from './aheadModel';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -248,5 +249,41 @@ describe('a bot’s conversation', () => {
     expect(saidToYou(toYou, { kind: 'agent', text: 'The deploy failed.', at: 60_000 })).toBe(false);
     expect(saidToYou(toYou, { kind: 'you', text: 'The deploy failed.', at: 1_400 })).toBe(false);
     expect(saidToYou(undefined, { kind: 'agent', text: 'The deploy failed.', at: 1_400 })).toBe(false);
+  });
+
+  it('places optimistic sends in chronological order among logged rows, even under remote clock skew', () => {
+    const send = (id: string, at: number, text: string, afterAt?: number): Ahead => ({
+      id,
+      at,
+      doneAt: at,
+      shownAt: null,
+      change: { kind: 'send', key: 'k', text, working: true, starts: true, ...(afterAt != null && { afterAt }) },
+    });
+    const labels = (placed: ReturnType<typeof placeBotSends>) =>
+      placed.map((p) => (p.kind === 'sent' ? `sent:${p.send.change.kind === 'send' ? p.send.change.text : ''}` : `${p.row.kind}:${'entry' in p.row ? p.row.entry.text : ''}`));
+
+    // Message 1 is still optimistic (`Sent`), while Message 2 already landed in the log: Message 1 stays above Message 2.
+    const rows = botRows([entry('reply', 1_000, { text: 'Published.' }), entry('you', 3_000, { text: 'Second' })]);
+    expect(labels(placeBotSends(rows, [send('a1', 2_000, 'First', 1_000)]))).toEqual(['said:Published.', 'sent:First', 'you:Second']);
+
+    // Remote clock ahead (+2s): reply is stamped 3_000 while local send is at 1_100 with afterAt 3_000.
+    // Message 1 stays below the reply it answered, and still above Message 2 stamped at 3_500.
+    const aheadRows = botRows([entry('reply', 3_000, { text: 'Published.' }), entry('you', 3_500, { text: 'Second' })]);
+    expect(labels(placeBotSends(aheadRows, [send('a1', 1_100, 'First', 3_000)]))).toEqual(['said:Published.', 'sent:First', 'you:Second']);
+
+    // Remote clock behind (-500ms): Message 2 landed with remote at=1_600 while Message 1 was sent locally at 2_000;
+    // `claimedAt` or `found` supplies Message 2's local send time (2_100), keeping Message 1 above Message 2.
+    const behindRows = botRows([entry('reply', 1_000, { text: 'Published.' }), entry('you', 1_600, { text: 'Second' })]);
+    expect(labels(placeBotSends(behindRows, [send('a1', 2_000, 'First', 1_000)], { claimedAt: (step) => (step === 'bot:1600' ? 2_100 : undefined) }))).toEqual([
+      'said:Published.',
+      'sent:First',
+      'you:Second',
+    ]);
+    const a2 = send('a2', 2_100, 'Second', 1_000);
+    expect(labels(placeBotSends(behindRows, [send('a1', 2_000, 'First', 1_000)], { allSends: [a2], found: [{ id: 'a2', as: 'bot:1600' }] }))).toEqual([
+      'said:Published.',
+      'sent:First',
+      'you:Second',
+    ]);
   });
 });
