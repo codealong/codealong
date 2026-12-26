@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api::{self, params};
+use crate::calls::{CallAnswer, CallPlan, CallStands};
 use crate::feed::Replica;
 use crate::net::{Iroh, Ticket};
 use crate::proto::{self, Msg, VERSION};
@@ -63,6 +64,11 @@ const PR_WAIT: Duration = Duration::from_secs(150);
 /// How long having a session listen may take: its Mac answers once this device hears, which may
 /// wait on you to allow the microphone, and the session, started for it maybe, has been told.
 const LISTEN_WAIT: Duration = Duration::from_secs(150);
+/// How long a call's voice may take to answer: its provider's own start, and the Mac's.
+const CALL_WAIT: Duration = Duration::from_secs(45);
+/// How long a Mac may take to say how a call stands, which it keeps back some seconds while nothing
+/// changes.
+const CALL_NOW_WAIT: Duration = Duration::from_secs(25);
 /// How long an image is given to go one way or the other: a few megabytes, over whatever
 /// connection the phone has.
 const IMAGE_WAIT: Duration = Duration::from_secs(60);
@@ -439,6 +445,34 @@ impl Client {
         self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_EARS))
     }
 
+    /// Whether `device` said as it connected that a phone can call its sessions (`proto::PHONE_CALLS`):
+    /// not while it's away.
+    pub fn takes_calls(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_CALLS))
+    }
+
+    /// Who a call to `key` on `device`, a session's key there or `bot:<id>`, would be with, and on
+    /// whose voice, or why there can't be one.
+    pub fn call_plan(&self, device: &str, key: &str) -> std::result::Result<CallPlan, String> {
+        read(self.ask(device, api::CALL_PLAN, of(params::Session { key: key.into() }), READ_WAIT)?)
+    }
+
+    /// Calls `key` on `device` with this device's WebRTC `offer`: the voice's answer to it.
+    pub fn call(&self, device: &str, key: &str, offer: &str) -> std::result::Result<CallAnswer, String> {
+        read(self.ask(device, api::CALL_START, of(params::CallStart { key: key.into(), offer: offer.into() }), CALL_WAIT)?)
+    }
+
+    /// How call `call` on `device` stands, once it's changed since `seen` or some seconds have gone
+    /// by. That Mac takes being asked as this device being on the call still.
+    pub fn call_now(&self, device: &str, call: &str, seen: u64) -> std::result::Result<CallStands, String> {
+        read(self.ask(device, api::CALL_NOW, of(params::CallNow { call: call.into(), seen }), CALL_NOW_WAIT)?)
+    }
+
+    /// Hangs up call `call` on `device`.
+    pub fn end_call(&self, device: &str, call: &str) -> std::result::Result<(), String> {
+        self.ask(device, api::CALL_END, of(params::CallEnd { call: call.into() }), READ_WAIT).map(|_| ())
+    }
+
     /// Hands `device` what this device's ear heard for its `listening`, each an event as the
     /// engine's ear.rs `Event` writes itself, in order: whether it went. It doesn't for one the ear
     /// isn't lent for any more, nor on a connection made since that Mac last asked for it, which
@@ -622,6 +656,9 @@ impl Client {
             }
             if method == api::SESSION_LISTEN && !conn.knows.iter().any(|k| k == proto::PHONE_EARS) {
                 return Err(format!("Update Codealong on {name} to have its sessions listen from here."));
+            }
+            if method.starts_with("call-") && !conn.knows.iter().any(|k| k == proto::PHONE_CALLS) {
+                return Err(format!("Update Codealong on {name} to call its sessions from here."));
             }
             let tx = conn.tx.clone();
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
@@ -1564,7 +1601,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1660,6 +1697,10 @@ mod tests {
         on(proto::EARS);
         assert!(!client.takes_ears(&mini));
         assert!(client.listen(&mini, "claude:claude:a", talk()).unwrap_err().contains("Update Codealong on Mini"));
+        // Nor is one called that has no calls from a phone.
+        assert!(!client.takes_calls(&mini) && client.call(&mini, "claude:claude:a", "v=0").unwrap_err().contains("to call its sessions from here"));
+        on(proto::PHONE_CALLS);
+        assert!(client.takes_calls(&mini));
         on(proto::PHONE_EARS);
         assert!(client.takes_ears(&mini));
         assert!(!ask(api::EAR_START, "l-1", "claude:claude:a"), "it was never asked for");
@@ -1788,8 +1829,10 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
         assert!(!knows.iter().any(|k| k == proto::MAC_ACCEPT_ALL));
+        assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS), "a phone can't be called");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(proto::KNOWS.contains(&proto::MAC_ACCEPT_ALL));
+        assert!(proto::KNOWS.contains(&proto::PHONE_CALLS));
         assert!(knows.iter().any(|k| k == proto::PRS));
         assert!(knows.iter().any(|k| k == proto::BOTS), "a phone keeps a Mac's bots");
         assert!(knows.iter().any(|k| k == proto::BOT_ALONG), "a phone folds a bot's updates along a turn");

@@ -2134,11 +2134,11 @@ waitsFor: string | null, lines: Array<CallLine>, ended: boolean,
  */
 whyEnded: string | null, 
 /**
- * A session's key, or a bot's with no session (`bots::stand_in_key`).
+ * A session's key, or a bot's with no session (the engine's `bots::stand_in_key`).
  */
 with: string, name: string, 
 /**
- * It's a bot, whose face a window draws as one.
+ * It's a bot, whose face is drawn as one.
  */
 bot: boolean, face: Emblem | null, 
 /**
@@ -2150,11 +2150,11 @@ export type CallPhase = "connecting" | "listening" | "working" | "byHand";
 
 export type CallPlan = { 
 /**
- * A session's key, or a bot's with no session (`bots::stand_in_key`).
+ * A session's key, or a bot's with no session (the engine's `bots::stand_in_key`).
  */
 with: string, name: string, 
 /**
- * It's a bot, whose face a window draws as one.
+ * It's a bot, whose face is drawn as one.
  */
 bot: boolean, face: Emblem | null, 
 /**

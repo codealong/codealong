@@ -5,10 +5,11 @@
 //! (`send::Sender::OutLoud`), and gives the voice their reply to say. So anything Codealong can
 //! write to can be called, whatever its harness, on whichever account has a voice.
 //!
-//! The audio goes between the window you call from (ui/Call.tsx, a small one of its own, call.rs
-//! in the app) and the voice's provider, never through here: unlike the rest of voice
-//! (listen.rs, dictation), what you say on a call leaves this Mac, which the window says before
-//! the first one. What's here is one call at a time: its voice's line, the words to and fro, and a
+//! The audio goes between where you call from and the voice's provider, never through here: that's a
+//! small window of its own (ui/Call.tsx, call.rs in the app) or your phone (actions/calls.rs), which
+//! is told how the call stands as the window is (`standing`). So unlike the rest of voice
+//! (listen.rs, dictation), what you say on a call leaves this Mac, which is said before the first
+//! one. What's here is one call at a time: its voice's line, the words to and fro, and a
 //! thread that looks at the board for what to tell and what to say (`Talk::look`).
 //!
 //! - What you say goes at once, into a turn that's going on where its harness takes that. While it
@@ -20,17 +21,16 @@
 //! - A boundary group's sessions are called only on an account of theirs: their words would leave
 //!   it (`voice_for`). It's asked again at each reply, since a bot's next session can be elsewhere.
 //!
-//! It ends when you hang up, when its window goes (`alive`), when nobody has said anything for a
+//! It ends when you hang up, when its window or phone goes (`alive`), when nobody has said anything for a
 //! while (silence is billed as talk is), when voice is turned off, or when the provider ends it.
 //! Nothing is kept of it but what was sent, in the conversation of who you called.
 
 mod stands;
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
-use serde::Serialize;
 
 use crate::boundary::{self, Reader};
 use crate::config::{self, AccountCfg, Config};
@@ -40,8 +40,13 @@ use crate::{listen, send, util};
 
 /// How often a call looks at the board.
 const LOOK: Duration = Duration::from_millis(250);
-/// How long its window may go without saying it's there (it says so every 5 seconds).
+/// How long its window may go without saying it's there (it says so every 5 seconds), and a phone
+/// without asking how it stands, which it does all along: longer, since a phone loses its way to this
+/// Mac for a while as it changes networks, its line to the voice up all the same.
 const GONE_MS: i64 = 20_000;
+const PHONE_GONE_MS: i64 = 60_000;
+/// How long a phone's asking how the call stands is kept back while nothing changes.
+const HELD: Duration = Duration::from_secs(10);
 /// How long nobody may say anything before the call hangs up by itself: while it's idle, and
 /// while who you called is at work on something.
 const QUIET_MS: i64 = 3 * 60_000;
@@ -83,77 +88,8 @@ pub trait Line: Send + Sync {
     fn hang_up(&self);
 }
 
-/// Where a call is with whoever you called.
-#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "CallPhase"))]
-#[serde(rename_all = "camelCase")]
-pub enum Phase {
-    #[default]
-    Connecting,
-    Listening,
-    /// They're at work, on what you asked or something else.
-    Working,
-    /// They wait on you at a prompt, to be answered by hand.
-    ByHand,
-}
-
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "CallLine"))]
-#[serde(rename_all = "camelCase")]
-pub struct Spoken {
-    pub mine: bool,
-    pub text: String,
-    /// Still being said.
-    pub saying: bool,
-}
-
-/// Who a call would be with and on whose voice, for its window to say before it begins.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "CallPlan"))]
-#[serde(rename_all = "camelCase")]
-pub struct Plan {
-    /// A session's key, or a bot's with no session (`bots::stand_in_key`).
-    pub with: String,
-    pub name: String,
-    /// It's a bot, whose face a window draws as one.
-    pub bot: bool,
-    pub face: Option<crate::model::Emblem>,
-    /// The account whose plan speaks, and whose servers the audio goes to.
-    pub account: String,
-    pub audio_goes_to: String,
-}
-
-/// The call as it is, for its window (the `call` event, `calls::call_start`).
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "CallNow"))]
-#[serde(rename_all = "camelCase")]
-pub struct Now {
-    pub id: String,
-    #[serde(flatten)]
-    pub plan: Plan,
-    pub started_at: i64,
-    pub phase: Phase,
-    /// What they wait on you for, by hand.
-    pub waits_for: Option<String>,
-    pub lines: Vec<Spoken>,
-    pub ended: bool,
-    /// Why it ended, when it wasn't you who hung up.
-    pub why_ended: Option<String>,
-}
-
-/// The answer to a window's offer, with the call it's on.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "CallAnswer"))]
-#[serde(rename_all = "camelCase")]
-pub struct Answered {
-    pub sdp: String,
-    pub call: Now,
-}
+/// A call as the window or phone it's made from is told of it.
+pub use codealong_peer::calls::{CallAnswer as Answered, CallLine as Spoken, CallNow as Now, CallPhase as Phase, CallPlan as Plan, CallStands as Stands};
 
 /// The event a call's window hears it by.
 pub const CALL: &str = "call";
@@ -500,12 +436,21 @@ fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Opt
     picked.and_then(|name| cfg.accounts.iter().find(|a| a.name == name)).ok_or_else(|| anyhow!("No account with a voice has room left in its limits just now."))
 }
 
+/// What a call is made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// One of Codealong's windows here.
+    Window,
+    /// Your phone.
+    Phone,
+}
+
 /// Who a call to `with` would be with, and on whose voice, or why there can't be one, looking up
 /// archived sessions as well without unarchiving them.
-fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, with: &str) -> Result<Plan> {
+fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, with: &str, by: By) -> Result<Plan> {
     listen::turned_on(cfg)?;
     // Its window is WebKit's on macOS; the one on Linux isn't built with WebRTC everywhere.
-    if crate::os::current() != crate::os::Os::MacOs {
+    if by == By::Window && crate::os::current() != crate::os::Os::MacOs {
         return Err(crate::os::only_on_macos("Calling a session"));
     }
     if crate::peerfeed::split_remote(with).is_some() {
@@ -531,13 +476,13 @@ fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Confi
 
 /// Who a call to `with` would be with, and on whose voice, or why there can't be one.
 pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
-    plan_in(board, &crate::archived::ArchivedIndex::from_board(board), cfg, with)
+    plan_in(board, &crate::archived::ArchivedIndex::from_board(board), cfg, with, By::Window)
 }
 
 /// `plan`, on the board and the settings as they are.
-pub fn plan_here(engine: &Handle, with: &str) -> Result<Plan> {
+pub fn plan_here(engine: &Handle, with: &str, by: By) -> Result<Plan> {
     let (board, archived) = engine.snapshot();
-    plan_in(&board, &archived, &*config::current()?, with)
+    plan_in(&board, &archived, &*config::current()?, with, by)
 }
 
 /// What the voice of `account` is told as the call `plan` describes begins (`prompt`).
@@ -550,7 +495,7 @@ fn opening_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Co
 /// (snapshot.rs `--call-plan`).
 pub fn rehearse(board: &Board, cfg: &Config, with: &str) -> Result<(Plan, String)> {
     let archived = crate::archived::ArchivedIndex::from_board(board);
-    let plan = plan_in(board, &archived, cfg, with)?;
+    let plan = plan_in(board, &archived, cfg, with, By::Window)?;
     let account = cfg.accounts.iter().find(|a| a.name == plan.account).ok_or_else(|| anyhow!("There's no account named {}.", plan.account))?;
     let told = opening_in(board, &archived, cfg, &plan, account);
     Ok((plan, told))
@@ -597,6 +542,7 @@ fn tell(engine: &Handle, with: &str, asked: &Asked, first: bool) -> Result<Optio
 
 struct Call {
     id: String,
+    by: By,
     plan: Plan,
     started_at: i64,
     /// Its voice; None while it's being dialed.
@@ -604,11 +550,22 @@ struct Call {
     talk: Talk,
     /// They've been told how to answer (`told`).
     briefed: bool,
-    /// When its window last said it's there.
+    /// When its window or phone last said it's there.
     alive_at: i64,
+    /// How many times what its window is shown has changed (`Stands::change`), counted from 1.
+    change: u64,
 }
 
 impl Call {
+    /// Whether it has been too long since where it's made from said it's there, and what to say of it.
+    fn gone(&self, now: i64) -> Option<&'static str> {
+        let (after, why) = match self.by {
+            By::Window => (GONE_MS, "its window went away"),
+            By::Phone => (PHONE_GONE_MS, "your phone lost touch with this Mac"),
+        };
+        (now - self.alive_at >= after).then_some(why)
+    }
+
     fn now(&self) -> Now {
         Now {
             id: self.id.clone(),
@@ -627,20 +584,63 @@ fn state() -> MutexGuard<'static, Option<Call>> {
     CALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Something a phone waits to hear of a call changed (`standing`): how it stands, or that it's over.
+static CHANGED: Condvar = Condvar::new();
+
+/// The last call that ended, as it did, for a phone that asks once it's over.
+fn ended() -> MutexGuard<'static, Option<Now>> {
+    static ENDED: Mutex<Option<Now>> = Mutex::new(None);
+    ENDED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Shows where a call is made from how it is: its window by an event, and a phone as it asks.
+fn show(by: By, now: &Now) {
+    match by {
+        By::Window => crate::views::emit(CALL, now),
+        By::Phone => CHANGED.notify_all(),
+    }
+}
+
 /// Changes the call `id`, if it's still on, and shows its window how it is when that changed.
 fn with_call<R>(id: &str, f: impl FnOnce(&mut Call) -> R) -> Option<R> {
-    let (out, now) = {
+    let (out, by, now) = {
         let mut state = state();
         let call = state.as_mut().filter(|c| c.id == id)?;
         let was = call.now();
         let out = f(call);
         let now = call.now();
-        (out, (now != was).then_some(now))
+        let changed = now != was;
+        call.change += changed as u64;
+        (out, call.by, changed.then_some(now))
     };
     if let Some(now) = now {
-        crate::views::emit(CALL, &now);
+        show(by, &now);
     }
     Some(out)
+}
+
+/// How call `id` stands, for the phone that's on it: once it's other than at its change `seen`, or
+/// after `held` as it was. That it asks says it's there (`alive`). None for one that isn't on, nor the
+/// last to end.
+pub fn standing(id: &str, seen: u64, held: Duration) -> Option<Stands> {
+    let until = Instant::now() + held;
+    let mut state = state();
+    loop {
+        let Some(call) = state.as_mut().filter(|c| c.id == id) else {
+            return ended().clone().filter(|now| now.id == id).map(|call| Stands { change: seen + 1, call });
+        };
+        call.alive_at = util::now_ms();
+        let left = until.saturating_duration_since(Instant::now());
+        if call.change != seen || left.is_zero() {
+            return Some(Stands { change: call.change, call: call.now() });
+        }
+        state = CHANGED.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// `standing`, as a phone's asking is kept back (`HELD`).
+pub fn standing_for_phone(id: &str, seen: u64) -> Option<Stands> {
+    standing(id, seen, HELD)
 }
 
 /// Plans, dials, and connects a call to `with`. If `with` was archived, takes it out of the
@@ -651,12 +651,13 @@ fn dial_and_connect(
     engine: &Handle,
     cfg: &Config,
     with: &str,
+    by: By,
     offer: &str,
     dial: impl FnOnce(&AccountCfg, Dial, Box<dyn Fn(Heard) + Send + Sync>) -> Result<(Arc<dyn Line>, String)>,
     unarchive: impl FnOnce(&str) -> Result<()>,
 ) -> Result<Answered> {
     let (board, archived) = engine.snapshot();
-    let plan = plan_in(&board, &archived, cfg, with)?;
+    let plan = plan_in(&board, &archived, cfg, with, by)?;
     let (found, _) = called_in(&board, &archived, &plan.with)?;
     let was_archived = found.is_some_and(|(_, s)| s.archived);
     let before = found.and_then(|(_, s)| s.reply_tail.clone());
@@ -670,7 +671,7 @@ fn dial_and_connect(
         }
         // What they said last was said before this, and isn't read out.
         let talk = Talk { said_at: now, reply: Some(before), ..Talk::default() };
-        *state = Some(Call { id: id.clone(), plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now });
+        *state = Some(Call { id: id.clone(), by, plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now, change: 1 });
     }
     let on = {
         let id = id.clone();
@@ -713,14 +714,15 @@ fn dial_and_connect(
     Ok(Answered { sdp, call })
 }
 
-/// Calls `with`, from the window whose WebRTC offer `offer` is: the answer to it, once the voice
-/// is there. One call at a time. An archived session is unarchived once the call connects.
-pub fn start(engine: &Handle, with: &str, offer: &str) -> Result<Answered> {
+/// Calls `with`, from the window or the phone whose WebRTC offer `offer` is: the answer to it, once
+/// the voice is there. One call at a time. An archived session is unarchived once the call connects.
+pub fn start(engine: &Handle, with: &str, by: By, offer: &str) -> Result<Answered> {
     let cfg = config::current()?;
     let answered = dial_and_connect(
         engine,
         &cfg,
         with,
+        by,
         offer,
         |account, dial, on| {
             let voice = crate::harness::of(account).ok_or_else(|| anyhow!("{} has no voice.", account.name))?;
@@ -746,12 +748,11 @@ fn going(engine: &Handle, id: &str) -> bool {
     let now = util::now_ms();
     let Ok(cfg) = config::current() else { return true };
     let board = engine.board();
-    let Some((with, voice, line, over, gone)) = with_call(id, |c| (c.plan.with.clone(), c.plan.account.clone(), c.line.clone(), c.talk.over.clone(), now - c.alive_at >= GONE_MS)) else { return false };
+    let Some((with, voice, line, over, gone)) = with_call(id, |c| (c.plan.with.clone(), c.plan.account.clone(), c.line.clone(), c.talk.over.clone(), c.gone(now))) else { return false };
     let why = match over {
         Some(why) => Some(why),
         None if !cfg.experimental.voice => Some(Some("voice was turned off".into())),
-        None if gone => Some(Some("its window went away".into())),
-        None => None,
+        None => gone.map(|why| Some(why.into())),
     };
     if let Some(why) = why {
         end(id, why);
@@ -813,15 +814,15 @@ pub fn alive(id: &str) -> bool {
 
 /// Ends call `id`, with why when it wasn't you.
 pub fn end(id: &str, why: Option<String>) {
-    let call = {
+    let (call, now) = {
         let mut state = state();
-        if state.as_ref().is_none_or(|c| c.id != id) {
-            return;
-        }
-        state.take()
+        let Some(call) = state.take_if(|c| c.id == id) else { return };
+        let now = Now { ended: true, why_ended: why, ..call.now() };
+        // Before anyone can look and find neither (`standing`).
+        *ended() = Some(now.clone());
+        (call, now)
     };
-    let Some(call) = call else { return };
-    crate::views::emit(CALL, &Now { ended: true, why_ended: why, ..call.now() });
+    show(call.by, &now);
     if let Some(line) = call.line {
         line.hang_up();
     }
@@ -851,6 +852,12 @@ mod tests {
 
     fn tell(words: &str) -> Do {
         Do::Tell(asked(words))
+    }
+
+    /// There's one call at a time, so the tests that make one take turns.
+    fn one_call() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// A call under way, the session's last reply from before it being `reply`.
@@ -1129,6 +1136,7 @@ mod tests {
             fn hang_up(&self) { self.0.store(true, Ordering::SeqCst); }
         }
 
+        let _one = one_call();
         crate::os::as_if(crate::os::Os::MacOs, || {
             let archived = Session { title: "Home Wireless".into(), account: "claude".into(), archived: true, reply_tail: Some("Both are done!".into()), ..session("claude:claude:home") };
             let moved = Session { title: "Moved".into(), account: "claude".into(), archived: true, moved_to: Some("claude:claude:copy".into()), ..session("claude:claude:moved") };
@@ -1150,12 +1158,12 @@ mod tests {
 
             // Planning resolves the archived session (enforcing boundaries) without unarchiving it.
             let (b, a) = engine.snapshot();
-            let planned = plan_in(&b, &a, &cfg, "claude:claude:home").unwrap();
+            let planned = plan_in(&b, &a, &cfg, "claude:claude:home", By::Window).unwrap();
             assert_eq!((planned.with.as_str(), planned.name.as_str(), planned.bot), ("claude:claude:home", "Home Wireless", false));
-            assert!(plan_in(&b, &a, &cfg_with(&["claude"]), "claude:claude:home").unwrap_err().to_string().contains("boundary"));
-            assert!(plan_in(&b, &a, &cfg, "claude:claude:moved").unwrap_err().to_string().contains("moved to another session"));
-            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot1").unwrap_err().to_string().contains("archived session of a bot"));
-            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot2").unwrap_err().to_string().contains("archived session of a bot"));
+            assert!(plan_in(&b, &a, &cfg_with(&["claude"]), "claude:claude:home", By::Window).unwrap_err().to_string().contains("boundary"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:moved", By::Window).unwrap_err().to_string().contains("moved to another session"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot1", By::Window).unwrap_err().to_string().contains("archived session of a bot"));
+            assert!(plan_in(&b, &a, &cfg, "claude:claude:bot2", By::Window).unwrap_err().to_string().contains("archived session of a bot"));
             assert!(engine.snapshot().1.contains("claude:claude:home"), "plan never unarchives");
 
             // A failed dial leaves the archived session untouched.
@@ -1164,6 +1172,7 @@ mod tests {
                 &engine,
                 &cfg,
                 "claude:claude:home",
+                By::Window,
                 "offer",
                 |_, _, _| bail!("dial refused"),
                 |k| {
@@ -1182,6 +1191,7 @@ mod tests {
                 &engine,
                 &cfg,
                 "claude:claude:home",
+                By::Window,
                 "offer",
                 |_, _, _| {
                     let id = state().as_ref().unwrap().id.clone();
@@ -1208,6 +1218,7 @@ mod tests {
                 &engine,
                 &cfg,
                 "claude:claude:home",
+                By::Window,
                 "offer",
                 |_, dial, _| {
                     opening_prompt = dial.prompt;
@@ -1227,6 +1238,51 @@ mod tests {
             assert_eq!(before, Some(Some("Both are done!".into())));
             end(&answered.call.id, None);
             assert!(connected_hung_up.load(Ordering::SeqCst));
+        });
+    }
+
+    fn from_a_phone(id: &str) -> Call {
+        Call { id: id.into(), by: By::Phone, plan: Plan::default(), started_at: NOW, line: None, talk: Talk::default(), briefed: false, alive_at: NOW, change: 1 }
+    }
+
+    #[test]
+    fn a_phone_is_told_how_its_call_stands_as_it_changes_and_that_its_over() {
+        let _one = one_call();
+        *state() = Some(from_a_phone("p1"));
+        let long = Duration::from_secs(60);
+        // The first ask is answered at once, and says it's there.
+        let first = standing("p1", 0, long).unwrap();
+        assert_eq!((first.change, first.call.phase, first.call.ended), (1, Phase::Connecting, false));
+        assert!(state().as_ref().unwrap().alive_at > NOW);
+        // With nothing new it's answered as it was, once it has been held.
+        assert_eq!(standing("p1", 1, Duration::from_millis(5)).unwrap(), first);
+        // One that waits hears of what's said as it is, and of the end.
+        let waits = |seen| std::thread::spawn(move || standing("p1", seen, long).unwrap());
+        let asked = waits(1);
+        with_call("p1", |c| c.talk.hear(Heard::Said { mine: true, text: "Go on".into() }, NOW));
+        let next = asked.join().unwrap();
+        assert_eq!((next.change, next.call.lines[0].text.as_str()), (2, "Go on"));
+        let asked = waits(2);
+        end("p1", Some("its voice left".into()));
+        let over = asked.join().unwrap().call;
+        assert_eq!((over.ended, over.why_ended.as_deref(), over.lines.len()), (true, Some("its voice left"), 1));
+        // Asked again, late, it's still the call that ended; another never was.
+        assert!(standing("p1", 3, long).unwrap().call.ended);
+        assert_eq!(standing("p0", 0, long), None);
+    }
+
+    #[test]
+    fn a_phone_that_loses_its_way_for_a_while_is_still_on_the_call() {
+        let phone = from_a_phone("p2");
+        let window = Call { by: By::Window, ..from_a_phone("w") };
+        assert!(window.gone(NOW + GONE_MS).is_some() && phone.gone(NOW + GONE_MS).is_none());
+        assert_eq!(phone.gone(NOW + PHONE_GONE_MS), Some("your phone lost touch with this Mac"));
+        // Its window needs WebKit's own; a phone brings its own line.
+        crate::os::as_if(crate::os::Os::Linux, || {
+            let (board, cfg) = (Board { lanes: vec![crate::fixtures::lane("/r", vec![crate::fixtures::session("claude:claude:a")])], ..Board::default() }, cfg_with(&[]));
+            let archived = crate::archived::ArchivedIndex::from_board(&board);
+            assert!(plan_in(&board, &archived, &cfg, "claude:claude:a", By::Phone).is_ok());
+            assert!(plan_in(&board, &archived, &cfg, "claude:claude:a", By::Window).is_err());
         });
     }
 }

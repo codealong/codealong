@@ -811,3 +811,27 @@ pub enum TodoChange {
     Create { id: String, title: String, description: String, project: String },
     Update { id: String, version: u64, title: Option<String>, description: Option<String>, project: Option<String>, status: Option<super::TodoStatus> },
 }
+
+/// `call-start`: who's called, and the caller's WebRTC offer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CallStart {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub offer: String,
+}
+
+/// `call-now`: the call, and the change of it the asker has (`calls::CallStands::change`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CallNow {
+    pub call: String,
+    pub seen: u64,
+}
+
+/// `call-end`: the call.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CallEnd {
+    pub call: String,
+}

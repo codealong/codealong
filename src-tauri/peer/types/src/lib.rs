@@ -19,6 +19,8 @@
 //!   (`BotConversation`, `BotEntry`).
 //! - `terminal`: Codealong's own terminals as another device shows them and types into them: a
 //!   session's terminals, their screens as frames of what changed, and what's typed.
+//! - `calls`: talking with a session or a bot out loud, as the window or phone it's made from is told
+//!   of it.
 //! - `ears`: a listening whose session is on one Mac, heard by another's microphone and audio.
 //!
 //! `fixtures` is the tests' own: the sessions, lanes and scratch folders they build on, which
@@ -31,6 +33,7 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 pub mod api;
 pub mod bots;
+pub mod calls;
 pub mod ears;
 #[cfg(test)]
 pub(crate) mod fixtures;
