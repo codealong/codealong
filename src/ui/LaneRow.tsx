@@ -37,6 +37,7 @@ import { cmd } from '../platform';
 import { useListening } from '../listening';
 import { ListeningChip } from './Listening';
 import { scopeWords } from '../orchestrators';
+import { useCalm } from './useCalm';
 
 /** `web · billing`: the repo, and the branch when the worktree's name doesn't already say it. */
 function laneSub(lane: Lane): { sub: string; branch: string | null } {
@@ -290,7 +291,9 @@ export function GroupFoldRow({ folded, opened, onToggle }: { folded: number; ope
  * one, says what it did here first: made it, or worked in it.
  */
 function SessionText({ s, now, flag = true, stripFor = false }: { s: Session; now: number; flag?: boolean; stripFor?: boolean }) {
-  const said = stripFor ? stripWorkingFor(s.detail) : s.detail;
+  // While it works its words change with each thing it does; any others show at once.
+  const doing = useCalm(s.detail, s.status === 'working' ? s.key : `${s.key} ${s.status} ${s.detail}`);
+  const said = stripFor ? stripWorkingFor(doing) : doing;
   // One with nothing said yet has its title for it.
   const detail = said?.trim() === s.title.trim() ? null : said;
   return (

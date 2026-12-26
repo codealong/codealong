@@ -24,6 +24,7 @@ import { loadSentence, loadWorst } from '../machineLoad';
 import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { errorText } from '../report';
 import { money, seriesColor, tokenCount } from '../spend';
+import { movesHere } from '../motion';
 import { modelName } from '../start';
 import type { DeviceView, Load, Pulse as PulseNow, PulseCard, PulseShare } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
@@ -91,10 +92,6 @@ function useShown(): boolean {
   }, []);
   return shown;
 }
-
-const stillAsked = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-/** Whether the page can have the window system move the trace: a test's page can't. */
-const canRun = () => typeof Element.prototype.animate === 'function';
 
 /** A reading of the heartbeat, with where its beats go after the reading before. */
 const readPlacing = (before: Placing | null) => readPulse().then((p) => place(p, before, Date.now()));
@@ -165,7 +162,7 @@ function Ember({ beats, runs }: Pick<TraceProps, 'beats' | 'runs'>) {
   const halo = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = halo.current;
-    if (!el || !runs || !canRun() || stillAsked()) return;
+    if (!el || !runs || !movesHere()) return;
     const frames = glow(beats, Date.now() - BEHIND_MS);
     if (!frames.length) return;
     // Keep the run linear so each keyframe lands at the call's time.
@@ -224,7 +221,7 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
   const arm = useRef<HTMLSpanElement>(null);
   const [from, setFrom] = useState(() => Date.now() - BEHIND_MS);
   const end = Date.now() - BEHIND_MS;
-  const moves = runs && canRun() && !stillAsked() && moving(beats, end);
+  const moves = runs && movesHere() && moving(beats, end);
   useLayoutEffect(() => {
     const strips = [strip.current, arm.current].filter((el) => el !== null);
     if (!moves || !strips.length) return;

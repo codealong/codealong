@@ -2,6 +2,7 @@
 // boardKanban.ts: keeps each list memoized until its own inputs change, so rows and memos
 // downstream see stable arrays between board pushes.
 
+import type { Ahead } from './aheadModel';
 import { useTeammates } from './useTeammates';
 import { useCallback, useMemo } from 'react';
 import {
@@ -68,6 +69,7 @@ import { hasSessionSections, SNOOZED_PINS, SNOOZED_PR_PINS, visibleSessionRows, 
 import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoItem, type TodoSectionId, type TodoSort } from './todos';
 import type { Board, DevicesView, Label, Lane, PrItem, Session, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
+import { useHeldOrder } from './ui/heldOrder';
 import { groupSessions, useSessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
 import { todoPlace } from './ui/TodoView';
 
@@ -79,6 +81,8 @@ const onNoBoard = (): boolean => false;
 export interface ListsInput {
   sessionsOpen?: boolean;
   board: Board | null;
+  /** Your changes on top of the board, which the lists show at once (`useHeldOrder`). */
+  ahead?: readonly Ahead[];
   /** Other devices' worktrees, with your changes on top. */
   deviceLanes: Lane[];
   devices: DevicesView | null;
@@ -147,7 +151,7 @@ const NO_PICKED: ReadonlySet<string> = new Set();
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
-  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, heldSession = null, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
+  const { board, ahead, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, heldSession = null, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
@@ -272,7 +276,10 @@ export function useBoardLists(input: ListsInput) {
   }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   // Under the status headings, or with no groups or grouped by place one list in Sort's order.
-  const sessionSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first);
+  const settledSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first);
+  // In the order you're reading them in while your pointer moves over them (ui/heldOrder.ts), but
+  // for what you chose to see and what you've done.
+  const sessionSecs = useHeldOrder(settledSecs, [sessionSort, sessionStarted, sessionGroup, board?.queue?.newest_first, current, query, filter, facets, cutoff, deviceFilter, helpersShown, sessionPins.set, ahead]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
   const sessionPlace = placeBy(sessionGroup);

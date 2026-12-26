@@ -2,7 +2,7 @@
 // loading states, canvas host, schedules view, and the active list (`KanbanView`, `TodoView`,
 // `PrsView`, or `SessionsView`).
 
-import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useMemo, useRef, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
 import { facetsOn, labelPick, onlyPick, prSessionsOf, type Facets } from '../boardLists';
@@ -40,10 +40,12 @@ import { BoardBar, BoardPanelToggle } from './BoardBar';
 import { BoardEmpty } from './BoardEmpty';
 import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
+import { noteListMove } from './heldOrder';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter } from './TeamSessions';
 import { TodoScope } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTitle, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
+import { ListGlide } from './ListGlide';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
@@ -144,7 +146,22 @@ function ListAdd({ view, onTodo, onSchedule }: { view: string; onTodo: () => voi
   );
 }
 
+/** What the list's rows glide by (ListGlide.tsx): the rows a view lists, in order and under which
+ *  headings, and what you chose to see there and how. The Kanban's columns scroll each on its own,
+ *  so its cards don't. */
+export function glideOf({ prefs, lists, query, bayFilter, facets, deviceFilter, cutoff }: Pick<MainBoardListProps, 'prefs' | 'lists' | 'query' | 'bayFilter' | 'facets' | 'deviceFilter' | 'cutoff'>): { order: string; scene: string } {
+  const { view } = prefs;
+  const listed: { rows: readonly { key: string }[]; heads: readonly { id: string }[] } =
+    view === 'sessions' ? { rows: lists.sessionRows, heads: lists.sessionSecs } : view === 'prs' ? { rows: lists.prVisible, heads: lists.prSecs } : view === 'todo' ? { rows: lists.todoVisible, heads: lists.todoSecs } : { rows: [], heads: [] };
+  const how = view === 'sessions' ? [prefs.sessionSort, prefs.sessionGroup, prefs.sessionStarted, prefs.sessionLines] : view === 'prs' ? [prefs.prSort, prefs.prGroup, prefs.prLines, prefs.prTab] : [prefs.todoSort, prefs.todoGroup, prefs.todoLines];
+  return {
+    order: [...listed.heads.map((h) => h.id), ...listed.rows.map((r) => r.key)].join('\n'),
+    scene: JSON.stringify([view, lists.current, query, how, bayFilter, facets, deviceFilter, cutoff]),
+  };
+}
+
 export function MainBoardList(p: MainBoardListProps) {
+  const scroller = useRef<HTMLDivElement>(null);
   const {
     boardRef,
     listRef,
@@ -471,7 +488,7 @@ export function MainBoardList(p: MainBoardListProps) {
           {view !== 'schedules' && filterChips}
         </ListBar>
       )}
-      <div className="ca-board-body">
+      <div ref={scroller} className="ca-board-body" onPointerMove={noteListMove}>
         {devices?.asks.map((a) => (
           <div key={a.key} className="ca-device-banner" role="alert">
             <Icon name="device-desktop" size={14} />
@@ -592,6 +609,7 @@ export function MainBoardList(p: MainBoardListProps) {
             className="ca-board-list"
             data-drag-list
           >
+            <ListGlide list={listRef} scroller={scroller} {...glideOf(p)}>
             {view === 'kanban' && board && shownBoard && (
               <KanbanView
                 columns={kanbanCols}
@@ -804,6 +822,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onShowSession={(home) => showSessionFromPanel(home.lane, home.session)}
               />
             )}
+            </ListGlide>
           </div>
         )}
       </div>
