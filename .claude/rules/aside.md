@@ -16,7 +16,7 @@ Windows. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/co
   accounts (`authStatus == "active"` with an `email`), while unused local-only accounts have
   neither `email` nor sessions. Aside is an auto-discovered integration (`[aside]` in
   `config.toml`, Settings › General) rather than a coding-subscription entry in `[[accounts]]`
-  (`Adapter::is_account() -> false`, `Adapter::managed_accounts`), so active `u/<id>` folders
+  (`Adapter::is_account() -> false`, `Accounts::managed_accounts`), so active `u/<id>` folders
   are synthesized in memory for readers, helper linking, search, `harness::find`, and the token
   ledger without appearing in Settings › Accounts, Routing, Reviews, Usage, or Setup.
 - **Database (`state.db`, WAL mode):** `<home>/state.db` holds `sessions`, `session_turns`,

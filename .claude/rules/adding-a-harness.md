@@ -156,7 +156,7 @@ lists, a subject each). Adding one:
    - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session
      emblems (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image
      generation in a run that keeps no record or is hidden as a side conversation is
-     (Antigravity's `agy -p`); `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from
+     (Antigravity's `agy -p`); `Caps::draws` and `src/harness.ts` `draws` both derive from
      `pictures` and its `draws_on` via `HARNESS_CAPS`, `DrawsOn::None` where it has none;
    - `MovesAccounts`, an adapter's to have or not (`moves_accounts`), for Move to and a session
      stopped at its account's limit (start.rs, handoff.rs, limits.rs): `move_to`,
@@ -200,7 +200,7 @@ lists, a subject each). Adding one:
    own needs a `Way` in codealong-peer, for what the reply box says (`send::Own::way`); a new
    place a session starts is a `Place` there too; a worktree folder the harness makes for itself
    is known by its path in repos.rs (`callsign`, `origin`, with an `Origin` of its own in
-   codealong-peer); its words for an approval (`Adapter::approval_phrase`), mirrored in
+   codealong-peer); its words for an approval (`Approvals::approval_phrase`), mirrored in
    `src/lanes.ts`; and the UI bits that aren't in `HARNESS_CAPS` (`HARNESS_WORD`, `HARNESS_APP`,
    `ACCOUNT_HARNESSES`, `MOVES_ACCOUNTS`, `MOVES_FOLDERS`, `FRESH_SIDES`, `EDITS`,
    `TAKES_BETWEEN_STEPS`, `NAME_KEPT`, `renames`, and `draws` in `src/harness.ts` are all derived
