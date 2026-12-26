@@ -1539,6 +1539,10 @@ pub fn post_attached(
     Ok(asked)
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// A notice piggybacked onto a bot's next wake (`Track::next_wake`) without waking it immediately.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
@@ -1546,6 +1550,11 @@ pub struct PendingNotice {
     /// Session key the notice is about, so detaching it before the next wake drops the notice.
     pub key: String,
     pub text: String,
+    /// True when the notice does not depend on `Item::attached`/`Item::carried` (such as a helper
+    /// started under the bot from the quick panel), so `carry_attached` always delivers it on the
+    /// next wake rather than filtering it out as detached.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always: bool,
 }
 
 /// Validates that a new helper session on `account` may start under local bot `bot` (non-archived
@@ -1589,7 +1598,7 @@ pub(crate) fn queue_started_under(
     schedules::change_runs_in(support, |r| {
         let notices = &mut r.of.entry(bot_id.to_string()).or_default().next_wake;
         notices.retain(|n| n.key != notice_key);
-        notices.push(PendingNotice { key: notice_key.to_string(), text });
+        notices.push(PendingNotice { key: notice_key.to_string(), text, always: true });
     })
 }
 
@@ -1608,7 +1617,7 @@ pub fn queue_attached(
     schedules::change_runs_in(support, |r| {
         let notices = &mut r.of.entry(bot_id.to_string()).or_default().next_wake;
         notices.retain(|n| n.key != key);
-        notices.push(PendingNotice { key, text });
+        notices.push(PendingNotice { key, text, always: false });
     })
 }
 

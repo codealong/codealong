@@ -1134,5 +1134,34 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(rows()).not.toContain('bot-handoff:b-nw');
     const [, impCalls] = await key('Enter');
     expect(impCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
+
+    // 4. Toggling "On its own" persists across a kept reopen (unfold or reopen after failed start)
+    // and resets to "Under <Bot>" on a fresh open.
+    const underBoard = withDefaultBot();
+    await panel({ board: underBoard, open: { project: 'Northwind' } });
+    await write(PROMPT);
+    const chip = () => document.querySelector<HTMLButtonElement>('.ca-quick-under-chip');
+    expect(chip()?.textContent).toContain('Under Northwind Coord');
+    act(() => chip()!.click());
+    expect(chip()?.textContent).toBe('On its own');
+    // Reopen with keep: true (e.g. unfolding a folded draft or after a failed start): stays On its own.
+    await open({ keep: true }, underBoard);
+    expect(chip()?.textContent).toBe('On its own');
+    engine.answer('start_from_quick', { key: 'claude:northwind:own1', live: true });
+    const [, keptCalls] = await key('Cmd+Enter');
+    const keptStart = keptCalls.find((c) => c.startsWith('start_from_quick '));
+    expect(keptStart).toBeTruthy();
+    expect(JSON.parse(keptStart!.slice('start_from_quick '.length)).spec.from).toBeUndefined();
+    // Fresh open resets back to Under Northwind Coord and passes from/helper/report.
+    await open({ project: 'Northwind' }, underBoard);
+    await write(PROMPT);
+    expect(chip()?.textContent).toContain('Under Northwind Coord');
+    const [, freshCalls] = await key('Cmd+Enter');
+    const freshStart = freshCalls.find((c) => c.startsWith('start_from_quick '));
+    expect(freshStart).toBeTruthy();
+    const freshSpec = JSON.parse(freshStart!.slice('start_from_quick '.length)).spec;
+    expect(freshSpec.from).toBe('bot:b-nw');
+    expect(freshSpec.helper).toBe(true);
+    expect(freshSpec.report).toBe(true);
   });
 });

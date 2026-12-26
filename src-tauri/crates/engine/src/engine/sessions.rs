@@ -292,14 +292,12 @@ impl Engine {
         self.apply_origins_with(sessions, store, &self.seen.index())
     }
 
-    /// Explicit user bot attachment (`SeenState::bot_helpers`), resolved to the bot's live session
-    /// when it has one, else its stand-in key (`bot:<id>`), leaving historical `origin` untouched.
-    /// Returns `Some(None)` if the session was attached to a bot that has since been deleted so
-    /// `apply_origins` releases it to the user instead of falling back to an earlier parent.
-    fn attached_helper(&self, s: &Session, moves: &origins::MoveIndex, active_keys: &HashSet<String>, review: Option<&str>) -> Option<Option<crate::model::Helper>> {
-        let bot_id = self.seen.bot_helper(&s.key)?;
-        if s.headless || crate::bots::of_session(&self.bots, &self.schedule_runs, &s.key).is_some() || !self.bots.bots.iter().any(|b| b.id == bot_id) {
-            return Some(None);
+    /// Resolves a local bot id to its current active session (following moves), or its stand-in key
+    /// (`bot:<id>`) when it has no active session on the board. Returns `None` if the bot no longer
+    /// exists.
+    fn resolve_bot_parent(&self, bot_id: &str, self_key: &str, moves: &origins::MoveIndex, active_keys: &HashSet<String>) -> Option<String> {
+        if !self.bots.bots.iter().any(|b| b.id == bot_id) {
+            return None;
         }
         let parent = self
             .schedule_runs
@@ -307,9 +305,43 @@ impl Engine {
             .get(bot_id)
             .and_then(|t| t.thread.as_deref())
             .map(|k| moves.follow(k, |m| active_keys.contains(m)))
-            .filter(|k| active_keys.contains(k) && *k != s.key)
+            .filter(|k| active_keys.contains(k) && *k != self_key)
             .unwrap_or_else(|| crate::bots::stand_in_key(bot_id));
+        Some(parent)
+    }
+
+    /// Explicit user bot attachment (`SeenState::bot_helpers`), resolved to the bot's live session
+    /// when it has one, else its stand-in key (`bot:<id>`), leaving historical `origin` untouched.
+    /// Returns `Some(None)` if the session was attached to a bot that has since been deleted so
+    /// `apply_origins` releases it to the user instead of falling back to an earlier parent.
+    fn attached_helper(&self, s: &Session, moves: &origins::MoveIndex, active_keys: &HashSet<String>, review: Option<&str>) -> Option<Option<crate::model::Helper>> {
+        let bot_id = self.seen.bot_helper(&s.key)?;
+        if s.headless || crate::bots::of_session(&self.bots, &self.schedule_runs, &s.key).is_some() {
+            return Some(None);
+        }
+        let Some(parent) = self.resolve_bot_parent(bot_id, &s.key, moves, active_keys) else {
+            return Some(None);
+        };
         Some(Some(crate::model::Helper { parent: Some(parent), pr: review.map(String::from), report: true, yours: false }))
+    }
+
+    /// Resolves a stored helper parent (`origins.json`) for session `s`: stand-in bot parents
+    /// (`bot:<id>`) follow the bot's current active session (or stay as `bot:<id>` while the bot
+    /// has none), and session parents follow bot/schedule succession and moves.
+    fn resolve_origin_parent(&self, s: &mut Session, p: &str, moves: &origins::MoveIndex, keys: &HashSet<String>, active_keys: &HashSet<String>) -> Option<String> {
+        let p = crate::delegation::identify(s, p);
+        if let Some(bot_id) = crate::bots::id_of_stand_in(p) {
+            return self.resolve_bot_parent(bot_id, &s.key, moves, active_keys);
+        }
+        let resolved = resolve_helper_parent(p, moves, &self.schedule_runs, |k| keys.contains(k));
+        (resolved != s.key).then_some(resolved)
+    }
+
+    fn origin_parent_known(&self, k: &str, keys: &HashSet<String>) -> bool {
+        crate::peerfeed::split_remote(k).is_some()
+            || keys.contains(k)
+            || crate::bots::of_session(&self.bots, &self.schedule_runs, k).is_some()
+            || crate::bots::id_of_stand_in(k).is_some_and(|id| self.bots.bots.iter().any(|b| b.id == id))
     }
 
     fn apply_origins_with(&self, mut sessions: Vec<Session>, store: &origins::Store, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
@@ -329,19 +361,10 @@ impl Engine {
                 s.helper = attached;
                 continue;
             }
-            let parent = store.helper_of(&s.key).and_then(|(p, report)| {
-                let p = crate::delegation::identify(s, p);
-                // A helper an earlier session of a bot's (an orchestrator's, a thread's) started
-                // works for it: for the session it keeps going now, which it's listed under and
-                // reports to.
-                let resolved = resolve_helper_parent(p, &moves, &self.schedule_runs, |k| keys.contains(k));
-                (resolved != s.key).then_some((resolved, report))
-            });
-            // While the bot has no session, its earlier one stands for it: what its helpers say
-            // goes to the bot, which starts one (helpers.rs `plan_delivery`).
+            let parent = store.helper_of(&s.key).and_then(|(p, report)| self.resolve_origin_parent(s, p, &moves, &keys, &active_keys).map(|r| (r, report)));
             let from_store = board::helper_of(
                 parent.as_ref().map(|(p, r)| (p.as_str(), *r)),
-                |k| crate::peerfeed::split_remote(k).is_some() || keys.contains(k) || crate::bots::of_session(&self.bots, &self.schedule_runs, k).is_some(),
+                |k| self.origin_parent_known(k, &keys),
                 reviewers.get(s.key.as_str()).copied(),
             );
             if from_store.is_some() {
@@ -1392,6 +1415,46 @@ mod tests {
         let out = e.apply_origins(vec![sess("orig", false), sess("bot2", false), sess("s", false), sess("former-helper", false)], &store);
         assert_eq!(out.iter().find(|x| x.key == "claude:claude:former-helper").unwrap().helper, None);
         assert!(e.seen.is_own("claude:claude:former-helper"));
+    }
+
+    #[test]
+    fn recorded_bot_origin_resolves_stand_in_live_and_rotated_sessions() {
+        use super::*;
+        use crate::model::OriginHow;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), ..Default::default() }] };
+        let mut store = origins::Store::default();
+        store.sessions.insert("claude:claude:h".into(), origins::Entry { from: "bot:b-1".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let sess = |id: &str, archived| Session { archived, ..Session::new(Harness::Claude, "claude", id) };
+
+        // Before the bot has any session: keeps the stand-in key `bot:b-1` as a reporting helper.
+        let out = e.apply_origins(vec![sess("h", false)], &store);
+        assert_eq!(
+            out.iter().find(|x| x.key == "claude:claude:h").unwrap().helper,
+            Some(crate::model::Helper { parent: Some("bot:b-1".into()), pr: None, report: true, yours: false })
+        );
+
+        // Once the bot has a live session: resolves to that live session.
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:bot1".into()), n: 1, ..Default::default() });
+        let out = e.apply_origins(vec![sess("bot1", false), sess("h", false)], &store);
+        assert_eq!(
+            out.iter().find(|x| x.key == "claude:claude:h").unwrap().helper,
+            Some(crate::model::Helper { parent: Some("claude:claude:bot1".into()), pr: None, report: true, yours: false })
+        );
+
+        // After the bot rotates to a new session: follows to the new session automatically.
+        e.schedule_runs.of.get_mut("b-1").unwrap().thread = Some("claude:claude:bot2".into());
+        let out = e.apply_origins(vec![sess("bot1", true), sess("bot2", false), sess("h", false)], &store);
+        assert_eq!(
+            out.iter().find(|x| x.key == "claude:claude:h").unwrap().helper,
+            Some(crate::model::Helper { parent: Some("claude:claude:bot2".into()), pr: None, report: true, yours: false })
+        );
+
+        // If the bot is deleted, the helper is released to the user.
+        e.bots.bots.clear();
+        let out = e.apply_origins(vec![sess("bot2", false), sess("h", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:h").unwrap().helper, None);
     }
 
     #[test]

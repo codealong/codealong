@@ -1139,7 +1139,7 @@ mod tests {
         bundle.offer.bot.paused = true;
         schedules::change_runs_in(&a, |r| {
             r.fired.clear();
-            r.of.get_mut("b-1").unwrap().next_wake.push(bots::PendingNotice { key: "claude:atlas:child".into(), text: "Attached".into() });
+            r.of.get_mut("b-1").unwrap().next_wake.push(bots::PendingNotice { key: "claude:atlas:child".into(), text: "Attached".into(), ..Default::default() });
         }).unwrap();
         let quiet = Bundle::pack(&a, bundle.offer, &board.bots[0], &cfg, "book", "mini", BTreeMap::new()).unwrap();
         assert!(quiet.runs.fired.is_empty());

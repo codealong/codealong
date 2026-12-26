@@ -145,8 +145,9 @@ pub(crate) fn asked_to_move(key: &str) -> bool {
     crate::agentmove::holds(key)
 }
 
-/// Quietly attached session notices carried into a bot's next wake (`Track::next_wake`).
-/// Notices whose session was detached before the wake are skipped and still pruned from `next_wake`.
+/// Quietly attached session and quick-panel start notices carried into a bot's next wake
+/// (`Track::next_wake`). Attach notices whose session was detached before the wake are skipped and
+/// still pruned from `next_wake`; start notices (`always: true`) always carry through.
 fn carry_attached(board: &Board, bot_id: &str, track: &Track) -> (Vec<String>, Vec<String>) {
     if track.next_wake.is_empty() {
         return (Vec::new(), Vec::new());
@@ -156,7 +157,7 @@ fn carry_attached(board: &Board, bot_id: &str, track: &Track) -> (Vec<String>, V
     let mut keys = Vec::new();
     for n in &track.next_wake {
         keys.push(n.key.clone());
-        if item.is_some_and(|b| b.attached.contains(&n.key) || b.carried.contains(&n.key)) {
+        if n.always || item.is_some_and(|b| b.attached.contains(&n.key) || b.carried.contains(&n.key)) {
             texts.push(n.text.clone());
         }
     }
@@ -489,6 +490,33 @@ mod tests {
         let (skipped, pruned) = carry_attached(&detached_board, "b-1", &track);
         assert!(skipped.is_empty(), "detached session notice must not be delivered");
         assert_eq!(pruned, vec![idle.key]);
+    }
+
+    /// Quick-panel start notices (both local session keys and linked `ticket:<id>` keys) carry
+    /// through `carry_attached` on the bot's next wake even though they are not in `Item::attached`
+    /// or `Item::carried`, while detached quiet-attach notices continue to be dropped.
+    #[test]
+    fn started_under_notices_carry_into_next_wake_while_detached_attach_is_dropped() {
+        let dir = crate::fixtures::scratch("bot-started-under-carry");
+        let bot = super::super::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), prompt: "Watch CI.".into(), ..Default::default() };
+        let idle = crate::model::Session { status: Status::Idle, live: true, title: "Detached one".into(), ..crate::fixtures::session("claude:claude:detached") };
+        let lane = crate::fixtures::lane("/r/app", vec![idle.clone()]);
+        super::super::queue_attached(&dir, "b-1", &lane, &idle, None, true).unwrap();
+        super::super::queue_started_under(&dir, "b-1", "claude:claude:local-h1", "api (main)", Some("claude:claude:local-h1"), None).unwrap();
+        super::super::queue_started_under(&dir, "b-1", "ticket:abcd-1", "api", None, Some("book")).unwrap();
+
+        let runs = schedules::load_runs_in(&dir).unwrap();
+        let track = runs.of.get("b-1").expect("track holds notices").clone();
+        let board = Board {
+            lanes: vec![lane],
+            bots: vec![super::super::Item { bot, attached: vec![], carried: vec![], ..Default::default() }],
+            ..Board::default()
+        };
+        let (texts, cleared) = carry_attached(&board, "b-1", &track);
+        assert_eq!(cleared, vec!["claude:claude:detached", "claude:claude:local-h1", "ticket:abcd-1"]);
+        assert_eq!(texts.len(), 2, "detached attach dropped; both local and linked start notices kept: {texts:?}");
+        assert!(texts[0].contains("claude:claude:local-h1") && texts[0].contains("api (main)"), "{texts:?}");
+        assert!(texts[1].contains("in api on book"), "{texts:?}");
     }
 
     /// A message that comes while you're asked to move a bot's session, after you dismissed its

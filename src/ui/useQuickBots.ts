@@ -3,7 +3,7 @@
 // reachable bots at the top of Send to (deduplicating their sessions below), and finds stand-in
 // bots during search.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, type Dispatch, type SetStateAction } from 'react';
 import { ALL_PROJECTS, FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
 import { composePromptRows, findStandInBots, projectDefaultBot, sendBotTargets, startUnderTarget, withoutListedBotSessions } from '../quickBots';
 import type { MoreRow, SendToRow, SuggestRow } from '../quickRows';
@@ -23,22 +23,23 @@ export interface QuickBotsArgs {
   searchBoard: Board | null;
   devicesOn: DevicesView | null;
   deviceLanes: readonly Lane[];
-  start: { opens: number; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string };
+  start: { standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string };
   prompt: { query: string; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
   list: { suggested: SuggestRow[]; asSearch: boolean; routeFor: string | null; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
 }
 
 export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start, prompt, send, list }: QuickBotsArgs) {
-  const { opens, deviceNow, lane, forTodosCount, appSelected, current } = start;
+  const { standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current } = start;
   const { query, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
   const { inSendTo, sendTo, jevPicks, said, archivedMode, withArchived, extraCount, now, sendableSessions } = send;
   const { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
 
-  const [standalone, setStandalone] = useState(false);
+  // Reset On its own when switching projects; fresh opens reset it in useQuickOpen so kept opens
+  // (unfolding a folded draft or reopening after a failed start) preserve the user's opt-out.
   useEffect(() => {
     setStandalone(false);
-  }, [opens, current]);
+  }, [current, setStandalone]);
 
   const knownLanes = useMemo(() => [...(searchBoard?.lanes ?? []), ...deviceLanes], [searchBoard?.lanes, deviceLanes]);
   // While Improve Codealong is open, only route to the actual Codealong source project (local or
