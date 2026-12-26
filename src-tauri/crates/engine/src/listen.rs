@@ -1678,7 +1678,7 @@ pub fn meetings_hearing() -> Vec<(String, String)> {
 /// started by mistake (meetings.rs `stray`) is done with as it ends, its session never told to sum
 /// up a meeting that wasn't: whoever asked puts it away (`meetings::put_away`).
 pub fn stop(key: &str, only: &str) -> Result<Listening> {
-    let Some(l) = list().into_iter().find(|l| if only.is_empty() { l.session == key } else { l.id == only } && l.hearing()) else { bail!("That session isn't listening.") };
+    let Some(l) = list().into_iter().find(|l| crate::farear::to_end(l, key, only)) else { bail!("That session isn't listening.") };
     // Nothing when it's being ended already (stopped twice), or gone.
     end_as(&l.id, None, crate::meetings::stray).ok_or_else(|| anyhow!("That listening has ended already."))
 }

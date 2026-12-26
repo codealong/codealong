@@ -342,6 +342,10 @@ fn ear_of<'a>(from: &From, p: &'a params::Listen, hears: impl Fn(&str) -> bool) 
 pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Listen = c.read()?;
     let key = c.session()?;
+    // Its session is what's checked against a boundary group: another's listening isn't named.
+    if !p.listening.is_empty() && super::is_restricted(c.from) {
+        return Err("Only a phone ends a listening by its name.".into());
+    }
     let ear = ear_of(c.from, &p, crate::farear::is_phone)?;
     let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key, &p.listening) }.map_err(words)?;
     // Done with as it ended (`listen::stop`), so its session was never told to finish up.

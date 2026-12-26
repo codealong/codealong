@@ -482,6 +482,13 @@ pub fn is_phone(device: &str) -> bool {
     peers().is_some_and(|p| p.knows(device, peerproto::HEARS) == Some(true))
 }
 
+/// Whether ending session `key`'s listening ends `l`, or, where `only` names one, whether it's that
+/// one, whatever key its session has now: a phone ends one it was apart from, whose session can
+/// have begun another since.
+pub fn to_end(l: &listen::Listening, key: &str, only: &str) -> bool {
+    l.ended_at.is_none() && if only.is_empty() { l.session == key } else { l.id == only }
+}
+
 /// What Mac `device` is called, for words about it.
 pub fn name(device: &str) -> String {
     peers().map(|p| p.name(device)).unwrap_or_else(|| "another Mac".into())
@@ -694,6 +701,17 @@ mod tests {
         assert!(rekey(&mut all, "mini000001", "l-moves", "claude:claude:after"));
         assert_eq!(all.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude:after", "claude:claude:before", "claude:claude:other"]);
         assert!(!rekey(&mut all, "mini000001", "", "claude:claude:after"));
+    }
+
+    #[test]
+    fn ending_a_listening_by_its_id_leaves_the_one_its_session_has_begun_since() {
+        let of = |id: &str, session: &str, ended_at: Option<i64>| listen::Listening { id: id.into(), session: session.into(), ended_at, ..Default::default() };
+        let all = [of("l-old", "claude:claude:a", Some(5)), of("l-new", "claude:claude:a", None), of("l-moved", "claude:claude:copy", None)];
+        let ends = |key: &str, only: &str| all.iter().find(|l| to_end(l, key, only)).map(|l| l.id.as_str());
+        assert_eq!(ends("claude:claude:a", ""), Some("l-new"));
+        assert_eq!(ends("claude:claude:a", "l-old"), None, "it's over, and the newer isn't what was meant");
+        assert_eq!(ends("claude:claude:before", "l-moved"), Some("l-moved"));
+        assert_eq!(ends("claude:claude:b", ""), None);
     }
 
     #[test]
