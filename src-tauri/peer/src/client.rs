@@ -60,6 +60,9 @@ const DONE_WAIT: Duration = Duration::from_secs(75);
 /// another (a merge and then its branch's deletion, a review after looking for your draft), each
 /// allowed a minute there.
 const PR_WAIT: Duration = Duration::from_secs(150);
+/// How long having a session listen may take: its Mac answers once this device hears, which may
+/// wait on you to allow the microphone, and the session, started for it maybe, has been told.
+const LISTEN_WAIT: Duration = Duration::from_secs(150);
 /// How long an image is given to go one way or the other: a few megabytes, over whatever
 /// connection the phone has.
 const IMAGE_WAIT: Duration = Duration::from_secs(60);
@@ -141,10 +144,45 @@ struct State {
     /// The screens of the terminals this device watches (`terminal_watch`), by device key, then
     /// terminal id, kept from the frames each sends (`Msg::Terminal`).
     terminals: HashMap<String, HashMap<String, terminal::Screen>>,
-    /// Where each listening this device's ear is lent for stands, as its Mac last said, by device
-    /// key, then the session's key there.
-    listenings: HashMap<String, HashMap<String, Value>>,
+    /// The listenings this device asked its Macs for and hasn't ended (`Client::listen`): it hears
+    /// for these alone.
+    lent: Vec<Lent>,
+    /// Where each of them stands, as its Mac last said, by device key, then the listening's id.
+    listenings: HashMap<String, HashMap<String, Listening>>,
     cache_dirty: bool,
+}
+
+/// This device's ear, lent for the listening of a session as it was asked for here (the engine's
+/// farear.rs `Lent`).
+struct Lent {
+    /// The Mac's device key, and its session's key there now.
+    device: String,
+    session: String,
+    /// The Mac's id for the listening, once it has asked for the ear; empty until then.
+    listening: String,
+}
+
+/// Files the ear lent to `device` under its `listening`, as that Mac first asks for it, with the
+/// key its session has there now: whether it was lent for it. Nothing else turns the microphone on.
+fn bind(lent: &mut [Lent], device: &str, listening: &str, session: &str) -> bool {
+    let at = lent.iter().position(|l| l.device == device && l.listening == listening).or_else(|| lent.iter().position(|l| l.device == device && l.session == session && l.listening.is_empty()));
+    let Some(l) = at.map(|at| &mut lent[at]) else { return false };
+    l.listening = listening.to_string();
+    if !session.is_empty() {
+        l.session = session.to_string();
+    }
+    true
+}
+
+/// Where a listening this device hears for stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listening {
+    /// The Mac's id for it, as it asked for the ear.
+    pub id: String,
+    /// The key its session has there now: one that goes on as a copy has another.
+    pub session: String,
+    /// As codealong-model's `listen::Glance` writes itself.
+    pub glance: Value,
 }
 
 /// What a Mac asks of this device's ear, for a listening it asked that Mac for (`Client::listen`).
@@ -330,10 +368,31 @@ impl Client {
     }
 
     /// Has session `key` on `device` listen as `ask` says (the engine's listen.rs `Ask`), with this
-    /// device's ear, or with none, ends its listening. The Mac asks for the ear before it answers.
+    /// device's ear, or with none, ends its listening. The ear is lent before the Mac is asked,
+    /// which asks for it before it answers, and taken back if that doesn't start one; ending it, it's
+    /// taken back first, whatever that Mac says or whether it can be asked. Answers the listening, as
+    /// the engine's listen.rs `Listening` writes itself: `session` is its session's key there now.
     pub fn listen(&self, device: &str, key: &str, ask: Option<Value>) -> std::result::Result<Value, String> {
         let on = ask.is_some();
-        self.ask(device, api::SESSION_LISTEN, json!({ "key": key, "on": on, "ask": ask.unwrap_or_else(|| json!({})) }), ACT_WAIT)
+        let hex = self.0.lock().linked.iter().find(|l| l.key == device || short_of(&l.key) == device).map(|l| l.key.clone()).ok_or("That device isn't linked with this one any more.")?;
+        let take_back = || self.0.lock().lent.retain(|l| !(l.device == hex && l.session == key));
+        take_back();
+        if on {
+            self.0.lock().lent.push(Lent { device: hex.clone(), session: key.to_string(), listening: String::new() });
+        }
+        let went = self.ask(device, api::SESSION_LISTEN, json!({ "key": key, "on": on, "ask": ask.unwrap_or_else(|| json!({})) }), if on { LISTEN_WAIT } else { ACT_WAIT });
+        match &went {
+            Err(_) if on => take_back(),
+            // Told of it, the session may have gone on as a copy, under another key.
+            Ok(listening) if on => {
+                let said = |k: &str| listening.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                if let (Some(id), Some(session)) = (said("id"), said("session")) {
+                    self.0.lock().lent.iter_mut().filter(|l| l.device == hex && l.listening == id).for_each(|l| l.session = session.to_string());
+                }
+            }
+            _ => {}
+        }
+        went
     }
 
     /// Whether `device` said as it connected that its sessions listen with a phone's ear
@@ -350,11 +409,10 @@ impl Client {
         conn.is_some_and(|(_, c)| c.tx.send(Msg::Ears(crate::ears::Ears::Heard { listening: listening.into(), events })).is_ok())
     }
 
-    /// Where the listenings of `device`'s sessions that hear with this device's ear stand, by their
-    /// keys there, each as codealong-model's `listen::Glance` writes itself.
-    pub fn listenings(&self, device: &str) -> HashMap<String, Value> {
+    /// Where the listenings of `device`'s sessions that hear with this device's ear stand.
+    pub fn listenings(&self, device: &str) -> Vec<Listening> {
         let st = self.0.lock();
-        st.listenings.iter().find(|(key, _)| *key == device || short_of(key) == device).map(|(_, l)| l.clone()).unwrap_or_default()
+        st.listenings.iter().find(|(key, _)| *key == device || short_of(key) == device).map(|(_, l)| l.values().cloned().collect()).unwrap_or_default()
     }
 
     /// This device's key, as hex.
@@ -1096,6 +1154,8 @@ impl Inner {
         st.linked.retain(|l| l.key != key);
         st.replicas.remove(key);
         st.sides.remove(key);
+        st.lent.retain(|l| l.device != key);
+        st.listenings.remove(key);
         save_linked(&self.dir, &st.linked);
         st.cache_dirty = true;
     }
@@ -1307,10 +1367,20 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
             st.cache_dirty = true;
         }
         Msg::Req { id, method, params } => {
-            // A Mac this device is linked with asks for its ear for a listening asked for here. On
-            // a thread of its own: starting to hear can wait on the person.
+            // A Mac this device is linked with asks for its ear. On a thread of its own: starting to
+            // hear can wait on the person.
             let ask = EarAsk::of(&method, &params).filter(|_| inner.ear.get().is_some() && st.linked.iter().any(|l| l.key == key));
             if let Some(ask) = ask {
+                match &ask {
+                    // Only for a listening asked for here and not ended: a Mac that missed its end,
+                    // being away, asks for the ear again once it's back.
+                    EarAsk::Start { listening, key: session, .. } if !bind(&mut st.lent, key, listening, session) => {
+                        let _ = tx.send(Msg::Res { id, ok: false, result: None, error: Some(format!("{} hears for a session only when it's asked to there.", inner.name)) });
+                        return;
+                    }
+                    EarAsk::Stop { listening, done: true } => st.lent.retain(|l| !(l.device == key && l.listening == *listening)),
+                    _ => {}
+                }
                 let (inner, tx, key) = (inner.clone(), tx.clone(), key.to_string());
                 std::thread::spawn(move || {
                     let got = inner.ear.get().map_or_else(|| Err("It has no ear.".into()), |ear| ear(&key, ask));
@@ -1396,11 +1466,15 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         Msg::Have { .. } => return,
         // What this device hears, it shows itself: a Mac's word is wanted only for where a
         // listening stands.
-        Msg::Ears(crate::ears::Ears::Glance { session, glance, .. }) => {
+        Msg::Ears(crate::ears::Ears::Glance { listening, session, glance }) => {
+            // Its session may have gone on as a copy, under another key, which ending it names.
+            if let Some(l) = st.lent.iter_mut().find(|l| l.device == key && l.listening == listening) {
+                l.session = session.clone();
+            }
             let theirs = st.listenings.entry(key.to_string()).or_default();
             match glance {
-                Some(glance) => theirs.insert(session, glance),
-                None => theirs.remove(&session),
+                Some(glance) => theirs.insert(listening.clone(), Listening { id: listening, session, glance }),
+                None => theirs.remove(&listening),
             };
         }
         Msg::Ears(_) => return,
@@ -1491,6 +1565,81 @@ mod tests {
         }
         assert!(client.ask(&key, api::SENT_FILE, json!({"file":0, "asset":"cover.png"}), Duration::ZERO).unwrap_err().contains("Update Codealong"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn it_hears_only_for_a_listening_asked_for_here_until_its_ended() {
+        let dir = crate::fixtures::scratch("lent-ear");
+        let mini = proto::key_hex(&SecretKey::generate().public());
+        save_linked(&dir, &[Linked { key: mini.clone(), name: "Mini".into(), linked_at: 1 }]);
+        let client = Client::new(dir.to_path_buf(), SecretKey::generate(), "Phone".into(), "1".into(), proto::PHONE, Box::new(|| {}));
+        let (heard, asked) = channel();
+        let heard = Mutex::new(heard);
+        client.hears(move |_, ask| heard.lock().map(|h| h.send(ask).unwrap()).map_err(|_| "Poisoned".into()));
+        let (tx, rx) = channel();
+        let on = |knows: &str| client.0.lock().conns.insert(mini.clone(), Conn { serial: 1, knows: vec![knows.into()], tx: tx.clone(), close: Arc::new(|| {}), name: "Mini".into(), app: "1".into(), linked_there: true, since: 1 });
+        let talk = || Some(json!({ "mic": true, "role": "talk" }));
+        // What the Mac asks of the ear, and what it's told.
+        let ask = |method: &str, listening: &str, session: &str| {
+            handle(&client.0, &mini, 1, &tx, Msg::Req { id: 7, method: method.into(), params: json!({ "listening": listening, "key": session, "done": true }) });
+            loop {
+                if let Msg::Res { id: 7, ok, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    return ok;
+                }
+            }
+        };
+        // Has it listen, the Mac answering `yes`, or that it can't, once `meanwhile` has been.
+        let listen = |on: Option<Value>, yes: Option<Value>, meanwhile: &dyn Fn()| {
+            std::thread::scope(|s| {
+                let going = s.spawn(|| client.listen(&mini[..10], "claude:claude:a", on));
+                let id = loop {
+                    if let Some(id) = client.0.lock().pending.keys().next().copied() {
+                        break id;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                };
+                meanwhile();
+                handle(&client.0, &mini, 1, &tx, Msg::Res { id, ok: yes.is_some(), result: yes, error: None });
+                going.join().unwrap()
+            })
+        };
+
+        // A Mac from before isn't asked, and nothing it asks is heard for.
+        on(proto::EARS);
+        assert!(!client.takes_ears(&mini));
+        assert!(client.listen(&mini, "claude:claude:a", talk()).unwrap_err().contains("Update Codealong on Mini"));
+        on(proto::PHONE_EARS);
+        assert!(client.takes_ears(&mini));
+        assert!(!ask(api::EAR_START, "l-1", "claude:claude:a"), "it was never asked for");
+        assert!(asked.try_recv().is_err());
+
+        // Asked for here, it hears, again after the two lost each other, and by the listening once
+        // its session has gone on under another key.
+        listen(talk(), Some(Value::Null), &|| assert!(ask(api::EAR_START, "l-1", "claude:claude:a"))).unwrap();
+        assert!(!ask(api::EAR_START, "l-2", "claude:claude:a"), "it's lent for the one");
+        let glance = |session: &str, glance: Option<Value>| handle(&client.0, &mini, 1, &tx, Msg::Ears(crate::ears::Ears::Glance { listening: "l-1".into(), session: session.into(), glance }));
+        glance("claude:claude:a", Some(json!({ "cue": "" })));
+        glance("claude:claude:copy", Some(json!({ "cue": "Ask when" })));
+        assert_eq!(client.listenings(&mini), [Listening { id: "l-1".into(), session: "claude:claude:copy".into(), glance: json!({ "cue": "Ask when" }) }]);
+        assert!(ask(api::EAR_START, "l-1", "claude:claude:copy"));
+        glance("claude:claude:copy", None);
+        assert!(client.listenings(&mini).is_empty());
+
+        // Ended by its Mac, and one that didn't start: neither is heard for again.
+        assert!(ask(api::EAR_STOP, "l-1", ""));
+        assert!(!ask(api::EAR_START, "l-1", "claude:claude:copy"));
+        assert!(listen(talk(), None, &|| assert!(ask(api::EAR_START, "l-3", "claude:claude:a"))).is_err());
+        assert!(!ask(api::EAR_START, "l-3", "claude:claude:a"));
+
+        // Ended here while its Mac was away, which asks for the ear once it's back. Its session went
+        // on as a copy as it was told of the listening.
+        listen(talk(), Some(json!({ "id": "l-4", "session": "claude:claude:copy" })), &|| assert!(ask(api::EAR_START, "l-4", "claude:claude:a"))).unwrap();
+        while asked.try_recv().is_ok() {}
+        client.0.lock().conns.clear();
+        assert!(client.listen(&mini, "claude:claude:copy", None).unwrap_err().contains("isn't connected"));
+        on(proto::PHONE_EARS);
+        assert!(!ask(api::EAR_START, "l-4", "claude:claude:a"));
+        assert!(asked.try_recv().is_err());
     }
 
     #[test]
