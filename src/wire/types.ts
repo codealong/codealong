@@ -7587,10 +7587,6 @@ export type SharedBot = { id: string, name: string, emoji?: string, };
 
 export type SharedDashboard = { id: string, hash: string, };
 
-export type SharedFiles = { at: number, place: [number, number], sent: SentFiles, };
-
-export type SharedPage = { turns: Array<SharedTurn>, before: number | null, files?: Array<SharedFiles>, };
-
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
 
 export type SharedSession = { id: string, title: string | null, status: Status, at: number, parent?: string, conversation: boolean, 
@@ -7601,13 +7597,6 @@ export type SharedSession = { id: string, title: string | null, status: Status, 
 emblem?: Emblem, };
 
 export type SharedTask = { id: string, title: string, done: boolean, };
-
-export type SharedTurn = { id: string, agent: boolean, text: string, at: number, 
-/**
- * Its place in the record its publisher reads (an item's `cursor` and `n`), which the pictures
- * it shows are asked for by (`ProjectRequest::Files`). Only while files are shared too.
- */
-place?: [number, number], };
 
 export type SharedWorktree = { id: string, repo: string, branch: string | null, pr: SharedPull | null, sessions: Array<SharedSession>, };
 

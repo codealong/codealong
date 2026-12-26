@@ -49,10 +49,6 @@ export function teamPreview(project: string, options: PublishOptions) {
   return serverCall('team_preview', { project, options });
 }
 
-export function teamPage(project: string, member: string, session: string, before: number | null) {
-  return serverCall('team_page', { project, member, session, before });
-}
-
 /** Your teams and the bots they share (engine sharing/teambots.rs): who has a copy, and what they all know. */
 export async function teamBots() {
   return inTauri ? serverCall('team_bots') : { teams: [], bots: [] };
