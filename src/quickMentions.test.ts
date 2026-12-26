@@ -108,4 +108,50 @@ describe('quickMentions', () => {
     expect(resolvedBotMention('@unknown hello', [sec, ops], lanes, devs)).toBeNull();
     expect(resolvedBotMention('@security', [sec, ops], lanes, devs)).toBeNull();
   });
+
+  it('disambiguates shared slugs across local and linked Macs and never silently routes a bare shared slug', () => {
+    const localRel = bot({ id: 'b-local', slug: 'release', name: 'Release captain' });
+    const miniRel = bot({ id: '@mini:b-mini', slug: 'release', name: 'Release captain' });
+    const devs = devices({ bots: [miniRel] });
+    const board = { bots: [localRel], projects: [] } as unknown as Pick<Board, 'bots' | 'projects'>;
+
+    // Both bots appear with device-qualified handles (`here/release` and `mac-mini/release`).
+    const candidates = mentionBotRows(board, devs, [], 'Northwind', 'rel');
+    expect(candidates.map((r) => [r.bot.id, r.mentionHandle])).toEqual([
+      ['b-local', 'here/release'],
+      ['@mini:b-mini', 'mac-mini/release'],
+    ]);
+
+    // Picking the linked bot completes with its qualified handle and resolves back to the linked bot.
+    const linkedRow = candidates.find((r) => r.bot.id === '@mini:b-mini')!;
+    const completed = completedBotMention('@rel', botMentionAt('@rel', 4)!, linkedRow.bot, linkedRow.mentionHandle);
+    expect(completed.text).toBe('@mac-mini/release ');
+    const resolvedLinked = resolvedBotMention(`${completed.text}cut v2`, [localRel, miniRel], [], devs);
+    expect(resolvedLinked?.bot.id).toBe('@mini:b-mini');
+    expect(resolvedLinked?.prompt).toBe('cut v2');
+
+    // Picking the local bot resolves back to the local bot.
+    const resolvedLocal = resolvedBotMention('@here/release cut v2', [localRel, miniRel], [], devs);
+    expect(resolvedLocal?.bot.id).toBe('b-local');
+
+    // Bare `@release` is ambiguous when shared across machines and must not silently route to local.
+    expect(resolvedBotMention('@release cut v2', [localRel, miniRel], [], devs)).toBeNull();
+
+    // Two linked Macs with the same display label fall back to their short ids.
+    const studioA = bot({ id: '@dev1:b-a', slug: 'deploy', name: 'Deploy' });
+    const studioB = bot({ id: '@dev2:b-b', slug: 'deploy', name: 'Deploy' });
+    const twoSameLabel = devices({
+      devices: [
+        { key: 'k-1', short: 'dev1', name: 'Mac Studio', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+        { key: 'k-2', short: 'dev2', name: 'Mac Studio', color: 'green', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
+      ],
+      bots: [studioA, studioB],
+    });
+    const sameLabelRows = mentionBotRows({ bots: [], projects: [] } as unknown as Pick<Board, 'bots' | 'projects'>, twoSameLabel, [], 'Northwind', 'dep');
+    expect(sameLabelRows.map((r) => [r.bot.id, r.mentionHandle])).toEqual([
+      ['@dev1:b-a', 'dev1/deploy'],
+      ['@dev2:b-b', 'dev2/deploy'],
+    ]);
+    expect(resolvedBotMention('@dev2/deploy run it', [studioA, studioB], [], twoSameLabel)?.bot.id).toBe('@dev2:b-b');
+  });
 });

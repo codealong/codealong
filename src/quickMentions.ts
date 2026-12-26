@@ -3,7 +3,7 @@
 // or stand-in) for Tab/Enter completion; once a bot handle (`@<slug>`) is followed by whitespace
 // and a prompt, `⏎` sends the stripped prompt straight to that bot without waiting for Jev.
 
-import { deviceLabel } from './devices';
+import { deviceLabel, shortOf } from './devices';
 import { queryWords, titleMarks } from './quick';
 import { availableBots, bareBotId, botDevice, botSession, canSendBot, handOffRow, projectDefaultBot, type BotRow } from './quickBots';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, Session } from './types';
@@ -46,19 +46,60 @@ export function botMentionAt(text: string, caret: number): BotMention | null {
   return { start: tok.start, end: tok.end, query };
 }
 
-/** Replaces the leading `@<query>` with `@<slug> ` (preserving any text after the token). */
-export function completedBotMention(text: string, mention: BotMention, bot: Pick<BotItem, 'slug'>): { text: string; caret: number } {
+function deviceSlug(bot: Pick<BotItem, 'id'>, devices: DevicesView | null | undefined): string {
+  const dev = botDevice(bot, devices);
+  return dev ? deviceLabel(dev.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
+}
+
+function deviceToken(bot: Pick<BotItem, 'id' | 'slug'>, bots: readonly BotItem[], devices: DevicesView | null | undefined): string {
+  const short = shortOf(bot.id);
+  if (!short) return 'here';
+  const base = deviceSlug(bot, devices);
+  if (!base || base === 'here') return short;
+  const slug = bot.slug.toLowerCase();
+  const sameLabel = bots.some((other) => {
+    const oShort = shortOf(other.id);
+    return !!oShort && oShort !== short && other.slug.toLowerCase() === slug && deviceSlug(other, devices) === base;
+  });
+  return sameLabel ? short : base;
+}
+
+/** Unique mention handle for `bot` among `bots`: plain `<slug>` when unique, or `<device>/<slug>`
+ *  (`here/release`, `mac-mini/release`, or `<short>/release` when two devices share a label) when
+ *  multiple machines have a bot with the same slug. */
+export function botMentionHandle(bot: Pick<BotItem, 'id' | 'slug'>, bots: readonly BotItem[], devices: DevicesView | null | undefined): string {
+  const slug = bot.slug.toLowerCase();
+  const shared = bots.filter((b) => b.slug.toLowerCase() === slug).length > 1;
+  return shared ? `${deviceToken(bot, bots, devices)}/${bot.slug}` : bot.slug;
+}
+
+/** Replaces the leading `@<query>` with `@<handle> ` (preserving any text after the token). */
+export function completedBotMention(text: string, mention: BotMention, bot: Pick<BotItem, 'slug'>, handle?: string): { text: string; caret: number } {
   const before = text.slice(0, mention.start);
   const after = text.slice(mention.end);
-  const insert = `@${bot.slug}`;
+  const insert = `@${handle ?? bot.slug}`;
   const hasSpace = /^\s/.test(after);
   const next = `${before}${insert}${hasSpace ? '' : ' '}${after}`;
   const caret = before.length + insert.length + 1;
   return { text: next, caret };
 }
 
-/** Matches a completed leading `@<handle>` (followed by whitespace) against `bots` by slug,
- *  `bot:<slug>`, or unambiguous single-word name, returning the target bot and remaining prompt. */
+/** Matches a device-qualified handle (`here/slug`, `mac-mini/slug`, `<short>/slug`, `<short>:slug`). */
+function matchQualifiedHandle(handle: string, bots: readonly BotItem[], devices: DevicesView | null | undefined): BotItem | null {
+  const hits = bots.filter((b) => {
+    const slug = b.slug.toLowerCase();
+    const qualified = botMentionHandle(b, bots, devices).toLowerCase();
+    if (qualified === handle) return true;
+    const short = shortOf(b.id)?.toLowerCase() ?? 'here';
+    const label = short === 'here' ? 'here' : deviceSlug(b, devices);
+    return handle === `${short}/${slug}` || handle === `${short}:${slug}` || (!!label && (handle === `${label}/${slug}` || handle === `${label}:${slug}`));
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** Matches a completed leading `@<handle>` (followed by whitespace) against `bots` by device-
+ *  qualified handle (`<device>/<slug>`), unique slug (`<slug>` or `bot:<slug>`), or unambiguous
+ *  single-word name. Never silently resolves a bare slug shared by multiple machines. */
 export function resolvedBotMention(
   text: string,
   bots: readonly BotItem[],
@@ -71,9 +112,17 @@ export function resolvedBotMention(
   if (!/^\s/.test(rest)) return null;
   const handle = (tok.raw.toLowerCase().startsWith('bot:') ? tok.raw.slice(4) : tok.raw).toLowerCase();
   if (!handle) return null;
-  const bySlug = bots.find((b) => b.slug.toLowerCase() === handle);
-  const byName = !bySlug ? bots.filter((b) => b.name.trim().toLowerCase() === handle) : [];
-  const bot = bySlug ?? (byName.length === 1 ? byName[0] : null);
+  let bot: BotItem | null = null;
+  if (handle.includes('/') || handle.includes(':')) {
+    bot = matchQualifiedHandle(handle, bots, devices);
+  } else {
+    const bySlug = bots.filter((b) => b.slug.toLowerCase() === handle);
+    if (bySlug.length === 1) bot = bySlug[0];
+    else if (bySlug.length === 0) {
+      const byName = bots.filter((b) => b.name.trim().toLowerCase() === handle);
+      if (byName.length === 1) bot = byName[0];
+    }
+  }
   if (!bot) return null;
   return {
     bot,
@@ -88,13 +137,14 @@ export function sendableBotsFor(board: Pick<Board, 'bots'> | null | undefined, d
   return availableBots(board, devices).filter((b) => canSendBot(b, devices));
 }
 
-function mentionScore(bot: BotItem, query: string, defaultBare: string | null, project: string, device: DeviceView | null): number {
+function mentionScore(bot: BotItem, handle: string, query: string, defaultBare: string | null, project: string, device: DeviceView | null): number {
   const q = query.toLowerCase();
+  const h = handle.toLowerCase();
   const slug = bot.slug.toLowerCase();
   const name = bot.name.toLowerCase();
   let score = 0;
-  if (q && (slug === q || name === q)) score += 100;
-  else if (q && (slug.startsWith(q) || name.startsWith(q))) score += 50;
+  if (q && (h === q || slug === q || name === q)) score += 100;
+  else if (q && (h.startsWith(q) || slug.startsWith(q) || name.startsWith(q))) score += 50;
   if (defaultBare && bareBotId(bot.id) === defaultBare) score += 20;
   if (bot.project && bot.project.toLowerCase() === project.toLowerCase()) score += 10;
   if (!device) score += 5;
@@ -120,13 +170,14 @@ export function mentionBotRows(
   const matched = bots
     .map((bot) => {
       const device = botDevice(bot, devices);
-      const hay = [bot.name, bot.slug, `bot:${bot.slug}`, bot.takes ?? '', bot.project ?? '', device ? deviceLabel(device.name) : ''].join('\n').toLowerCase();
-      const ok = !q || bot.slug.toLowerCase().includes(q) || bot.name.toLowerCase().includes(q) || hay.includes(q);
-      return { bot, device, ok, score: mentionScore(bot, q, defaultBare, project, device) };
+      const handle = botMentionHandle(bot, bots, devices);
+      const hay = [handle, bot.name, bot.slug, `bot:${bot.slug}`, bot.takes ?? '', bot.project ?? '', device ? deviceLabel(device.name) : ''].join('\n').toLowerCase();
+      const ok = !q || handle.toLowerCase().includes(q) || bot.slug.toLowerCase().includes(q) || bot.name.toLowerCase().includes(q) || hay.includes(q);
+      return { bot, device, handle, ok, score: mentionScore(bot, handle, q, defaultBare, project, device) };
     })
     .filter((x) => x.ok);
   matched.sort((a, b) => b.score - a.score || a.bot.name.localeCompare(b.bot.name));
-  return matched.slice(0, limit).map(({ bot, device }) => ({
+  return matched.slice(0, limit).map(({ bot, device, handle }) => ({
     kind: 'bot',
     key: `mention:${bot.id}`,
     group: 'mention',
@@ -134,6 +185,7 @@ export function mentionBotRows(
     session: botSession(bot, lanes),
     device,
     marks: words.length > 0 ? titleMarks(bot.name, words) : [],
+    mentionHandle: handle,
   }));
 }
 

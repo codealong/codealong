@@ -207,7 +207,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
       ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
       : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
   const titleText = r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name;
-  const where = isMention ? `@${r.bot.slug}` : `bot:${r.bot.slug}`;
+  const where = isMention ? `@${r.mentionHandle ?? r.bot.slug}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
     isMention
       ? `${r.bot.name}\n${why}\n@${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⇥ or ⏎ finishes @${r.bot.slug} · ⌥⏎ shows the bot in the main window`

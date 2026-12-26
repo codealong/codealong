@@ -49,7 +49,7 @@ export function useQuickMentions(args: QuickMentionsArgs) {
   const pickMention = (r: BotRow) => {
     const at = typingMention ?? botMentionAt(textNow.current, textNow.current.length);
     if (!at) return;
-    const next = completedBotMention(textNow.current, at, r.bot);
+    const next = completedBotMention(textNow.current, at, r.bot, r.mentionHandle);
     setText(next.text);
     setCaret(next.caret);
     window.requestAnimationFrame(() => {
