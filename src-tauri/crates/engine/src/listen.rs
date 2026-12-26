@@ -1150,7 +1150,7 @@ fn heard(id: &str, event: Event) {
         }
         Event::Level { source, level } => sounding(id, source, level),
         Event::Output { device, kind } => say(id, |r| r.echo.plays_through(&device, &kind)),
-        Event::Ready => say(id, |r| r.waiting = None),
+        Event::Ready => say(id, |r| (r.waiting, r.problem) = (None, r.problem.take().filter(|p| !p.contains("can't be heard: ")))),
         Event::Waiting { message } => say(id, |r| r.waiting = Some(message)),
         Event::Lost { source, message } => {
             // What it was in the middle of saying won't settle now.
@@ -1674,11 +1674,11 @@ pub fn meetings_hearing() -> Vec<(String, String)> {
     list().into_iter().filter(Listening::hearing).filter_map(|l| l.meeting.map(|m| (m.id, l.id))).collect()
 }
 
-/// Ends the listening of session `key`, as the person asks. A meeting's that was started by
-/// mistake (meetings.rs `stray`) is done with as it ends, its session never told to sum up a
-/// meeting that wasn't: whoever asked puts it away (`meetings::put_away`).
-pub fn stop(key: &str) -> Result<Listening> {
-    let Some(l) = list().into_iter().find(|l| l.session == key && l.hearing()) else { bail!("That session isn't listening.") };
+/// Ends the listening of session `key`, or the one `only` names, as the person asks. A meeting's
+/// started by mistake (meetings.rs `stray`) is done with as it ends, its session never told to sum
+/// up a meeting that wasn't: whoever asked puts it away (`meetings::put_away`).
+pub fn stop(key: &str, only: &str) -> Result<Listening> {
+    let Some(l) = list().into_iter().find(|l| if only.is_empty() { l.session == key } else { l.id == only } && l.hearing()) else { bail!("That session isn't listening.") };
     // Nothing when it's being ended already (stopped twice), or gone.
     end_as(&l.id, None, crate::meetings::stray).ok_or_else(|| anyhow!("That listening has ended already."))
 }
@@ -2013,6 +2013,21 @@ mod tests {
     /// You've said nothing since the server started, so a talk goes by its lines.
     const UNHEARD: Talking = Talking { at: 0, since: 0, held: false };
     const BUSY: Option<Hearer> = Some(Hearer { busy: true, live: true });
+
+    #[test]
+    fn a_microphone_that_hears_again_has_no_problem_any_more() {
+        let problem = || state().running["l-back"].problem.clone();
+        state().running.insert("l-back".into(), Running::default());
+        heard("l-back", Event::Lost { source: YOU.into(), message: "A call took the microphone.".into() });
+        assert_eq!(problem().as_deref(), Some("You can't be heard: A call took the microphone."));
+        heard("l-back", Event::Ready);
+        assert_eq!(problem(), None);
+        // What isn't about hearing stays.
+        say("l-back", |r| r.problem = Some("Its transcript couldn't be written.".into()));
+        heard("l-back", Event::Ready);
+        assert!(problem().is_some());
+        state().running.remove("l-back");
+    }
 
     #[test]
     fn how_loud_a_source_is_goes_to_the_windows_while_its_heard_and_once_as_it_goes_quiet() {

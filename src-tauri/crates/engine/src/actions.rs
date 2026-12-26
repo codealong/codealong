@@ -192,6 +192,10 @@ pub mod params {
         /// `answer`): its ear is the one the session hears with (farear.rs). Empty when asked here.
         #[serde(skip_serializing_if = "String::is_empty")]
         pub device: String,
+        /// With `on` false, the one listening to end, by its id: a phone ends one it was apart
+        /// from, and its session can have begun another since. Empty for whichever it has.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub listening: String,
     }
 
     /// `ear-start`: hears for listening `listening` of session `key` on the Mac that asks
