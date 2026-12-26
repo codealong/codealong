@@ -6,7 +6,7 @@
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh call '' scripts/preview/call-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh call '' scripts/preview/call-check.js
 (function () {
-  localStorage.removeItem('codealong.callTold.OpenAI');
+  localStorage.removeItem('codealong.callToldAll.OpenAI');
   var plan = { with: 'bot:b1', name: 'Kestrel release', bot: true, face: { emoji: '🦅', name: 'Eagle' }, account: 'codex-northwind', audioGoesTo: 'OpenAI' };
   var asked = 0;
   // Nobody's microphone and no provider: enough of both for the page to place a call.

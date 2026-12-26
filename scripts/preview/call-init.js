@@ -4,8 +4,8 @@
 (function () {
   var shows = window.__CALL_SHOWS__ || 'on';
   var plan = { with: 'bot:b1', name: 'Kestrel release', bot: true, face: { emoji: '🦅', name: 'Eagle' }, account: 'codex-northwind', audioGoesTo: 'OpenAI' };
-  if (shows !== 'asks') localStorage.setItem('codealong.callTold.OpenAI', '1');
-  else localStorage.removeItem('codealong.callTold.OpenAI');
+  if (shows !== 'asks') localStorage.setItem('codealong.callToldAll.OpenAI', '1');
+  else localStorage.removeItem('codealong.callToldAll.OpenAI');
   var track = { enabled: true, stop: function () {} };
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: function () { return Promise.resolve({ getTracks: function () { return [track]; }, getAudioTracks: function () { return [track]; } }); } } });
   window.RTCPeerConnection = function () {

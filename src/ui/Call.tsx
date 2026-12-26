@@ -14,9 +14,9 @@ import type { CallNow, CallPlan } from '../types';
 import { Button, cx, Icon, SessionEmblem } from './primitives';
 import { useNow } from './useNow';
 
-/** You've been told where a call's audio goes, and went on. By where it goes, so another provider's
- *  is told too. */
-const toldKey = (goesTo: string) => `codealong.callTold.${goesTo}`;
+/** You've been told what of a call goes where, and went on. By where it goes, so another provider's
+ *  is told too. Up to 0.63.0 it was `callTold`, said before what was said earlier went as well. */
+const toldKey = (goesTo: string) => `codealong.callToldAll.${goesTo}`;
 
 /** How long a call that you ended stays up. */
 const CLOSES_MS = 900;
@@ -174,7 +174,7 @@ export function Call() {
       </header>
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say on a call goes to {shows.plan.audioGoesTo}, for a voice that talks with you, and so do the replies it reads out. It uses {shows.plan.account}’s plan for as long as you’re connected, quiet or not. Codealong keeps no audio.
+          What you say on a call goes to {shows.plan.audioGoesTo}, for a voice that talks with you, as do the last of what was said here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">

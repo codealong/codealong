@@ -133,6 +133,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedule-plan", takes: "<schedule>", run: schedule_plan },
     Mode { flag: "--spare-plan", takes: "<account | routing group | auto> [percent left] [how long before the reset]", run: spare_plan },
     Mode { flag: "--bot-conversation", takes: "<bot> [--last <n>]", run: bot_conversation },
+    Mode { flag: "--call-plan", takes: "<session key | bot>", run: call_plan },
     Mode { flag: "--listen-plan", takes: "[what you'd type] [--in <worktree folder>]", run: listen_plan },
     Mode { flag: "--schedule-check", takes: "<schedule>", run: schedule_check },
     Mode { flag: "--schedule-run", takes: "<schedule>", run: schedule_run },
@@ -401,6 +402,24 @@ fn bot_conversation(args: &Args, rest: &[String]) -> Done {
     let last: usize = args.option("--last").and_then(|n| n.parse().ok()).unwrap_or(entries.len());
     let shown = &entries[entries.len().saturating_sub(last)..];
     Ok(pretty(&serde_json::json!({ "bot": bot.id, "status": crate::bots::voice::status_in(&support, &bot.id), "entries": shown })))
+}
+
+/// `codealong --snapshot --call-plan <session key | bot>`: who a call would be with and on whose
+/// voice, and what that voice would be told before anything is said (call.rs `rehearse`), without
+/// calling.
+fn call_plan(_: &Args, rest: &[String]) -> Done {
+    let [with, ..] = rest else { return Err(Stop::Usage) };
+    let cfg = config::current().map_err(failed)?;
+    // The bots are the engine's to put on the board, which a board read once is without.
+    let mut board = (*board_now().board()).clone();
+    let (file, now) = (crate::bots::load().map_err(failed)?, util::now_ms());
+    board.bots = crate::bots::items(&file, &crate::schedules::load().map_err(failed)?, &crate::schedules::load_runs().map_err(failed)?, &board, &cfg, now, &crate::schedules::rule::Local);
+    for i in &mut board.bots {
+        i.asks = crate::bots::voice::open_asks(&crate::bots::voice::read_in(&config::support_dir(), &i.bot.id));
+    }
+    let with = crate::bots::find_item(&board.bots, with).map_or_else(|| with.clone(), |i| crate::bots::stand_in_key(&i.bot.id));
+    let (plan, told) = crate::call::rehearse(&board, &cfg, &with).map_err(failed)?;
+    Ok(format!("{}\n\n{told}", pretty(&serde_json::json!(plan))))
 }
 
 /// `codealong --snapshot --listen-plan [what you'd type] [--in <worktree folder>]`: what Listen
