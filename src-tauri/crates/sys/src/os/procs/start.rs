@@ -87,7 +87,6 @@ impl Drop for Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Stdio;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Threads that each start a program with pipes, over and over: none of the programs is given
@@ -96,6 +95,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_program_is_given_no_pipe_of_anothers() {
+        use std::process::Stdio;
         const NAME: &str = "os::procs::start::tests::a_program_is_given_no_pipe_of_anothers";
         const ALONE: &str = "CODEALONG_TEST_STARTS_ALONE";
         if std::env::var_os(ALONE).is_none() {
