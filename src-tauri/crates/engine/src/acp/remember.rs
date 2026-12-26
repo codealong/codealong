@@ -532,12 +532,12 @@ pub(super) fn note_cwd(key: &str) {
     let _ = store::noted(&path, note_cwd_in(&path, key, &cwd));
 }
 
-pub(super) fn note_accept_all(key: &str) {
+pub(super) fn note_accept_all(key: &str, accept_all: bool) -> Result<()> {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((accept_all, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.accept_all, hosted_file_of(h)?))) else {
-        return;
+    let Some(path) = state().sessions.get(key).filter(|h| h.remembered).and_then(hosted_file_of) else {
+        return Ok(());
     };
-    let _ = store::noted(&path, note_accept_all_in(&path, key, accept_all));
+    store::noted(&path, note_accept_all_in(&path, key, accept_all))
 }
 
 fn note_accept_all_in(path: &Path, key: &str, accept_all: bool) -> Result<()> {
