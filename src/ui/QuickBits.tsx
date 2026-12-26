@@ -13,10 +13,10 @@ import { COMPOSE } from '../quickRows';
 import { sureness } from '../route';
 import { startHappens, type StartPlan } from '../start';
 import type { AppStartChoice } from './startInApp';
-import type { Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
+import type { BotItem, DeviceView, Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
 import { MEETING_ROLES } from '../listening';
 import { ListenChoices } from './Listening';
-import { Button, CheckBox, cx, Icon, Kbd } from './primitives';
+import { Button, CheckBox, cx, Icon, Kbd, SessionEmblem } from './primitives';
 import { TodoGlyph } from './TodoBits';
 
 /** The line and readiness describe the same destination as the start action. */
@@ -62,9 +62,10 @@ export function ListenRow({ problem, title, why, onClick }: { problem: string | 
 }
 
 /** The new session's row, under the list: where it starts (`title`, `where`), what starting does
- *  (its children, on the line under the title), and how likely Jev thinks this start is when it
- *  suggested just this one (`suggested`, by the model `from`). */
-export function StartRow({ active, ready, title, where, suggested, from, onClick, children }: { active: boolean; ready: boolean; title: string; where: string | null; suggested: { p: number } | null; from?: string; onClick: (e: React.MouseEvent) => void; children: ReactNode }) {
+ *  (its children, on the line under the title), an optional default coordinator bot it will report
+ *  back to (`underBot`), and how likely Jev thinks this start is when it suggested just this one
+ *  (`suggested`, by the model `from`). */
+export function StartRow({ active, ready, title, where, underBot, suggested, from, onClick, children }: { active: boolean; ready: boolean; title: string; where: string | null; underBot?: { bot: BotItem; device: DeviceView | null } | null; suggested: { p: number } | null; from?: string; onClick: (e: React.MouseEvent) => void; children: ReactNode }) {
   return (
     <div
       role="option"
@@ -78,7 +79,20 @@ export function StartRow({ active, ready, title, where, suggested, from, onClick
         <Icon name="plus" size={14} stroke={2} />
       </span>
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{title}</span>
+        <span className="ca-quick-row-title">
+          {title}
+          {underBot && (
+            <span className="ca-quick-under">
+              , under{' '}
+              {underBot.bot.face?.picture || underBot.bot.face?.emoji ? (
+                <SessionEmblem emblem={underBot.bot.face} of={underBot.bot.session ?? underBot.bot.id} size={14} />
+              ) : (
+                <Icon name="robot" size={13} />
+              )}
+              {underBot.bot.name}
+            </span>
+          )}
+        </span>
         <span className="ca-quick-row-why">{children}</span>
       </span>
       {where !== null && <span className="ca-quick-row-where">{where}</span>}

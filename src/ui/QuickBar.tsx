@@ -19,8 +19,9 @@ import { useFolderLook } from '../useFolderLook';
 import { AgentFoot, levelFoot } from './AgentMenu';
 import { Picker, filterWords, matches, type PickerSection } from './Picker';
 import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, repoOption, repoSections, worktreeMenu } from './pickerOptions';
-import { Icon } from './primitives';
+import { cx, Icon, SessionEmblem } from './primitives';
 import { agentMenuSections, placeIcon } from './StartControls';
+import type { UnderBotOption } from './useQuickBots';
 
 /** What Auto does when it starts a session, on its line in the agent menu. */
 const AUTO_STARTS =
@@ -93,6 +94,45 @@ export interface QuickBarProps {
   keepPlace: (names: string[], p: StartPlace) => void;
   toDevice: (d: string | null, laneTo?: string | null) => void;
   setError: (e: string | null) => void;
+  underBotOption?: UnderBotOption | null;
+}
+
+/** Bottom-bar toggle chip letting the user switch between starting under the project's default
+ *  coordinator bot and starting a standalone session on its own. */
+function UnderBotChip({ option, refocus }: { option: UnderBotOption; refocus: () => void }) {
+  const { bot, device, standalone, onToggle } = option;
+  const where = device ? ` on ${device.name}` : '';
+  const tip = standalone
+    ? `Starting on its own · click to report back to ${bot.name}${where}`
+    : `Reports back to ${bot.name}${where} when its turn ends · click to start on its own`;
+  const hasFace = !!(bot.face?.picture || bot.face?.emoji);
+  return (
+    <div className="ca-quick-pick">
+      <button
+        type="button"
+        className={cx('ca-quick-chip', 'ca-quick-under-chip', standalone && 'is-standalone')}
+        aria-pressed={!standalone}
+        title={tip}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          onToggle();
+          refocus();
+        }}
+      >
+        {standalone ? (
+          <>
+            <Icon name="user" size={13} />
+            <span>On its own</span>
+          </>
+        ) : (
+          <>
+            {hasFace ? <SessionEmblem emblem={bot.face} of={bot.session ?? bot.id} size={14} /> : <Icon name="robot" size={13} />}
+            <span>Under {bot.name}</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 }
 
 export function QuickBar(props: QuickBarProps) {
@@ -161,6 +201,7 @@ export function QuickBar(props: QuickBarProps) {
     keepPlace,
     toDevice,
     setError,
+    underBotOption,
   } = props;
 
   // A folder's path typed in the repo menu is looked up as it's typed; an answer goes only
@@ -393,6 +434,7 @@ export function QuickBar(props: QuickBarProps) {
           )}
         </div>
       )}
+      {underBotOption && !listen && <UnderBotChip option={underBotOption} refocus={refocus} />}
       {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
       <div className="ca-quick-pick ca-quick-agent" hidden={listen}>
         <button

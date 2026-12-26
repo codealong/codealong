@@ -1548,6 +1548,51 @@ pub struct PendingNotice {
     pub text: String,
 }
 
+/// Validates that a new helper session on `account` may start under local bot `bot` (non-archived
+/// and permitted by boundaries so the bot may read its helper's report).
+pub(crate) fn check_start_under<'a>(board: &'a Board, cfg: &Config, bot: &str, account: &str, now: i64) -> std::result::Result<&'a Item, String> {
+    let Some(item) = find_item(&board.bots, bot) else {
+        return Err(format!("There's no bot named {bot}."));
+    };
+    available(&item.bot).map_err(crate::util::words)?;
+    if !crate::helpers::bot_may_read(Some(cfg), board, item, account, |a| crate::helpers::qualifies(Some(cfg), a, now)) {
+        return Err(format!("A session on {account} can't report to {} across a boundary.", item.bot.name));
+    }
+    Ok(item)
+}
+
+/// Records a non-waking notice for bot `bot_id` that your user started a helper session under it
+/// from the quick panel. Carried into the bot's next turn (`Track::next_wake`) without waking it
+/// now; `helpers.rs` / `delegation.rs` reports once the helper's turn finishes.
+pub(crate) fn queue_started_under(
+    support: &std::path::Path,
+    bot_id: &str,
+    notice_key: &str,
+    lane_label: &str,
+    session_key: Option<&str>,
+    remote_device: Option<&str>,
+) -> Result<()> {
+    let place = match (lane_label.trim(), remote_device) {
+        ("", Some(d)) => format!(" on {d}"),
+        ("", None) => String::new(),
+        (l, Some(d)) => format!(" in {l} on {d}"),
+        (l, None) => format!(" in {l}"),
+    };
+    let text = match session_key {
+        Some(key) => format!(
+            "Your user started a helper under you ([{key}](codealong://session/{key}){place}): it will report to you when its turn ends."
+        ),
+        None => format!(
+            "Your user started a helper under you{place}: it will report to you when its turn ends."
+        ),
+    };
+    schedules::change_runs_in(support, |r| {
+        let notices = &mut r.of.entry(bot_id.to_string()).or_default().next_wake;
+        notices.retain(|n| n.key != notice_key);
+        notices.push(PendingNotice { key: notice_key.to_string(), text });
+    })
+}
+
 /// Records a handoff notice for bot `bot_id` to be carried into its next wake (whether a first
 /// start or a reused session) without waking the bot now (`--no-wake` / unticked "Tell now").
 pub fn queue_attached(

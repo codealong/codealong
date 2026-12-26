@@ -5,7 +5,10 @@ use super::*;
 use crate::bots::{self as local, Op};
 use crate::peerfeed::{remote_key, split_remote};
 
-pub(super) fn requires(_: &Value) -> Option<(&'static str, &'static str)> {
+pub(super) fn requires(params: &Value) -> Option<(&'static str, &'static str)> {
+    if params.get("register_helper").is_some() || params.get("start_helper").is_some() {
+        return Some((codealong_peer::proto::BOT_START_UNDER, "to start sessions under a bot across machines."));
+    }
     Some((codealong_peer::proto::DELEGATION, "to coordinate sessions across machines."))
 }
 
@@ -175,8 +178,16 @@ fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate:
     if !matches!(c.from, From::Device) {
         return Err("Write to the bot in its window.".into());
     }
-    let Desktop { mut op, live, now } = c.read()?;
-    let id = desktop_id(&mut op).ok_or("Open the bot’s settings on its home machine.")?;
+    let caller_device = c.params.get("device").and_then(Value::as_str).unwrap_or_default().to_string();
+    match c.read::<DesktopReq>()? {
+        DesktopReq::RegisterHelper { register_helper: req } => register_helper_in(engine, support, cfg, &caller_device, req),
+        DesktopReq::StartHelper { start_helper: req } => start_helper_in(engine, support, cfg, &caller_device, req),
+        DesktopReq::Conv(Desktop { mut op, live, now }) => desktop_conv_in(engine, c, support, cfg, &mut op, live, now),
+    }
+}
+
+fn desktop_conv_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate::config::Config, op: &mut Op, live: bool, now: bool) -> Result<Value, String> {
+    let id = desktop_id(op).ok_or("Open the bot’s settings on its home machine.")?;
     let board = engine.board();
     let (b, archived) = engine.snapshot();
     let reader = boundary_reader_for(cfg, &b, &archived, c.from);
@@ -184,7 +195,7 @@ fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate:
     if reader.as_ref().is_some_and(|r| local::kept_out(cfg, r, item)) {
         return Err("Open this bot on its home machine. It works inside a boundary.".into());
     }
-    if let (true, Op::Send { text, .. }, Some(key)) = (live, &op, local::live_session(&board, item, now)) {
+    if let (true, Op::Send { text, .. }, Some(key)) = (live, &*op, local::live_session(&board, item, now)) {
         // Record the verified window's message in the bot conversation. Delivery still uses
         // the other-device sender, including its restrictions on shell commands.
         let send = params::Send { text: text.clone(), now, ..Default::default() };
@@ -196,14 +207,94 @@ fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate:
         return Err("A `!` command runs only in a live session that isn't waiting on a prompt or past its context cap.".into());
     }
     // Your answer to an ask for its helpers goes on to them here, where they run.
-    let passing = super::bots::passing_on(support, &board, &op);
-    let done = local::apply_op_in(support, op, None, Some(&board), cfg, crate::util::now_ms()).map_err(words)?;
+    let passing = super::bots::passing_on(support, &board, op);
+    let done = local::apply_op_in(support, op.clone(), None, Some(&board), cfg, crate::util::now_ms()).map_err(words)?;
     super::bots::pass_on(engine, support, passing, crate::util::now_ms());
     match done {
         local::OpResult::Sent(fired) => to_value(Reply::Sent(fired)),
         local::OpResult::Said(entry) => to_value(Reply::Said(entry)),
         _ => Err("Unexpected bot reply.".into()),
     }
+}
+
+fn valid_ticket(ticket: &str) -> bool {
+    !ticket.is_empty() && ticket.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// Registers a cross-machine helper started on `caller_device` under local bot `req.bot_id` and
+/// queues a non-waking notice for the bot. Refuses bots inside a boundary.
+fn register_helper_in(engine: &Handle, support: &std::path::Path, cfg: &crate::config::Config, caller_device: &str, req: RegisterHelper) -> Result<Value, String> {
+    if caller_device.is_empty() || !valid_ticket(&req.ticket) {
+        return Err("Invalid helper registration.".into());
+    }
+    let (board, archived) = engine.snapshot();
+    let item = local::find_item(&board.bots, &req.bot_id).ok_or("That bot is gone.")?;
+    local::available(&item.bot).map_err(words)?;
+    let reader = boundary_reader_for(cfg, &board, &archived, &From::Device);
+    if reader.as_ref().is_some_and(|r| local::kept_out(cfg, r, item)) {
+        return Err("This bot works inside a boundary and can't take helpers from another machine.".into());
+    }
+    let owner = format!("bot:{}", item.bot.id);
+    let session = item.session.as_deref().or(item.kept.as_deref()).unwrap_or("");
+    crate::delegation::register_in(support, &req.ticket, caller_device, &owner, session)?;
+    let _ = local::queue_started_under(support, &item.bot.id, &format!("ticket:{}", req.ticket), &req.lane_label, None, Some(caller_device));
+    to_value(Reply::Registered)
+}
+
+/// Starts a quick-panel helper session on this machine under either a local bot (`ticket: None`)
+/// or a bot on `caller_device` (`ticket: Some(t)`).
+fn start_helper_in(engine: &Handle, support: &std::path::Path, cfg: &crate::config::Config, caller_device: &str, req: StartHelper) -> Result<Value, String> {
+    let mut spec = req.spec;
+    spec.todos.clear();
+    spec.helper = true;
+    spec.report = true;
+    let board = engine.board();
+    let now = crate::util::now_ms();
+    if let Some(ticket) = req.ticket.as_deref() {
+        if caller_device.is_empty() || !valid_ticket(ticket) || !safe_key(&format!("bot:{}", req.bot_id)) {
+            return Err("Invalid cross-machine helper start.".into());
+        }
+        if crate::boundary::group_of(cfg, &spec.account).is_some() {
+            return Err("A helper in a boundary stays on its own machine.".into());
+        }
+        let owner = remote_key(caller_device, &format!("bot:{}", req.bot_id));
+        spec.from = Some(format!("{owner}#{ticket}"));
+        let author = crate::acp::QueueAuthor::from_sender(&send::Sender::You);
+        let started = crate::start::start_here_as(engine, &spec, author, None).map_err(words)?;
+        return to_value(Reply::Started(started));
+    }
+    let item = local::check_start_under(&board, cfg, &req.bot_id, &spec.account, now)?;
+    spec.from = Some(format!("bot:{}", item.bot.id));
+    let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).map(|l| l.callsign.clone()).unwrap_or_default();
+    let author = crate::acp::QueueAuthor::from_sender(&send::Sender::You);
+    let started = crate::start::start_here_as(engine, &spec, author, None).map_err(words)?;
+    if let Some(ref key) = started.key {
+        let _ = local::queue_started_under(support, &item.bot.id, key, &lane_label, Some(key), None);
+    }
+    to_value(Reply::Started(started))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RegisterHelper {
+    bot_id: String,
+    ticket: String,
+    lane_label: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StartHelper {
+    bot_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+    spec: crate::start::StartSpec,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum DesktopReq {
+    RegisterHelper { register_helper: RegisterHelper },
+    StartHelper { start_helper: StartHelper },
+    Conv(Desktop),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -220,6 +311,18 @@ enum Reply {
     Live(api::Sent),
     Sent(crate::schedules::Fired),
     Said(local::voice::Entry),
+    Registered,
+    Started(crate::start::Started),
+}
+
+fn require_window(c: &crate::calls::Ctx) -> Result<(), String> {
+    let window = match c.caller {
+        crate::calls::Caller::User => true,
+        crate::calls::Caller::Pid(pid) => crate::views::is_window(pid),
+        _ => false,
+    };
+    if !window { return Err("Write to the bot in its window.".into()) }
+    Ok(())
 }
 
 fn request(c: &crate::calls::Ctx, op: &mut Op, live: bool, now: bool) -> Option<Result<Reply, String>> {
@@ -227,14 +330,30 @@ fn request(c: &crate::calls::Ctx, op: &mut Op, live: bool, now: bool) -> Option<
     let (device, own) = split_remote(id)?;
     let device = device.to_owned();
     *id = own.to_owned();
-    let window = match c.caller {
-        crate::calls::Caller::User => true,
-        crate::calls::Caller::Pid(pid) => crate::views::is_window(pid),
-        _ => false,
-    };
-    if !window { return Some(Err("Write to the bot in its window.".into())) }
+    if let Err(e) = require_window(c) { return Some(Err(e)) }
     let ask = Desktop { op: op.clone(), live, now };
     Some(run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(&device), ask).and_then(typed))
+}
+
+pub(crate) fn remote_register_helper(c: &crate::calls::Ctx, device: &str, bot_id: String, ticket: String, lane_label: String) -> Result<(), String> {
+    require_window(c)?;
+    let ask = DesktopReq::RegisterHelper { register_helper: RegisterHelper { bot_id, ticket, lane_label } };
+    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
+        Reply::Registered => Ok(()),
+        _ => Err("Unexpected bot reply.".into()),
+    }
+}
+
+pub(crate) fn remote_start_helper(c: &crate::calls::Ctx, device: &str, bot_id: String, ticket: Option<String>, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+    require_window(c)?;
+    let ask = DesktopReq::StartHelper { start_helper: StartHelper { bot_id, ticket, spec } };
+    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
+        Reply::Started(mut started) => {
+            started.key = started.key.map(|k| remote_key(device, &k));
+            Ok(started)
+        }
+        _ => Err("Unexpected bot reply.".into()),
+    }
 }
 
 pub(crate) fn remote_send(c: &crate::calls::Ctx, id: String, text: String, now: bool) -> Result<api::Sent, String> {
@@ -242,7 +361,7 @@ pub(crate) fn remote_send(c: &crate::calls::Ctx, id: String, text: String, now: 
     match request(c, &mut op, true, now).ok_or("Missing bot device.")?? {
         Reply::Live(sent) => Ok(sent),
         Reply::Sent(_) => Ok(send::to_bot("Sent to the bot on its home machine.".into())),
-        Reply::Said(_) => Err("Unexpected bot reply.".into()),
+        Reply::Said(_) | Reply::Registered | Reply::Started(_) => Err("Unexpected bot reply.".into()),
     }
 }
 
@@ -250,7 +369,7 @@ pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<loc
     Some(request(c, op, false, false)?.and_then(|reply| match reply {
         Reply::Sent(f) => Ok(local::OpResult::Sent(f)),
         Reply::Said(e) => Ok(local::OpResult::Said(e)),
-        Reply::Live(_) => Err("Unexpected bot reply.".into()),
+        Reply::Live(_) | Reply::Registered | Reply::Started(_) => Err("Unexpected bot reply.".into()),
     }))
 }
 
@@ -380,5 +499,77 @@ mod tests {
             let err = desktop_in(&engine, &bang_call, &dir, &cfg).unwrap_err();
             assert!(err.contains("`!` command"), "{err}");
         }
+    }
+
+    #[test]
+    fn desktop_start_under_gates_on_capability_validates_boundaries_and_keeps_legacy_wire() {
+        // Capability gating: new start-under operations require BOT_START_UNDER, legacy conv keeps DELEGATION.
+        let reg = to_value(DesktopReq::RegisterHelper {
+            register_helper: RegisterHelper { bot_id: "b-1".into(), ticket: "a1b2-c3".into(), lane_label: "api (main)".into() },
+        }).unwrap();
+        assert_eq!(requires(&reg).unwrap().0, codealong_peer::proto::BOT_START_UNDER);
+        let start_req = to_value(DesktopReq::StartHelper {
+            start_helper: StartHelper {
+                bot_id: "b-1".into(),
+                ticket: Some("a1b2-c3".into()),
+                spec: crate::start::StartSpec {
+                    lane_id: "/p/api".into(),
+                    account: "corp".into(),
+                    place: crate::start::Place::Background,
+                    prompt: "Tweak".into(),
+                    model: None,
+                    effort: None,
+                    worktree: false,
+                    todos: vec![],
+                    from: None,
+                    helper: true,
+                    report: true,
+                },
+            },
+        }).unwrap();
+        assert_eq!(requires(&start_req).unwrap().0, codealong_peer::proto::BOT_START_UNDER);
+        let conv = to_value(Desktop { op: Op::Send { id: "b-1".into(), text: "Hi".into() }, live: true, now: false }).unwrap();
+        assert_eq!(requires(&conv).unwrap().0, codealong_peer::proto::DELEGATION);
+        assert!(matches!(typed::<DesktopReq>(conv).unwrap(), DesktopReq::Conv(_)));
+
+        let dir = crate::fixtures::scratch("linked-start-under");
+        let mut cfg = crate::config::Config::default();
+        cfg.accounts.push(crate::config::AccountCfg { name: "corp".into(), harness: "claude".into(), home: "/tmp/.corp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, decisions: None, emblems: None });
+        let open_bot = local::save_in(&dir, local::Bot { id: "b-1".into(), name: "Atlas".into(), prompt: "Coordinate.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
+        let boundary_bot = local::save_in(&dir, local::Bot { id: "b-corp".into(), name: "Corp".into(), account: "corp".into(), prompt: "Coordinate.".into(), ..Default::default() }, None, &cfg, 2).unwrap();
+        let mut archived_bot = local::save_in(&dir, local::Bot { id: "b-arch".into(), name: "Old".into(), prompt: "Coordinate.".into(), ..Default::default() }, None, &cfg, 3).unwrap();
+        archived_bot.archived_at = Some(5);
+        let board = crate::model::Board {
+            bots: vec![
+                local::Item { bot: open_bot, ..Default::default() },
+                local::Item { bot: boundary_bot, ..Default::default() },
+                local::Item { bot: archived_bot, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let engine = Handle::over(board);
+
+        // RegisterHelper rejects missing caller device, invalid ticket, archived bot, and boundary bot.
+        let bad_ticket = json!({"device": "book", "register_helper": {"bot_id": "b-1", "ticket": "bad;ticket", "lane_label": "api"}});
+        assert!(desktop_in(&engine, &Call { key: "", params: &bad_ticket, from: &From::Device }, &dir, &cfg).is_err());
+        let no_dev = json!({"register_helper": {"bot_id": "b-1", "ticket": "abcd-1", "lane_label": "api"}});
+        assert!(desktop_in(&engine, &Call { key: "", params: &no_dev, from: &From::Device }, &dir, &cfg).is_err());
+        let arch = json!({"device": "book", "register_helper": {"bot_id": "b-arch", "ticket": "abcd-1", "lane_label": "api"}});
+        assert!(desktop_in(&engine, &Call { key: "", params: &arch, from: &From::Device }, &dir, &cfg).unwrap_err().contains("archived"));
+        let bnd = json!({"device": "book", "register_helper": {"bot_id": "b-corp", "ticket": "abcd-1", "lane_label": "api"}});
+        assert!(desktop_in(&engine, &Call { key: "", params: &bnd, from: &From::Device }, &dir, &cfg).unwrap_err().contains("boundary"));
+        // Allowed non-boundary bot succeeds, registers the receipt, and queues a non-waking notice.
+        let ok = json!({"device": "book", "register_helper": {"bot_id": "b-1", "ticket": "abcd-1", "lane_label": "api"}});
+        let reply: Reply = typed(desktop_in(&engine, &Call { key: "", params: &ok, from: &From::Device }, &dir, &cfg).unwrap()).unwrap();
+        assert!(matches!(reply, Reply::Registered));
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        assert!(runs.fired.is_empty());
+        assert!(runs.of["b-1"].next_wake.iter().any(|n| n.key == "ticket:abcd-1" && n.text.contains("in api on book")));
+
+        // StartHelper refuses cross-machine helper on a boundary account.
+        let mut cross = start_req;
+        cross.as_object_mut().unwrap().insert("device".into(), json!("book"));
+        assert!(desktop_in(&engine, &Call { key: "", params: &cross, from: &From::Device }, &dir, &cfg).unwrap_err().contains("boundary"));
     }
 }

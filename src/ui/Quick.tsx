@@ -123,6 +123,7 @@ import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
 import { useRemoteOptions } from '../useRemoteOptions';
 import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, startRowWords, TodoStrip } from './QuickBits';
+import { startUnderNote } from '../quickBots';
 import { GroupLabel, GroupNotes, QuickRow, SuggestedStandIn, type RowsShown } from './QuickRows';
 import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, rowSections } from '../quickRows';
 import { QuickBar } from './QuickBar';
@@ -640,38 +641,15 @@ export function Quick() {
   const ranked = rankedBy(foundSessions, route ?? lastRoute);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const asSearch = (route ?? lastRoute)?.action === 'find';
-  const { foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
+  const { startUnder, underBotOption, foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
     board,
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
-    current,
-    improve: !!improve,
-    improveProject,
-    improveShots: shots.length,
-    query,
-    attachedCount: attached.length,
-    todo: !!todo,
-    slash,
-    listen,
-    searching,
-    inSendTo,
-    sendTo,
-    jevPicks: (route ?? lastRoute)?.sessions,
-    said,
-    archivedMode,
-    withArchived,
-    extraCount: quickArchived.extraCount,
-    now,
-    suggested,
-    asSearch,
-    routeFor,
-    ranked,
-    showAll,
-    moreRow,
-    foundTodos,
-    foundPrs,
-    sendableSessions,
+    start: { opens, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current },
+    prompt: { query, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
+    send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
+    list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },
   });
   const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : hasPromptInput ? promptList.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
   const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo, hasHandOff: !!promptList.handOffKey && hasPromptInput });
@@ -769,6 +747,7 @@ export function Quick() {
     skillNow,
     forTodos,
     todoIds,
+    startUnder: startUnder?.bot ?? null,
     improve,
     withShots,
     deviceInfo,
@@ -1107,10 +1086,11 @@ export function Quick() {
           </div>
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
           {!inSendTo && !listen && (
-            <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} suggested={startRowSuggested} from={route?.model} onClick={(e) => clickRow(COMPOSE, e)}>
+            <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} underBot={startUnder} suggested={startRowSuggested} from={route?.model} onClick={(e) => clickRow(COMPOSE, e)}>
               {alreadyOn && `${alreadyOn} `}
               {primaryRunningWords(held, forTodos.length)}
               {skillNow && (skillNow.lane ? `Runs /${skillNow.skill.name} from ${skillNow.lane.repo}. ` : `Runs /${skillNow.skill.name}. `)}
+              {startUnder && startUnderNote(startUnder.bot, startUnder.device)}
               {happens}
               {skillLeftOut && ` ${skillLeftOut}`}
               {!barActions.appStart?.selected && attached.length + shots.length > 0 && attachmentsNote(attached.length + shots.length)}
@@ -1185,6 +1165,7 @@ export function Quick() {
             {...barActions}
             toDevice={toDevice}
             setError={setError}
+            underBotOption={underBotOption}
           />
         )}
         {askingDev && <DevSetupDialog account={account} source={devSource && tildePath(devSource)} onSetUp={setUpDev} onClose={closeDevAsk} />}

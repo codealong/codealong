@@ -359,7 +359,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::AGENT_MESSAGE, here: linked::message, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::HELPER_DONE, here: linked::done, knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
     Request { name: api::BOT_HOME, here: bot_home, command: bots::bot_is_yours, knows: |p| Some(crate::bots::home::knows(p)), wait: Some(Duration::from_secs(60)), ..ANY },
-    Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, ..ANY },
+    Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
     Request { name: api::SESSION_PAGE, here: page, ..ANY },
     Request { name: api::SESSION_NEWER, here: newer, ..ANY },
     Request { name: api::SESSION_TOOL_OUTPUT, here: tool_output, ..ANY },
@@ -940,7 +940,11 @@ pub(crate) fn asked_by_window(name: &str, params: &Value, knows: &[String]) -> b
 /// isn't sent, since nothing takes one there (`attachments::going_with`).
 fn carry_images(peers: &Peers, req: &Request, device: &str, params: &mut Value) -> Result<(), String> {
     use crate::attachments;
-    let Some(text) = req.prompt.and_then(|at| params.pointer_mut(at)) else { return Ok(()) };
+    let pointer = req
+        .prompt
+        .filter(|at| params.pointer(at).is_some())
+        .or_else(|| (req.name == api::BOT_DESKTOP && params.pointer("/start_helper/spec/prompt").is_some()).then_some("/start_helper/spec/prompt"));
+    let Some(text) = pointer.and_then(|at| params.pointer_mut(at)) else { return Ok(()) };
     let keep = find(api::IMAGE_KEEP).ok_or("Codealong doesn't know how to keep images.")?;
     carry_images_in(text, (&attachments::images_dir(), &attachments::files_dir()), &peers.name(device), |asked| ask(peers, keep, device, asked))
 }
