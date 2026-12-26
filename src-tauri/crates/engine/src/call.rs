@@ -566,6 +566,21 @@ impl Call {
         (now - self.alive_at >= after).then_some(why)
     }
 
+    /// Why it's to end now, if it is, with nothing to say of a voice that just left. What lets it be
+    /// made is asked again at each look: it's told what you say for as long as it's on.
+    fn over(&self, cfg: &Config, now: i64) -> Option<Option<String>> {
+        if let Some(why) = &self.talk.over {
+            return Some(why.clone());
+        }
+        let why = match self.by {
+            _ if !cfg.experimental.voice => Some("voice was turned off"),
+            // As a phone's sends need it (codealong-peer's `api::Reach::Control`).
+            By::Phone if !cfg.devices.remote_control => Some("remote control was turned off"),
+            _ => self.gone(now),
+        };
+        why.map(|why| Some(why.to_string()))
+    }
+
     fn now(&self) -> Now {
         Now {
             id: self.id.clone(),
@@ -748,12 +763,7 @@ fn going(engine: &Handle, id: &str) -> bool {
     let now = util::now_ms();
     let Ok(cfg) = config::current() else { return true };
     let board = engine.board();
-    let Some((with, voice, line, over, gone)) = with_call(id, |c| (c.plan.with.clone(), c.plan.account.clone(), c.line.clone(), c.talk.over.clone(), c.gone(now))) else { return false };
-    let why = match over {
-        Some(why) => Some(why),
-        None if !cfg.experimental.voice => Some(Some("voice was turned off".into())),
-        None => gone.map(|why| Some(why.into())),
-    };
+    let Some((with, voice, line, why)) = with_call(id, |c| (c.plan.with.clone(), c.plan.account.clone(), c.line.clone(), c.over(&cfg, now))) else { return false };
     if let Some(why) = why {
         end(id, why);
         return false;
@@ -1269,6 +1279,22 @@ mod tests {
         // Asked again, late, it's still the call that ended; another never was.
         assert!(standing("p1", 3, long).unwrap().call.ended);
         assert_eq!(standing("p0", 0, long), None);
+    }
+
+    #[test]
+    fn a_call_ends_once_what_let_it_be_made_is_turned_off() {
+        let window = || Call { by: By::Window, ..from_a_phone("w") };
+        let mut cfg = cfg_with(&[]);
+        cfg.devices.remote_control = true;
+        assert_eq!((from_a_phone("p").over(&cfg, NOW), window().over(&cfg, NOW)), (None, None));
+        // A phone acts here only with remote control on; a window here needs none.
+        cfg.devices.remote_control = false;
+        assert_eq!((from_a_phone("p").over(&cfg, NOW), window().over(&cfg, NOW)), (Some(Some("remote control was turned off".into())), None));
+        cfg.experimental.voice = false;
+        assert_eq!(window().over(&cfg, NOW), Some(Some("voice was turned off".into())));
+        // Its voice having left says why itself, or that there's nothing to say.
+        let left = Call { talk: Talk { over: Some(None), ..Talk::default() }, ..window() };
+        assert_eq!(left.over(&cfg, NOW), Some(None));
     }
 
     #[test]
