@@ -4,10 +4,11 @@ import { useContext, useRef, useState } from 'react';
 import { saveProjectPicture, setReusable } from '../../api';
 import { choices, decisionsOf, forProject } from '../../decisions';
 import { worktreeName } from '../../lanes';
-import { platform } from '../../platform';
+import { keysIn, platform } from '../../platform';
 import { REUSE_STATE, REUSE_WORDS } from '../../reusable';
 import { errorText } from '../../report';
-import type { ArchiveTargetCfg, ChromeProfile, Lane, Profile, ProjectArchiveCfg, ProjectCfg, RoutingGroupCfg } from '../../types';
+import { defaultBotName, defaultBotProfiles } from '../../quickBots';
+import type { ArchiveTargetCfg, BotItem, ChromeProfile, DevicesView, Lane, Profile, ProjectArchiveCfg, ProjectCfg, RoutingGroupCfg } from '../../types';
 import { browserProfileLabel, ChromeProfileSelect } from '../PreviewBits';
 import { Button, CheckBox } from '../primitives';
 import { ProjectIcon, ProjectIcons } from '../ProjectSaid';
@@ -31,6 +32,8 @@ export interface ProjectDraft {
   chromeProfile: string;
   /** The routing group Auto starts from here; '' for Routing's. */
   group: string;
+  /** Bare id of the default coordinator bot for this project; '' for none. */
+  defaultBot: string;
   /** Extra routing instructions for the decision model in the quick panel; '' for none. */
   routingPrompt: string;
   /** The decision model that may read it; '' for the default. */
@@ -39,7 +42,7 @@ export interface ProjectDraft {
   archiveTarget: string;
 }
 
-const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '', archiveTarget: '' };
+const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', defaultBot: '', routingPrompt: '', decisions: '', archiveTarget: '' };
 
 /** The project the form saves: what it edits, and what it doesn't show kept from the project it
  * edits (`was`), such as the environment its sessions take (`env`, set in config.toml) and any
@@ -54,6 +57,7 @@ export function projectOf(draft: ProjectDraft, was: ProjectCfg | undefined): Pro
     folders: draft.folders,
     ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
     ...(draft.group ? { default: draft.group } : {}),
+    ...(draft.defaultBot.trim() ? { default_bot: draft.defaultBot.trim() } : {}),
     ...(draft.routingPrompt.trim() ? { routing_prompt: draft.routingPrompt.trim() } : {}),
     ...(draft.decisions ? { decisions: draft.decisions } : {}),
     ...(was?.env && Object.keys(was.env).length > 0 ? { env: was.env } : {}),
@@ -81,6 +85,7 @@ function draftOf(p: ProjectCfg): ProjectDraft {
     folders: p.folders,
     chromeProfile: p.chrome_profile ?? '',
     group: p.default?.trim() ?? '',
+    defaultBot: p.default_bot?.trim() ?? '',
     routingPrompt: p.routing_prompt ?? '',
     decisions: p.decisions?.trim() ?? '',
     archiveTarget: p.archive?.target?.trim() ?? '',
@@ -91,6 +96,8 @@ function ProjectCard({
   project: p,
   cfg,
   chromeProfiles,
+  bots,
+  devices,
   removing,
   busy,
   onEdit,
@@ -101,6 +108,8 @@ function ProjectCard({
   project: ProjectCfg;
   cfg: PaneProps['cfg'];
   chromeProfiles: ChromeProfile[];
+  bots: readonly BotItem[];
+  devices?: DevicesView | null;
   removing: boolean;
   busy: boolean;
   onEdit: () => void;
@@ -108,6 +117,7 @@ function ProjectCard({
   onCancelRemove: () => void;
   onRemove: () => void;
 }) {
+  const defaultBotLabel = defaultBotName(p.default_bot, bots, devices);
   return (
     <div className="ca-ucard ca-acct">
       <div className="ca-ucard-head">
@@ -130,6 +140,12 @@ function ProjectCard({
           <>
             <dt>Auto</dt>
             <dd>Group: {p.default}</dd>
+          </>
+        )}
+        {defaultBotLabel && (
+          <>
+            <dt>Default bot</dt>
+            <dd>{defaultBotLabel}</dd>
           </>
         )}
         {p.routing_prompt && (
@@ -213,7 +229,7 @@ function IconField({ name, icon, busy, onPick }: { name: string; icon: ProjectCf
   );
 }
 
-export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, adding }: PaneProps & { chromeProfiles: ChromeProfile[]; lanes: Lane[]; adding: boolean }) {
+export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, bots = [], devices, adding }: PaneProps & { chromeProfiles: ChromeProfile[]; lanes: Lane[]; bots?: readonly BotItem[]; devices?: DevicesView | null; adding: boolean }) {
   const groups = cfg.routing?.groups ?? [];
   const archiveTargets = cfg.transcript_archive?.targets ?? [];
   const [draft, setDraft] = useState<ProjectDraft | null>(adding ? NO_DRAFT : null);
@@ -303,6 +319,13 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
           <small>The routing group a session started here on Auto goes on, from the quick panel, codealong start, a schedule, a review or a meeting, in place of the one Routing sets. Picking an account or a group yourself still goes where you pick.</small>
         </label>
       )}
+      {(bots.length > 0 || draft.defaultBot) && (
+        <label className="ca-field">
+          <span>Default bot</span>
+          <ProfileSelect value={draft.defaultBot} profiles={defaultBotProfiles(bots, devices, draft.defaultBot)} onChange={(defaultBot) => setDraft({ ...draft, defaultBot })} />
+          <small>{keysIn('The bot prompts in this project hand off to first in the quick panel (⏎) without waiting for suggestions, and where Improve Codealong sends requests. Stored by bot id so moving the bot to another Mac keeps working.')}</small>
+        </label>
+      )}
       <label className="ca-field">
         <span>Routing instructions</span>
         <textarea
@@ -357,6 +380,8 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
               project={p}
               cfg={cfg}
               chromeProfiles={chromeProfiles}
+              bots={bots}
+              devices={devices}
               removing={removing === p.name}
               busy={busy}
               onEdit={() => {

@@ -918,6 +918,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             lanes: mine.len(),
             repos: repos.into_iter().map(|(name, (lanes, folder))| RepoSummary { name, lanes, folder }).collect(),
             icon: None,
+            default_bot: None,
         });
     }
     Board {

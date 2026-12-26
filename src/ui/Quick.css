@@ -421,6 +421,13 @@ html.is-quick body {
   background: var(--fill-strong);
   color: var(--on-fill-strong);
 }
+.ca-quick-botface {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
 .ca-quick-sure {
   flex: none;
   min-width: 34px;

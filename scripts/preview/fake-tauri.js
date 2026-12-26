@@ -2171,6 +2171,7 @@ window.__TAURI_INTERNALS__ = {
     }
     // A check that sets `__failSend` has every send turned down, with that as why.
     if (cmd === 'send_to_session') return window.__failSend ? Promise.reject(new Error(window.__failSend)) : Promise.resolve({ message: (args || {}).doneAfter ? 'Sent — will mark done when finished.' : 'Sent (in the preview nothing is typed anywhere).', opened: false });
+    if (cmd === 'send_to_bot') return window.__failSend ? Promise.reject(new Error(window.__failSend)) : Promise.resolve({ message: 'Sent to bot (in the preview nothing is sent anywhere).', opened: false, toBot: true });
     if (cmd === 'dismiss_suggestions') return Promise.resolve(null);
     if (cmd === 'resume_session') return Promise.resolve({ message: 'Resumed (in the preview nothing starts anywhere).', opened: false });
     if (cmd === 'switch_session_place') return Promise.resolve({ message: 'Moved (in the preview nothing opens anywhere).', opened: false });

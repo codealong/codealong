@@ -273,11 +273,18 @@ impl Engine {
         let project_owners = crate::orgavatars::project_owners(&self.cfg.projects, &self.seeds, |slug| self.github.renamed(slug).map(String::as_str));
         for p in &mut board.projects {
             use crate::model::ProjectIcon;
-            let chosen = self.cfg.projects.iter().find(|cfg| cfg.name == p.name).and_then(|cfg| cfg.icon.as_ref());
+            let cfg_project = self.cfg.projects.iter().find(|cfg| cfg.name == p.name);
+            let chosen = cfg_project.and_then(|cfg| cfg.icon.as_ref());
             p.icon = chosen.filter(|icon| icon.files().all(crate::attachments::valid_image)).cloned().map(ProjectIcon::Picture).or_else(|| {
                 let owner = project_owners.get(&p.name)?;
                 Some(ProjectIcon::Avatar(self.org_avatars.icon_for(owner)?.to_owned()))
             });
+            p.default_bot = cfg_project
+                .and_then(|cfg| cfg.default_bot.as_deref())
+                .map(str::trim)
+                .map(|id| id.strip_prefix(crate::bots::PREFIX).unwrap_or(id))
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
         }
         for lane in &mut board.lanes {
             lane.repo_slug_now = lane.repo_slug.as_deref().and_then(|slug| self.github.renamed(slug).cloned());

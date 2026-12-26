@@ -5564,6 +5564,12 @@ chrome_profile?: string | null,
  */
 default?: string | null, 
 /**
+ * Bare id of the bot that coordinates work in this project (for example `b-abc12345`),
+ * resolved dynamically across this Mac and connected linked Macs so moving the bot keeps
+ * working. Used as the quick panel's default hand-off target and for Improve Codealong.
+ */
+default_bot?: string | null, 
+/**
  * The decision model that may read what's said in this project (decisions.rs `for_project`):
  * a name from `[[decisions.models]]`, or `none`. None is `[decisions] default`'s.
  */
@@ -5609,7 +5615,11 @@ dark_picture?: string | null,
  */
 monochrome: boolean, };
 
-export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, icon?: ProjectIcon | null, };
+export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, icon?: ProjectIcon | null, 
+/**
+ * Bare id of this project's default coordinator bot (`ProjectCfg::default_bot`), when set.
+ */
+defaultBot?: string, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 

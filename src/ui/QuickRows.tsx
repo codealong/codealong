@@ -9,7 +9,8 @@ import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
 import { GROUP_WORD, type TodoRow } from '../quick';
-import type { Row, RowSection, SuggestRow } from '../quickRows';
+import { botRowWhy, type BotRow } from '../quickBots';
+import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
 import { skillWhere } from '../skills';
 import { todoAgent } from '../todos';
@@ -186,6 +187,69 @@ export function GroupLabel({ s, count, working, withArchived, archivedFound, onA
   );
 }
 
+/** One bot row in the quick panel: the project's default hand-off target (`handoff`), a target in
+ *  Send to's Bots group (`bots`), or a stand-in bot found by search (`found`). */
+function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
+  const isSend = r.group === 'handoff' || r.group === 'bots';
+  const why = r.group === 'found' ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one' : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
+  const titleText = r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name;
+  const tip = keysIn(
+    isSend
+      ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
+      : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
+  );
+  return (
+    <div role="option" aria-selected={active} className={cx('ca-quick-row', r.group === 'handoff' && 'is-suggest', active && 'is-active', extraClass)} title={tip} {...handlers}>
+      {r.bot.face?.picture || r.bot.face?.emoji ? (
+        <span className="ca-quick-botface">
+          <SessionEmblem emblem={r.bot.face} of={r.session?.session.key ?? r.bot.id} size={20} />
+        </span>
+      ) : (
+        <span className="ca-quick-plus is-suggest">
+          <Icon name="robot" size={13} stroke={2} />
+        </span>
+      )}
+      <span className="ca-quick-row-main">
+        <span className="ca-quick-row-title">{r.group === 'handoff' ? titleText : <Marked text={r.bot.name} marks={r.marks} />}</span>
+        <span className="ca-quick-row-why">{why}</span>
+      </span>
+      {r.device && <DeviceBadge device={r.device} now={now} />}
+      <span className="ca-quick-row-where">bot:{r.bot.slug}</span>
+      {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
+      {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⏎ Send')}</span>}
+      {r.group === 'handoff' && active ? <Kbd keys={['⏎']} /> : n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
+    </div>
+  );
+}
+
+/** Row opening Send to (`⌘F`), showing bot and session counts when bots are available. */
+function SendToRowView({ r, active, suggested, handlers, extraClass }: { r: SendToRow; active: boolean; suggested: SuggestRow[]; handlers: Record<string, unknown>; extraClass?: string }) {
+  const another = suggested.some((x) => x.s.kind === 'send' || x.s.kind === 'open');
+  const bots = r.bots ?? 0;
+  const sessions = r.count - bots;
+  const label = bots > 0 ? (another ? 'Send to another bot or session…' : 'Send to a bot or session…') : `Send to ${another ? 'another' : 'a'} session…`;
+  const where = bots > 0 ? `${bots} ${bots === 1 ? 'bot' : 'bots'} · ${sessions} ${sessions === 1 ? 'session' : 'sessions'}` : `${r.count} ${r.count === 1 ? 'session' : 'sessions'}`;
+  return (
+    <div
+      role="option"
+      aria-selected={active}
+      className={cx('ca-quick-row', 'is-more', active && 'is-active', extraClass)}
+      title={keysIn('Lists every bot and session this prompt could go to, the suggested ones first, and finds one by its name, its worktree or what was said in it (⌘F)')}
+      {...handlers}
+    >
+      <span className="ca-quick-plus">
+        <Icon name="send" size={13} stroke={2} />
+      </span>
+      <span className="ca-quick-row-main">
+        <span className="ca-quick-row-title">{label}</span>
+        <span className="ca-quick-row-why">Find it by its title, its worktree or what was said in it.</span>
+      </span>
+      <span className="ca-quick-row-where">{where}</span>
+      <Kbd keys={['⌘', 'F']} />
+    </div>
+  );
+}
+
 /** One row of the list, as its kind is drawn. */
 export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
   const { active, numbered, now, route, lastRoute, suggested, sendLikely, describe, inWaiting } = list;
@@ -204,6 +268,9 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
       list.menu(r);
     },
   };
+  if (r.kind === 'bot') {
+    return <BotRowView r={r} active={active === r.key} n={n} now={now} handlers={handlers} extraClass={held.extraClass} />;
+  }
   if (r.kind === 'suggest') {
     const said = describe(r.s);
     return (
@@ -290,28 +357,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
     );
   }
   if (r.kind === 'sendto') {
-    const another = suggested.some((x) => x.s.kind === 'send' || x.s.kind === 'open');
-    return (
-      <div
-        role="option"
-        aria-selected={active === r.key}
-        className={cx('ca-quick-row', 'is-more', active === r.key && 'is-active', held.extraClass)}
-        title={keysIn('Lists every session this prompt could go to, the suggested ones first, and finds one by its title, its worktree or what was said in it (⌘F)')}
-        {...handlers}
-      >
-        <span className="ca-quick-plus">
-          <Icon name="send" size={13} stroke={2} />
-        </span>
-        <span className="ca-quick-row-main">
-          <span className="ca-quick-row-title">Send to {another ? 'another' : 'a'} session…</span>
-          <span className="ca-quick-row-why">Find it by its title, its worktree or what was said in it.</span>
-        </span>
-        <span className="ca-quick-row-where">
-          {r.count} {r.count === 1 ? 'session' : 'sessions'}
-        </span>
-        <Kbd keys={['⌘', 'F']} />
-      </div>
-    );
+    return <SendToRowView r={r} active={active === r.key} suggested={suggested} handlers={handlers} extraClass={held.extraClass} />;
   }
   if (r.kind === 'pr' || r.kind === 'review') {
     const pr = r.pr;

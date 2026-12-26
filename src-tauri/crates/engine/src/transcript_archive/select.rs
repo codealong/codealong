@@ -406,6 +406,7 @@ mod tests {
             default: None,
             decisions: None,
             routing_prompt: None,
+            default_bot: None,
             icon: None,
             env: Default::default(),
             archive: Some(ProjectArchiveCfg { target: "r2".into(), exclude_repos: vec!["github.com/codealong/private".into()], ..Default::default() }),

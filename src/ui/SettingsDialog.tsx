@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getConfig, saveConfig } from '../api';
 import { errorText } from '../report';
-import type { Config, ConfigView, Lane, Mcp, SignIn, TeamFile, Theme, Training, Usage } from '../types';
+import type { BotItem, Config, ConfigView, DevicesView, Lane, Mcp, SignIn, TeamFile, Theme, Training, Usage } from '../types';
 import { AccountsSection } from './AccountsSection';
 import { AgentsSection } from './AgentsSection';
 import { DecisionsPane } from './DecisionsPane';
@@ -72,11 +72,15 @@ interface SettingsDialogProps {
   onOpenConfig: () => void;
   /** The board's worktrees, for Projects' reusable ones and the repos Automation can show. */
   lanes: Lane[];
+  /** Reachable non-archived bots (local and online linked), for Projects' Default bot picker. */
+  bots?: readonly BotItem[];
+  /** Connected machines, for labeling linked bots in Projects' Default bot picker. */
+  devices?: DevicesView | null;
   /** The repos' team files as read (teamfile.rs), for Automation. */
   teamFiles: TeamFile[];
 }
 
-export function SettingsDialog({ section, onSection, focus, usage, training, mcp, signIns, apps, theme, onPickTheme, now, onClose, onOpenConfig, lanes, teamFiles }: SettingsDialogProps) {
+export function SettingsDialog({ section, onSection, focus, usage, training, mcp, signIns, apps, theme, onPickTheme, now, onClose, onOpenConfig, lanes, bots, devices, teamFiles }: SettingsDialogProps) {
   const [view, setView] = useState<ConfigView | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What you've typed in the config.toml section, kept while you look at another section.
@@ -183,7 +187,7 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
       case 'devices':
         return <DevicesPane cfg={cfg} disabled={!!broken} onSave={save} now={now} />;
       case 'projects':
-        return <ProjectsPane cfg={cfg} chromeProfiles={view.chromeProfiles ?? []} disabled={!!broken} onSave={save} lanes={lanes} adding={aim === NEW_PROJECT} />;
+        return <ProjectsPane cfg={cfg} chromeProfiles={view.chromeProfiles ?? []} disabled={!!broken} onSave={save} lanes={lanes} bots={bots} devices={devices} adding={aim === NEW_PROJECT} />;
       case 'jev':
         return <DecisionsPane cfg={cfg} disabled={!!broken} onSave={(next) => void save(next)} />;
       case 'advanced':

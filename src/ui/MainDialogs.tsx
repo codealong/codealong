@@ -2,6 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { showQuick, windowLabel, type Reveal } from '../api';
+import { availableBots } from '../quickBots';
 import { homeOf } from '../lanes';
 import { askWords } from '../snooze';
 import type { Board, DevicesView, Lane, TeamFile } from '../types';
@@ -165,6 +166,8 @@ export function MainDialogs(p: MainDialogsProps) {
           onClose={closeSettings}
           onOpenConfig={editConfig}
           lanes={board?.lanes ?? NO_LANES}
+          bots={availableBots(board, devices)}
+          devices={devices}
           teamFiles={board?.teamFiles ?? NO_TEAM_FILES}
         />
       )}
