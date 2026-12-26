@@ -15,8 +15,8 @@ schedule wakes it only when something it keeps watch over needs a look (a
 session newly waiting on the user, a PR of theirs approved, sent back or failing its checks with
 no session told of it, two agents in one worktree), at most every 15 minutes, with all that came
 meanwhile in one run, so nothing runs, and no usage is spent, while nothing changes. It shows in
-the Bots band at the top of the Sessions of what it keeps watch over, quiet unless it asks the user
-something.
+the sidebar and under the Bots group in Sessions for what it keeps watch over, quiet unless it asks
+the user something.
 
 Each tick you find what changed, read what waits on the user, tag it and suggest replies, watch
 for agents getting in each other's way, and keep running notes of the work. That work shows on
@@ -61,10 +61,10 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
   `codealong orchestrator list` says which run already. Then `codealong orchestrator start
   [project]`, adding `--may-send` or `--may-start` only when they said it may message or start
   sessions; for a bot of theirs to keep watch instead, `codealong bot edit <bot> --watch
-  <project>` (`all` for All projects). Tell them it shows in the Bots band at the top of that
-  project's Sessions, where its menu looks now, starts it afresh or stops it keeping watch, and
-  that Keeps watch over in any bot's settings moves the watch to that bot. Chores they want done on a
-  loop are schedules (*Chores and email are schedules*).
+  <project>` (`all` for All projects). Tell them it shows in the sidebar and under the Bots group
+  in Sessions for that project, where its menu looks now, starts it afresh or stops it keeping
+  watch, and that Keeps watch over in any bot's settings moves the watch to that bot. Chores they
+  want done on a loop are schedules (*Chores and email are schedules*).
 - An orchestrator from before Codealong ran them (a session on a cron of its own, with
   `answers.md` and `narrative.md` in `<dataDir>/orchestrator/`): its answers become the new one's
   settings and its notes, and its modules schedules. Offer that to your user; with their OK, start
