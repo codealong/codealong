@@ -311,10 +311,10 @@ fn update(id: &str, f: impl FnOnce(&mut Listening)) -> Option<Listening> {
     .flatten()
 }
 
-/// Every listening the file has, the latest first. A file that doesn't read lists none; changing
-/// it is what fails.
+/// Every listening the file has, the latest first. A file that doesn't read lists none.
 pub fn list() -> Vec<Listening> {
-    let mut all = store::read_or_default::<File>(&path()).listenings;
+    static CACHE: store::Cached<File> = store::Cached::new();
+    let mut all = CACHE.read_or_default(&path()).listenings.clone();
     all.sort_by_key(|l| std::cmp::Reverse(l.started_at));
     all
 }

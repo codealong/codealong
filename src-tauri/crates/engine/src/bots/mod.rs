@@ -198,6 +198,12 @@ pub fn load() -> Result<File> {
     load_in(&support_dir())
 }
 
+/// Cached read of `bots.json` for background loops that poll every few seconds.
+pub(crate) fn load_cached() -> Result<std::sync::Arc<File>> {
+    static CACHE: crate::store::Cached<File> = crate::store::Cached::new();
+    CACHE.read(&path(), WHAT)
+}
+
 pub(crate) fn load_in(support: &std::path::Path) -> Result<File> {
     Ok(crate::store::read(&support.join("bots.json"), WHAT)?.unwrap_or_default())
 }

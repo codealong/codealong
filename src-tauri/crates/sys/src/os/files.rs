@@ -141,6 +141,35 @@ pub fn id_at(path: &Path) -> Option<(u64, u64)> {
     id(&std::fs::File::open(path).ok()?)
 }
 
+/// On-disk identity and modification metadata used to cache parsed files across polling ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub len: u64,
+    pub modified: Option<std::time::SystemTime>,
+    pub id: Option<(u64, u64)>,
+}
+
+/// Reads a file's `FileStamp` from an open handle.
+pub fn stamp_file(file: &std::fs::File) -> Option<FileStamp> {
+    let m = file.metadata().ok()?;
+    Some(FileStamp { len: m.len(), modified: m.modified().ok(), id: id(file) })
+}
+
+/// Reads a file's `FileStamp` from `path` (one `stat` on POSIX).
+pub fn stamp(path: &Path) -> Option<FileStamp> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp { len: m.len(), modified: m.modified().ok(), id: Some((m.dev(), m.ino())) })
+    }
+    #[cfg(windows)]
+    {
+        let f = std::fs::File::open(path).ok()?;
+        stamp_file(&f)
+    }
+}
+
 /// Opens a file to read, refusing a link, which could lead anywhere: POSIX refuses it as it
 /// opens (`O_NOFOLLOW`); Windows has no such open for a plain file, so a link is looked for
 /// first.

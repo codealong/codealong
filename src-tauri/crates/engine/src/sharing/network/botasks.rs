@@ -311,7 +311,7 @@ impl Service {
         {
             let mut state = self.lock();
             // With the rooms held, so a copy added for a message is here before it's looked at.
-            let here = crate::bots::load().unwrap_or_default();
+            let here = crate::bots::load_cached().unwrap_or_default();
             let State { local, live, asks, .. } = &mut *state;
             let mut rooms: Vec<(String, Vec<Askable>)> = vec![];
             for (project, r) in local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none()) {

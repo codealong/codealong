@@ -174,7 +174,7 @@ impl Service {
             let mut state = self.lock();
             // Read with the rooms held: a copy is saved before its room is told of it, so one the
             // room has been told of is here. A bots.json that doesn't read says nothing of what is.
-            let Ok(here) = bots::load() else { return };
+            let Ok(here) = bots::load_cached() else { return };
             let me = state.local.me.clone();
             let mut tell: Vec<(String, Vec<Edit>)> = vec![];
             for (project, r) in state.local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none()) {
