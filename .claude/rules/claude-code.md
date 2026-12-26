@@ -272,7 +272,9 @@ over all seven. Before changing one of them, read the file that names it below; 
   three state files' 1,452 cached flags had `tengu_cedar_ember`; `tengu_nifty_lemur` was on only
   in `~/.claude.json`. On 2.1.347 (2026-12-14) all four accounts' state files cache
   `tengu_nifty_lemur` as `{"enabled": false, "version": 0}` and none has `tengu_cedar_ember`, so
-  Claude Code itself offers none of them a reset.
+  Claude Code itself offers none of them a reset. On 2.1.358 (2026-12-26) one of the four has
+  `tengu_nifty_lemur` on, a Max account with only weekly limits, which has nothing for it to
+  reset; still none has `tengu_cedar_ember`, the kind that expires.
 - Its newest version and `claude update`: `claude/mod.rs` (its `CommandLine`), `claude/mode.rs`
   (`update_channel`). Its own installer keeps the last few versions in
   `~/.local/share/claude/versions` and points `~/.local/bin/claude` at one, so a session runs on the
