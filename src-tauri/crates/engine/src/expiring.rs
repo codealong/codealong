@@ -13,6 +13,11 @@
 //! spent and spends nothing else. It isn't used while nothing of the account's limits is: there'd
 //! be nothing to put back.
 //!
+//! A use that fails is kept here, apart from the board, and tried again until the reset expires or
+//! a read that worked no longer lists it. What fails it (no network yet, on a machine that just
+//! woke) fails the read after it too, and an account that can't be read after a use shows no reset
+//! at all (resets.rs `after_use`).
+//!
 //! What you said to let go, and what was used, are in expiring-resets.json, this machine's own:
 //! another signed in to the same account asks and uses by itself.
 
@@ -124,6 +129,13 @@ struct Due {
     account: String,
     credit: String,
     title: Option<String>,
+    expires_at: i64,
+}
+
+/// One whose use failed, and when to try it again.
+struct Failed {
+    due: Due,
+    again: RetryBackoff,
 }
 
 /// Which resets are being used or were, and when to try one again.
@@ -132,7 +144,8 @@ struct User {
     on_way: HashSet<String>,
     /// Spent, which a board published before the read after it may still list.
     done: HashSet<String>,
-    tries: HashMap<String, RetryBackoff>,
+    /// By credit.
+    failed: HashMap<String, Failed>,
     wake: WakeTimer,
 }
 
@@ -141,39 +154,55 @@ impl User {
     /// hasn't expired, of an account that has used some of its limits.
     fn due(&mut self, board: &Board, now: i64) -> Vec<Due> {
         self.wake.observe(board.rev);
-        let listed = |id: &String| board.resets.iter().any(|r| r.credits.iter().any(|c| c.id == *id));
-        self.done.retain(listed);
-        self.tries.retain(|id, _| listed(id));
+        let lists = |r: &Resets, id: &str| r.credits.iter().any(|c| c.id == id);
+        self.done.retain(|id| board.resets.iter().any(|r| lists(r, id)));
+        self.failed.retain(|id, f| now < f.due.expires_at && board.resets.iter().any(|r| r.account == f.due.account && (r.as_of.is_none() || lists(r, id))));
         let mut next: Option<i64> = None;
         let mut due = Vec::new();
-        for r in &board.resets {
-            let (Some(at), Some(c)) = (r.uses_at, r.credits.first()) else { continue };
-            if c.expires_at.is_none_or(|e| now >= e) || self.done.contains(&c.id) || self.on_way.contains(&c.id) {
+        for (at, d) in board.resets.iter().filter_map(|r| self.next_of(r)).collect::<Vec<_>>() {
+            if now >= d.expires_at || self.done.contains(&d.credit) || self.on_way.contains(&d.credit) {
                 continue;
             }
-            let at = at.max(self.tries.get(&c.id).map_or(0, |t| t.next_at));
             if now < at {
                 next = Some(next.map_or(at, |n| n.min(at)));
                 continue;
             }
             // A board comes as the account is used.
-            if !frees_some(board, &r.account) {
+            if !frees_some(board, &d.account) {
                 continue;
             }
-            self.on_way.insert(c.id.clone());
-            due.push(Due { account: r.account.clone(), credit: c.id.clone(), title: c.title.clone() });
+            self.on_way.insert(d.credit.clone());
+            due.push(d);
         }
         self.wake.schedule(next);
         due
     }
 
-    /// How a use went: `spent`, or to be tried again while the account still holds it.
-    fn went(&mut self, credit: &str, spent: bool, now: i64) {
-        self.on_way.remove(credit);
+    /// The reset of `r`'s account to use next, and when: the first to expire, or, while the account
+    /// can't be read, the one whose use failed.
+    fn next_of(&self, r: &Resets) -> Option<(i64, Due)> {
+        if r.as_of.is_none() {
+            let f = self.failed.values().filter(|f| f.due.account == r.account).min_by_key(|f| f.due.expires_at)?;
+            return Some((f.again.next_at, f.due.clone()));
+        }
+        let (at, c) = (r.uses_at?, r.credits.first()?);
+        let again = self.failed.get(&c.id).map_or(0, |f| f.again.next_at);
+        Some((at.max(again), Due { account: r.account.clone(), credit: c.id.clone(), title: c.title.clone(), expires_at: c.expires_at? }))
+    }
+
+    /// How a use went: `spent`, or to be tried again, which it asks to be woken for itself: the same
+    /// failure twice changes nothing on the board, and then none comes.
+    fn went(&mut self, d: &Due, spent: bool, now: i64) {
+        self.on_way.remove(&d.credit);
         if spent {
-            self.done.insert(credit.to_string());
-        } else {
-            self.tries.entry(credit.to_string()).or_default().fail(now, AGAIN_MS, Some(AGAIN_AT_MOST_MS), u32::MAX);
+            self.failed.remove(&d.credit);
+            self.done.insert(d.credit.clone());
+            return;
+        }
+        let f = self.failed.entry(d.credit.clone()).or_insert_with(|| Failed { due: d.clone(), again: RetryBackoff::default() });
+        f.again.fail(now, AGAIN_MS, Some(AGAIN_AT_MOST_MS), u32::MAX);
+        if f.again.next_at < d.expires_at {
+            self.wake.schedule_at(f.again.next_at);
         }
     }
 
@@ -197,13 +226,28 @@ fn use_all(engine: &Handle, user: &Arc<Mutex<User>>, due: Vec<Due>) {
         let (engine, user) = (engine.clone(), user.clone());
         automate::spawn_worker("codealong-expiring-reset", move || {
             let spent = use_now(&engine, &d);
-            if let Ok(mut u) = user.lock() {
-                u.went(&d.credit, spent, now_ms());
+            let wake = user.lock().ok().and_then(|mut u| {
+                u.went(&d, spent, now_ms());
+                u.wake.take_wake()
+            });
+            if let Some(at) = wake {
+                look_at(&engine, &user, at);
             }
-            // The board that comes of it says what was used, and has the next try looked for.
+            // The board that comes of it says what was used.
             engine.expiring_changed();
         });
     }
+}
+
+/// Looks again at `at`, whether a board comes by then or not.
+fn look_at(engine: &Handle, user: &Arc<Mutex<User>>, at: i64) {
+    let (engine, user) = (engine.clone(), user.clone());
+    automate::spawn_wake_loop("codealong-expiring-resets", at, move |at| {
+        let board = engine.board();
+        let (due, next) = user.lock().ok()?.woke(at, &board, now_ms());
+        use_all(&engine, &user, due);
+        next
+    });
 }
 
 /// Uses one, and whether that spent it. One you let go since the board that listed it stays.
@@ -247,13 +291,7 @@ impl automate::Automation for ExpiringAutomation {
         };
         use_all(engine, &self.0, due);
         if let Some(at) = wake {
-            let (engine, user) = (engine.clone(), self.0.clone());
-            automate::spawn_wake_loop("codealong-expiring-resets", at, move |at| {
-                let board = engine.board();
-                let (due, next) = user.lock().ok()?.woke(at, &board, now_ms());
-                use_all(&engine, &user, due);
-                next
-            });
+            look_at(engine, &self.0, at);
         }
         Ok(())
     }
@@ -264,7 +302,7 @@ mod tests {
     use super::*;
     use crate::config::AccountCfg;
     use crate::model::{Harness, Meter, Severity, Usage};
-    use crate::resets::ResetCredit;
+    use crate::resets::{after_use, Outcome, ResetCredit};
 
     const HOUR: i64 = 60 * 60_000;
     const NOW: i64 = 1_800_000_000_000;
@@ -273,9 +311,12 @@ mod tests {
         ResetCredit { id: id.into(), title: Some("Full reset".into()), description: None, granted_at: Some(1), expires_at }
     }
 
+    fn northwind() -> AccountCfg {
+        AccountCfg { name: "northwind".into(), harness: "codex".into(), home: "~/.northwind".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+    }
+
     fn holding(credits: Vec<ResetCredit>) -> Resets {
-        let account = AccountCfg { name: "northwind".into(), harness: "codex".into(), home: "~/.northwind".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        Resets::held(&account, credits, 0, NOW)
+        Resets::held(&northwind(), credits, 0, NOW)
     }
 
     fn usage(percent: f64) -> Usage {
@@ -287,6 +328,17 @@ mod tests {
     fn board(rev: u64, percent: f64, expires: i64) -> Board {
         let resets = said_by(vec![holding(vec![credit("a", Some(expires))])], true, Some(&Store::default()));
         Board { rev, usage: vec![usage(percent)], resets, ..Board::default() }
+    }
+
+    /// The board after a use that failed, and the read after it too.
+    fn unread(rev: u64) -> Board {
+        let after = after_use(Outcome::Reset, Resets::failed(&northwind(), "Codex didn't answer in time."));
+        Board { rev, usage: vec![usage(40.0)], resets: said_by(vec![after], true, Some(&Store::default())), ..Board::default() }
+    }
+
+    /// The reset `board` lists.
+    fn a(expires_at: i64) -> Due {
+        Due { account: "northwind".into(), credit: "a".into(), title: Some("Full reset".into()), expires_at }
     }
 
     fn ids(due: Vec<Due>) -> Vec<String> {
@@ -318,7 +370,7 @@ mod tests {
         let (due, _) = u.woke(NOW + 4 * HOUR, &board(1, 40.0, expires), NOW + 4 * HOUR);
         assert_eq!(ids(due), ["a"]);
         assert!(u.due(&board(2, 40.0, expires), NOW + 4 * HOUR + 1).is_empty(), "it's on its way");
-        u.went("a", true, NOW + 4 * HOUR + 2);
+        u.went(&a(expires), true, NOW + 4 * HOUR + 2);
         assert!(u.due(&board(3, 40.0, expires), NOW + 4 * HOUR + 3).is_empty(), "a board from before the read after it");
         assert!(User::default().due(&board(1, 40.0, expires), expires).is_empty(), "expired");
     }
@@ -338,13 +390,49 @@ mod tests {
         let expires = NOW + HOUR;
         let mut u = User::default();
         assert_eq!(ids(u.due(&board(1, 40.0, expires), NOW)), ["a"]);
-        u.went("a", false, NOW);
+        u.went(&a(expires), false, NOW);
         assert!(u.due(&board(2, 40.0, expires), NOW + AGAIN_MS - 1).is_empty());
         assert_eq!(u.wake.take_wake(), Some(NOW + AGAIN_MS));
         assert_eq!(ids(u.woke(NOW + AGAIN_MS, &board(2, 40.0, expires), NOW + AGAIN_MS).0), ["a"]);
-        u.went("a", false, NOW + AGAIN_MS);
+        u.went(&a(expires), false, NOW + AGAIN_MS);
         assert!(u.due(&board(3, 40.0, expires), NOW + 2 * AGAIN_MS).is_empty(), "twice as long the next time");
         assert!(u.due(&board(4, 40.0, expires), expires).is_empty(), "not once it's gone");
+    }
+
+    /// What fails a use (no network) fails the read after it, which leaves no reset on the board.
+    #[test]
+    fn a_use_that_failed_is_tried_again_though_the_account_cant_be_read() {
+        let expires = NOW + HOUR;
+        let mut u = User::default();
+        assert_eq!(ids(u.due(&board(1, 40.0, expires), NOW)), ["a"]);
+        assert!(unread(2).resets[0].credits.is_empty());
+        assert!(u.due(&unread(2), NOW + 1).is_empty(), "still on its way");
+        u.went(&a(expires), false, NOW + 2);
+        let first = u.wake.take_wake().expect("looked at again though no board comes");
+        assert_eq!(first, NOW + 2 + AGAIN_MS);
+        assert!(u.due(&unread(3), NOW + 3).is_empty(), "nor does one that comes sooner lose it");
+        let (due, _) = u.woke(first, &unread(3), first);
+        assert_eq!(due, [a(expires)]);
+        // The same failure again leaves the board as it was, so none is published.
+        u.went(&due[0], false, first + 1);
+        let second = u.wake.take_wake().expect("and again after that");
+        assert_eq!(second, first + 1 + 2 * AGAIN_MS);
+        assert_eq!(ids(u.woke(second, &unread(3), second).0), ["a"]);
+        u.went(&a(expires), false, second + 1);
+        assert!(u.woke(expires, &unread(3), expires).0.is_empty(), "not once it's expired");
+    }
+
+    /// A use that failed may have gone through unanswered.
+    #[test]
+    fn a_use_that_failed_is_let_be_once_a_read_no_longer_lists_it() {
+        let expires = NOW + HOUR;
+        let mut u = User::default();
+        u.due(&board(1, 40.0, expires), NOW);
+        u.went(&a(expires), false, NOW);
+        let spent = Board { resets: said_by(vec![holding(Vec::new())], true, Some(&Store::default())), ..unread(2) };
+        assert!(u.due(&spent, NOW + 1).is_empty());
+        assert!(u.due(&unread(3), NOW + HOUR / 2).is_empty(), "a later read that fails doesn't bring it back");
+        assert!(u.failed.is_empty());
     }
 
     #[test]

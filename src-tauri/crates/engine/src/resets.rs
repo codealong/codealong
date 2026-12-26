@@ -115,7 +115,7 @@ impl Drop for Using {
 /// is read as `Reset`), or the provider said there were none, and that read failed, nothing
 /// Codealong can use until a read works, rather than the count from before it (which a failed read
 /// would keep, `keeping`) offering a reset that's gone.
-fn after_use(outcome: Outcome, read: Resets) -> Resets {
+pub(crate) fn after_use(outcome: Outcome, read: Resets) -> Resets {
     let fewer = matches!(outcome, Outcome::Reset | Outcome::AlreadyRedeemed | Outcome::NoCredit);
     if fewer && read.as_of.is_none() {
         return Resets { can_use: false, ..read };
