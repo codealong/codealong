@@ -91,9 +91,9 @@ impl<K: Eq + Hash + Clone> GitQueue<K> {
 
 /// A lane the watcher brought a change in this lately is busy when it drops events.
 pub const BUSY_FOR: Duration = Duration::from_secs(2 * 60);
-/// How often events the watcher dropped run git in a lane: soon in a busy one, whose own events
-/// are the ones likely lost, and now and then in a quiet one, where a drop has never yet meant
-/// a change.
+/// How often events the watcher dropped run git in a lane: at once and at most every 30 s in a
+/// busy one, whose own events are the ones likely lost, and 10 min after the first unserviced
+/// drop in a quiet one, where a drop has never yet meant a change.
 pub const DROPPED_BUSY_EVERY: Duration = Duration::from_secs(30);
 pub const DROPPED_QUIET_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -101,16 +101,22 @@ pub const DROPPED_QUIET_EVERY: Duration = Duration::from_secs(10 * 60);
 /// files at once, macOS's queue for the watcher overflows, and FSEvents says so for every folder
 /// the stream watches, not only the one that overflowed. Taken as a change in each, that ran git
 /// in every worktree on the Mac every few seconds for as long as a build wrote: 12,600 of 23,000
-/// runs in 17 hours, in repos nobody had touched in months (perf.log, 2026-10-28). So a drop runs
-/// git in a lane at most every `DROPPED_BUSY_EVERY` while the watcher brings it changes, and
-/// every `DROPPED_QUIET_EVERY` otherwise; one held back is owed a run when its time comes, so a
-/// change whose every event was lost is still picked up.
+/// runs in 17 hours, in repos nobody had touched in months (perf.log, 2026-10-28).
+///
+/// Busy lanes (changed within `BUSY_FOR`) run git at once and at most every `DROPPED_BUSY_EVERY`,
+/// with any held drop owed when that time is up. Quiet lanes never run git on the spot when a
+/// drop arrives: the first unserviced drop owes a run `DROPPED_QUIET_EVERY` later, and further
+/// drops before that run share it. Overflows arrive in multi-wave episodes minutes apart (not
+/// only short bursts) and right after restarts, so sweeping quiet worktrees on the first drop
+/// made nearly every episode sweep twice: waiting `DROPPED_QUIET_EVERY` from the first
+/// unserviced drop keeps every drop followed by a git run starting after it within 10 minutes
+/// while costing one sweep per 10-minute window instead of two.
 pub struct Drops<K> {
     /// When the watcher last brought a change in each lane.
     changed: HashMap<K, Instant>,
     /// When a drop last ran git in each.
     ran: HashMap<K, Instant>,
-    /// Runs held back, and when each is due.
+    /// Owed runs, and when each is due.
     owed: HashMap<K, Instant>,
 }
 
@@ -126,23 +132,38 @@ impl<K: Eq + Hash + Clone> Drops<K> {
         self.changed.insert(key, now);
     }
 
-    /// The watcher dropped events where these lanes are: the ones to run git in now. The rest
-    /// are owed a run, which `due` hands out.
+    /// The watcher dropped events where these lanes are: the ones to run git in now. Busy lanes
+    /// run immediately if none ran in `DROPPED_BUSY_EVERY` (and otherwise owe a run when that
+    /// spacing is up); quiet lanes defer to `DROPPED_QUIET_EVERY` after their first unserviced
+    /// drop, handed out by `due` (or run now if an earlier owed run is already due).
     pub fn on_dropped(&mut self, lanes: impl IntoIterator<Item = K>, now: Instant) -> Vec<K> {
         let mut run = Vec::new();
         for key in lanes {
-            let busy = self.changed.get(&key).is_some_and(|t| now.duration_since(*t) < BUSY_FOR);
-            let every = if busy { DROPPED_BUSY_EVERY } else { DROPPED_QUIET_EVERY };
-            match self.ran.get(&key) {
-                Some(last) if now.duration_since(*last) < every => {
-                    let at = *last + every;
-                    let owed = self.owed.entry(key).or_insert(at);
-                    *owed = (*owed).min(at);
+            let busy = self.changed.get(&key).is_some_and(|t| now.saturating_duration_since(*t) < BUSY_FOR);
+            if busy {
+                match self.ran.get(&key) {
+                    Some(last) if now.saturating_duration_since(*last) < DROPPED_BUSY_EVERY => {
+                        let at = *last + DROPPED_BUSY_EVERY;
+                        let owed = self.owed.entry(key).or_insert(at);
+                        *owed = (*owed).min(at);
+                    }
+                    _ => {
+                        self.owed.remove(&key);
+                        self.ran.insert(key.clone(), now);
+                        run.push(key);
+                    }
                 }
-                _ => {
-                    self.owed.remove(&key);
-                    self.ran.insert(key.clone(), now);
-                    run.push(key);
+            } else {
+                match self.owed.get(&key).copied() {
+                    Some(at) if at <= now => {
+                        self.owed.remove(&key);
+                        self.ran.insert(key.clone(), now);
+                        run.push(key);
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.owed.insert(key, now + DROPPED_QUIET_EVERY);
+                    }
                 }
             }
         }
@@ -375,21 +396,80 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_runs_git_in_a_quiet_lane_now_and_then() {
+    fn a_burst_sweeps_quiet_lanes_once() {
         let mut d = Drops::default();
         let t = clock();
-        assert_eq!(d.on_dropped(["a", "b"], t), vec!["a", "b"], "the first drop runs git in each");
-        // A build overflows the watcher every few seconds: nothing more for a while.
-        for s in 1..60 {
-            assert!(d.on_dropped(["a", "b"], t + Duration::from_secs(s * 5)).is_empty());
+        // The first drop of a burst defers quiet lanes instead of sweeping them immediately.
+        assert!(d.on_dropped(["a", "b"], t).is_empty());
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY));
+        for s in 1..10 {
+            assert!(d.on_dropped(["a", "b"], t + Duration::from_secs(s)).is_empty());
         }
         assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY), "one run owed, however many drops");
         assert!(d.due(t + DROPPED_QUIET_EVERY - Duration::from_secs(1)).is_empty());
         let mut due = d.due(t + DROPPED_QUIET_EVERY);
         due.sort();
-        assert_eq!(due, vec!["a", "b"], "the drops have stopped by then, and the owed runs go");
+        assert_eq!(due, vec!["a", "b"], "one sweep after the burst ends");
         assert_eq!(d.next_due(), None);
-        assert!(d.on_dropped(["a"], t + DROPPED_QUIET_EVERY + Duration::from_secs(1)).is_empty(), "the owed run counts");
+        // A later drop starts a fresh quiet wait from its own time.
+        let again = t + DROPPED_QUIET_EVERY + Duration::from_secs(1);
+        assert!(d.on_dropped(["a"], again).is_empty());
+        assert_eq!(d.next_due(), Some(again + DROPPED_QUIET_EVERY));
+    }
+
+    #[test]
+    fn two_bursts_a_minute_apart_share_one_quiet_sweep() {
+        let mut d = Drops::default();
+        let t = clock();
+        for s in [0, 1, 2, 60, 61, 62] {
+            assert!(d.on_dropped(["a"], t + Duration::from_secs(s)).is_empty());
+        }
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY));
+        assert_eq!(d.due(t + DROPPED_QUIET_EVERY), vec!["a"]);
+        assert_eq!(d.next_due(), None, "no second sweep owed after both bursts were covered");
+        // A burst arriving after that sweep schedules a new one 10 min from itself.
+        let later = t + DROPPED_QUIET_EVERY + Duration::from_secs(60);
+        assert!(d.on_dropped(["a"], later).is_empty());
+        assert_eq!(d.next_due(), Some(later + DROPPED_QUIET_EVERY));
+        assert_eq!(d.due(later + DROPPED_QUIET_EVERY), vec!["a"]);
+    }
+
+    #[test]
+    fn a_build_dropping_events_for_an_hour_sweeps_every_ten_minutes() {
+        let t = clock();
+        let drop_times: Vec<Instant> = (0..=720).map(|i| t + Duration::from_secs(i * 5)).collect();
+
+        // Check both engine order (`on_dropped` then `due`) and reverse (`due` then `on_dropped`).
+        for drop_first in [true, false] {
+            let mut d = Drops::default();
+            let mut sweeps = Vec::new();
+            for &now in &drop_times {
+                if drop_first {
+                    if !d.on_dropped(["a"], now).is_empty() {
+                        sweeps.push(now);
+                    }
+                    if !d.due(now).is_empty() {
+                        sweeps.push(now);
+                    }
+                } else {
+                    if !d.due(now).is_empty() {
+                        sweeps.push(now);
+                    }
+                    if !d.on_dropped(["a"], now).is_empty() {
+                        sweeps.push(now);
+                    }
+                }
+            }
+            if let Some(at) = d.next_due() {
+                assert_eq!(d.due(at), vec!["a"]);
+                sweeps.push(at);
+            }
+            assert_eq!(sweeps.len(), if drop_first { 6 } else { 7 }, "one sweep per 10 min over an hour");
+            for &dt in &drop_times {
+                let first_after = sweeps.iter().copied().find(|&st| st >= dt).expect("every drop must be followed by a sweep");
+                assert!(first_after.duration_since(dt) <= DROPPED_QUIET_EVERY, "drop waited {:?} > 10 min", first_after.duration_since(dt));
+            }
+        }
     }
 
     #[test]
@@ -397,37 +477,74 @@ mod tests {
         let mut d = Drops::default();
         let t = clock();
         d.on_change("busy", t);
-        assert_eq!(d.on_dropped(["busy", "quiet"], t), vec!["busy", "quiet"]);
-        let later = t + DROPPED_BUSY_EVERY;
+        assert_eq!(d.on_dropped(["busy", "quiet"], t), vec!["busy"], "busy runs immediately, quiet waits");
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY));
+        // A second drop within 30 s owes busy a run at 30 s.
+        assert!(d.on_dropped(["busy", "quiet"], t + Duration::from_secs(5)).is_empty());
+        assert_eq!(d.next_due(), Some(t + DROPPED_BUSY_EVERY));
+        assert_eq!(d.due(t + DROPPED_BUSY_EVERY), vec!["busy"]);
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY), "quiet still waits its 10 min");
+        // Another drop 30 s after that runs busy immediately again.
+        let later = t + DROPPED_BUSY_EVERY * 2;
         assert_eq!(d.on_dropped(["busy", "quiet"], later), vec!["busy"]);
-        // Its last change is long gone: it's quiet now.
+        // Once its last change is long gone, busy is quiet too and defers by 10 min.
         let long_after = t + BUSY_FOR + DROPPED_BUSY_EVERY;
         assert!(d.on_dropped(["busy"], long_after).is_empty());
-        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY), "quiet's run is owed first, and busy's no sooner");
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY), "quiet's earlier run is due first");
+        assert_eq!(d.due(t + DROPPED_QUIET_EVERY), vec!["quiet"]);
+        assert_eq!(d.next_due(), Some(long_after + DROPPED_QUIET_EVERY));
     }
 
     #[test]
-    fn an_owed_run_is_the_soonest_a_drop_asked_for() {
+    fn a_lane_turning_busy_while_a_quiet_sweep_is_waited_for_runs_sooner() {
+        // Case 1: quiet lane with no recent run turns busy while waiting -> next drop runs at once.
         let mut d = Drops::default();
         let t = clock();
-        assert_eq!(d.on_dropped(["a"], t), vec!["a"]);
-        assert!(d.on_dropped(["a"], t + Duration::from_secs(5)).is_empty());
+        assert!(d.on_dropped(["a"], t).is_empty());
         assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY));
-        // A change comes, and the next drop finds the lane busy.
-        d.on_change("a", t + Duration::from_secs(6));
-        assert!(d.on_dropped(["a"], t + Duration::from_secs(7)).is_empty());
-        assert_eq!(d.next_due(), Some(t + DROPPED_BUSY_EVERY));
-        assert_eq!(d.due(t + DROPPED_BUSY_EVERY), vec!["a"]);
+        d.on_change("a", t + Duration::from_secs(5));
+        assert_eq!(d.on_dropped(["a"], t + Duration::from_secs(6)), vec!["a"]);
+        assert_eq!(d.next_due(), None);
+
+        // Case 2: lane ran while busy < 30 s ago, briefly went quiet and deferred, then turned busy
+        // again -> owed deadline is pulled forward to `last + DROPPED_BUSY_EVERY`.
+        let mut d = Drops::default();
+        d.on_change("b", t);
+        let busy_run = t + BUSY_FOR - Duration::from_secs(5);
+        assert_eq!(d.on_dropped(["b"], busy_run), vec!["b"]);
+        let quiet_drop = t + BUSY_FOR;
+        assert!(d.on_dropped(["b"], quiet_drop).is_empty());
+        assert_eq!(d.next_due(), Some(quiet_drop + DROPPED_QUIET_EVERY));
+        d.on_change("b", quiet_drop + Duration::from_secs(2));
+        assert!(d.on_dropped(["b"], quiet_drop + Duration::from_secs(3)).is_empty());
+        assert_eq!(d.next_due(), Some(busy_run + DROPPED_BUSY_EVERY));
+        assert_eq!(d.due(busy_run + DROPPED_BUSY_EVERY), vec!["b"]);
+
+        // Case 3: lane owed a busy run that turns quiet before due keeps its sooner deadline.
+        let mut d = Drops::default();
+        d.on_change("c", t);
+        let run_at = t + BUSY_FOR - Duration::from_secs(5);
+        assert_eq!(d.on_dropped(["c"], run_at), vec!["c"]);
+        assert!(d.on_dropped(["c"], run_at + Duration::from_secs(1)).is_empty());
+        assert_eq!(d.next_due(), Some(run_at + DROPPED_BUSY_EVERY));
+        assert!(d.on_dropped(["c"], t + BUSY_FOR).is_empty());
+        assert_eq!(d.next_due(), Some(run_at + DROPPED_BUSY_EVERY), "quiet drop never pushes back a sooner busy owed run");
     }
 
     #[test]
     fn lanes_that_are_gone_are_forgotten() {
         let mut d = Drops::default();
         let t = clock();
-        d.on_dropped(["a", "b"], t);
-        d.on_dropped(["a", "b"], t + Duration::from_secs(1));
+        assert!(d.on_dropped(["a", "b"], t).is_empty());
+        assert_eq!(d.next_due(), Some(t + DROPPED_QUIET_EVERY));
         d.retain(|k| *k == "a");
         assert_eq!(d.due(t + DROPPED_QUIET_EVERY), vec!["a"]);
+        assert_eq!(d.next_due(), None);
+        // Removing all waiting lanes clears `next_due`.
+        assert!(d.on_dropped(["a"], t + DROPPED_QUIET_EVERY + Duration::from_secs(1)).is_empty());
+        assert!(d.next_due().is_some());
+        d.retain(|_| false);
+        assert_eq!(d.next_due(), None);
     }
 
     #[test]
