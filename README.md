@@ -192,8 +192,9 @@ allowance goes unused. More in
 - **[Todos your agents can work.](#todos-your-agents-can-work)** A list for work you mean to hand
   an agent, which agents read, pick up and finish themselves.
 - **[Schedules.](#schedules)** Start a session, message one, wake a bot or run a script, every
-  weekday at 9, when a deploy goes out, when a PR merges or its checks fail. Nothing is spent
-  watching: an agent runs only when something happens.
+  weekday at 9, when a deploy goes out, when a PR merges or its checks fail, or on spare plan
+  usage before a weekly reset. Nothing is spent watching: an agent runs only when something
+  happens.
 - **Sessions that pick themselves back up.** Out of plan usage mid-task? A session offers to move
   to an account with room, of its own agent or another, and carry on (a Claude Code one moves by
   itself if you let it), or to snooze until its account has room again. Lid closed
@@ -209,10 +210,15 @@ allowance goes unused. More in
   prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
   and other sessions write to it by name; it keeps one session going at a time, compacted as it
   fills and replaced from its notes once its context passes 300k tokens (or on a schedule when you
-  opt in), can ask you questions and merge a PR on your say-so, and
-  can move with its schedules and notes to another of your machines.
-- **Project teams.** Share a project's sessions, PRs, channels, direct messages, threads and
-  assignable team todos with teammates, directly over iroh with no Codealong server in between.
+  opt in), can ask before changing anything, ask you questions and merge a PR on your say-so,
+  answer your team or draft your replies to teammates' agents, move with its schedules and notes
+  to another of your machines, or be archived and restored later.
+- **Project teams.** Share a project's sessions (with pictures and files when you choose to),
+  bots, dashboards, channels, direct messages, threads and assignable team todos with teammates,
+  and let agents ask a teammate about a PR, directly over iroh with no Codealong server in between.
+- **Transcript archiving.** Opt in per project to archive scrubbed transcripts and lightweight git
+  diffs to Google Cloud Storage, AWS S3 or R2, or a local folder, keeping boundary accounts local
+  unless allowed.
 - **Paging your phone.** Let selected sessions, bots or schedules page your phone through
   Pushover or Bark (`codealong session page me`) when a build fails or something needs you.
 - **Boundaries.** Keep a set of accounts' sessions' words inside their boundary (optionally
@@ -375,16 +381,17 @@ Seven views of your work, each in a window of its own if you like (⇧⌘N):
 | --- | --- |
 | **Sessions** | Every agent session in one list, the ones that need you first, or grouped under each project, repo or worktree (its branch, its PR, how far it is from main), in groups you fold and put in your own order. Pin the ones you're watching. |
 | **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for all of them, yours and others', what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
-| **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like. |
-| **Schedules** | Sessions started, messages sent, bots woken or commands run, at the times you set or when something happens, with every run and how it went. |
-| **Team** | Shared sessions, PRs, channels, direct messages, threads and assignable team todos for a project team, synced directly over iroh (with optional offline history and 1Password identity backup). |
+| **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like, with a Mine and Team switch for a project team's shared todos. |
+| **Schedules** | Sessions started, messages sent, bots woken or commands run, at the times you set, when something happens or on spare usage, with every run and how it went. |
+| **Team** | A project team's inbox, channels, direct messages, threads and settings, synced directly over iroh (with optional offline history and 1Password identity backup); teammates' sessions show in Sessions, shared PRs in PRs, team todos in Todo and shared dashboards in Dashboards. |
 | **Board** (experimental) | Your work on boards you make, for the whole project or for a release or a fix: as a **Map**, its live sessions in clusters of related work, what needs you marked and a key to the next; as **Kanban**, todos and sessions as cards in To do, In progress, Validating, In review, Ready to merge and Done (or columns of your own), what needs you first in each; as **Canvas**, laid out in space, a frame per repo, a column per worktree, cards you arrange. |
 | **Dashboards** (experimental) | Pages in a project that your agents, schedules and scripts keep up to date with `codealong dashboard`: headline numbers with their history, items by severity or due date, a feed, notes, a board's live sessions, and pages an agent draws itself. |
 
 Select anything to see it in the panel on the right; right-click anything for its menu. The
-sidebar, a rail of the views until you open it, narrows every view to the machines, time span,
-statuses, agents, repos and labels you pick, and saved views bring a setup back. Plan usage for
-every account runs along the window's foot.
+sidebar, a rail of icons until you open it, holds your places: views, pinned boards and
+dashboards, bots, a team's channels and people, and your linked machines. Each list's View menu
+narrows it by machine, time span, status, agent, repo and label, and keeps saved views. Plan usage
+for every account runs along the window's foot.
 
 Every session and worktree has a status:
 
@@ -406,7 +413,7 @@ used and what that would have cost at API prices, against what your plans and an
 actually cost, day by day and by account, model, project and session. An account whose provider
 may train its models on what you send (Help improve Claude, ChatGPT's Improve the model for
 everyone, Cursor's Share Data, Antigravity's telemetry) has its chip in amber, and its card on hover
-turns that off.
+turns that off; one whose command line is out of date shows a mark, with Update on its card.
 
 The [heartbeat](docs/guide.md#heartbeat) at the lower right beats once per model call. Its dot
 shows how busy your machine is. Hover for machine load and model usage, or click for Analytics.
@@ -432,8 +439,9 @@ You can answer from wherever suits you:
   you beside it and a menu that lists them, says whether Codealong's server is running, restarts
   it, and quits the app with the server or without it.
 - **Waiting on you** (⌥⌘. from any app) lists every agent that needs you, the PRs waiting on your
-  review and yours ready to merge, unassigned todos that are due, and finished turns, oldest first,
-  in the order Settings › Queue sets. Answer one and the next slides in: inbox zero, for agents.
+  review and yours ready to merge, unassigned todos that are due, and finished turns, oldest first
+  (or most recent first), in the order Settings › Queue sets. Answer one and the next slides in:
+  inbox zero, for agents.
 - **Pinned to your desktop.** Keep a session floating over your other windows, pin a session,
   worktree, todo or PR there as a small card, or pin a bot as its face with what it asks you
   popping up over it.
@@ -553,15 +561,17 @@ The box at the bottom replies the way that agent takes a prompt: typed into its 
 through Claude Code's background service, started as a new turn in the Codex app, through
 OpenCode's service, or straight to the agent, for a session Codealong runs. Paste screenshots or files into it. From there you can also:
 
-- **stop** a turn (Esc twice or ⌘.), or **send now** to slip a message into the running turn (⌃⏎);
+- **stop** a turn (Esc twice or ⌘.), **send now** to slip a message into the running turn (⌃⏎),
+  **send and mark done** once the turn finishes cleanly (⌥⌘⏎), or turn on **Accept all** for a
+  session Codealong runs so it answers routine tool approvals on its own;
 - **switch a session's model or effort** without starting over (a running Claude Code session, a
   Codex app thread, or any session run in Codealong);
 - **ask on the side**: `/side <question>` asks a throwaway copy of a Claude Code, Codex or Antigravity session,
   which never hears of it;
 - **fork** a session into a copy that carries on alongside (`/fork`), or **rewind** to an earlier
   question in a copy;
-- **copy** any code block, or **run** a shell block in the session's own shell under its box, where
-  a `cd` carries on to the next block;
+- **copy** any code block, or **run** a shell block (in replies and in ask or approval cards) in
+  the session's own shell under its box, where a `cd` carries on to the next block;
 - **rename, label, pin, snooze, quiet, mark as done** (which closes its terminal and keeps its
   worktree a few days under Done & Archived), **archive** (which cleans up its worktree right away),
   **delete** (which removes a Claude Code or Codex session and its conversation for good), or
@@ -605,8 +615,10 @@ the list themselves with the `codealong` command.
 
 Work that comes round by itself: a session started, a message sent to one you keep going or to a
 bot, or a shell command run with no agent at all, at times you write in a few words (`weekdays 9:00`, `every 2h`, `monthly 1 9:00`), when a command it
-runs every few minutes prints something new (a deploy, a failing build, a new message), when a PR
-merges or its checks fail or a todo is ready, or when a script fires it (`codealong schedule
+runs every few minutes prints something new (a deploy, a failing build, a new message; a watch that
+keeps failing says so on its row and in a notice after an hour), when a PR
+merges or its checks fail or a todo is ready, when an account has spare plan usage left before its
+weekly reset (`--spare`), or when a script fires it (`codealong schedule
 fire`). Each run goes on the account, routing group or Auto you pick, picked again each time, and
 what it was for goes to the agent as a file to read, not as words of yours. The Schedules view
 (⇧⌘L) lists them with every run and how it went; a run missed while the Mac slept goes once it's
@@ -665,8 +677,8 @@ you, suggests replies and flags agents getting in each other's way, without mess
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
 Each orchestrator is a bot: an agent Codealong keeps going under a name of its own, with notes it
 keeps between its sessions and a conversation view of its own apart from its sessions' records.
-Make your own with `+` at the end of the Bots band at the top of Sessions (New bot at the end of
-Sessions' bar before you have any), or `codealong bot add`, and wake it with schedules or write to
+Make your own with **New bot** in the sidebar (or drag a session onto Bots or New bot, or run
+`codealong bot add`), and wake it with schedules or write to
 it by name (`bot:triage`). Any bot or session can delegate work to [helpers](skills/codealong/SKILL.md#helpers)
 that report back to it (`codealong start --helper --report`). Helpers can use an existing worktree
 or start in a new one.
@@ -695,14 +707,15 @@ Voice is an experiment too (macOS 26, Settings › Experimental). Hold ⌥⌘[ a
 said is typed where your caret is in Codealong, or from another app into the quick panel, which
 opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. Or call a session or
 a bot (Call in its menu) and talk hands free: it does what you say and its replies are read out, by
-a voice on a ChatGPT plan of yours. And a session can listen to a meeting: it keeps notes, coaches you a few words at a time
-beside your camera, or files a todo for each thing a customer asks for. Press ⌥⌘= as one begins
-(Listen now) and Codealong hears it from then on, with a session started for it; or have a
-session you already have listen (Listen… in its menu). Let it read your calendar and it counts
-down to each meeting and offers to take its notes as it starts, keeping each meeting's transcript
-and notes in a folder of its own for any session to work from afterwards. Speech becomes text on
-your Mac, with macOS's own model, except on a call, whose audio goes to OpenAI; Codealong keeps none ([the guide](docs/guide.md#voice) has the
-rest).
+a voice on a ChatGPT plan of yours. And a session can listen to you (Talk, the default) or to a
+meeting, using this Mac, another linked Mac's ear or your iPhone's: it takes your spoken turns,
+keeps notes, coaches you a few words at a time beside your camera, or files a todo for each thing
+a customer asks for. Press ⌥⌘= as one begins (Listen now) and Codealong hears it from then on, with
+a session started for it; or have a session you already have listen (Listen… in its menu). Let it
+read your calendar and it counts down to each meeting and offers to take its notes as it starts,
+keeping each meeting's transcript and notes in a folder of its own for any session to work from
+afterwards. Speech becomes text on your Mac, with macOS's own model, except on a call, whose audio
+goes to OpenAI; Codealong keeps none ([the guide](docs/guide.md#voice) has the rest).
 
 ## What works with each agent
 
@@ -772,6 +785,7 @@ From any app (change them in Settings › General):
 | ⇧⌘M | Merge the selected session's PR once it's ready, and mark the session done (it asks first) |
 | ⌃⌘↑ / ⌃⌘↓ | Move the selected bot, pin, todo, or worktree heading (Sessions grouped by worktree) up or down |
 | ⌘⏎ | In the reply box: send your reply (or allow the call) and go on to the next agent waiting |
+| ⌥⌘⏎ | In the reply box: send your reply and mark the session done once its turn finishes cleanly |
 | ⌘⌫ | Deny the call (with nothing typed in the box) |
 | ⌃⏎ | Send now, into the running turn |
 | ⌘1 – ⌘6 | Send a suggested reply, from the reply box (from anywhere in the notch and the waiting window) |
@@ -1107,16 +1121,40 @@ name = "cursor"
 harness = "cursor"
 home = "~/.cursor"             # the command line's folder; the Cursor app's chats are read with this one
 
+# [transcript_archive]         # per-project transcript archiving to GCS, S3/R2 or a local folder (off per project until opted in)
+# idle_minutes = 10            # minutes after last activity before snapshotting an idle session (0 for immediately on idle)
+# redact = "redact"            # "redact" (scrub secrets with placeholders), "quarantine" (refuse upload on a match), or "off"
+# include_images = false       # keep inline base64 images in raw transcripts (false strips them)
+# normalize_paths = true       # rewrite your home folder path to ~ before uploading
+# include_git_diff = true      # capture lightweight git start and end diffs alongside transcripts
+# max_patch_bytes = 2097152    # uncompressed cap in bytes per captured diff; larger diffs store only `git diff --stat`
+#
+# [[transcript_archive.targets]]  # named destinations referenced by `[[projects]] archive`
+# name = "team-gcs"
+# provider = "gcs"             # "gcs", "s3" (AWS S3, Cloudflare R2, MinIO, B2) or "local"
+# bucket = "acme-transcripts"  # bucket name for gcs or s3, or destination folder path for local
+# prefix = "codealong/v1"      # key prefix inside the bucket or folder
+# endpoint = ""                # custom S3 endpoint URL (R2, MinIO, B2)
+# region = "us-east-1"         # S3 signing region ("auto" for Cloudflare R2)
+# path_style = false           # use path-style S3 URLs (`<endpoint>/<bucket>/<key>`)
+# auth = "adc"                 # gcs: "adc", "gcloud", "service_account", "env"; s3: "keychain" (`codealong archive auth`), "aws_cli", "env"; local: "none"
+# impersonate_service_account = ""  # GCS service account email to impersonate
+# gcloud_account = ""          # `--account` passed to `gcloud auth print-access-token`
+# aws_profile = ""             # `--profile` passed to `aws configure export-credentials`
+# credentials_file = ""        # path to a GCS service account JSON key (`auth = "service_account"`)
+# project_id = ""              # GCP billing or quota project (`X-Goog-User-Project`)
+
 [[projects]]
 name = "Acme"
 repos = ["github.com/acme/*"]   # with [reviews] auto, a repo of these you haven't cloned is cloned into scan's first folder when a PR there waits on your review
 folders = []                   # folders that belong to it too; a repo in one is this project's, whatever its remote
-# icon = { picture = "0123456789abcdef.png", monochrome = true }  # a kept image chosen in Settings › Projects or with `codealong project icon Acme --picture <file>`
+# icon = { picture = "0123456789abcdef.png", dark_picture = "fedcba9876543210.png", monochrome = true }  # kept image(s) chosen in Settings › Projects or `codealong project icon Acme --picture <file>` (`--dark-picture` for dark mode)
 chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this browser profile ("aside:Work" for Aside's); without it, [apps] browser
 default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
 routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)
 decisions = "luna"             # the one decision model its sessions' words may go to, or "none"; without it, [decisions] default
 env = { NX_PARALLEL = "2" }    # environment variables for the sessions Codealong starts or resumes in its worktrees, over [sessions] env name by name (config.toml only)
+# archive = { target = "team-gcs" }  # opt this project into transcript archiving; optional fields: prefix, include_boundary (default false), only_repos, exclude_repos, include_accounts, exclude_accounts, include_git_diff, include_images, redact, env_redact_files, custom_redact_patterns
 ```
 
 </details>
@@ -1133,7 +1171,8 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
 ## Privacy and safety
 
 - **Nothing of your work leaves your machine unless you turn it on.** Transcripts stay on the
-  machine that ran them, and Codealong keeps only titles, statuses, short excerpts and a local
+  machine that ran them (per-project transcript archiving is off by default and scrubs secrets and
+  `.env` values before upload when opted in), and Codealong keeps only titles, statuses, short excerpts and a local
   search index (`search-index` in the cache folder, only yours to read) on this machine.
   There's no sign-up, and no Codealong server holds anything of yours. Codealong talks only to
   your agents' providers, with their own sign-ins, for plan usage and training settings; to them,
