@@ -135,8 +135,9 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   // A session on a machine that doesn't let this one act on its sessions is shown, not sent to,
   // as its panel's box says (SessionPanel.tsx).
   const sends = useMemo(() => (s: Session) => !replyUnavailable(deviceOf(devices, s.key), false), [devices]);
-  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}, machines, sends), [board, route, deviceNow, isolated, machines, sends]);
-  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}, machines, sends), [board, lastRoute, deviceNow, lastIsolated, machines, sends]);
+  const botCtx = useMemo(() => ({ devices, project: current }), [devices, current]);
+  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}, machines, sends, botCtx), [board, route, deviceNow, isolated, machines, sends, botCtx]);
+  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}, machines, sends, botCtx), [board, lastRoute, deviceNow, lastIsolated, machines, sends, botCtx]);
 
   /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
    *  makes worktrees and the worktree isn't for chats. */
@@ -198,7 +199,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
 
   /** A suggestion's row: what ⏎ does, and where. */
   const describe = (sg: Suggestion) => {
-    const startsChats = sg.kind !== 'look' && sg.lane.startsChats;
+    const startsChats = sg.kind !== 'look' && sg.kind !== 'bot' && sg.lane.startsChats;
     const sgChoice = sg.kind === 'start' ? choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane) : null;
     const sgAccount = sgChoice ? sgChoice.account : account;
     const sgPlace = sgChoice ? sgChoice.placeNow : placeNow;

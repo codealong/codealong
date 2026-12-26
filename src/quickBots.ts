@@ -358,14 +358,16 @@ export function composePromptRows(args: PromptRowsArgs): { rows: Row[]; handOffL
     };
   }
   const wantBare = bareBotId(defaultBot.id);
-  const sameBot = (r: SuggestRow) => r.s.kind === 'send' && !!r.s.session.bot?.current && bareBotId(r.s.session.bot.id) === wantBare;
+  const sameBot = (r: SuggestRow) =>
+    (r.s.kind === 'bot' && bareBotId(r.s.bot.id) === wantBare) ||
+    (r.s.kind === 'send' && !!r.s.session.bot?.current && bareBotId(r.s.session.bot.id) === wantBare);
   const matched = suggested.find(sameBot);
   const restSuggested = matched ? suggested.filter((r) => !sameBot(r)) : suggested;
   const handOff = handOffRow(defaultBot, allLanes, devices, { p: matched?.s.p, shots: improveShots });
-  // Decide whether another session leads from the original top suggestion before deduplication,
-  // so when Jev ranks the default bot #1 ahead of a runner-up session the bot keeps ⏎.
+  // Decide whether another session or bot leads from the original top suggestion before dedup,
+  // so when Jev ranks the default bot #1 ahead of a runner-up the default bot keeps ⏎.
   const top = suggested[0];
-  const otherSessionLeads = !asSearch && !!top && !sameBot(top) && (top.s.kind === 'send' || top.s.kind === 'open');
+  const otherSessionLeads = !asSearch && !!top && !sameBot(top) && (top.s.kind === 'send' || top.s.kind === 'open' || top.s.kind === 'bot');
   const topRows: Row[] = otherSessionLeads
     ? [...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : []), handOff]
     : [handOff, ...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : [])];

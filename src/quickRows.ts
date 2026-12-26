@@ -6,7 +6,7 @@
 
 import type { PrRow, ReviewRow, RowGroup, SessionRow, TodoRow } from './quick';
 import type { BotRow } from './quickBots';
-import { suggestions, type Suggestion } from './route';
+import { suggestions, type BotRouteContext, type Suggestion } from './route';
 import type { SkillRow } from './skills';
 import { sessionPin } from './menus/shared';
 import type { Board, DesktopPinned, Lane, Route, Session } from './types';
@@ -51,10 +51,10 @@ export type Row = SessionRow | BotRow | ReviewRow | TodoRow | PrRow | SuggestRow
  *  where its own project's agent and place would. `machines`: your other machines' worktrees,
  *  whose sessions Jev may pick too, and whether each session takes what's sent from here
  *  (`sends`). */
-export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string | Record<string, readonly string[]>, machines: Lane[] = [], sends?: (s: Session) => boolean): SuggestRow[] {
+export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string | Record<string, readonly string[]>, machines: Lane[] = [], sends?: (s: Session) => boolean, botCtx?: BotRouteContext): SuggestRow[] {
   if (!board || !route) return [];
   const isolatesIn = typeof isolated === 'string' ? (isolated ? isolated.split('\n') : []) : (lane: Lane) => isolated[`${lane.project}/${lane.repo}`] ?? [];
-  return suggestions(route, board, isolatesIn, machines, sends)
+  return suggestions(route, board, isolatesIn, machines, sends, botCtx)
     .filter((sg) => !elsewhere || sg.kind !== 'start')
     .map((sg) => ({ kind: 'suggest', key: sg.key, group: 'suggested', s: sg }));
 }
@@ -64,6 +64,7 @@ export function suggestRows(route: Route | null, board: Board | null, elsewhere:
  *  PR. Null for what has no card: a session on another device or archived, a start, more results. */
 export function deskPin(r: Row | undefined): DesktopPinned | null {
   if (r?.kind === 'bot') return r.device ? null : { ref: 'bot', key: r.bot.id };
+  if (r?.kind === 'suggest' && r.s.kind === 'bot') return r.s.device ? null : { ref: 'bot', key: r.s.bot.id };
   const session = r?.kind === 'session' ? r : r?.kind === 'suggest' && (r.s.kind === 'send' || r.s.kind === 'open') ? r.s : null;
   if (session) return session.lane.device || session.session.archived ? null : sessionPin(session.session);
   if (r?.kind === 'todo') return { ref: 'todo', key: r.item.todo.id };
@@ -74,6 +75,7 @@ export function deskPin(r: Row | undefined): DesktopPinned | null {
 /** What the pointer holds while it drags a result. */
 export function deskTitle(r: Row | undefined): string {
   if (r?.kind === 'bot') return r.bot.name;
+  if (r?.kind === 'suggest' && r.s.kind === 'bot') return r.s.bot.name;
   if (r?.kind === 'session') return r.session.title;
   if (r?.kind === 'suggest' && (r.s.kind === 'send' || r.s.kind === 'open')) return r.s.session.title;
   if (r?.kind === 'todo') return r.item.todo.title || 'Untitled';

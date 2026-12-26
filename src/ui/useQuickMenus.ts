@@ -58,8 +58,13 @@ function botRowMenuSpec(r: BotRow, noted: NotedFn, sendBot: QuickMenusArgs['send
   return [...sendItem, ...rest];
 }
 
-function suggestRowMenuSpec(r: SuggestRow, noted: NotedFn, args: Pick<QuickMenusArgs, 'allLanes' | 'startsTree' | 'start' | 'send' | 'saveTodo'>, sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec | null {
+function suggestRowMenuSpec(r: SuggestRow, noted: NotedFn, args: Pick<QuickMenusArgs, 'allLanes' | 'startsTree' | 'start' | 'send' | 'sendBot' | 'revealBot' | 'saveTodo'>, sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec | null {
   const sg = r.s;
+  if (sg.kind === 'bot') {
+    const sendItem: MenuSpec = [{ label: `Send this prompt to ${sg.bot.name}`, run: noted(routeDone(sg, false), 'suggested', () => args.sendBot(sg.bot, sg.session?.session ?? null)) }, 'separator'];
+    const rest: MenuSpec = sg.session ? sessionMenuSpec(sg.session.lane, sg.session.session) : [{ label: 'Show in Codealong', run: () => args.revealBot(sg.bot) }];
+    return [...sendItem, ...rest];
+  }
   if (sg.kind === 'send' || sg.kind === 'open') {
     const lead: MenuSpec = sg.kind === 'send' ? [{ label: 'Send this prompt to it', run: noted(routeDone(sg, false), 'suggested', () => args.send(sg.session)) }, 'separator'] : [];
     return [...lead, ...sessionMenuSpec(sg.lane, sg.session)];
@@ -167,7 +172,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
       run();
     };
     if (r.kind === 'suggest') {
-      const spec = suggestRowMenuSpec(r, noted, { allLanes, startsTree, start, send, saveTodo }, sessionMenuSpec);
+      const spec = suggestRowMenuSpec(r, noted, { allLanes, startsTree, start, send, sendBot, revealBot, saveTodo }, sessionMenuSpec);
       if (spec) show(spec);
       return;
     }

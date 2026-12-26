@@ -68,6 +68,11 @@ const ELSEWHERE_SESSIONS: usize = 12;
 /// Teammates' sessions at most, asked only whether one is doing the work already.
 const TEAMMATE_SESSIONS: usize = 12;
 
+/// Active/recent bot helpers offered at most across all eligible bots in one routing request.
+const MAX_BOT_HELPERS: usize = 16;
+/// Max helper titles shown on one bot's card in the `bot` choice question.
+const BOT_CARD_HELPERS: usize = 5;
+
 pub use codealong_peer::api::{Action, AgentPick, NeedPick, Pick, Route, TeammatePick};
 
 /// What of your other machines the quick panel's routing keeps beside the board: connected
@@ -87,8 +92,14 @@ pub struct Request {
     sessions: Vec<String>,
     /// Which of `sessions` are running.
     running: Vec<bool>,
-    /// Which of `sessions` are a bot's current session (never penalized by `STOPPED_WEIGHT`).
-    is_bot: Vec<bool>,
+    /// Which of `sessions` are a bot's current session (never penalized by `STOPPED_WEIGHT`),
+    /// storing that bot's id (`b-1` or `@dev:b-1`) so helper picks fold back into it.
+    bot_of_session: Vec<Option<String>>,
+    /// Eligible non-archived bots offered in the `bot` choice question (`b1`, `b2`, …).
+    bots: Vec<String>,
+    /// Active/recent bot helpers offered as `h1`, `h2`, … in `session` and `duplicate`:
+    /// `(helper_session_key, parent_bot_id)`.
+    helpers: Vec<(String, String)>,
     lanes: Vec<String>,
     lane_repos: Vec<String>,
     /// Which of `lanes` are chats, Codealong's own (`Lane::starts_chats`) or another app's folder
@@ -590,6 +601,249 @@ pub fn request(board: &Board, project: &str, text: &str, model: &str, now: i64) 
     request_with_routing(board, &[], &[], None, None, project, text, &[], model, now)
 }
 
+/// Normalizes any bot id (`b-1`, `bot:b-1`, `@mini:b-1`, `@mini:bot:b-1`) to its bare id (`b-1`).
+fn bare_bot_id(id: &str) -> &str {
+    let trimmed = id.trim();
+    let own = crate::peerfeed::split_remote(trimmed).map(|(_, o)| o).unwrap_or(trimmed);
+    own.strip_prefix(crate::bots::PREFIX).unwrap_or(own)
+}
+
+/// Formats a bot id as a `bot:` target key preserving any `@<device>:` prefix (`b-1` -> `bot:b-1`,
+/// `@mini:b-1` -> `@mini:bot:b-1`) for folding helper hits when a bot has no current session.
+fn bot_target_key(id: &str) -> String {
+    let bare = bare_bot_id(id);
+    match crate::peerfeed::split_remote(id.trim()) {
+        Some((dev, _)) => crate::peerfeed::remote_key(dev, &format!("{}{bare}", crate::bots::PREFIX)),
+        None => format!("{}{bare}", crate::bots::PREFIX),
+    }
+}
+
+/// Finds a session across local lanes and connected linked lanes.
+fn find_any_session<'a>(board: &'a Board, elsewhere: &'a [Lane], key: &str) -> Option<(&'a Lane, &'a Session)> {
+    board.session(key).or_else(|| {
+        elsewhere
+            .iter()
+            .filter(|l| connected(l))
+            .find_map(|l| l.sessions.iter().find(|s| s.visitor.is_none() && s.key == key).map(|s| (l, s)))
+    })
+}
+
+/// Whether `item` belongs in `project` (matching `All projects`, its own `project`, a project's
+/// `default_bot`, its current session's lane, or its orchestrator watch scope).
+fn item_in_project(item: &crate::bots::Item, board: &Board, elsewhere: &[Lane], project: &str) -> bool {
+    if project == ALL_PROJECTS {
+        return true;
+    }
+    if item.project.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(project)) {
+        return true;
+    }
+    let bare = bare_bot_id(&item.bot.id);
+    if board.projects.iter().any(|p| p.name.eq_ignore_ascii_case(project) && p.default_bot.as_deref().is_some_and(|d| bare_bot_id(d) == bare)) {
+        return true;
+    }
+    if let Some((lane, s)) = item.session.as_deref().and_then(|k| find_any_session(board, elsewhere, k)) {
+        if in_project(lane, project) {
+            return true;
+        }
+        if let Some(o) = &s.orchestrator {
+            return o.project.as_deref().is_none_or(|p| p.eq_ignore_ascii_case(project));
+        }
+    }
+    false
+}
+
+/// Non-archived bots eligible for the `bot` choice question in `project`: local bots first, then
+/// online linked bots, deduplicated by bare id.
+fn eligible_bots<'a>(board: &'a Board, elsewhere: &'a [Lane], elsewhere_bots: &'a [crate::bots::Item], project: &str) -> Vec<(&'a crate::bots::Item, bool)> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for (item, here) in board.bots.iter().map(|b| (b, true)).chain(elsewhere_bots.iter().map(|b| (b, false))) {
+        if item.bot.archived_at.is_some() {
+            continue;
+        }
+        let bare = bare_bot_id(&item.bot.id);
+        if bare.is_empty() || !seen.insert(bare) {
+            continue;
+        }
+        if item_in_project(item, board, elsewhere, project) {
+            out.push((item, here));
+        }
+    }
+    out
+}
+
+/// Whether helper session `s` (or an ancestor in its helper chain) belongs to `item`.
+fn session_helps_item(board: &Board, elsewhere: &[Lane], item: &crate::bots::Item, s: &Session) -> bool {
+    let bare = bare_bot_id(&item.bot.id);
+    let mut at = match s.helper.as_ref().and_then(|h| h.parent.as_deref()) {
+        Some(p) => p,
+        None => return false,
+    };
+    let mut visited: HashSet<&str> = HashSet::new();
+    for _ in 0..8 {
+        if !visited.insert(at) {
+            return false;
+        }
+        let own = crate::peerfeed::split_remote(at).map(|(_, o)| o).unwrap_or(at);
+        if own.strip_prefix(crate::bots::PREFIX).is_some_and(|b| b == bare) {
+            return true;
+        }
+        if item.session.as_deref() == Some(at) || item.kept.as_deref() == Some(at) || item.past.iter().any(|p| p.key == at) {
+            return true;
+        }
+        let Some((_, parent)) = find_any_session(board, elsewhere, at) else {
+            return false;
+        };
+        if parent.bot.as_ref().is_some_and(|b| bare_bot_id(&b.id) == bare) {
+            return true;
+        }
+        match parent.helper.as_ref().and_then(|h| h.parent.as_deref()) {
+            Some(next) => at = next,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Collects live/recent non-archived helper sessions belonging to any of `bots`, returning
+/// `(lane, session, parent_bot_id)` sorted live first, then most recently active.
+fn collect_bot_helpers<'a>(board: &'a Board, elsewhere: &'a [Lane], bots: &[(&'a crate::bots::Item, bool)], now: i64) -> Vec<(&'a Lane, &'a Session, String)> {
+    if bots.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(&Lane, &Session, String)> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let all_lanes = board.lanes.iter().chain(elsewhere.iter().filter(|l| connected(l)));
+    for lane in all_lanes {
+        for s in &lane.sessions {
+            if s.visitor.is_some() || s.archived || s.headless || !s.helps_an_agent() || !lately(s, now) {
+                continue;
+            }
+            if !seen.insert(s.key.as_str()) {
+                continue;
+            }
+            if let Some((item, _)) = bots.iter().find(|(item, _)| session_helps_item(board, elsewhere, item, s)) {
+                out.push((lane, s, item.bot.id.clone()));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.1.live.cmp(&a.1.live).then(b.1.last_activity.cmp(&a.1.last_activity)).then(a.1.key.cmp(&b.1.key)));
+    out.truncate(MAX_BOT_HELPERS);
+    out
+}
+
+/// Pre-authorized description and local-text permission for a bot item (`takes`, or boundary-
+/// checked local `prompt`).
+fn bot_item_what_for(board: &Board, item: &crate::bots::Item, here: bool, session_said: bool, cfg: Option<&crate::config::Config>, decider: Option<&crate::decisions::Decider>) -> (Option<String>, bool) {
+    let clean = |text: &str, max: usize| {
+        let t = text.trim();
+        (!t.is_empty()).then(|| crate::util::clip(&t.replace('`', ""), max))
+    };
+    if !here {
+        return (clean(&item.bot.takes, TAKES_CHARS), false);
+    }
+    let bot_allowed = cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::for_bot(c, &board.lanes, &item.bot).as_ref())));
+    if let Some(takes) = clean(&item.bot.takes, TAKES_CHARS) {
+        let restricted = cfg.is_some_and(|c| {
+            !c.boundaries.is_empty() && crate::bots::kept_out(c, &crate::boundary::Reader { account: String::new(), qualifies: false }, item)
+        });
+        if !restricted || bot_allowed {
+            return (Some(takes), bot_allowed && session_said);
+        }
+    }
+    if session_said && bot_allowed {
+        return (clean(&item.bot.prompt, TEXT_CHARS), true);
+    }
+    (None, false)
+}
+
+/// Builds the dedicated `bot` choice question (`b1`, `b2`, … + `standalone`) for all eligible
+/// non-archived bots in `project`, including stand-in bots without a live session.
+#[allow(clippy::too_many_arguments)]
+fn bot_question(
+    board: &Board,
+    elsewhere: &[Lane],
+    bots: &[(&crate::bots::Item, bool)],
+    helpers: &[(&Lane, &Session, String)],
+    cfg: Option<&crate::config::Config>,
+    decider: Option<&crate::decisions::Decider>,
+    project: &str,
+) -> (Value, Vec<String>) {
+    let mut criteria = Map::new();
+    let mut ids = Vec::with_capacity(bots.len());
+    for (i, (item, here)) in bots.iter().enumerate() {
+        let bare = bare_bot_id(&item.bot.id);
+        let session_said = match item.session.as_deref().and_then(|k| find_any_session(board, elsewhere, k)) {
+            Some((lane, s)) => *here && cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref()))),
+            None => *here,
+        };
+        let (what_for, text_allowed) = bot_item_what_for(board, item, *here, session_said, cfg, decider);
+        let mut card = Map::new();
+        card.insert("name".into(), json!(clip(&item.bot.name)));
+        card.insert("handle".into(), json!(format!("{}{}", crate::bots::PREFIX, item.bot.slug)));
+        if let Some(p) = item.project.as_deref().filter(|p| !p.trim().is_empty()) {
+            card.insert("project".into(), json!(p));
+        }
+        if !here {
+            if let Some((dev, _)) = crate::peerfeed::split_remote(&item.bot.id) {
+                let name = elsewhere
+                    .iter()
+                    .find_map(|l| l.device.as_ref().filter(|d| d.short == dev).map(|d| d.name.as_str()))
+                    .unwrap_or(dev);
+                card.insert("machine".into(), json!(format!("{name}, another of the user's machines")));
+            }
+        }
+        let default_for: Vec<&str> = board
+            .projects
+            .iter()
+            .filter(|p| (project == ALL_PROJECTS || p.name.eq_ignore_ascii_case(project)) && p.default_bot.as_deref().is_some_and(|d| bare_bot_id(d) == bare))
+            .map(|p| p.name.as_str())
+            .collect();
+        if !default_for.is_empty() {
+            card.insert("default for project".into(), json!(format!("yes: default coordinator bot for {}", default_for.join(", "))));
+        }
+        if let Some(wf) = what_for {
+            card.insert("what the bot is for".into(), json!(wf));
+        }
+        if text_allowed {
+            if let Some(line) = item.status.as_ref().map(|s| s.line.trim()).filter(|l| !l.is_empty()) {
+                card.insert("current status".into(), json!(clip(&line.replace('`', ""))));
+            }
+        }
+        let active_helpers: Vec<String> = helpers
+            .iter()
+            .filter(|(_, _, bid)| bare_bot_id(bid) == bare)
+            .take(BOT_CARD_HELPERS)
+            .map(|(_, s, _)| clip(&s.title))
+            .collect();
+        if !active_helpers.is_empty() {
+            card.insert("helpers currently working".into(), json!(active_helpers));
+        }
+        criteria.insert(format!("b{}", i + 1), Value::Object(card));
+        ids.push(item.bot.id.clone());
+    }
+    criteria.insert(
+        "standalone".into(),
+        json!("Start an independent standalone session of its own rather than handing this to a bot: major new feature, deep interactive pairing, architecture design, or work outside every listed bot's scope."),
+    );
+    let q = json!({
+        "type": "choice",
+        "instructions": "If `message` asks for new work (not continuing a specific existing session), should one of these coordinator bots handle or delegate it (small features, tweaks, bug fixes, questions, follow-ups, or anything in a bot's scope), or should it start as an independent standalone session?",
+        "criteria": Value::Object(criteria),
+    });
+    (q, ids)
+}
+
+/// Card for an active/recent helper of a bot, offered in `session` (where its odds fold back to
+/// its parent bot) and `duplicate` (where it replaces the bot's own session).
+fn helper_card(lane: &Lane, s: &Session, bot: &crate::bots::Bot, said: bool, now: i64) -> Value {
+    let mut card = session_card(lane, s, None, None, said, now);
+    if let Some(obj) = card.as_object_mut() {
+        obj.insert("working for bot".into(), json!(format!("{} ({}{})", bot.name, crate::bots::PREFIX, bot.slug)));
+    }
+    card
+}
+
 /// What description of a bot goes on its routing card as `"what the bot is for"`:
 /// - On a linked machine: only its explicit `takes` (already boundary-veiled by its home machine's
 ///   `bots::veil`), never falling back to its standing prompt.
@@ -598,28 +852,8 @@ pub fn request(board: &Board, project: &str, text: &str, model: &str, now: i64) 
 ///   back to its standing prompt only when both `said` and `decisions::for_bot` allow it.
 fn bot_what_for(board: &Board, elsewhere_bots: &[crate::bots::Item], s: &Session, here: bool, said: bool, cfg: Option<&crate::config::Config>, decider: Option<&crate::decisions::Decider>) -> Option<String> {
     let b = s.bot.as_ref().filter(|b| b.current)?;
-    let clean = |text: &str, max: usize| {
-        let t = text.trim();
-        (!t.is_empty()).then(|| crate::util::clip(&t.replace('`', ""), max))
-    };
-    if !here {
-        let item = elsewhere_bots.iter().find(|i| i.bot.id == b.id)?;
-        return clean(&item.bot.takes, TAKES_CHARS);
-    }
-    let item = board.bots.iter().find(|i| i.bot.id == b.id)?;
-    let bot_allowed = cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::for_bot(c, &board.lanes, &item.bot).as_ref())));
-    if let Some(takes) = clean(&item.bot.takes, TAKES_CHARS) {
-        let restricted = cfg.is_some_and(|c| {
-            !c.boundaries.is_empty() && crate::bots::kept_out(c, &crate::boundary::Reader { account: String::new(), qualifies: false }, item)
-        });
-        if !restricted || bot_allowed {
-            return Some(takes);
-        }
-    }
-    if said && bot_allowed {
-        return clean(&item.bot.prompt, TEXT_CHARS);
-    }
-    None
+    let item = if here { board.bots.iter().find(|i| i.bot.id == b.id) } else { elsewhere_bots.iter().find(|i| i.bot.id == b.id) }?;
+    bot_item_what_for(board, item, here, said, cfg, decider).0
 }
 
 /// `request`, with your other machines' worktrees (`elsewhere`, `kept_elsewhere`), the sessions
@@ -664,16 +898,38 @@ pub fn request_with_elsewhere(board: &Board, elsewhere: &[Lane], elsewhere_bots:
         json!("None of these: the message needs no repository at all. It's a general question or task (how something works in general, a fact, a word, a snippet, a piece of writing) that names nothing in them."),
     );
 
+    let bots_offered = eligible_bots(board, elsewhere, elsewhere_bots, project);
+    let bot_helpers = collect_bot_helpers(board, elsewhere, &bots_offered, now);
+    let mut helper_cards = Map::new();
+    for (i, (lane, s, bot_id)) in bot_helpers.iter().enumerate() {
+        let here = lane.device.is_none();
+        let said = here && cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref())));
+        if let Some((item, _)) = bots_offered.iter().find(|(item, _)| item.bot.id == *bot_id) {
+            helper_cards.insert(format!("h{}", i + 1), helper_card(lane, s, &item.bot, said, now));
+        }
+    }
+
     let mut duplicate_options = Map::new();
     for (i, (_, s)) in sessions.iter().enumerate() {
-        if could_be_doing(s) {
+        if could_be_doing(s) && !is_current_bot(s) {
             let k = format!("s{}", i + 1);
             duplicate_options.insert(k.clone(), session_cards[&k].clone());
+        }
+    }
+    for (i, (_, s, _)) in bot_helpers.iter().enumerate() {
+        let k = format!("h{}", i + 1);
+        if could_be_doing(s) {
+            if let Some(card) = helper_cards.get(&k) {
+                duplicate_options.insert(k, card.clone());
+            }
         }
     }
     duplicate_options.insert("none".into(), json!("None of these sessions is doing it."));
 
     let mut session_options = session_cards.clone();
+    for (k, card) in &helper_cards {
+        session_options.insert(k.clone(), card.clone());
+    }
     session_options.insert(
         "none".into(),
         json!("None of these sessions: the message asks for new work, or names no session listed here."),
@@ -777,6 +1033,13 @@ pub fn request_with_elsewhere(board: &Board, elsewhere: &[Lane], elsewhere_bots:
     if !services.is_empty() {
         body["questions"]["needs"] = needs_question(&services);
     }
+    let bot_ids = if !bots_offered.is_empty() {
+        let (q, ids) = bot_question(board, elsewhere, &bots_offered, &bot_helpers, cfg, decider, project);
+        body["questions"]["bot"] = q;
+        ids
+    } else {
+        Vec::new()
+    };
     let teammates = teammates_at_work(team, project, now);
     if !teammates.is_empty() {
         body["questions"]["teammate"] = teammate_question(&teammates, now);
@@ -786,7 +1049,9 @@ pub fn request_with_elsewhere(board: &Board, elsewhere: &[Lane], elsewhere_bots:
         body,
         sessions: sessions.iter().map(|(_, s)| s.key.clone()).collect(),
         running: sessions.iter().map(|(_, s)| s.live).collect(),
-        is_bot: sessions.iter().map(|(_, s)| is_current_bot(s)).collect(),
+        bot_of_session: sessions.iter().map(|(_, s)| s.bot.as_ref().filter(|b| b.current).map(|b| b.id.clone())).collect(),
+        bots: bot_ids,
+        helpers: bot_helpers.iter().map(|(_, s, bot_id)| (s.key.clone(), bot_id.clone())).collect(),
         lanes: lanes.iter().map(|l| l.id.clone()).collect(),
         lane_repos: lanes.iter().map(|l| format!("{}/{}", l.project, l.repo)).collect(),
         lane_chats: lanes.iter().map(|l| l.starts_chats || l.chats).collect(),
@@ -880,6 +1145,71 @@ fn read_agents(answer: &Value, req_agents: &[(String, Option<String>)]) -> Optio
     Some(agents)
 }
 
+/// Reads the `bot` choice question into ranked bot picks and `standalone` probability.
+fn read_bots(answer: &Value, req_bots: &[String]) -> (Vec<Pick>, f64) {
+    if req_bots.is_empty() {
+        return (Vec::new(), 1.0);
+    }
+    let probs = probabilities(answer);
+    if probs.is_empty() {
+        return (Vec::new(), 1.0);
+    }
+    let standalone = probs.get("standalone").copied().unwrap_or(0.0);
+    let picks: Vec<Pick> = probs
+        .iter()
+        .filter_map(|(k, p)| {
+            let n: usize = k.strip_prefix('b')?.parse().ok()?;
+            let id = req_bots.get(n.checked_sub(1)?)?.clone();
+            (*p >= SCORED_AT).then_some(Pick { id, p: *p })
+        })
+        .collect();
+    let mut bots = ranked(picks);
+    bots.truncate(SCORED);
+    (bots, standalone)
+}
+
+/// Collects `s1..sN` session picks and, for non-search actions, folds `h1..hM` bot-helper picks
+/// back into their parent bot (adding onto the bot's current session when offered, or emitting a
+/// `bot:<id>` pick for a stand-in bot without a current session). When the user is searching
+/// (`is_find`), helper matches keep their own session key so opening finds the helper itself.
+fn read_session_picks(req: &Request, session_p: &BTreeMap<String, f64>, is_find: bool) -> Vec<(Pick, bool)> {
+    let mut picked: Vec<(Pick, bool)> = session_p
+        .iter()
+        .filter_map(|(k, p)| {
+            let n: usize = k.strip_prefix('s')?.parse().ok()?;
+            let i = n.checked_sub(1)?;
+            let favored = req.running.get(i).copied().unwrap_or(false) || req.bot_of_session.get(i).is_some_and(Option::is_some);
+            Some((Pick { id: req.sessions.get(i)?.clone(), p: *p }, favored))
+        })
+        .collect();
+    let mut stand_in_hits: BTreeMap<String, f64> = BTreeMap::new();
+    for (k, p) in session_p {
+        let Some(n) = k.strip_prefix('h').and_then(|s| s.parse::<usize>().ok()) else { continue };
+        let Some((helper_key, bot_id)) = n.checked_sub(1).and_then(|i| req.helpers.get(i)) else { continue };
+        if is_find {
+            picked.push((Pick { id: helper_key.clone(), p: *p }, false));
+            continue;
+        }
+        let bare = bare_bot_id(bot_id);
+        let session_idx = req.bot_of_session.iter().position(|b| b.as_deref().is_some_and(|id| bare_bot_id(id) == bare));
+        if let Some(idx) = session_idx {
+            let key = &req.sessions[idx];
+            if let Some((existing, favored)) = picked.iter_mut().find(|(x, _)| x.id == *key) {
+                existing.p += *p;
+                *favored = true;
+            } else {
+                picked.push((Pick { id: key.clone(), p: *p }, true));
+            }
+        } else {
+            *stand_in_hits.entry(bot_target_key(bot_id)).or_default() += *p;
+        }
+    }
+    for (id, p) in stand_in_hits {
+        picked.push((Pick { id, p }, true));
+    }
+    picked
+}
+
 /// Reads Jev's answer into a route. The action is Jev's likeliest, with one correction made in
 /// code: sending needs a session, so when "none" is the likelier session, new work is meant. A
 /// search that fits none of the sessions stays a search: it's for something the panel finds by
@@ -899,19 +1229,11 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
         let n: usize = id.strip_prefix(prefix)?.parse().ok()?;
         list.get(n.checked_sub(1)?).cloned()
     };
-    let picked: Vec<(Pick, bool)> = session_p
-        .iter()
-        .filter_map(|(k, p)| {
-            let n: usize = k.strip_prefix('s')?.parse().ok()?;
-            let i = n.checked_sub(1)?;
-            let favored = req.running.get(i).copied().unwrap_or(false) || req.is_bot.get(i).copied().unwrap_or(false);
-            Some((Pick { id: req.sessions.get(i)?.clone(), p: *p }, favored))
-        })
-        .collect();
+    let mut action = actions.first().map_or(Action::Start, |a| a.0);
+    let picked = read_session_picks(req, &session_p, action == Action::Find);
     // Whether any session fits at all is Jev's call, before running ones are favored.
     let top_session = picked.iter().map(|(p, _)| p.p).fold(0.0, f64::max);
-    let no_session = session_p.get("none").copied().unwrap_or(if req.sessions.is_empty() { 1.0 } else { 0.0 });
-    let mut action = actions.first().map_or(Action::Start, |a| a.0);
+    let no_session = session_p.get("none").copied().unwrap_or(if req.sessions.is_empty() && req.helpers.is_empty() { 1.0 } else { 0.0 });
     if action == Action::Send && no_session > top_session {
         action = Action::Start;
     }
@@ -943,10 +1265,21 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
             .collect(),
     );
 
-    let duplicate = ranked(probabilities(&answers["duplicate"]).iter().filter_map(|(k, p)| Some(Pick { id: at(k, 's', &req.sessions)?, p: *p })).collect())
-        .into_iter()
-        .next()
-        .filter(|d| d.p >= DUPLICATE_AT);
+    let duplicate = ranked(
+        probabilities(&answers["duplicate"])
+            .iter()
+            .filter_map(|(k, p)| {
+                let id = at(k, 's', &req.sessions).or_else(|| {
+                    let n: usize = k.strip_prefix('h')?.parse().ok()?;
+                    Some(req.helpers.get(n.checked_sub(1)?)?.0.clone())
+                })?;
+                Some(Pick { id, p: *p })
+            })
+            .collect(),
+    )
+    .into_iter()
+    .next()
+    .filter(|d| d.p >= DUPLICATE_AT);
 
     let teammate = probabilities(&answers["teammate"])
         .iter()
@@ -972,6 +1305,8 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
         .filter(|(_, p)| *p >= NEEDS_AT && *p > no_need)
         .map(|(s, p)| NeedPick { name: s.name.clone(), accounts: s.accounts.clone(), model: s.model.clone(), p });
 
+    let (bots, standalone) = read_bots(&answers["bot"], &req.bots);
+
     Ok(Route {
         action,
         actions,
@@ -988,6 +1323,8 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
         agents,
         project_agents,
         needs,
+        bots,
+        standalone,
         model: response["model"].as_str().unwrap_or_default().to_string(),
         ms,
         input_tokens: response["usage"]["input_tokens"].as_u64().unwrap_or(0),
@@ -1790,5 +2127,98 @@ mod tests {
         let req = request_with_elsewhere(&b, &[], &[], &[], Some(&cfg), Some(&jev), ALL_PROJECTS, "fix deploy", &[], "m", NOW).unwrap();
         let card = req.body["state"]["sessions"].as_object().unwrap().values().find(|c| c["bot"].is_string()).unwrap();
         assert!(card.get("what the bot is for").is_none(), "{card}");
+    }
+
+    #[test]
+    fn bot_question_helper_folding_and_duplicate_helpers_work_across_active_stand_in_and_linked_bots() {
+        use crate::model::{Helper, SessionBot};
+        let mut b = board();
+        b.projects = vec![crate::model::ProjectSummary { name: "Acme".into(), lanes: 2, repos: vec![], default_bot: Some("b-coord".into()), icon: None }];
+
+        // Active local bot with a live working helper.
+        let mut bot_sess = session("c:bot", "Coordinator", Status::Idle, true, NOW - 60_000);
+        bot_sess.bot = Some(SessionBot { id: "b-coord".into(), slug: "coord".into(), name: "Coordinator".into(), n: 3, current: true, ..Default::default() });
+        let mut helper_live = session("c:h1", "Fix retry button spacing", Status::Working, true, NOW - 30_000);
+        helper_live.helper = Some(Helper { parent: Some("c:bot".into()), pr: None, report: true, yours: false });
+
+        // Stand-in local bot (no session) with a working helper started directly under `bot:b-stand`.
+        let mut helper_stand = session("c:h2", "Cut v0.64 changelog", Status::Working, true, NOW - 20_000);
+        helper_stand.helper = Some(Helper { parent: Some("bot:b-stand".into()), pr: None, report: true, yours: false });
+
+        b.lanes[0].sessions.extend([bot_sess, helper_live, helper_stand]);
+        b.bots = vec![
+            crate::bots::Item {
+                bot: crate::bots::Bot { id: "b-coord".into(), slug: "coord".into(), name: "Coordinator".into(), account: "claude".into(), folder: "/p/api".into(), takes: "Small UI tweaks and fixes.".into(), ..Default::default() },
+                session: Some("c:bot".into()),
+                project: Some("Acme".into()),
+                status: Some(codealong_peer::bots::BotStatusLine { line: "Triaging Acme PRs".into(), at: NOW, session: "c:bot".into() }),
+                ..Default::default()
+            },
+            crate::bots::Item {
+                bot: crate::bots::Bot { id: "b-stand".into(), slug: "release".into(), name: "Release captain".into(), takes: "Releases and changelogs.".into(), ..Default::default() },
+                session: None,
+                project: Some("Acme".into()),
+                ..Default::default()
+            },
+        ];
+        let linked_bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "@abc:b-rem".into(), slug: "ops".into(), name: "Ops".into(), takes: "Deploys on Mac mini.".into(), prompt: "PRIVATE PROMPT".into(), ..Default::default() },
+            project: Some("Acme".into()),
+            status: Some(codealong_peer::bots::BotStatusLine { line: "PRIVATE STATUS".into(), at: NOW, session: "@abc:c:ops".into() }),
+            ..Default::default()
+        };
+
+        let cfg = crate::config::Config::default();
+        let jev = crate::decisions::for_project(&cfg, None).unwrap();
+        let req = request_with_elsewhere(&b, &[], &[linked_bot], &[], Some(&cfg), Some(&jev), "Acme", "use 400ms delay on retry button", &[], "m", NOW).unwrap();
+
+        // Dedicated `bot` choice question offers active local, stand-in local, and online linked bots + standalone.
+        assert_eq!(req.bots, vec!["b-coord", "b-stand", "@abc:b-rem"]);
+        let bq = &req.body["questions"]["bot"]["criteria"];
+        assert!(bq["b1"]["default for project"].as_str().unwrap().contains("Acme"));
+        assert_eq!(bq["b1"]["current status"], "Triaging Acme PRs");
+        assert_eq!(bq["b1"]["helpers currently working"], json!(["Fix retry button spacing"]));
+        assert_eq!(bq["b2"]["what the bot is for"], "Releases and changelogs.");
+        assert_eq!(bq["b2"]["helpers currently working"], json!(["Cut v0.64 changelog"]));
+        assert_eq!(bq["b3"]["what the bot is for"], "Deploys on Mac mini.");
+        assert!(bq["b3"].get("current status").is_none(), "linked bot never leaks status");
+        assert!(!req.body.to_string().contains("PRIVATE PROMPT") && !req.body.to_string().contains("PRIVATE STATUS"));
+        assert!(bq["standalone"].is_string());
+
+        // Duplicate replaces the bot's own session (`c:bot`) with its working helpers (`h1`, `h2`).
+        let bot_s_key = format!("s{}", req.sessions.iter().position(|k| k == "c:bot").unwrap() + 1);
+        let dup = req.body["questions"]["duplicate"]["criteria"].as_object().unwrap();
+        assert!(!dup.contains_key(&bot_s_key), "bot's own session excluded from duplicate");
+        let h1_idx = req.helpers.iter().position(|(k, _)| k == "c:h1").unwrap() + 1;
+        let h2_idx = req.helpers.iter().position(|(k, _)| k == "c:h2").unwrap() + 1;
+        let h1_k = format!("h{h1_idx}");
+        let h2_k = format!("h{h2_idx}");
+        assert!(dup.contains_key(&h1_k) && dup.contains_key(&h2_k), "working helpers appear in duplicate");
+
+        // Helper match in `session` folds into parent bot: `h1` -> `c:bot`, `h2` (stand-in) -> `bot:b-stand`;
+        // `duplicate` returns the helper's real key; `bot` question populates `bots` and `standalone`.
+        let mut resp = answer(&[("start", 0.6), ("send", 0.4)], &[(&bot_s_key, 0.1), (&h1_k, 0.5), (&h2_k, 0.3), ("none", 0.1)], &[("w1", 0.9)], 0.1);
+        resp["answers"]["bot"] = json!({ "type": "choice", "probabilities": { "b1": 0.75, "b2": 0.1, "standalone": 0.15 } });
+        resp["answers"]["duplicate"] = json!({ "type": "choice", "probabilities": { &h1_k: 0.8, "none": 0.2 } });
+        let r = read(&req, &resp, 50).unwrap();
+        assert_eq!(r.bots[0], Pick { id: "b-coord".into(), p: 0.75 });
+        assert!((r.standalone - 0.15).abs() < 1e-9);
+        assert_eq!(r.duplicate, Some(Pick { id: "c:h1".into(), p: 0.8 }));
+        let c_bot = r.sessions.iter().find(|p| p.id == "c:bot").unwrap();
+        assert!((c_bot.p - 0.6).abs() < 1e-9, "bot session absorbed its helper's 0.5: {c_bot:?}");
+        let stand_hit = r.sessions.iter().find(|p| p.id == "bot:b-stand").unwrap();
+        assert!((stand_hit.p - 0.3).abs() < 1e-9, "stand-in bot got bot:<id> hit: {stand_hit:?}");
+
+        // For a search (`find`), helper hits keep their real session key so opening finds the helper itself.
+        let find_resp = answer(&[("find", 0.9), ("send", 0.1)], &[(&h2_k, 0.85), ("none", 0.15)], &[("w1", 1.0)], 0.0);
+        let find_r = read(&req, &find_resp, 20).unwrap();
+        assert_eq!(find_r.action, Action::Find);
+        assert_eq!(find_r.sessions[0].id, "c:h2", "find keeps helper session key unfolded");
+
+        // Without any bots, no `bot` question is added and `standalone` defaults to 1.0.
+        let plain = request(&board(), "Acme", "fix login", "m", NOW).unwrap();
+        assert!(plain.body["questions"].get("bot").is_none());
+        let plain_r = read(&plain, &answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0), 10).unwrap();
+        assert!(plain_r.bots.is_empty() && (plain_r.standalone - 1.0).abs() < 1e-9);
     }
 }
