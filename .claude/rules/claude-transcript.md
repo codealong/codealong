@@ -152,7 +152,7 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   a resumed process brings back from the transcript what's still to come: what the calls'
   results record, how Claude Code reads them back (2.1.310's code) and what each kind lasts:
   `claude/wakeups.rs` (module header), which `codealong hygiene` asks before it ends a quiet
-  session's process (`hygiene.rs`, `Adapter::wakes_at`), and which the Schedules view lists for
+  session's process (`hygiene.rs`, `Processes::wakes_at`), and which the Schedules view lists for
   running sessions (`upcoming`, `Schedules::own_schedules`; a `ScheduleWakeup` call's input has
   `delaySeconds`, `prompt` and `reason`, a `CronCreate`'s `cron`, `prompt` and `recurring`). Not there: a session resumed after its
   wakeup's time is told in a task notification that the wakeup "will not fire", and a recurring

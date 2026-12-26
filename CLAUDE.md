@@ -281,7 +281,7 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
     server, `gh` or curl goes through `app_commands.rs`'s `blocking`.
 - What goes between devices is codealong-peer (`src-tauri/peer/`; its `lib.rs` says what each
   module holds). A new field on a session or a lane:
-  - goes in `peer/types/src/model.rs`, with its neutral value in `Session::new` or `Lane::new`,
+  - goes in `peer/types/src/model.rs` (`Session::new`) or `lane.rs` (`Lane::new`),
     which everything that builds one starts from (tests through `peer/types/src/fixtures.rs`);
   - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again.
 
@@ -348,7 +348,7 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
   write `/name` whatever the harness, and only one that starts the text is a skill (asked
   2026-10-14), swapped as they send or start (`src/skills.ts` `writtenFor`). Only accounts whose harness can run a skill by name are offered one (asked
   2026-10-04: no plain-words fallback).
-- A side conversation (side.rs, `Adapter::side`) is a harness's throwaway copy of a session: it
+- A side conversation (side.rs, `Sides::side`) is a harness's throwaway copy of a session: it
   may do what its session may without asking and no more, and leaves no record in its harness.
 - A child process that speaks JSON lines on its stdin and stdout goes through `rpc.rs`.
 - What goes wrong in the background is a notice (`Board.notices`; a window's own through

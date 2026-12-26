@@ -133,7 +133,7 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
 - Under Codex's app-server (0.156.1 under codex-acp, 2026-12-04), each thread starts its own
   `codealong browser mcp`, a child of the app-server, in the thread's folder, with none of the
   thread's environment (no `CODEX_THREAD_ID`): its session is found by its calls
-  (`devtools::Call`, `Adapter::turn_calls`), as `.claude/rules/codex.md` says Codex records them.
+  (`devtools::Call`, `Conversation::turn_calls`), as `.claude/rules/codex.md` says Codex records them.
 
 ## Unchecked
 

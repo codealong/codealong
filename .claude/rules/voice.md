@@ -2,14 +2,17 @@
 paths:
   - "src-tauri/ear/**"
   - "src-tauri/crates/engine/src/ear.rs"
+  - "src-tauri/crates/engine/src/farear.rs"
   - "src-tauri/crates/engine/src/listen.rs"
   - "src-tauri/crates/engine/src/echo.rs"
   - "src-tauri/crates/engine/src/meetings.rs"
   - "src-tauri/src/dictation.rs"
   - "src-tauri/crates/engine/src/call.rs"
+  - "src-tauri/crates/engine/src/harness/voices.rs"
   - "src-tauri/crates/engine/src/codex/voice.rs"
   - "src-tauri/src/call.rs"
   - "src/call.ts"
+  - "src/ui/Call.tsx"
   - "scripts/ear.sh"
 ---
 

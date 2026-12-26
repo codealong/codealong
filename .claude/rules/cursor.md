@@ -183,7 +183,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/eng
   `permissions.allow` (`WebFetch(<domain>)`), Run Everything, or a fetch the server marks
   `skipApproval` (one of a search's results went through so). Two automatic reviews sat at a web
   search's prompt in Rex for an hour and a half (2026-11-09), so Codealong allows an automatic
-  review's web search itself (`Adapter::allow_for_review`, autoreview.rs `Job::Allow`), and
+  review's web search itself (`Approvals::allow_for_review`, autoreview.rs `Job::Allow`), and
   nothing else of a reviewer's. A chat at that prompt takes nothing typed (a send is turned down
   as waiting on you), so the allow comes before a round makes way for new commits (autoreview.rs
   `next`): four reviews whose PR moved on while they sat there had their terminal closed with the

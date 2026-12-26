@@ -12,7 +12,9 @@ paths:
   - "src-tauri/crates/engine/src/bots/home.rs"
   - "src-tauri/crates/engine/src/bots/transfer.rs"
   - "src-tauri/crates/engine/src/actions/linked.rs"
+  - "src-tauri/crates/engine/src/actions/files.rs"
   - "src-tauri/crates/engine/src/actions/terminals.rs"
+  - "src-tauri/crates/engine/src/farear.rs"
   - "src-tauri/crates/engine/src/todos/sync.rs"
   - "src-tauri/src/screens.rs"
   - "src-tauri/peer/**"
@@ -135,7 +137,7 @@ phone's, but only from a Mac whose hello says `proto::MAC_READS`, its word that 
 sends the mark: a build from before passes on whatever `codealong devices ask` is given. Any other,
 from the command or such a build, stays outside every group. `From::Here` is whatever asks as the
 windows do, so a process that writes its own `Call` to the socket reads as one, there as on its own
-Mac (docs/guide.md *Boundary groups*, *What it doesn't do*).
+Mac (docs/guide.md *Boundaries*, *What it doesn't do*).
 `State::by_window` lets the side conversations and terminal frames that Mac follows go on to it.
 The feed is one for the whole Mac, its command included, so it's still veiled, as search and archived
 sessions are. A listening with another Mac's ear is held to the group as before (farear.rs

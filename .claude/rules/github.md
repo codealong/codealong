@@ -11,6 +11,7 @@ paths:
   - "src-tauri/crates/engine/src/autoreview.rs"
   - "src-tauri/crates/engine/src/autoreview/**"
   - "scripts/land.sh"
+  - "scripts/macos-owed.sh"
   - ".github/workflows/*.yml"
 ---
 
