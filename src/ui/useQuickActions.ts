@@ -5,7 +5,7 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import type { PrTab } from '../agentReview';
-import { sendAhead } from '../ahead';
+import { sendAhead, startedAhead } from '../ahead';
 import { hideQuick, keepStartPlace, openUrl, showMain, showQuick, showWaiting, startFromQuick, tellOpener, todoOp } from '../api';
 import { floatingLanes } from '../devices';
 import { sessionHomes } from '../lanes';
@@ -339,7 +339,10 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     void tellOpener(to, { phase: 'begin', id, label });
     void hideQuick();
     startFromQuick(spec)
-      .then((started) => tellOpener(to, { phase: 'end', id, key: started?.key ?? null, message: started?.message ?? null }))
+      .then((started) => {
+        startedAhead(started?.key, prompt, id);
+        return tellOpener(to, { phase: 'end', id, key: started?.key ?? null, message: started?.message ?? null });
+      })
       .catch((e: unknown) => {
         void tellOpener(to, { phase: 'end', id, key: null, message: null });
         reopen(() => {

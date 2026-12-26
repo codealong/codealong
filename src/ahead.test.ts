@@ -27,11 +27,11 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_GIVEN_ENDS, CODEALONG_GIVEN_OPENS, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CODEALONG_OUT_LOUD, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_GIVEN_ENDS, CODEALONG_GIVEN_OPENS, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CODEALONG_OUT_LOUD, CONFIRM_MS, fromCodealong, withLabels, heldWords, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, startsNewTurn, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
-import type { BarFeed, BarItem, BarRecent, BarSnoozed, Label, Lane, Session, TranscriptItem, Verdict } from './types';
+import type { BarFeed, BarItem, BarRecent, BarSnoozed, Label, Lane, Session, Verdict } from './types';
 
 const NOW = 1_790_200_000_000;
 
@@ -448,18 +448,46 @@ describe('settled', () => {
     expect(settled(a, view(NOW + 8_000, { status: 'needs', statusSince: NOW - 60_000 }), NOW + 8_200)).toBeNull();
   });
 
-  it('marks a message taken when the board has the prompt, and lets it go a moment later', () => {
+  it('marks a message taken when the board has the prompt, and lets it go a moment after its thread reads it back', () => {
     const a = send('a', { doneAt: NOW + 500 });
-    const taken = settled(a, view(NOW, { status: 'working', statusSince: NOW + 800, lastPromptAt: NOW + 700 }), NOW + 1_000);
+    const working = view(NOW, { status: 'working', statusSince: NOW + 800, lastPromptAt: NOW + 700 });
+    const taken = settled(a, working, NOW + 1_000);
     expect(taken?.takenAt).toBe(NOW + 1_000);
-    expect(settled(taken!, view(NOW, { status: 'working' }), NOW + 7_000)).toBeNull();
+    const read = { ...taken!, readAs: '9:0' };
+    expect(settled(read, working, NOW + 3_000)).toBe(read);
+    expect(settled(read, working, NOW + 7_000)).toBeNull();
+  });
+
+  it('keeps a taken message for its thread until that has read it back, however long the record takes', () => {
+    // The board says the session works as soon as the prompt goes in; its record can come later.
+    const working = view(NOW, { status: 'working', statusSince: NOW + 400 });
+    const taken = settled(send('a', { doneAt: NOW + 500 }), working, NOW + 1_000)!;
+    const waiting = settled(taken, working, NOW + 7_000)!;
+    expect(waiting).toMatchObject({ takenAt: NOW + 1_000, lapsed: true });
+    expect(settled(waiting, working, NOW + 60_000)).toBe(waiting);
+    // It's still a prompt on its way into a new turn, but says nothing of its session any more.
+    expect(startsNewTurn(waiting)).toBe(true);
+    const idle = lane([session('a', 'idle', { statusSince: null })]);
+    expect(lanesAhead([idle], [waiting])[0].sessions[0].status).toBe('idle');
+    // With no thread open here to read it back, it goes once its session has been quiet a while.
+    const quiet = view(NOW, { status: 'unread', statusSince: NOW + 90_000 });
+    expect(settled(waiting, quiet, NOW + 100_000)).toBe(waiting);
+    expect(settled(waiting, quiet, NOW + 90_000 + CONFIRM_MS)).toBeNull();
+    expect(settled(waiting, working, NOW + 1_000 + 10 * 60_000 + 1)).toBeNull();
+  });
+
+  it('has what you said with an answer taken as soon as it went', () => {
+    const no = change({ kind: 'send', key: 'a', text: 'Use the staging one', working: true, starts: false, given: 'words' }, {});
+    const waits = view(NOW, { status: 'needs', statusSince: NOW - 60_000 });
+    expect(settled(no, waits, NOW + 200)).toBe(no);
+    expect(settled({ ...no, doneAt: NOW + 500 }, waits, NOW + 600)?.takenAt).toBe(NOW + 600);
   });
 
   it('keeps a taken message while the board doesn’t show its session working, a while at most', () => {
     const a = send('a', { doneAt: NOW + 500 });
     // The record has the prompt; the board still has the reply it answered.
     const before = view(NOW, { status: 'needs', statusSince: NOW - 60_000, lastPromptAt: NOW + 700 });
-    const taken = recorded(a, NOW + 1_000);
+    const taken = { ...recorded(a, NOW + 1_000), readAs: '9:0' };
     expect(settled(a, before, NOW + 1_000)?.takenAt).toBe(NOW + 1_000);
     expect(settled(taken, before, NOW + 7_000)).toBe(taken);
     // Then the board shows the turn, or what came after it, and it goes as a taken one does.
@@ -469,7 +497,7 @@ describe('settled', () => {
     // A board that never shows it gives way once the session would have lapsed.
     expect(settled(taken, before, NOW + 1_000 + CONFIRM_MS + 1)).toBeNull();
     // One sent into a turn holds nothing: it goes a moment after it's taken.
-    const into = recorded(send('b', { doneAt: NOW + 500 }, true), NOW + 1_000);
+    const into = { ...recorded(send('b', { doneAt: NOW + 500 }, true), NOW + 1_000), readAs: '9:0' };
     expect(settled(into, view(NOW, { status: 'needs', statusSince: NOW - 60_000, stalledSince: NOW - 60_000 }), NOW + 7_000)).toBeNull();
   });
 
@@ -508,10 +536,11 @@ describe('settled', () => {
     expect(settled(queued!, holding, NOW + 60 * 60_000)).toBe(queued);
     // One held from before it was sent is another message.
     expect(settled(a, view(NOW, { status: 'working', queuedAt: NOW - 5_000 }), NOW + 1_000)?.queued).toBeUndefined();
-    // Out of the queue as the turn ends, the record has it soon; then it goes.
+    // Out of the queue as the turn ends, it shows as sent until its thread reads it back.
     const sent = settled(queued!, view(NOW, { status: 'working', lastPromptAt: NOW + 30 * 60_000 }), NOW + 30 * 60_000);
     expect([sent?.queued, sent?.takenAt]).toEqual([false, NOW + 30 * 60_000]);
-    expect(settled(sent!, view(NOW, { status: 'working' }), NOW + 31 * 60_000)).toBeNull();
+    expect(settled(sent!, view(NOW, { status: 'working' }), NOW + 31 * 60_000)).not.toBeNull();
+    expect(settled({ ...sent!, readAs: '9:0' }, view(NOW, { status: 'working' }), NOW + 31 * 60_000)).toBeNull();
     // Dropped there, the same: the record never has it.
     const dropped = settled(queued!, view(NOW, { status: 'idle', statusSince: NOW + 900 }), NOW + 2_000);
     expect(dropped?.takenAt).toBe(NOW + 2_000);
@@ -739,39 +768,7 @@ describe('barAhead', () => {
   });
 });
 
-describe('inRecord', () => {
-  const said = (kind: TranscriptItem['kind'], at: number, text = 'x'): TranscriptItem => ({ kind, at, text, failed: false, cursor: at, n: 0 });
-
-  it('finds each message in the record from when it was sent, in order', () => {
-    const first = send('a', { at: NOW });
-    const second = send('a', { at: NOW + 2_000 });
-    const items = [said('you', NOW - 60_000), said('agent', NOW + 100), said('you', NOW + 300)];
-    expect(inRecord([first, second], items)).toEqual({ showing: [second], found: [first.id] });
-    // A message from Codealong to a Claude app session may be another session's in its record,
-    // a note of it from a Mac before 2026-10-14.
-    expect(inRecord([second], [...items, said('peer', NOW + 2_500, 'Also the docs')]).found).toEqual([second.id]);
-    expect(inRecord([second], [...items, said('note', NOW + 2_500, 'From another session: Also the docs')]).found).toEqual([second.id]);
-  });
-
-  it('finds a message of Codealong’s own, sent into the turn, as Codealong’s, and only that', () => {
-    // Its harness held it, and Send now sent it as it was held: its line first. The record has it
-    // as Codealong's, so it went, rather than saying it may not have reached the session.
-    const news = change({ kind: 'send', key: 'a', text: `${BY_CODEALONG} No session sent it either.\n\nOn your PR #7: ken approved it.`, working: true, starts: false, steers: 'q1' }, { at: NOW });
-    const yours = send('a', { at: NOW + 100 });
-    const items = [said('agent', NOW - 5_000), said('codealong', NOW + 500, 'On your PR #7: ken approved it.')];
-    expect(inRecord([news, yours], items)).toEqual({ showing: [yours], found: [news.id] });
-    // Nor does a prompt of yours stand for it.
-    expect(inRecord([news], [said('you', NOW + 500)])).toEqual({ showing: [news], found: [] });
-  });
-
-  it('finds a message of Codealong’s own by its header line too', () => {
-    const news = change({ kind: 'send', key: 'a', text: `${CODEALONG_HEADER_OPENS}PR news · ${CODEALONG_HEADER_ENDS}\nOn your PR #7: ken approved it.`, working: true, starts: false, steers: 'q1' }, { at: NOW });
-    const items = [said('codealong', NOW + 500, 'On your PR #7: ken approved it.')];
-    expect(inRecord([news], items)).toEqual({ showing: [], found: [news.id] });
-    // A prompt of yours that only starts as the header does is yours.
-    expect(fromCodealong(`${CODEALONG_HEADER_OPENS}draft] notes for the PR`)).toBe(false);
-  });
-
+describe('fromCodealong', () => {
   it('words Codealong’s line as the engine does', () => {
     const marks = readFileSync(fileURLToPath(new URL('../src-tauri/crates/core/src/marks.rs', import.meta.url)), 'utf8');
     expect(marks).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);

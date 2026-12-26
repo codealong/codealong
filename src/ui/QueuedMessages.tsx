@@ -14,7 +14,7 @@ import { errorText } from '../report';
 import { useAside } from '../side';
 import type { QueuedMessage, Session } from '../types';
 import { Button } from './primitives';
-import { SentCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable } from './ThreadRows';
+import { SentCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable, YourText } from './ThreadRows';
 
 export interface UnheldError {
   key: string;
@@ -60,6 +60,8 @@ export function useQueuedMessages(session: Session | null, { userOnly = false }:
         ? ahead.filter((a) => {
             if (a.change.kind !== 'send' || a.change.key !== key) return false;
             if (!userOnly) return true;
+            // An answer to what its session waits on is the session's: no `you` of the bot's has it.
+            if (a.change.given) return false;
             if (a.change.held && heldItem(a.change.held) != null) return false;
             return !fromCodealong(a.change.text) && !isScheduleText(a.change.text);
           })
@@ -189,7 +191,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
           <NotYetSaid
             key={queuedKey(m)}
             prompt={queuedKey(m)}
-            text={m.text}
+            body={<YourText text={m.text} />}
             state={queuedState(queueHarness, m.at, now)}
             // While the turn would take it sooner (`steerable`), each held message offers
             // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong

@@ -1395,7 +1395,8 @@ its prompt back, so the agent never sees it: the panel shows that prompt faint, 
 and puts it back in the box, as Claude Code does in its own. The next message Codealong types into
 that terminal clears Claude Code's copy first (not in Terminal, which can't press a single key).
 A message you send shows faint at the end of the conversation, Sending… and then Sent, until the
-session's record has it. Its session shows as working in every window from the moment you send it
+session's record has it. So do your answers to its questions, what you write with a No, the
+question you ask with `/side` and the prompt a new session was started with. Its session shows as working in every window from the moment you send it
 until the board shows the turn it started, or where that turn went since, so its row doesn't go
 back to *Needs you* while the record has your message and the board doesn't yet. One its harness holds until the turn that's running ends says Queued until
 this turn ends for as long as it waits, and once it has waited a minute, how long too (Queued 6m, until

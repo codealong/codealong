@@ -276,7 +276,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
 
   /** Asks the PR's conversation `question` (on Ask, or `/side` from Review), making one on the
    *  account that answers when there's none. The box clears at once and the question shows above
-   *  it as the engine has it; one that can't be asked is back in Ask's box, with why. No question
+   *  it; one that can't be asked is back in Ask's box, with why. No question
    *  shows the ones kept from before. */
   const ask = (question: string) => {
     if (starting) return;
@@ -294,7 +294,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     setAskText('');
     // Asked while one is read, it goes on in that one.
     const from = beingRead(pr.key);
-    startingSide(pr.key);
+    startingSide(pr.key, question);
     setStarting(true);
     // One with an agent goes on on what it was made on.
     prSideAsk(pr.key, asks && !bound ? asks : { account: answerer ?? asks?.account ?? '', model: null, effort: null }, question, from)

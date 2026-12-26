@@ -246,6 +246,8 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
   const [failed, setFailed] = useState<string | null>(null);
   // A question starting a copy shows the open one, as nothing else does, once there is one.
   const starting = shown?.kind === 'starting';
+  // Just asked, and not among the open one's turns yet: it shows after them.
+  const asks = starting && shown.asks ? <YourPrompt text={shown.asks} className="ca-sidestrip-q" /> : null;
   const view = starting ? null : shown;
   const past = useKept(key);
   const earlier = past.filter((k) => k.id !== side?.id);
@@ -283,7 +285,8 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
       heard.current = null;
     }
     keepEnd(el, atEnd, heard);
-  }, [shownId, shownTurns]);
+    // The question just asked, at the end, is news as a turn is.
+  }, [shownId, shownTurns, starting]);
   if (popped && !inWindow) return null;
 
   const now = Date.now();
@@ -414,9 +417,13 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
       <Head title={words.title} {...about(words.open)}>
         {asked ? (inWindow ? <>{place}{closeWindow}</> : hide) : <>{earlierAct}{closeWindow}</>}
       </Head>,
-      <div className="ca-sidestrip-doing" role="status">
-        {asked ? words.starting : (pop?.empty ?? words.none)}
-      </div>,
+      <>
+        {asked && asks}
+        <div className="ca-sidestrip-doing" role="status">
+          {asked ? words.starting : (pop?.empty ?? words.none)}
+        </div>
+      </>,
+      asked,
     );
   }
   return section(
@@ -438,7 +445,10 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
         }
       />
     </Head>,
-    <Turns turns={side.turns} current={side.turns.findIndex((t) => !t.done)} sideKey={key} queue={words.queue} onError={setFailed} />,
+    <>
+      <Turns turns={side.turns} current={side.turns.findIndex((t) => !t.done)} sideKey={key} queue={words.queue} onError={setFailed} />
+      {asks}
+    </>,
     true,
   );
 }

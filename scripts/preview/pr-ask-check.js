@@ -46,7 +46,7 @@
   var strip = function () { return q('.ca-prreview .ca-sidestrip'); };
   var asked = function () { var c = sent('pr_side_ask'); return c[c.length - 1] || null; };
   var enter = function () { key(box(), { key: 'Enter' }); };
-  var answer = function (turns, more) { window.__emit('side', Object.assign({ id: window.__sides[pr.key].id, key: pr.key, turns: turns, running: false, ended: false, account: window.__sides[pr.key].account }, more || {})); };
+  var answer = function (turns, more) { window.__emit('side', Object.assign({ id: window.__sides[pr.key].id, key: pr.key, turns: turns, running: false, ended: false, account: window.__sides[pr.key].account, rev: ++window.__sideRev }, more || {})); };
   var auto;
   // The open menu's lines, by the account whose heading they're under ('' for Auto's).
   var lines = function () {
@@ -83,7 +83,11 @@
     })
     .then(function () {
       check('the box is on Ask, emptied', on() === 'Ask' && box().value === '', box().value);
-      check('the question shows above it', q('.ca-sidestrip-q').textContent === 'Why a new table?');
+      check('the question shows above it as it’s asked', q('.ca-sidestrip-q').textContent === 'Why a new table?');
+      return until(function () { return !!q('.ca-prreview-who') && !q('.ca-sidestrip-doing'); }, 3000, 'the conversation the engine opened');
+    })
+    .then(function () {
+      check('and once, now the engine has it', all('.ca-sidestrip-q').length === 1, String(all('.ca-sidestrip-q').length));
       check('the strip says what it’s about, and who answers under the pointer', /About #\d+/.test(q('.ca-sidestrip-title').textContent) && q('.ca-sidestrip-title').title.indexOf(auto + ' reads the PR') === 0, q('.ca-sidestrip-title').title);
       check('the open conversation’s account is said, not picked', !chip() && (q('.ca-prreview-who') || {}).textContent === auto);
       answer([{ question: 'Why a new table?', answer: 'Teams need their own rows.', done: true, at: Date.now() }]);

@@ -52,7 +52,7 @@ describe('takesBox', () => {
 
 describe('viewCodec', () => {
   it('keeps each view as every window reads it back', () => {
-    for (const view of [{ kind: 'list' }, { kind: 'past', id: 'a' }, { kind: 'past', id: 'a', brought: true }, { kind: 'starting', at: 5 }] as const) {
+    for (const view of [{ kind: 'list' }, { kind: 'past', id: 'a' }, { kind: 'past', id: 'a', brought: true }, { kind: 'starting', at: 5 }, { kind: 'starting', at: 5, asks: 'Why the retry?' }] as const) {
       expect(viewCodec.parse(viewCodec.format(view) ?? '')).toEqual(view);
     }
     // None is no item at all.

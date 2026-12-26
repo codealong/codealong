@@ -653,8 +653,8 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     return true;
   };
 
-  // `/side`, and the question after it. The box clears at once and the question shows above it
-  // as soon as its copy is started; one that can't be asked is back in the box, which stays the
+  // `/side`, and the question after it. The box clears at once and the question shows above
+  // it; one that can't be asked is back in the box, which stays the
   // side conversation's, with why. With no question it shows the side conversations kept from
   // before. ⌘⏎'s `onAsked` asks it, as it takes the session out of what waits on you.
   const [asking, setAsking] = useState(false);
@@ -676,10 +676,10 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     // shows, and until the engine says its copy started the box is still the side conversation's,
     // in every window.
     const from = beingRead(key);
-    startingSide(key);
+    startingSide(key, full);
     setAsking(true);
-    // The question shows as the engine tells of it (side.ts), as its answer does: what this
-    // resolves with can be behind what's been heard since.
+    // Its answer shows as the engine tells of it (side.ts): what this resolves with can be behind
+    // what's been heard since.
     const ask = (seen: boolean) =>
       sideAsk(key, full, from, seen, now)
         .then(

@@ -5,7 +5,15 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
 import type { Pending, Question } from '../types';
+import { recordedQuestions } from './SessionApproval';
 import { Reply } from './SessionReply';
+
+// The box's note measures itself with ResizeObserver, which jsdom omits.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 // A form an agent asks a session Codealong runs to fill in (acp/forms.rs), as the engine sends it:
 // what it says it wants, and a question for each field, with what each takes.
@@ -102,5 +110,14 @@ describe('a form in the reply box', () => {
     expect(answered?.args).toMatchObject({ key: 'claude:claude:s9', id: 'form-9', answer: 'deny', answers: null, message: 'Use the main repo, but look at the helper triage first' });
     expect(engine.calls.some((c) => c.cmd === 'send_to_session')).toBe(false);
     unmount();
+  });
+
+  it('has its thread show answers to an agent’s own questions, and never what a form’s fields took', () => {
+    expect(recordedQuestions(asked)).toEqual([fixWhere]);
+    expect(recordedQuestions(form)).toBeUndefined();
+    expect(recordedQuestions({ ...asked, questions: [fixWhere, token] })).toBeUndefined();
+    expect(recordedQuestions({ ...asked, dialog: true })).toBeUndefined();
+    expect(recordedQuestions({ ...asked, exiting: true })).toBeUndefined();
+    expect(recordedQuestions(null)).toBeUndefined();
   });
 });

@@ -128,6 +128,15 @@ function useUnanswered(s: Session): Unanswered | null {
   return said && said.since === (s.statusSince ?? null) ? said : null;
 }
 
+/** The questions whose answers the session's record keeps as yours, which its thread then shows as
+ *  they're given (`answerAhead`): not a dialog of its harness's own nor a form's to fill in, which
+ *  it doesn't, and what one of those takes can be a secret. Claude Code's questions in a session
+ *  Codealong runs come as a form too, whose fields ask nothing more of an answer. */
+export function recordedQuestions(pending: Pending | null | undefined): Question[] | undefined {
+  if (!pending?.questions || pending.exiting || pending.dialog) return undefined;
+  return pending.questions.some((q) => q.form && Object.values(q.form).some(Boolean)) ? undefined : pending.questions;
+}
+
 /** Text message returned by `session_answer`, whether plain or a `MovedAnswer`. */
 function answerText(res: AnswerResult): string {
   return typeof res === 'string' ? res : res.message;
@@ -284,7 +293,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     const term = pending?.terminal;
     return runAnswer(
       (id) =>
-        answerAhead(s, id, a, answers, message).then((res) => {
+        answerAhead(s, id, a, answers, message, recordedQuestions(pending)).then((res) => {
           refreshRemoteRun(s.key, a, term);
           return res;
         }),

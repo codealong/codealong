@@ -90,7 +90,7 @@ export function useMarkMoment(feed: BarFeed | null, ahead: Ahead[]): Moment | nu
   const sends = useRef<Set<string> | null>(null);
   const last = useRef<Moment | null>(null);
   useEffect(() => {
-    const ids = new Set(ahead.filter((a) => a.change.kind === 'send').map((a) => a.id));
+    const ids = new Set(ahead.filter((a) => a.change.kind === 'send' && !a.change.given).map((a) => a.id));
     const sent = sends.current !== null && [...ids].some((id) => !sends.current?.has(id));
     sends.current = ids;
     let kind: MomentKind | null = sent ? 'send' : null;

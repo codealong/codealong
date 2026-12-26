@@ -73,7 +73,7 @@
 // calls opens to show the ones it finds.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { delivered, inRecord, startsNewTurn } from '../ahead';
+import { claimedIn, delivered, startsNewTurn } from '../ahead';
 import { briefOf } from '../briefs';
 import { earlierWords, type Away } from '../away';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
@@ -95,6 +95,7 @@ import { useReloads } from '../reload';
 import { errorText } from '../report';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
+import { inRecord } from '../inRecord';
 import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
@@ -863,7 +864,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // harness or Codealong holds until the turn ends (QueuedMessages.tsx).
   const queue = useQueuedMessages(s);
   const { queued, visibleSends } = queue;
-  const { showing: sent, found } = useMemo(() => inRecord(queue.sends, items), [queue.sends, items]);
+  const { showing: sent, found } = useMemo(() => inRecord(queue.sends, items, claimedIn(s.key)), [queue.sends, items, s.key]);
   const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
   // A live reply goes on showing after the record has it, until the stream lets it go: an ACP
   // stream at the next call or the turn's end, a Claude Code session's as the next message begins
@@ -923,7 +924,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   }, [folded, before, earlier, showing, queued, brief, first]);
   useLayoutEffect(pin, [items, loaded, promptText, earlier, before]);
   useEffect(() => {
-    for (const id of found) delivered(id);
+    for (const f of found) delivered(f.id, f.as);
   }, [found]);
   // The working line, and its tip, keep you at the end as they come.
   const follow = useCallback(() => {
