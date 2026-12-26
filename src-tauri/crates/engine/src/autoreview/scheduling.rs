@@ -149,6 +149,27 @@ fn board_saw_round(pr: &PrItem, r: &Round) -> bool {
     pr.shared_review.round.as_ref().is_some_and(|c| c.head == r.head && c.state == ClaimState::UnderWay && c.at == r.at)
 }
 
+/// Records the earliest wake timestamp in `slot`.
+fn sooner(slot: &mut Option<i64>, at: Option<i64>) {
+    if let Some(at) = at {
+        *slot = Some(slot.map_or(at, |w| w.min(at)));
+    }
+}
+
+/// Earliest `SHOW_MS` deadline for a reviewing round's parts whose session is still pending or
+/// missing from `board`.
+fn round_wait(r: &Round, board: &Board, now: i64) -> Option<i64> {
+    r.parts
+        .iter()
+        .filter(|p| p.reviewing())
+        .filter_map(|p| match (&p.pending, &p.session) {
+            (Some(pending), _) if now - pending.at <= SHOW_MS => Some(pending.at + SHOW_MS + 1),
+            (None, Some(k)) if board.session(k).is_none() && now - p.at <= SHOW_MS => Some(p.at + SHOW_MS + 1),
+            _ => None,
+        })
+        .min()
+}
+
 impl Reviewer {
     /// The jobs due now, at `now` (ms), with reviews on as `cfg` says. A round under way goes on
     /// (`next`); a PR that waits on your review at a commit no round has had is to be reviewed,
@@ -162,14 +183,17 @@ impl Reviewer {
     /// `due`, with the rest of config.toml (`all`), whose accounts and groups say where a round
     /// can start.
     pub fn due_with(&mut self, board: &Board, cfg: &ReviewsCfg, all: &Config, home: &Path, now: i64) -> Vec<Job> {
+        self.wake.observe(board.rev);
         // With reviews off, only what was asked for by hand goes on, plus ending stalled
         // automatic rounds whose PR has ended so reviewdone doesn't hold their sessions.
         let settings = &board.repo_settings;
         if !(settings.reviews_on(cfg) || self.store.prs.values().any(|t| t.rounds.last().is_some_and(|r| r.by_hand || r.stage == ReviewStage::Reviewing))) || board.github_login.is_none() {
+            self.wake.schedule(None);
             // What a round ended by hand had started is closed all the same.
             let ended = std::mem::take(&mut self.ended);
             return self.closes(board, &ended);
         }
+        let mut look_again: Option<i64> = None;
         let on_for = |pr: Option<&PrItem>| pr.map_or(cfg.auto || cfg.own.auto, |p| on(&settings.reviews(cfg, p)));
         let mut changed = false;
         let mut under_way = self.parts_under_way();
@@ -261,7 +285,9 @@ impl Reviewer {
                 *seen = (head.clone(), now);
             }
             let held_since = seen.1;
-            if self.busy.contains(&key) || self.next_at.get(&key).is_some_and(|&t| now < t) {
+            let wait = (!self.busy.contains(&key)).then(|| self.next_at.get(&key).copied().filter(|&t| now < t)).flatten();
+            sooner(&mut look_again, wait);
+            if self.busy.contains(&key) || wait.is_some() {
                 continue;
             }
             let cfg = settings.reviews(cfg, pr);
@@ -301,7 +327,7 @@ impl Reviewer {
                         jobs.push(job);
                     }
                     Next::Changed => changed = true,
-                    Next::Wait => {}
+                    Next::Wait => sooner(&mut look_again, round_wait(r, board, now)),
                 }
                 continue;
             }
@@ -337,7 +363,9 @@ impl Reviewer {
             }
             // A first local attempt also lets a reply picked up from another Mac settle.
             let held_since = t.filter(|t| !t.rounds.is_empty()).map(|_| held_since).max(reply);
-            if held_since.is_some_and(|at| now - at < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
+            let quiet_until = held_since.map(|at| at + own::quiet_ms(pr.mine)).filter(|&t| now < t);
+            sooner(&mut look_again, quiet_until);
+            if quiet_until.is_some() || running.len() >= AT_ONCE {
                 continue;
             }
             let seat = flags::keep_off(seat_in(cfg, t, board, pr, now), t, board);
@@ -353,6 +381,7 @@ impl Reviewer {
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
         jobs.extend(self.closes(board, &under_way));
+        self.wake.schedule(look_again);
         if changed {
             self.save();
         }

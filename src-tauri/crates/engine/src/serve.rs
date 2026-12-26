@@ -1416,6 +1416,28 @@ impl automate::Automation for ReconnectAutomation {
     }
 }
 
+fn spawn_rerequest_worker(engine: Handle, rerequester: Arc<Mutex<rerequest::Rerequester>>, due: Vec<rerequest::Job>) {
+    automate::spawn_worker("codealong-rerequest", move || {
+        rerequest::send_now(&engine, &rerequester, due);
+        let wake = lock_wake(&rerequester, "rerequest", &engine).and_then(|mut r| r.wake());
+        if let Some(at) = wake {
+            spawn_rerequest_wake(engine, rerequester, at);
+        }
+    });
+}
+
+fn spawn_rerequest_wake(engine: Handle, rerequester: Arc<Mutex<rerequest::Rerequester>>, at: i64) {
+    automate::spawn_wake_loop("codealong-rerequest-wake", at, move |at| {
+        let Ok(cfg) = config::current() else { return None };
+        let board = engine.board();
+        let (due, next) = lock_wake(&rerequester, "rerequest", &engine)?.woke(at, &board, &cfg.pull_requests, util::now_ms());
+        if !due.is_empty() {
+            spawn_rerequest_worker(engine.clone(), rerequester.clone(), due);
+        }
+        next
+    });
+}
+
 struct RerequestAutomation(Arc<Mutex<rerequest::Rerequester>>);
 impl automate::Automation for RerequestAutomation {
     fn name(&self) -> &'static str {
@@ -1423,10 +1445,15 @@ impl automate::Automation for RerequestAutomation {
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let Ok(cfg) = config::current() else { return Ok(()) };
-        let due = lock_automation(&self.0, self.name())?.due(board, &cfg.pull_requests, board.generated_at);
+        let (due, wake) = {
+            let mut r = lock_automation(&self.0, self.name())?;
+            (r.due(board, &cfg.pull_requests, board.generated_at), r.wake())
+        };
         if !due.is_empty() {
-            let (engine, rerequester) = (engine.clone(), self.0.clone());
-            automate::spawn_worker("codealong-rerequest", move || rerequest::send_now(&engine, &rerequester, due));
+            spawn_rerequest_worker(engine.clone(), self.0.clone(), due);
+        }
+        if let Some(at) = wake {
+            spawn_rerequest_wake(engine.clone(), self.0.clone(), at);
         }
         Ok(())
     }
@@ -1506,6 +1533,28 @@ impl automate::Automation for HelpersAutomation {
     }
 }
 
+fn spawn_autoreview_worker(engine: Handle, reviewer: Arc<Mutex<autoreview::Reviewer>>, job: autoreview::Job) {
+    automate::spawn_worker("codealong-autoreview", move || {
+        autoreview::run(&engine, &reviewer, job);
+        let wake = lock_wake(&reviewer, "autoreview", &engine).and_then(|mut r| r.wake());
+        if let Some(at) = wake {
+            spawn_autoreview_wake(engine, reviewer, at);
+        }
+    });
+}
+
+fn spawn_autoreview_wake(engine: Handle, reviewer: Arc<Mutex<autoreview::Reviewer>>, at: i64) {
+    automate::spawn_wake_loop("codealong-autoreview-wake", at, move |at| {
+        let cfg = config::current().unwrap_or_default();
+        let board = engine.board();
+        let (due, next) = lock_wake(&reviewer, "autoreview", &engine)?.woke_with(at, &board, &board.reviews, &cfg, &crate::util::home(), util::now_ms());
+        for job in due {
+            spawn_autoreview_worker(engine.clone(), reviewer.clone(), job);
+        }
+        next
+    });
+}
+
 struct AutoreviewAutomation(Arc<Mutex<autoreview::Reviewer>>);
 impl automate::Automation for AutoreviewAutomation {
     fn name(&self) -> &'static str {
@@ -1514,7 +1563,7 @@ impl automate::Automation for AutoreviewAutomation {
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let cfg = config::current().unwrap_or_default();
         let queued_reviews = acp::queued_review_refs();
-        let (due, stale) = {
+        let (due, stale, wake) = {
             let mut r = lock_automation(&self.0, self.name())?;
             let due = r.due_with(board, &board.reviews, &cfg, &crate::util::home(), board.generated_at);
             let stale = if queued_reviews.is_empty() {
@@ -1522,14 +1571,16 @@ impl automate::Automation for AutoreviewAutomation {
             } else {
                 r.stale_queued_reviews(board, &queued_reviews)
             };
-            (due, stale)
+            (due, stale, r.wake())
         };
         if !stale.is_empty() {
             acp::drop_stale_reviews(&stale);
         }
         for job in due {
-            let (engine, reviewer) = (engine.clone(), self.0.clone());
-            automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));
+            spawn_autoreview_worker(engine.clone(), self.0.clone(), job);
+        }
+        if let Some(at) = wake {
+            spawn_autoreview_wake(engine.clone(), self.0.clone(), at);
         }
         Ok(())
     }

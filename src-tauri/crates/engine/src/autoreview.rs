@@ -1047,6 +1047,9 @@ pub struct Reviewer {
     /// Parts a round ended outside `due` had under way (`clear_for_hand`), as `parts_under_way`
     /// has them, for the next `due` to close (`closes`). Not kept.
     ended: Vec<(String, i64, usize)>,
+    /// Earliest deadline for timed waits (`quiet_ms` after a push/reply, `next_at` retries,
+    /// `SHOW_MS` timeouts) so `AutoreviewAutomation` wakes on time without empty board publishes.
+    wake: crate::automate::WakeTimer,
 }
 
 /// Whether Codealong reviews a PR: it's open, it asks for your review, it isn't yours, and it's
@@ -1532,6 +1535,29 @@ impl Reviewer {
         Reviewer { store: crate::store::load_whole(&path, WHAT), path: Some(path), ..Reviewer::default() }
     }
 
+    fn retry_at(&mut self, key: String, at: i64) {
+        self.next_at.insert(key, at);
+        self.wake.schedule_at(at);
+    }
+
+    /// Timestamp when `AutoreviewAutomation` next needs a wake-up look, if none is scheduled at or
+    /// before it.
+    pub fn wake(&mut self) -> Option<i64> {
+        self.wake.take_wake()
+    }
+
+    /// Runs `due_with` when the wake scheduled for `at` fires on `board` at `now` (unless a newer
+    /// board already superseded it), returning due jobs and any next wake timestamp.
+    pub fn woke_with(&mut self, at: i64, board: &Board, cfg: &ReviewsCfg, all: &Config, home: &Path, now: i64) -> (Vec<Job>, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due_with(board, cfg, all, home, now) } else { Vec::new() };
+        (due, self.wake())
+    }
+
+    #[cfg(test)]
+    pub fn woke(&mut self, at: i64, board: &Board, cfg: &ReviewsCfg, now: i64) -> (Vec<Job>, Option<i64>) {
+        self.woke_with(at, board, cfg, &Config::default(), &crate::util::home(), now)
+    }
+
     fn save(&self) {
         if let Some(path) = &self.path {
             // A failure is noted, and said as a notice (store::problems).
@@ -1663,7 +1689,8 @@ impl Reviewer {
                     *failures += 1;
                     if *failures < START_TRIES {
                         // No round yet: `due` starts it again once the wait is over.
-                        self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                        let at = now + (RETRY_MS << (*failures - 1));
+                        self.retry_at(key, at);
                         return Err(again(format!("Codealong couldn't start a review of {}: {why} It tries again in a few minutes.", pr.key)));
                     }
                     self.post_failures.remove(&key);
@@ -1701,12 +1728,12 @@ impl Reviewer {
                         p.note = Some(why);
                     }
                     Went::NotYet => {
-                        self.next_at.insert(key, now + RETRY_MS);
+                        self.retry_at(key, now + RETRY_MS);
                         return Ok(());
                     }
                     // Its turn may not show yet: read again later.
                     Went::NoReview if p.starting(now) => {
-                        self.next_at.insert(key, now + RETRY_MS);
+                        self.retry_at(key, now + RETRY_MS);
                         return Ok(());
                     }
                     Went::NoReview => fail(p, STOPPED),
@@ -1747,7 +1774,8 @@ impl Reviewer {
                 let failures = self.post_failures.entry(key.clone()).or_default();
                 *failures += 1;
                 if *failures < POST_TRIES {
-                    self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                    let at = now + (RETRY_MS << (*failures - 1));
+                    self.retry_at(key, at);
                     return Err(Said::from(format!("Codealong couldn't hand its review of {} to its primary session: {why} It tries again in a minute or two.", pr.key)));
                 }
                 self.post_failures.remove(&key);
@@ -1767,7 +1795,8 @@ impl Reviewer {
                 let failures = self.post_failures.entry(key.clone()).or_default();
                 *failures += 1;
                 if *failures < POST_TRIES {
-                    self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                    let at = now + (RETRY_MS << (*failures - 1));
+                    self.retry_at(key, at);
                     return Err(Said::from(format!("Codealong couldn't tell its primary session the review of {} is held: {why} It tries again in a minute or two.", pr.key)));
                 }
                 self.post_failures.remove(&key);
@@ -1792,7 +1821,8 @@ impl Reviewer {
                 let failures = self.post_failures.entry(key.clone()).or_default();
                 *failures += 1;
                 if *failures < POST_TRIES {
-                    self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                    let at = now + (RETRY_MS << (*failures - 1));
+                    self.retry_at(key, at);
                     return Err(Said::from(format!("Codealong couldn't {} {} for you: {why} It tries again in a minute or two.", verdict.verb(), pr.key)));
                 }
                 self.post_failures.remove(&key);
@@ -1813,7 +1843,7 @@ impl Reviewer {
                         p.left = true;
                     }
                 }
-                self.next_at.insert(key, now + RETRY_MS);
+                self.retry_at(key, now + RETRY_MS);
                 return Ok(());
             }
             (Job::Verify { part, .. }, Went::Verified(updated)) => {
@@ -1826,14 +1856,15 @@ impl Reviewer {
             }
             (Job::Verify { .. }, _) => {}
             (Job::Post { .. }, Went::NotYet) => {
-                self.next_at.insert(key, now + RETRY_MS);
+                self.retry_at(key, now + RETRY_MS);
                 return Ok(());
             }
             (Job::Post { .. }, Went::PostFailed(why)) => {
                 let failures = self.post_failures.entry(key.clone()).or_default();
                 *failures += 1;
                 if *failures < POST_TRIES {
-                    self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                    let at = now + (RETRY_MS << (*failures - 1));
+                    self.retry_at(key, at);
                     return Err(Said::from(format!("Codealong couldn't post its review of {}: {why} It tries again in a minute or two.", pr.key)));
                 }
                 self.post_failures.remove(&key);
@@ -6658,5 +6689,60 @@ mod tests {
         assert!(!execute::can_cancel_non_hosted(&lane, &Session { input_at: Some(max_since + 120_000), ..review_session() }, "northwind/app#7", asked_at, max_since));
         assert!(!execute::can_cancel_non_hosted(&lane, &Session { last_prompt_at: max_since + 120_000, ..review_session() }, "northwind/app#7", asked_at, max_since));
         assert!(!execute::can_cancel_non_hosted(&lane, &Session { status: Status::Idle, ..review_session() }, "northwind/app#7", asked_at, max_since));
+    }
+
+    #[test]
+    fn follow_up_push_schedules_wake_and_starts_after_quiet_ms_without_another_board() {
+        let mut r = Reviewer::default();
+        let cfg = on();
+        let b1 = Board { rev: 1, ..board(vec![pr(7, HEAD)], vec![]) };
+        let j1 = r.due(&b1, &cfg, NOW).pop().unwrap();
+        r.told(&j1, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        let done_b = Board { rev: 2, ..board(vec![pr(7, HEAD)], vec![session(Status::Idle, NOW + 1_000)]) };
+        read(&mut r, &done_b, &cfg, NOW + 2_000, "Looks good.\nVerdict: approve", "Claude Code");
+        let post = r.due(&done_b, &cfg, NOW + 2_000).pop().unwrap();
+        r.told(&post, Went::Posted("https://github.com/o/r/pull/7#issuecomment-1".into()), NOW + 2_500).unwrap();
+
+        // A new commit arrives on board rev 3: quiet wait defers the follow-up and schedules a wake.
+        let pushed_at = NOW + 10_000;
+        let b3 = Board { rev: 3, ..board(vec![pr(7, "2222222")], vec![session(Status::Idle, NOW + 1_000)]) };
+        assert!(r.due(&b3, &cfg, pushed_at).is_empty());
+        let wake_at = r.wake().expect("quiet wait must schedule a wake");
+        assert_eq!(wake_at, pushed_at + QUIET_MS);
+
+        // When the wake fires at `wake_at` with the exact same board (no further publish), the
+        // follow-up round starts immediately.
+        let (due, next) = r.woke(wake_at, &b3, &cfg, wake_at);
+        assert!(matches!(due.as_slice(), [Job::Review { head, .. }] if head == "2222222"), "{due:?}");
+        assert_eq!(next, None);
+    }
+
+    #[test]
+    fn next_at_retry_schedules_wake_and_retries_without_another_board() {
+        let mut r = Reviewer::default();
+        let cfg = on();
+        let b1 = Board { rev: 1, ..board(vec![pr(7, HEAD)], vec![]) };
+        let j1 = r.due(&b1, &cfg, NOW).pop().unwrap();
+        r.told(&j1, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        let b2 = Board { rev: 2, ..board(vec![pr(7, HEAD)], vec![session(Status::Idle, NOW + 1_000)]) };
+
+        // Read returning `NotYet` records `next_at` and schedules a wake without needing another board.
+        let read_job = r.due(&b2, &cfg, NOW + 2_000).pop().unwrap();
+        assert!(matches!(read_job, Job::Read { .. }));
+        r.told(&read_job, Went::NotYet, NOW + 2_500).unwrap();
+        let wake1 = r.wake().expect("NotYet must schedule a retry wake");
+        assert_eq!(wake1, NOW + 2_500 + RETRY_MS);
+        let (due1, _) = r.woke(wake1, &b2, &cfg, wake1);
+        assert!(matches!(due1.as_slice(), [Job::Read { .. }]), "{due1:?}");
+        r.told(&due1[0], Went::Read { review: "Summary.\nVerdict: comment".into(), agent: "Claude Code".into() }, wake1 + 100).unwrap();
+
+        // Post failing with `PostFailed` also schedules a wake and retries on the same board.
+        let post_job = r.due(&b2, &cfg, wake1 + 200).pop().unwrap();
+        assert!(matches!(post_job, Job::Post { .. }));
+        assert!(r.told(&post_job, Went::PostFailed("502".into()), wake1 + 300).is_err());
+        let wake2 = r.wake().expect("PostFailed must schedule a retry wake");
+        assert_eq!(wake2, wake1 + 300 + RETRY_MS);
+        let (due2, _) = r.woke(wake2, &b2, &cfg, wake2);
+        assert!(matches!(due2.as_slice(), [Job::Post { .. }]), "{due2:?}");
     }
 }
