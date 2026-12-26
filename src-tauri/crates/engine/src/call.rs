@@ -407,6 +407,11 @@ pub fn plan(board: &Board, cfg: &Config, with: &str) -> Result<Plan> {
     })
 }
 
+/// `plan`, on the board and the settings as they are.
+pub fn plan_here(engine: &Handle, with: &str) -> Result<Plan> {
+    plan(&engine.board(), &*config::current()?, with)
+}
+
 /// The whole of the reply of session `key` that ends in `tail`, where its conversation reads.
 fn whole_reply(board: &Board, cfg: &Config, key: &str, tail: &str) -> String {
     let read = crate::transcript::page(board, cfg, key, None, REPLY_ITEMS);
