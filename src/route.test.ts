@@ -844,7 +844,7 @@ describe('bot routing combination', () => {
     });
     const got = suggestions(r, on, [], [], () => true, { project: 'Acme' });
     // P(b-coord) = 0.2*0.5 + 0.8*0.85 = 0.78; P(own) = 0.8*0.1*0.9 = 0.072 (under RUNNER_UP).
-    expect(got[0]).toMatchObject({ kind: 'bot', key: 'bot:b-coord', p: expect.closeTo(0.78) });
+    expect(got[0]).toMatchObject({ kind: 'bot', key: 'suggest-bot:b-coord', p: expect.closeTo(0.78) });
     // Bot's own session c:bot is deduplicated and not listed again as send:c:bot.
     expect(got.some((x) => x.key === 'send:c:bot')).toBe(false);
     // Logging uses bare bot:<id> and alt-click logs open.
@@ -880,7 +880,7 @@ describe('bot routing combination', () => {
       standalone: 0.3,
     });
     const got = suggestions(r, on, [], [], () => true, { project: 'Acme' });
-    expect(got[0]).toMatchObject({ kind: 'bot', key: 'bot:b-rel', p: expect.closeTo(0.82) });
+    expect(got[0]).toMatchObject({ kind: 'bot', key: 'suggest-bot:b-rel', p: expect.closeTo(0.82) });
 
     // Duplicate pointing at a bot's active helper suggests the parent bot rather than poking the helper.
     const dupRoute = route({
@@ -895,11 +895,11 @@ describe('bot routing combination', () => {
       duplicate: { id: 'c:helper', p: 0.8 },
     });
     const dupGot = suggestions(dupRoute, on, [], [], () => true, { project: 'Acme' });
-    expect(dupGot.some((x) => x.kind === 'bot' && x.key === 'bot:b-coord')).toBe(true);
+    expect(dupGot.some((x) => x.kind === 'bot' && x.key === 'suggest-bot:b-coord')).toBe(true);
     expect(dupGot.some((x) => x.key === 'send:c:helper')).toBe(false);
   });
 
-  it('scopes bot-question promotion in All projects to the likeliest repo’s project', () => {
+  it('scopes bot-question promotion in All projects to the likeliest repo’s project while keeping watchers and cross-project defaults', () => {
     const r = route({
       action: 'start',
       actions: [['start', 0.9], ['send', 0.1]],
@@ -913,8 +913,42 @@ describe('bot routing combination', () => {
     const got = suggestions(r, on, [], [], () => true, { project: 'All projects' });
     // Blog's bot is NOT promoted from the bot question because the likeliest repo is in Acme,
     // and its filtered-out mass returns to standalone so Acme's start leads over a 10% Acme bot.
-    expect(got.some((x) => x.key === 'bot:b-blog')).toBe(false);
+    expect(got.some((x) => x.key === 'suggest-bot:b-blog')).toBe(false);
     expect(got[0]).toMatchObject({ kind: 'start', key: 'start:/acme/api', p: expect.closeTo(0.9 * 0.9 * 0.9) });
+
+    // A bot whose folder is in Infra but watches All projects (orchestrator) or is Acme's default_bot
+    // IS still promoted in All projects when the likeliest repo is in Acme.
+    const watchSess = session('c:watch', 'idle', {
+      bot: { id: 'b-watch', slug: 'watch', name: 'Watcher', emoji: '👀', n: 1, current: true },
+      orchestrator: { schedule: 's-watch', paused: false },
+    });
+    const infraLane = lane('/infra/ops', [watchSess], 'ops', { project: 'Infra', reuse: 'free' });
+    const watchBot = bot('b-watch', 'watch', 'Watcher', { session: 'c:watch', project: 'Infra' });
+    const crossDefault = bot('b-xdef', 'xdef', 'Infra Coord', { session: undefined, project: 'Infra' });
+    const crossBoard = fx.board({
+      projects: [{ name: 'Acme', lanes: 1, repos: [], defaultBot: 'b-xdef' }],
+      lanes: [acmeLane, infraLane],
+      bots: [watchBot, crossDefault, blogBot],
+    });
+    const watchGot = suggestions(
+      route({ action: 'start', actions: [['start', 0.9], ['send', 0.1]], sessions: [], noSession: 1, lanes: [{ id: '/acme/api', p: 0.9 }], repos: [{ id: 'Acme/api', p: 0.9 }], bots: [{ id: 'b-watch', p: 0.85 }], standalone: 0.15 }),
+      crossBoard,
+      [],
+      [],
+      () => true,
+      { project: 'All projects' },
+    );
+    expect(watchGot[0]).toMatchObject({ kind: 'bot', key: 'suggest-bot:b-watch' });
+
+    const defGot = suggestions(
+      route({ action: 'start', actions: [['start', 0.9], ['send', 0.1]], sessions: [], noSession: 1, lanes: [{ id: '/acme/api', p: 0.9 }], repos: [{ id: 'Acme/api', p: 0.9 }], bots: [{ id: 'b-xdef', p: 0.85 }], standalone: 0.15 }),
+      crossBoard,
+      [],
+      [],
+      () => true,
+      { project: 'All projects' },
+    );
+    expect(defGot[0]).toMatchObject({ kind: 'bot', key: 'suggest-bot:b-xdef' });
   });
 });
 

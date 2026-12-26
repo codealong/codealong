@@ -6,8 +6,8 @@
 import { agoPhrase } from './format';
 import { homeOf, sessionWhy, stuckMidTurn, waitsOnYou } from './lanes';
 import { ALL_PROJECTS, repoWorktrees, startLaneIn } from './quick';
-import { availableBots, bareBotId, botDevice, botRowWhy, botSession } from './quickBots';
-import { replyUnavailable, shortOf } from './devices';
+import { availableBots, bareBotId, botDevice, botInProject, botRowWhy, botSession, canSendBot } from './quickBots';
+import { shortOf } from './devices';
 import { JOIN_AT, joinsWork, newWorkIn } from './reusable';
 import { agentId, autoPick, pickFromGroup, startChoice, startDoes, startTitleWords, startWhereWords, type AgentOption, type AutoPick, type ChosenStart, type ModelOption, type StartPicks } from './start';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, TeammatePick, Usage } from './types';
@@ -246,24 +246,6 @@ function isBotSessionId(id: string): boolean {
   return own.startsWith('bot:');
 }
 
-/** Whether a bot can accept messages from this window (local, or an online linked Mac with
- *  delegation and remote control enabled). */
-function botAcceptsSends(bot: Pick<BotItem, 'id'>, devices: DevicesView | null | undefined): boolean {
-  const short = shortOf(bot.id);
-  if (!short) return true;
-  const dev = botDevice(bot, devices);
-  return !!dev && !replyUnavailable(dev, true);
-}
-
-/** Whether `bot` may be promoted from the `bot` choice question under `project`: in `All projects`,
- *  only bots belonging to the likeliest repo's project (or all-projects orchestrators) promote. */
-function botMatchesScope(bot: BotItem, session: Session | null, project: string | undefined, topRepoProject: string | null): boolean {
-  if (project !== ALL_PROJECTS || !topRepoProject) return true;
-  if (bot.project) return bot.project.toLowerCase() === topRepoProject.toLowerCase();
-  if (session?.orchestrator) return !session.orchestrator.project || session.orchestrator.project.toLowerCase() === topRepoProject.toLowerCase();
-  return true;
-}
-
 /** Finds the sendable parent bot of a helper session `s`, when `s` helps one of `bots`. */
 function helperParentBot(s: Session, bots: readonly BotItem[], allLanes: Lane[], devices: DevicesView | null | undefined): (Suggestion & { kind: 'bot' }) | null {
   if (!s.helper || s.helper.yours || !s.helper.parent) return null;
@@ -274,11 +256,11 @@ function helperParentBot(s: Session, bots: readonly BotItem[], allLanes: Lane[],
     const hit = isBotSessionId(at)
       ? bots.find((b) => bareBotId(b.id) === bareBotId(at!))
       : bots.find((b) => b.session === at || b.past.some((p) => p.key === at));
-    if (hit) return { kind: 'bot', key: `bot:${bareBotId(hit.id)}`, bot: hit, session: botSession(hit, allLanes), device: botDevice(hit, devices), p: 0 };
+    if (hit) return { kind: 'bot', key: `suggest-bot:${bareBotId(hit.id)}`, bot: hit, session: botSession(hit, allLanes), device: botDevice(hit, devices), p: 0 };
     const parent: Session | undefined = homeOf(allLanes, at)?.session;
     if (parent?.bot) {
       const byId = bots.find((b) => bareBotId(b.id) === bareBotId(parent.bot!.id));
-      if (byId) return { kind: 'bot', key: `bot:${bareBotId(byId.id)}`, bot: byId, session: botSession(byId, allLanes), device: botDevice(byId, devices), p: 0 };
+      if (byId) return { kind: 'bot', key: `suggest-bot:${bareBotId(byId.id)}`, bot: byId, session: botSession(byId, allLanes), device: botDevice(byId, devices), p: 0 };
     }
     at = parent?.helper?.parent ?? null;
   }
@@ -299,7 +281,7 @@ function scoreBots(
   const hasBotQ = (route.bots?.length ?? 0) > 0;
   const hasStandInHit = route.sessions.some((s) => isBotSessionId(s.id));
   const devices = ctx?.devices;
-  const sendableBots = availableBots(board, devices).filter((b) => botAcceptsSends(b, devices));
+  const sendableBots = availableBots(board, devices).filter((b) => canSendBot(b, devices));
   if (route.action === 'find' || (!hasBotQ && !hasStandInHit) || sendableBots.length === 0) {
     return { bots: [], standalone: 1, covered: new Set(), sendableBots };
   }
@@ -307,6 +289,9 @@ function scoreBots(
   const pSend = prob('send');
   const pStart = prob('start');
   const rawStandalone = hasBotQ ? (route.standalone ?? 1) : 1;
+  const topDefaultRaw = topRepoProject ? board.projects.find((p) => p.name.toLowerCase() === topRepoProject.toLowerCase())?.defaultBot : null;
+  const topDefaultBare = topDefaultRaw ? bareBotId(topDefaultRaw) : null;
+  const scopeByTopRepo = ctx?.project === ALL_PROJECTS && !!topRepoProject;
   const bots: (Suggestion & { kind: 'bot' })[] = [];
   const covered = new Set<string>();
   const keptBotIds = new Set<string>();
@@ -315,12 +300,12 @@ function scoreBots(
     const found = botSession(bot, allLanes);
     const pSession = route.sessions.reduce((sum, s) => sum + ((found && s.id === found.session.key) || (isBotSessionId(s.id) && bareBotId(s.id) === bare) ? s.p : 0), 0);
     const rawBotQ = route.bots?.find((x) => bareBotId(x.id) === bare)?.p ?? 0;
-    const inScope = botMatchesScope(bot, found?.session ?? null, ctx?.project, topRepoProject);
+    const inScope = !scopeByTopRepo || botInProject(bot, topRepoProject, topDefaultBare, found);
     const pBotQ = inScope ? rawBotQ : 0;
     if (inScope && rawBotQ > 0) keptBotIds.add(bare);
     const p = Math.min(1, pSend * pSession + pStart * pBotQ);
     if (p >= MORE_AT) {
-      bots.push({ kind: 'bot', key: `bot:${bare}`, bot, session: found, device: botDevice(bot, devices), p });
+      bots.push({ kind: 'bot', key: `suggest-bot:${bare}`, bot, session: found, device: botDevice(bot, devices), p });
       if (found) covered.add(found.session.key);
     }
   }

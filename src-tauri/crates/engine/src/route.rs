@@ -705,16 +705,17 @@ fn session_helps_item(board: &Board, elsewhere: &[Lane], item: &crate::bots::Ite
     false
 }
 
-/// Collects live/recent non-archived helper sessions belonging to any of `bots`, returning
-/// `(lane, session, parent_bot_id)` sorted live first, then most recently active.
+/// Collects live/recent non-archived local helper sessions belonging to any of `bots`, returning
+/// `(lane, session, parent_bot_id)` sorted live first, then most recently active. Helper matching
+/// is local only because `kept_elsewhere` keeps remote lanes free of helpers (though a local
+/// helper working for a linked bot is still matched via its `@<device>:bot:<id>` parent).
 fn collect_bot_helpers<'a>(board: &'a Board, elsewhere: &'a [Lane], bots: &[(&'a crate::bots::Item, bool)], now: i64) -> Vec<(&'a Lane, &'a Session, String)> {
     if bots.is_empty() {
         return Vec::new();
     }
     let mut out: Vec<(&Lane, &Session, String)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
-    let all_lanes = board.lanes.iter().chain(elsewhere.iter().filter(|l| connected(l)));
-    for lane in all_lanes {
+    for lane in &board.lanes {
         for s in &lane.sessions {
             if s.visitor.is_some() || s.archived || s.headless || !s.helps_an_agent() || !lately(s, now) {
                 continue;
@@ -730,6 +731,26 @@ fn collect_bot_helpers<'a>(board: &'a Board, elsewhere: &'a [Lane], bots: &[(&'a
     out.sort_by(|a, b| b.1.live.cmp(&a.1.live).then(b.1.last_activity.cmp(&a.1.last_activity)).then(a.1.key.cmp(&b.1.key)));
     out.truncate(MAX_BOT_HELPERS);
     out
+}
+
+/// Whether a local bot's persisted `status.json` line may be sent to `decider`: authorized by the
+/// session that wrote it (`st.session`), never for a status written on another machine
+/// (`@<device>:`), using `of_session` when that writer is on the board and `for_session_anywhere`
+/// when it has already left the board so a watched All-projects or boundary-restricted session's
+/// status cannot leak after archival or a bot move.
+fn bot_status_allowed(board: &Board, item: &crate::bots::Item, cfg: Option<&crate::config::Config>, decider: Option<&crate::decisions::Decider>) -> bool {
+    let Some(st) = item.status.as_ref() else { return false };
+    let writer = st.session.trim();
+    if writer.is_empty() || crate::peerfeed::split_remote(writer).is_some() {
+        return false;
+    }
+    let Some(cfg) = cfg else { return true };
+    let Some(decider) = decider else { return false };
+    if let Some((lane, s)) = crate::decisions::own_row(&board.lanes, writer) {
+        return decider.carries(crate::decisions::of_session(cfg, &board.lanes, lane, s).as_ref());
+    }
+    let account = crate::boundary::account_of_key(writer).unwrap_or(item.bot.account.as_str());
+    decider.carries(crate::decisions::for_session_anywhere(cfg, account).as_ref())
 }
 
 /// Pre-authorized description and local-text permission for a bot item (`takes`, or boundary-
@@ -805,7 +826,7 @@ fn bot_question(
         if let Some(wf) = what_for {
             card.insert("what the bot is for".into(), json!(wf));
         }
-        if text_allowed {
+        if text_allowed && bot_status_allowed(board, item, cfg, decider) {
             if let Some(line) = item.status.as_ref().map(|s| s.line.trim()).filter(|l| !l.is_empty()) {
                 card.insert("current status".into(), json!(clip(&line.replace('`', ""))));
             }
@@ -2220,5 +2241,38 @@ mod tests {
         assert!(plain.body["questions"].get("bot").is_none());
         let plain_r = read(&plain, &answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0), 10).unwrap();
         assert!(plain_r.bots.is_empty() && (plain_r.standalone - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bot_status_in_bot_question_is_authorized_by_its_writer_session() {
+        let mut b = board();
+        // Stand-in local bot whose status.json was written by an earlier local session that has left the board.
+        let archived_writer = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-watch".into(), slug: "watch".into(), name: "Watcher".into(), account: "claude".into(), folder: "/p/api".into(), takes: "Watches projects.".into(), ..Default::default() },
+            session: None,
+            project: Some("Acme".into()),
+            status: Some(codealong_peer::bots::BotStatusLine { line: "SECRET WATCH STATUS".into(), at: NOW, session: "claude:claude:gone".into() }),
+            ..Default::default()
+        };
+        // Local stand-in bot moved from another Mac: status writer carries `@mini:`.
+        let moved_writer = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-moved".into(), slug: "moved".into(), name: "Moved".into(), account: "claude".into(), folder: "/p/api".into(), takes: "Moved bot.".into(), ..Default::default() },
+            session: None,
+            project: Some("Acme".into()),
+            status: Some(codealong_peer::bots::BotStatusLine { line: "REMOTE WRITTEN STATUS".into(), at: NOW, session: "@mini:claude:claude:old".into() }),
+            ..Default::default()
+        };
+        b.bots = vec![archived_writer, moved_writer];
+
+        // Another project has `decisions = "none"`, so `for_session_anywhere` refuses the archived writer.
+        let mut cfg = crate::config::Config::default();
+        cfg.projects.push(crate::config::ProjectCfg { name: "Secret".into(), decisions: Some("none".into()), ..Default::default() });
+        let jev = crate::decisions::for_project(&cfg, Some("Acme")).unwrap();
+        let req = request_with_elsewhere(&b, &[], &[], &[], Some(&cfg), Some(&jev), "Acme", "tweak api", &[], "m", NOW).unwrap();
+        let bq = &req.body["questions"]["bot"]["criteria"];
+        assert!(bq["b1"].get("current status").is_none(), "archived writer under restricted project must not leak: {}", bq["b1"]);
+        assert!(bq["b2"].get("current status").is_none(), "remote-written status after move must never be sent: {}", bq["b2"]);
+        assert!(!req.body.to_string().contains("SECRET WATCH STATUS"));
+        assert!(!req.body.to_string().contains("REMOTE WRITTEN STATUS"));
     }
 }

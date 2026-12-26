@@ -256,6 +256,31 @@ describe('quickBots', () => {
     expect(findStandInBots(board, null, [l], 'Acme', 'bot:release').map((r) => r.bot.id)).toEqual(['b-rel']);
     expect(findStandInBots(board, null, [l], 'Acme', 'changelogs').map((r) => r.bot.id)).toEqual(['b-rel']);
     expect(findStandInBots(board, null, [l], 'Acme', 'security')).toEqual([]);
+
+    // When the same stand-in bot is both suggested by Jev (`suggest-bot:...`) and matched in search
+    // (`bot:...`), the two rows keep distinct keys so clicking the search row opens rather than sends.
+    const foundRows = findStandInBots(board, null, [l], 'Acme', 'release');
+    const suggestRow: SuggestRow = { kind: 'suggest', key: 'suggest-bot:b-rel', group: 'suggested', s: { kind: 'bot', key: 'suggest-bot:b-rel', bot: standIn, session: null, device: null, p: 0.8 } };
+    const composed = composePromptRows({
+      defaultBot: null,
+      promptLike: true,
+      improveShots: 0,
+      suggested: [suggestRow],
+      asSearch: false,
+      allLanes: [l],
+      devices: null,
+      sendToRow: [],
+      sendToIn: null,
+      ranked: [],
+      standInBots: foundRows,
+      showAll: false,
+      foundLimit: 6,
+      moreRow: [],
+      foundTodos: [],
+      foundPrs: [],
+    });
+    expect(composed.rows.map((r) => r.key)).toEqual(['suggest-bot:b-rel', 'bot:b-rel']);
+    expect(new Set(composed.rows.map((r) => r.key)).size).toBe(composed.rows.length);
   });
 
   it('builds Default bot picker options storing bare ids and preserving offline ids', () => {

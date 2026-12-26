@@ -179,14 +179,20 @@ export function handOffRow(bot: BotItem, lanes: readonly Lane[], devices: Device
   };
 }
 
-/** Whether `bot` belongs to `project` (matching its worktree project, watching that project as an
- *  orchestrator, or named as its default bot). */
-function botInProject(bot: BotItem, project: string, defaultBotBare: string | null, session: Session | null): boolean {
+/** Whether `bot` belongs to `project` (matching its worktree project, its current session's
+ *  project, watching that project or All projects as an orchestrator, or named as its default bot). */
+export function botInProject(
+  bot: BotItem,
+  project: string,
+  defaultBotBare: string | null,
+  found: { lane: Lane; session: Session } | null,
+): boolean {
   if (project === ALL_PROJECTS) return true;
   if (defaultBotBare && bareBotId(bot.id) === defaultBotBare) return true;
   if (bot.project && bot.project.toLowerCase() === project.toLowerCase()) return true;
-  if (session?.orchestrator) {
-    const scope = session.orchestrator.project;
+  if (found?.lane && !found.lane.startsChats && found.lane.project.toLowerCase() === project.toLowerCase()) return true;
+  if (found?.session.orchestrator) {
+    const scope = found.session.orchestrator.project;
     return !scope || scope.toLowerCase() === project.toLowerCase();
   }
   return false;
@@ -219,7 +225,7 @@ export function sendBotTargets(
     .map((bot) => {
       const found = botSession(bot, lanes);
       const device = botDevice(bot, devices);
-      const inProj = botInProject(bot, project, defaultBare, found?.session ?? null);
+      const inProj = botInProject(bot, project, defaultBare, found);
       return { bot, found, device, inProj, isDefault: !!defaultBare && bareBotId(bot.id) === defaultBare };
     })
     .filter(({ bot, found, device, inProj }) => {
