@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { createPortal } from 'react-dom';
 import { dragToDesktop, onDesktopDragAway, onDesktopDragEnd } from '../api';
 import type { DesktopPinned } from '../types';
+import { noteDrop } from './ListGlide';
 import { cx, Icon } from './primitives';
 import { chordMod } from '../platform';
 
@@ -279,6 +280,7 @@ export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOp
       };
       window.addEventListener('click', swallow, true);
       window.setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+      noteDrop();
       if (zone.at === 'order') opts.current.onPlace?.(d.key, zone.index);
       else if (zone.at === 'target') opts.current.onDrop?.(d.key, zone.target);
       else if (zone.at === 'list' && d.inOrder) opts.current.onLeave?.(d.key);
