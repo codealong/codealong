@@ -662,15 +662,6 @@ fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[Que
     })
 }
 
-/// Reconciles pending non-hosted queued messages for `(bot, key)` against real transcript `items`:
-/// - Prompts already claimed by messages still `awaiting` a reply (`awaiting(&log)`) are excluded
-///   first so a queued duplicate cannot steal an unanswered turn's prompt, while already-answered
-///   historical `Kind::You` entries never steal a repeated message in a later turn.
-/// - A queued entry matched by an unclaimed non-withdrawn prompt in `items` is confirmed delivered,
-///   returned as a `Kind::You` entry at `p.at`, and removed from `queued.json`.
-/// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
-///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
-#[allow(clippy::too_many_arguments)]
 /// The first of `prompts` not `used` yet that came from `from` on with `text` whole (`holds`),
 /// which is then used.
 fn taken_prompt<'a>(prompts: &[&'a Item], used: &mut HashSet<usize>, from: i64, text: &str) -> Option<&'a Item> {
@@ -697,6 +688,15 @@ fn taken_from_queue(support: &Path, bot: &str, key: &str, items: &[Item], logged
     queued.into_iter().filter_map(|q| taken_prompt(&prompts, &mut used, q.at - SLACK_MS, &q.text).map(|p| (p.at, q.text))).collect()
 }
 
+/// Reconciles pending non-hosted queued messages for `(bot, key)` against real transcript `items`:
+/// - Prompts already claimed by messages still `awaiting` a reply (`awaiting(&log)`) are excluded
+///   first so a queued duplicate cannot steal an unanswered turn's prompt, while already-answered
+///   historical `Kind::You` entries never steal a repeated message in a later turn.
+/// - A queued entry matched by an unclaimed non-withdrawn prompt in `items` is confirmed delivered,
+///   returned as a `Kind::You` entry at `p.at`, and removed from `queued.json`.
+/// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
+///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
+#[allow(clippy::too_many_arguments)]
 fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_you: &[(i64, String)], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
     if !queued_path_in(support, bot).exists() {
         return Vec::new();
