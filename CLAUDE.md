@@ -281,8 +281,9 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
     server, `gh` or curl goes through `app_commands.rs`'s `blocking`.
 - What goes between devices is codealong-peer (`src-tauri/peer/`; its `lib.rs` says what each
   module holds). A new field on a session or a lane:
-  - goes in `peer/types/src/model.rs` (`Session::new`) or `lane.rs` (`Lane::new`),
-    which everything that builds one starts from (tests through `peer/types/src/fixtures.rs`);
+  - goes in `peer/types/src/model.rs` or, on a lane, `lane.rs` beside it, with its neutral value in
+    `Session::new` or `Lane::new`, which everything that builds one starts from (tests through
+    `peer/types/src/fixtures.rs`);
   - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again.
 
   The windows' wire types, IPC command manifests and harness capabilities are generated directly

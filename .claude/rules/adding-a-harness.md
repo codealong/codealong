@@ -156,7 +156,7 @@ lists, a subject each). Adding one:
    - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session
      emblems (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image
      generation in a run that keeps no record or is hidden as a side conversation is
-     (Antigravity's `agy -p`); `Caps::draws` and `src/harness.ts` `draws` both derive from
+     (Antigravity's `agy -p`); `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from
      `pictures` and its `draws_on` via `HARNESS_CAPS`, `DrawsOn::None` where it has none;
    - `MovesAccounts`, an adapter's to have or not (`moves_accounts`), for Move to and a session
      stopped at its account's limit (start.rs, handoff.rs, limits.rs): `move_to`,
