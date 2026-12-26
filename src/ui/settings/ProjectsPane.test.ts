@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectCfg } from '../../types';
 import { projectOf, type ProjectDraft } from './ProjectsPane';
 
-const draft: ProjectDraft = { original: 'Northwind', name: ' Northwind ', repos: ['github.com/northwind/*'], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '', archiveTarget: '' };
+const draft: ProjectDraft = { original: 'Northwind', name: ' Northwind ', repos: ['github.com/northwind/*'], folders: [], chromeProfile: '', group: '', defaultBot: '', routingPrompt: '', decisions: '', archiveTarget: '' };
 
 describe('projectOf', () => {
   it('saves the chosen icon and restores automatic icons when cleared', () => {

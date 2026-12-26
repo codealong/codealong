@@ -1156,7 +1156,7 @@ impl ProjectPicture {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ProjectCfg {
     pub name: String,
     /// Repo patterns such as `github.com/acme/*`, or exact `github.com/owner/name`.
@@ -1176,6 +1176,11 @@ pub struct ProjectCfg {
     /// schedule's run, a review, a meeting's session. None is `[routing] auto`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Bare id of the bot that coordinates work in this project (for example `b-abc12345`),
+    /// resolved dynamically across this Mac and connected linked Macs so moving the bot keeps
+    /// working. Used as the quick panel's default hand-off target and for Improve Codealong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_bot: Option<String>,
     /// The decision model that may read what's said in this project (decisions.rs `for_project`):
     /// a name from `[[decisions.models]]`, or `none`. None is `[decisions] default`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]

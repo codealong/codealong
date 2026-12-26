@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { noteRoute, routeQuick } from '../api';
 import { deviceOf, replyUnavailable } from '../devices';
+import { bareBotId } from '../quickBots';
 import { suggestRows, type Row } from '../quickRows';
 import { errorText } from '../report';
 import { alreadyOnWords, duplicateOf, routeChoice, routeDone, sameStart, startAgentOf, suggestionWords, toSessionSuggestion, worthRouting, type StartFacts, type Suggestion } from '../route';
@@ -186,7 +187,12 @@ export function useQuickRouting(args: QuickRoutingArgs) {
    *  menu's items that take what's typed are noted as they run (`rowMenu`). */
   const noteRow = (row: Row, alt: boolean) => {
     if (row.kind === 'suggest') noteDone(logged(routeDone(row.s, alt), row.s), 'suggested');
-    else if (row.kind === 'session') noteDone(row.group === 'sendto' ? routeDone(toSessionSuggestion(row.lane, row.session, 0), alt) : { kind: 'open', target: row.session.key }, row.group === 'sendto' ? 'send-to' : 'found');
+    else if (row.kind === 'bot') {
+      const target = `bot:${bareBotId(row.bot.id)}`;
+      const via: RouteNote['via'] = row.group === 'handoff' ? 'suggested' : row.group === 'bots' ? 'send-to' : 'found';
+      const kind = row.group === 'found' || alt ? 'open' : 'send';
+      noteDone({ kind, target }, via);
+    } else if (row.kind === 'session') noteDone(row.group === 'sendto' ? routeDone(toSessionSuggestion(row.lane, row.session, 0), alt) : { kind: 'open', target: row.session.key }, row.group === 'sendto' ? 'send-to' : 'found');
     else if (row.kind === 'todo' || row.kind === 'pr' || row.kind === 'review') noteDone({ kind: 'other', target: null }, 'found');
   };
 

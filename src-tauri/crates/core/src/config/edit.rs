@@ -1093,6 +1093,9 @@ fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
             if let Some(d) = p.default.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
                 t["default"] = Item::Value(Value::from(d));
             }
+            if let Some(b) = p.default_bot.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                t["default_bot"] = Item::Value(Value::from(b));
+            }
             if let Some(d) = p.decisions.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
                 t["decisions"] = Item::Value(Value::from(d));
             }
@@ -1131,7 +1134,7 @@ pub fn with_folder(text: &str, folder: &str, project: Option<&str>) -> Result<(S
     match cfg.projects.iter_mut().find(|p| p.name.trim() == name) {
         Some(p) => p.folders.push(folder.to_string()),
         None if project.is_some() => return Err(anyhow!("There's no project named {name} any more.")),
-        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None }),
+        None => cfg.projects.push(ProjectCfg { name: name.clone(), folders: vec![folder.to_string()], ..Default::default() }),
     }
     check_projects(&cfg.projects).map_err(anyhow::Error::msg)?;
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before adding a folder")?;

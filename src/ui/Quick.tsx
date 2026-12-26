@@ -117,17 +117,18 @@ import { useViewKeys } from '../mainKeys';
 import { useStartChoice, useStartPicks } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
-import { useQuickArchived, withArchivedSendCount } from '../useArchivedSessions';
+import { useQuickArchived } from '../useArchivedSessions';
 import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
 import { useRemoteOptions } from '../useRemoteOptions';
 import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, startRowWords, TodoStrip } from './QuickBits';
 import { GroupLabel, GroupNotes, QuickRow, SuggestedStandIn, type RowsShown } from './QuickRows';
-import { COMPOSE, deskPin, deskTitle, rowSections, type MoreRow, type Row, type SendToRow } from '../quickRows';
+import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, rowSections } from '../quickRows';
 import { QuickBar } from './QuickBar';
 import { QuickInput } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
+import { useQuickBots } from './useQuickBots';
 import { useQuickDictation } from './useQuickDictation';
 import { useQuickImprove } from './useQuickImprove';
 import { useQuickListen } from './useQuickListen';
@@ -525,7 +526,7 @@ export function Quick() {
   const showAll = allFor === query;
   const foundTodos = useMemo(() => (board && searching ? findTodos(board, current, query) : []), [board, current, query, searching]);
   const foundPrs = useMemo(() => (board && searching ? findPrs(board, current, query) : []), [board, current, query, searching]);
-  const sendable = useMemo(() => {
+  const sendableSessions = useMemo(() => {
     if (!board || inSendTo || !worthRouting(query)) return 0;
     const live = sendTargets(board, current, '', [], now, undefined, 'without', 0).count;
     return live + (withArchived ? Math.max(sendTargets(board, current, '', [], now, undefined, 'only', 0).count, quickArchived.sendableExtra) : 0);
@@ -638,22 +639,40 @@ export function Quick() {
   const ranked = rankedBy(foundSessions, route ?? lastRoute);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const asSearch = (route ?? lastRoute)?.action === 'find';
-  const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: routeFor && !asSearch ? 'suggested' : 'found', count: sendable }] : [];
-  const sendToIn = sendToRow[0]?.group ?? null;
-  const jevPicks = (route ?? lastRoute)?.sessions;
-  const sendList = useMemo(() => {
-    if (!searchBoard || !inSendTo) return null;
-    const base = sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, archivedMode);
-    return withArchivedSendCount(base, withArchived && quickArchived.extraCount > 0 ? sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, 'without', 0).count : 0, quickArchived.extraCount, withArchived);
-  }, [searchBoard, current, inSendTo, sendTo, jevPicks, said, archivedMode, now, withArchived, quickArchived.extraCount]);
-  const listed: Row[] = inSendTo
-    ? (sendList?.rows ?? [])
-    : slash
-      ? skillsListed
-      : query
-        ? [...suggested, ...(sendToIn === 'suggested' ? sendToRow : []), ...(showAll ? ranked : ranked.slice(0, FOUND_SESSIONS)), ...moreRow, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs]
-        : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
-  const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo });
+  const { foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
+    board,
+    searchBoard,
+    devicesOn,
+    deviceLanes: quickArchived.deviceLanes,
+    current,
+    improve: !!improve,
+    improveShots: shots.length,
+    query,
+    attachedCount: attached.length,
+    todo: !!todo,
+    slash,
+    listen,
+    searching,
+    inSendTo,
+    sendTo,
+    jevPicks: (route ?? lastRoute)?.sessions,
+    said,
+    archivedMode,
+    withArchived,
+    extraCount: quickArchived.extraCount,
+    now,
+    suggested,
+    asSearch,
+    routeFor,
+    ranked,
+    showAll,
+    moreRow,
+    foundTodos,
+    foundPrs,
+    sendableSessions,
+  });
+  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : hasPromptInput ? promptList.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
+  const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo, hasHandOff: !!promptList.handOffKey && hasPromptInput });
   const rows: Row[] = sections.flatMap((s) => s.rows);
   const toggleArchived = () => {
     if (!withArchived) setAllFor(query);
@@ -677,8 +696,8 @@ export function Quick() {
   useEffect(() => {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
-  const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE) ?? keys[0]) : keys[0];
-  const active = activeKey && keys.includes(activeKey) ? activeKey : (startLeads || (query && startPicks.appName)) && !inSendTo ? COMPOSE : firstFound;
+  const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE && k !== promptList.handOffKey) ?? keys[0]) : keys[0];
+  const active = activeKey && keys.includes(activeKey) ? activeKey : !promptList.handOffLeads && (startLeads || (query && startPicks.appName)) && !inSendTo ? COMPOSE : firstFound;
 
   // A scroll of yours stands until the list starts afresh or the keys pick a row (`move`): a row the
   // pointer picked leaving the list as it changed took the list back up to the row that leads.
@@ -705,27 +724,7 @@ export function Quick() {
     if (!holdsPromptNow.current) void hideQuick();
   });
 
-  const {
-    reopen,
-    openSession,
-    openHere,
-    revealSession,
-    suggest,
-    showSession,
-    answerIn,
-    inWaiting,
-    answerSession,
-    prepareTodo,
-    revealTodo,
-    openLink,
-    openPr,
-    revealPr,
-    showPr,
-    barActions,
-    start,
-    send,
-    saveTodo,
-  } = useQuickActions({
+  const { reopen, openSession, openHere, revealSession, revealBot, showBot, suggest, showSession, answerIn, inWaiting, answerSession, prepareTodo, revealTodo, openLink, openPr, revealPr, showPr, barActions, start, send, sendBot, saveTodo } = useQuickActions({
     board,
     input,
     shownNow,
@@ -834,6 +833,7 @@ export function Quick() {
     openHere,
     openSession,
     revealSession,
+    revealBot,
     showSession,
     answerSession,
     answerIn,
@@ -846,6 +846,7 @@ export function Quick() {
     startsTree,
     start,
     send,
+    sendBot,
     saveTodo,
     noteDone,
   });
@@ -879,6 +880,10 @@ export function Quick() {
     if (row) noteRow(row, alt);
     if (!row) {
       if (!inSendTo) start(undefined, alt);
+    } else if (row.kind === 'bot') {
+      if (row.group === 'found') showBot(row.bot);
+      else if (alt) revealBot(row.bot);
+      else sendBot(row.bot, row.session?.session ?? null);
     } else if (row.kind === 'suggest') suggest(row.s, alt);
     else if (row.kind === 'sendto') openSendTo();
     else if (row.kind === 'todo') (alt ? revealTodo : openTodo)(row);
@@ -971,7 +976,7 @@ export function Quick() {
   /* ---- Render ---- */
 
   const projectSections: PickerSection[] = projectMenu(projects, counts, board?.chatShortcut);
-  const foundNothing = searching && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto');
+  const foundNothing = searching && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
   const rowsShown: RowsShown = { active, numbered, now, route, lastRoute, suggested, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
   const nothingWaits = listing && !!attention && attention.counts.top + attention.counts.firstReviews + attention.counts.needs + attention.counts.reviews + attention.counts.merges + attention.counts.unread === 0;
@@ -979,7 +984,7 @@ export function Quick() {
     if (g === 'ready') return readyList?.count ?? shownCount;
     if (g === 'recent') return recent?.count ?? shownCount;
     if (g === 'top' || g === 'firstReviews' || g === 'needs' || g === 'reviews' || g === 'merges' || g === 'unread' || g === 'working') return attention?.counts[g] ?? shownCount;
-    if (g === 'found') return foundSessions.length;
+    if (g === 'found') return foundSessions.length + foundStandInBots.length;
     if (g === 'sendto') return sendList?.count ?? shownCount;
     return shownCount;
   };

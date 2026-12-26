@@ -5,7 +5,7 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import type { PrTab } from '../agentReview';
-import { sendTargetAhead, startedAhead } from '../ahead';
+import { sendBotAhead, sendTargetAhead, startedAhead } from '../ahead';
 import { hideQuick, keepStartPlace, openUrl, showMain, showQuick, showWaiting, startFromQuick, tellOpener, todoOp } from '../api';
 import { floatingLanes } from '../devices';
 import { sessionHomes } from '../lanes';
@@ -17,7 +17,7 @@ import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
 import { keepPlaceFailed, newSessionPlaces, onModelWords, ownModels, startDoes, startingLabel, startsOnFirstSend, withChosen, worktreeMaker, type ChosenStart, type ModelOption } from '../start';
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
-import type { Attachment, Board, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
+import type { Attachment, Board, BotItem, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
 import type { useStartPicks } from '../useStartChoice';
 import { useAppStart } from './startInApp';
@@ -192,6 +192,18 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     void showMain({ kind: 'session', laneId: l.id, key: session.key, find });
   };
 
+  const revealBot = (bot: BotItem) => {
+    void hideQuick();
+    void showMain({ kind: 'bot', id: bot.id });
+  };
+
+  const showBot = (bot: BotItem) => {
+    clearPrompt();
+    setActiveKey(null);
+    setError(null);
+    revealBot(bot);
+  };
+
   /** A teammate's session that may already be what's typed, shown in the main window. What's typed
    *  stays, to start once you've looked. */
   const lookAt = (t: TeammatePick) => {
@@ -356,8 +368,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       });
   };
 
-  /** Sends what's typed to a session that's already going. */
-  const send = (session: Session) => {
+  /** Delivers what's typed (plus attachments and Improve screenshots) to a session or bot. */
+  const deliver = (label: string, run: (prompt: string) => Promise<{ message: string }>) => {
     const words = textNow.current;
     const keptAttached = attachedNow.current;
     const full = withAttachments(words, keptAttached);
@@ -370,9 +382,9 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     setImprove(null);
     setActiveKey(null);
     setError(null);
-    void tellOpener(to, { phase: 'begin', id, label: `Sending to ${session.title}…` });
+    void tellOpener(to, { phase: 'begin', id, label });
     void hideQuick();
-    sendTargetAhead(session, prompt, { toDraft: false })
+    run(prompt)
       .then((sent) => tellOpener(to, { phase: 'end', id, key: null, message: sent.message }))
       .catch((e: unknown) => {
         void tellOpener(to, { phase: 'end', id, key: null, message: null });
@@ -384,6 +396,12 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
         });
       });
   };
+
+  /** Sends what's typed to a session that's already going. */
+  const send = (session: Session) => deliver(`Sending to ${session.title}…`, (prompt) => sendTargetAhead(session, prompt, { toDraft: false }));
+
+  /** Sends what's typed (including Improve Codealong screenshots) to a bot, local or linked. */
+  const sendBot = (bot: BotItem, session: Session | null = null) => deliver(`Sending to ${bot.name}…`, (prompt) => sendBotAhead(bot.id, session, prompt, { toDraft: false }));
 
   /** Keeps what's typed as a todo, linked to the worktree. */
   const saveTodo = (whereLane: Lane) => {
@@ -421,6 +439,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     openSession,
     openHere,
     revealSession,
+    revealBot,
+    showBot,
     suggest,
     showSession,
     answerIn,
@@ -434,6 +454,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     showPr,
     start,
     send,
+    sendBot,
     saveTodo,
   };
 }

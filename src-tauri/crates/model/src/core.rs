@@ -45,6 +45,10 @@ pub struct ProjectSummary {
     pub repos: Vec<RepoSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
+    /// Bare id of this project's default coordinator bot (`ProjectCfg::default_bot`), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub default_bot: Option<String>,
 }
 
 /// A kept picture, or the cached GitHub organization avatar as a data URL.

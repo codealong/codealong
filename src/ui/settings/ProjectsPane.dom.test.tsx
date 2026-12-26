@@ -2,8 +2,48 @@
 import { expect, it } from 'vitest';
 import { act, engine, settle } from '../../testing/dom';
 import { createRoot } from 'react-dom/client';
-import type { Config } from '../../types';
+import type { BotItem, Config } from '../../types';
 import { ProjectsPane } from './ProjectsPane';
+
+it('selects, displays, preserves offline ids, and clears a project default bot', async () => {
+  const node = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(node);
+  const saved: Config[] = [];
+  const bots = [{ id: '@mini:b-coord', name: 'Coordinator', archivedAt: null }] as unknown as BotItem[];
+  const first = { projects: [{ name: 'Northwind', folders: [], repos: [], default_bot: 'b-offline' }], decisions: { models: [] } } as unknown as Config;
+  const render = (cfg: Config) => act(() => root.render(
+    <ProjectsPane cfg={cfg} lanes={[]} chromeProfiles={[]} bots={bots} disabled={false} adding={false} onSave={async (next) => { saved.push(next); return true; }} />,
+  ));
+  const click = (label: string) => act(() => [...node.querySelectorAll('button')].find((b) => b.textContent === label)!.click());
+  try {
+    render(first);
+    expect(node.textContent).toContain('Default bot');
+    expect(node.textContent).toContain('b-offline (offline or missing)');
+    click('Edit');
+    // Saving without changing Default bot preserves the offline bare id.
+    click('Save');
+    await settle();
+    expect(saved[0].projects[0].default_bot).toBe('b-offline');
+
+    // Picking a linked bot stores its bare id (`b-coord`).
+    render(saved[0]);
+    click('Edit');
+    const selects = [...node.querySelectorAll('select')];
+    const botSelect = selects.find((s) => [...s.options].some((o) => o.value === 'b-coord'))!;
+    act(() => {
+      botSelect.value = 'b-coord';
+      botSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click('Save');
+    await settle();
+    expect(saved[1].projects[0].default_bot).toBe('b-coord');
+    render(saved[1]);
+    expect(node.textContent).toContain('Coordinator');
+  } finally {
+    act(() => root.unmount());
+    node.remove();
+  }
+});
 
 it('previews a chosen project picture, saves the text color choice and lets the user go back to automatic', async () => {
   const node = document.body.appendChild(document.createElement('div'));

@@ -799,7 +799,7 @@ mod tests {
         for name in ["stuck", "late", "plain"] {
             git(&main, &["worktree", "add", "-q", &path(name).to_string_lossy(), "-b", name]);
         }
-        let project = crate::config::ProjectCfg { name: "Team".into(), repos: vec!["example.com/team/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, icon: None, env: Default::default(), archive: None };
+        let project = crate::config::ProjectCfg { name: "Team".into(), repos: vec!["example.com/team/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, default_bot: None, icon: None, env: Default::default(), archive: None };
         config::write(&Config { scan: vec!["~/projects".into()], projects: vec![project], ..Config::default() }).unwrap();
 
         let boards: Arc<Mutex<Vec<Board>>> = Arc::default();
@@ -1037,6 +1037,7 @@ mod tests {
                 default: None,
                 decisions: None,
                 routing_prompt: None,
+                default_bot: None,
                 icon: None,
                 env: Default::default(), archive: None,
             }],
@@ -1260,6 +1261,7 @@ mod tests {
                 default: None,
                 decisions: None,
                 routing_prompt: None,
+                default_bot: None,
                 icon: None,
                 env: Default::default(), archive: None,
             }],
@@ -1355,6 +1357,7 @@ mod tests {
                 default: None,
                 decisions: None,
                 routing_prompt: None,
+                default_bot: None,
                 icon: None,
                 env: Default::default(), archive: None,
             }],

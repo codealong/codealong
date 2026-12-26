@@ -8,11 +8,12 @@ import { liveOrLatest } from '../lanes';
 import * as menus from '../menus';
 import { prRefOf } from '../prLinks';
 import type { TodoRow } from '../quick';
-import type { Row } from '../quickRows';
+import { bareBotId, type BotRow } from '../quickBots';
+import type { Row, SuggestRow } from '../quickRows';
 import { errorText, type Report } from '../report';
 import { routeDone, todoLaneFor, toSessionSuggestion, type Suggestion } from '../route';
 import { todoAgent, todoProjects } from '../todos';
-import type { Board, DeviceView, Lane, PrItem, ProjectSummary, RouteChoice, RouteNote, Session } from '../types';
+import type { Board, BotItem, DeviceView, Lane, PrItem, ProjectSummary, RouteChoice, RouteNote, Session } from '../types';
 import { useDoneHelpers } from './DoneHelpers';
 import { usePrLinks } from './PrLink';
 
@@ -27,6 +28,7 @@ export interface QuickMenusArgs {
   openHere: (lane: Lane, target: string) => void;
   openSession: (lane: Lane, session: Session) => void;
   revealSession: (lane: Lane, session: Session, find?: string) => void;
+  revealBot: (bot: BotItem) => void;
   showSession: (lane: Lane, session: Session, find?: string) => void;
   answerSession: (lane: Lane, session: Session) => void;
   answerIn: (key: string, rename?: boolean) => void;
@@ -39,8 +41,37 @@ export interface QuickMenusArgs {
   startsTree: (sg: Suggestion & { kind: 'start' }) => boolean;
   start: (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip?: boolean) => void;
   send: (session: Session) => void;
+  sendBot: (bot: BotItem, session?: Session | null) => void;
   saveTodo: (where: Lane) => void;
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
+}
+
+type NotedFn = (did: RouteChoice, via: RouteNote['via'], run: () => void) => () => void;
+
+function botRowMenuSpec(r: BotRow, noted: NotedFn, sendBot: QuickMenusArgs['sendBot'], revealBot: QuickMenusArgs['revealBot'], sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec {
+  const target = `bot:${bareBotId(r.bot.id)}`;
+  const sendItem: MenuSpec =
+    r.group === 'handoff' || r.group === 'bots'
+      ? [{ label: `Send this prompt to ${r.bot.name}`, run: noted({ kind: 'send', target }, r.group === 'handoff' ? 'suggested' : 'send-to', () => sendBot(r.bot, r.session?.session ?? null)) }, 'separator']
+      : [];
+  const rest: MenuSpec = r.session ? sessionMenuSpec(r.session.lane, r.session.session) : [{ label: 'Show in Codealong', run: () => revealBot(r.bot) }];
+  return [...sendItem, ...rest];
+}
+
+function suggestRowMenuSpec(r: SuggestRow, noted: NotedFn, args: Pick<QuickMenusArgs, 'allLanes' | 'startsTree' | 'start' | 'send' | 'saveTodo'>, sessionMenuSpec: (l: Lane, s: Session) => MenuSpec): MenuSpec | null {
+  const sg = r.s;
+  if (sg.kind === 'send' || sg.kind === 'open') {
+    const lead: MenuSpec = sg.kind === 'send' ? [{ label: 'Send this prompt to it', run: noted(routeDone(sg, false), 'suggested', () => args.send(sg.session)) }, 'separator'] : [];
+    return [...lead, ...sessionMenuSpec(sg.lane, sg.session)];
+  }
+  if (sg.kind === 'look') return null;
+  const tree = sg.kind === 'start' && args.startsTree(sg);
+  const todoLane = sg.kind === 'start' ? todoLaneFor(sg.lane, args.allLanes) : sg.lane;
+  const startSpec = { lane: sg.lane, newWorktree: sg.kind === 'start' && sg.newWorktree, agent: sg.kind === 'start' ? sg.agent : undefined, only: sg.kind === 'start' ? sg.needs?.accounts : undefined };
+  return [
+    { label: `Start a session in ${sg.lane.callsign}`, run: noted({ kind: 'start', target: sg.lane.id, newWorktree: tree }, 'suggested', () => args.start(startSpec)) },
+    { label: `Save as a todo in ${todoLane.project}`, run: noted({ kind: 'todo', target: todoLane.id }, 'suggested', () => args.saveTodo(todoLane)) },
+  ];
 }
 
 export function useQuickMenus(args: QuickMenusArgs) {
@@ -55,6 +86,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
     openHere,
     openSession,
     revealSession,
+    revealBot,
     showSession,
     answerSession,
     answerIn,
@@ -67,6 +99,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
     startsTree,
     start,
     send,
+    sendBot,
     saveTodo,
     noteDone,
   } = args;
@@ -134,18 +167,12 @@ export function useQuickMenus(args: QuickMenusArgs) {
       run();
     };
     if (r.kind === 'suggest') {
-      const sg = r.s;
-      if (sg.kind === 'send' || sg.kind === 'open') {
-        show([...(sg.kind === 'send' ? [{ label: 'Send this prompt to it', run: noted(routeDone(sg, false), 'suggested', () => send(sg.session)) }, 'separator' as const] : []), ...sessionMenuSpec(sg.lane, sg.session)]);
-      } else if (sg.kind !== 'look') {
-        const tree = sg.kind === 'start' && startsTree(sg);
-        // A todo links where one Jev suggests would: a start in a repo's free worktree is the repo's.
-        const todoLane = sg.kind === 'start' ? todoLaneFor(sg.lane, allLanes) : sg.lane;
-        show([
-          { label: `Start a session in ${sg.lane.callsign}`, run: noted({ kind: 'start', target: sg.lane.id, newWorktree: tree }, 'suggested', () => start({ lane: sg.lane, newWorktree: sg.kind === 'start' && sg.newWorktree, agent: sg.kind === 'start' ? sg.agent : undefined, only: sg.kind === 'start' ? sg.needs?.accounts : undefined })) },
-          { label: `Save as a todo in ${todoLane.project}`, run: noted({ kind: 'todo', target: todoLane.id }, 'suggested', () => saveTodo(todoLane)) },
-        ]);
-      }
+      const spec = suggestRowMenuSpec(r, noted, { allLanes, startsTree, start, send, saveTodo }, sessionMenuSpec);
+      if (spec) show(spec);
+      return;
+    }
+    if (r.kind === 'bot') {
+      show(botRowMenuSpec(r, noted, sendBot, revealBot, sessionMenuSpec));
       return;
     }
     if (r.kind === 'session') {

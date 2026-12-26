@@ -110,7 +110,14 @@ export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: Q
       pickSkill(row);
       return;
     }
-    const at = row?.kind === 'session' ? row : row?.kind === 'suggest' && (row.s.kind === 'send' || row.s.kind === 'open') ? row.s : null;
+    const at =
+      row?.kind === 'session'
+        ? row
+        : row?.kind === 'bot' && row.session
+          ? row.session
+          : row?.kind === 'suggest' && (row.s.kind === 'send' || row.s.kind === 'open')
+            ? row.s
+            : null;
     if (at) {
       e.preventDefault();
       answerSession(at.lane, at.session);
