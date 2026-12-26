@@ -284,9 +284,10 @@ impl Talk {
     fn before(&self, words: &str) -> (Vec<Spoken>, usize) {
         let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         let words = plain(words);
+        // Only one still being said is shorter than they are: a “No” before them is a turn of its own.
         let theirs = |l: &Spoken| {
             let line = plain(&l.text);
-            words.contains(&line) || line.contains(&words)
+            !words.is_empty() && ((l.saying && words.contains(&line)) || line.contains(&words))
         };
         let last = self.lines.iter().rposition(|l| l.mine).filter(|at| *at >= self.since && theirs(&self.lines[*at]));
         (self.lines[self.since..last.unwrap_or(self.lines.len())].to_vec(), last.map_or(self.lines.len(), |at| at + 1))
@@ -929,6 +930,13 @@ mod tests {
         said(&mut t, false, "It's moved to the 18th.");
         t.hear(Heard::Asked("Is the office open then?".into()), NOW);
         assert_eq!(tells(&mut t).before, [line(false, "I'll pass that on."), line(false, "It's moved to the 18th.")]);
+        // A short turn before, whose letters are in what you ask next: it isn't its caption.
+        said(&mut t, true, "No");
+        said(&mut t, false, "The forms are due Monday at 5.");
+        t.hear(Heard::Asked("We got an extension on that one too".into()), NOW);
+        assert_eq!(tells(&mut t).before, [line(true, "No"), line(false, "The forms are due Monday at 5.")]);
+        t.hear(Heard::Asked("Anything else?".into()), NOW);
+        assert_eq!(tells(&mut t).before, [], "neither goes again");
         // However much is said in between, no more than its captions keep.
         for i in 0..LINES * 2 {
             said(&mut t, false, &format!("line {i}"));
