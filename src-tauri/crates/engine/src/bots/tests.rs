@@ -930,7 +930,7 @@ accounts = ["work"]
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:arch", 100).unwrap_err().contains("Unarchive"));
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:run", 100).unwrap_err().contains("headless"));
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:bot1", 100).unwrap_err().contains("own session"));
-    assert!(check_attach(&board, &cfg, "sec", "codex:work:secret", 100).unwrap_err().contains("boundary group"));
+    assert!(check_attach(&board, &cfg, "sec", "codex:work:secret", 100).unwrap_err().contains("boundary"));
 
     // Already under this bot: refused so we don't duplicate handoff messages.
     let mut already = board.clone();

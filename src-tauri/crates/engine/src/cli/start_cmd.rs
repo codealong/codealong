@@ -194,7 +194,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
     let account = match &within {
         Some(g) if a.account == "auto" => g.name.trim().to_string(),
         Some(g) if !crate::boundary::stays_inside(&cfg, g, &a.account) => {
-            eprintln!("note: {} may run outside the boundary group {} this session is in, so what you send it leaves the group.", a.account, g.name.trim());
+            eprintln!("note: {} may run outside the boundary {} this session is in, so what you send it leaves the boundary.", a.account, g.name.trim());
             a.account.clone()
         }
         None if a.account != "auto" => {
@@ -599,7 +599,7 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Op
     let cfg = c.cfg()?.clone();
     if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
         if selected == "auto" { return Ok(None) }
-        bail!("This session’s helpers stay on this machine. Check its boundary group or bot settings.");
+        bail!("This session’s helpers stay on this machine. Check its boundary or bot settings.");
     }
     if selected != "auto" {
         let picked = remote_pick(c, a, selected, place)?;

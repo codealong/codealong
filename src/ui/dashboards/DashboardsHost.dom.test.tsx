@@ -129,7 +129,7 @@ describe('a dashboard and its project’s team', () => {
     expect(asks).toContain('Sam and Kim, and anyone who joins Northwind’s team later, get a copy to read');
     expect(asks).toContain('Vulnerabilities');
     expect(asks).toContain('Recent work · live sessions');
-    expect(asks).toContain('Some of Activity · written in a boundary group');
+    expect(asks).toContain('Some of Activity · written in a boundary');
     expect(engine.sent('team_change')).toEqual([]);
 
     engine.answer('dashboards_list', [listed('d-1', 'Security', { team: { kind: 'shared' } })]);

@@ -213,7 +213,7 @@ impl Ask {
 
     /// What the sender of a message held for a session since archived is told (`unsendable`).
     fn unsent(&self) -> String {
-        format!("Your message to {} ({}) wasn't sent: it was archived before your user let it out of the boundary group {}.", quoted(&self.title), self.key, self.group)
+        format!("Your message to {} ({}) wasn't sent: it was archived before your user let it out of the boundary {}.", quoted(&self.title), self.key, self.group)
     }
 
     /// The message as the session it's sent to gets it, from Codealong: whose it is, and that you
@@ -221,7 +221,7 @@ impl Ask {
     fn relayed(&self, text: &str) -> String {
         let from = if self.asker_title.trim().is_empty() { "A session".to_string() } else { quoted(&self.asker_title) };
         let reply = if self.fyi { "It's a notice: it needs no reply.".to_string() } else { format!("`codealong session send {}` replies.", self.asker) };
-        format!("{from} ({}), in the boundary group {}, sent you this, and your user let it out to you. {reply}\n\n{text}", self.asker, self.group)
+        format!("{from} ({}), in the boundary {}, sent you this, and your user let it out to you. {reply}\n\n{text}", self.asker, self.group)
     }
 }
 
@@ -237,7 +237,7 @@ pub(crate) struct LeavesBoundary {
 
 impl std::fmt::Display for LeavesBoundary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} is outside the boundary group {} your session is in, and what's said there stays there unless your user lets it out, so nothing was sent. Ask your user to send it from Codealong if they want it to go.", quoted(&self.title), self.group)
+        write!(f, "{} is outside the boundary {} your session is in, and what's said there stays there unless your user lets it out, so nothing was sent. Ask your user to send it from Codealong if they want it to go.", quoted(&self.title), self.group)
     }
 }
 
@@ -261,7 +261,7 @@ fn path() -> PathBuf {
 
 fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(crate::store::load_whole(&path(), "what boundary groups let out")))
+    STORE.get_or_init(|| Mutex::new(crate::store::load_whole(&path(), "what boundaries let out")))
 }
 
 fn save(st: &Store) -> anyhow::Result<()> {
@@ -294,7 +294,7 @@ pub fn lets_in(reader: &str, key: &str, group: &str) -> bool {
 /// Holds `a` for you, saved before it's said to be: what `Store::ask` did, or why it couldn't.
 fn keep(engine: &Handle, a: Ask) -> Result<Asked, String> {
     if !runs() {
-        return Err("Only Codealong's server asks your user to let something out of a boundary group, and none answers here.".into());
+        return Err("Only Codealong's server asks your user to let something out of a boundary, and none answers here.".into());
     }
     let (board, archived) = engine.snapshot();
     let asked = {
@@ -321,10 +321,10 @@ pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &
     let at = now_ms();
     let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), at };
     let q = quoted(title);
-    match keep(engine, a).map_err(|e| format!("{q} is in the boundary group {group}, which your session isn't in, so what it says stays there. {e}"))? {
-        Asked::Asked => Ok(format!("{q} is in the boundary group {group}, which your session isn't in, so what it says stays there unless your user lets you read it. Codealong has asked them, on your session once this turn ends. If they allow it you'll be sent a message saying so, and `codealong session transcript {key}` reads it then. Don't ask again meanwhile.")),
-        Asked::Already => Ok(format!("Codealong has already asked your user to let you read {q}, which is in the boundary group {group}. If they allow it you'll be sent a message saying so.")),
-        Asked::Full => Err(format!("{q} is in the boundary group {group}, and {MOST} asks of yours wait on your user already, so Codealong didn't ask again.")),
+    match keep(engine, a).map_err(|e| format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there. {e}"))? {
+        Asked::Asked => Ok(format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there unless your user lets you read it. Codealong has asked them, on your session once this turn ends. If they allow it you'll be sent a message saying so, and `codealong session transcript {key}` reads it then. Don't ask again meanwhile.")),
+        Asked::Already => Ok(format!("Codealong has already asked your user to let you read {q}, which is in the boundary {group}. If they allow it you'll be sent a message saying so.")),
+        Asked::Full => Err(format!("{q} is in the boundary {group}, and {MOST} asks of yours wait on your user already, so Codealong didn't ask again.")),
     }
 }
 
@@ -335,10 +335,10 @@ pub fn hold_send(engine: &Handle, from: &str, to: &str, title: &str, group: &str
     let asker_title = engine.board().session(from).map(|(_, s)| s.title.trim().to_string()).unwrap_or_default();
     let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, at };
     let q = quoted(title);
-    match keep(engine, a).map_err(|e| anyhow::anyhow!("{q} is outside the boundary group {group} your session is in, so nothing was sent. {e}"))? {
-        Asked::Asked => Ok(crate::send::sent(format!("{q} is outside the boundary group {group} your session is in, so Codealong holds your message for your user to let out (for up to a day), on your session once this turn ends. If they do, it's sent to {q} in Codealong's name, saying it's from you; you'll be told either way. Don't send it again."))),
-        Asked::Already => Ok(crate::send::sent(format!("Codealong already holds that message to {q} for your user to let out of the boundary group {group}, so it wasn't held twice."))),
-        Asked::Full => anyhow::bail!("{q} is outside the boundary group {group} your session is in, and {MOST} asks of yours wait on your user already, so nothing was sent."),
+    match keep(engine, a).map_err(|e| anyhow::anyhow!("{q} is outside the boundary {group} your session is in, so nothing was sent. {e}"))? {
+        Asked::Asked => Ok(crate::send::sent(format!("{q} is outside the boundary {group} your session is in, so Codealong holds your message for your user to let out (for up to a day), on your session once this turn ends. If they do, it's sent to {q} in Codealong's name, saying it's from you; you'll be told either way. Don't send it again."))),
+        Asked::Already => Ok(crate::send::sent(format!("Codealong already holds that message to {q} for your user to let out of the boundary {group}, so it wasn't held twice."))),
+        Asked::Full => anyhow::bail!("{q} is outside the boundary {group} your session is in, and {MOST} asks of yours wait on your user already, so nothing was sent."),
     }
 }
 
@@ -438,7 +438,7 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
     let allow = match answer {
         api::Answer::Always => return Err("Each is answered once: allow it or deny it.".into()),
         api::Answer::Allow if !matches!(c.from, From::Here | From::Phone) => {
-            return Err("Only you let something out of a boundary group, on its machine or from your phone.".into());
+            return Err("Only you let something out of a boundary, on its machine or from your phone.".into());
         }
         api::Answer::Allow => true,
         api::Answer::Deny => false,
@@ -458,12 +458,12 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
     let (q, group) = (quoted(&a.title), a.group.as_str());
     let (said, told) = match (&a.text, allow) {
         (None, true) => {
-            says.tell(engine, key, format!("Your user let you read {q} ({}), which is in the boundary group {group}: `codealong session transcript {}` reads it, now and from now on.", a.key, a.key));
+            says.tell(engine, key, format!("Your user let you read {q} ({}), which is in the boundary {group}: `codealong session transcript {}` reads it, now and from now on.", a.key, a.key));
             return Ok(Value::String(format!("Let it read {q}.")));
         }
         (Some(text), true) => return relay(engine, says, key, &a, text),
-        (None, false) => (format!("Kept {q} in {group}."), format!("Your user kept {q} ({}) in its boundary group, {group}: you can't read it. Don't ask again unless they tell you to.", a.key)),
-        (Some(_), false) => (format!("Kept the message in {group}."), format!("Your user kept your message to {q} ({}) in the boundary group {group}: it wasn't sent. Don't send it again unless they tell you to.", a.key)),
+        (None, false) => (format!("Kept {q} in {group}."), format!("Your user kept {q} ({}) in its boundary, {group}: you can't read it. Don't ask again unless they tell you to.", a.key)),
+        (Some(_), false) => (format!("Kept the message in {group}."), format!("Your user kept your message to {q} ({}) in the boundary {group}: it wasn't sent. Don't send it again unless they tell you to.", a.key)),
     };
     says.tell(engine, key, told);
     // Words you wrote with Deny go to it as yours, after Codealong's.
@@ -488,7 +488,7 @@ fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> R
         Ok(SendOutcome::Sent(_)) => (format!("Sent it to {q}."), "it was sent".to_string()),
         Ok(SendOutcome::Held(held)) => (held.message, format!("it's sent once {q} has answered the prompt it waits on")),
         Err(e) if e.is::<crate::send::MayHaveArrived>() || e.is::<crate::send::DeliveryUncertain>() => {
-            says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary group {group}, and Codealong couldn't tell whether it arrived. Don't send it again."));
+            says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary {group}, and Codealong couldn't tell whether it arrived. Don't send it again."));
             return Err(format!("{e:#}"));
         }
         Err(e) => {
@@ -501,7 +501,7 @@ fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> R
             return Err(format!("Couldn't send it to {q}, so it's held for you still{kept}. {e:#}"));
         }
     };
-    says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary group {group}: {went}, in Codealong's name, saying it's from you."));
+    says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary {group}: {went}, in Codealong's name, saying it's from you."));
     Ok(Value::String(said))
 }
 
@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(unsent.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["letout-1"]);
         assert_eq!(st.asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["letout-2", "letout-3"]);
         let told = unsent[0].unsent();
-        assert!(told.starts_with("Your message to “Multi-file skills” (agy:antigravity:r1) wasn't sent: it was archived") && told.ends_with("boundary group authorized."), "{told}");
+        assert!(told.starts_with("Your message to “Multi-file skills” (agy:antigravity:r1) wasn't sent: it was archived") && told.ends_with("boundary authorized."), "{told}");
         assert!(st.unsendable(|_| false).is_empty());
     }
 
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn a_message_let_out_says_whose_it_is_and_how_to_answer() {
         let said = message("1", SECRET, READER, "The review found two issues.", 1_000).relayed("The review found two issues.");
-        assert!(said.starts_with("“Astra review” (codex:codex-work:h1), in the boundary group authorized, sent you this, and your user let it out to you."), "{said}");
+        assert!(said.starts_with("“Astra review” (codex:codex-work:h1), in the boundary authorized, sent you this, and your user let it out to you."), "{said}");
         assert!(said.contains("`codealong session send codex:codex-work:h1` replies.") && said.ends_with("\n\nThe review found two issues."), "{said}");
         let notice = Ask { fyi: true, ..message("2", SECRET, READER, "FYI", 1_000) }.relayed("FYI");
         assert!(notice.contains("It's a notice: it needs no reply.") && !notice.contains("replies."), "{notice}");

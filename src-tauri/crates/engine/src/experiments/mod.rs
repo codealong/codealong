@@ -581,7 +581,7 @@ pub fn check_boundary(cfg: &Config, accounts: &[&str]) -> Result<()> {
         match seen {
             None => seen = Some(group),
             Some(prev) if prev != group => {
-                let describe = |g: Option<&str>| g.map_or("outside any boundary".to_string(), |n| format!("in boundary group {n:?}"));
+                let describe = |g: Option<&str>| g.map_or("outside any boundary".to_string(), |n| format!("in boundary {n:?}"));
                 bail!("All seats in an experiment run must share the same boundary: {acct:?} is {}, while another seat is {}.", describe(group), describe(prev));
             }
             _ => {}

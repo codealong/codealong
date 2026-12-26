@@ -105,7 +105,7 @@ pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
             return Err("Every [[decisions.models]] entry needs a name.".into());
         }
         if name == "none" {
-            return Err("A decision model can't be named \"none\": that's what a project or boundary group says for no model.".into());
+            return Err("A decision model can't be named \"none\": that's what a project or boundary says for no model.".into());
         }
         if !names.insert(name) {
             return Err(format!("Two decision models are named {name}."));
@@ -114,7 +114,7 @@ pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
             return Err(format!("Decision model {name}'s provider is {:?}; it takes {}.", m.provider, PROVIDERS.map(|p| format!("{p:?}")).join(", ")));
         }
         if name == "jev" && m.provider.trim() != "typesafe" {
-            return Err("The decision model named jev is TypeSafe's (provider = \"typesafe\"): a boundary group that names no model goes to it, so it can't be another provider's.".into());
+            return Err("The decision model named jev is TypeSafe's (provider = \"typesafe\"): a boundary that names no model goes to it, so it can't be another provider's.".into());
         }
         if m.model.trim().is_empty() {
             return Err(format!("Decision model {name} names no model; TypeSafe's is \"jev-preview\", OpenAI's \"gpt-6-luna\", Google's \"gemini-decision-1\"."));
@@ -1108,7 +1108,7 @@ mod tests {
         assert_eq!(names(for_project(&tried, None)), Some(vec!["openai:gpt-6-luna".into()]));
         assert_eq!(names(for_project(&tried, Some("kestrel"))), None, "a project that chose none still has none");
         assert_eq!(names(for_project(&tried, Some("atlas"))), Some(vec!["luna".into()]), "nor another model");
-        assert_eq!(names(for_session(&tried, "claude-work", Some("northwind"))), Some(vec!["jev".into()]), "a boundary group's own binds");
+        assert_eq!(names(for_session(&tried, "claude-work", Some("northwind"))), Some(vec!["jev".into()]), "a boundary's own binds");
     }
 
     fn session_in(key: &str, account: &str, cwd: &str) -> Session {
@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(names(for_start(&cfg, "claude", &[Some("northwind")])), Some(vec!["jev".into(), "sol".into()]));
         assert_eq!(names(for_start(&cfg, "claude-work", &[Some("northwind")])), Some(vec!["jev".into()]));
         assert_eq!(names(for_start(&cfg, "both", &[Some("northwind")])), None, "it may land in the boundary or out of it");
-        assert_eq!(names(for_start(&cfg, "work", &[Some("harbor")])), Some(vec!["jev".into()]), "a boundary group's own name");
+        assert_eq!(names(for_start(&cfg, "work", &[Some("harbor")])), Some(vec!["jev".into()]), "a boundary's own name");
         assert_eq!(names(for_start(&cfg, "", &[Some("northwind")])), None, "Auto may land on either");
         assert_eq!(names(for_start(&cfg, "", &[Some("harbor")])), Some(vec!["jev".into()]), "where both give the same");
         assert_eq!(names(for_start(&cfg, "auto", &[Some("northwind")])), None, "`auto` is Auto");

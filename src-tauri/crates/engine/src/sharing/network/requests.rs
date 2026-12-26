@@ -125,7 +125,7 @@ fn project_of(local: &Local, board: &Board, caller: Option<&str>, slug: &str) ->
 fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<&str>) -> Result<Asker> {
     let Some(key) = caller else { return Ok(Asker { id: publication.id("asker", ""), bot: None }) };
     let (_, s) = crate::decisions::own_row(&board.lanes, key).ok_or_else(|| anyhow!("Ask from a session on this computer."))?;
-    ensure!(crate::boundary::group_of(cfg, &s.account).is_none(), "This session's account is in a boundary group, which keeps what it says from the team.");
+    ensure!(crate::boundary::group_of(cfg, &s.account).is_none(), "This session's account is in a boundary, which keeps what it says from the team.");
     ensure!(crate::decisions::session_projects(cfg, &board.lanes, key) == Some(vec![Some(publication.project().to_string())]),
         "Ask from a session that has worked only in {}.", publication.project());
     let strayed = std::iter::once(&s.cwd).chain(&s.work).any(|at| board.lanes.iter()

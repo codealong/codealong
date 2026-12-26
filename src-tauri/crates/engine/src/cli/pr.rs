@@ -501,7 +501,7 @@ mod tests {
         let r = read(author, Some(plain)).expect("the review");
         assert_eq!((r.head.as_str(), r.summary.as_str(), r.verdict), ("bbb", "One nit.", Some(crate::github::Verdict::Comment)));
         assert_eq!((r.comments[0].path.as_str(), r.comments[0].line, r.comments[0].body.as_str()), ("src/a.rs", 2, "This says the old name."));
-        assert_eq!(read(author, Some(inside)), None, "written inside a boundary group its reader isn't in");
+        assert_eq!(read(author, Some(inside)), None, "written inside a boundary its reader isn't in");
         // A reviewer's session is listed nowhere once its worktree is gone: its key says whose it was.
         assert_eq!(read(author, Some("claude:claude-work:gone")), None, "written inside, by a session that's gone");
         assert!(read(author, Some("claude:claude:gone")).is_some(), "written outside any, by one that's gone");

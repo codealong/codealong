@@ -105,7 +105,7 @@ fn change_of(was: &Bot, bot: &Bot, latest: &str, by: impl FnOnce() -> String) ->
 /// which keeps it (requests.rs `asker`).
 fn may_tell(cfg: &Config, account: Option<&str>) -> Result<()> {
     let account = account.ok_or_else(|| anyhow!("Codealong can't tell which account this session is on."))?;
-    ensure!(crate::boundary::group_of(cfg, account).is_none(), "{account} is in a boundary group, which keeps what its sessions say from the team. Tell your user what's worth adding: they can add it under Team memory in your settings.");
+    ensure!(crate::boundary::group_of(cfg, account).is_none(), "{account} is in a boundary, which keeps what its sessions say from the team. Tell your user what's worth adding: they can add it under Team memory in your settings.");
     Ok(())
 }
 
@@ -539,7 +539,7 @@ mod tests {
     fn a_session_inside_a_boundary_group_adds_nothing_to_team_memory() {
         let account = |name: &str| format!("[[accounts]]\nname = \"{name}\"\nharness = \"claude\"\nhome = \"~/.{name}\"\n\n");
         let cfg = crate::config::load_text(&format!("{}{}[[routing.groups]]\nname = \"kept\"\nboundary = true\nmembers = [{{ account = \"kept-claude\" }}]\n", account("kept-claude"), account("open-claude"))).unwrap();
-        assert!(may_tell(&cfg, Some("kept-claude")).unwrap_err().to_string().contains("boundary group"));
+        assert!(may_tell(&cfg, Some("kept-claude")).unwrap_err().to_string().contains("boundary"));
         assert!(may_tell(&cfg, Some("open-claude")).is_ok() && may_tell(&cfg, Some("other")).is_ok());
         assert!(may_tell(&cfg, None).is_err());
     }

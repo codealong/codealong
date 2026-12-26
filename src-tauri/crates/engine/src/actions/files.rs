@@ -698,8 +698,8 @@ mod tests {
         kept.boundaries.push(crate::config::BoundaryCfg { name: "Northwind".into(), accounts: vec!["northwind".into()], ..Default::default() });
         let mut files = named(&kept);
         assert!(files.stat(&[at("README.md", "", "")]).unwrap()[0].is_none());
-        assert!(files.list(&at("renders/", "", ""), false).unwrap_err().contains("boundary group"));
-        assert!(files.tree(&at("renders/", "", ""), false).unwrap_err().contains("boundary group"));
-        assert!(files.part(cameras(false)).unwrap_err().contains("boundary group"));
+        assert!(files.list(&at("renders/", "", ""), false).unwrap_err().contains("boundary"));
+        assert!(files.tree(&at("renders/", "", ""), false).unwrap_err().contains("boundary"));
+        assert!(files.part(cameras(false)).unwrap_err().contains("boundary"));
     }
 }

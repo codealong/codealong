@@ -1132,7 +1132,7 @@ pub(crate) fn boundary_may_read_in(
 
 /// What a session `group` keeps from the one asking is turned down with.
 fn boundary_refused(title: &str, group: &str) -> String {
-    format!("“{title}” is in the boundary group {group}. {}", crate::boundary::REFUSED)
+    format!("“{title}” is in the boundary {group}. {}", crate::boundary::REFUSED)
 }
 
 /// The session `key`'s title and the boundary group that keeps what it says from `from`, if one
@@ -1155,7 +1155,7 @@ fn boundary_keeper(
         .map(|s| (s.account.clone(), s.title.clone()))
         .or_else(|| crate::boundary::account_of_key(key).map(|a| (a.to_string(), key.to_string())))
     else {
-        return Err(format!("Couldn't verify the account of “{key}” against this machine's boundary groups. {}", crate::boundary::REFUSED));
+        return Err(format!("Couldn't verify the account of “{key}” against this machine's boundaries. {}", crate::boundary::REFUSED));
     };
     // The session that asks, for what you let it read (letout.rs) while it isn't archived.
     let caller = match from {
@@ -1538,7 +1538,7 @@ mod tests {
         let agent = Session { account: "work".into(), ..crate::fixtures::session("claude:work:agent") };
         let with_agent = |agent: Session| Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![session(Status::Idle, over), agent])], bots: vec![item.clone()], ..Default::default() });
         let walled_cfg = || Ok(std::sync::Arc::new(walled.clone()));
-        assert!(to_outgrown_bot(&with_agent(agent.clone()), &From::Command(Some(agent.key.clone())), key, "The keys are in the vault.", &dir, walled_cfg).is_none(), "out of its boundary group");
+        assert!(to_outgrown_bot(&with_agent(agent.clone()), &From::Command(Some(agent.key.clone())), key, "The keys are in the vault.", &dir, walled_cfg).is_none(), "out of its boundary");
         let open = Session { account: "atlas".into(), ..crate::fixtures::session("claude:atlas:agent") };
         assert!(to_outgrown_bot(&with_agent(open.clone()), &From::Command(Some(open.key.clone())), key, "The build is green.", &dir, walled_cfg).is_some_and(|w| w.is_ok()), "in no group");
         assert_eq!(fired().len(), 4);
@@ -2545,9 +2545,9 @@ mod tests {
 
         let from_outsider = From::Command(Some("claude:personal:out-1".into()));
         let page_err = local(&engine, &from_outsider, api::SESSION_PAGE, "claude:work:secret-1", json!({})).unwrap_err();
-        assert!(page_err.contains("boundary group Work"), "{page_err}");
+        assert!(page_err.contains("boundary Work"), "{page_err}");
         let newer_err = local(&engine, &from_outsider, api::SESSION_NEWER, "claude:work:secret-1", json!({ "after": 0 })).unwrap_err();
-        assert!(newer_err.contains("boundary group Work"), "{newer_err}");
+        assert!(newer_err.contains("boundary Work"), "{newer_err}");
 
         // `api::ARCHIVED_SESSIONS` must veil protected sessions for both outsider commands and
         // linked devices (`answer(..., watching=false)`), preventing excerpt/transcript search
@@ -2962,7 +2962,7 @@ mod tests {
         let engine = Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Default::default() });
 
         let mac_err = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), false).unwrap_err();
-        assert!(mac_err.contains("boundary group Work"), "{mac_err}");
+        assert!(mac_err.contains("boundary Work"), "{mac_err}");
 
         // Wire archived_sessions response veils chrome, artifacts, and running.command for a linked Mac.
         let arch_val = answer(&engine, api::ARCHIVED_SESSIONS, serde_json::json!({}), false).unwrap();
@@ -2977,7 +2977,7 @@ mod tests {
         // Trusted phone (`watching = true`) is NOT refused by boundary_may.
         let phone_res = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), true);
         if let Err(e) = phone_res {
-            assert!(!e.contains("boundary group"), "trusted phone must not hit boundary refusal: {e}");
+            assert!(!e.contains("boundary"), "trusted phone must not hit boundary refusal: {e}");
         }
 
         // `SIDE_PAST` for a protected session absent from both board and archive (kept in sides.json)
@@ -2995,7 +2995,7 @@ mod tests {
         })];
         std::fs::write(&sides_path, serde_json::to_vec(&kept).unwrap()).unwrap();
         let past_mac = answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "claude:work:gone-1" }), false).unwrap_err();
-        assert!(past_mac.contains("boundary group Work"), "{past_mac}");
+        assert!(past_mac.contains("boundary Work"), "{past_mac}");
         let past_bad = answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "unparseable-key" }), false).unwrap_err();
         assert!(past_bad.contains("Couldn't verify"), "{past_bad}");
         let past_phone: Vec<serde_json::Value> = typed(answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "claude:work:gone-1" }), true).unwrap()).unwrap();

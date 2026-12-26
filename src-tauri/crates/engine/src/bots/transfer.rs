@@ -27,7 +27,7 @@ pub(super) fn visible(dir: &Path, item: &Item, cfg: &Config) -> Result<Vec<voice
     let log = text.lines().filter(|s| !s.trim().is_empty()).map(serde_json::from_str::<voice::Entry>).collect::<Result<Vec<_>, _>>()?;
     let private = |key: &str| boundary::account_of_key(key).is_some_and(|a| !boundary::may_read(cfg, Some(&outside), a));
     ensure!(!super::kept_out(cfg, &outside, item) && !log.iter().any(|e| private(&e.session)) && !item.attached.iter().any(|k| private(k)),
-        "This bot has worked inside a boundary group. Its data stays on its home machine.");
+        "This bot has worked inside a boundary. Its data stays on its home machine.");
     ensure!(!super::cross::holds(&super::cross::read_in(dir, &item.bot.id)), "Resolve this bot’s boundary question first.");
     Ok(log)
 }
@@ -179,7 +179,7 @@ impl Offer {
         let s = super::schedule(&self.bot);
         match schedules::runner::start_step(board, cfg, &s, "", &[], util::now_ms(), &util::home()) {
             schedules::runner::Step::Start { spec } => {
-                ensure!(boundary::group_of(cfg, &spec.account).is_none(), "Pick an account outside a boundary group.");
+                ensure!(boundary::group_of(cfg, &spec.account).is_none(), "Pick an account outside a boundary.");
                 Ok(spec.account)
             }
             schedules::runner::Step::Fail { why } => bail!("{why}"),
