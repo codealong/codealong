@@ -44,7 +44,7 @@ function usePresented(from: FilesFrom, moved: number, online: boolean): SessionF
       live = false;
       window.clearTimeout(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `from` is derived from `key` and only updates the heardOf cache; re-fetching follows `key`, `moved` and `online`
   }, [key, moved, online]);
   return known ? said.files : null;
 }
@@ -70,7 +70,7 @@ export function SessionFilesHost({ sessionKey, device: on, folder, worktree, mov
   // of yours.
   const theirs = useMemo<FilesDevice | null>(() => (name ? { name, short: '', color: 'gray', online: !offline, lastSeen: null } : null), [name, offline]);
   const device = theirs ?? on ?? null;
-  const from = useMemo<FilesFrom>(() => ({ key: sessionKey, away: !!device, roots: device ? [] : [...new Set([folder, worktree].filter(Boolean))] }), [sessionKey, device !== null, folder, worktree]); // eslint-disable-line react-hooks/exhaustive-deps
+  const from = useMemo<FilesFrom>(() => ({ key: sessionKey, away: !!device, roots: device ? [] : [...new Set([folder, worktree].filter(Boolean))] }), [sessionKey, device !== null, folder, worktree]); // eslint-disable-line react-hooks/exhaustive-deps -- only whether a device exists matters, not its object identity
   const presented = usePresented(from, moved, device?.online ?? true);
   // Each opening is a preview of its own, one right after another closed too.
   const opens = useRef(0);
