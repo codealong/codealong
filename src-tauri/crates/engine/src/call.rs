@@ -336,6 +336,16 @@ fn told(words: &str, first: bool) -> String {
     format!("{SAID}\n\n{words}\n\n{how}")
 }
 
+/// What you said on a call, from Codealong's message that told it (`told`), whether or not that
+/// resumed its session: your words alone. None for any other. src/listening.ts `saidOnCall` reads it
+/// the same.
+fn said_on_call(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let text = text.strip_prefix(send::RESUMED_TO_TELL).map_or(text, str::trim_start);
+    let words = text.strip_prefix(SAID)?.strip_prefix("\n\n")?;
+    words.rfind("\n\n").map(|how| words[..how].trim())
+}
+
 /// `text` without its blocks of code, and whether it had any. A reply's tail, on one line and cut
 /// at its start (`util::tail`), can begin inside a block, when its fences come out odd.
 fn without_code(text: &str) -> (String, bool) {
@@ -876,6 +886,9 @@ mod tests {
             assert!(text.starts_with(&format!("{SAID}\n\nRun the tests\n\n")), "{text}");
         }
         assert!(told("x", true).len() > told("x", false).len());
+        assert_eq!(said_on_call(&told("Run the tests\n\nThen push", true)), Some("Run the tests\n\nThen push"));
+        assert_eq!(said_on_call(&format!("{}\n\n{}", send::RESUMED_TO_TELL, told("Go on", false))), Some("Go on"));
+        assert_eq!(said_on_call("CI failed on #212"), None);
     }
 
     fn cfg_with(boundary: &[&str]) -> Config {

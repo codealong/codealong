@@ -87,15 +87,17 @@ fn of_entries(entries: Vec<BotEntry>) -> Vec<Said> {
     entries.into_iter().filter_map(said).collect()
 }
 
-/// What a session's conversation has of the two of you: not its calls, nor what others sent it.
+/// What a session's conversation has of the two of you, on calls before this one too: not its
+/// tools' calls, nor what others sent it.
 fn of_items(items: Vec<Item>) -> Vec<Said> {
     let said = |i: Item| {
-        let who = match i.kind {
-            "you" => YOU,
-            "agent" => ME,
+        let (who, text) = match i.kind {
+            "you" => (YOU, i.text),
+            "agent" => (ME, i.text),
+            "codealong" => (YOU, super::said_on_call(&i.text)?.to_string()),
             _ => return None,
         };
-        Some(Said { at: i.at, who: who.into(), text: i.text })
+        Some(Said { at: i.at, who: who.into(), text })
     };
     items.into_iter().filter(|i| !i.withdrawn).filter_map(said).collect()
 }
@@ -152,7 +154,7 @@ pub(super) fn of(board: &Board, cfg: &Config, support: &std::path::Path, reader:
         parts.extend(found.map(|(_, s)| at(s)));
         parts.extend(asking(&item.asks));
         parts.extend(lately(of_entries(said.entries), now));
-    } else if let Some((lane, s)) = found {
+    } else if let Some((lane, s)) = found.filter(|(_, s)| crate::boundary::may_read(cfg, Some(reader), &s.account)) {
         parts.push(about(lane, s));
         parts.push(at(s));
         let said = crate::transcript::page(board, cfg, &s.key, None, ITEMS).map(|p| of_items(p.items)).unwrap_or_default();
@@ -236,8 +238,8 @@ mod tests {
     #[test]
     fn a_sessions_voice_is_told_what_its_on_and_the_two_of_you_said() {
         let item = |kind: &'static str, text: &str| crate::transcript::item(NOW - 3 * MIN, kind, text);
-        let said = lately(of_items(vec![item("you", "Fix the redirect"), item("tool", "Bash · `npm test`"), item("peer", "Heads up"), item("agent", "Fixed. Shall I push?")]), NOW);
-        assert_eq!(said.unwrap(), "What was said lately, oldest first:\n- 3 minutes ago, your user: Fix the redirect\n- 3 minutes ago, you: Fixed. Shall I push?");
+        let said = lately(of_items(vec![item("you", "Fix the redirect"), item("tool", "Bash · `npm test`"), item("peer", "Heads up"), item("codealong", "CI failed on #212"), item("agent", "Fixed. Shall I push?"), item("codealong", &crate::call::told("Yes, push it", false))]), NOW);
+        assert_eq!(said.unwrap(), "What was said lately, oldest first:\n- 3 minutes ago, your user: Fix the redirect\n- 3 minutes ago, you: Fixed. Shall I push?\n- 3 minutes ago, your user: Yes, push it");
         // One whose record isn't there to read has what the board does.
         let mut s = Session { title: "Checkout redirect".into(), status: Status::Working, excerpt: Some("Running `npm test`".into()), first_prompt: Some("Fix the redirect".into()), reply_tail: Some("Fixed. Shall I push?".into()), last_activity: NOW, branch: Some("redirect".into()), ..crate::fixtures::session("claude:claude:s9") };
         let lane = Lane { project: "Northwind".into(), ..crate::fixtures::lane("/tmp/northwind", vec![]) };
@@ -248,6 +250,9 @@ mod tests {
         );
         s.status = Status::Idle;
         assert!(told(&s).contains("Not at work on anything just now."));
+        let mut kept = cfg();
+        kept.boundaries = vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude".into()], require_commercial: false, ..Default::default() }];
+        assert_eq!(of(&Board::default(), &kept, std::path::Path::new("/nonexistent"), &reader(), Some((&lane, &s)), None, NOW), "", "a boundary keeps it from this voice");
     }
 
     #[test]

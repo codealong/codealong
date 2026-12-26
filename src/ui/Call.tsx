@@ -174,7 +174,7 @@ export function Call() {
       </header>
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say on a call goes to {shows.plan.audioGoesTo}, for a voice that talks with you, as do the last of what was said here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
+          What you say on a call goes to {shows.plan.audioGoesTo}’s voice, as do recent messages here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">

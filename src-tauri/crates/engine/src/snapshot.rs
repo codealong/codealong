@@ -417,7 +417,9 @@ fn call_plan(_: &Args, rest: &[String]) -> Done {
     for i in &mut board.bots {
         i.asks = crate::bots::voice::open_asks(&crate::bots::voice::read_in(&config::support_dir(), &i.bot.id));
     }
-    let with = crate::bots::find_item(&board.bots, with).map_or_else(|| with.clone(), |i| crate::bots::stand_in_key(&i.bot.id));
+    // A bot by its session too, as a call to that is one to the bot (`Session::bot`, the engine's).
+    let bot = crate::bots::find_item(&board.bots, with).or_else(|| board.bots.iter().find(|i| i.session.as_deref() == Some(with)));
+    let with = bot.map_or_else(|| with.clone(), |i| crate::bots::stand_in_key(&i.bot.id));
     let (plan, told) = crate::call::rehearse(&board, &cfg, &with).map_err(failed)?;
     Ok(format!("{}\n\n{told}", pretty(&serde_json::json!(plan))))
 }

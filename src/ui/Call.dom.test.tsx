@@ -66,7 +66,7 @@ describe('the call window', () => {
   it('says it again to one told before what was said earlier went too', async () => {
     localStorage.setItem('codealong.callTold.OpenAI', '1');
     await up();
-    expect(text()).toContain('as do the last of what was said here and the replies');
+    expect(text()).toContain('as do recent messages here and the replies');
     expect(place).not.toHaveBeenCalled();
   });
 
