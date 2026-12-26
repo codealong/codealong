@@ -152,9 +152,9 @@ it to a window, never to the command, when the Mac can't be asked.
 - What may be kept is the other Mac's to say, with each page: `actions.rs` `MAY_KEEP` is whether one
   asked from outside its boundaries could have it. Without it (a build from before) nothing is
   kept. A later read of its newest page, or of what's new in a session, that says no removes what was
-  kept, and only such an answer does: a group set up while nobody reads the conversation here leaves
+  kept, and only such an answer does: a boundary set up while nobody reads the conversation here leaves
   its page until it's next read, or its session goes. A page further back that says no removes
-  nothing, since it can reach into an earlier session whose group isn't this one's.
+  nothing, since it can reach into an earlier session whose boundary isn't this one's.
 - `prune_pages` runs as a feed is taken in and as a device is unlinked, here or from there. While a
   device is still reading its own sessions (`loading`) what it lists says nothing, so none goes.
 - `Inner::kept` is locked before the state and never while the state is held.

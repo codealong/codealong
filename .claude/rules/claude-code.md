@@ -229,8 +229,8 @@ over all seven. Before changing one of them, read the file that names it below; 
   here as far as a made-up code: `signinrun.rs` (its ignored test), `claude/mod.rs`
   (`remote_sign_in`). `claude setup-token` is a full-screen screen with the same page and box,
   which prints a token of a year and keeps it nowhere: not for this.
-- Who an account is signed in as and on what plan, for `codealong account check` and boundary
-  groups: the state file's `oauthAccount` (`organizationType` `claude_team` for a Team seat here),
+- Who an account is signed in as and on what plan, for `codealong account check` and
+  boundaries: the state file's `oauthAccount` (`organizationType` `claude_team` for a Team seat here),
   and `GET https://api.anthropic.com/api/oauth/profile` with the sign-in's token, as Claude Code
   2.1.327 asks it (`account.email`, `organization.uuid`, `organization.organization_type`, which it
   maps to max, pro, team and enterprise): `claude/signin.rs` (module header).
