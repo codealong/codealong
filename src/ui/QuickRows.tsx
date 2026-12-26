@@ -87,16 +87,23 @@ function RowPlace({ lead, project, place }: { lead?: string; project: string; pl
   );
 }
 
-/** What a suggestion's row shows, but its keys. A session on another machine says which, as a
- *  found one does. */
+/** What a suggestion's row shows, but its keys. A session or bot on another machine says which, as
+ *  a found one does. */
 export function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe: Describe; now: number }) {
   const said = describe(sg);
-  const there = (sg.kind === 'send' || sg.kind === 'open') && sg.lane.device;
+  const there = sg.kind === 'bot' ? sg.device : (sg.kind === 'send' || sg.kind === 'open') && sg.lane.device;
+  const botFace = sg.kind === 'bot' && (sg.bot.face?.picture || sg.bot.face?.emoji) ? { emblem: sg.bot.face, of: sg.session?.session.key ?? sg.bot.id } : null;
   return (
     <>
-      <span className="ca-quick-plus is-suggest">
-        <Icon name={said.icon} size={13} stroke={2} />
-      </span>
+      {botFace ? (
+        <span className="ca-quick-botface">
+          <SessionEmblem emblem={botFace.emblem} of={botFace.of} size={20} />
+        </span>
+      ) : (
+        <span className="ca-quick-plus is-suggest">
+          <Icon name={said.icon} size={13} stroke={2} />
+        </span>
+      )}
       <span className="ca-quick-row-main">
         <span className="ca-quick-row-title">
           {/* A suggestion to send to a session or open one names it, so it shows its emblem too. */}
@@ -278,7 +285,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         role="option"
         aria-selected={active === r.key}
         className={cx('ca-quick-row', 'is-suggest', active === r.key && 'is-active', held.extraClass)}
-        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely${route?.model ? `, from ${route.model} in ${route.ms} ms` : ''} · ⏎ does it${r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' && !r.s.lane.device ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
+        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely${route?.model ? `, from ${route.model} in ${route.ms} ms` : ''} · ⏎ does it${r.s.kind === 'bot' ? ' · ⌥⏎ shows the bot in the main window' : r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' && !r.s.lane.device ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
         {...handlers}
       >
         <SuggestionFace sg={r.s} describe={describe} now={now} />

@@ -1760,6 +1760,29 @@ mod tests {
         assert_eq!(v(&params::BotPause { bot: "b-1".into(), paused: true }), json!({ "bot": "b-1", "paused": true }));
         assert_eq!(v(&params::BotFresh { bot: "b-1".into() }), json!({ "bot": "b-1" }));
         assert_eq!(v(&params::BotDismiss { bot: "b-1".into(), ask_id: Some("ask-7".into()), at: 7, reason: String::new() }), json!({ "bot": "b-1", "ask_id": "ask-7", "at": 7 }));
+        // A Route without `bots`/`standalone` from an older Mac deserializes cleanly, and an older
+        // peer (such as a pinned iPhone) ignores additive `bots`/`standalone` fields without seeing
+        // any new Action enum variant.
+        let legacy_route: Route = serde_json::from_value(json!({
+            "action": "start",
+            "actions": [["start", 0.9]],
+            "sessions": [],
+            "noSession": 0.9,
+            "lanes": [{"id": "/p/api", "p": 0.9}],
+            "repos": [{"id": "Acme/api", "p": 0.9}],
+            "ownWorktree": 0.1,
+            "duplicate": null,
+            "model": "jev",
+            "ms": 100,
+            "inputTokens": 500
+        })).unwrap();
+        assert!(legacy_route.bots.is_empty());
+        assert_eq!(legacy_route.standalone, 0.0);
+        let with_bots = Route { bots: vec![Pick { id: "b-1".into(), p: 0.8 }], standalone: 0.2, ..legacy_route };
+        let wire = v(&with_bots);
+        assert_eq!(wire["action"], "start");
+        assert_eq!(wire["bots"][0]["id"], "b-1");
+        assert_eq!(wire["standalone"], 0.2);
     }
 
     /// The requests about bots read for any linked device, and write only with remote control on:
@@ -1965,6 +1988,17 @@ pub struct Route {
     /// don't send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<NeedPick>,
+    /// Bots weighed for coordinating new work (`b-1` locally, `@dev:b-1` on a linked Mac), most
+    /// likely first, alongside `standalone`. Macs of earlier builds don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bots: Vec<Pick>,
+    /// How likely it is that new work belongs in an independent standalone session rather than
+    /// coordinated by one of `bots` (`1.0` when no bots were offered; `0.0` when omitted by older
+    /// builds).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub standalone: f64,
     /// The versioned model that answered, such as `jev-1.13.0`.
     pub model: String,
     pub ms: u64,

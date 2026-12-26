@@ -14,7 +14,7 @@ const board = (lanes: Lane[]): Board => fx.board({ lanes });
 const b = board([lane('/api', [session('s:fix', 'unread'), session('s:ask', 'needs')]), lane('/web', [session('s:copy', 'working')])]);
 
 /** Where a suggestion goes, for one that goes to a worktree. */
-const laneId = (s: Suggestion) => (s.kind === 'look' ? null : s.lane.id);
+const laneId = (s: Suggestion) => (s.kind === 'look' || s.kind === 'bot' ? null : s.lane.id);
 
 const route = (r: Partial<Route>): Route => ({
   action: 'start',
@@ -789,6 +789,132 @@ describe('resolveSuggestedAgent', () => {
     const rows = suggestions(r, twoRepos, (lane) => (lane.project === 'Acme' ? ['/acme/main', '/other/main'] : []));
     expect(rows[0]).toMatchObject({ kind: 'start', lane: { id: '/acme/main' } });
     expect(rows[1]).toMatchObject({ kind: 'start', lane: { id: '/other/wt1' } });
+  });
+});
+
+describe('bot routing combination', () => {
+  const bot = (id: string, slug: string, name: string, over: Record<string, unknown> = {}) => ({
+    id,
+    slug,
+    name,
+    emoji: '🤖',
+    prompt: 'Coordinate.',
+    folder: '/acme/api',
+    account: 'claude',
+    freshAfter: '',
+    quiet: true,
+    paused: false,
+    may: { start: true, send: true, wake: false },
+    createdAt: 1,
+    updatedAt: 100,
+    n: 1,
+    notes: '',
+    past: [],
+    triggers: [],
+    runs: [],
+    waiting: 0,
+    starting: false,
+    asks: [],
+    carried: [],
+    attached: [],
+    project: 'Acme',
+    ...over,
+  });
+
+  const botSess = session('c:bot', 'idle', { bot: { id: 'b-coord', slug: 'coord', name: 'Coordinator', emoji: '🤖', n: 2, current: true } });
+  const helperSess = session('c:helper', 'working', { title: 'Fix retry button', helper: { parent: 'c:bot', report: true, yours: false } });
+  const plainSess = session('c:plain', 'idle', { title: 'Auth refactor' });
+  const acmeLane = lane('/acme/api', [botSess, helperSess, plainSess], 'api', { project: 'Acme', reuse: 'free' });
+  const blogLane = lane('/blog/site', [], 'site', { project: 'Blog', reuse: 'free' });
+  const coordBot = bot('b-coord', 'coord', 'Coordinator', { session: 'c:bot', project: 'Acme' });
+  const standInBot = bot('b-rel', 'release', 'Release captain', { session: undefined, project: 'Acme' });
+  const blogBot = bot('b-blog', 'editor', 'Blog editor', { session: undefined, project: 'Blog' });
+  const on = fx.board({ lanes: [acmeLane, blogLane], bots: [coordBot, standInBot, blogBot] });
+
+  it('combines P(send)*P(session) + P(start)*P(bot) and P(start)*P(standalone), deduplicating bot sessions', () => {
+    const r = route({
+      action: 'start',
+      actions: [['start', 0.8], ['send', 0.2]],
+      sessions: [{ id: 'c:bot', p: 0.5 }, { id: 'c:plain', p: 0.1 }],
+      noSession: 0.4,
+      lanes: [{ id: '/acme/api', p: 0.9 }],
+      repos: [{ id: 'Acme/api', p: 0.9 }],
+      bots: [{ id: 'b-coord', p: 0.85 }, { id: 'b-rel', p: 0.05 }],
+      standalone: 0.1,
+    });
+    const got = suggestions(r, on, [], [], () => true, { project: 'Acme' });
+    // P(b-coord) = 0.2*0.5 + 0.8*0.85 = 0.78; P(own) = 0.8*0.1*0.9 = 0.072 (under RUNNER_UP).
+    expect(got[0]).toMatchObject({ kind: 'bot', key: 'bot:b-coord', p: expect.closeTo(0.78) });
+    // Bot's own session c:bot is deduplicated and not listed again as send:c:bot.
+    expect(got.some((x) => x.key === 'send:c:bot')).toBe(false);
+    // Logging uses bare bot:<id> and alt-click logs open.
+    expect(routeChoice(got[0])).toEqual({ kind: 'send', target: 'bot:b-coord', p: expect.closeTo(0.78) });
+    expect(routeDone(got[0], true)).toEqual({ kind: 'open', target: 'bot:b-coord' });
+  });
+
+  it('lets standalone start lead when Jev favors standalone over bots', () => {
+    const r = route({
+      action: 'start',
+      actions: [['start', 0.9], ['send', 0.1]],
+      sessions: [],
+      noSession: 1,
+      lanes: [{ id: '/acme/api', p: 0.9 }],
+      repos: [{ id: 'Acme/api', p: 0.9 }],
+      bots: [{ id: 'b-coord', p: 0.15 }],
+      standalone: 0.85,
+    });
+    const got = suggestions(r, on, [], [], () => true, { project: 'Acme' });
+    // P(own) = 0.9*0.85*0.9 = 0.6885 > P(b-coord) = 0.135.
+    expect(got[0]).toMatchObject({ kind: 'start', key: 'start:/acme/api', p: expect.closeTo(0.6885) });
+  });
+
+  it('resolves stand-in bot:<id> helper hits and maps duplicate working helpers to their parent bot', () => {
+    const r = route({
+      action: 'send',
+      actions: [['send', 0.8], ['start', 0.2]],
+      sessions: [{ id: 'bot:b-rel', p: 0.85 }],
+      noSession: 0.15,
+      lanes: [{ id: '/acme/api', p: 0.9 }],
+      repos: [{ id: 'Acme/api', p: 0.9 }],
+      bots: [{ id: 'b-rel', p: 0.7 }],
+      standalone: 0.3,
+    });
+    const got = suggestions(r, on, [], [], () => true, { project: 'Acme' });
+    expect(got[0]).toMatchObject({ kind: 'bot', key: 'bot:b-rel', p: expect.closeTo(0.82) });
+
+    // Duplicate pointing at a bot's active helper suggests the parent bot rather than poking the helper.
+    const dupRoute = route({
+      action: 'start',
+      actions: [['start', 0.7], ['send', 0.3]],
+      sessions: [],
+      noSession: 1,
+      lanes: [{ id: '/acme/api', p: 0.9 }],
+      repos: [{ id: 'Acme/api', p: 0.9 }],
+      bots: [{ id: 'b-coord', p: 0.1 }],
+      standalone: 0.9,
+      duplicate: { id: 'c:helper', p: 0.8 },
+    });
+    const dupGot = suggestions(dupRoute, on, [], [], () => true, { project: 'Acme' });
+    expect(dupGot.some((x) => x.kind === 'bot' && x.key === 'bot:b-coord')).toBe(true);
+    expect(dupGot.some((x) => x.key === 'send:c:helper')).toBe(false);
+  });
+
+  it('scopes bot-question promotion in All projects to the likeliest repo’s project', () => {
+    const r = route({
+      action: 'start',
+      actions: [['start', 0.9], ['send', 0.1]],
+      sessions: [],
+      noSession: 1,
+      lanes: [{ id: '/acme/api', p: 0.9 }],
+      repos: [{ id: 'Acme/api', p: 0.9 }],
+      bots: [{ id: 'b-blog', p: 0.85 }, { id: 'b-coord', p: 0.1 }],
+      standalone: 0.05,
+    });
+    const got = suggestions(r, on, [], [], () => true, { project: 'All projects' });
+    // Blog's bot is NOT promoted from the bot question because the likeliest repo is in Acme,
+    // and its filtered-out mass returns to standalone so Acme's start leads over a 10% Acme bot.
+    expect(got.some((x) => x.key === 'bot:b-blog')).toBe(false);
+    expect(got[0]).toMatchObject({ kind: 'start', key: 'start:/acme/api', p: expect.closeTo(0.9 * 0.9 * 0.9) });
   });
 });
 

@@ -80,18 +80,21 @@ export interface QuickActionsArgs {
 /** What a suggestion's row can do with what's typed. */
 interface SuggestionActs {
   revealSession: (lane: Lane, session: Session) => void;
+  revealBot: (bot: BotItem) => void;
   openSession: (lane: Lane, session: Session) => void;
   showSession: (lane: Lane, session: Session) => void;
   lookAt: (t: TeammatePick) => void;
   send: (session: Session) => void;
+  sendBot: (bot: BotItem, session?: Session | null) => void;
   start: (over: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[] }) => void;
   saveTodo: (lane: Lane) => void;
 }
 
-/** Does a suggestion: ⌥ on a send shows the session rather than sending to it, and on an open
- *  opens it where it lives. */
+/** Does a suggestion: ⌥ on a send shows the session or bot rather than sending to it, and on an
+ *  open opens it where it lives. */
 function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
   if (sg.kind === 'send') alt ? acts.revealSession(sg.lane, sg.session) : acts.send(sg.session);
+  else if (sg.kind === 'bot') alt ? acts.revealBot(sg.bot) : acts.sendBot(sg.bot, sg.session?.session ?? null);
   else if (sg.kind === 'open') (alt ? acts.openSession : acts.showSession)(sg.lane, sg.session);
   else if (sg.kind === 'look') acts.lookAt(sg.teammate);
   else if (sg.kind === 'start') acts.start({ lane: sg.lane, newWorktree: sg.newWorktree, agent: sg.agent, only: sg.needs?.accounts });
@@ -439,7 +442,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       );
   };
 
-  const suggest = (sg: Suggestion, alt: boolean) => doSuggestion(sg, alt, { revealSession, openSession, showSession, lookAt, send, start, saveTodo });
+  const suggest = (sg: Suggestion, alt: boolean) => doSuggestion(sg, alt, { revealSession, revealBot, openSession, showSession, lookAt, send, sendBot, start, saveTodo });
 
   return {
     barActions: { keepPlace, appStart, destinations },

@@ -167,9 +167,27 @@ fn note_in(path: &Path, k: Kept) -> Result<()> {
     Ok(())
 }
 
+fn normalize_bot_target(target: Option<String>) -> Option<String> {
+    let t = target?;
+    let trimmed = t.trim();
+    if let Some((_, own)) = crate::peerfeed::split_remote(trimmed) {
+        if let Some(bare) = own.strip_prefix(crate::bots::PREFIX) {
+            return Some(format!("{}{bare}", crate::bots::PREFIX));
+        }
+    }
+    Some(t)
+}
+
+fn normalize_choice(mut c: Choice) -> Choice {
+    c.target = normalize_bot_target(c.target);
+    c
+}
+
 fn kept(n: Note, asked: Option<Asked>, now: i64) -> Kept {
-    let rank = n.suggested.as_ref().and_then(|s| s.iter().position(|c| c.kind == n.did.kind && c.target == n.did.target && c.new_worktree == n.did.new_worktree));
-    Kept { at: now, project: n.project, text: crate::util::truncate(&n.text, TEXT_CHARS), suggested: n.suggested, did: n.did, via: n.via, rank, asked }
+    let did = normalize_choice(n.did);
+    let suggested = n.suggested.map(|list| list.into_iter().map(normalize_choice).collect::<Vec<_>>());
+    let rank = suggested.as_ref().and_then(|s| s.iter().position(|c| c.kind == did.kind && c.target == did.target && c.new_worktree == did.new_worktree));
+    Kept { at: now, project: n.project, text: crate::util::truncate(&n.text, TEXT_CHARS), suggested, did, via: n.via, rank, asked }
 }
 
 /// How the routes kept since a time went.
@@ -260,10 +278,17 @@ pub fn likeliest(r: &crate::route::Route) -> Choice {
             Some(s) => (Kind::Open, Some(s)),
             None => (Kind::Other, None),
         },
-        Action::Start => (Kind::Start, top(&r.lanes).filter(|(_, p)| *p >= r.no_repo)),
+        Action::Start => match top(&r.bots).filter(|(_, p)| *p > r.standalone) {
+            Some((id, p)) => {
+                let bare = crate::peerfeed::split_remote(&id).map(|(_, own)| own).unwrap_or(&id);
+                let bare = bare.strip_prefix(crate::bots::PREFIX).unwrap_or(bare);
+                (Kind::Send, Some((format!("{}{bare}", crate::bots::PREFIX), p)))
+            }
+            None => (Kind::Start, top(&r.lanes).filter(|(_, p)| *p >= r.no_repo)),
+        },
         Action::Todo => (Kind::Todo, top(&r.lanes)),
     };
-    Choice { kind, target: target.as_ref().map(|t| t.0.clone()), new_worktree: r.action == Action::Start && r.own_worktree >= 0.5, p: target.map(|t| t.1) }
+    Choice { kind, target: target.as_ref().map(|t| t.0.clone()), new_worktree: kind == Kind::Start && r.own_worktree >= 0.5, p: target.map(|t| t.1) }
 }
 
 /// Whether a model's likeliest is what you did: the same thing to the same session or worktree,
@@ -328,6 +353,11 @@ mod tests {
         assert_eq!(kept(note(Some(vec![in_new.clone()]), choice(Kind::Start, "/p/api")), None, 5).rank, None);
         assert_eq!(kept(note(Some(vec![in_new.clone()]), in_new), None, 5).rank, Some(0));
         assert_eq!(kept(note(None, choice(Kind::Send, "c:1")), None, 5).rank, None);
+        // Linked bot targets normalize to bare `bot:<id>` so moves between Macs keep history aligned.
+        let linked_did = choice(Kind::Send, "@mini:bot:b-1");
+        let k = kept(note(Some(vec![choice(Kind::Send, "bot:b-1")]), linked_did), None, 5);
+        assert_eq!(k.did.target.as_deref(), Some("bot:b-1"));
+        assert_eq!(k.rank, Some(0));
     }
 
     #[test]
@@ -391,6 +421,10 @@ mod tests {
         let mut chat = route("start", ("c:1", 0.7), "/p/api", 0.0);
         chat.no_repo = 0.9;
         assert_eq!((likeliest(&chat).kind, likeliest(&chat).target), (Kind::Start, None));
+        let mut bot_route = route("start", ("c:1", 0.1), "/p/api", 0.0);
+        bot_route.bots = vec![crate::route::Pick { id: "@mini:b-coord".into(), p: 0.75 }];
+        bot_route.standalone = 0.25;
+        assert_eq!(likeliest(&bot_route), Choice { kind: Kind::Send, target: Some("bot:b-coord".into()), new_worktree: false, p: Some(0.75) });
         assert!(agrees(&likeliest(&chat), &choice(Kind::Start, "/chats/new"), chats) && !agrees(&likeliest(&chat), &choice(Kind::Send, "c:1"), chats));
         assert!(!agrees(&likeliest(&chat), &choice(Kind::Start, "/p/web"), chats), "a start in a repo's worktree isn't a chat");
 

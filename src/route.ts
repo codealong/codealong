@@ -5,10 +5,12 @@
 
 import { agoPhrase } from './format';
 import { homeOf, sessionWhy, stuckMidTurn, waitsOnYou } from './lanes';
-import { repoWorktrees, startLaneIn } from './quick';
+import { ALL_PROJECTS, repoWorktrees, startLaneIn } from './quick';
+import { availableBots, bareBotId, botDevice, botRowWhy, botSession } from './quickBots';
+import { replyUnavailable, shortOf } from './devices';
 import { JOIN_AT, joinsWork, newWorkIn } from './reusable';
 import { agentId, autoPick, pickFromGroup, startChoice, startDoes, startTitleWords, startWhereWords, type AgentOption, type AutoPick, type ChosenStart, type ModelOption, type StartPicks } from './start';
-import type { Board, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, TeammatePick, Usage } from './types';
+import type { Board, BotItem, DeviceView, DevicesView, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, TeammatePick, Usage } from './types';
 import { scopeWords } from './orchestrators';
 
 /** How likely a suggestion is, as the panel says it. */
@@ -17,10 +19,19 @@ export type Sureness = 'sure' | 'likely' | 'unsure';
 export type Suggestion =
   | { kind: 'send'; key: string; lane: Lane; session: Session; p: number }
   | { kind: 'open'; key: string; lane: Lane; session: Session; p: number }
+  | { kind: 'bot'; key: string; bot: BotItem; session: { lane: Lane; session: Session } | null; device: DeviceView | null; p: number }
   | { kind: 'start'; key: string; lane: Lane; newWorktree: boolean; p: number; agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> }
   | { kind: 'todo'; key: string; lane: Lane; p: number }
   /** A teammate's session that may already be doing it: to look at, never to send to. */
   | { kind: 'look'; key: string; teammate: TeammatePick; p: number };
+
+/** Optional context for combining the engine's `bot` decision question with `session` picks. */
+export interface BotRouteContext {
+  devices?: DevicesView | null;
+  /** Current quick-panel project scope (`All projects` restricts bot-question promotion to the
+   *  likeliest repo's project). */
+  project?: string;
+}
 
 /** Resolves a Jev `route.agents` id (a routing group name or `<account-or-harness>[:<model>]`) to an account and model.
  *  With `only` (the accounts that reach the service the work needs, `Route.needs`), it picks
@@ -150,19 +161,20 @@ export function maybeOn(duplicate: { session: Pick<Session, 'title'> } | null, t
 }
 
 /** A suggestion as the routing log keeps it (routelog.rs `Choice`): what it does, to which
- *  session or worktree, and how likely. */
+ *  session, bot (bare `bot:<id>`), or worktree, and how likely. */
 export function routeChoice(sg: Suggestion): RouteChoice {
   if (sg.kind === 'send' || sg.kind === 'open') return { kind: sg.kind, target: sg.session.key, p: sg.p };
+  if (sg.kind === 'bot') return { kind: 'send', target: `bot:${bareBotId(sg.bot.id)}`, p: sg.p };
   if (sg.kind === 'start') return { kind: 'start', target: sg.lane.id, newWorktree: sg.newWorktree, p: sg.p };
   if (sg.kind === 'look') return { kind: 'other', target: null, p: sg.p };
   return { kind: 'todo', target: sg.lane.id, p: sg.p };
 }
 
-/** What doing a suggestion did, as the routing log keeps it: ⌥ on a send shows the session
+/** What doing a suggestion did, as the routing log keeps it: ⌥ on a send shows the session or bot
  *  rather than sending to it (Quick.tsx `suggest`). */
 export function routeDone(sg: Suggestion, alt: boolean): RouteChoice {
   const { p: _, ...did } = routeChoice(sg);
-  return sg.kind === 'send' && alt ? { ...did, kind: 'open' } : did;
+  return (sg.kind === 'send' || sg.kind === 'bot') && alt ? { ...did, kind: 'open' } : did;
 }
 
 /** The agent the starts Jev suggests start on, and the service they need: work that needs a
@@ -227,15 +239,155 @@ export function todoLaneFor(lane: Lane, lanes: Lane[]): Lane {
  * doesn't take what's sent from here (`sends`: remote control off there, devices.ts
  * `replyUnavailable`). New work starts on this one.
  */
+/** Whether `id` is a `bot:<id>` or `@<device>:bot:<id>` key emitted for a stand-in bot hit. */
+function isBotSessionId(id: string): boolean {
+  const short = shortOf(id);
+  const own = short ? id.slice(short.length + 2) : id;
+  return own.startsWith('bot:');
+}
+
+/** Whether a bot can accept messages from this window (local, or an online linked Mac with
+ *  delegation and remote control enabled). */
+function botAcceptsSends(bot: Pick<BotItem, 'id'>, devices: DevicesView | null | undefined): boolean {
+  const short = shortOf(bot.id);
+  if (!short) return true;
+  const dev = botDevice(bot, devices);
+  return !!dev && !replyUnavailable(dev, true);
+}
+
+/** Whether `bot` may be promoted from the `bot` choice question under `project`: in `All projects`,
+ *  only bots belonging to the likeliest repo's project (or all-projects orchestrators) promote. */
+function botMatchesScope(bot: BotItem, session: Session | null, project: string | undefined, topRepoProject: string | null): boolean {
+  if (project !== ALL_PROJECTS || !topRepoProject) return true;
+  if (bot.project) return bot.project.toLowerCase() === topRepoProject.toLowerCase();
+  if (session?.orchestrator) return !session.orchestrator.project || session.orchestrator.project.toLowerCase() === topRepoProject.toLowerCase();
+  return true;
+}
+
+/** Finds the sendable parent bot of a helper session `s`, when `s` helps one of `bots`. */
+function helperParentBot(s: Session, bots: readonly BotItem[], allLanes: Lane[], devices: DevicesView | null | undefined): (Suggestion & { kind: 'bot' }) | null {
+  if (!s.helper || s.helper.yours || !s.helper.parent) return null;
+  let at: string | null = s.helper.parent;
+  const seen = new Set<string>();
+  for (let i = 0; i < 8 && at && !seen.has(at); i++) {
+    seen.add(at);
+    const hit = isBotSessionId(at)
+      ? bots.find((b) => bareBotId(b.id) === bareBotId(at!))
+      : bots.find((b) => b.session === at || b.past.some((p) => p.key === at));
+    if (hit) return { kind: 'bot', key: `bot:${bareBotId(hit.id)}`, bot: hit, session: botSession(hit, allLanes), device: botDevice(hit, devices), p: 0 };
+    const parent: Session | undefined = homeOf(allLanes, at)?.session;
+    if (parent?.bot) {
+      const byId = bots.find((b) => bareBotId(b.id) === bareBotId(parent.bot!.id));
+      if (byId) return { kind: 'bot', key: `bot:${bareBotId(byId.id)}`, bot: byId, session: botSession(byId, allLanes), device: botDevice(byId, devices), p: 0 };
+    }
+    at = parent?.helper?.parent ?? null;
+  }
+  return null;
+}
+
+/** Combines `P(send) * P(session is bot or helper)` and `P(start) * P(bot question)` for every
+ *  sendable bot, returning ranked bot suggestions, `standalone` weight for own-session starts,
+ *  and the set of bot session keys already covered so a bot isn't listed twice. */
+function scoreBots(
+  route: Route,
+  board: Board,
+  machines: Lane[],
+  prob: (a: string) => number,
+  topRepoProject: string | null,
+  ctx?: BotRouteContext,
+): { bots: (Suggestion & { kind: 'bot' })[]; standalone: number; covered: Set<string>; sendableBots: BotItem[] } {
+  const hasBotQ = (route.bots?.length ?? 0) > 0;
+  const hasStandInHit = route.sessions.some((s) => isBotSessionId(s.id));
+  const devices = ctx?.devices;
+  const sendableBots = availableBots(board, devices).filter((b) => botAcceptsSends(b, devices));
+  if (route.action === 'find' || (!hasBotQ && !hasStandInHit) || sendableBots.length === 0) {
+    return { bots: [], standalone: 1, covered: new Set(), sendableBots };
+  }
+  const allLanes = [...board.lanes, ...machines];
+  const pSend = prob('send');
+  const pStart = prob('start');
+  const rawStandalone = hasBotQ ? (route.standalone ?? 1) : 1;
+  const bots: (Suggestion & { kind: 'bot' })[] = [];
+  const covered = new Set<string>();
+  const keptBotIds = new Set<string>();
+  for (const bot of sendableBots) {
+    const bare = bareBotId(bot.id);
+    const found = botSession(bot, allLanes);
+    const pSession = route.sessions.reduce((sum, s) => sum + ((found && s.id === found.session.key) || (isBotSessionId(s.id) && bareBotId(s.id) === bare) ? s.p : 0), 0);
+    const rawBotQ = route.bots?.find((x) => bareBotId(x.id) === bare)?.p ?? 0;
+    const inScope = botMatchesScope(bot, found?.session ?? null, ctx?.project, topRepoProject);
+    const pBotQ = inScope ? rawBotQ : 0;
+    if (inScope && rawBotQ > 0) keptBotIds.add(bare);
+    const p = Math.min(1, pSend * pSession + pStart * pBotQ);
+    if (p >= MORE_AT) {
+      bots.push({ kind: 'bot', key: `bot:${bare}`, bot, session: found, device: botDevice(bot, devices), p });
+      if (found) covered.add(found.session.key);
+    }
+  }
+  // Return probability mass from out-of-scope or unsendable bots back to standalone so filtering a
+  // bot never artificially depresses the standalone start row.
+  const droppedBotQ = (route.bots ?? []).reduce((sum, x) => sum + (keptBotIds.has(bareBotId(x.id)) ? 0 : x.p), 0);
+  const standalone = Math.min(1, rawStandalone + droppedBotQ);
+  bots.sort((a, b) => b.p - a.p || a.key.localeCompare(b.key));
+  return { bots, standalone, covered, sendableBots };
+}
+
+/** Builds the duplicate-work suggestion for `route.duplicate`: if the live session already doing
+ *  the work is a bot's helper, suggests handing off to its parent bot instead of poking the helper. */
+function duplicateSuggestion(
+  route: Route,
+  board: Board,
+  machines: Lane[],
+  sendableBots: readonly BotItem[],
+  prob: (a: string) => number,
+  toSession: (pick: RoutePick | undefined, p: number, find: boolean) => Suggestion | null,
+  devices: DevicesView | null | undefined,
+): Suggestion | null {
+  if (!route.duplicate) return null;
+  const found = findSession(board, route.duplicate.id, machines);
+  if (!found) return null;
+  const p = prob('send') * route.duplicate.p;
+  const parentBot = helperParentBot(found.session, sendableBots, [...board.lanes, ...machines], devices);
+  return parentBot ? { ...parentBot, p } : toSession(route.duplicate, p, false);
+}
+
+/** Resolves start-action builders (`startInRepo`, `startWork`, `startChat`, `startNew`, `joined`,
+ *  `inChat`, `chats`) from `route`'s weighed repos/lanes. */
+function startBuilders(route: Route, board: Board, isolatesIn: readonly string[] | ((lane: Lane) => readonly string[])) {
+  const [r1, r2] = route.repos;
+  const [l1] = route.lanes;
+  const noRepo = route.noRepo ?? 0;
+  const pickP = (s: RoutePick | undefined) => s?.p ?? 0;
+  const ownWorktree = (repo: RoutePick | undefined) => repo === r1 && route.ownWorktree >= OWN_WORKTREE;
+  const repoLanes = (repo: RoutePick | undefined) => (repo ? lanesOfRepo(repo.id, board.lanes) : []);
+  const startInRepo = (repo: RoutePick | undefined, actionP: number, p = pickP(repo)): Suggestion | null => {
+    const lanes = repoLanes(repo);
+    if (!lanes[0]) return null;
+    const isolated = typeof isolatesIn === 'function' ? isolatesIn(lanes[0]) : isolatesIn;
+    const newWorktree = !!repoWorktrees(lanes, []).from && (ownWorktree(repo) || !newWorkIn(lanes[0], lanes));
+    const lane = startLaneIn(lanes, newWorktree, isolated);
+    return lane && { kind: 'start', key: newWorktree ? `start:new:${lane.project}/${lane.repo}` : `start:${lane.id}`, lane, newWorktree, p: actionP * p, ...startAgentOf(route, lane.project) };
+  };
+  const l1Lane = l1 ? (board.lanes.find((l) => l.id === l1.id) ?? null) : null;
+  const joined = l1Lane && !ownWorktree(r1) && pickP(l1) >= JOIN_AT && joinsWork(l1Lane) ? l1Lane : null;
+  const startWork = (actionP: number): Suggestion | null =>
+    joined ? { kind: 'start', key: `start:${joined.id}`, lane: joined, newWorktree: false, p: actionP * pickP(l1), ...startAgentOf(route, joined.project) } : startInRepo(r1, actionP);
+  const chats = board.lanes.find((l) => l.startsChats && !l.device) ?? null;
+  const startChat = (actionP: number): Suggestion | null => (chats && noRepo > 0 ? { kind: 'start', key: 'start:chat', lane: chats, newWorktree: false, p: actionP * noRepo, ...startAgentOf(route) } : null);
+  const inChat = !!chats && noRepo > pickP(r1);
+  const startNew = (actionP: number) => (inChat ? startChat(actionP) : startWork(actionP));
+  return { r1, r2, l1, noRepo, chats, joined, inChat, repoLanes, startInRepo, startWork, startChat, startNew };
+}
+
 export function suggestions(
   route: Route,
   board: Board,
   isolatesIn: readonly string[] | ((lane: Lane) => readonly string[]) = [],
   machines: Lane[] = [],
   sends: (s: Session) => boolean = () => true,
+  botCtx?: BotRouteContext,
 ): Suggestion[] {
   const prob = (a: string) => route.actions.find(([x]) => x === a)?.[1] ?? 0;
-  const laneOf = (pick: RoutePick | undefined) => (pick ? (board.lanes.find((l) => l.id === pick.id) ?? null) : null);
   const out: Suggestion[] = [];
   const seen = new Set<string>();
   const add = (s: Suggestion | null) => {
@@ -244,72 +396,52 @@ export function suggestions(
     out.push(s);
   };
 
+  const { r1, r2, l1, noRepo, chats, joined, inChat, repoLanes, startInRepo, startWork, startChat, startNew } = startBuilders(route, board, isolatesIn);
+  const topRepoProject = r1 && r1.id.includes('/') ? r1.id.slice(0, r1.id.indexOf('/')) : null;
+  const { bots: scoredBots, standalone, covered, sendableBots } = scoreBots(route, board, machines, prob, topRepoProject, botCtx);
   const toSession = (pick: RoutePick | undefined, p: number, find: boolean): Suggestion | null => {
-    const found = pick && findSession(board, pick.id, machines);
+    if (!pick || (!find && covered.has(pick.id))) return null;
+    const found = findSession(board, pick.id, machines);
     return found ? toSessionSuggestion(found.lane, found.session, p, find || !sends(found.session)) : null;
   };
-  const [s1, s2] = route.sessions;
-  const [l1] = route.lanes;
+  const visibleSessions = route.sessions.filter((s) => route.action === 'find' || (!covered.has(s.id) && !isBotSessionId(s.id)));
+  const [s1, s2] = visibleSessions;
   const sessionP = (s: RoutePick | undefined) => s?.p ?? 0;
-  // A pick of Codealong's own chats comes as needing no repo (route.rs `read`).
-  const [r1, r2] = route.repos;
-  const noRepo = route.noRepo ?? 0;
-  // The engine weighs a new worktree by your habit in the likeliest repo alone (route.rs
-  // `with_habit`).
-  const ownWorktree = (repo: RoutePick | undefined) => repo === r1 && route.ownWorktree >= OWN_WORKTREE;
-  const repoLanes = (repo: RoutePick | undefined) => (repo ? lanesOfRepo(repo.id, board.lanes) : []);
-  /** Starting new work in a repo Jev weighed, `actionP` as likely as the action and `p` as the
-   *  repo: where the start row starts in it, or a new worktree made from its main checkout, so
-   *  two of its worktrees make one row. A repo of plain folders has no checkout to make one from
-   *  (quick.ts `repoWorktrees`). */
-  const startInRepo = (repo: RoutePick | undefined, actionP: number, p = sessionP(repo)): Suggestion | null => {
-    const lanes = repoLanes(repo);
-    if (!lanes[0]) return null;
-    const isolated = typeof isolatesIn === 'function' ? isolatesIn(lanes[0]) : isolatesIn;
-    const newWorktree = !!repoWorktrees(lanes, []).from && (ownWorktree(repo) || !newWorkIn(lanes[0], lanes));
-    const lane = startLaneIn(lanes, newWorktree, isolated);
-    return lane && { kind: 'start', key: newWorktree ? `start:new:${lane.project}/${lane.repo}` : `start:${lane.id}`, lane, newWorktree, p: actionP * p, ...startAgentOf(route, lane.project) };
-  };
-  // The worktree whose work under way new work joins, when Jev is sure of it and nothing asks
-  // for a worktree of its own.
-  const joined = (() => {
-    const lane = laneOf(l1);
-    return lane && !ownWorktree(r1) && sessionP(l1) >= JOIN_AT && joinsWork(lane) ? lane : null;
-  })();
-  /** Starting new work: in the worktree it joins, as likely as Jev thinks that worktree is, else
-   *  in Jev's likeliest repo. */
-  const startWork = (actionP: number): Suggestion | null => (joined ? { kind: 'start', key: `start:${joined.id}`, lane: joined, newWorktree: false, p: actionP * sessionP(l1), ...startAgentOf(route, joined.project) } : startInRepo(r1, actionP));
-  // New work that needs no repo, a question about nothing in them, goes to a chat of its own, in
-  // no project, when Jev thinks so more than it thinks of any one repo.
-  const chats = board.lanes.find((l) => l.startsChats && !l.device);
-  const startChat = (actionP: number): Suggestion | null => (chats && noRepo > 0 ? { kind: 'start', key: 'start:chat', lane: chats, newWorktree: false, p: actionP * noRepo, ...startAgentOf(route) } : null);
-  const inChat = !!chats && noRepo > sessionP(r1);
-  const startNew = (actionP: number) => (inChat ? startChat(actionP) : startWork(actionP));
+  const ownStartP = (actionP: number) => actionP * standalone;
 
   const find = route.action === 'find';
   // A search for none of the sessions: what the search found leads.
-  if (find && route.noSession > sessionP(s1)) return out;
+  if (find && route.noSession > sessionP(route.sessions[0])) return out;
+
+  const [b1, b2] = scoredBots;
 
   switch (route.action) {
     case 'send':
     case 'find': {
       const p = prob(route.action);
-      add(toSession(s1, p * sessionP(s1), find));
+      const topSess = toSession(s1, p * sessionP(s1), find);
+      const botFirst = !find && !!b1 && (!topSess || b1.p >= topSess.p);
+      if (botFirst) add(b1);
+      add(topSess);
+      if (!find && !botFirst && b1 && b1.p >= RUNNER_UP) add(b1);
       // A few words can be a search for a session or a message to it: the other is next.
       const other = find ? 'send' : 'find';
       if (prob(other) >= RUNNER_UP) add(toSession(s1, prob(other) * sessionP(s1), !find));
       if (sessionP(s2) >= RUNNER_UP) add(toSession(s2, p * sessionP(s2), find));
-      const startP = find ? prob('start') : Math.max(prob('start'), route.noSession);
+      const startP = ownStartP(find ? prob('start') : Math.max(prob('start'), route.noSession));
       if (startP >= RUNNER_UP) add(startNew(startP));
       break;
     }
     case 'start': {
-      const p = prob('start');
-      add(startNew(p));
-      // The session that may already be doing it comes next: sending there may be what's meant.
-      // Its likelihood is that of sending at all, times that of this session doing the work, so
-      // it reads on the same scale as the rows around it (the start row carries the warning).
-      if (route.duplicate) add(toSession(route.duplicate, prob('send') * route.duplicate.p, false));
+      const p = ownStartP(prob('start'));
+      const own = startNew(p);
+      const botLeads = !!b1 && (!own || b1.p > own.p);
+      if (botLeads) add(b1);
+      if (!botLeads || p >= RUNNER_UP) add(own);
+      if (!botLeads && b1 && b1.p >= RUNNER_UP) add(b1);
+      if (b2 && b2.p >= RUNNER_UP) add(b2);
+      // The session (or parent bot of a working helper) that may already be doing it comes next.
+      add(duplicateSuggestion(route, board, machines, sendableBots, prob, toSession, botCtx?.devices));
       add(lookAt(route.teammate));
       // The repo Jev liked best after a chat, or a chat after it, when either is likely; after
       // the worktree it joins, the rest of its repo, when the work may be new work there instead.
@@ -327,13 +459,14 @@ export function suggestions(
       // start's menu).
       const [lane, p] = inChat ? [chats, noRepo] : joined ? [joined, sessionP(l1)] : [repoHome(repoLanes(r1)), sessionP(r1)];
       if (lane) add({ kind: 'todo', key: `todo:${lane.id}`, lane, p: prob('todo') * p });
-      add(startNew(prob('start')));
+      add(startNew(ownStartP(prob('start'))));
       break;
     }
   }
-  // Each as likely as sending to a session at all (opening one, for a search) times this one.
+  // Fill remaining slots with additional weighed bots and sessions.
   const moreP = prob(find ? 'find' : 'send');
-  for (const s of route.sessions) if (sessionP(s) >= MORE_AT) add(toSession(s, moreP * sessionP(s), find));
+  for (const b of scoredBots) if (b.p >= MORE_AT) add(b);
+  for (const s of visibleSessions) if (sessionP(s) >= MORE_AT) add(toSession(s, moreP * sessionP(s), find));
   return out;
 }
 
@@ -411,35 +544,46 @@ export interface SuggestionContext {
   teammate?: TeammatePick | null;
 }
 
+/** Copy for sending to or opening a session suggestion. */
+function sessionSuggestionWords(sg: Suggestion & { kind: 'send' | 'open' }, c: SuggestionContext): { icon: string; title: string; why: string; where: string } {
+  const x = sg.session;
+  // Every orchestrator is called Orchestrator: what it keeps watch over tells them apart.
+  const where = `${x.account} · ${x.orchestrator ? scopeWords(x.orchestrator.project) : sg.lane.callsign}`;
+  // How old it is leads, so an old session isn't mistaken for the one you started this morning.
+  const age = x.startedAt != null ? `Started ${agoPhrase(x.startedAt, c.now)}. ` : '';
+  if (sg.kind === 'open') {
+    return waitsOnYou(x)
+      ? { icon: 'external', title: `Answer “${x.title}”`, why: `${age}It’s waiting on you, so Codealong shows it and you answer there.`, where }
+      : { icon: 'external', title: `Open “${x.title}”`, why: `${age}${sessionWhy(x.detail, x.headline, c.now)}`, where };
+  }
+  const why = !x.live
+    ? x.bot?.current
+      ? 'It isn’t running: Codealong resumes it out of sight with this message.'
+      : (x.harness === 'claude' || x.harness === 'codex') && x.surface === 'cli'
+        ? 'It isn’t running: it resumes in a new terminal with this prompt.'
+        : 'It isn’t running: it opens with this prompt ready to send.'
+    : waitsOnYou(x) && x.bot?.current
+      ? 'It’s waiting on you, so this queues for it once that’s answered.'
+      : x.status === 'working'
+        ? 'It’s working, so this waits for its turn to end.'
+        : stuckMidTurn(x)
+          ? 'It looks stuck, so this waits for the step it’s stuck on to end.'
+          : x.harness === 'claude' && x.surface === 'app'
+            ? 'It gets this as a message from another session, in the Claude app.'
+            : 'It gets this as its next message.';
+  return { icon: 'send', title: `Send to “${x.title}”`, why: `${age}${why}`, where };
+}
+
 /** A suggestion's row: what ⏎ does, why, and where. */
 export function suggestionWords(sg: Suggestion, c: SuggestionContext): { icon: string; title: string; why: string; where: string } {
-  if (sg.kind === 'send' || sg.kind === 'open') {
-    const x = sg.session;
-    // Every orchestrator is called Orchestrator: what it keeps watch over tells them apart.
-    const where = `${x.account} · ${x.orchestrator ? scopeWords(x.orchestrator.project) : sg.lane.callsign}`;
-    // How old it is leads, so an old session isn't mistaken for the one you started this morning.
-    const age = x.startedAt != null ? `Started ${agoPhrase(x.startedAt, c.now)}. ` : '';
-    if (sg.kind === 'open') {
-      return waitsOnYou(x)
-        ? { icon: 'external', title: `Answer “${x.title}”`, why: `${age}It’s waiting on you, so Codealong shows it and you answer there.`, where }
-        : { icon: 'external', title: `Open “${x.title}”`, why: `${age}${sessionWhy(x.detail, x.headline, c.now)}`, where };
-    }
-    const why = !x.live
-      ? x.bot?.current
-        ? 'It isn’t running: Codealong resumes it out of sight with this message.'
-        : (x.harness === 'claude' || x.harness === 'codex') && x.surface === 'cli'
-          ? 'It isn’t running: it resumes in a new terminal with this prompt.'
-          : 'It isn’t running: it opens with this prompt ready to send.'
-      : waitsOnYou(x) && x.bot?.current
-        ? 'It’s waiting on you, so this queues for it once that’s answered.'
-        : x.status === 'working'
-          ? 'It’s working, so this waits for its turn to end.'
-          : stuckMidTurn(x)
-            ? 'It looks stuck, so this waits for the step it’s stuck on to end.'
-            : x.harness === 'claude' && x.surface === 'app'
-              ? 'It gets this as a message from another session, in the Claude app.'
-              : 'It gets this as its next message.';
-    return { icon: 'send', title: `Send to “${x.title}”`, why: `${age}${why}`, where };
+  if (sg.kind === 'send' || sg.kind === 'open') return sessionSuggestionWords(sg, c);
+  if (sg.kind === 'bot') {
+    return {
+      icon: 'robot',
+      title: `Hand to ${sg.bot.name}`,
+      why: botRowWhy(sg.bot, sg.session?.session ?? null),
+      where: `bot:${sg.bot.slug}`,
+    };
   }
   if (sg.kind === 'look') {
     const t = sg.teammate;

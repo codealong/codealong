@@ -6183,6 +6183,17 @@ projectAgents?: { [key in string]: Array<AgentPick> },
  */
 needs?: NeedPick | null, 
 /**
+ * Bots weighed for coordinating new work (`b-1` locally, `@dev:b-1` on a linked Mac), most
+ * likely first, alongside `standalone`. Macs of earlier builds don't send it.
+ */
+bots?: Array<Pick>, 
+/**
+ * How likely it is that new work belongs in an independent standalone session rather than
+ * coordinated by one of `bots` (`1.0` when no bots were offered; `0.0` when omitted by older
+ * builds).
+ */
+standalone?: number, 
+/**
  * The versioned model that answered, such as `jev-1.13.0`.
  */
 model: string, ms: number, inputTokens: number, };
