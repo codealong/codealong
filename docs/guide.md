@@ -7024,7 +7024,8 @@ by themselves, and runs out after a while. Codealong reads what each account hol
 every hour, when an account signs in and when you reload the main window (⌘R). An account that holds
 a reset has a card on hover that says how many, what kind and when the first expires, however
 much of its limits it has used. Once one of its limits is close to running out (at warning or
-critical, or at least 75% used), its chip has a counterclockwise clock too, and the card offers
+critical, or at least 75% used), or a reset expires within a day, its chip has a counterclockwise
+clock too, and the card offers
 **Use a reset…** and stays up while the pointer is on it; until then the card says it will.
 **Use a reset…** asks once more in the card, then uses the one that expires first and reads the
 account again (a toast says how it went and how many are left). A provider that finds no limit
@@ -7033,6 +7034,20 @@ spends. When the provider doesn't answer one, Codealong reads the
 account again and its card shows what's left: if the reset it named is gone, it went through,
 and using the next is spending another. A provider that says how many an account holds but not
 which has the count on its card and leaves using one to its own app.
+
+A reset that's about to expire is used rather than lost. A day before the first one an account
+holds expires, that account's card opens by itself in the main window, once, and says when
+Codealong will use the reset: an hour before it expires. **Use it now** uses it then and there, and
+**Let it expire** leaves it unused (its toast has **Undo**). The card stays until you answer or
+close it (✕ or Escape), and is there on hover after that. Answered or not, the reset is used by
+itself an hour before the end unless you let it expire, and for a day the account's card says that
+it was, opening once to say so. While nothing of the account's limits is used there's nothing to
+reset, so it isn't used unless that changes. One that couldn't be used is tried again until it
+expires, with a notice saying why. It takes Codealong's server running and the machine awake at some
+point in that hour. Each of your machines signed in to the account asks and uses for itself: they
+can't spend two, but one you let expire here can be used by another. `[limits]
+use_expiring_resets = false` (Settings › Automation, **Use a limit reset before it expires**) turns
+it off; the card still offers **Use it now** on the last day.
 
 - Codex: the reset credits Codex grants ("Full reset"), read and used through Codex's app-server,
   as its own terminal does. It needs Codex 0.169 or later on your PATH: the command line inside
@@ -8998,7 +9013,8 @@ PRs nudged or not and the sessions picked as their primary, in `pr-links.json`; 
 reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
 `made-worktrees.json`, done sessions' worktrees waiting for the sweep to remove them in
 `done-worktrees.json`, and the finished background jobs that stayed when they were due, with why,
-in `finished-jobs.json`; where each PR's automatic reviews stand in `reviews.json`;
+in `finished-jobs.json`; the limit resets you said to let expire, and the ones Codealong used by
+itself, in `expiring-resets.json`; where each PR's automatic reviews stand in `reviews.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; agent tags on
 sessions in `tags.json`; each session's
 emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; files and

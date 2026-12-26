@@ -432,7 +432,8 @@ fn yes() -> bool {
     true
 }
 
-/// What Codealong does about a session its account's usage limit stopped (`start::limit_moves`).
+/// What Codealong does about a session its account's usage limit stopped (`start::limit_moves`),
+/// and about a limit reset that's about to be lost.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct LimitsCfg {
     #[serde(default)]
@@ -442,11 +443,15 @@ pub struct LimitsCfg {
     /// by itself.
     #[serde(default = "yes")]
     pub continue_when_lifted: bool,
+    /// A limit reset an account holds is used shortly before it expires, unless you say to let it
+    /// go (the engine's expiring.rs).
+    #[serde(default = "yes")]
+    pub use_expiring_resets: bool,
 }
 
 impl Default for LimitsCfg {
     fn default() -> Self {
-        LimitsCfg { when_hit: WhenLimited::default(), continue_when_lifted: true }
+        LimitsCfg { when_hit: WhenLimited::default(), continue_when_lifted: true, use_expiring_resets: true }
     }
 }
 
@@ -1408,7 +1413,7 @@ mod tests {
             search: SearchCfg { days: 7 },
             devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, sync_todos: true, sync_dashboards: true, port: 47000, automations: AutomationsRank::Backup },
             updates: UpdatesCfg { check: false, hold: false },
-            limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false },
+            limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false, use_expiring_resets: false },
             boundaries: vec![BoundaryCfg {
                 name: "authorized".into(),
                 accounts: vec!["claude".into()],

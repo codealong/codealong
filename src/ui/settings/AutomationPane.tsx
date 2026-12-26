@@ -15,7 +15,7 @@ import { ProfileSelect } from '../ProfileSelect';
 import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_LIMITED, type PaneProps } from './shared';
 
 /** `[limits] when_hit` and `continue_when_lifted`: what's done about a session its account's
- *  usage limit stopped; `[sessions] continue_after_network_error`, about one a lost connection
+ *  usage limit stopped; `use_expiring_resets`, about a limit reset that's about to be lost; `[sessions] continue_after_network_error`, about one a lost connection
  *  stopped; `continue_after_sign_in`, about one its account's sign-in stopped;
  *  `[sessions] continue_after_restart`, about one Codealong runs that its quitting cut
  *  off; `[sessions] resume_for_any_session` and `resume_for_sessions_it_started`, about one
@@ -25,7 +25,7 @@ import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_LIMITED, t
 export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
   // Older preview config.json snapshots may omit `limits` or `sessions` (or individual keys).
   const rawLimits: Partial<LimitsCfg> | undefined = cfg.limits;
-  const limits: LimitsCfg = { when_hit: 'suggest', continue_when_lifted: true, ...rawLimits };
+  const limits: LimitsCfg = { when_hit: 'suggest', continue_when_lifted: true, use_expiring_resets: true, ...rawLimits };
   const value = limits.when_hit;
   const lifted = limits.continue_when_lifted ?? true;
   const agents = MOVES_ACCOUNTS.map((h) => HARNESS_WORD[h]).join(', ');
@@ -80,6 +80,11 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <CheckBox checked={lifted} onChange={(on) => void onSave({ ...cfg, limits: { ...limits, continue_when_lifted: on } })} />
         <span>Carry on when the limit lifts</span>
         <small>When a session that stopped at its usage limit is still open where it stopped once the limit lifts, Codealong tells it to carry on. Claude Code may carry on by itself first; then it’s left as it is. Claude Code and Antigravity sessions, which say when their limit lifts.</small>
+      </label>
+      <label className="ca-field ca-settings-check">
+        <CheckBox checked={limits.use_expiring_resets} onChange={(on) => void onSave({ ...cfg, limits: { ...limits, use_expiring_resets: on } })} />
+        <span>Use a limit reset before it expires</span>
+        <small>When an account holds a reset that puts its limits back to empty, Codealong uses it an hour before it would be lost. The account’s card in the usage bar opens a day before to say so, where you can use it sooner or let it expire. Codex accounts, for now.</small>
       </label>
       <label className="ca-field ca-settings-check">
         <CheckBox checked={continues} onChange={(on) => saveSessions({ continue_after_network_error: on })} />

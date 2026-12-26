@@ -25,6 +25,28 @@ pub struct Resets {
     pub as_of: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale: Option<String>,
+    /// When Codealong uses the first to expire by itself, shortly before it's lost (the engine's
+    /// expiring.rs); none when it won't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses_at: Option<i64>,
+    /// You said to let the first to expire go unused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional, as = "Option<bool>"))]
+    pub let_expire: bool,
+    /// The last one Codealong used by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<UsedByItself>,
+}
+
+/// A reset Codealong used by itself before it expired.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UsedByItself {
+    /// The credit's id.
+    pub credit: String,
+    pub title: Option<String>,
+    pub at: i64,
 }
 
 /// One reset, as its provider describes it.
@@ -61,12 +83,12 @@ impl Resets {
     pub fn held(account: &AccountCfg, credits: Vec<ResetCredit>, available: u32, now: i64) -> Resets {
         let mut credits = credits;
         credits.sort_by_key(|c| c.expires_at.unwrap_or(i64::MAX));
-        Resets { account: account.name.clone(), available: available.max(credits.len() as u32), credits, can_use: true, note: None, as_of: Some(now), stale: None }
+        Resets { account: account.name.clone(), available: available.max(credits.len() as u32), credits, can_use: true, note: None, as_of: Some(now), stale: None, uses_at: None, let_expire: false, used: None }
     }
 
     /// An account with nothing Codealong can read, and why.
     pub fn none(account: &AccountCfg, note: impl Into<String>) -> Resets {
-        Resets { account: account.name.clone(), available: 0, credits: Vec::new(), can_use: false, note: Some(note.into()), as_of: None, stale: None }
+        Resets { account: account.name.clone(), available: 0, credits: Vec::new(), can_use: false, note: Some(note.into()), as_of: None, stale: None, uses_at: None, let_expire: false, used: None }
     }
 
     /// An account whose harness grants them, whose read failed, and why: it keeps the last read

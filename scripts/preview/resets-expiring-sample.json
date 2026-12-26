@@ -1,0 +1,9 @@
+{
+  "resets": [
+    {
+      "account": "codex",
+      "available": 1,
+      "credits": [{ "id": "RateLimitResetCredit_a", "title": "Full reset", "description": "Thanks for using Codex! You've been granted one free rate limit reset.", "expiresIn": 0.2084 }]
+    }
+  ]
+}

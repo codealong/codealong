@@ -67,6 +67,7 @@ mod echo;
 pub mod emblems;
 pub mod engine;
 mod exhausted;
+mod expiring;
 pub mod experiments;
 // The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
 // crate's tests can't see another's test-only code.

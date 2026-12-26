@@ -1,9 +1,9 @@
 // What the main window's usage bar, its notices and Settings ask for an account (App.tsx):
 // opening config.toml, signing an account in, turning training off for one, using one of its
-// limit resets, and updating its command line. Each says how it went in a toast: the card it was asked from has gone by the time
+// limit resets or letting it expire, and updating its command line. Each says how it went in a toast: the card it was asked from has gone by the time
 // it's done.
 
-import { openConfig, spendReset, stopTraining, updateCli } from './api';
+import { letResetExpire, openConfig, spendReset, stopTraining, updateCli } from './api';
 import { HARNESS_WORD } from './harness';
 import * as menus from './menus';
 import { errorText, reportHow, type Report } from './report';
@@ -34,8 +34,13 @@ export function accountActsOf({ report, track }: { report: Report; track: <T>(la
       (e: unknown) => report.error(errorText(e)),
     );
   };
+  const letExpire = (account: string, credit: string) => {
+    const say = (e: unknown) => report.error(errorText(e));
+    const undo = () => void letResetExpire(account, credit, false).catch(say);
+    letResetExpire(account, credit, true).then(() => report.undo?.({ message: `${account}’s limit reset will expire unused.`, icon: 'history', undo }), say);
+  };
   const updateCommandLine = (account: string, harness: Harness) => {
     track(`Updating ${HARNESS_WORD[harness]}…`, updateCli(account)).then(report.info, (e: unknown) => report.error(errorText(e)));
   };
-  return { editConfig, startSignIn, turnOffTraining, resetLimits, updateCommandLine };
+  return { editConfig, startSignIn, turnOffTraining, resetLimits, letExpire, updateCommandLine };
 }

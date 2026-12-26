@@ -62,7 +62,7 @@ describe('LimitsField', () => {
 
   it('renders with default sessions when an older config snapshot omits sessions', () => {
     const host = renderLimits({
-      limits: { when_hit: 'move', continue_when_lifted: false },
+      limits: { when_hit: 'move', continue_when_lifted: false } as Config['limits'],
     });
     const picked = host.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]');
     expect(picked?.textContent).toContain('Move it');
@@ -70,6 +70,9 @@ describe('LimitsField', () => {
     expect(networkBox?.checked).toBe(true);
     const liftedBox = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Carry on when the limit lifts'))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(liftedBox?.checked).toBe(false);
+    // One from before the setting has it on, as the engine reads it.
+    const resetBox = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Use a limit reset before it expires'))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(resetBox?.checked).toBe(true);
   });
 });
 

@@ -1149,6 +1149,21 @@ impl Handle {
         })
     }
 
+    /// Says whether to let account `name`'s reset `credit` expire unused, or for Codealong to use it
+    /// before then after all (expiring.rs).
+    pub fn let_reset_expire(&self, name: &str, credit: &str, on: bool) -> Result<()> {
+        let expires = self.read(|b| b.resets.iter().find(|r| r.account == name).and_then(|r| r.credits.iter().find(|c| c.id == credit)).map(|c| c.expires_at));
+        let expires = expires.ok_or_else(|| anyhow!("{name} doesn't hold that reset any more."))?;
+        crate::expiring::let_go(credit, expires, on)?;
+        self.expiring_changed();
+        Ok(())
+    }
+
+    /// Has the board said again with what's to become of the resets about to expire.
+    pub(crate) fn expiring_changed(&self) {
+        let _ = self.tx.send(Msg::ExpiringChanged);
+    }
+
     /// Brings an account's command line up to date, and says how that went. Each account of its
     /// harness is read again after, which goes on the board at once. Blocks for the download.
     pub fn update_cli(&self, name: &str) -> Result<String> {

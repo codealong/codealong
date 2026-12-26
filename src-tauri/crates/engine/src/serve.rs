@@ -1274,6 +1274,7 @@ fn stop_it(s: &Status, asked: Request) {
 fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<Mutex<autoreview::Reviewer>>) -> automate::Supervisor {
     let mut supervisor = automate::Supervisor::new();
     supervisor.add(LimitsAutomation(limits::Mover::default()));
+    supervisor.add(crate::expiring::ExpiringAutomation::default());
     supervisor.add(NudgesAutomation(Arc::new(Mutex::new(nudges::Nudger::new()))));
     supervisor.add(ReconnectAutomation(continuer));
     supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));

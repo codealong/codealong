@@ -281,6 +281,9 @@ pub enum Msg {
     /// One account's resets, read again after Codealong used one, for the account the use began
     /// on (`accountpoll::identity`).
     ResetsOne(String, crate::resets::Resets),
+    /// What's to become of an account's reset that's about to expire changed (expiring.rs): you
+    /// said to let it go, or Codealong used it.
+    ExpiringChanged,
     /// The read of the accounts' command lines is over (cliversion.rs): what it read, or none when
     /// it fell over or never started.
     CliVersionsRead(Option<Vec<crate::cliversion::CliVersion>>),
@@ -1358,6 +1361,7 @@ impl Engine {
                     let changed = self.resets.on_changed(&asked_as, r);
                     self.dirty_if(changed, "limit resets");
                 }
+                Ok(Msg::ExpiringChanged) => self.dirty_if(true, "limit resets"),
                 Ok(Msg::CliVersionsRead(list)) => {
                     let changed = self.cli_versions.on_read(list);
                     self.dirty_if(changed, "command lines");
