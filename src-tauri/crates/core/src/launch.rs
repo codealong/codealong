@@ -2385,7 +2385,8 @@ end run
         // tab's line is on the way, when one is open.
         // `ps` is macOS's and Linux's; Windows reads its process table itself (os::procs::table).
         if !crate::os::is_windows() {
-            let table = procs::run("/bin/ps", &["-A", "-o", "pid=,ppid=,tty=,ucomm="], None, Duration::from_secs(20)).unwrap();
+            // macOS's waits for any process in the middle of an exec, minutes on a busy Mac.
+            let table = procs::run("/bin/ps", &["-A", "-o", "pid=,ppid=,tty=,ucomm="], None, Duration::from_secs(600)).unwrap();
             let rows: Vec<(u32, u32, &str, &str)> = table
                 .lines()
                 .filter_map(|line| {

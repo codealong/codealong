@@ -34,10 +34,13 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
   beside a thread in the background class, 300 more such threads busy: its exec took 25.4 s, and
   KERN_PROC_ALL, KERN_PROC_PID of it and every `ps`, of it or of all, took 25.4 s with it, while
   `proc_listallpids`, `proc_pidinfo`, `proc_pid_rusage`, `proc_pidpath` and KERN_PROCARGS2, asked
-  of it too, answered within 7 ms, and KERN_PROC_PID of every other process within 2 ms. On
-  2026-12-25 the board's `ps` ran out of its 20 s 33 times, ten in a row at the worst, the longest
-  runs starting seconds after an iOS simulator did; which process was in its exec wasn't seen. So
-  the table of processes is read without `ps`: `os/procs/macos.rs` (`table`).
+  of it too, answered within 7 ms, and KERN_PROC_PID of every other process within 2 ms. `ps -p`
+  asks of one process, so it waits for that one alone; `ps -t` waits as the whole table does. On
+  2026-12-25 the board's `ps` ran out of its 20 s 33 times, ten in a row at the worst, from 4 s
+  after an iOS simulator booted; in another such run, the one process of 1,400 whose KERN_PROC_PID
+  didn't come back was the simulator's `xpcproxy_sim`, which `launchd_sim` starts each of its
+  daemons with, becoming one. So the table of processes is read without `ps`: `os/procs/macos.rs`
+  (`table`).
 - Only a plain Quit reaches `RunEvent::Exit`: a copy taking over ends the process itself (the
   server tells it to quit, view.rs `take_over`), relaunch.sh sends SIGTERM, and `AppHandle::restart` on the main
   thread skips the exit events (tauri 2.12.5), so what must survive a relaunch is written as it

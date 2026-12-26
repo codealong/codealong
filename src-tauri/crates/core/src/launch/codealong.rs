@@ -216,7 +216,8 @@ mod tests {
     fn a_session_in_codealongs_terminal_is_typed_into_and_closed() {
         let g = terminals::open(terminals::Open { folder: std::env::temp_dir(), command: Some("read line; echo \"got:$line\"; read key; echo \"key:$key\"; sleep 30".into()), size: Some(terminals::DEFAULT_SIZE), ..Default::default() }).unwrap();
         let name = g.tty.trim_start_matches("/dev/").to_string();
-        let on_it = || crate::procs::run("/bin/ps", &["-t", &name, "-o", "pid="], None, Duration::from_secs(5)).ok().and_then(|o| o.split_whitespace().next().and_then(|p| p.parse::<u32>().ok()));
+        // Not by `ps -t`, which waits for any process on the Mac in the middle of an exec.
+        let on_it = || crate::procs::list(Duration::from_secs(5)).lines.iter().find(|l| l.tty == name).map(|l| l.pid);
         assert!(wait_for(|| on_it().is_some()), "a process on {name}");
         let pid = on_it().unwrap();
         assert_eq!(hosting(pid).map(|t| t.id), Some(g.id.clone()));

@@ -859,16 +859,22 @@ pub fn child_commands(pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
 /// Every process, as `ps` lists them (`procs::list`), without running it. `ps` reads the whole
 /// table in one call (KERN_PROC_ALL), and that call waits for any process working on becoming
 /// another program (an exec) until it has: 25 s in a test here with 300 background threads
-/// busy, and minutes on a Mac starting an iOS simulator, whose `ps` ran out of its 20 s ten times
-/// in a row (2026-12-25). So does KERN_PROC_PID asked of that process, but of no other, and what
-/// `proc_pidinfo` and KERN_PROCARGS2 say of your own answers meanwhile. So each process is asked
-/// by itself: yours with those, and KERN_PROC_PID only for the rest, another user's or one that
-/// has ended. 1,175 processes took 16 ms, where `ps` took about 90.
+/// busy, and minutes on a Mac starting an iOS simulator, whose daemons each start with one: `ps`
+/// ran out of its 20 s ten times in a row (2026-12-25). So does KERN_PROC_PID asked of that
+/// process, but of no other, and what `proc_pidinfo` and KERN_PROCARGS2 say of your own answers
+/// meanwhile. So each process is asked by itself: yours with those, and KERN_PROC_PID only for
+/// the rest, another user's or one that has ended. 1,175 processes took 16 ms, where `ps` took
+/// about 90. By pid, as `ps` has them.
+///
+/// Another user's process in a long exec can still hold it up, for as long as that takes, whatever
+/// time `procs::list` was given. None has been seen to, and leaving theirs out would hide the
+/// `sudo` a terminal is busy with from Close stale terminals.
 ///
 /// Of another user's process the kernel says neither the arguments nor the CPU it has used,
 /// which `ps` reads as root: its command is its program's path.
 pub fn table() -> Option<Vec<super::Row>> {
-    let pids = all_pids();
+    let mut pids = all_pids();
+    pids.sort_unstable();
     (!pids.is_empty()).then(|| pids.into_iter().filter_map(|pid| row(pid as u32)).collect())
 }
 
@@ -1047,7 +1053,8 @@ mod tests {
 
         let mut ended = crate::os::procs::spawn(&mut Command::new("/usr/bin/true")).unwrap();
         let left = row(&|r| r.pid == ended.id() && r.command == "<defunct>");
-        assert_eq!((left.ppid, left.tty.as_str()), (me, "??"));
+        // On the terminal the tests run from, if any, until it's reaped, as the one above is.
+        assert_eq!((left.ppid, &left.tty), (me, &listed.tty));
 
         let launchd = row(&|r| r.pid == 1);
         assert_eq!((launchd.ppid, launchd.tty.as_str(), launchd.command.as_str()), (0, "??", "/sbin/launchd"));
