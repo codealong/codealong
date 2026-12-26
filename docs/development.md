@@ -226,7 +226,7 @@ nobody spends an hour proving a failure isn't theirs:
   leaving it to be rerun.
 - The ones seen so far: `a_watching_device_links_with_a_code_and_reads` (peers),
   `reads_a_process_line_and_terminal_from_the_kernel` (a process reparented between `ps` and
-  `sysctl`, or `ps` timing out), `the_first_scan_publishes_while_a_worktree_read_is_held` (a
+  `sysctl`), `the_first_scan_publishes_while_a_worktree_read_is_held` (a
   30 s limit), `a_view_hears_what_it_starts_from_then_what_is_emitted`, the tests under
   `codex::ipc` and `launch::codealong`, and `a_process_tree_lists…`. Each passes alone.
 - Unit tests get 30 s each (vite.config.ts), where vitest's 5 s timed out the tests that read
