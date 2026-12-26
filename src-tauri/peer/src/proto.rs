@@ -267,6 +267,13 @@ pub const EARS: &str = "ears-1";
 /// one from before reads `api::SESSION_LISTEN`'s role `talk` as no role it knows and refuses the
 /// whole request, so a talk is asked only of a Mac that says it; the meeting roles need `EARS`.
 pub const LISTEN_TALK: &str = "listen-talk-1";
+/// A Mac's word that its sessions can listen with a phone's ear (`api::SESSION_LISTEN` asked by a
+/// phone, with only its microphone): one from before says a session hears only with a Mac's.
+pub const PHONE_EARS: &str = "phone-ears-1";
+/// A phone's word that it hears for a Mac's listening (`api::EAR_START`, `api::EAR_STOP`,
+/// `Msg::Ears`), which its app says by handing its client an ear (`client::Client::hears`). Phones
+/// from before say `EARS` with the rest of what they know, and hear nothing.
+pub const HEARS: &str = "phone-hears-1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PersonalTodos {
@@ -274,7 +281,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 46] = [SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 47] = [SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

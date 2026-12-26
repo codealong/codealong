@@ -2145,6 +2145,7 @@ mod tests {
                         Ok(Value::Null)
                     }
                     "start-options" => Ok(json!({ "accounts": [{ "name": "claude", "harness": "claude", "places": [{ "place": "background", "label": "Background" }], "chosen": null, "unavailable": null, "defaultModel": "opus", "preferred": true }], "codexProjects": [], "claudeModels": [{ "id": "opus", "label": "Opus" }] })),
+                    "session-listen" => Ok(Value::Null),
                     _ => Err(format!("no {method}")),
                 }
             }),
@@ -2413,6 +2414,74 @@ mod tests {
             mac.peers.0.forget(&mut st, &key).unwrap();
         }
         assert!(!mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+    }
+
+    #[test]
+    fn a_phone_that_hears_is_the_ear_of_a_session_here() {
+        use crate::ear::Event;
+        use codealong_peer::client::{Client, EarAsk};
+        use codealong_peer::ears::Ears;
+        let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
+        let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
+        mac.board.lock().unwrap().devices = on.clone();
+        mac.peers.configure(&on);
+        let joined = |name: &str, ear: Option<std::sync::mpsc::Sender<EarAsk>>| {
+            let secret = format!("0011223344556677{:04}", name.len());
+            mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+            let code = Ticket { key: mac.peers.0.me.get().unwrap().key, secret }.encode();
+            let phone = Client::new(mac.dir.with_extension(name), SecretKey::generate(), name.into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+            if let Some(tx) = ear {
+                let tx = std::sync::Mutex::new(tx);
+                phone.hears(move |_, ask| match &ask {
+                    EarAsk::Start { listening, .. } if listening == "l-no" => Err("The microphone is turned off for Codealong.".into()),
+                    _ => tx.lock().unwrap().send(ask).map_err(|e| e.to_string()),
+                });
+            }
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let dialer = TcpStream::connect(("127.0.0.1", l.local_addr().unwrap().port())).unwrap();
+            mac.peers.attach(Wire::tcp(l.accept().unwrap().0).unwrap(), Via::Test, false, None, None, None);
+            phone.link_wire(&code, Wire::tcp(dialer).unwrap()).unwrap();
+            let short = phone.key()[..10].to_string();
+            until("the phone's hello", || mac.peers.knows(&short, peerproto::PRS) == Some(true));
+            (phone, short)
+        };
+        let (tx, asked) = std::sync::mpsc::channel();
+        let (phone, short) = joined("hears", Some(tx));
+        let there = phone.devices().remove(0).short;
+        assert_eq!(mac.peers.knows(&short, peerproto::HEARS), Some(true));
+        assert!(phone.takes_ears(&there));
+        // What it asks says which phone it is, for the Mac to hear with that one.
+        phone.listen(&there, "claude:claude:s2", Some(json!({ "mic": true, "role": "talk" }))).unwrap();
+        let (method, asks) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        let asks = &asks["params"];
+        assert_eq!((method.as_str(), &asks["device"], &asks["on"], &asks["ask"]["role"]), ("session-listen", &json!(short), &json!(true), &json!("talk")));
+
+        // Asked to hear, it does, and says why when it can't.
+        let start = |id: &str| mac.peers.ask(&short, "ear-start", json!({ "listening": id, "key": "claude:claude:s2", "hints": ["Kestrel"] }), Duration::from_secs(5));
+        start("l-1").unwrap();
+        assert_eq!(asked.recv().unwrap(), EarAsk::Start { listening: "l-1".into(), key: "claude:claude:s2".into(), hints: vec!["Kestrel".into()] });
+        assert!(start("l-no").unwrap_err().contains("microphone is turned off"));
+
+        // What it hears comes to the listening as a Mac's would, and it's told where that stands.
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = heard.clone();
+        crate::farear::hear_from(&short, "l-1", "claude:claude:s2", move |e| kept.lock().unwrap().push(e));
+        let said = Event::Final { source: "You".into(), text: "Keep retrying.".into(), at: 1_000, until: 2_000 };
+        assert!(phone.heard(&there, "l-1", vec![serde_json::to_value(&said).unwrap()]));
+        until("what the phone heard", || *heard.lock().unwrap() == [said.clone()]);
+        assert!(mac.peers.ears(&short, Ears::Glance { listening: "l-1".into(), session: "claude:claude:s2".into(), glance: Some(json!({ "cue": "Ask about the date" })) }));
+        until("where it stands", || phone.listenings(&there).get("claude:claude:s2").is_some_and(|g| g["cue"] == "Ask about the date"));
+        mac.peers.ears(&short, Ears::Glance { listening: "l-1".into(), session: "claude:claude:s2".into(), glance: None });
+        until("its end", || phone.listenings(&there).is_empty());
+        mac.peers.ask(&short, "ear-stop", json!({ "listening": "l-1", "done": true }), Duration::from_secs(5)).unwrap();
+        assert_eq!(asked.recv().unwrap(), EarAsk::Stop { listening: "l-1".into(), done: true });
+
+        // A phone whose app hears nothing doesn't say it does, and refuses as it always has.
+        let (deaf, short) = joined("deaf-one", None);
+        assert_eq!(mac.peers.knows(&short, peerproto::HEARS), Some(false));
+        let refused = mac.peers.ask(&short, "ear-start", json!({ "listening": "l-2", "key": "claude:claude:s2" }), Duration::from_secs(5)).unwrap_err();
+        assert!(refused.contains("only watches"), "{refused}");
+        drop(deaf);
     }
 
     /// Another of your Macs' windows use a terminal here as your phone does (remote_terminals.rs
