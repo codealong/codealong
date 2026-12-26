@@ -85,6 +85,21 @@ describe('what a bot on another machine shows you', () => {
     expect(el.textContent).toContain('Third · looks.png is gone from the machine it was on.');
   });
 
+  it('has its conversation there at once as you come back to it, what’s new coming in after', async () => {
+    const at = (n: number, text: string): BotEntry => ({ kind: 'post', at: n, session: KEY, n: 7, text });
+    const words = (el: Element) => ['Anything due', 'Two reviews', 'Both done'].filter((w) => el.textContent?.includes(w));
+    await said([at(1_000, 'Anything due: no.'), at(2_000, 'Two reviews came in.')]);
+    act(() => root?.unmount());
+    let land: (page: unknown) => void = () => {};
+    engine.answer('bot_conversation', () => new Promise((r) => (land = r)));
+    const el = await show(<BotConversation bot={bot({ said: 9_100 })} session={s} now={9_500} onShowSession={() => {}} />);
+    expect(words(el)).toEqual(['Anything due', 'Two reviews']);
+    // Its last page, from the second on: the first stays.
+    await act(async () => land({ start: 1, entries: [at(2_000, 'Two reviews came in.'), at(3_000, 'Both done.')] }));
+    await settle();
+    expect(words(el)).toEqual(['Anything due', 'Two reviews', 'Both done']);
+  });
+
   it('doesn’t ask for what it said on a machine it has moved from', async () => {
     const el = await said([{ kind: 'post', at: 1_000, session: '@1a2b3c4d5e:claude:claude:kestrel-3', n: 3, text: `![First](${LOOKS})` }]);
     expect(engine.sent('session_picture')).toEqual([]);

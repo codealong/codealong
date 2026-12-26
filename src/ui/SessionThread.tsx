@@ -249,6 +249,10 @@ type Scrolls = { scrollTop: number; scrollHeight: number; clientHeight: number }
 type Anchor = { kind: 'end' } | { kind: 'keep'; fromEnd: number };
 const keptAt = (el: Scrolls | null): Anchor => ({ kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 });
 
+/** How a view you scrolled as its record was read lands: where it is, with what's new below, or where
+ *  what was kept has gone from above, as far from the end as it was. */
+export const scrolledIn = (kept: readonly TranscriptItem[], now: readonly TranscriptItem[], el: Scrolls | null): Anchor | null => (now[0]?.cursor === kept[0]?.cursor ? null : keptAt(el));
+
 /** Where a view that follows what comes in at its end was when its scroll was last heard, or it
  *  was put at the end, and how tall it and what it scrolls were then. */
 export interface Heard {
@@ -545,12 +549,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
         loading.current = false;
         failed.current = null;
         clearNotice(notice);
-        // The view goes to the end, or stays where you've scrolled what was kept meanwhile.
-        const first = read === 1;
-        anchor.current = first && !follows() ? keptAt(scroller.current) : { kind: 'end' };
+        const now = onto(read === 1 ? kept : NOTHING_KEPT, p);
+        anchor.current = read > 1 || follows() ? { kind: 'end' } : scrolledIn(kept.items, now.items, scroller.current);
         setError(null);
         setEarlier(null);
-        const now = onto(first ? kept : NOTHING_KEPT, p);
         setItems(now.items);
         placeBefore(now.before);
         after.current = p.after;
