@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../testing/dom';
-import { goToEnd } from './slide';
+import { cutSlide, goToEnd, stillAt } from './slide';
 
 describe('goToEnd', () => {
   let view: HTMLElement;
@@ -63,6 +63,19 @@ describe('goToEnd', () => {
     expect(ran[ran.length - 1].from).toBe('translateY(45px)');
     to(90, false);
     expect(ran[ran.length - 1].from).toBe('translateY(15px)');
+  });
+
+  it('has what’s sliding at rest as you scroll, for the view to be measured by', () => {
+    to(40, true);
+    expect(cutSlide(view)).toBe(15);
+    expect(ran.every((r) => r.cancelled)).toBe(true);
+    expect(cutSlide(view)).toBe(0);
+    to(80, true);
+    const going = ran.slice(4);
+    expect(stillAt(view, 80)).toBe(80);
+    expect(going.some((r) => r.cancelled)).toBe(false);
+    expect(stillAt(view, 120)).toBeNull();
+    expect(going.every((r) => r.cancelled)).toBe(true);
   });
 
   it('is just there where nothing came in, it isn’t to slide, or it went too far to follow', () => {

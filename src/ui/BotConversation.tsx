@@ -36,7 +36,7 @@ import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { ThreadGrows } from './SentFiles';
-import { goToEnd } from './slide';
+import { goToEnd, stillAt } from './slide';
 import { Placed, Said, sentRow, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Waiting, Working, WorkingLine } from './Working';
@@ -198,7 +198,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
         aria-label={`Your conversation with ${bot.name}`}
         onScroll={(e) => {
           const el = e.currentTarget;
-          if (endAt.current != null && Math.abs(el.scrollTop - endAt.current) >= 1) endAt.current = null;
+          endAt.current = stillAt(el, endAt.current);
           atEnd.current = endAt.current != null || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >

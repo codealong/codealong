@@ -102,7 +102,7 @@ import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
-import { goToEnd } from './slide';
+import { goToEnd, stillAt } from './slide';
 import { SessionActivity } from './Working';
 import { held, keysIn } from '../platform';
 import { asCue, saysNothing, toldIn, withCalls } from '../listening';
@@ -250,6 +250,10 @@ type Scrolls = { scrollTop: number; scrollHeight: number; clientHeight: number }
  *  there, or as far from it as it was. */
 type Anchor = { kind: 'end'; slides?: boolean } | { kind: 'keep'; fromEnd: number };
 const keptAt = (el: Scrolls | null): Anchor => ({ kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 });
+
+/** Whether what takes room at the end now slides in, given how the view is about to land: not where it
+ *  has just opened there. */
+const slidesNow = (landing: Anchor | null): boolean => landing?.kind !== 'end' || !!landing.slides;
 
 /** How a view you scrolled as its record was read lands: where it is, with what's new below, or where
  *  what was kept has gone from above, as far from the end as it was. */
@@ -757,7 +761,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    if (endAt.current != null && Math.abs(el.scrollTop - endAt.current) >= 1) endAt.current = null;
+    endAt.current = stillAt(el, endAt.current);
     // Near the end is at it, but not on the way up: a reply streaming in makes room below faster
     // than a slow scroll up leaves the 40 px behind, and pulled the view back down as you went.
     atEnd.current = !scrolledUp(el, heard.current) && (endAt.current != null || el.scrollHeight - el.scrollTop - el.clientHeight < 40);
@@ -961,7 +965,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
   // The working line, and its tip, keep you at the end as they come.
   const follow = useCallback(() => {
     const el = scroller.current;
-    if (el && follows()) toEnd(el, true);
+    if (el && follows()) toEnd(el, slidesNow(anchor.current));
   }, [toEnd, follows]);
   // So does the line that says its machine is away (AwayLine.tsx), as it comes and goes.
   useLayoutEffect(follow, [isAway, follow]);

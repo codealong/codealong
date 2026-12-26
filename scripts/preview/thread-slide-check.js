@@ -83,6 +83,26 @@
       check('for as long as the build has it', slid.length > 0 && slid[0].ms === 180, String(slid[0] && slid[0].ms));
       rest();
       check('to the end', gap() < 2, String(gap()));
+      // Nudged up and back down to the end as a tall one slides in, it goes on following.
+      document.documentElement.style.setProperty('--dur-base', '60s');
+      write('agent', 'A tall one.\n\nThe importer reads each row.\n\nIt checks it and writes it back.');
+      return until(function () { return says('A tall one').length === 1 && slid.length > 0; }, 5000, 'a tall step');
+    })
+    .then(function () {
+      var el = thread();
+      el.scrollTop -= 30;
+      el.dispatchEvent(new Event('scroll'));
+      check('a scroll as it slides has it rest', slid.every(function (s) { return s.run.playState === 'idle'; }), slid.map(function (s) { return s.run.playState; }).join(' '));
+      slid = [];
+      el.scrollTop = el.scrollHeight;
+      el.dispatchEvent(new Event('scroll'));
+      write('agent', 'And a short one.');
+      return until(function () { return says('And a short one').length === 1; }, 5000, 'a short step');
+    })
+    .then(function () {
+      document.documentElement.style.removeProperty('--dur-base');
+      rest();
+      check('and back at the end it goes on following', gap() < 2, String(gap()));
       thread().scrollTop -= 200;
       return wait(150);
     })
