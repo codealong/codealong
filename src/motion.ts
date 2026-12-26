@@ -7,7 +7,11 @@ const canRun = () => typeof Element.prototype.animate === 'function';
 
 export const movesHere = (): boolean => canRun() && !document.hidden && !lessAsked();
 
-/** How long a row takes to its new place, a popover to open: `--dur-base` (design/tokens.json). */
-export function baseMs(el: Element): number {
-  return parseFloat(getComputedStyle(el).getPropertyValue('--dur-base')) || 180;
+/** A CSS time in milliseconds: the build writes `180ms` as `.18s`. None where it isn't one. */
+export function msOf(time: string): number | null {
+  const m = /^\s*([\d.]+)(ms|s)\s*$/.exec(time);
+  return m ? Number(m[1]) * (m[2] === 's' ? 1000 : 1) : null;
 }
+
+/** How long a row takes to its new place, a popover to open: `--dur-base` (design/tokens.json). */
+export const baseMs = (el: Element): number => msOf(getComputedStyle(el).getPropertyValue('--dur-base')) ?? 180;

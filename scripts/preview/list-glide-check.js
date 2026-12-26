@@ -12,6 +12,13 @@
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
   var N = 60;
+  // How long each slide was asked to last, as the build has it.
+  var lasted = [];
+  var animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, timing) {
+    if (this.matches('.ca-lane, .ca-bay')) lasted.push(timing.duration);
+    return animate.call(this, frames, timing);
+  };
   var boardNow = null;
   var ids = [];
   var real = window.__TAURI_INTERNALS__.invoke;
@@ -59,14 +66,24 @@
 
   until(function () { return ids.length === N && row(N - 1); }, 20000, 'the sessions')
     .then(function () {
-      document.documentElement.style.setProperty('--dur-base', '60s');
       check('they start in the order they began to work', order() === first, order());
       check('a list that just opened slides nothing', moving().length === 0, numbers(moving()).join(' '));
-      push(3, { detail: 'Read b.rs', statusSince: boardNow.lanes[0] && t0 - 3600e3 + 3000 });
+      push(3, { detail: 'Read b.rs' });
       return wait(150);
     })
     .then(function () {
-      check('a push that moves nothing slides nothing', moving().length === 0, numbers(moving()).join(' '));
+      check('a push that moves nothing slides nothing', lasted.length === 0, lasted.join(' '));
+      push(1, { statusSince: t0 - 3600e3 + 90 * 1000, status: 'unread' });
+      return until(function () { return order().indexOf('1 ') === 0; }, 3000, 'the turn that ended');
+    })
+    .then(function () {
+      check('a slide lasts long enough to see, and no longer', lasted.length > 0 && lasted.every(function (ms) { return ms >= 100 && ms <= 400; }), lasted.slice(0, 3).join(' '));
+      push(1, { statusSince: t0 - 3600e3 + 1000, status: 'working' });
+      return until(function () { return order() === first; }, 3000, 'the first order again');
+    })
+    .then(function () {
+      document.documentElement.style.setProperty('--dur-base', '60s');
+      stop();
       push(3, { status: 'needs', statusSince: Date.now(), detail: 'Asks you · Bash: npm test' });
       return until(function () { return order().indexOf('3 ') === 0; }, 3000, 'the new order');
     })
