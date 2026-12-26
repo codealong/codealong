@@ -64,6 +64,8 @@ describe('what you said on a call', () => {
   it('is your words alone, without how the session is told to answer', () => {
     expect(saidOnCall(told('Run the tests'))).toBe('Run the tests');
     expect(saidOnCall(told('Run the tests\n\nand then push'))).toBe('Run the tests\n\nand then push');
+    // A session that had stopped is told so first.
+    expect(saidOnCall(`You had stopped, and Codealong resumed you to tell you this.\n\n${told('Run the tests')}`)).toBe('Run the tests');
     expect(saidOnCall('On your PR #7: ken approved it.')).toBeNull();
     expect(saidOnCall('On a call, your user said to you, as a machine heard it:\n\nRun')).toBeNull();
   });

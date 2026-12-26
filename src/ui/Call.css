@@ -49,7 +49,8 @@ html.is-call body {
   min-height: 0;
 }
 /* Yours, in the blue a transcript names you in; what the voice says is the card's own ink. */
-.ca-call .ca-live-line.is-you {
+/* As specific as the strip's rule for its latest settled line (Listening.css), which it follows. */
+.ca-call .ca-live-lines .ca-live-line.is-you {
   color: var(--unread);
 }
 .ca-call-words {

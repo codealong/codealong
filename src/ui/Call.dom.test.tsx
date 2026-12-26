@@ -92,6 +92,27 @@ describe('the call window', () => {
     expect(calls('close_call')).toBe(1);
   });
 
+  it('hangs up, and mutes, what you hung up or muted before its line was here', async () => {
+    localStorage.setItem('codealong.callTold.OpenAI', '1');
+    const answers: ((v: unknown) => void)[] = [];
+    place.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    await up();
+    // The engine has it on while the page still sets the connection up.
+    await act(async () => engine.emit('call', call({ phase: 'listening' })));
+    await press('Hang up');
+    expect(line.hangUp).not.toHaveBeenCalled();
+    await act(async () => answers[0]({ on: line, call: call() }));
+    expect([line.hangUp.mock.calls.length, text()]).toEqual([1, '']);
+
+    await act(async () => engine.emitTo('main', 'call-open', 'bot:b1'));
+    await act(async () => engine.emit('call', call({ phase: 'listening' })));
+    await press('Mute');
+    expect(line.mute).not.toHaveBeenCalled();
+    await act(async () => answers[1]({ on: line, call: call() }));
+    expect(line.mute.mock.calls).toEqual([[true]]);
+    expect(text()).toContain('You’re muted');
+  });
+
   it('says why there can’t be a call', async () => {
     engine.answer('call_plan', () => {
       throw 'No account with a voice has room left in its limits just now.';

@@ -178,6 +178,8 @@ describe('what the page and the app hold alike', () => {
 
   it('what a session is told of a call begins as the conversation looks for it', () => {
     const said = /pub const SAID: &str = "([^"]*)";/.exec(read('../src-tauri/crates/engine/src/call.rs'))![1];
+    const resumed = /pub const RESUMED_TO_TELL: &str = "([^"]*)";/.exec(read('../src-tauri/crates/core/src/marks.rs'))![1];
     expect(saidOnCall(`${said}\n\nRun the tests\n\nYour reply is read out to them.`)).toBe('Run the tests');
+    expect(saidOnCall(`${resumed}\n\n${said}\n\nRun the tests\n\nYour reply is read out to them.`)).toBe('Run the tests');
   });
 });
