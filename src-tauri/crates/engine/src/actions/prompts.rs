@@ -528,7 +528,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg_id));
     let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
     if answered {
-        page_taken_up(engine, c, key, at);
+        page_taken_up(engine, c, key, None, at);
         forget_suggested(engine, c.from, key);
         note_talking(engine, c, key);
     }
@@ -582,16 +582,16 @@ pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     // Answering what it waited on (a question, a permission, or words in place of the call)
     // answers what was suggested and tagged on it, as a message does (`send_prompt`).
-    page_taken_up(engine, c, c.session()?, at);
+    page_taken_up(engine, c, c.session()?, None, at);
     forget_suggested(engine, c.from, c.session()?);
     Ok(said)
 }
 
-/// What a session waited on got an answer: when it's yours, the page the session had out as you
-/// gave it, at `at`, is taken up. An agent's leaves the page to you.
-pub(super) fn page_taken_up(engine: &Handle, c: &Call, key: &str, at: i64) {
-    crate::paging::replied(c.from, key, None);
-    if matches!(c.from, From::Here | From::Phone) {
+/// What a session waited on got an answer, or a message was sent to it (`sent`): when it's yours,
+/// the page the session had out as you gave it, at `at`, is taken up, though a message may wait in
+/// its queue. An agent's leaves the page to you, as does one that's only on your clipboard.
+pub(super) fn page_taken_up(engine: &Handle, c: &Call, key: &str, sent: Option<&api::Sent>, at: i64) {
+    if crate::paging::replied(c.from, key, sent) {
         engine.page_answered(key, at);
     }
 }
@@ -979,7 +979,7 @@ pub(crate) fn send_live_bot(engine: &Handle, key: &str, text: String, now: bool)
 }
 
 pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {
-    let key = c.session()?;
+    let (key, at) = (c.session()?, crate::util::now_ms());
     let support = crate::config::support_dir();
     if let Some(bot) = engine.read(|b| crate::bots::keeping(b, key).map(|bot| bot.id.clone())) {
         crate::bots::home::stationary(&support, &bot).map_err(words)?;
@@ -989,12 +989,11 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
     }
     if let Some(went) = to_bot_gone_on(engine, c.from, key, &p.text, &support, cfg) {
         let sent = went?;
-        crate::paging::replied(c.from, key, Some(&sent));
+        page_taken_up(engine, c, key, Some(&sent), at);
         return to_value(sent);
     }
     unarchive_to_send(engine, c, key);
     let came_back = back_for_its_starter(engine, c.from, key)?;
-    let at = crate::util::now_ms();
     let prompt_at_before = engine.read(|b| b.session(key).map(|(_, s)| s.last_prompt_at).unwrap_or(0));
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
@@ -1017,9 +1016,8 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
         put_back_done(engine, key);
     }
     let (mut sent, answered_question) = went?;
-    crate::paging::replied(c.from, key, Some(&sent));
+    page_taken_up(engine, c, key, Some(&sent), at);
     if answered_question {
-        page_taken_up(engine, c, key, at);
         note_talking(engine, c, key);
         return to_value(sent);
     }

@@ -1945,24 +1945,31 @@ mod tests {
     }
 
     #[test]
-    fn your_answer_takes_a_page_up_though_a_no_ends_the_turn_and_an_agents_doesnt() {
+    fn your_answer_or_message_takes_a_page_up_at_once_and_an_agents_doesnt() {
         use crate::model::{Board, Raised, RaisedAs, Session, Status};
         const KEY: &str = "claude:claude:k";
-        // Whether its page still stands once `from` answered at `at` what it paged about at 10. No
-        // board shows it working in between, as none does when a No ends the turn.
-        let stands = |from: From, at: i64| {
+        // Whether its page still stands once `from` answered at `at` what it paged about at 10, or
+        // sent it `sent`. No board shows that it went on, as none does when a No ends the turn or
+        // while a message waits in its queue.
+        let after = |from: From, sent: Option<send::Sent>, at: i64| {
             let page = Raised { at: 10, kind: RaisedAs::Paged, agent: true, ..Default::default() };
             let s = Session { status: Status::Needs, paged: Some(page.clone()), ..crate::fixtures::session(KEY) };
             let (engine, seen) = Handle::for_tests_raises(Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() });
             engine.paged(KEY, page);
-            prompts::page_taken_up(&engine, &Call { key: KEY, params: &Value::Null, from: &from }, KEY, at);
+            prompts::page_taken_up(&engine, &Call { key: KEY, params: &Value::Null, from: &from }, KEY, sent.as_ref(), at);
             engine.seen_at(KEY);
             let left = seen.lock().unwrap().raises_of(KEY).len();
             left == 1
         };
+        let stands = |from: From, at: i64| after(from, None, at);
         assert!(!stands(From::Here, 20) && !stands(From::Phone, 20));
         assert!(stands(From::Command(Some("claude:claude:other".into())), 20) && stands(From::Command(None), 20) && stands(From::Device, 20));
         assert!(stands(From::Here, 5), "a page it sent after you answered");
+        let queued = || Some(send::Sent { queued: Some("q1".into()), ..send::sent("Queued.".into()) });
+        assert!(!after(From::Here, queued(), 20) && !after(From::Phone, queued(), 20));
+        assert!(after(From::Here, queued(), 5), "a page it sent after your message");
+        assert!(after(From::Command(Some("claude:claude:other".into())), queued(), 20));
+        assert!(after(From::Here, Some(send::opened("Ready to paste.".into())), 20), "it's only on the clipboard");
     }
 
     #[test]
