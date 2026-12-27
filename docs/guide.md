@@ -145,7 +145,7 @@ there, and lists everything that waits on you in the project shown, whichever ki
 whichever of your machines it's on: the sessions that need you, the PRs waiting on your review, yours
 ready to merge, the todos due and the sessions whose turn ended, under a heading each, in the order
 Settings › Queue has them (*What waits on you, and in what order*), with what you moved to the top,
-what paged you and urgent work under Ahead of the rest. Each row says what it is, where, what it wants
+what paged you, urgent work and Loud ones under Ahead of the rest. Each row says what it is, where, what it wants
 of you and since when. A session with a reply suggested for it (*Suggested replies*) has the first one
 on its row: a click sends it, wherever you are in the list. A right-click has the row's menu.
 
@@ -1814,7 +1814,7 @@ in a session Codealong runs), and one whose turn ended on a command left running
 #### Working through what waits on you
 
 To work through what waits on you, ⌘⏎ in the box sends and goes on to the next session listed that
-waits on you (any moved to the top, that paged you or on urgent work first, then Needs you, then Your turn, each the longest wait
+waits on you (any moved to the top, that paged you, on urgent work or Loud first, then Needs you, then Your turn, each the longest wait
 first, so one that comes back after you answered it waits behind the rest: *Move to top*; or the most
 recent first, *What waits on you, and in what order*), or, while the session waits on a call that can be allowed
 here, allows it and goes on; ⏎ sends and stays. **⌥⌘⏎** (or the caret beside Send, or `/done <prompt>`)
@@ -4059,7 +4059,7 @@ session's right-click menu in Codealong*
 
 One input, and below it what you can do next: it finds and starts, and answering is the waiting
 window's (below). With nothing typed it lists what waits on you in `[queue] order` (Settings ›
-Queue): under Ahead of the rest, any session moved to the top, that paged you or on urgent work
+Queue): under Ahead of the rest, any session moved to the top, that paged you, on urgent work or Loud
 (*What goes ahead of the rest*), then by default the sessions that need you, the PRs
 waiting on your review under Review requested, your own PRs ready to merge under Ready to merge
 (those of a repo with `reviews_first` on come ahead of the sessions that need you, under a Review
@@ -4995,8 +4995,8 @@ them in (*What waits on you, and in what order*). With
 Settings › Automation › Put reviews before sessions that need you (`[pull_requests]
 reviews_first`, everywhere or for one repo, which a repo's team file can turn on for everyone), the
 PRs waiting on your review come first instead, ahead of everything else; the notch goes
-through them in the same order. A session moved to the top, one that paged you and one on urgent
-work still come before them.
+through them in the same order. A session moved to the top, one that paged you, one on urgent work
+and a Loud one still come before them.
 
 When you answer one of a bot’s questions and it still has others open, the waiting window
 stays on the bot even if your answer starts its session under a new ID. Your draft follows it.
@@ -5026,7 +5026,7 @@ week before (`due_within`, in days, up to 30); an overdue one waits until a sess
 it's done or snoozed. Beside the camera, the closed notch draws the first kind in your order that
 has any.
 A repo that puts its reviews first (Automation) still has its PRs waiting on your review go ahead of all of these, and a
-session moved to the top, that paged you or on urgent work comes before everything (*What goes
+session moved to the top, that paged you, on urgent work or Loud comes before everything (*What goes
 ahead of the rest*). config.toml writes it as:
 
 ```toml
@@ -5404,6 +5404,23 @@ Quiet, whatever it does meanwhile; Mark as unread, or a snooze that ends, still 
 row has a Quiet chip and its header says quiet. A session on another device is quieted on its Mac,
 as a snooze is.
 
+#### Loud
+
+**Loud** (after Quiet, in a session's menu anywhere, or for several picked in Sessions) is the
+opposite, for a session you want to hear from first: each time it waits on you it goes ahead of the
+rest (*What goes ahead of the rest*), through your replies and whatever else it does, and its row and
+header have a Loud chip. A session is Quiet, Loud or neither: making it one takes the other off. It's
+Loud until you uncheck it. Archived or marked done, it's out of the way as any is, and Loud again if
+you bring it back.
+
+It brings back nothing you've seen and wakes no snooze. What a helper of a Loud session asks you goes
+ahead with it, though the helper isn't Loud itself. A bot's sessions can't be Loud. One moved to
+another account stays Loud, and one on another device is made so on its Mac, which needs a Codealong
+that knows of it: a device from before lists a Loud session as one you moved to the top.
+
+Only you make a session Loud: in Codealong, on your phone, or in your own terminal with `codealong
+session loud <session>` (`--off` takes it off), which is turned down in any session.
+
 #### Seen by its agent
 
 A session's own agent can say that the turn it's taking needs nothing from you, with `codealong
@@ -5428,12 +5445,14 @@ or steps through them:
 2. the ones that paged you, the latest first (*Paging your phone*);
 3. the ones on urgent work, by what they wait on you for and for how long, as the rest go (*Urgent
    work*);
-4. the ones an agent moved to the top, the latest first.
+4. the ones you made Loud, as urgent ones go among themselves (*Loud*);
+5. the ones an agent moved to the top, the latest first.
 
 In Sessions and on the bar each leads its own heading or group rather than leaving it, so one on
 urgent work whose turn ended is first under Your turn, and Next (⌘]) goes to it before what's under
 Needs you. The quick panel lists them together, under Ahead of the rest. Each says what it is with a
-chip: a quiet **Top**, **Urgent** with a siren, and **Paged you** with a bell and a ring round it.
+chip: a quiet **Top**, a quiet **Loud** with a loudspeaker, **Urgent** with a siren, and **Paged
+you** with a bell and a ring round it.
 Why is on the chip in the session's header, in the main window, the notch and the waiting window, and
 in its tooltip in a list.
 
@@ -5466,20 +5485,20 @@ stays through your replies and shows while the session works, and each time the 
 it goes ahead of the rest (*What goes ahead of the rest*). It never rings your phone, wakes a session
 you snoozed or brings back one whose turn you've seen.
 
-You can mark one yourself, with **Urgent** in a session's menu (or for several picked in Sessions),
-checked while its work is, and clear one there, whoever marked it. It also ends:
+While it is, **Urgent** is checked in the session's menu (or in that of several picked in Sessions):
+pick it there to clear it. To have a session go first by your own word, make it Loud (*Loud*). Urgent
+also ends:
 
 - when its work is finished (see [Finished sessions](#finished-sessions)), or you archive it or mark
   it done;
-- when the session says so (`--off`), for one it marked itself;
-- a day after an agent last said it, unless the session is waiting on you then: it ends once you've
-  seen that turn. One you marked stays until you clear it or its work is finished.
+- when the session says so (`--off`);
+- a day after it last said it, unless the session is waiting on you then: it ends once you've seen
+  that turn.
 
-An agent marks only its own session. It can't clear or replace your mark, and once you clear one it
-can't mark that session again for a day, whatever you send it meanwhile. A helper can't
+An agent marks only its own session, and once you clear one it can't mark that session again for a
+day, whatever you send it meanwhile. A helper can't
 mark itself: it's as urgent as the session it works for, and says whose work that is. A session moved
-to another account takes the mark along. One on another device is marked on its Mac, which needs a
-Codealong that knows of urgent work.
+to another account takes the mark along.
 
 #### Paging your phone with Bark or Pushover
 
@@ -5688,7 +5707,7 @@ session on another device keeps them on its Mac.
 Needs you, Your turn and Working are queues, the longest first, so a new one joins the end instead
 of pushing an old one down, and the notch works through them first come, first served (or Needs you and
 Your turn the most recent first, with Settings › Queue: *What waits on you, and in what order*); only a
-session moved to the top, one that paged you and one on urgent work go ahead (*What goes ahead of the
+session moved to the top, one that paged you, one on urgent work and a Loud one go ahead (*What goes ahead of the
 rest*), and in Your turn the finished ones, which are
 only yours to read, come after the rest (see [Finished sessions](#finished-sessions)). Pills that
 don't fit fold into one per group that lists them, and a session picked from that list, or from the

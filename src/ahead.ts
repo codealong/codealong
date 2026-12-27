@@ -38,7 +38,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, urgentSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, loudSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, urgentSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
@@ -323,6 +323,21 @@ export function urgentAhead(keys: string[], urgent: boolean): Promise<void> {
   const a = made({ kind: 'urgent', keys, urgent });
   put(a, true);
   return urgentSessions(keys, urgent).then(
+    (shownAt) => answered(a.id, shownAt),
+    (e: unknown) => {
+      drop(a.id, true);
+      throw e;
+    },
+  );
+}
+
+/** Makes sessions Loud, or takes that off with false, in every window at once: each goes ahead of
+ *  the rest every time it waits on you, until you say otherwise. */
+export function loudAhead(keys: string[], loud: boolean): Promise<void> {
+  if (keys.length === 0) return Promise.resolve();
+  const a = made({ kind: 'loud', keys, loud });
+  put(a, true);
+  return loudSessions(keys, loud).then(
     (shownAt) => answered(a.id, shownAt),
     (e: unknown) => {
       drop(a.id, true);

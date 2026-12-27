@@ -1213,6 +1213,7 @@ mod tests {
         engine.seen.label(from, &["l-release".into()], &[]);
         engine.seen.set_quiet(from, true);
         engine.seen.raise(from, Raised { at: now - 7_000, kind: RaisedAs::Urgent, agent: true, note: Some("The release waits on it".into()), ..Default::default() });
+        engine.seen.raise(from, Raised { at: now - 8_000, kind: RaisedAs::Loud, ..Default::default() });
         engine.seen.make_own(from);
         engine.seen.set_talking(from, true);
         engine.seen.snooze(from, now - 10_000, now + 60_000);
@@ -1234,7 +1235,7 @@ mod tests {
         assert!(engine.seen.archived_at(from).is_some());
         assert_eq!(engine.seen.labels_of(copy), &["l-release".to_string()]);
         assert!(engine.seen.is_quiet(copy));
-        assert!(matches!(engine.seen.raises_of(copy)[..], [r] if r.raised.kind == RaisedAs::Urgent && r.raised.note.is_some()) && engine.seen.raises_of(from).is_empty());
+        assert!(matches!(engine.seen.raises_of(copy)[..], [u, l] if u.raised.kind == RaisedAs::Urgent && u.raised.note.is_some() && l.raised.kind == RaisedAs::Loud) && engine.seen.raises_of(from).is_empty());
         assert!(engine.seen.is_own(copy));
         assert!(engine.seen.is_talking(copy));
         assert!(engine.seen.snoozed.iter().any(|z| z.key == copy && z.until == now + 60_000));

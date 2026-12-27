@@ -190,10 +190,11 @@ impl Engine {
     }
 
     /// Puts sessions ahead of the rest (`Msg::Raise`), as `by` says what for: moved to the top,
-    /// having paged you, or on urgent work; or with `raised` false, takes that back. An agent's
+    /// having paged you, on urgent work, or Loud; or with `raised` false, takes that back. An agent's
     /// move or mark either way is turned down, before any is made, where `board::raise_refused` or
     /// `board::urgent_refused` says; a page is one you allowed (paging.rs), which nothing here turns
-    /// down. A move of yours wakes a snooze, and nothing else does. True when anything changed.
+    /// down. A move of yours wakes a snooze, and nothing else does. One made Loud is quiet no more.
+    /// True when anything changed.
     pub(super) fn on_raise(&mut self, keys: &[String], raised: bool, by: Raised, now: i64) -> Result<bool, String> {
         let urgent = by.kind == RaisedAs::Urgent;
         if by.agent && by.kind != RaisedAs::Paged {
@@ -208,12 +209,19 @@ impl Engine {
             }
         }
         if !raised {
-            let take_back = |seen: &mut SeenState, k: &str| if urgent { seen.clear_urgent(k, now, !by.agent) } else { seen.lower(k, now, !by.agent) };
+            let take_back = |seen: &mut SeenState, k: &str| match by.kind {
+                RaisedAs::Urgent => seen.clear_urgent(k, now, !by.agent),
+                RaisedAs::Loud => seen.clear_loud(k),
+                RaisedAs::Move | RaisedAs::Paged => seen.lower(k, now, !by.agent),
+            };
             return Ok(keys.iter().fold(false, |changed, k| take_back(&mut self.seen, k) | changed));
         }
         for k in keys {
-            if !by.agent && !urgent {
+            if !by.agent && !by.kind.lasts() {
                 self.seen.wake(k, now);
+            }
+            if by.kind == RaisedAs::Loud {
+                self.seen.set_quiet(k, false);
             }
             // A page is told apart from a later one by when it went (`Msg::PageWent`).
             self.seen.raise(k, Raised { at: if by.kind == RaisedAs::Paged { by.at } else { now }, ..by.clone() });
@@ -236,7 +244,7 @@ impl Engine {
             match r.raised.kind {
                 RaisedAs::Urgent => board::urgency_over(s, r, now),
                 RaisedAs::Paged => was.session(&r.key).is_some_and(|(_, w)| board::page_answered(w, s)),
-                RaisedAs::Move => false,
+                RaisedAs::Move | RaisedAs::Loud => false,
             }
         };
         let shown = self.seen.raised.iter().any(|r| r.lowered.is_none() && over(r));
@@ -444,6 +452,28 @@ mod tests {
 
     /// A label put on a session by a name that's none yet is made, with the todos' labels, and one
     /// taken off by its name comes off.
+    #[test]
+    fn a_session_made_loud_is_quiet_no_more_until_you_say_so() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let key = "claude:claude:a".to_string();
+        let keys = std::slice::from_ref(&key);
+        let loud = Raised { kind: RaisedAs::Loud, ..Default::default() };
+        let now = |e: &Engine| e.with_snoozes(vec![Session { status: Status::Unread, ..crate::fixtures::session(&key) }], &Default::default(), &Default::default(), now_ms()).remove(0);
+        e.seen.set_quiet(&key, true);
+        assert_eq!(now(&e).status, Status::Idle);
+        assert_eq!(e.on_raise(keys, true, loud.clone(), now_ms()), Ok(true));
+        assert!(!e.seen.is_quiet(&key));
+        // The schedule that keeps it going quiets it again as it runs.
+        e.seen.set_quiet(&key, true);
+        let s = now(&e);
+        assert!(s.is_loud() && !s.quiet && s.status == Status::Unread);
+        assert_eq!(e.on_raise(keys, false, loud, now_ms()), Ok(true));
+        let s = now(&e);
+        assert!(!s.is_loud() && s.quiet && s.status == Status::Idle && s.raised.is_none());
+    }
+
     #[test]
     fn a_session_is_labelled_by_name_and_a_new_name_made_a_label() {
         use super::*;

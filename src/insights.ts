@@ -5,7 +5,7 @@
 // Kept free of React so the rules have tests.
 
 import { isFinished, sessionFlag } from './lanes';
-import { movedWords, pagedLabel, pagedWords, urgentWords } from './raised';
+import { loudWords, movedWords, pagedLabel, pagedWords, urgentWords } from './raised';
 import type { Ending, Session, SessionInsight } from './types';
 
 export type Tone = 'good' | 'info' | 'warn' | 'bad' | 'quiet';
@@ -119,6 +119,7 @@ export function rowWords(s: Session, now = Date.now()): RowWord[] {
   if (s.raised && !s.raised.kind) ahead.push({ label: 'Top', tone: 'quiet', title: movedWords(s.raised), pill: false });
   if (s.paged) ahead.push({ label: pagedLabel(s.paged), tone: 'page', title: pagedWords(s.paged, now), pill: true, icon: 'bell-ringing' });
   if (s.urgent) ahead.push({ label: 'Urgent', tone: 'warn', title: urgentWords(s.urgent), pill: true, icon: 'urgent' });
+  if (s.loud) ahead.push({ label: 'Loud', tone: 'quiet', title: loudWords(s.loud), pill: false });
   return [...ahead, ...standingWords(s)];
 }
 

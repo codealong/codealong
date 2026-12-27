@@ -7,11 +7,12 @@ import { agoPhrase } from './format';
 import type { Raised } from './types';
 
 /** What a session is ahead by, as `Session` and the floating bar's `BarItem` have it: the one the
- *  queues go by, and that it paged you or is on urgent work, whichever of them that is. */
+ *  queues go by, and that it paged you, is on urgent work or is Loud, whichever of them that is. */
 export interface Ahead {
   raised?: Raised;
   paged?: Raised;
   urgent?: Raised;
+  loud?: Raised;
 }
 
 /** Whether it paged you while its turn goes on: it's listed with what needs you, though its turn
@@ -21,30 +22,40 @@ export function pagedMidturn(s: { status: string; paged?: Raised }): boolean {
 }
 
 /** Whether it's out of its place for a turn: moved to the top, or having paged you, which Back in
- *  line undoes. Urgent work is where it belongs. */
+ *  line undoes. Urgent work is where it belongs, and so is a Loud session. */
 export function outOfLine(s: Ahead): boolean {
-  return s.raised != null && s.raised.kind !== 'urgent';
+  return s.raised != null && s.raised.kind !== 'urgent' && s.raised.kind !== 'loud';
 }
 
-/** A session taken up, or put back in line: its move and its page are spent, and its work is as
- *  urgent as it was (board.rs `apply_raise`). */
+/** A session taken up, or put back in line: its move and its page are spent, and it's as urgent and
+ *  as Loud as it was (board.rs `apply_raise`). */
 export function takenUp(s: Ahead): Ahead {
-  return { raised: s.urgent, paged: undefined };
+  return { raised: s.urgent ?? s.loud, paged: undefined };
 }
 
 /** A session whose call or questions you answered: its page is spent, and a move to the top holds
  *  until you send it something or see its finished turn (board.rs `page_answered`). */
 export function pageAnswered(s: Ahead): Ahead {
   if (!s.paged) return {};
-  return { raised: s.raised?.kind === 'paged' ? s.urgent : s.raised, paged: undefined };
+  return { raised: s.raised?.kind === 'paged' ? (s.urgent ?? s.loud) : s.raised, paged: undefined };
 }
 
-/** A session with its work said to be urgent, or no longer with none: that goes after your own
- *  moves and a page, and before an agent's move (lanes.ts `byRaise`). */
-export function withUrgent(s: Ahead, urgent: Raised | undefined): Ahead {
+/** The one the queues go by, of what a session is ahead by for a turn and what `lasts`: that goes
+ *  after your own moves and a page, and before an agent's move (lanes.ts `byRaise`). */
+function leading(s: Ahead, lasts: Raised | undefined): Raised | undefined {
   const turn = outOfLine(s) ? s.raised : undefined;
   const agents = turn != null && turn.kind == null && !!turn.agent;
-  return { urgent, raised: urgent && (!turn || agents) ? urgent : turn };
+  return lasts && (!turn || agents) ? lasts : turn;
+}
+
+/** A session with its work said to be urgent, or no longer with none. */
+export function withUrgent(s: Ahead, urgent: Raised | undefined): Ahead {
+  return { urgent, raised: leading(s, urgent ?? s.loud) };
+}
+
+/** A session made Loud, which is quiet no more, or no longer with none. */
+export function withLoud(s: Ahead, loud: Raised | undefined): Ahead & { quiet?: boolean } {
+  return { loud, raised: leading(s, s.urgent ?? loud), ...(loud && { quiet: false }) };
 }
 
 const ended = (note: string) => note.trim().replace(/\.$/, '');
@@ -88,4 +99,10 @@ function urgentBy(r: Raised): string {
 export function urgentWords(r: Raised): string {
   const until = r.by ? 'It goes ahead until that work isn’t' : 'It goes ahead of the rest each time it waits on you, until its work is finished or you clear Urgent in its menu';
   return `Urgent${urgentBy(r)}${r.note ? `: ${ended(r.note)}` : ''}. ${until}`;
+}
+
+/** The whole of Loud: whose, on a helper, and what ends it. */
+export function loudWords(r: Raised): string {
+  if (r.by) return `Goes ahead with the session it helps, “${r.byTitle || 'another session'}”, which is Loud`;
+  return 'Loud: it goes ahead of the rest each time it waits on you, until you uncheck Loud in its menu';
 }

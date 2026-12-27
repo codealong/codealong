@@ -1788,10 +1788,10 @@ mod tests {
     /// these. `without` leaves one session out, as a filter does.
     fn rule_cases(without: Option<&str>) -> Vec<Lane> {
         const MIN: i64 = 60_000;
-        // One ahead of the rest for a page, or for urgent work.
+        // One ahead of the rest for a page, for urgent work or for being Loud.
         let ahead = |kind: RaisedAs, when: i64, s: Session| {
             let r = Some(Raised { at: when, kind, agent: true, note: Some("Customers can't pay".into()), ..Default::default() });
-            Session { raised: r.clone(), paged: r.clone().filter(|_| kind == RaisedAs::Paged), urgent: r.filter(|_| kind == RaisedAs::Urgent), ..s }
+            Session { raised: r.clone(), paged: r.clone().filter(|_| kind == RaisedAs::Paged), urgent: r.clone().filter(|_| kind == RaisedAs::Urgent), loud: r.filter(|_| kind == RaisedAs::Loud), ..s }
         };
         // The id a scratchpad's folder names its maker by.
         const MAKER: &str = "abc12345-0000-0000-0000-000000000000";
@@ -1880,11 +1880,13 @@ mod tests {
             Session { raised: Some(Raised { at: NOW - 2 * MIN, ..Default::default() }), ..said(at("unread", "raised", Status::Unread, 300, 200), "Ready when you are.") },
             Session { raised: Some(Raised { at: NOW - MIN, agent: true, ..Default::default() }), ..said(at("unread", "raised-by-an-agent", Status::Unread, 400, 100), "Have a look.") },
             // Ones that paged you, the latest first, after your own moves; then urgent ones, by how
-            // they stand among the rest.
+            // they stand among the rest; then Loud ones, by that too.
             ahead(RaisedAs::Paged, NOW - 9 * MIN, said(at("unread", "paged", Status::Unread, 210, 190), "It's down.")),
             ahead(RaisedAs::Paged, NOW - 8 * MIN, said(at("unread", "paged-last", Status::Unread, 220, 180), "Still down.")),
             ahead(RaisedAs::Urgent, NOW - MIN, said(at("unread", "urgent", Status::Unread, 230, 170), "Fixed.")),
             ahead(RaisedAs::Urgent, NOW - 70 * MIN, said(at("unread", "urgent-prompted-last", Status::Unread, 130, 120), "Shall I?")),
+            ahead(RaisedAs::Loud, NOW - MIN, said(at("unread", "loud", Status::Unread, 240, 160), "The tiles load.")),
+            ahead(RaisedAs::Loud, NOW - 80 * MIN, said(at("unread", "loud-prompted-last", Status::Unread, 90, 80), "Done.")),
             ahead(RaisedAs::Paged, NOW - MIN, said(at("paged", "midturn", Status::Working, 40, 2), "`npm run deploy`")),
             Session { paged: Some(Raised { at: NOW - 2 * MIN, kind: RaisedAs::Paged, agent: true, ..Default::default() }), ..said(at("paged", "midturn-without-why", Status::Working, 41, 3), "`npm run roll-back`") },
             said(at("paged", "working-beside", Status::Working, 5, 1), "`npm test`"),

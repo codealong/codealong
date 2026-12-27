@@ -454,6 +454,8 @@ enum SessionCmd {
     Raise(RaiseArgs),
     /// Say the work your own session is on is urgent, and why, or with --off that it no longer is. It stays urgent through your user's replies and while you work, and each time you wait on them their queue goes to you ahead of the rest, after what they moved to the top themselves and what paged them; it never rings their phone. For work that can't wait its turn: something is broken for people now, a deadline is hours away, others are blocked until it's done. Not for work that's merely important, nearly done, or waiting on an answer, which every session is. Say --off as soon as the pressure is gone. It ends by itself when the work is finished, or a day after you last said it. Turned down for a helper, which goes by the session it works for; where your user marked it themselves (theirs to undo); and for a day after they cleared it. Only `me`: another session's work is that session's to speak for.
     Urgent(UrgentArgs),
+    /// Make a session Loud, or with --off no longer, as Loud in its menu in Codealong does. Your user's alone to run, in their own terminal: it's turned down in any session. A Loud session is the opposite of a quiet one: each time it waits on them their queue goes to it ahead of the rest, after what they moved to the top, what paged them and urgent work, until they say otherwise. One that was quiet no longer is
+    Loud(LoudArgs),
     /// Page your user from your own live session, only when they asked you to interrupt them. It also puts your session at the top of what waits on them in Codealong until they take it up, whether or not the phone rings. Bark requests up to 30 seconds of ringing. Pushover repeats every 30 seconds for up to five minutes until acknowledged. Requires the local server, a caller it can identify by process and explicit permission in [paging]. Never enable paging or put yourself on the allow list.
     Page {
         /// Only the calling session can page.
@@ -731,6 +733,15 @@ struct UrgentArgs {
     note: Option<String>,
     /// It's no longer urgent.
     #[arg(long, conflicts_with = "note")]
+    off: bool,
+}
+
+#[derive(Args, Debug)]
+struct LoudArgs {
+    /// The session: its key, its id or a unique start of its id.
+    key: String,
+    /// It's no longer Loud.
+    #[arg(long)]
     off: bool,
 }
 
@@ -1218,6 +1229,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Session { cmd: SessionCmd::Label(a) } => session_label(c, a, json),
         Cmd::Session { cmd: SessionCmd::Raise(a) } => session_raise(c, a, json),
         Cmd::Session { cmd: SessionCmd::Urgent(a) } => session_urgent(c, a, json),
+        Cmd::Session { cmd: SessionCmd::Loud(a) } => session_loud(c, a, json),
         Cmd::Session { cmd: SessionCmd::Page { note, check, .. } } => session_page(c, note, check, json),
         Cmd::Session { cmd: SessionCmd::Snooze { key, when } } => session_snooze(c, &key, &when, json),
         Cmd::Session { cmd: SessionCmd::Emblem(a) } => session_emblem(c, a, json),

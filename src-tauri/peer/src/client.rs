@@ -856,6 +856,12 @@ impl Client {
         self.ask(device, api::SESSION_URGENT, of(params::Urgent { keys: keys.to_vec(), urgent }), ACT_WAIT).map(|_| ())
     }
 
+    /// Makes sessions on `device` Loud, or takes that off: each goes ahead every time it waits on
+    /// you, there and everywhere else, until you say otherwise.
+    pub fn loud(&self, device: &str, keys: &[String], loud: bool) -> std::result::Result<(), String> {
+        self.ask(device, api::SESSION_LOUD, of(params::Loud { keys: keys.to_vec(), loud }), ACT_WAIT).map(|_| ())
+    }
+
     /// Pins sessions on `device` at the top of its pinned ones, or unpins them: the Sessions view
     /// there lists them first, and the devices it tells list them as pinned.
     pub fn pin(&self, device: &str, keys: &[String], pinned: bool) -> std::result::Result<(), String> {

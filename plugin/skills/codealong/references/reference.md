@@ -4644,6 +4644,12 @@ Commands:
               where your user marked it themselves (theirs to undo); and for a day after
               they cleared it. Only `me`: another session's work is that session's to
               speak for
+  loud        Make a session Loud, or with --off no longer, as Loud in its menu in
+              Codealong does. Your user's alone to run, in their own terminal: it's
+              turned down in any session. A Loud session is the opposite of a quiet one:
+              each time it waits on them their queue goes to it ahead of the rest, after
+              what they moved to the top, what paged them and urgent work, until they
+              say otherwise. One that was quiet no longer is
   page        Page your user from your own live session, only when they asked you to
               interrupt them. It also puts your session at the top of what waits on them
               in Codealong until they take it up, whether or not the phone rings. Bark
@@ -5545,6 +5551,38 @@ Options:
 
       --off
           It's no longer urgent
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong session loud
+
+```
+Make a session Loud, or with --off no longer, as Loud in its menu in Codealong does.
+Your user's alone to run, in their own terminal: it's turned down in any session. A Loud
+session is the opposite of a quiet one: each time it waits on them their queue goes to
+it ahead of the rest, after what they moved to the top, what paged them and urgent work,
+until they say otherwise. One that was quiet no longer is
+
+Usage: codealong session loud [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+          The session: its key, its id or a unique start of its id
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --off
+          It's no longer Loud
 
       --table
           Tables, even when piped

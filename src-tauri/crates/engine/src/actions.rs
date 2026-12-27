@@ -53,7 +53,7 @@ pub(crate) use files::pull_to;
 pub use done::{clean_up_archived, end_after_turn};
 pub(crate) use done::done_after_close;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
-pub(crate) use session::{move_place, routed};
+pub(crate) use session::{move_place, routed, ONLY_YOU_MAKE_LOUD};
 pub(crate) use prompts::{sender_of, sent_after};
 #[cfg(test)]
 pub(crate) use prompts::sent_after_with;
@@ -419,6 +419,9 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_RAISE, here: raise, ..ANY },
     // Your word alone: an agent's goes through AGENT_URGENT, for its own session.
     Request { name: api::SESSION_URGENT, here: urgent, command: |_| Err("A session marks only its own work urgent, with `codealong session urgent me`.".into()), ..ANY },
+    // And which sessions are Loud, which no agent says of any (calls.rs `loud_sessions` has your
+    // own terminal's).
+    Request { name: api::SESSION_LOUD, here: loud, command: |_| Err(ONLY_YOU_MAKE_LOUD.into()), ..ANY },
     Request { name: api::SESSION_OWN, here: make_own, ..ANY },
     // A pin is this Mac's, as it lists its sessions; another device asks for one here.
     Request { name: api::SESSION_PIN, here: pin, ..ANY },
@@ -1958,6 +1961,8 @@ mod tests {
         assert!(ask(me(), AGENT_URGENT, json!({ "urgent": true, "note": "x".repeat(161) })).unwrap_err().contains("at most 160"));
         // Nor through the request a window makes, which is its user's word.
         assert!(command_may_ask(api::SESSION_URGENT, &json!({ "keys": [KEY], "urgent": true })).is_err());
+        // Nor is any session Loud by an agent's word, its own or another's.
+        assert!(command_may_ask(api::SESSION_LOUD, &json!({ "keys": [KEY], "loud": true })).unwrap_err().contains("Only your user"));
         assert!(seen.lock().unwrap().raises_of(KEY).is_empty(), "nothing so far");
         ask(me(), AGENT_URGENT, why).unwrap();
         let kept = seen.lock().unwrap().raises_of(KEY)[0].raised.clone();

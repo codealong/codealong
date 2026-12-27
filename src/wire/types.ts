@@ -996,6 +996,10 @@ paged?: Raised,
  */
 urgent?: Raised, 
 /**
+ * It's Loud, or helps one that is (`Session::loud`).
+ */
+loud?: Raised, 
+/**
  * Your turn only to be read, its work being finished (`Session::waits_finished`): last in
  * its group, and in the notch's queue.
  */
@@ -6017,7 +6021,7 @@ own?: OwnMessage | null, };
 
 export type Raised = { 
 /**
- * When it was moved, paged you or was marked urgent, by the clock of the session's Mac: a
+ * When it was moved, paged you, was marked urgent or made Loud, by the clock of the session's Mac: a
  * prompt sent to it after this, or its finished turn seen, takes a move or a page back.
  */
 at: number, 
@@ -6048,7 +6052,7 @@ byTitle?: string | null,
  */
 note?: string | null, };
 
-export type RaisedAs = "paged" | "urgent" | "move";
+export type RaisedAs = "paged" | "urgent" | "loud" | "move";
 
 export type Ran = { 
 /**
@@ -7216,8 +7220,8 @@ snoozedWake?: SnoozeWake,
 quiet?: boolean, 
 /**
  * What has it ahead of the rest of what waits on you (`board::apply_raise`): moved to the top
- * (Move to top, `codealong session raise`), a page that rang your phone, or its work being
- * urgent, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
+ * (Move to top, `codealong session raise`), a page that rang your phone, its work being
+ * urgent, or your having made it Loud, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
  * from Macs before 2026-10-29, whose queues go by status and wait alone.
  */
 raised?: Raised, 
@@ -7234,6 +7238,12 @@ paged?: Raised,
  * has that of the session it works for, named in `by`. None from Macs before 2026-12-26.
  */
 urgent?: Raised, 
+/**
+ * You made it Loud, the opposite of quiet: it goes ahead each time it waits on you, for as long
+ * as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
+ * in `by`, and isn't Loud itself (`is_loud`). None from Macs before 2026-12-28.
+ */
+loud?: Raised, 
 /**
  * Its own agent said the turn it just ended needs nothing from you (`codealong session seen
  * me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another

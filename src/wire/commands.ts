@@ -90,6 +90,7 @@ export interface ServerCommands {
   listen_now: { args: { meeting?: string | null; lane?: string | null; ask?: ListenAsk | null }; result: Listening };
   listening: { args: { key: string }; result: ListeningTail | null };
   look_folder: { args: { typed: string }; result: FolderLook };
+  loud_sessions: { args: { keys: Array<string>; loud: boolean }; result: number | null };
   mark_seen: { args: { keys: Array<string> }; result: number | null };
   mark_unread: { args: { keys: Array<string> }; result: number | null };
   meeting: { args: { id: string; take: boolean; role?: ListeningRole | null }; result: Listening | null };

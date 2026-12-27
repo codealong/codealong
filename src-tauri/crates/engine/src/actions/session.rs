@@ -681,11 +681,35 @@ pub(super) fn raise(engine: &Handle, c: &Call) -> Result<Value, String> {
 
 /// Says the work of sessions (`keys`) is urgent, or clears it with `urgent` false, by your word,
 /// from a window here or on another device (`board::apply_raise`): an agent says so of its own
-/// session alone (`agent_urgent`).
+/// session alone (`agent_urgent`). Codealong's own windows only clear it, your own mark being Loud
+/// (`loud`); an iPhone from before Loud still marks one. Marking goes with the last of those.
 pub(super) fn urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Urgent = c.read()?;
     let by = crate::model::Raised { kind: crate::model::RaisedAs::Urgent, ..Default::default() };
     Ok(shown_at(c, engine.raise(p.keys, p.urgent, by)?))
+}
+
+/// What an agent that would make a session Loud is told.
+pub(crate) const ONLY_YOU_MAKE_LOUD: &str = "Only your user makes a session Loud: in its menu in Codealong, or with `codealong session loud` in their own terminal.";
+
+/// Makes sessions (`keys`) Loud, or takes that off with `loud` false, by your word
+/// (`board::apply_raise`). Not a helper, which goes by the session it works for, nor a bot's, which
+/// goes from one session to the next.
+pub(super) fn loud(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Loud = c.read()?;
+    if p.loud {
+        let board = engine.board();
+        for s in p.keys.iter().filter_map(|k| board.session(k)).map(|(_, s)| s) {
+            if s.helps_an_agent() {
+                return Err(format!("“{}” is a helper: it goes ahead with the session it works for, once that one is Loud.", s.title));
+            }
+            if s.bot.is_some() {
+                return Err(format!("“{}” is a bot’s session, and a bot can’t be Loud yet.", s.title));
+            }
+        }
+    }
+    let by = crate::model::Raised { kind: crate::model::RaisedAs::Loud, ..Default::default() };
+    Ok(shown_at(c, engine.raise(p.keys, p.loud, by)?))
 }
 
 /// Says the work a session is on is urgent, or no longer is, by its own agent's word: whether
@@ -713,9 +737,13 @@ pub(super) fn agent_urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// The most an agent says of why its work is urgent: it's read on a chip, at a glance.
 const URGENT_WHY_LONGEST: usize = 160;
 
-/// Quiets sessions (`keys`), or makes them heard again with `quiet` false.
+/// Quiets sessions (`keys`), or makes them heard again with `quiet` false. By your word, one that
+/// was Loud no longer is.
 pub(super) fn quiet(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Quiet = c.read()?;
+    if p.quiet && !matches!(c.from, From::Command(_)) {
+        engine.raise(p.keys.clone(), false, crate::model::Raised { kind: crate::model::RaisedAs::Loud, ..Default::default() })?;
+    }
     Ok(shown_at(c, engine.quiet(p.keys, p.quiet)))
 }
 

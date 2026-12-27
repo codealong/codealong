@@ -298,7 +298,7 @@ pub struct WaitingRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsuggested: Option<String>,
     /// It's ahead of the rest of what waits on its user, and what for (`kind`): moved to the top
-    /// (`session raise`), by them or an agent, having paged them, or on urgent work.
+    /// (`session raise`), by them or an agent, having paged them, on urgent work, or made Loud by them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raised: Option<crate::model::Raised>,
     /// It paged its user and they haven't taken it up since: they were rung for it already, and

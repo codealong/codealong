@@ -1,5 +1,5 @@
-/* What has a session ahead of the rest of what waits on you (RaisedChips.tsx). Top is a quiet chip,
-   as Snoozed is (LaneRow.css), Urgent is in the attention color, and Paged, the loudest there is,
+/* What has a session ahead of the rest of what waits on you (RaisedChips.tsx). Top and Loud are quiet
+   chips, as Snoozed is (LaneRow.css), Urgent is in the attention color, and Paged, the loudest there is,
    has a ring of it too. */
 .ca-chip.ca-aheadchip {
   gap: var(--space-1);

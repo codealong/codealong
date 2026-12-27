@@ -1,7 +1,7 @@
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, urgentAhead } from './ahead';
+import { asideAhead, doneAhead, labelAhead, loudAhead, quietAhead, raiseAhead, seenAhead, urgentAhead } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { forkConversation, getAccounts, moveSession, moveSessionTo, openCall, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
@@ -20,7 +20,7 @@ import type { TodoOp } from './todos';
 import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './types';
 
 // What the engine says to Mark as done: done, unless a test says otherwise.
-vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), urgentAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
+vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), loudAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), urgentAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openCall: vi.fn(() => Promise.resolve()), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
@@ -233,9 +233,9 @@ describe('sessionMenu', () => {
       '-',
       'Mark as seen',
       'Move to top',
-      'Urgent',
       'Snooze ›',
       'Quiet',
+      'Loud',
       'Close terminal',
       'Mark as done',
       'Archive',
@@ -679,14 +679,11 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), session({ archived: true }), base).raise).toBeUndefined();
   });
 
-  it('marks its work urgent and clears it, apart from its place in line, and leaves a helper’s to its session', () => {
+  it('clears that its work is urgent, which only its agent says, apart from its place in line', () => {
     const urgent = { at: 1, kind: 'urgent' as const, agent: true };
     const mark = vi.mocked(urgentAhead);
     mark.mockClear();
-    const plain = sessionActions(lane(), session(), base).urgent;
-    expect([plain?.label, plain?.checked]).toEqual(['Urgent', false]);
-    plain?.run();
-    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], true);
+    expect(sessionActions(lane(), session(), base).urgent).toBeUndefined();
     const marked = sessionActions(lane(), session({ urgent, raised: urgent }), base);
     // It's where it belongs, so there's nothing to put back in line.
     expect([marked.raise?.label, marked.urgent?.checked]).toEqual(['Move to top', true]);
@@ -694,13 +691,33 @@ describe('sessionMenu', () => {
     expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
     const page = { at: 1, kind: 'paged' as const, agent: true };
     expect(sessionActions(lane(), session({ paged: page, raised: page }), base).raise?.label).toBe('Back in line');
-    expect(sessionActions(lane(), session({ archived: true }), base).urgent).toBeUndefined();
-    expect(sessionActions(lane(), session({ helper: { parent: 'claude:c:9' } }), base).urgent).toBeUndefined();
-    // Of several, only the ones that aren't are marked, and all are cleared together.
+    expect(sessionActions(lane(), session({ urgent, archived: true }), base).urgent).toBeUndefined();
+    // A helper's is its session's.
+    expect(sessionActions(lane(), session({ urgent, helper: { parent: 'claude:c:9' } }), base).urgent).toBeUndefined();
+    // Of several, the ones it's said of are cleared.
     const two = [session({ urgent, raised: urgent }), session({ key: 'claude:c:2' })];
     sessionsActions(two.map((s) => ({ lane: lane(), session: s })), { report }).urgent?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
+  });
+
+  it('makes a session of yours Loud, and not a helper or a bot’s', () => {
+    const loud = { at: 1, kind: 'loud' as const };
+    const mark = vi.mocked(loudAhead);
+    mark.mockClear();
+    const plain = sessionActions(lane(), session(), base).loud;
+    expect([plain?.label, plain?.checked]).toEqual(['Loud', false]);
+    plain?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], true);
+    const marked = sessionActions(lane(), session({ loud, raised: loud }), base);
+    expect([marked.raise?.label, marked.loud?.checked]).toEqual(['Move to top', true]);
+    marked.loud?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
+    for (const other of [{ archived: true }, { helper: { parent: 'claude:c:9' } }, { bot: { id: 'b-1', name: 'Night', slug: 'night', n: 1, current: true } }] as Partial<Session>[]) expect(sessionActions(lane(), session(other), base).loud).toBeUndefined();
+    // Of several, the ones that aren't are made so, and all are taken off together.
+    const two = [session({ loud, raised: loud }), session({ key: 'claude:c:2' })];
+    sessionsActions(two.map((s) => ({ lane: lane(), session: s })), { report }).loud?.run();
     expect(mark).toHaveBeenLastCalledWith(['claude:c:2'], true);
-    sessionsActions(two.map((s) => ({ lane: lane(), session: { ...s, urgent } })), { report }).urgent?.run();
+    sessionsActions(two.map((s) => ({ lane: lane(), session: { ...s, loud } })), { report }).loud?.run();
     expect(mark).toHaveBeenLastCalledWith(['claude:c:1', 'claude:c:2'], false);
   });
 
@@ -1036,9 +1053,9 @@ describe('several sessions picked together', () => {
       'Mark 1 session as unread',
       'Pin 2 sessions',
       'Move 2 sessions to top',
-      'Urgent for 2 sessions',
       'Snooze 2 sessions ›',
       'Quiet 2 sessions',
+      'Loud for 2 sessions',
       'Close 1 session',
       'Mark 2 sessions as done',
       'Archive 2 sessions',
