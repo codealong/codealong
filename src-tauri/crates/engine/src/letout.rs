@@ -210,27 +210,42 @@ impl Store {
         self.grants.len() != before
     }
 
-    /// Carries any bot-scoped grants for session `from` over to `copy` when a session moves to a
-    /// copy, preserving each grant's exact boundary group name so a move into a different boundary
-    /// still fails closed.
+    /// Drops every bot-scoped grant for `key` belonging to a bot other than `keep_bot` (called
+    /// when putting a session under `keep_bot`, whether prior ownership lived in `bot_helpers` or
+    /// `origins.json`).
+    pub fn revoke_other_bots(&mut self, keep_bot: &str, key: &str) -> bool {
+        let keep_reader = crate::bots::stand_in_key(keep_bot);
+        let before = self.grants.len();
+        self.grants.retain(|g| !(g.key == key && g.reader.starts_with(crate::bots::PREFIX) && g.reader != keep_reader));
+        self.grants.len() != before
+    }
+
+    /// Moves any bot-scoped grants for session `from` onto `copy` when a confirmed handover moves
+    /// the session, removing `from`'s grants so detaching or reassigning `copy` later leaves no
+    /// lingering access to the archived source, and preserving each grant's exact boundary group
+    /// name so a move into a different boundary still fails closed.
     pub fn transfer_bot_grants(&mut self, from: &str, copy: &str) -> bool {
         if from == copy {
             return false;
         }
-        let carry: Vec<Grant> = self
-            .grants
-            .iter()
-            .filter(|g| g.key == from && g.reader.starts_with(crate::bots::PREFIX))
-            .cloned()
-            .collect();
-        let mut changed = false;
-        for g in carry {
+        let mut moved = Vec::new();
+        self.grants.retain(|g| {
+            if g.key == from && g.reader.starts_with(crate::bots::PREFIX) {
+                moved.push(g.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if moved.is_empty() {
+            return false;
+        }
+        for g in moved {
             if !self.lets_in(&g.reader, copy, &g.group) {
                 self.grants.push(Grant { key: copy.into(), ..g });
-                changed = true;
             }
         }
-        changed
+        true
     }
 
     /// Drops bot-scoped grants whose bot no longer exists in `live_bots` (called only after a
@@ -423,6 +438,23 @@ pub(crate) fn revoke_bot_in(support: &std::path::Path, bot_id: &str, key: &str, 
     let p = path_in(support);
     if p.exists() {
         let _ = crate::store::change(&p, "what boundaries let out", |st: &mut Store| st.revoke(&reader, key, groups));
+    }
+}
+
+/// Revokes bot-scoped grants for session `key` belonging to every bot other than `keep_bot`.
+pub(crate) fn revoke_other_bots_in(support: &std::path::Path, keep_bot: &str, key: &str) {
+    if runs() && support == crate::config::support_dir() {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        if st.revoke_other_bots(keep_bot, key) {
+            if let Err(e) = save(&st) {
+                eprintln!("Couldn't save let-out.json: {e:#}");
+            }
+        }
+        return;
+    }
+    let p = path_in(support);
+    if p.exists() {
+        let _ = crate::store::change(&p, "what boundaries let out", |st: &mut Store| st.revoke_other_bots(keep_bot, key));
     }
 }
 
@@ -1062,23 +1094,29 @@ mod tests {
         assert!(st.lets("bot:b-personal", SECRET));
         assert!(st.lets_in("bot:b-personal", SECRET, "work"));
         assert!(!st.lets_in("bot:b-personal", SECRET, "other"));
-        // Transferring a moved session carries the grant with its exact boundary group.
+        // Transferring a moved session moves the grant off the source onto the copy with its exact
+        // boundary group, so detaching the copy leaves no lingering access to the archived source.
         assert!(st.transfer_bot_grants(SECRET, "codex:codex-work:h2"));
+        assert!(!st.lets("bot:b-personal", SECRET), "source grant moved off archived origin");
         assert!(st.lets_in("bot:b-personal", "codex:codex-work:h2", "work"));
-        assert!(!st.transfer_bot_grants(SECRET, "codex:codex-work:h2"), "idempotent");
+        assert!(!st.transfer_bot_grants(SECRET, "codex:codex-work:h2"), "idempotent once moved");
         // Session prune leaves bot grants untouched (even on an empty board); `prune_bots` drops
         // them once bots.json loads without that bot.
         assert!(!st.prune(&Board::default(), |_| true, 2_000));
         let keep_set: std::collections::HashSet<&str> = ["b-personal"].into_iter().collect();
         assert!(!st.prune_bots(&keep_set));
         assert!(st.prune_bots(&std::collections::HashSet::new()), "bot deleted");
-        assert!(!st.lets("bot:b-personal", SECRET));
-        // Revoke only newly added groups (rollback), or all bot grants on detach.
+        assert!(!st.lets("bot:b-personal", "codex:codex-work:h2"));
+        // Revoke only newly added groups (rollback), other bots on reassignment, or all on detach.
         st.grant_many("bot:b-1", SECRET, &["work".into(), "client".into()], 3_000);
-        assert!(st.revoke("bot:b-1", SECRET, Some(&["client".into()])));
-        assert!(st.lets_in("bot:b-1", SECRET, "work") && !st.lets_in("bot:b-1", SECRET, "client"));
+        st.grant_many("bot:b-2", SECRET, &["work".into()], 3_100);
+        assert!(st.revoke_other_bots("b-2", SECRET));
+        assert!(!st.lets("bot:b-1", SECRET) && st.lets_in("bot:b-2", SECRET, "work"));
+        st.grant_many("bot:b-2", SECRET, &["client".into()], 3_200);
+        assert!(st.revoke("bot:b-2", SECRET, Some(&["client".into()])));
+        assert!(st.lets_in("bot:b-2", SECRET, "work") && !st.lets_in("bot:b-2", SECRET, "client"));
         assert!(st.revoke_bot_grants_for(SECRET));
-        assert!(!st.lets("bot:b-1", SECRET));
+        assert!(!st.lets("bot:b-2", SECRET));
     }
 
     /// Bot-scoped boundary override (`bot:<id>` in `let-out.json`): lets the bot's active session

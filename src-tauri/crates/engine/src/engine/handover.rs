@@ -481,6 +481,7 @@ pub(super) trait HandoverIo {
     fn save_state(&mut self, engine: &mut Engine) -> bool;
     fn close_acp_when_idle(&mut self, from: &str);
     fn follow_terminals(&mut self, from: &str, target: &str);
+    fn follow_bot_grants(&mut self, from: &str, target: &str);
     fn follow_side(&mut self, from: &str, target: &str) -> bool;
     fn follow_boards(&mut self, from: &str, target: &str) -> bool;
     fn reconcile_outbox(&mut self);
@@ -551,6 +552,10 @@ impl HandoverIo for LiveHandoverIo {
 
     fn follow_terminals(&mut self, from: &str, target: &str) {
         crate::terminals::follow(from, target);
+    }
+
+    fn follow_bot_grants(&mut self, from: &str, target: &str) {
+        crate::letout::transfer_bot_grants(from, target);
     }
 
     fn follow_side(&mut self, from: &str, target: &str) -> bool {
@@ -625,6 +630,25 @@ impl HandoverIo for LiveHandoverIo {
             },
         );
     }
+}
+
+/// Whether every handover hop from `from -> copy -> … -> target` has a launcher-confirmed origin
+/// (`known`), matching `origins::Store::confirmed_copy`: inferred matches by account/repo/time
+/// must never inherit a bot's boundary grant lest an unrelated protected session be opened up.
+fn confirmed_grant_transfer(origins: &crate::origins::Store, from: &str, copy: &str, target: &str) -> bool {
+    let mut cur = target;
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(cur) {
+        let Some(entry) = origins.sessions.get(cur) else { return false };
+        if !entry.known {
+            return false;
+        }
+        if cur == copy {
+            return entry.from == from;
+        }
+        cur = entry.from.as_str();
+    }
+    false
 }
 
 impl Engine {
@@ -1161,7 +1185,10 @@ impl Engine {
         let (todos_ok, side_ok, boards_ok, schedules_ok) = if from != target {
             let todos_ok = io.hand_over_todos(self, lanes, from, target, now);
             let _ = self.seen.hand_over(from, target, was_pinned, now);
-            crate::letout::transfer_bot_grants(from, target);
+            let origins = io.origins_current();
+            if confirmed_grant_transfer(&origins, from, copy, target) {
+                io.follow_bot_grants(from, target);
+            }
             // Terminals must follow before any close of `from`.
             io.follow_terminals(from, target);
             let side_ok = io.follow_side(from, target);
@@ -1518,6 +1545,7 @@ mod tests {
                 self.closed_acp.push(from.to_string());
             }
             fn follow_terminals(&mut self, _from: &str, _target: &str) {}
+            fn follow_bot_grants(&mut self, _from: &str, _target: &str) {}
             fn follow_side(&mut self, _from: &str, _target: &str) -> bool {
                 true
             }
@@ -2391,5 +2419,38 @@ mod tests {
             "unpublished Codex copy with account config.toml default (overridable by worktree) must stay Unknown"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bot boundary grants transfer only across launcher-confirmed handovers (`known == true`),
+    /// never across time/repo-inferred moves (`known == false`), which could otherwise expose an
+    /// unrelated boundary session started nearby.
+    #[test]
+    fn bot_grant_transfer_requires_confirmed_known_handover() {
+        let mut store = crate::origins::Store::default();
+        let entry = |from: &str, known: bool| crate::origins::Entry {
+            from: from.into(),
+            how: OriginHow::Fork,
+            at: 100,
+            helper: false,
+            report: false,
+            known,
+        };
+        const SRC: &str = "claude:work:src";
+        const OTHER: &str = "claude:work:other";
+        const CONFIRMED: &str = "codex:work:confirmed";
+        const GUESSED: &str = "codex:work:guessed";
+        const HOP2_OK: &str = "claude:work:hop2-ok";
+        const HOP2_AFTER_GUESS: &str = "claude:work:hop2-after-guess";
+        store.sessions.insert(CONFIRMED.into(), entry(SRC, true));
+        store.sessions.insert(GUESSED.into(), entry(SRC, false));
+        store.sessions.insert(HOP2_OK.into(), entry(CONFIRMED, true));
+        store.sessions.insert(HOP2_AFTER_GUESS.into(), entry(GUESSED, true));
+
+        assert!(confirmed_grant_transfer(&store, SRC, CONFIRMED, CONFIRMED), "direct confirmed copy transfers");
+        assert!(!confirmed_grant_transfer(&store, OTHER, CONFIRMED, CONFIRMED), "mismatched source fails closed");
+        assert!(!confirmed_grant_transfer(&store, SRC, GUESSED, GUESSED), "inferred move must stay protected");
+        assert!(confirmed_grant_transfer(&store, SRC, CONFIRMED, HOP2_OK), "multi-hop confirmed chain transfers");
+        assert!(!confirmed_grant_transfer(&store, SRC, GUESSED, HOP2_AFTER_GUESS), "any inferred hop blocks transfer");
+        assert!(!confirmed_grant_transfer(&store, SRC, "claude:work:unknown", "claude:work:unknown"), "missing origin entry fails closed");
     }
 }

@@ -2255,7 +2255,20 @@ require_commercial = false
         let fired = &schedules::load_runs_in(&allow_dir).unwrap().fired[0];
         assert!(fired.text.contains("let you read this session across the boundary work"), "{}", fired.text);
 
-        // 3. Re-attaching to another bot without override revokes the previous bot's grant.
+        // 3. Re-attaching to another bot without override revokes the previous bot's grant, even
+        // when prior ownership lived in origins.json (started under bot A via quick panel) rather
+        // than SeenState::bot_helpers (`prev.bot == None`).
+        let origins_dir = dir.join("from-origins");
+        std::fs::create_dir_all(&origins_dir).unwrap();
+        let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: None, own: false, talking: false });
+        crate::letout::grant_bot_in(&origins_dir, "b-personal", &sess.key, &["work".into()], 250).unwrap();
+        attach_bot_session_in(&user_ctx, &origins_dir, &cfg, "b-other", &sess.key, None, false, false, 260).unwrap();
+        let kept: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(origins_dir.join("let-out.json")).unwrap()).unwrap();
+        assert!(!kept.lets("bot:b-personal", &sess.key), "quick-panel bot A grant revoked on attach to bot B");
+        assert!(!kept.lets("bot:b-other", &sess.key));
+
+        // Re-attaching from bot_helpers (b-personal -> b-other) also revokes b-personal's grant.
+        let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: Some("b-personal".into()), own: false, talking: false });
         attach_bot_session_in(&user_ctx, &allow_dir, &cfg, "b-other", &sess.key, None, false, false, 300).unwrap();
         let kept: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(allow_dir.join("let-out.json")).unwrap()).unwrap();
         assert!(!kept.lets("bot:b-personal", &sess.key), "old bot's grant revoked on re-attach");
