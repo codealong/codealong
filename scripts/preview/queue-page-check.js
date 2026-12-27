@@ -5,7 +5,8 @@
 // keyboard there, ⏎ goes to its box, and a click on a row puts the cursor there. A suggested reply on
 // a row is sent at a click, without showing the row, and one the engine turns down says so. ⇧⌘E
 // marks the one shown done once, though the window has keys of its own. A PR and a todo show as their
-// cards, the foot's counts lead to their views, and ⇧⌘I comes back.
+// cards, the foot's counts lead to their views, ⇧⌘I comes back, and ⌘= is
+// the window's, not the card's as well.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 // @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 (function () {
@@ -143,6 +144,12 @@
       key(window, cmdKey({ key: 'I', code: 'KeyI', shiftKey: true }));
       return until(function () { return !!q('.ca-queue') && !!row(); }, 5000, 'Queue again');
     })
-    .then(function () { check('⇧⌘I comes back to Queue', true); })
+    .then(function () { return until(function () { return !!title(); }, 5000, 'its card'); })
+    .then(function () {
+      check('⇧⌘I comes back to Queue', true);
+      key(window, cmdKey({ key: '=', code: 'Equal' }));
+      return wait(300);
+    })
+    .then(function () { check('⌘= zooms the window once, its card leaving it to the window', calls('zoom').length === 1, String(calls('zoom').length)); })
     .then(done, stopped);
 })();
