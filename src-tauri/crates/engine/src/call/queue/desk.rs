@@ -9,8 +9,10 @@
 //! to cancel it on screen). Its time stands still while you speak and until what you said is worked
 //! out, so that a "wait, cancel that" is never overtaken by what it's about.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use codealong_peer::api::Pending;
+use codealong_peer::bots::{legacy_ask_key, AskMerge, BotAsk};
 use codealong_peer::calls::{CallAct, CallQueue};
 
 /// What you have to stop a reply, a pick, a done; and what can't be taken back.
@@ -46,6 +48,20 @@ pub struct Pr {
     pub head: Option<String>,
 }
 
+/// A question of a bot's that's open (bots/voice.rs `open_asks`), by the bot's id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asks {
+    pub bot: String,
+    pub ask: BotAsk,
+}
+
+impl Asks {
+    /// What it's answered by, of the bot's others.
+    pub fn id(&self) -> String {
+        if self.ask.id.is_empty() { legacy_ask_key(self.ask.at) } else { self.ask.id.clone() }
+    }
+}
+
 /// One thing that waits on you.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -61,11 +77,24 @@ pub struct Item {
     /// The machine it's on, when that's another of yours.
     pub device: Option<String>,
     pub pr: Option<Pr>,
+    /// The one of a bot's questions it is, where a bot asks you: each is one thing that waits, answered by
+    /// itself, though they're all under the bot's row.
+    pub ask: Option<Asks>,
     /// Its boundary keeps it from the voice, which is told neither what it's called nor what it says.
     pub kept: bool,
 }
 
 impl Item {
+    /// Which of what waits it is, where a bot's row can be several.
+    pub fn id(&self) -> String {
+        self.ask.as_ref().map_or_else(|| self.key.clone(), |a| format!("{}#{}", self.key, a.id()))
+    }
+
+    /// The PR one of a bot's choices merges.
+    pub fn merges(&self) -> Option<&AskMerge> {
+        self.ask.as_ref().and_then(|a| a.ask.merge.as_ref())
+    }
+
     /// What it's called when something's done with it.
     pub fn called(&self) -> String {
         match &self.pr {
@@ -80,18 +109,35 @@ impl Item {
     }
 }
 
+/// A request a session waits on you for, as it's told from another that comes in its place: some
+/// harnesses use an id again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub id: String,
+    pub instance: Option<i64>,
+}
+
+impl Request {
+    pub fn of(p: &Pending) -> Request {
+        Request { id: p.id.clone(), instance: p.instance }
+    }
+}
+
 /// Something done as you.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     /// Tells a session what you said.
     Reply(String),
-    /// Picks a choice of a question it asks: the request's id, the question, the choice.
-    Pick { id: String, question: String, label: String },
-    /// Lets it do what it waits on you to allow, once: the request's id and what it is.
-    Allow { id: String, call: String },
-    Deny { id: String, words: Option<String> },
+    /// Picks a choice of a question it asks: the request, the question, the choice.
+    Pick { to: Request, question: String, label: String },
+    /// Lets it do what it waits on you to allow, once: the request and what it is.
+    Allow { to: Request, call: String },
+    Deny { to: Request, words: Option<String> },
+    /// Answers a bot's question, all of it: each part's answer by its words, and those as they're said.
+    Answer { answers: BTreeMap<String, Vec<String>>, words: String },
     Approve,
     Changes(String),
+    /// A PR: yours ready to, or the one a choice of a bot's question merges.
     Merge,
     Snooze { until: i64, said: String },
     Done,
@@ -102,7 +148,7 @@ impl What {
     fn time(&self, on: usize) -> Option<i64> {
         let more = EACH_MS * on.saturating_sub(1) as i64;
         match self {
-            What::Reply(_) | What::Pick { .. } | What::Done => Some(REPLY_MS + more),
+            What::Reply(_) | What::Pick { .. } | What::Answer { .. } | What::Done => Some(REPLY_MS + more),
             What::Allow { .. } | What::Approve | What::Changes(_) | What::Merge => Some(LASTING_MS + more),
             What::Deny { words: Some(_), .. } => Some(REPLY_MS + more),
             What::Snooze { .. } if on > 1 => Some(REPLY_MS + more),
@@ -120,9 +166,12 @@ impl What {
     pub fn fits(&self, item: &Item) -> bool {
         let session = matches!(item.kind, Kind::Needs | Kind::Finished);
         match self {
-            What::Reply(_) | What::Pick { .. } | What::Allow { .. } | What::Deny { .. } | What::Done => session,
+            What::Answer { .. } => item.ask.is_some(),
+            // A bot goes on: what's dealt with is its question.
+            What::Done => session && item.ask.is_none(),
+            What::Reply(_) | What::Pick { .. } | What::Allow { .. } | What::Deny { .. } => session,
             What::Approve | What::Changes(_) => item.kind == Kind::Review,
-            What::Merge => item.kind == Kind::Merge,
+            What::Merge => item.kind == Kind::Merge || item.merges().is_some(),
             What::Snooze { .. } => item.kind != Kind::Due,
         }
     }
@@ -132,6 +181,7 @@ impl What {
         match self {
             What::Reply(words) => format!("Tell {on}: {words}"),
             What::Pick { label, .. } => format!("Answer {on}: {label}"),
+            What::Answer { words, .. } => format!("Answer {on}: {words}"),
             What::Allow { call, .. } => format!("Let {on} run {call}"),
             What::Deny { words: Some(words), .. } => format!("Deny {on}, and tell it: {words}"),
             What::Deny { .. } => format!("Deny {on}"),
@@ -146,10 +196,11 @@ impl What {
     /// It said as it's about to be done to `on`: what one that's `kept` waits for left out.
     fn doing(&self, on: &str, kept: bool) -> String {
         match self {
-            What::Pick { .. } if kept => format!("Answering {on} as you picked"),
+            What::Pick { .. } | What::Answer { .. } if kept => format!("Answering {on} as you said"),
             What::Allow { .. } if kept => format!("Letting {on} run what it waits to"),
             What::Reply(words) => format!("Telling {on}: {words}"),
             What::Pick { label, .. } => format!("Answering {on}: {label}"),
+            What::Answer { words, .. } => format!("Answering {on}: {words}"),
             What::Allow { call, .. } => format!("Letting {on} run {call}"),
             What::Deny { words: Some(words), .. } => format!("Denying {on}, and telling it: {words}"),
             What::Deny { .. } => format!("Denying {on}"),
@@ -164,7 +215,7 @@ impl What {
     /// It said once it's done.
     pub fn done(&self, on: &str) -> String {
         sentence(match self {
-            What::Reply(_) | What::Pick { .. } => format!("{on} has your answer."),
+            What::Reply(_) | What::Pick { .. } | What::Answer { .. } => format!("{on} has your answer."),
             What::Allow { .. } => format!("{on} is running it."),
             What::Deny { .. } => format!("Denied. {on} knows."),
             What::Approve => format!("Approved {on}."),
@@ -220,15 +271,28 @@ impl Act {
         if self.held { self.left_ms } else { self.left_ms - (now - self.at) }
     }
 
+    /// What it's about: a merge a bot asks for, by the PR rather than the bot, unless it's `kept`.
+    fn name(&self, of: fn(&[Item]) -> String) -> String {
+        match self.on.as_slice() {
+            [one] if self.what == What::Merge && !one.kept => one.merges().map_or_else(|| of(&self.on), |m| format!("#{}, {}", m.number, m.title)),
+            on => of(on),
+        }
+    }
+
+    /// The same, as the voice is given it.
+    pub fn said(&self) -> String {
+        self.name(said_of)
+    }
+
     /// It on its button.
     pub fn shown_label(&self) -> String {
-        self.what.label(&named(&self.on))
+        self.what.label(&self.name(named))
     }
 
     /// It as a decision model is told what's on its way: what a session it may not read waits for left
     /// out, `kept` being whether it's about one.
     pub fn told(&self, kept: bool) -> String {
-        self.what.doing(&named(&self.on), kept)
+        self.what.doing(&self.name(named), kept)
     }
 
     /// The talk has gone on from what it's done to already, rather than once it's done: one with a time
@@ -264,8 +328,10 @@ pub enum Intent {
     /// For whoever keeps watch over all of it.
     Wider(String),
     Open(Item),
-    /// Stops what's about to be done.
+    /// Stops what's about to be done: the latest of it.
     Cancel,
+    /// Stops these of it, by id.
+    Stop(Vec<String>),
     /// Has it done now.
     Now,
     End,
@@ -325,7 +391,7 @@ impl Desk {
     }
 
     fn gone(&self, item: &Item) -> bool {
-        self.past.iter().any(|(key, since)| *key == item.key && *since >= item.since)
+        self.past.iter().any(|(id, since)| *id == item.id() && *since >= item.since)
     }
 
     /// What's still to be gone through, in the queue's order.
@@ -337,7 +403,7 @@ impl Desk {
     pub fn sees(&mut self, items: &[Item]) {
         self.left = self.ahead(items).len() as u32;
         if let Some(on) = &mut self.on {
-            if let Some(now) = items.iter().find(|i| i.key == on.key) {
+            if let Some(now) = items.iter().find(|i| i.id() == on.id()) {
                 *on = now.clone();
             }
         }
@@ -345,27 +411,32 @@ impl Desk {
 
     /// It's gone past `item`, dealt with or not.
     fn pass(&mut self, item: &Item, dealt: bool) {
-        self.past.retain(|(key, _)| *key != item.key);
-        self.skipped.retain(|(key, _)| *key != item.key);
-        self.past.push((item.key.clone(), item.since));
+        self.past.retain(|(id, _)| *id != item.id());
+        self.skipped.retain(|(id, _)| *id != item.id());
+        self.past.push((item.id(), item.since));
         if dealt {
             self.dealt += 1;
         } else {
-            self.skipped.push((item.key.clone(), item.since));
+            self.skipped.push((item.id(), item.since));
         }
     }
 
-    /// It comes to `item`, which is told of as it stands now.
-    fn show(&mut self, said: &str, item: Item) -> Do {
+    /// `item` is told of as it stands now.
+    pub fn told_of(&mut self, item: &Item) {
         if let Some(pr) = &item.pr {
-            self.told.insert(item.key.clone(), pr.head.clone());
+            self.told.insert(item.id(), pr.head.clone());
         }
+    }
+
+    /// It comes to `item`.
+    fn show(&mut self, said: &str, item: Item) -> Do {
+        self.told_of(&item);
         Do::Show { said: said.to_string(), item }
     }
 
     fn go(&mut self, item: Item) {
-        if let Some(was) = self.on.replace(item.clone()).filter(|was| was.key != item.key) {
-            self.before.retain(|b| b.key != was.key);
+        if let Some(was) = self.on.replace(item.clone()).filter(|was| was.id() != item.id()) {
+            self.before.retain(|b| b.id() != was.id());
             self.before.push(was);
         }
     }
@@ -374,21 +445,21 @@ impl Desk {
     /// more round the ones skipped.
     fn on_to_next(&mut self, said: &str, items: &[Item]) -> Do {
         let and = |more: &str| if said.is_empty() { more.to_string() } else { format!("{said} {more}") };
-        let here = self.on.as_ref().map(|i| i.key.clone());
-        if let Some(next) = self.ahead(items).into_iter().find(|i| Some(&i.key) != here.as_ref()).cloned() {
+        let here = self.on.as_ref().map(Item::id);
+        if let Some(next) = self.ahead(items).into_iter().find(|i| Some(i.id()) != here).cloned() {
             self.go(next.clone());
             return self.show(said, next);
         }
         if let Some(was) = self.on.take() {
             self.before.push(was);
         }
-        let still: Vec<&Item> = items.iter().filter(|i| self.skipped.iter().any(|(key, since)| *key == i.key && *since >= i.since)).collect();
+        let still: Vec<&Item> = items.iter().filter(|i| self.skipped.iter().any(|(id, since)| *id == i.id() && *since >= i.since)).collect();
         if still.is_empty() {
             return Do::Say(and("That's everything. Nothing else waits on you."));
         }
         let n = still.len();
-        let round: Vec<String> = still.iter().map(|i| i.key.clone()).collect();
-        self.past.retain(|(key, _)| !round.contains(key));
+        let round: Vec<String> = still.iter().map(|i| i.id()).collect();
+        self.past.retain(|(id, _)| !round.contains(id));
         self.skipped.clear();
         Do::Say(and(&format!("That's all of them. {} you went past still {}. Say next to go through {} again.", if n == 1 { "One".into() } else { n.to_string() }, if n == 1 { "waits" } else { "wait" }, if n == 1 { "it" } else { "them" })))
     }
@@ -396,7 +467,7 @@ impl Desk {
     /// What you said, worked out: what to do about it.
     pub fn take(&mut self, intent: Intent, items: &[Item], now: i64) -> Vec<Do> {
         let mut out = Vec::new();
-        self.ending &= matches!(intent, Intent::Cancel | Intent::Now | Intent::End | Intent::Unclear | Intent::Which);
+        self.ending &= matches!(intent, Intent::Cancel | Intent::Stop(_) | Intent::Now | Intent::End | Intent::Unclear | Intent::Which);
         match intent {
             Intent::Next => {
                 if let Some(was) = self.on.clone() {
@@ -410,7 +481,9 @@ impl Desk {
                 out.push(self.on_to_next("", items));
             }
             Intent::Back => out.push(match self.before.pop() {
-                Some(item) => {
+                Some(was) => {
+                    // As it is now, which is how it's said.
+                    let item = items.iter().find(|i| i.id() == was.id()).cloned().unwrap_or(was);
                     self.on = Some(item.clone());
                     self.show("", item)
                 }
@@ -436,6 +509,7 @@ impl Desk {
                 let latest = self.acts.last().map(|a| a.id.clone());
                 out.push(latest.and_then(|id| self.cancel(&id)).unwrap_or_else(|| Do::Say("There's nothing on its way to stop.".into())));
             }
+            Intent::Stop(ids) => out.extend(ids.iter().filter_map(|id| self.cancel(id))),
             Intent::Now => match self.acts.last_mut() {
                 Some(act) => act.now = true,
                 None => out.push(Do::Say("There's nothing on its way.".into())),
@@ -453,10 +527,11 @@ impl Desk {
     }
 
     fn act(&mut self, what: What, on: Vec<Item>, items: &[Item], now: i64) -> Vec<Do> {
+        let asks = on.iter().any(|i| i.ask.is_some());
         let mut on: Vec<Item> = on.into_iter().filter(|i| what.fits(i)).collect();
         // A PR as you were told of it, whatever has been read of it since (`Pr::head`).
-        for (key, pr) in on.iter_mut().filter_map(|i| Some((&i.key, i.pr.as_mut()?))) {
-            if let Some(head) = self.told.get(key) {
+        for (id, pr) in on.iter_mut().filter_map(|i| Some((i.id(), i.pr.as_mut()?))) {
+            if let Some(head) = self.told.get(&id) {
                 pr.head = head.clone();
             }
         }
@@ -465,10 +540,11 @@ impl Desk {
                 What::Merge => "That one isn't ready to merge.".into(),
                 What::Approve | What::Changes(_) => "That isn't a PR waiting on your review.".into(),
                 What::Snooze { .. } => "A todo's day is changed on screen.".into(),
+                What::Done if asks => "That's a bot's question: answer it, or dismiss it on screen.".into(),
                 _ => "That isn't a session, so there's nobody to tell.".into(),
             })];
         }
-        let here = self.on.as_ref().is_some_and(|i| on.iter().any(|o| o.key == i.key));
+        let here = self.on.as_ref().is_some_and(|i| on.iter().any(|o| o.id() == i.id()));
         self.n += 1;
         let time = what.time(on.len());
         let act = Act { id: format!("a{}", self.n), what, on, for_ms: time.unwrap_or(0), left_ms: time.unwrap_or(0), at: now, held: true, now: false };
@@ -476,7 +552,7 @@ impl Desk {
             // What to say of it, and going on, is `did`'s: it can fail.
             return vec![Do::Run(act)];
         }
-        let said = format!("{}. Say cancel to stop it.", act.what.doing(&said_of(&act.on), act.on.iter().any(|i| i.kept || i.device.is_some())).trim_end_matches('.'));
+        let said = format!("{}. Say cancel to stop it.", act.what.doing(&act.said(), act.on.iter().any(|i| i.kept || i.device.is_some())).trim_end_matches('.'));
         let goes_on = here && act.went_on();
         // What it's done to is dealt with, unless it doesn't go (`failed`) or you stop it.
         if act.went_on() {
@@ -534,7 +610,7 @@ impl Desk {
     /// why, which wait on you again. What to say, and on from what it was done to where the talk stayed on
     /// it.
     pub fn came(&mut self, act: &Act, said: &str, wrong: &[(Item, String)], items: &[Item]) -> Option<Do> {
-        let failed = |i: &Item| wrong.iter().any(|(w, _)| w.key == i.key);
+        let failed = |i: &Item| wrong.iter().any(|(w, _)| w.id() == i.id());
         let (not, done): (Vec<Item>, Vec<Item>) = act.on.iter().cloned().partition(failed);
         if act.went_on() {
             self.back_in_line(&not);
@@ -549,7 +625,7 @@ impl Desk {
             [(item, w)] if act.on.len() == 1 => sentence(format!("{} didn't go through: {}. It's still in your queue.", item.said(), why(w))),
             _ => format!("{} of {} didn't go through, and {} still in your queue: {}.", wrong.len(), act.on.len(), if wrong.len() == 1 { "is" } else { "are" }, wrong.iter().map(|(i, w)| format!("{}, {}", i.said(), why(w))).collect::<Vec<_>>().join("; ")),
         };
-        let here = self.on.as_ref().is_some_and(|i| done.iter().any(|o| o.key == i.key));
+        let here = self.on.as_ref().is_some_and(|i| done.iter().any(|o| o.id() == i.id()));
         let out = match act.went_on() {
             true => (!wrong.is_empty()).then_some(Do::Say(say)),
             false if here && !self.ending => Some(self.on_to_next(&say, items)),
@@ -561,7 +637,7 @@ impl Desk {
 
     fn back_in_line(&mut self, on: &[Item]) {
         self.dealt = self.dealt.saturating_sub(on.len() as u32);
-        self.past.retain(|(key, _)| !on.iter().any(|i| i.key == *key));
+        self.past.retain(|(id, _)| !on.iter().any(|i| i.id() == *id));
     }
 
     /// Cancel, on screen or said: what to say of it, and nothing for one that's gone already.
@@ -621,7 +697,7 @@ impl Desk {
 
 /// What's said of an act that was stopped.
 fn stopped(act: &Act) -> String {
-    let on = said_of(&act.on);
+    let on = act.said();
     match &act.what {
         What::Merge => format!("Cancelled. {on} isn't merged."),
         What::Approve | What::Changes(_) => format!("Cancelled. {on} has no review from you."),
@@ -638,7 +714,7 @@ mod tests {
 
     fn item(key: &str, kind: Kind, since: i64) -> Item {
         let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 400 + since as u64, head: Some("1a2b".into()) });
-        Item { key: key.into(), kind, title: format!("{key} work"), project: "Northwind".into(), since, ahead: None, device: None, pr, kept: false }
+        Item { key: key.into(), kind, title: format!("{key} work"), project: "Northwind".into(), since, ahead: None, device: None, pr, ask: None, kept: false }
     }
 
     fn queue() -> Vec<Item> {
@@ -659,6 +735,10 @@ mod tests {
         let items = queue();
         d.take(Intent::Go(items.iter().find(|i| i.key == key).unwrap().clone()), &items, NOW);
         d
+    }
+
+    fn request(id: &str) -> Request {
+        Request { id: id.into(), instance: None }
     }
 
     /// None of what an act was about could be done to.
@@ -719,6 +799,34 @@ mod tests {
     }
 
     #[test]
+    fn each_of_a_bots_questions_waits_by_itself() {
+        let ask = |id: &str| Some(Asks { bot: "b-1".into(), ask: BotAsk { id: id.into(), ..Default::default() } });
+        let bot = |id: &str| Item { ask: ask(id), ..item("triage", Kind::Needs, 1) };
+        let items = vec![bot("ask-1"), bot("ask-2"), item("tiles", Kind::Review, 2)];
+        let mut d = Desk::default();
+        d.take(Intent::Next, &items, NOW);
+        assert_eq!((d.shown(vec![]).at.as_deref(), d.shown(vec![]).left), (Some("triage"), 3), "its row is the bot's");
+        let answer = || What::Answer { answers: BTreeMap::new(), words: "Ship it".into() };
+        let out = d.take(Intent::Do { what: answer(), on: vec![items[0].clone()] }, &items, NOW);
+        assert_eq!(out, [Do::Show { said: "Answering triage work: Ship it. Say cancel to stop it.".into(), item: items[1].clone() }], "on to its other");
+        assert_eq!(d.shown(vec![]).left, 2);
+        // A question isn't marked done, nor its bot with it; and only a question takes an answer.
+        assert_eq!(said(&d.take(Intent::Do { what: What::Done, on: vec![items[1].clone()] }, &items, NOW)), "That's a bot's question: answer it, or dismiss it on screen.");
+        assert!(!What::Done.fits(&items[1]) && !answer().fits(&items[2]) && answer().fits(&items[1]));
+    }
+
+    #[test]
+    fn a_merge_a_bot_asks_for_is_named_by_its_pr() {
+        let merge = AskMerge { option: "Merge it".into(), number: 409, title: "Retry webhooks".into(), head: "1a2b".into(), ..Default::default() };
+        let bot = Item { ask: Some(Asks { bot: "b-1".into(), ask: BotAsk { id: "ask-1".into(), merge: Some(merge), ..Default::default() } }), ..item("triage", Kind::Needs, 1) };
+        let mut d = Desk::default();
+        let items = vec![bot.clone()];
+        d.take(Intent::Next, &items, NOW);
+        assert_eq!(said(&d.take(Intent::Do { what: What::Merge, on: vec![bot] }, &items, NOW)), "Merging #409, Retry webhooks. Say cancel to stop it.");
+        assert_eq!((d.shown(vec![]).acts[0].label.as_str(), d.shown(vec![]).acts[0].for_ms), ("Merge #409, Retry webhooks", LASTING_MS));
+    }
+
+    #[test]
     fn each_has_a_whole_time_of_its_own_one_after_another() {
         let (mut d, items) = (on("retry"), queue());
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
@@ -769,7 +877,18 @@ mod tests {
         d.take(Intent::Again, &later, NOW);
         d.take(Intent::Do { what: What::Merge, on: vec![later[2].clone()] }, &later, NOW);
         assert_eq!(head(&d).as_deref(), Some("3c4d"));
-        let _ = items;
+        // Gone back to, it's as it is now as well, which is how it's said.
+        let (mut d, merge) = (on("hooks"), |items: &[Item]| Intent::Do { what: What::Merge, on: vec![items[2].clone()] });
+        d.take(Intent::Next, &items, NOW);
+        let out = d.take(Intent::Back, &later, NOW);
+        assert_eq!(out, [Do::Show { said: String::new(), item: later[2].clone() }]);
+        d.take(merge(&later), &later, NOW);
+        assert_eq!(head(&d).as_deref(), Some("3c4d"));
+        // Told of as the talk began, before it was on any.
+        let mut d = Desk::default();
+        d.told_of(&items[2]);
+        d.take(merge(&later), &later, NOW);
+        assert_eq!(head(&d).as_deref(), Some("1a2b"));
     }
 
     #[test]
@@ -778,7 +897,7 @@ mod tests {
         items[0].device = Some("Studio".into());
         let mut d = Desk::default();
         d.take(Intent::Go(items[0].clone()), &items, NOW);
-        let allow = What::Allow { id: "c1".into(), call: "npm publish".into() };
+        let allow = What::Allow { to: request("c1"), call: "npm publish".into() };
         assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting retry work run what it waits to. Say cancel to stop it.");
         assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
     }
@@ -820,7 +939,7 @@ mod tests {
         let items: Vec<Item> = queue().into_iter().map(|i| Item { kept: true, ..i }).collect();
         let mut d = Desk::default();
         d.take(Intent::Go(items[0].clone()), &items, NOW);
-        let allow = What::Allow { id: "c1".into(), call: "npm publish".into() };
+        let allow = What::Allow { to: request("c1"), call: "npm publish".into() };
         assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting that one run what it waits to. Say cancel to stop it.");
         assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
         assert_eq!(d.due(NOW, true), []);

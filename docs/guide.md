@@ -6000,7 +6000,8 @@ checks are, and does what you say with it:
 
 - *Next*, *skip it*, *go back*, *say that again*, or another by name (“the one about the export”).
 - An answer to a session, said as you'd say it: “thirty seconds, but make it a setting”. It goes in your
-  words. A choice of a question it asks can be picked by what it says.
+  words. A choice of a question it asks can be picked by what it says. Each of a bot's questions is one
+  of what waits, read out and answered by itself, a part at a time where it asks several things.
 - *Let it run that*, *approve it*, *ask for changes, …*, *merge it*. A plan, a message held for you, a
   link to open, or something to let across a boundary or to another account isn't let through by voice:
   it's on screen.
@@ -6025,12 +6026,13 @@ go through is said, and is still in your queue.
 The Queue page shows the one you're talking about as you come to it, and picking another there takes the
 talk to it. A first talk says what goes to the voice's provider: what you say, and of what waits on you
 its names, what you first asked, what your agents last said, the commands and questions they wait on, and
-a due todo's description; and what your decision model has of it, below. A session a boundary keeps from
-the voice's account is said to be there and no more, and one on another of your machines is named, what
-it says left on screen; both can still be answered. What you mean is worked out by your decision model
-(*Settings › Decisions*), for all but the plainest commands, on what you said, the names of what waits,
-and what the one you're on asks or waits to run where that model may read it. Say something it isn't sure
-of and it asks rather than guess.
+a due todo's description; and what your decision model has of it, below. The voice is on the account that
+may hear the most of what waits, by your boundaries, and Auto's pick among those. A session a boundary
+keeps from the voice's account is said to be there and no more, and one on another of your machines is
+named, what it says left on screen; both can still be answered. What you mean is worked out by your
+decision model (*Settings › Decisions*), for all but the plainest commands, on what you said, the names
+of what waits, and what the one you're on asks or waits to run where that model may read it. Say
+something it isn't sure of and it asks rather than guess.
 
 **A session that listens.** *Listen…* in a session's menu has it hear a meeting as it's
 said, and *Talk, written replies…* has it hear you. Tell the session first what you want from the meeting, as you'd tell it anything, then

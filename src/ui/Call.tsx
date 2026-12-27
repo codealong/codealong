@@ -165,11 +165,11 @@ function useCall() {
     return () => window.clearTimeout(t);
   }, [yours, close]);
 
-  /** End, pressed. With something still on its way it stays up for the engine to say as it ends, which
-   *  alone knows whether that was done. */
+  /** End, pressed. With something still on its way, or being done, it stays up for the engine to say as it
+   *  ends what came of that, which it alone knows. */
   const end = () => {
     const on = line.current;
-    if (!on || shows.is !== 'on' || !shows.call.queue?.acts.length) return close();
+    if (!on || shows.is !== 'on' || !shows.call.queue || (!shows.call.queue.acts.length && shows.call.phase !== 'working')) return close();
     const { call } = shows;
     on.hangUp();
     window.setTimeout(() => line.current === on && over(call, endedSays('Codealong didn’t say what came of what was on its way')), SAYS_MS);
