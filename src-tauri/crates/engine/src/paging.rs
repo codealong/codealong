@@ -267,17 +267,19 @@ fn listen(key: &str) -> Arc<Waiting> {
 }
 
 /// An answer or a message, including one queued before it reaches the harness. A schedule
-/// can write as Sender::You too, but never answers here from a window or phone.
-pub(crate) fn replied(from: &crate::actions::From, key: &str, sent: Option<&crate::send::Sent>) {
+/// can write as Sender::You too, but never answers here from a window or phone. True when it was
+/// yours and went, which takes up a page its session has out (`Handle::page_answered`).
+pub(crate) fn replied(from: &crate::actions::From, key: &str, sent: Option<&crate::send::Sent>) -> bool {
     use crate::actions::From;
     if !matches!(from, From::Here | From::Phone) || sent.is_some_and(|s| s.opened) {
-        return;
+        return false;
     }
     for w in WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade) {
         if w.key == key {
             w.answered.store(true, Ordering::Relaxed);
         }
     }
+    true
 }
 
 fn active(grant: &str, s: &Session, board: &Board) -> bool {

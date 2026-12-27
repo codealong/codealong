@@ -620,8 +620,9 @@ impl Handle {
         let _ = self.tx.send(Msg::PageWent(key.to_string(), at, went));
     }
 
-    /// Takes up the page a session had out by `by`, when you answered what it waits on. The boards
-    /// say so too, wherever you answer, but not of a No that ends its turn (`board::page_answered`).
+    /// Takes up the page a session had out by `by`, when you answered what it waits on or sent it
+    /// something. The boards say so too, wherever you do, but not of a No that ends its turn
+    /// (`board::page_answered`), and of a message only once its harness has taken it in.
     pub fn page_answered(&self, key: &str, by: i64) {
         let out = self.read(|b| b.session(key).and_then(|(_, s)| s.paged.as_ref().map(|r| r.at)));
         if let Some(at) = out.filter(|at| *at <= by) {
