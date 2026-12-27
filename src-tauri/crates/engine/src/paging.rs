@@ -524,24 +524,27 @@ mod tests {
 
     /// Has the session page, with `ready` and `send` for the paging service, and says what the
     /// caller was told and what the session was put ahead with, if it was: nothing here reaches a
-    /// real service or a stored key.
-    fn paged(grant: &str, dir: &Path, note: Option<&str>, ready: &dyn Fn() -> Result<()>, send: &dyn Fn(&Page) -> Result<String>) -> (Result<String>, Option<Raised>) {
-        paged_by(session(KEY), grant, dir, note, ready, send)
+    /// real service or a stored key. Each test has a session of its own: a reply stops every page
+    /// its session is sending (`replied`), another test's too.
+    fn paged(key: &str, grant: &str, dir: &Path, note: Option<&str>, ready: &dyn Fn() -> Result<()>, send: &dyn Fn(&Page) -> Result<String>) -> (Result<String>, Option<Raised>) {
+        paged_by(session(key), grant, dir, note, ready, send)
     }
 
     fn paged_by(s: Session, grant: &str, dir: &Path, note: Option<&str>, ready: &dyn Fn() -> Result<()>, send: &dyn Fn(&Page) -> Result<String>) -> (Result<String>, Option<Raised>) {
+        let key = &s.key.clone();
         let (engine, seen) = engine::Handle::for_tests_raises(board(s));
         let cfg = || Ok(settings(grant));
         let through = Through { dir, cfg: &cfg, ready: &|_| ready(), send: &|(), page, _| send(&page) };
-        let said = plan(&settings(grant), &engine.board(), dir, KEY, None).and_then(|page| through.page(&engine, KEY, page, note));
+        let said = plan(&settings(grant), &engine.board(), dir, key, None).and_then(|page| through.page(&engine, key, page, note));
         // The rest is heard once this is answered.
-        engine.seen_at(KEY);
+        engine.seen_at(key);
         let kept = seen.lock().unwrap();
-        (said, kept.raises_of(KEY).first().map(|r| r.raised.clone()))
+        (said, kept.raises_of(key).first().map(|r| r.raised.clone()))
     }
 
     #[test]
     fn a_page_puts_its_session_at_the_top_and_says_how_it_went() {
+        const ASH: &str = "claude:atlas:ash";
         let ok = || Ok(());
         let dir = scratch("page-ahead");
         let sent = std::cell::RefCell::new(Vec::new());
@@ -549,40 +552,41 @@ mod tests {
             sent.borrow_mut().push(page.message.clone());
             Ok("Accepted.".to_string())
         };
-        let (said, kept) = paged(KEY, &dir, Some("Checkout is\n down"), &ok, &service);
+        let (said, kept) = paged(ASH, ASH, &dir, Some("Checkout is\n down"), &ok, &service);
         let kept = kept.expect("it's at the top");
         assert_eq!((kept.kind, kept.agent, kept.went, kept.note.as_deref()), (RaisedAs::Paged, true, Some(PageWent::Sent), Some("Checkout is")));
         assert!(said.unwrap().contains("at the top"));
         // Another within five minutes doesn't ring, and it's at the top all the same.
-        let (said, kept) = paged(KEY, &dir, None, &ok, &service);
+        let (said, kept) = paged(ASH, ASH, &dir, None, &ok, &service);
         assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Held));
         assert!(said.unwrap_err().to_string().contains("at the top"));
         assert_eq!(sent.borrow().len(), 1);
         // Where the one before it rang and still stands, that's what it says, with the newer why.
         let rang = Raised { at: 5, kind: RaisedAs::Paged, went: Some(PageWent::Sent), agent: true, note: Some("Checkout is".into()), ..Default::default() };
-        let (_, kept) = paged_by(Session { paged: Some(rang.clone()), ..session(KEY) }, KEY, &dir, Some("Still down"), &ok, &service);
+        let (_, kept) = paged_by(Session { paged: Some(rang.clone()), ..session(ASH) }, ASH, &dir, Some("Still down"), &ok, &service);
         assert_eq!(kept, Some(Raised { note: Some("Still down".into()), ..rang }));
         // So is one the service turned down, or whose keys don't read.
         let dir = scratch("page-ahead-down");
-        let (said, kept) = paged(KEY, &dir, None, &ok, &|_| bail!("Couldn't reach it."));
+        let (said, kept) = paged(ASH, ASH, &dir, None, &ok, &|_| bail!("Couldn't reach it."));
         assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Unsure));
         assert!(said.unwrap_err().to_string().starts_with("Couldn't reach it."));
-        let (_, kept) = paged(KEY, &scratch("page-ahead-keys"), None, &|| bail!("No keys."), &service);
+        let (_, kept) = paged(ASH, ASH, &scratch("page-ahead-keys"), None, &|| bail!("No keys."), &service);
         assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Unsure));
         assert_eq!(sent.borrow().len(), 1);
     }
 
     #[test]
     fn a_page_that_isnt_allowed_or_was_answered_moves_nothing() {
+        const FIR: &str = "claude:atlas:fir";
         let never = |_: &Page| -> Result<String> { panic!("nothing is sent") };
-        let (said, kept) = paged("claude:atlas:elm", &scratch("page-refused"), None, &|| Ok(()), &never);
+        let (said, kept) = paged(FIR, "claude:atlas:elm", &scratch("page-refused"), None, &|| Ok(()), &never);
         assert!(said.is_err() && kept.is_none());
         // Answered while the service was being made ready.
         let answered = || {
-            replied(&crate::actions::From::Here, KEY, None);
+            replied(&crate::actions::From::Here, FIR, None);
             Ok(())
         };
-        let (said, kept) = paged(KEY, &scratch("page-answered"), None, &answered, &never);
+        let (said, kept) = paged(FIR, FIR, &scratch("page-answered"), None, &answered, &never);
         assert!(said.unwrap_err().to_string().contains("no longer current") && kept.is_none());
     }
 

@@ -519,6 +519,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     if !is_answerable_question(&pending) || !hosted_accepts_message(key, &p.pending_id) {
         return Err("That prompt isn't a question that can be answered with a held message.".into());
     }
+    let at = crate::util::now_ms();
     let Some(held) = crate::outbox::claim(key, &p.held_id).map_err(words)? else {
         return Err("That held message was already sent or discarded.".into());
     };
@@ -527,7 +528,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg_id));
     let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
     if answered {
-        crate::paging::replied(c.from, key, None);
+        page_taken_up(engine, c, key, at);
         forget_suggested(engine, c.from, key);
         note_talking(engine, c, key);
     }
@@ -566,6 +567,7 @@ pub(super) const ANSWERED_WAIT: Duration = Duration::from_secs(10);
 /// tells it what to do instead: in the same answer where its harness takes words with one
 /// (`Adapter::deny_saying`), else sent as a prompt once it no longer waits.
 pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let at = crate::util::now_ms();
     let said = answer_here(engine, c)?;
     let p: params::Answer = c.read()?;
     // A call you allowed or denied here is counted with your part in the work (turns.rs); an
@@ -580,9 +582,18 @@ pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     // Answering what it waited on (a question, a permission, or words in place of the call)
     // answers what was suggested and tagged on it, as a message does (`send_prompt`).
-    crate::paging::replied(c.from, c.session()?, None);
+    page_taken_up(engine, c, c.session()?, at);
     forget_suggested(engine, c.from, c.session()?);
     Ok(said)
+}
+
+/// What a session waited on got an answer: when it's yours, the page the session had out as you
+/// gave it, at `at`, is taken up. An agent's leaves the page to you.
+pub(super) fn page_taken_up(engine: &Handle, c: &Call, key: &str, at: i64) {
+    crate::paging::replied(c.from, key, None);
+    if matches!(c.from, From::Here | From::Phone) {
+        engine.page_answered(key, at);
+    }
 }
 
 /// Whether `SESSION_ANSWER`'s params are allowing a `Run in your terminal` prompt (`terminal::is_id`),
@@ -983,6 +994,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
     }
     unarchive_to_send(engine, c, key);
     let came_back = back_for_its_starter(engine, c.from, key)?;
+    let at = crate::util::now_ms();
     let prompt_at_before = engine.read(|b| b.session(key).map(|(_, s)| s.last_prompt_at).unwrap_or(0));
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
@@ -1007,6 +1019,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
     let (mut sent, answered_question) = went?;
     crate::paging::replied(c.from, key, Some(&sent));
     if answered_question {
+        page_taken_up(engine, c, key, at);
         note_talking(engine, c, key);
         return to_value(sent);
     }

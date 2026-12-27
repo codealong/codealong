@@ -432,11 +432,12 @@ impl SeenState {
         self.raised.push(Raise { key: key.to_string(), raised, lowered: None });
     }
 
-    /// Moves a session back to its place, from a move to the top and a page alike. What an agent
-    /// did that you take back (`yours`) is kept as taken back now, for `board::raise_refused`.
-    /// That its work is urgent stands (`clear_urgent`). True when it had been moved.
+    /// Moves a session back to its place: you (`yours`) from a move to the top and a page alike, and
+    /// an agent from its move alone, a page being yours to take up. What an agent did that you take
+    /// back is kept as taken back now, for `board::raise_refused`. That its work is urgent stands
+    /// (`clear_urgent`). True when it had been moved.
     pub fn lower(&mut self, key: &str, now: i64, yours: bool) -> bool {
-        self.take_back(key, now, yours, |kind| kind != RaisedAs::Urgent)
+        self.take_back(key, now, yours, |kind| kind == RaisedAs::Move || (yours && kind == RaisedAs::Paged))
     }
 
     /// Ends that a session's work is urgent. That you cleared it (`yours`), whoever had said so, is
@@ -460,8 +461,8 @@ impl SeenState {
         self.raised.retain(|r| r.key != key || r.lowered.is_some() || r.raised.kind == RaisedAs::Urgent);
     }
 
-    /// Notes how the page a session sent at `at` went, or with none takes it back, as one that
-    /// was called off. Not a later page's, nor one taken up meanwhile.
+    /// Notes how the page a session sent at `at` went, or with none takes it away, as one that was
+    /// called off or that you answered. Not a later page's, nor one taken up meanwhile.
     pub fn page_went(&mut self, key: &str, at: i64, went: Option<PageWent>) {
         let it = |r: &Raise| r.key == key && r.raised.kind == RaisedAs::Paged && r.raised.at == at;
         match went {
@@ -1415,6 +1416,24 @@ mod tests {
         s.raise("k", Raised { agent: false, ..by(RaisedAs::Urgent, 80) });
         assert!(s.clear_urgent("k", 90, true));
         assert_eq!(s.raises_of("k").iter().find(|r| r.raised.kind == RaisedAs::Urgent).and_then(|r| r.lowered), Some(90));
+    }
+
+    #[test]
+    fn an_agent_putting_a_session_back_in_line_leaves_its_page_to_you() {
+        let with_both = || {
+            let mut s = SeenState::default();
+            s.raise("k", Raised { at: 10, agent: true, ..Default::default() });
+            s.raise("k", Raised { at: 20, kind: RaisedAs::Paged, agent: true, ..Default::default() });
+            s
+        };
+        let stands = |s: &SeenState| s.raises_of("k").iter().filter(|r| r.lowered.is_none()).map(|r| r.raised.kind).collect::<Vec<_>>();
+        let mut s = with_both();
+        assert!(s.lower("k", 30, false));
+        assert_eq!(stands(&s), [RaisedAs::Paged]);
+        assert!(!s.lower("k", 40, false), "only a page left, which isn't its to take up");
+        assert_eq!(stands(&s), [RaisedAs::Paged]);
+        let mut s = with_both();
+        assert!(s.lower("k", 30, true) && stands(&s).is_empty(), "yours takes both");
     }
 
     #[test]

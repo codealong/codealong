@@ -32,6 +32,13 @@ export function takenUp(s: Ahead): Ahead {
   return { raised: s.urgent, paged: undefined };
 }
 
+/** A session whose call or questions you answered: its page is spent, and a move to the top holds
+ *  until you send it something or see its finished turn (board.rs `page_answered`). */
+export function pageAnswered(s: Ahead): Ahead {
+  if (!s.paged) return {};
+  return { raised: s.raised?.kind === 'paged' ? s.urgent : s.raised, paged: undefined };
+}
+
 /** A session with its work said to be urgent, or no longer with none: that goes after your own
  *  moves and a page, and before an agent's move (lanes.ts `byRaise`). */
 export function withUrgent(s: Ahead, urgent: Raised | undefined): Ahead {
