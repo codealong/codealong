@@ -371,6 +371,10 @@ impl Engine {
         self.reconcile_done_after(&board);
         self.forget_spent_aside(&board);
         self.wake_called_back(&board);
+        // Rare too: urgent work that's finished or whose word has lapsed, and a page you answered.
+        if self.end_raises(&board) {
+            (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
+        }
         // Rare too: a session or PR snoozed until an event (room back, CI finished, PR activity,
         // turn ended) whose event has happened.
         if self.wake_events(&board) {

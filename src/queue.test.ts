@@ -171,6 +171,11 @@ describe('the queue’s order', () => {
     // One an agent moved up while you were on one you moved there waits behind the rest of yours.
     const yours = [top(A, 60), top(B, 50), { ...C, raised: { at: 150, agent: true } }, D];
     expect(keys(leftAfter(yours, 'A', none, READS, null, 100))).toEqual(['B', 'C', 'D']);
+    // Urgent while it worked, its turn ended once you were on B: it's next, though it was marked
+    // long before; ended before that, you went past it.
+    const urgent = (since: number): Row => ({ ...D, since, raised: { at: 10, kind: 'urgent' } });
+    expect(keys(leftAfter([A, B, C, urgent(150)], 'B', none, READS, null, 100))).toEqual(['D', 'C', 'A']);
+    expect(keys(leftAfter([A, B, C, urgent(50)], 'B', none, READS, null, 100))).toEqual(['C', 'D', 'A']);
     // And a window that shows the one moved up says it's next.
     expect(stepTo('next', { ...card(B, [A, B, C, top(D, 150)]), came: 100 }, 'B', none)?.key).toBe('D');
   });

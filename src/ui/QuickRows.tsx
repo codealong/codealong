@@ -17,6 +17,7 @@ import { todoAgent } from '../todos';
 import type { Lane, PrItem, Route } from '../types';
 import { DeviceBadge } from './DeviceBadge';
 import { SnoozeChip } from './LaneRow';
+import { AheadChips } from './RaisedChips';
 import { CheckBox, Chip, cx, Icon, Kbd, Marked, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph } from './primitives';
 import { ProjectPrefix } from './ProjectSaid';
 import { PrGlyph } from './PrsView';
@@ -448,6 +449,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
           Archived
         </Chip>
       )}
+      <AheadChips of={s2} now={now} brief />
       <SnoozeChip until={s2.snoozedUntil} now={now} away="out of what waits on you" forRoom={s2.snoozedForRoom} />
       {there && <DeviceBadge device={there} now={now} />}
       {/* Every orchestrator is called Orchestrator: what it keeps watch over tells them apart. */}

@@ -5,7 +5,8 @@
 import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
 import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
-import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, Question, QueuedMessage, Session, SnoozeWake, Status, TodoQueue, Verdict } from './types';
+import { outOfLine, pagedMidturn, takenUp, withUrgent, type Ahead as AheadOf } from './raised';
+import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, Question, QueuedMessage, Raised, Session, SnoozeWake, Status, TodoQueue, Verdict } from './types';
 
 /** A message the board shows no sign of this long after it went stops showing its session as
  *  working; if the session isn't working either, the thread says it may not have reached it. */
@@ -42,6 +43,8 @@ export type Change =
   | { kind: 'quiet'; keys: string[]; quiet: boolean }
   /** Moved to the top of what waits on you, or back to their places with false. */
   | { kind: 'raise'; keys: string[]; raised: boolean }
+  /** Their work said to be urgent by you, or cleared with false. */
+  | { kind: 'urgent'; keys: string[]; urgent: boolean }
   /** Labels put on, as they'll show (a new one in the color it'll get), and taken off by name. */
   | { kind: 'label'; keys: string[]; add: Label[]; remove: string[] }
   /** Your review of these PRs (by PR key) snoozed until then, or woken now with null; `picked`
@@ -135,8 +138,12 @@ export interface Shown {
    *  (`Session.sideAnswer`). Unknown to the bar. */
   answeredAt?: number;
   quiet: boolean;
-  /** Moved to the top (`Session.raised`). */
+  /** Moved to the top, or having paged you (raised.ts `outOfLine`). */
   raised?: boolean;
+  /** On urgent work (`Session.urgent`). */
+  urgent?: boolean;
+  /** That it paged you (`Session.paged`). Unknown to the bar. */
+  paged?: Raised;
   /** When the latest message its harness holds came (`Session.queuedAt`), null when it holds
    *  none; undefined where the view can't say (the bar's). */
   queuedAt: number | null | undefined;
@@ -176,10 +183,10 @@ function labelled(s: Pick<Session, 'labels'>, c: { add: Label[]; remove: string[
 
 /* ---- What the changes do to what a window shows ---- */
 
-/** Marking it seen settles it: a finished turn, a reply that asks you something, or a turn that
- *  was cut off (lanes.ts `seenable`). */
-function settledBySeen(s: { status: Status; asks?: boolean; cutOff?: number }): boolean {
-  return s.status === 'unread' || (s.status === 'needs' && !!s.asks) || (s.status === 'error' && s.cutOff != null);
+/** Marking it seen settles it: a finished turn, a reply that asks you something, a turn that was
+ *  cut off, or a page sent while its turn goes on (lanes.ts `seenable`). */
+function settledBySeen(s: { status: Status; asks?: boolean; cutOff?: number; paged?: Raised }): boolean {
+  return pagedMidturn(s) || s.status === 'unread' || (s.status === 'needs' && !!s.asks) || (s.status === 'error' && s.cutOff != null);
 }
 
 /** Setting it aside takes it out of Needs you: one that needs you and isn't set aside yet. The
@@ -240,10 +247,28 @@ function byKey(changes: Ahead[]): Map<string, Ahead[]> {
     // A review's snooze, a review and a merge are a PR's, and a todo leaving is a todo's, not a
     // session's.
     if (a.change.kind === 'review-snooze' || a.change.kind === 'pr-merge' || a.change.kind === 'pr-review' || a.change.kind === 'todo-left') continue;
-    if (a.change.kind === 'seen' || a.change.kind === 'unread' || a.change.kind === 'snooze' || a.change.kind === 'aside' || a.change.kind === 'quiet' || a.change.kind === 'raise' || a.change.kind === 'label') for (const k of a.change.keys) add(k, a);
+    if (a.change.kind === 'seen' || a.change.kind === 'unread' || a.change.kind === 'snooze' || a.change.kind === 'aside' || a.change.kind === 'quiet' || a.change.kind === 'raise' || a.change.kind === 'urgent' || a.change.kind === 'label') for (const k of a.change.keys) add(k, a);
     else add(a.change.key, a);
   }
   return m;
+}
+
+/** Where a move to the top, or urgent work, puts what a window shows of a session, or takes it back:
+ *  the same where that changes nothing. */
+function placed<T extends AheadOf>(s: T, c: Extract<Change, { kind: 'raise' | 'urgent' }>, at: number): T {
+  if (c.kind === 'urgent') return !!s.urgent === c.urgent ? s : { ...s, ...withUrgent(s, c.urgent ? { at, kind: 'urgent' } : undefined) };
+  if (outOfLine(s) === c.raised) return s;
+  return { ...s, ...(c.raised ? { raised: { at } } : takenUp(s)) };
+}
+
+/** Moved to the top, a session is first until you take it up, and one whose turn you've seen waits
+ *  on you again (board.rs `apply_raise`); it's woken from a snooze, the two being opposites. Urgent
+ *  does neither. */
+function sessionPlaced(s: Session, c: Extract<Change, { kind: 'raise' | 'urgent' }>, at: number): Session {
+  const out = s.archived ? s : placed(s, c, at);
+  if (out === s || c.kind === 'urgent' || !c.raised) return out;
+  const back = s.status === 'idle' || s.status === 'stopped';
+  return { ...out, snoozedUntil: undefined, ...(back ? { status: 'unread' as const, statusSince: at } : {}) };
 }
 
 /** A session with this window's changes to it. */
@@ -252,8 +277,9 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
   let out = s;
   for (const a of changes) {
     const c = a.change;
-    // Seen, a finished turn is taken up, and no longer first (board.rs `seen_takes_up`).
-    if (c.kind === 'seen' && settledBySeen(out)) out = { ...out, status: 'idle', asks: false, raised: undefined };
+    // Seen, a finished turn is taken up, and no longer first (board.rs `seen_takes_up`). So is a
+    // page sent mid-turn, whose turn goes on.
+    if (c.kind === 'seen' && settledBySeen(out)) out = { ...out, ...takenUp(out), ...(out.status === 'working' ? {} : { status: 'idle' as const, asks: false }) };
     else if (c.kind === 'unread' && unreadable(out)) out = { ...out, status: 'unread', statusSince: a.at };
     else if (c.kind === 'archive' && out.archived !== c.archived) out = { ...out, archived: c.archived };
     else if (c.kind === 'rename' && out.title !== c.title) out = { ...out, title: c.title, bot: out.bot?.current ? { ...out.bot, name: c.title } : out.bot };
@@ -262,16 +288,12 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     // haven't seen is Your turn again, which only the engine knows: the board brings it.
     else if (c.kind === 'quiet' && !!out.quiet !== c.quiet) out = { ...out, quiet: c.quiet, ...(c.quiet && out.status === 'unread' ? { status: 'idle' as const } : {}) };
     else if (c.kind === 'label' && !labelled(out, c)) out = { ...out, labels: withLabels(out.labels ?? [], c.add, c.remove) };
-    // Moved to the top, it's first until you take it up, and one whose turn you've seen waits on
-    // you again (board.rs `apply_raise`); it's woken from a snooze, the two being opposites.
-    else if (c.kind === 'raise' && !out.archived && !!out.raised !== c.raised) {
-      const back = c.raised && (out.status === 'idle' || out.status === 'stopped');
-      out = { ...out, raised: c.raised ? { at: a.at } : undefined, ...(c.raised ? { snoozedUntil: undefined } : {}), ...(back ? { status: 'unread' as const, statusSince: a.at } : {}) };
-    } else if (c.kind === 'snooze' && !out.archived) {
+    else if (c.kind === 'raise' || c.kind === 'urgent') out = sessionPlaced(out, c, a.at);
+    else if (c.kind === 'snooze' && !out.archived) {
       if (c.until != null) {
         const wake = c.wake ?? (c.room ? 'room' : undefined);
         const room = !!(c.room || wake === 'room');
-        if (out.snoozedUntil !== c.until || !!out.snoozedForRoom !== room || out.snoozedWake !== wake) out = { ...out, snoozedUntil: c.until, snoozedForRoom: room || undefined, snoozedWake: wake, raised: undefined };
+        if (out.snoozedUntil !== c.until || !!out.snoozedForRoom !== room || out.snoozedWake !== wake) out = { ...out, snoozedUntil: c.until, snoozedForRoom: room || undefined, snoozedWake: wake, ...takenUp(out) };
       } else if (out.snoozedUntil) {
         // Woken, one with nothing to show for itself is Your turn (board.rs, `apply_snooze`).
         const back = out.status === 'idle' || out.status === 'stopped';
@@ -286,8 +308,9 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
       // has published that, and the board says what's archived, an archive after it too.
       if (out.archived && a.doneAt == null && a.takenAt == null && !a.lapsed) out = { ...out, archived: false };
       // A prompt sent to a snoozed session ends its snooze: you took it up (board.rs, `apply_snooze`).
-      // So does its move to the top (board.rs, `apply_raise`).
-      if (holdsWorking(a, s) && out.status !== 'working') out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, asks: false, snoozedUntil: undefined, raised: undefined, lastPromptAt: Math.max(out.lastPromptAt, a.at) };
+      // So does its move to the top (board.rs, `apply_raise`), and a page, whose turn may go on.
+      if (pagedMidturn(out) && c.starts && !a.lapsed) out = { ...out, ...takenUp(out) };
+      if (holdsWorking(a, s) && out.status !== 'working') out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, asks: false, snoozedUntil: undefined, ...takenUp(out), lastPromptAt: Math.max(out.lastPromptAt, a.at) };
     }
   }
   // Brought back, or taken up, a turn its agent marked seen waits on you as any does (board.rs
@@ -296,8 +319,8 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
   if (out === s) return s;
   // What it waited on goes with the status that said so.
   if (out.need !== needOf(out)) out = { ...out, need: needOf(out) };
-  // The headline names the session, after what it's doing.
-  if (out.status === s.status && out.title === s.title) return out;
+  // The headline names the session, after what it's doing or that it paged you.
+  if (out.status === s.status && out.title === s.title && !!out.paged === !!s.paged) return out;
   const [headline, detail] = sessionHeadline(out);
   return { ...out, headline, detail };
 }
@@ -315,7 +338,7 @@ export function lanesAhead(lanes: Lane[], changes: Ahead[]): Lane[] {
     changed = true;
     // The lane's status and sentence come from its sessions' statuses and headlines; a snooze
     // alone leaves them.
-    const moved = sessions.some((s, i) => s.status !== l.sessions[i].status || s.archived !== l.sessions[i].archived || s.title !== l.sessions[i].title);
+    const moved = sessions.some((s, i) => s.status !== l.sessions[i].status || s.archived !== l.sessions[i].archived || s.title !== l.sessions[i].title || !!s.paged !== !!l.sessions[i].paged);
     return moved ? relaned(l, sessions) : { ...l, sessions };
   });
   return changed ? out : lanes;
@@ -323,9 +346,10 @@ export function lanesAhead(lanes: Lane[], changes: Ahead[]): Lane[] {
 
 const LOGO_RANK: LogoStatus[] = ['error', 'needs', 'unread', 'working', 'idle'];
 
-/** A session's color on the mark: a snoozed one only while it works, and one set aside as its
- *  side conversation works for it. */
-function logoColor(s: { status: Status; snoozedUntil?: number | null; aside?: number | null }): LogoStatus {
+/** A session's color on the mark: a snoozed one only while it works, one set aside as its side
+ *  conversation works for it, and one that paged you while its turn goes on as one that needs you. */
+function logoColor(s: { status: Status; snoozedUntil?: number | null; aside?: number | null; paged?: Raised }): LogoStatus {
+  if (pagedMidturn(s)) return 'needs';
   if (s.status === 'working') return 'working';
   if (s.snoozedUntil || s.status === 'stopped') return 'idle';
   return s.aside ? 'working' : s.status;
@@ -501,11 +525,8 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
     const last = (by.get(key) ?? []).filter((a) => a.change.kind === 'quiet').pop()?.change;
     return last?.kind === 'quiet' && last.quiet;
   };
-  /** The last move to the top, or back, for a pill: when it was moved, null back, undefined with none. */
-  const raised = (key: string): number | null | undefined => {
-    const last = (by.get(key) ?? []).filter((a) => a.change.kind === 'raise').pop();
-    return last?.change.kind === 'raise' ? (last.change.raised ? last.at : null) : undefined;
-  };
+  /** A pill with your moves of it to the top, or back, and what you said of its work being urgent. */
+  const ahead = (i: BarItem): BarItem => (by.get(i.key) ?? []).reduce((out, { change: c, at }) => (c.kind === 'raise' || c.kind === 'urgent' ? placed(out, c, at) : out), i);
   /** The last seen or move to the top for a session: a seen takes up a move made before it, and a
    *  move brings back one seen before it (board.rs `seen_takes_up`, `apply_raise`). */
   const upLast = (key: string) => (by.get(key) ?? []).filter((a) => a.change.kind === 'seen' || (a.change.kind === 'raise' && a.change.raised)).pop();
@@ -532,11 +553,9 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
       changed = true;
       snoozing.push({ ...i, group: 'snoozed', snoozedUntil: until });
     } else {
-      const at = raised(i.key);
-      if (at !== undefined && !!i.raised !== (at !== null)) {
-        changed = true;
-        items.push({ ...i, raised: at === null ? undefined : { at } });
-      } else items.push(i);
+      const now = ahead(i);
+      if (now !== i) changed = true;
+      items.push(now);
     }
   }
   const leave = <T extends BarRecent | BarSnoozed>(list: T[]): T[] =>
@@ -601,7 +620,7 @@ export function boardView(boardAt: number | null, laneLists: Lane[][]): View {
       for (const lanes of laneLists) {
         for (const l of lanes) {
           const s = l.sessions.find((x) => x.key === key && !x.visitor);
-          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: !!s.quiet, raised: !!s.raised, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
+          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: !!s.quiet, raised: outOfLine(s), urgent: !!s.urgent, paged: s.paged, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
         }
       }
       return undefined;
@@ -615,7 +634,7 @@ export function barView(feed: BarFeed): View {
     boardAt: feed.generatedAt ?? null,
     find: (key) => {
       const i = feed.items.find((x) => x.key === key) ?? feed.recent.find((x) => x.key === key) ?? (feed.snoozed ?? []).find((x) => x.key === key);
-      return i && { title: i.title, status: i.status, statusSince: i.since, lastPromptAt: null, archived: false, asks: !!i.asks, snoozedUntil: i.snoozedUntil ?? null, quiet: !!i.quiet, raised: 'raised' in i && !!i.raised, queuedAt: undefined };
+      return i && { title: i.title, status: i.status, statusSince: i.since, lastPromptAt: null, archived: false, asks: !!i.asks, snoozedUntil: i.snoozedUntil ?? null, quiet: !!i.quiet, raised: 'raised' in i && outOfLine(i), urgent: 'urgent' in i && !!i.urgent, queuedAt: undefined };
     },
   };
 }
@@ -682,6 +701,7 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
       if (c.kind === 'aside') return !settledByAside(s);
       if (c.kind === 'quiet') return s.quiet === c.quiet;
       if (c.kind === 'raise') return !!s.raised === c.raised;
+      if (c.kind === 'urgent') return !!s.urgent === c.urgent;
       if (c.kind === 'label') return s.labels === undefined || labelled(s, c);
       if (c.kind === 'rename') return s.title === c.title;
       return s.archived === c.archived;

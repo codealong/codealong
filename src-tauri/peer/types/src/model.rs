@@ -466,12 +466,26 @@ pub struct Session {
     /// still leave its turns out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
-    /// Moved to the top of what waits on you from Codealong (Move to top, `codealong session
-    /// raise`; `board::apply_raise`): every queue goes to it first, until you take it up. None
+    /// What has it ahead of the rest of what waits on you (`board::apply_raise`): moved to the top
+    /// (Move to top, `codealong session raise`), a page that rang your phone, or its work being
+    /// urgent, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
     /// from Macs before 2026-10-29, whose queues go by status and wait alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub raised: Option<Raised>,
+    /// It paged you (`codealong session page me`) and you haven't taken it up since: when, why
+    /// and how the page went. Until then it's with what needs you, its turn running or not
+    /// (`paged_midturn`). None from Macs before 2026-12-26.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub paged: Option<Raised>,
+    /// What it's working on is urgent, by its own agent's word (`codealong session urgent me`) or
+    /// yours: it stays through your replies, unlike a move to the top, until its agent or you say
+    /// otherwise, its work is finished, or an agent's has lapsed (`board::urgency_over`). A helper
+    /// has that of the session it works for, named in `by`. None from Macs before 2026-12-26.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub urgent: Option<Raised>,
     /// Its own agent said the turn it just ended needs nothing from you (`codealong session seen
     /// me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another
     /// turn of its starts. None from Macs before 2026-10-30, which show such a turn as Your turn.
@@ -977,6 +991,13 @@ impl Session {
         self.connection_lost.is_some() || self.limit.is_some() || self.signed_out.is_some() || self.cut_off.is_some()
     }
 
+    /// Whether it paged you while its turn goes on: the page asks for you now, so it's listed with
+    /// what needs you, though its turn runs as any does and can be steered or stopped.
+    /// `src/lanes.ts` `listedStatus` says the same for the windows.
+    pub fn paged_midturn(&self) -> bool {
+        self.paged.is_some() && self.status == Status::Working
+    }
+
     /// Whether it waits on its user as an agent watching it hears (a helper's report, `codealong
     /// session wait`, the changes feed), and so isn't its agent's to mark done: it needs them or
     /// stopped on an error, or its account's sign-in was turned down, whose turn didn't end but
@@ -996,7 +1017,7 @@ impl Session {
     /// error) waits on you as any session does, so its agent isn't left waiting on it unseen, and
     /// so does one you're talking to (`helps_an_agent`).
     pub fn helping(&self) -> bool {
-        self.helps_an_agent() && !matches!(self.status, Status::Needs | Status::Error)
+        self.helps_an_agent() && !matches!(self.status, Status::Needs | Status::Error) && self.paged.is_none()
     }
 
     /// A helper (`helping`) or a headless run (`headless`) that doesn't need you: what started it
@@ -1004,7 +1025,7 @@ impl Session {
     /// queue. One waiting on a call to allow waits on you as any session does. `src/lanes.ts`
     /// `unattended` says the same for the windows.
     pub fn unattended(&self) -> bool {
-        (self.helps_an_agent() || self.headless) && !matches!(self.status, Status::Needs | Status::Error)
+        (self.helps_an_agent() || self.headless) && !matches!(self.status, Status::Needs | Status::Error) && self.paged.is_none()
     }
 
     /// Your turn only to be read: its turn ended, you haven't seen it, and its work is finished
@@ -1095,6 +1116,8 @@ impl Session {
             snoozed_wake: None,
             quiet: false,
             raised: None,
+            paged: None,
+            urgent: None,
             agent_seen: None,
             side_answer: None,
             aside: None,
@@ -1367,9 +1390,6 @@ pub struct Suggestions {
     pub prompt_at: Option<i64>,
 }
 
-/// A session moved to the top of what waits on you (`Session::raised`): when, and by whom. The
-/// queues go to the ones you moved first, then the ones agents did, each the latest first
-/// (`board::raised_order`).
 /// The side conversation that answered last since you saw a session (`Session::side_answer`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1384,20 +1404,70 @@ pub struct SideAnswer {
     pub at: i64,
 }
 
+/// What has a session ahead of the rest of what waits on you (`Session::raised`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RaisedAs {
+    /// It paged you: used once, as a move is.
+    Paged,
+    /// Its work is urgent: it lasts until that ends.
+    Urgent,
+    /// A move to the top, used once: until you take the session up. Also what a later build's
+    /// kind reads as.
+    #[default]
+    #[serde(other)]
+    Move,
+}
+
+impl RaisedAs {
+    fn is_move(&self) -> bool {
+        *self == RaisedAs::Move
+    }
+}
+
+/// How a page went (paging.rs).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum PageWent {
+    /// The paging service took it.
+    Sent,
+    /// It wasn't sent: another page had gone out in the five minutes before.
+    Held,
+    /// The service couldn't be reached, turned it down or didn't answer, so it may not have rung.
+    /// Also what a later build's reads as.
+    #[serde(other)]
+    Unsure,
+}
+
+/// A session ahead of the rest of what waits on you (`Session::raised`, `Session::paged`,
+/// `Session::urgent`): what for, when, by whom and why. The queues go to them by
+/// `board::raised_order`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Raised {
-    /// When it was moved, by the clock of the session's Mac: a prompt sent to it after this, or
-    /// its finished turn seen, takes it back to its place.
+    /// When it was moved, paged you or was marked urgent, by the clock of the session's Mac: a
+    /// prompt sent to it after this, or its finished turn seen, takes a move or a page back.
     pub at: i64,
-    /// An agent moved it (`codealong session raise`), not you at a window.
+    /// What it's there for. Left out for a move to the top, which is all a Mac before 2026-12-26
+    /// knows: it shows the others as an agent's.
+    #[serde(default, skip_serializing_if = "RaisedAs::is_move")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub kind: RaisedAs,
+    /// How the page went, for one that has gone (`RaisedAs::Paged`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub went: Option<PageWent>,
+    /// An agent did it (`codealong session raise`, `page` or `urgent`), not you at a window.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent: bool,
-    /// The agent's session, by its key on its own device, when the command found one.
+    /// The agent's session, by its key on its own device, when the command found one and it's
+    /// another: a page, and urgency marked by its own agent, name none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// That session's title when it moved it, to name it by on any device.
+    /// That session's title when it did it, to name it by on any device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_title: Option<String>,
     /// Why, in a sentence, when the agent said.

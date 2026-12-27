@@ -22,6 +22,7 @@ import { SessionPrs, type PrActs, type useRowPrs } from './SessionPrs';
 function Word({ w }: { w: RowWord }) {
   return (
     <span className={w.pill ? `ca-chip ca-insight is-${w.tone}` : 'ca-rowend-word'} title={w.title}>
+      {w.icon && <Icon name={w.icon} size={12} />}
       {w.label}
     </span>
   );
@@ -117,7 +118,7 @@ export function RowEnd({ s, lane, now, prs, prActs, place, onFilterLabel, childr
     <span className="ca-rowend">
       {/* From the right, so that short of room who works for it goes first, then the words. */}
       <span className="ca-rowend-words">
-        {rowWords(s).reverse().map((w) => <Word key={w.label} w={w} />)}
+        {rowWords(s, now).reverse().map((w) => <Word key={w.label} w={w} />)}
         <ProviderFlagChip session={s} />
         <span className="ca-rowend-who">{children}</span>
       </span>

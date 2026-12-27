@@ -187,10 +187,14 @@ pub enum Msg {
     /// Labels put on sessions, by name or id, and taken off. The reply is the time of the board
     /// that shows it, published at once, or why it couldn't be done.
     Label(Vec<String>, Vec<String>, Vec<String>, Sender<std::result::Result<i64, String>>),
-    /// Sessions moved to the top, or back to their places with false, and who by and why (its
-    /// time is the engine's). The reply is the time of the board that shows it, published at
-    /// once, or why an agent's move was turned down.
+    /// Sessions put ahead of the rest, moved to the top, having paged you or on urgent work
+    /// (`Raised::kind`), or with false, taken back; and who by and why (its time is the engine's).
+    /// The reply is the time of the board that shows it, published at once, or why an agent's was
+    /// turned down.
     Raise(Vec<String>, bool, Raised, Sender<Result<i64, String>>),
+    /// How a session's page went, the one put ahead at that time, or none where it was called off
+    /// (`SeenState::page_went`).
+    PageWent(String, i64, Option<crate::model::PageWent>),
     /// A session to move to another place once it's free, or to stay where it runs with none
     /// (placemove.rs). The reply is the time of the board that shows it.
     MoveWhenFree(String, Option<crate::start::Place>, Sender<i64>),
@@ -1500,6 +1504,11 @@ impl Engine {
                         self.publish_for("raised");
                     }
                     let _ = reply.send(answer.map(|_| self.published_at()));
+                }
+                Ok(Msg::PageWent(key, at, went)) => {
+                    self.seen.page_went(&key, at, went);
+                    self.save_state();
+                    self.publish_for("page went");
                 }
                 Ok(Msg::MoveWhenFree(key, place, reply)) => self.on_move_when_free(&key, place, reply),
                 Ok(Msg::SetDoneAfter(key, entry, reply)) => self.on_set_done_after(&key, entry, reply),

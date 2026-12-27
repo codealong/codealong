@@ -120,6 +120,15 @@ html.is-bar body {
   background: var(--attn-tint);
   color: var(--attn);
 }
+/* It paged you, or its work is urgent: as their chips are (RaisedChips.css). */
+.ca-hud-pill.is-paged {
+  box-shadow: inset 0 0 0 1.5px var(--attn-solid);
+}
+.ca-hud-pill.is-paged > .ca-icon,
+.ca-hud-pill.is-urgent > .ca-icon {
+  flex: none;
+  color: var(--attn);
+}
 .ca-hud-pill.is-merges {
   background: var(--pr-open-tint);
   color: var(--pr-open);

@@ -39,6 +39,11 @@
 }
 .ca-rowend-word.is-alert { color: var(--alert); }
 .ca-rowend-word.is-attn { color: var(--attn); }
+/* A pill's icon, as its words are: that it paged you, or that its work is urgent. */
+.ca-rowend-words > .ca-insight > .ca-icon {
+  flex: none;
+  color: inherit;
+}
 /* The chips it shares with two-line rows, as words and icons here. */
 .ca-rowend .ca-chip:is(.ca-helperschip, .ca-runschip, .ca-sideschip, .ca-snoozechip, .ca-donechip) {
   gap: 3px;

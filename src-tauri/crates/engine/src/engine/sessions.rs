@@ -595,11 +595,12 @@ impl Engine {
 
     /// Sessions with quiet, helpers', automatic reviews' and headless runs' rules, their agents'
     /// marks of seen, what their side conversations answered, whether they're set aside for them,
-    /// their marks of unread, their snoozes, their moves to the top and their labels applied
+    /// their marks of unread, their snoozes, what has them go first and their labels applied
     /// (board::apply_quiet, board::apply_helper, board::apply_round_to_come,
     /// board::apply_headless, board::apply_agent_seen,
     /// board::apply_side_answer, board::apply_aside, board::apply_unread, board::apply_snooze,
-    /// board::apply_raise, board::apply_labels, and where it moves once free). A snooze's time coming changes nothing on disk: the 30-second
+    /// board::apply_raise, board::apply_labels, where it moves once free, and last, over them all,
+    /// board::share_urgency). A snooze's time coming changes nothing on disk: the 30-second
     /// heartbeat's publish brings it back.
     #[cfg(test)]
     pub(super) fn with_snoozes(&self, sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64) -> Vec<Session> {
@@ -634,7 +635,7 @@ impl Engine {
             // A mark of unread next: a snooze keeps a session marked unread off the bar too.
             board::apply_unread(s, seen.unread_of(&s.key), seen_at);
             board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
-            board::apply_raise(s, seen.raise_of(&s.key));
+            board::apply_raise(s, seen.raises_of(&s.key));
             board::settle_agent_seen(s);
             board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);
             // Where it moves once it's free, which placemove.rs makes.
@@ -647,6 +648,7 @@ impl Engine {
                 .filter(|k| !s.archived && matches!(s.status, Status::Needs | Status::Error | Status::Unread) && s.last_prompt_at <= k.at && seen_at < k.at)
                 .cloned();
         }
+        board::share_urgency(&mut sessions);
         sessions
     }
 

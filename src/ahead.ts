@@ -38,7 +38,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, urgentSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
@@ -308,6 +308,21 @@ export function raiseAhead(keys: string[], raised: boolean): Promise<void> {
   const a = made({ kind: 'raise', keys, raised });
   put(a, true);
   return raiseSessions(keys, raised).then(
+    (shownAt) => answered(a.id, shownAt),
+    (e: unknown) => {
+      drop(a.id, true);
+      throw e;
+    },
+  );
+}
+
+/** Says sessions' work is urgent, or clears it with false, in every window at once: each goes ahead
+ *  of the rest every time it waits on you, until its work is finished. */
+export function urgentAhead(keys: string[], urgent: boolean): Promise<void> {
+  if (keys.length === 0) return Promise.resolve();
+  const a = made({ kind: 'urgent', keys, urgent });
+  put(a, true);
+  return urgentSessions(keys, urgent).then(
     (shownAt) => answered(a.id, shownAt),
     (e: unknown) => {
       drop(a.id, true);

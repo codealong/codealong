@@ -8,6 +8,7 @@
 import { shortOf } from './devices';
 import { agoPhrase, duration, withTimes } from './format';
 import type { InsightLabel } from './insights';
+import { pagedMidturn } from './raised';
 import { resetsPhrase } from './format';
 import type { Bay, Lane, Need, Pr, PrItem, PrSession, Raised, Session, SessionLimit, SideGlance, Status, WaitingHelpers } from './types';
 import type { PrSessionsElsewhere } from './boardLists';
@@ -32,11 +33,13 @@ export type Filter = Bay | 'work';
  *  (`waiting_since`): Needs you is a queue, the longest wait first, so a new one can't keep
  *  pushing an old one down. */
 export function waitingSince(s: Session): number | null {
+  if (pagedMidturn(s)) return s.paged!.at;
   return s.status === 'needs' || s.status === 'error' ? (s.statusSince ?? s.lastActivity) : null;
 }
 
-/** When a session's status began (or when its earliest active reporting helper began). */
-export const statusAt = (s: Session) => (waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
+/** When a session's status began, as it's listed (when it paged you, or when its earliest active
+ *  reporting helper began). */
+export const statusAt = (s: Session) => (pagedMidturn(s) ? s.paged!.at : waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
 
 /** Since when a working session has worked on what you last asked, as the engine counts it: a
  *  prompt sent while it works goes on in the same status. Null when its status doesn't say. */
@@ -54,8 +57,8 @@ export function helpsAnAgent(s: Pick<Session, 'helper'>): boolean {
  *  under the session it works for (`workingFor`), or counts it there. One that needs you (a call
  *  to allow, a question, an error) waits on you as any session does, and so does a helper you're
  *  talking to (`helpsAnAgent`). The engine's `Session::unattended` says the same. */
-export function unattended(s: Pick<Session, 'helper' | 'headless' | 'status'>): boolean {
-  return (helpsAnAgent(s) || !!s.headless) && s.status !== 'needs' && s.status !== 'error';
+export function unattended(s: Pick<Session, 'helper' | 'headless' | 'status' | 'paged'>): boolean {
+  return (helpsAnAgent(s) || !!s.headless) && s.status !== 'needs' && s.status !== 'error' && !s.paged;
 }
 
 /** Set aside for its side conversation (board.rs `apply_aside`): it still needs you, but waits on
@@ -98,10 +101,12 @@ export function waitingHelpersWords(w: Pick<WaitingHelpers, 'working' | 'waiting
   return `${base} · ${w.waiting} ${w.waiting === 1 ? 'needs' : 'need'} you`;
 }
 
-/** The status a session is listed under: one set aside, waiting for Jev's read of its reply, or
- *  waiting on active reporting helpers is with what's working (`setAside`, `readingReply`,
+/** The status a session is listed under: one that paged you while its turn goes on is with what
+ *  needs you (raised.ts `pagedMidturn`), and one set aside, waiting for Jev's read of its reply, or
+ *  waiting on active reporting helpers with what's working (`setAside`, `readingReply`,
  *  `waitingOnHelpers`). */
-export function listedStatus(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): Session['status'] {
+export function listedStatus(s: Pick<Session, 'status'> & Partial<Pick<Session, 'paged' | 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): Session['status'] {
+  if (pagedMidturn(s)) return 'needs';
   return setAside(s) || readingReply(s) || waitingOnHelpers(s) ? 'working' : s.status;
 }
 
@@ -326,20 +331,20 @@ export function sideTitle(g: Pick<SideGlance, 'question'>): string {
   return g.question || 'A side conversation';
 }
 
+/** Where what a session is ahead for comes: moved by you, having paged you, urgent, moved by an
+ *  agent. */
+const raiseRank = (r: Raised) => (r.kind === 'paged' ? 1 : r.kind === 'urgent' ? 2 : r.agent ? 3 : 0);
+
 /**
- * Sessions moved to the top of what waits on you (`Session.raised`) ahead of the rest: the ones
- * you moved, then the ones agents did, so an agent's never goes over yours, each the latest
- * first. Two that weren't moved are equal. As the engine has it (board.rs `raised_order`).
+ * The sessions ahead of the rest of what waits on you (`Session.raised`), in order: the ones you
+ * moved to the top, then the ones that paged you, then the ones on urgent work, then the ones
+ * agents moved up, so an agent's never goes over yours. Each is the latest first but urgent ones,
+ * which are equal, so that they go by what they wait as and for how long, as the rest do. Two that
+ * are none of these are equal too. As the engine has it (board.rs `raised_order`).
  */
 export function byRaise(a: Raised | undefined, b: Raised | undefined): number {
-  if (a && b) return Number(!!a.agent) - Number(!!b.agent) || b.at - a.at;
+  if (a && b) return raiseRank(a) - raiseRank(b) || (a.kind === 'urgent' ? 0 : b.at - a.at);
   return a ? -1 : b ? 1 : 0;
-}
-
-/** Who moved a session to the top, as its words say it: ` by Orchestrator` for an agent's, by
- *  its session's title, and nothing for yours. */
-export function raisedBy(r: Raised): string {
-  return r.agent ? ` by ${r.byTitle || 'an agent'}` : '';
 }
 
 /**
@@ -363,7 +368,7 @@ export function byStatusTime(a: Session, b: Session, newestFirst = false): numbe
  */
 export function bySession(a: Session, b: Session): number {
   return (
-    URGENCY[a.status] - URGENCY[b.status] ||
+    URGENCY[pagedMidturn(a) ? 'needs' : a.status] - URGENCY[pagedMidturn(b) ? 'needs' : b.status] ||
     byRaise(a.raised, b.raised) ||
     finishedLast(a, b) ||
     (waitingSince(a) ?? 0) - (waitingSince(b) ?? 0) ||
@@ -379,15 +384,16 @@ export function startedOf(s: Session): number {
 }
 
 /** A finished turn waiting on you to read it: Your turn, or a reply that asks you something.
- *  Marking it seen makes it idle, which takes it off the bar and out of its bay. */
-export function seenable(s: Pick<Session, 'status' | 'asks' | 'cutOff'>): boolean {
-  return s.status === 'unread' || !!s.asks || (s.status === 'error' && s.cutOff != null);
+ *  Marking it seen makes it idle, which takes it off the bar and out of its bay. One that paged
+ *  you while its turn goes on is seen too, which puts it back with what's working. */
+export function seenable(s: Pick<Session, 'status' | 'asks' | 'cutOff' | 'paged'>): boolean {
+  return pagedMidturn(s) || s.status === 'unread' || !!s.asks || (s.status === 'error' && s.cutOff != null);
 }
 
 /** Whether a session can be set aside for its side conversation (board.rs `apply_aside`): it needs
  *  you for something marking it seen doesn't settle (a call to allow, a question, a held message),
  *  and isn't set aside already. The engine holds it only while its side conversation answers. */
-export function asideable(s: Pick<Session, 'status' | 'asks' | 'cutOff' | 'aside' | 'archived'>): boolean {
+export function asideable(s: Pick<Session, 'status' | 'asks' | 'cutOff' | 'paged' | 'aside' | 'archived'>): boolean {
   return s.status === 'needs' && !seenable(s) && s.aside == null && !s.archived;
 }
 
@@ -580,7 +586,7 @@ export function prNeedsWork(pr: Pick<Pr, 'state' | 'checks'> | null | undefined)
  *  PR. A PR that needs work doesn't make the worktree need you; PR needs work finds it. */
 export function bayOf(sessions: Session[], pr: Pr | null): [Bay, Status] {
   const has = (st: Status) => sessions.some((s) => s.status === st);
-  if (has('needs')) return ['needs', 'needs'];
+  if (has('needs') || sessions.some(pagedMidturn)) return ['needs', 'needs'];
   if (has('error')) return ['needs', 'error'];
   if (has('working')) return ['working', 'working'];
   if (has('unread')) return ['unread', 'unread'];
@@ -598,7 +604,7 @@ function headlineFor(bay: Bay, own: Session[], pr: Pr | null, since: string): [s
   // (ahead.ts) keeps its sessions where they were.
   const ordered = [...own].sort(bySession);
   const first = (...statuses: Status[]) => statuses.map((st) => ordered.find((s) => s.status === st)).find((s) => s != null);
-  const agent = bay === 'needs' ? first('needs', 'error') : bay === 'working' || bay === 'unread' ? first(bay) : undefined;
+  const agent = bay === 'needs' ? (ordered.find(pagedMidturn) ?? first('needs', 'error')) : bay === 'working' || bay === 'unread' ? first(bay) : undefined;
   if (agent) return [agent.headline, agent.detail];
   if (pr && bay === 'merged') return [`#${pr.number} ${pr.state === 'closed' ? 'closed' : 'merged'}`, null];
   if (pr && bay === 'review') return [pr.checks.failed > 0 ? `#${pr.number} · checks failing` : `#${pr.number} ${pr.title}`, null];
@@ -679,6 +685,8 @@ export function sessionHeadline(s: Session): [string, string | null] {
   if (need === 'stuck') return [`${acct} is stuck · ${s.title}`, s.excerpt];
   // Set aside, it waits on its side conversation before it waits on you (board.rs `apply_aside`).
   if (setAside(s)) return [`${acct} waits on its side conversation · ${s.title}`, s.excerpt?.startsWith(ASKING_ON_THE_SIDE) ? s.excerpt.slice(ASKING_ON_THE_SIDE.length) : null];
+  // What it's doing meanwhile is on its row; why it wants you is what a page is for.
+  if (pagedMidturn(s)) return [`${acct} paged you · ${s.title}`, s.paged!.note ?? s.excerpt];
   // Every headline names the session: its title after what it's doing.
   switch (s.status) {
     case 'needs':
@@ -888,7 +896,7 @@ export function relaned(lane: Lane, sessions: Session[]): Lane {
   const [bay, glyph] = bayOf(own, lane.pr);
   const next = { ...lane, sessions, bay, glyph };
   if (bay === 'needs' || bay === 'working' || bay === 'unread') {
-    const first = own.find((s) => s.status === glyph) ?? (bay === 'needs' ? own.find((s) => s.status === 'error') : undefined);
+    const first = (bay === 'needs' ? own.find(pagedMidturn) : undefined) ?? own.find((s) => s.status === glyph) ?? (bay === 'needs' ? own.find((s) => s.status === 'error') : undefined);
     if (first) return { ...next, headline: first.headline, detail: first.detail };
   }
   if (bay === 'idle') {

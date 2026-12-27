@@ -297,9 +297,17 @@ pub struct WaitingRow {
     pub untagged: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsuggested: Option<String>,
-    /// It's moved to the top of what waits on its user (`session raise`), by them or an agent.
+    /// It's ahead of the rest of what waits on its user, and what for (`kind`): moved to the top
+    /// (`session raise`), by them or an agent, having paged them, or on urgent work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raised: Option<crate::model::Raised>,
+    /// It paged its user and they haven't taken it up since: they were rung for it already, and
+    /// how that went is in `went`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paged: Option<crate::model::Raised>,
+    /// Its work is urgent, by its own agent's word (`session urgent me`) or its user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgent: Option<crate::model::Raised>,
     /// It's among this look's changed sessions, with what it said there.
     pub changed: bool,
     /// It works for another agent (`start --helper`, an automatic review), not for its user: it
@@ -531,6 +539,8 @@ pub fn compare(sight: &Sight, earlier: Option<&Look>, since: i64, now: i64) -> (
             untagged: None,
             unsuggested: None,
             raised: s.raised.clone(),
+            paged: s.paged.clone(),
+            urgent: s.urgent.clone(),
             changed: changed.contains(s.key.as_str()),
             helper: s.helper.is_some(),
             finished: s.finished.clone(),
@@ -725,8 +735,8 @@ fn waits(status: Status) -> bool {
 }
 
 /// Waits on its user as Codealong's queue has it (`sessions --waiting`).
-fn waits_on_user(s: &Session) -> bool {
-    !s.archived && matches!(s.status, Status::Needs | Status::Error | Status::Unread) && !s.held_back()
+pub(crate) fn waits_on_user(s: &Session) -> bool {
+    !s.archived && (s.paged_midturn() || matches!(s.status, Status::Needs | Status::Error | Status::Unread)) && !s.held_back()
 }
 
 /// What happened to `s` since its mark, or with none since `since`. Archived sessions are left

@@ -21,6 +21,14 @@ describe('rowWords', () => {
     expect(said({ status: 'unread', insight: insight({ landing: 'blocked' }) })).toEqual(['[Blocked]']);
   });
 
+  it('says first what has it ahead of the rest: moved up, then a page, then urgent work', () => {
+    const [move, paged, urgent] = [{ at: 1 }, { at: 1, kind: 'paged' as const, agent: true }, { at: 1, kind: 'urgent' as const, agent: true }];
+    expect(said({ status: 'needs', need: 'approval', raised: move, paged, urgent })).toEqual(['Top', '[Paged you]', '[Urgent]', '[Needs approval]']);
+    // Ahead by the page alone, it wasn't moved to the top by anyone.
+    expect(said({ status: 'working', raised: paged, paged })).toEqual(['[Paged you]']);
+    expect(said({ status: 'working', raised: { ...paged, went: 'held' }, paged: { ...paged, went: 'held' } })).toEqual(['[Tried to page you]']);
+  });
+
   it('says quietly what’s left to do, and that there’s nothing', () => {
     expect(said({ status: 'unread', insight: insight({ landing: 'landed', ending: 'handoff' }) })).toEqual(['Next step is yours']);
     expect(said({ status: 'unread', insight: insight({ landing: 'committed' }) })).toEqual(['Committed']);

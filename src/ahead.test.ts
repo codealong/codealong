@@ -247,6 +247,36 @@ describe('lanesAhead', () => {
     expect(lanesAhead(top, [change({ kind: 'raise', keys: ['u'], raised: false })])[0].sessions[0].raised).toBeUndefined();
   });
 
+  it('marks a session’s work urgent and clears it at once, bringing back nothing you’ve seen', () => {
+    const lanes = [lane([session('u', 'unread'), session('i', 'idle'), session('z', 'needs', { snoozedUntil: NOW + 60_000 })])];
+    const [l] = lanesAhead(lanes, [change({ kind: 'urgent', keys: ['u', 'i', 'z'], urgent: true })]);
+    expect(l.sessions.map((s) => [s.key, s.status, !!s.urgent, s.raised?.kind, s.snoozedUntil ?? null])).toEqual([
+      ['u', 'unread', true, 'urgent', null],
+      ['i', 'idle', true, 'urgent', null],
+      ['z', 'needs', true, 'urgent', NOW + 60_000],
+    ]);
+    const urgent = { at: NOW - 9_000, kind: 'urgent' as const, agent: true };
+    const marked = [lane([session('u', 'unread', { raised: { at: NOW }, urgent })])];
+    // Seen, snoozed, answered or put back in line, its work is still urgent.
+    for (const c of [{ kind: 'seen', keys: ['u'] }, { kind: 'snooze', keys: ['u'], until: NOW + 60_000 }, { kind: 'raise', keys: ['u'], raised: false }] as const)
+      expect(lanesAhead(marked, [change({ ...c, keys: [...c.keys] })])[0].sessions[0]).toMatchObject({ urgent, raised: urgent });
+    expect(lanesAhead(marked, [send('u')])[0].sessions[0]).toMatchObject({ status: 'working', urgent, raised: urgent });
+    const [cleared] = lanesAhead(marked, [change({ kind: 'raise', keys: ['u'], raised: false }), change({ kind: 'urgent', keys: ['u'], urgent: false })])[0].sessions;
+    expect([cleared.urgent, cleared.raised]).toEqual([undefined, undefined]);
+  });
+
+  it('takes a page sent mid-turn up as you see it or answer it, its turn going on', () => {
+    const page = { at: NOW - 9_000, kind: 'paged' as const, agent: true, note: 'Search is down' };
+    const lanes = [lane([session('p', 'working', { paged: page, raised: page }), session('w', 'working')])];
+    expect([lanes[0].bay, logoOf(lanes, [])]).toEqual(['needs', 'needs']);
+    for (const c of [change({ kind: 'seen', keys: ['p'] }), send('p', {}, true)]) {
+      const [l] = lanesAhead(lanes, [c]);
+      expect([l.sessions[0].status, l.sessions[0].paged, l.sessions[0].raised]).toEqual(['working', undefined, undefined]);
+      expect([l.bay, logoOf([l], [])]).toEqual(['working', 'working']);
+    }
+    expect(settled(change({ kind: 'seen', keys: ['p'] }, { doneAt: NOW }), boardView(NOW, [lanes]), NOW)).not.toBeNull();
+  });
+
   it('names a renamed session, in its headline and its lane’s', () => {
     const lanes = [lane([session('a', 'working'), session('b', 'idle')])];
     const [l] = lanesAhead(lanes, [change({ kind: 'rename', key: 'a', title: 'Fix the login redirect' })]);
@@ -731,6 +761,13 @@ describe('barAhead', () => {
     ]);
     expect([out.recent.length, out.snoozed.length]).toEqual([0, 0]);
     // Seen after it was moved up, it's taken up: back where it was.
+    // Urgent goes after your own move and ahead of the rest of its group.
+    const marked = barAhead(feed([item('a', 'unread', NOW - 40), item('b', 'unread', NOW - 30), item('c', 'unread', NOW)]), [change({ kind: 'urgent', keys: ['b', 'c'], urgent: true }), change({ kind: 'raise', keys: ['c'], raised: true })]);
+    expect(marked.items.map((i) => [i.key, !!i.urgent, !!i.raised])).toEqual([
+      ['c', true, true],
+      ['b', true, true],
+      ['a', false, false],
+    ]);
     const taken = barAhead(feed([], [recent]), [change({ kind: 'raise', keys: ['r'], raised: true }), change({ kind: 'seen', keys: ['r'] })]);
     expect([taken.items.length, taken.recent.map((i) => i.key)]).toEqual([0, ['r']]);
     // Moved up after it was seen, a pill is still there.

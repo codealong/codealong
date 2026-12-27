@@ -5,6 +5,7 @@
 // Kept free of React so the rules have tests.
 
 import { isFinished, sessionFlag } from './lanes';
+import { movedWords, pagedLabel, pagedWords, urgentWords } from './raised';
 import type { Ending, Session, SessionInsight } from './types';
 
 export type Tone = 'good' | 'info' | 'warn' | 'bad' | 'quiet';
@@ -103,14 +104,25 @@ export function endingLabel(s: Pick<Session, 'status' | 'insight' | 'finished'>)
 
 /** What a session's one-line row says at its end: the words that would change which row you open
  *  next. A `pill` is something wrong or waiting on you in a way its heading doesn't say. */
-export interface RowWord extends InsightLabel {
+export interface RowWord extends Omit<InsightLabel, 'tone'> {
+  /** `page` is the loudest there is: it paged you. */
+  tone: Tone | 'page';
   pill: boolean;
+  icon?: string;
 }
 
 /** The labels of `sessionFlag`, `riskLabel` and the rest that a one-line row keeps. Left out are
  *  the ones its glyph, heading or reply say already: Asks you, Landed, Pushed, and an ending that
- *  leaves you nothing. The session's panel has them all. */
-export function rowWords(s: Session): RowWord[] {
+ *  leaves you nothing. The session's panel has them all. First, what has it ahead of the rest. */
+export function rowWords(s: Session, now = Date.now()): RowWord[] {
+  const ahead: RowWord[] = [];
+  if (s.raised && !s.raised.kind) ahead.push({ label: 'Top', tone: 'quiet', title: movedWords(s.raised), pill: false });
+  if (s.paged) ahead.push({ label: pagedLabel(s.paged), tone: 'page', title: pagedWords(s.paged, now), pill: true, icon: 'bell-ringing' });
+  if (s.urgent) ahead.push({ label: 'Urgent', tone: 'warn', title: urgentWords(s.urgent), pill: true, icon: 'urgent' });
+  return [...ahead, ...standingWords(s)];
+}
+
+function standingWords(s: Session): RowWord[] {
   const pill = (l: InsightLabel | null): RowWord[] => (l ? [{ ...l, pill: true }] : []);
   const quiet = (l: InsightLabel | null): RowWord[] => (l ? [{ ...l, pill: false }] : []);
   const flag = sessionFlag(s);
