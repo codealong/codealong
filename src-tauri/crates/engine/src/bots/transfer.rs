@@ -61,6 +61,9 @@ impl Offer {
         ensure!(safe_id(&bot.id, "b-"), "Invalid bot id.");
         visible(dir, item, cfg)?;
         kept_here(dir, &bot.id)?;
+        // Each is between two bots of one machine, whose sessions tell each other of it there.
+        let open = super::handover::open_with(dir, &bot.id)?;
+        ensure!(open.is_empty(), "Work is still handed over to or from this bot ({}), which stays on this machine. Wait for it to come back, or take it back with `codealong bot hand-over --withdraw <id>`.", open.join(", "));
         let wakes = wakes(dir, &bot.id)?;
         let lane = schedules::worktree(board, &bot.folder);
         let current = item.session.as_deref().and_then(|k| board.session(k)).map(|(_, s)| s.account.clone());

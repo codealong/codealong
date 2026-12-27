@@ -25,6 +25,7 @@
 //! where its bot lets it (`May`).
 
 pub mod cross;
+pub mod handover;
 pub mod home;
 pub mod merge;
 mod transfer;
@@ -380,6 +381,9 @@ pub enum Op {
         #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         text: String,
     },
+    /// Hands work to another bot to see through, hands back what another gave, or takes one back
+    /// (handover.rs): by a bot's session, or you.
+    HandOver { hand: handover::Do },
     /// Dismisses an open ask (by you from a window/CLI, or withdrawn by the bot's own session).
     DismissAsk {
         #[serde(default)]
@@ -413,6 +417,8 @@ pub enum OpResult {
     Said(voice::Entry),
     /// `Op::Status`: its status line.
     Status(voice::StatusLine),
+    /// `Op::HandOver`: the hand-over as it now stands.
+    HandedOver(handover::HandOver),
 }
 
 /// The bot whose session `by` is, now: only a bot's current session speaks for it.
@@ -863,6 +869,10 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
                 Ok(())
             })?;
             schedules::change_runs_in(support, |r| retire_in(r, &bot.id, now, false))?;
+            // It's gone either way: what it had shows as open until someone takes it back.
+            if let Err(e) = load_in(support).and_then(|bots| handover::deleted_in(support, &bots, &bot, now)) {
+                eprintln!("codealong: couldn't hand back what the deleted bot {} had: {e:#}", bot.name);
+            }
             OpResult::Removed { removed: bot.id }
         }
         Op::Archive { id, archived } => OpResult::Bot(archive_in(support, &id, archived, now)?),
@@ -882,6 +892,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         }
         Op::Send { id, text } => OpResult::Sent(send_locked(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
+        Op::HandOver { hand } => OpResult::HandedOver(handover::apply_in(support, hand, by, board, cfg, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
         Op::Ask { title, text, question, choices, questions, about, merge, helpers } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, Asked { about, merge, helpers }, now)?),
         Op::Answer { id, ask_id, at, answers, text } => answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?,

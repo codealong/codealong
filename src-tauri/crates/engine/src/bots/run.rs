@@ -297,8 +297,8 @@ fn ended(track: &Track, before: Option<&str>, fresh: bool, full: bool) -> (Optio
     }
 }
 
-/// What a bot's new session is told: its standing prompt, who it is, the session before it and the
-/// helpers still at work for it, and what was sent to it.
+/// What a bot's new session is told: its standing prompt, who it is, the session before it, the
+/// helpers still at work for it and the hand-overs still open, and what was sent to it.
 fn start_prompt(board: &Board, cfg: &Config, s: &Schedule, track: &Track, messages: &[String], support: &Path) -> String {
     let notes = super::folder_in(support, &s.id).join("notes.md");
     let before_key = track.thread.clone().or_else(|| track.was.last().map(|p| p.key.clone()));
@@ -315,7 +315,8 @@ fn start_prompt(board: &Board, cfg: &Config, s: &Schedule, track: &Track, messag
     // Started afresh or woken with nothing sent: what it's to do is in its notes.
     let nothing = ["Nothing was sent with this start: go on from your notes.".to_string()];
     let messages = if messages.is_empty() { &nothing[..] } else { messages };
-    prompt::start(&s.name, s.bot.as_deref().unwrap_or_default(), &s.run.prompt, &notes, schedules::next_n(track), before.as_ref(), &helpers, messages)
+    let under_way = prompt::UnderWay { helpers, handed: super::handover::open_words(support, &s.id) };
+    prompt::start(&s.name, s.bot.as_deref().unwrap_or_default(), &s.run.prompt, &notes, schedules::next_n(track), before.as_ref(), &under_way, messages)
 }
 
 /// The helpers of a bot's earlier sessions (`theirs`) still at work, which report to the session

@@ -525,18 +525,18 @@ fn a_copy_of_a_bots_session_goes_on_from_its_original() {
 fn a_session_a_schedule_started_doesnt_take_what_you_wrote() {
     let dir = crate::fixtures::scratch("bot-voice-opening");
     let sched = "Sweep.\n\nThis comes from the schedule “Weekday sweep”: its 9:00 run.";
-    let opening = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &[sched.into()]);
+    let opening = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &Default::default(), &[sched.into()]);
     let items = vec![item(1_000, "codealong", opening.clone()), item(2_000, "agent", "Swept.")];
     assert_eq!(closing(&items, &[(900, "Is anything due?".into())], &[], "k", 2, false)[0].kind, Kind::Turn);
     // One that what you wrote started has it word for word.
-    let yours = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &["Is anything due?".into()]);
+    let yours = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &Default::default(), &["Is anything due?".into()]);
     let items = vec![item(1_000, "codealong", yours), item(2_000, "agent", "No.")];
     assert_eq!(closing(&items, &[(900, "Is anything due?".into())], &[], "k", 2, false)[0].kind, Kind::Reply);
     // What you wrote is taken by its own paragraphs, not by words of it within another's: a bot's
     // instructions name `codealong bot status`.
     let items = vec![item(1_000, "codealong", opening), item(2_000, "agent", "Swept.")];
     assert_eq!(closing(&items, &[(900, "status".into())], &[], "k", 2, false)[0].kind, Kind::Turn);
-    let started = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &["status".into()]);
+    let started = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &Default::default(), &["status".into()]);
     let items = vec![item(1_000, "codealong", started), item(2_000, "agent", "2 at work.")];
     assert_eq!(closing(&items, &[(900, "status".into())], &[], "k", 2, false)[0].kind, Kind::Reply);
     assert!(holds("status", " status ") && holds("Waited.\n\nstatus", "status") && !holds("Use `codealong bot status` for it.", "status") && !holds("yes it is", "yes"));

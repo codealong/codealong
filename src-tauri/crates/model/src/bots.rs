@@ -291,7 +291,7 @@ impl BotTools {
     /// The server's name, which its tools go by (`mcp__codealong-bot__say` in Claude Code).
     pub const SERVER: &'static str = "codealong-bot";
     /// Its tools.
-    pub const TOOLS: [&'static str; 8] = ["say", "ask", "asks", "dismiss_ask", "status", "reply", "draft_reply", "remember"];
+    pub const TOOLS: [&'static str; 11] = ["say", "ask", "asks", "dismiss_ask", "status", "hand_over", "hand_back", "hand_overs", "reply", "draft_reply", "remember"];
 
     /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
     pub fn of(s: &Session) -> Option<BotTools> {
