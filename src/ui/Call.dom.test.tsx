@@ -86,18 +86,19 @@ describe('the call window', () => {
     engine.answer('call_queue', () => null);
     await up();
     const act1 = { id: 'a1', label: 'Merge #409, Retry webhooks once', key: 'k', forMs: 8000, leftMs: 8000, held: false, at: Date.now() };
-    await act(async () => engine.emit('call', call({ queue: { at: 'k', title: 'Retry webhooks once', left: 1, dealt: 0, acts: [act1], asked: [], opened: 0 } })));
+    await act(async () => engine.emit('call', call({ queue: { at: 'k', title: 'Retry webhooks once', left: 1, dealt: 0, acts: [act1], asked: [], opened: 0, open: null } })));
     expect(text()).toContain('1 left');
     expect(text()).toContain('Merge #409, Retry webhooks once');
     await press('Cancel: Merge #409, Retry webhooks once');
     await press('Now');
     const none = { cancel: null, now: null, show: null };
     expect(engine.sent('call_queue')).toEqual([{ ask: { ...none, call: 'c1', cancel: 'a1' } }, { ask: { ...none, call: 'c1', now: 'a1' } }]);
-    // Ended with that on its way, it stays up to say it wasn't done.
+    // Ended with that on its way, it stays up for the engine to say whether it was done.
     await press('End');
     expect(line.hangUp).toHaveBeenCalledOnce();
-    expect(text()).toContain('Ended: “Merge #409, Retry webhooks once” wasn’t done.');
     expect(calls('close_call')).toBe(0);
+    await act(async () => engine.emit('call', call({ ended: true, whyEnded: '“Merge #409, Retry webhooks once” wasn’t done' })));
+    expect(text()).toContain('Ended: “Merge #409, Retry webhooks once” wasn’t done.');
   });
 
   it('fills Cancel from where its time was as it came, however often it’s told of again', async () => {
@@ -106,7 +107,7 @@ describe('the call window', () => {
     try {
       await up();
       const its = { id: 'a1', label: 'Merge #409', key: 'k', forMs: 8000, leftMs: 8000, held: false, at: 1_000_000 };
-      const tell = (over: object, words: string) => act(async () => engine.emit('call', call({ lines: [{ mine: false, text: words, saying: true }], queue: { at: 'k', title: 'x', left: 1, dealt: 0, acts: [{ ...its, ...over }], asked: [], opened: 0 } })));
+      const tell = (over: object, words: string) => act(async () => engine.emit('call', call({ lines: [{ mine: false, text: words, saying: true }], queue: { at: 'k', title: 'x', left: 1, dealt: 0, acts: [{ ...its, ...over }], asked: [], opened: 0, open: null } })));
       const gone = () => document.querySelector<HTMLElement>('.ca-callact-cancel')!.style.getPropertyValue('--act-gone');
       vi.setSystemTime(1_002_000);
       await tell({}, 'Merging');

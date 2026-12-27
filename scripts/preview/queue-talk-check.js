@@ -17,7 +17,7 @@
   var fill = function (act) { return q('.ca-callact-fill', act).getBoundingClientRect().width / q('.ca-callact-cancel', act).getBoundingClientRect().width; };
   var asks = function () { return calls('call_queue').map(function (c) { return c[1].ask; }); };
   var call = { with: 'queue', name: 'Your queue', bot: false, face: null, account: 'codex-northwind', audioGoesTo: 'OpenAI', id: 'c1', startedAt: Date.now() - 20e3, phase: 'listening', waitsFor: null, lines: [], ended: false, whyEnded: null };
-  var tell = function (queue, over) { window.__emit('call', Object.assign({}, call, { queue: Object.assign({ at: null, title: '', left: 9, dealt: 0, acts: [], asked: [], opened: 0 }, queue) }, over)); };
+  var tell = function (queue, over) { window.__emit('call', Object.assign({}, call, { queue: Object.assign({ at: null, title: '', left: 9, dealt: 0, acts: [], asked: [], opened: 0, open: null }, queue) }, over)); };
   var on = function (i, what) { return until(function () { return at() === i; }, 5000, what); };
   var act = function (over) { return Object.assign({ id: 'a1', label: 'Merge #409, Retry webhooks once', key: keyOf(rows()[3]), forMs: 8000, leftMs: 4000, held: true, at: Date.now() }, over); };
 

@@ -91,11 +91,14 @@ pub(super) struct Talking {
     opened: bool,
     waited: Vec<Waited>,
     looked_at: i64,
+    /// The request the one it's on waited on you for as it was last told of, by its id: a yes is to that
+    /// one, and not to another that has come in its place.
+    asks: Option<String>,
 }
 
 impl Talking {
     pub(super) fn new(project: &str) -> Talking {
-        Talking { desk: Desk::default(), project: project.to_string(), opened: false, waited: Vec::new(), looked_at: 0 }
+        Talking { desk: Desk::default(), project: project.to_string(), opened: false, waited: Vec::new(), looked_at: 0, asks: None }
     }
 
     pub(super) fn shown(&self) -> CallQueue {
@@ -187,7 +190,8 @@ fn asks(p: &Pending) -> String {
     match () {
         _ if !each.is_empty() => format!("It asks: {}", each.join(" ")),
         _ if p.plan => "It has a plan for you to approve, which is on screen.".into(),
-        _ if p.message => "It holds another session's message for you to let in.".into(),
+        _ if p.message => "It holds another session's message for you to let in, which is on screen.".into(),
+        _ if !words::is_call(p) => "It asks you to allow something that's on screen.".into(),
         _ => format!("It wants your permission to run: {}", words::call_of(p)),
     }
 }
@@ -432,13 +436,17 @@ fn done_to(engine: &Handle, what: &What, item: &Item) -> Result<String> {
     Ok(what.done(&item.said()))
 }
 
-/// Does an act to all it's about: what to say of it, or what went wrong with those it did.
-fn does(engine: &Handle, act: &Act) -> Result<String> {
-    if let [one] = act.on.as_slice() {
-        return done_to(engine, &act.what, one);
+/// Does an act to all it's about: what to say of it, and those it couldn't be done to, each with why.
+fn does(engine: &Handle, act: &Act) -> (String, Vec<(Item, String)>) {
+    let (mut said, mut wrong) = (act.what.done(&desk::said_of(&act.on)), Vec::new());
+    for item in &act.on {
+        match done_to(engine, &act.what, item) {
+            Ok(its) if act.on.len() == 1 => said = its,
+            Ok(_) => {}
+            Err(e) => wrong.push((item.clone(), util::words(e))),
+        }
     }
-    let wrong: Vec<String> = act.on.iter().filter_map(|i| done_to(engine, &act.what, i).err().map(|e| format!("{}: {}", i.said(), util::words(e)))).collect();
-    if wrong.is_empty() { Ok(act.what.done(&desk::said_of(&act.on))) } else { bail!("{} of {} didn't: {}", wrong.len(), act.on.len(), wrong.join("; ")) }
+    (said, wrong)
 }
 
 // The talk.
@@ -470,7 +478,9 @@ impl At<'_> {
 
     /// Comes to `item`: the voice is told of it, and says it.
     fn show(&self, said: &str, item: &Item) {
-        let says = says(self.cfg, self.board, item, pending_of(self.engine, item).as_ref());
+        let pending = pending_of(self.engine, item);
+        let says = says(self.cfg, self.board, item, pending.as_ref());
+        self.with(|t| t.asks = pending.map(|p| p.id));
         let told = format!("They're now on: {}\n\n{}", says.lead, says.more);
         if let Err(e) = self.line.tell(told.trim()) {
             eprintln!("codealong: a talk's voice wasn't told of what it's on: {e:#}");
@@ -581,11 +591,8 @@ impl At<'_> {
     fn run(&self, act: &Act) {
         // A merge takes a while, with its button gone: the next look has this as it is then.
         with_call(self.id, |c| c.talk.working = true);
-        let came = does(self.engine, act).map_err(util::words);
-        let next = self.with(|t| match &came {
-            Ok(said) => t.desk.did(act, said, &self.items),
-            Err(why) => Some(t.desk.failed(act, why)),
-        });
+        let (said, wrong) = does(self.engine, act);
+        let next = self.with(|t| t.desk.came(act, &said, &wrong, &self.items));
         self.carry_out(next.flatten().into_iter().collect());
     }
 
@@ -597,7 +604,8 @@ impl At<'_> {
         }) else {
             return false;
         };
-        let pending = on.as_ref().and_then(|i| pending_of(self.engine, i));
+        let asks = self.with(|t| t.asks.clone()).flatten();
+        let pending = on.as_ref().and_then(|i| pending_of(self.engine, i)).filter(|p| asks.as_ref() == Some(&p.id));
         let context = words::Context { on: on.as_ref(), items: &self.items, acts: &acts, pending: pending.as_ref() };
         let intent = words::command(words, &context).map_or_else(|| self.worked_out(words, &context, util::now_ms()), Ok);
         let todo = self.with(|t| {
@@ -642,14 +650,14 @@ pub(super) fn going(engine: &Handle, id: &str) -> bool {
     let items = waiting_for(&cfg, &board, &voice, &project);
     let at = At { engine, id, cfg: &cfg, board: &board, items, voice, line };
     let Some((words, due, opens, quiet)) = with_call(id, |c| {
-        let connected = c.talk.connected;
+        let (connected, there) = (c.talk.connected, c.there(now));
         let asked = std::mem::take(&mut c.talk.asked);
         let t = c.queue.as_mut()?;
         t.desk.sees(&at.items);
         let opens = connected && !t.opened;
         t.opened |= opens;
         // What you say is worked out before anything's time is up: it may be to stop it.
-        let due = if asked.words.is_empty() { t.desk.due(now) } else { Vec::new() };
+        let due = if asked.words.is_empty() { t.desk.due(now, there) } else { Vec::new() };
         let waits = !t.waited.is_empty() || !t.desk.acts().is_empty();
         c.talk.working = !t.waited.is_empty();
         if !due.is_empty() {

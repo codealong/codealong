@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { callAsked, callPlan, closeCall, onCall, onCallOpen } from '../api';
 import { callSays, endedSays, placeCall, type OnCall } from '../call';
 import { clock } from '../listening';
-import { isQueueTalk, undone } from '../queueTalk';
+import { isQueueTalk } from '../queueTalk';
 import { errorText } from '../report';
 import { flag, readStored, writeStored } from '../stored';
 import type { CallNow, CallPlan, CallQueue } from '../types';
@@ -24,6 +24,9 @@ const toldKey = (plan: CallPlan) => `codealong.${isQueueTalk(plan) ? 'callToldQu
 
 /** How long a call that you ended stays up. */
 const CLOSES_MS = 900;
+
+/** How long the engine has to say how one ended. */
+const SAYS_MS = 4000;
 
 type Shows =
   | { is: 'nothing' }
@@ -162,13 +165,14 @@ function useCall() {
     return () => window.clearTimeout(t);
   }, [yours, close]);
 
-  /** End, pressed: with something still on its way it stays up to say that wasn't done. */
+  /** End, pressed. With something still on its way it stays up for the engine to say as it ends, which
+   *  alone knows whether that was done. */
   const end = () => {
-    const acts = shows.is === 'on' ? (shows.call.queue?.acts ?? []) : [];
-    if (shows.is !== 'on' || acts.length === 0) return close();
-    asking.current++;
-    line.current?.hangUp();
-    over(shows.call, endedSays(undone(acts.map((a) => a.label))));
+    const on = line.current;
+    if (!on || shows.is !== 'on' || !shows.call.queue?.acts.length) return close();
+    const { call } = shows;
+    on.hangUp();
+    window.setTimeout(() => line.current === on && over(call, endedSays('Codealong didn’t say what came of what was on its way')), SAYS_MS);
   };
 
   const mute = () => {
@@ -201,7 +205,7 @@ export function Call() {
       {shows.is === 'on' && shows.call.queue && <On queue={shows.call.queue} />}
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say goes to {shows.plan.audioGoesTo}’s voice, {isQueueTalk(shows.plan) ? 'as does what waits on you as you go through it: names, prompts, what your agents said, and the commands and questions they wait on. Your words and the names go to your decision model too' : 'as do recent messages here and the replies it reads out'}. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
+          What you say goes to {shows.plan.audioGoesTo}’s voice, {isQueueTalk(shows.plan) ? 'as does what waits on you as you go through it: names, prompts, todos, what your agents said, and what they ask or wait to run. Your words, the names and what the one you’re on asks go to your decision model too' : 'as do recent messages here and the replies it reads out'}. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">
