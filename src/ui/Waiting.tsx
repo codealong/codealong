@@ -125,7 +125,7 @@ export function Waiting() {
     <ProjectShown.Provider value={ALL_PROJECTS}>
       <ProjectIcons.Provider value={projectIcons}>
         <MachinesShown devices={devices} usage={board?.usage}>
-          <WaitingWork handle={work} engineBoard={engineBoard} board={board} devices={devices} deviceLanes={deviceLanes} project={ALL_PROJECTS} up={up} read={readFor === opened} lookedKey={LOOKED_KEY} titleBar showMain={(r) => void showMain(r)} />
+          <WaitingWork handle={work} engineBoard={engineBoard} board={board} devices={devices} deviceLanes={deviceLanes} project={ALL_PROJECTS} up={up} read={readFor === opened} lookedKey={LOOKED_KEY} ownWindow showMain={(r) => void showMain(r)} />
         </MachinesShown>
       </ProjectIcons.Provider>
     </ProjectShown.Provider>

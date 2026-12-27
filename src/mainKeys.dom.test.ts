@@ -23,7 +23,7 @@ import { botViewOf, showBotConversation, showBotSession } from './botConversatio
 // Linux does (platform.ts): the chords are written once, for macOS, and `press` sends what the
 // platform's keyboard would. mainKeys.test.ts and platform.test.ts hold what each chord is there.
 
-const VIEWS = [{ id: 'sessions' }, { id: 'prs' }, { id: 'todo' }, { id: 'schedules' }, { id: 'kanban' }, { id: 'canvas' }] as const;
+const VIEWS = [{ id: 'queue' }, { id: 'sessions' }, { id: 'prs' }, { id: 'todo' }, { id: 'schedules' }, { id: 'kanban' }, { id: 'canvas' }] as const;
 type View = (typeof VIEWS)[number]['id'];
 
 const report: Report = { error: () => {}, info: () => {} };
@@ -410,7 +410,15 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
 describe.each(PLATFORMS)('the main window’s keys for getting about, as %s presses them', (platform) => {
   it('go to each view by its chord, from any view', () => {
     setPlatform(platform);
-    expect(each(VIEW_CHORDS, () => mainWindow({ view: 'todo' }))).toEqual({ sessions: ['view sessions'], prs: ['view prs'], todo: ['view todo'], schedules: ['view schedules'], kanban: ['view kanban'], canvas: ['view canvas'] });
+    expect(each(VIEW_CHORDS, () => mainWindow({ view: 'todo' }))).toEqual({ queue: ['view queue'], sessions: ['view sessions'], prs: ['view prs'], todo: ['view todo'], schedules: ['view schedules'], kanban: ['view kanban'], canvas: ['view canvas'] });
+  });
+
+  it('leave Queue’s card what’s about the row it shows, whose keys are the waiting window’s', () => {
+    setPlatform(platform);
+    const queue = () => mainWindow({ view: 'queue' });
+    const rows = { next: 'Cmd+]', back: 'Cmd+[', seen: 'Cmd+E', down: 'Alt+Down', open: 'Enter', letter: 'p', done: menus.CHORDS.done, mergeDone: menus.CHORDS.mergeDone, snooze: menus.CHORDS.snooze, terminal: menus.CHORDS.terminal };
+    expect(new Set(Object.values(each(rows, queue)).flat())).toEqual(new Set(['left to the page']));
+    expect(each({ history: 'Ctrl+-', quick: 'Cmd+K', sessions: VIEW_CHORDS.sessions }, queue)).toEqual({ history: ['history back'], quick: ['quick panel in no worktree'], sessions: ['view sessions'] });
   });
 
   it('go to a view from a text field too, but not from under a sheet', () => {
@@ -437,12 +445,15 @@ describe.each(PLATFORMS)('the main window’s keys for getting about, as %s pres
 
   it('go through the views with ⌃Tab and ⌃⇧Tab as through tabs, round at the ends, and with v outside Sessions', () => {
     setPlatform(platform);
-    const first = mainWindow({ view: 'sessions' });
+    const first = mainWindow({ view: 'queue' });
     for (const chord of ['Ctrl+Tab', 'Ctrl+Shift+Tab', 'v']) press(chord);
-    expect(first.did).toEqual(['view prs', 'view canvas']);
+    expect(first.did).toEqual(['view sessions', 'view canvas']);
+    const sessions = mainWindow({ view: 'sessions' });
+    for (const chord of ['Ctrl+Tab', 'Ctrl+Shift+Tab', 'v']) press(chord);
+    expect(sessions.did).toEqual(['view prs', 'view queue']);
     const last = mainWindow({ view: 'canvas' });
     for (const chord of ['Ctrl+Tab', 'v']) press(chord);
-    expect(last.did).toEqual(['view sessions', 'view sessions']);
+    expect(last.did).toEqual(['view queue', 'view queue']);
   });
 
   it('go through what waits on you in Sessions: on with ⌘] or ⌥⇧↓ and back with ⌘[ or ⌥⇧↑, the cursor in the next one’s box', () => {

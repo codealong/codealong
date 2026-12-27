@@ -35,7 +35,7 @@ import { outOfLine } from './raised';
 import { errorText, type Report } from './report';
 import { askToListen, voiceNow } from './listening';
 import { keptByOrchestrator, orchestratorActions } from './orchestrators';
-import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
+import { revealWords, copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
 import { again, askingOfHelpers, finishSession, held, heldByWork, helpersChosen, hold, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
@@ -621,7 +621,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Its tab in Chrome, in whichever profile's window has it; Chrome here, so not for a session
     // on another device.
     chrome: here && s.chrome ? { label: chromeLabel(s.chrome), run: () => can.open(lane, `s|${s.key}|chrome`) } : undefined,
-    reveal: can.reveal && { label: 'Open in main window', run: can.reveal },
+    reveal: can.reveal && { label: revealWords('Sessions'), run: can.reveal },
     // The window the peek's Keep makes, beside the window asking: it takes the keyboard, so you go
     // on there.
     window: can.windows ? { label: can.windows.has(s.key) ? 'Show its window' : 'Open in its own window', run: () => void sessionWindow(s.key, true).catch((e: unknown) => report.error(errorText(e))) } : undefined,

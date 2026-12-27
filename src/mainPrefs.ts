@@ -65,6 +65,8 @@ const BOARD_LAYOUT_KEY = 'codealong.boardLayout';
 const BOARDS_ON_KEY = 'codealong.boardsOn';
 /** Whether dashboards were on (`[experimental] dashboards`) when the window last had the board. */
 const DASHBOARDS_ON_KEY = 'codealong.dashboardsOn';
+/** Whether the Queue page was (`[experimental] queue`). */
+const QUEUE_ON_KEY = 'codealong.queueOn';
 const AGE_KEY = 'codealong.age';
 const SESSION_SORT_KEY = 'codealong.sessionSort';
 const SESSION_ROWS_KEY = 'codealong.sessionRows';
@@ -110,30 +112,30 @@ const GROUP_STORED = oneOf(SESSION_GROUPS.map((o) => o.id));
 const PR_GROUP_STORED = oneOf(PR_GROUPS.map((o) => o.id));
 const STARTED_STORED = oneOf(STARTED_PLACES.map((o) => o.id));
 
+/** Whether an experiment is on, as the board says (`said`), and until the board comes, as this
+ *  window last saw it: so it opens as it was left, with no view coming or going in the sidebar as
+ *  the board comes. */
+function useExperiment(key: string, said: boolean | null): boolean {
+  const [seen, setSeen] = useStored(key, flag, false);
+  useEffect(() => {
+    if (said !== null) setSeen(said);
+  }, [said, setSeen]);
+  return said ?? seen;
+}
+
 /** All persisted main-window layout, view, sort, group, and panel-size preferences. */
-export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | null, resolveProject: (picked: string | null) => string) {
-  const boardsSaid = said ? !!said.boards : null;
-  const dashboardsSaid = said ? !!said.dashboards : null;
+export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean; queue?: boolean } | null, resolveProject: (picked: string | null) => string) {
   // A project window keeps its choice to itself; the main window's is remembered.
   const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
   const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
   // Boards are an experiment, off until Settings › Experimental turns them on: till then the
   // Board view isn't among the views, its keys go nowhere, and one remembered from when they were
-  // on shows Sessions. Until the board comes they're as the window last saw them, so it opens as
-  // it was left, with no Board coming or going in the sidebar as the board comes.
-  const [boardsSeen, setBoardsSeen] = useStored(BOARDS_ON_KEY, flag, false);
-  useEffect(() => {
-    if (boardsSaid !== null) setBoardsSeen(boardsSaid);
-  }, [boardsSaid, setBoardsSeen]);
-  const boardsOn = boardsSaid ?? boardsSeen;
-  // Dashboards likewise.
-  const [dashboardsSeen, setDashboardsSeen] = useStored(DASHBOARDS_ON_KEY, flag, false);
-  useEffect(() => {
-    if (dashboardsSaid !== null) setDashboardsSeen(dashboardsSaid);
-  }, [dashboardsSaid, setDashboardsSeen]);
-  const dashboardsOn = dashboardsSaid ?? dashboardsSeen;
+  // on shows Sessions. Dashboards and the Queue page likewise.
+  const boardsOn = useExperiment(BOARDS_ON_KEY, said ? !!said.boards : null);
+  const dashboardsOn = useExperiment(DASHBOARDS_ON_KEY, said ? !!said.dashboards : null);
+  const queueOn = useExperiment(QUEUE_ON_KEY, said ? !!said.queue : null);
   const scope = resolveProject(project);
-  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, team: !!scope && scope !== 'Elsewhere' });
+  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, queue: queueOn, team: !!scope && scope !== 'Elsewhere' });
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
   // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
   const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');

@@ -57,7 +57,7 @@ import { scopeWords } from '../orchestrators';
 import { BotMark, KeptChips } from './BotFace';
 import { showSide } from '../side';
 import { snoozedWords } from '../snooze';
-import { sessionTokens } from '../api';
+import { sessionTokens, showsBoard } from '../api';
 import { cacheShare, money, tokenCount, totalTokens } from '../spend';
 import type { Board, BotItem, DeviceView, Label, Lane, Pr, Session, SessionSpent, SideGlance, Starting, Target, Todo } from '../types';
 import { closedWord, isOpen, newId, nextColor, panelTodos, STATUS_WORD as TODO_WORD } from '../todos';
@@ -572,6 +572,11 @@ function CameTree({
   );
 }
 
+/** What the Open button of a session Codealong runs says, outside the panel it lives in. */
+const SHOWS_IT = () => (showsBoard() ? 'Show in Sessions' : 'Show in main window');
+/** The button beside it that shows any session there: its name, and what it does. */
+const toMainWords = (label: string) => (showsBoard() ? { name: 'Sessions', title: label } : { name: 'Main window', title: `${label}: Codealong’s window comes forward on this session` });
+
 /** What the header has first among its tools, for where the session is: another machine's chip
  *  for one there, with a card that opens its screen (MachineChip.tsx), a teammate's name for
  *  theirs, which opens nowhere here, else its places to open it in, or the one it lives in, none
@@ -583,7 +588,7 @@ function OpenSlot({ session: s, lane, device, targets, leads, shownHere, termina
   if (shownHere) return null;
   return (
     <Button size="sm" icon="arrow-up-right" onClick={() => onOpen(s.openTarget)}>
-      {s.hosted ? 'Show in main window' : `Open in ${sessionPlace(s, terminal)}`}
+      {s.hosted ? SHOWS_IT() : `Open in ${sessionPlace(s, terminal)}`}
     </Button>
   );
 }
@@ -624,7 +629,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // shows a session, but where ⌃` is the session's own terminal under its box), and its worktree's
   // in any editor installed here. A session past the few its worktree lists opens by its own
   // target alone.
-  const place: Target = { id: s.openTarget, icon: 'arrow-up-right', label: s.hosted ? 'Show in main window' : `Open in ${sessionPlace(s, apps.terminal)}`, detail: null, kbd: null, disabled: false, group: 'session' };
+  const place: Target = { id: s.openTarget, icon: 'arrow-up-right', label: s.hosted ? SHOWS_IT() : `Open in ${sessionPlace(s, apps.terminal)}`, detail: null, kbd: null, disabled: false, group: 'session' };
   const terminal = { name: apps.terminal, key: s.key, folder: middleTruncate(tildePath(runFolder(lane, s)), 44), kbd: actions?.ownTerminal ? undefined : chordKeys(CHORDS.terminal ?? '') };
   const folder = opensInEditor(lane) ? folderTargets(apps, icons, terminal) : [];
   const targets = folder.length > 0 ? [...(own.length > 0 || shownHere ? own : [place]), ...folder] : own;
@@ -659,8 +664,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       <OpenSlot session={s} lane={lane} device={device} targets={targets} leads={leads} shownHere={shownHere} terminal={apps.terminal} now={now} compact={compact} onOpen={onOpen} />
       {besideOpen}
       {toMain && (
-        <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={`${toMain.label}: Codealong’s window comes forward on this session`} className="ca-sessinsp-tomain" onClick={toMain.run}>
-          Main window
+        <Button variant="ghost" size="sm" icon="layout-sidebar" aria-label={toMain.label} title={toMainWords(toMain.label).title} className="ca-sessinsp-tomain" onClick={toMain.run}>
+          {toMainWords(toMain.label).name}
         </Button>
       )}
       {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" disabled={!!away} title={away ? awayActs(away) : keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}

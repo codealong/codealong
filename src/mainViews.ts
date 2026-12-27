@@ -5,8 +5,9 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** The views. Kanban and Canvas are the Board view's two layouts (BoardBar.tsx), each with a
  *  chord of its own; the sidebar lists the Board view once. */
-export type View = 'sessions' | 'prs' | 'todo' | 'schedules' | 'kanban' | 'canvas' | 'dashboards' | 'team';
+export type View = 'queue' | 'sessions' | 'prs' | 'todo' | 'schedules' | 'kanban' | 'canvas' | 'dashboards' | 'team';
 export const VIEWS: { id: View; label: string; icon: string }[] = [
+  { id: 'queue', label: 'Queue', icon: 'inbox' },
   { id: 'sessions', label: 'Sessions', icon: 'terminal' },
   { id: 'prs', label: 'PRs', icon: 'pr' },
   { id: 'todo', label: 'Todo', icon: 'list-check' },
@@ -17,12 +18,14 @@ export const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: 'team', label: 'Team', icon: 'users' },
 ];
 /** The views the experiments turned on have: none of the Board view's while boards are off
- *  (`[experimental] boards`), and no Dashboards while dashboards are (`[experimental] dashboards`). */
-export function viewsFor(on: { boards: boolean; dashboards: boolean; team?: boolean }): typeof VIEWS {
-  return VIEWS.filter((v) => (on.team || v.id !== 'team') && (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
+ *  (`[experimental] boards`), and no Dashboards nor Queue while those are (`[experimental]
+ *  dashboards`, `queue`). */
+export function viewsFor(on: { boards: boolean; dashboards: boolean; queue?: boolean; team?: boolean }): typeof VIEWS {
+  return VIEWS.filter((v) => (on.queue || v.id !== 'queue') && (on.team || v.id !== 'team') && (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
 }
 /** What each view says until the engine has read this Mac's board once. */
 export const READING: Record<View, string> = {
+  queue: 'Reading what waits on you…',
   sessions: 'Reading sessions…',
   prs: 'Reading repos…',
   todo: 'Reading todos…',
@@ -40,6 +43,7 @@ export function saidView(view: View, mode: 'board' | 'working-set'): SaidView {
 }
 /** What the list's find says it finds in, in each view (ui/ListBar.tsx). */
 export const FIND_IN: Record<SaidView, string> = {
+  queue: 'Find in what waits on you',
   sessions: 'Find in sessions',
   prs: 'Find in PRs',
   todo: 'Find in todos',

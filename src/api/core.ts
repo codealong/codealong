@@ -99,6 +99,13 @@ export function windowLabel(): string | null {
   return inTauri ? getCurrentWebviewWindow().label : null;
 }
 
+/** This is a window with the board's views, the main one or a project's (lib.rs `shows_board`),
+ *  where "the main window" is this one, showing the thing in its own view. */
+export function showsBoard(): boolean {
+  const label = windowLabel();
+  return label === 'main' || !!label?.startsWith('project-');
+}
+
 /** A timing line for ~/Library/Logs/Codealong/perf.log, while `[debug] perf_log` is on. */
 export function perfMark(line: string): void {
   if (inTauri) void appCall('perf_mark', { line });

@@ -60,7 +60,7 @@ function viewTab(e: KeyboardEvent): boolean {
 /** Each view's chord: ⇧⌘ and the view's first letter, from any view and any field. Canvas has B
  *  (board) because clipboard managers take ⇧⌘C for themselves (Maccy's popup ships on it), and
  *  Schedules L (later) because Sessions has S. The sidebar shows a view's chord as you point at it. */
-export const VIEW_CHORDS: Record<string, string> = { sessions: 'Shift+Cmd+S', prs: 'Shift+Cmd+P', todo: 'Shift+Cmd+T', schedules: 'Shift+Cmd+L', kanban: 'Shift+Cmd+K', canvas: 'Shift+Cmd+B' };
+export const VIEW_CHORDS: Record<string, string> = { queue: 'Shift+Cmd+I', sessions: 'Shift+Cmd+S', prs: 'Shift+Cmd+P', todo: 'Shift+Cmd+T', schedules: 'Shift+Cmd+L', kanban: 'Shift+Cmd+K', canvas: 'Shift+Cmd+B' };
 
 /** The main window's keys for where the row selected lives: a new session there, and opening it
  *  in a terminal, the editor, the Claude app, Codex, its preview and its PR on GitHub. A worktree's
@@ -281,6 +281,9 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
     setView(toView);
     return;
   }
+  // What Queue shows is a card with keys of its own (WaitingWork.tsx), as in the waiting window: of
+  // the keys below, the window keeps only those that aren't about a row.
+  if (view === 'queue' && !historyChord(e) && !viewTab(e) && !sidebarKey && !projectKey && !(held(e, 'Cmd') && key === 'k') && !(mod && !ctrl(e) && key === 'p') && !placeKey('newSession')) return;
   // ⌃` opens a new terminal in the folder of what the window shows, as it opens VS Code's
   // terminal, from any view and any field: the session's own folder, else the worktree's.
   if (toTerminal) {

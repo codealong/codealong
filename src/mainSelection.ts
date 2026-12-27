@@ -75,10 +75,10 @@ function botRowFor(botId: string | null, visible: readonly ListRow[], activeSess
  * until its copy takes its place. With nothing to hold on, the top session, else the top row.
  */
 export function selectedRow(view: View, selectedKey: string | null, visible: readonly ListRow[], has: SelectionHas): ListRow | null {
-  // Dashboards lists no rows, and the canvas has a selection of its own (its cards'): what was
+  // Dashboards lists no rows, Queue has a selection of its own (WaitingWork.tsx), and the canvas has a selection of its own (its cards'): what was
   // selected in another view, or kept from the last launch, stays out of the window's keys there,
   // which would otherwise act on a session that isn't shown.
-  if (view === 'team' || view === 'dashboards' || view === 'canvas') return null;
+  if (view === 'team' || view === 'dashboards' || view === 'queue' || view === 'canvas') return null;
   const [selectedLaneId, selectedSessionKey] = selectedKey?.split('::') ?? [];
   const botId =
     view === 'sessions'
@@ -290,7 +290,9 @@ export function panelKindOf(view: View, on: PanelOn): PanelKind | null {
       ? on.scheduleSession
         ? 'session'
         : 'schedule'
-      : view === 'canvas'
+      : view === 'queue'
+        ? 'session'
+        : view === 'canvas'
         ? (on.canvasKind ?? 'session')
         : view === 'prs'
           ? 'pr'

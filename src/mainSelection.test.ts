@@ -209,6 +209,7 @@ describe('the panel on the right', () => {
 
   it('is each view’s own with nothing selected', () => {
     expect(VIEWS.map((v) => [v.id, panelKindOf(v.id, on())])).toEqual([
+      ['queue', 'session'],
       ['sessions', 'lane'],
       ['prs', 'pr'],
       ['todo', 'todo'],

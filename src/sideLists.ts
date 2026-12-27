@@ -32,6 +32,9 @@ export interface ViewCounts {
   prsComing: boolean;
   /** The PRs that want your review. */
   requested: number;
+  /** Everything that waits on you, in Queue (quick.ts `windowRows`), and whether any of it needs
+   *  you rather than only being yours to read. */
+  waiting?: number;
 }
 
 /** The views as the sidebar lists them, with their counts: the Board view once, for Kanban and
@@ -49,7 +52,9 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
         // The Board's keys are those of the layout a click on it shows: the one showing, else the last.
         kbd: VIEW_CHORDS[board ? layoutShown : v.id] ? chordKeys(VIEW_CHORDS[board ? layoutShown : v.id]) : undefined,
         count:
-          v.id === 'sessions'
+          v.id === 'queue'
+            ? ''
+            : v.id === 'sessions'
             ? counts.sessions
             : v.id === 'todo'
               ? counts.todos
@@ -60,8 +65,8 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
                   : counts.prsComing && counts.prs === 0
                     ? ''
                     : counts.prs,
-        badge: v.id === 'prs' && counts.requested > 0 ? counts.requested : undefined,
-        badgeTitle: v.id === 'prs' ? `${counts.requested} want your review` : undefined,
+        badge: v.id === 'prs' && counts.requested > 0 ? counts.requested : v.id === 'queue' && counts.waiting ? counts.waiting : undefined,
+        badgeTitle: v.id === 'prs' ? `${counts.requested} want your review` : v.id === 'queue' ? `${counts.waiting ?? 0} wait on you` : undefined,
       };
     });
 }
@@ -101,9 +106,9 @@ export function sideStatusesOf(counts: { needs: number; unread: number; working:
   ];
 }
 
-/** Whether the sidebar's age filter narrows the view: not Todo, the canvas, Schedules or Dashboards. */
+/** Whether the sidebar's age filter narrows the view: not Todo, the canvas, Schedules, Dashboards or Queue. */
 export function ageAppliesIn(view: View): boolean {
-  return view !== 'todo' && view !== 'canvas' && view !== 'schedules' && view !== 'dashboards' && view !== 'team';
+  return view !== 'todo' && view !== 'canvas' && view !== 'schedules' && view !== 'dashboards' && view !== 'queue' && view !== 'team';
 }
 
 /** A facet the view offers, with its options and the picks among them. */

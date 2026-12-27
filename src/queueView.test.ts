@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { queueFoot, queueListed, queueSections, quickReply } from './queueView';
+import { ALL_PROJECTS } from './quick';
+import type { Board, Lane, PrItem, Session } from './types';
+
+const NOW = new Date(2026, 10, 3, 15, 0).getTime();
+const HOUR = 3600e3;
+
+const session = (key: string, over: Partial<Session> = {}): Session => ({ key, title: key, status: 'idle', lastActivity: NOW, archived: false, account: 'claude', ...over }) as Session;
+const lane = (project: string, sessions: Session[]): Lane => ({ id: `/r/${project}`, project, callsign: project.toLowerCase(), sessions }) as unknown as Lane;
+const board = (lanes: Lane[], over: Partial<Board> = {}): Board => ({ lanes, prs: [], todos: [], ...over }) as unknown as Board;
+const raised = { at: NOW, note: null } as unknown as Session['raised'];
+
+describe('the Queue page', () => {
+  it('lists every kind under its heading, in the queue’s order', () => {
+    const b = board(
+      [
+        lane('Northwind', [
+          session('done', { status: 'unread', statusSince: NOW - HOUR }),
+          session('asks', { status: 'needs', asks: true, statusSince: NOW - HOUR }),
+          session('failed', { status: 'error', statusSince: NOW - 2 * HOUR }),
+          session('first', { status: 'unread', statusSince: NOW, raised }),
+          session('busy', { status: 'working', statusSince: NOW }),
+        ]),
+      ],
+      { todoQueue: { due: [{ id: 't-1', title: 'Renew the certificate', project: 'Northwind', callsign: null, due: '2026-11-03', since: NOW, order: 0 }], ready: [] } },
+    );
+    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
+    expect(waiting).toBe(5);
+    expect(queueSections(rows).map((s) => [s.label, s.rows.map((r) => r.key)])).toEqual([
+      ['Ahead of the rest', ['first']],
+      ['Needs you', ['failed', 'asks']],
+      ['Due', ['todo:t-1']],
+      ['Your turn', ['done']],
+    ]);
+  });
+
+  it('lists the sessions at work once nothing waits, and counts none of them as waiting', () => {
+    const b = board([lane('Northwind', [session('busy', { status: 'working', statusSince: NOW })])]);
+    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
+    expect([waiting, queueSections(rows).map((s) => s.label)]).toEqual([0, ['Working']]);
+  });
+
+  it('offers the first reply suggested, but not to a session at a prompt', () => {
+    const suggestions = { replies: ['Yes', 'No'], at: NOW, promptAt: 0 } as unknown as Session['suggestions'];
+    expect(quickReply(session('a', { status: 'unread', suggestions }))).toBe('Yes');
+    expect(quickReply(session('a', { status: 'needs', asks: true, suggestions }))).toBe('Yes');
+    // Sent there, it would turn down the call it waits on.
+    expect(quickReply(session('a', { status: 'needs', need: 'approval', suggestions }))).toBeNull();
+    expect(quickReply(session('a', { status: 'unread' }))).toBeNull();
+  });
+
+  it('counts what isn’t waiting: at work, back later today, and ready to start, of the project shown', () => {
+    const snoozed = (key: string, until: number) => session(key, { status: 'unread', snoozedUntil: until });
+    const pr = (project: string, until: number) => ({ key: project, project, repoSlug: 'r', snoozedUntil: until, sessions: [], state: 'open' }) as unknown as PrItem;
+    const b = board([lane('Northwind', [session('busy', { status: 'working' }), snoozed('today', NOW + HOUR), snoozed('tomorrow', NOW + 12 * HOUR)]), lane('Atlas', [session('there', { status: 'working' })])], {
+      prs: [pr('Northwind', NOW + 2 * HOUR), pr('Atlas', NOW + 2 * HOUR)],
+      todoQueue: { due: [], ready: ['Northwind', 'Atlas', 'Atlas'].map((project, i) => ({ id: `t-${i}`, title: '', project, callsign: null, due: null, since: NOW, order: i })) },
+    });
+    expect(queueFoot(b, 'Northwind', NOW)).toEqual({ working: 1, backToday: 2, ready: 1 });
+    expect(queueFoot(b, ALL_PROJECTS, NOW)).toEqual({ working: 2, backToday: 3, ready: 3 });
+  });
+});

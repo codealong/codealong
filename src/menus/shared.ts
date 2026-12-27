@@ -2,7 +2,7 @@
 // session and entity menus (re-exported by menus.ts).
 
 import { useEffect, useState } from 'react';
-import { desktopPins, onDesktopPins, openUrl, pinToDesktop, setReusable, showQuick, unpinFromDesktop } from '../api';
+import { desktopPins, onDesktopPins, openUrl, pinToDesktop, setReusable, showQuick, showsBoard, unpinFromDesktop } from '../api';
 import type { MenuAction, MenuGroup, MenuSpec } from '../contextMenu';
 import { shortOf } from '../devices';
 import type { AppIcons, Apps } from '../editors';
@@ -25,6 +25,10 @@ export type Left = 'marked seen' | 'set aside' | 'snoozed' | 'quieted' | 'closed
 export function sections(...groups: MenuSpec[]): MenuSpec {
   return groups.filter((g) => g.length > 0).flatMap((g, i): MenuSpec => (i === 0 ? g : ['separator', ...g]));
 }
+
+/** What showing something where it's listed is called: `view` in a window with the board's views,
+ *  else the main window, which comes forward. */
+export const revealWords = (view: 'Sessions' | 'PRs' | 'Todo'): string => (showsBoard() ? `Show in ${view}` : 'Open in main window');
 
 export function copyItem(label: string, text: string | null | undefined, what: string, report: Report): MenuAction | undefined {
   if (!text) return undefined;

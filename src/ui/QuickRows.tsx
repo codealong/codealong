@@ -70,9 +70,9 @@ function todoState(r: TodoRow): string {
   return descriptionLine(t.description, 120) || (n > 0 ? `${n} session${n === 1 ? '' : 's'}` : 'No session yet');
 }
 
-/** What a found PR's row says under its title: its number, who opened it, and where it stands.
+/** What a PR's row says under its title, here and in Queue: its number, who opened it, and where it stands.
  *  Checks read as words ("10 checks passed"): the row has no icons to carry them. */
-function prWhy(pr: PrItem): string {
+export function prWhy(pr: PrItem): string {
   return [`#${pr.number}`, pr.mine ? 'yours' : pr.author, ...prPills(pr).map((p) => (p.key === 'checks' ? p.title : p.text))].filter(Boolean).join(' · ');
 }
 

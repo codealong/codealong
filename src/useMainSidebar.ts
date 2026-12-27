@@ -1,7 +1,7 @@
 // Sidebar state derived from the main window's views, boards, facets, filters, and saved views,
 // and what narrows the view showing as its View menu has it (ViewFilters.tsx) and its chips say it.
 
-import type { Dispatch, SetStateAction } from 'react';
+import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { facetsIn, facetsOn, togglePick, type FacetId, type Facets } from './boardLists';
 import type { useBoards } from './boards/useBoards';
 import type { useCanvas } from './canvas/useCanvas';
@@ -13,7 +13,8 @@ import { AGES, type Age } from './mainViews';
 import { newSavedId, sameView, savedViewMenu, type SavedView, type ViewState } from './savedViews';
 import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn } from './sideLists';
 import type { useTodoStore } from './todos';
-import type { DevicesView } from './types';
+import { windowRows } from './quick';
+import type { Board, DevicesView } from './types';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import type { useBoardLists } from './useBoardLists';
 import type { useSchedulesView } from './useSchedulesView';
@@ -27,6 +28,8 @@ export interface MainSidebarDeps {
   boards: ReturnType<typeof useBoards>;
   canvas: ReturnType<typeof useCanvas>;
   schedView: ReturnType<typeof useSchedulesView>;
+  /** What waits on you, as Queue lists it (useWaitingBoard.ts). */
+  waitingBoard: Board | null;
   todoStore: ReturnType<typeof useTodoStore>;
   canvasFacetOptions: ReturnType<typeof useBoardLists>['facetOptions'];
   setCanvasFit: Dispatch<SetStateAction<number>>;
@@ -52,6 +55,7 @@ export function useMainSidebar(d: MainSidebarDeps) {
     boards,
     canvas,
     schedView,
+    waitingBoard,
     todoStore,
     canvasFacetOptions,
     setCanvasFit,
@@ -72,6 +76,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const { view, views, setView, lastLayout, age, setAge, setSessionGroup } = prefs;
   const { current, projects, openCardCount, shownSessionCount, openTodoCount, openPrCount, githubPrs, requestedCount, counts, labelById, facetOptions, kanbanFacetOptions } = lists;
   const shownBoard = boards.board;
+  const queueOn = views.some((v) => v.id === 'queue');
+  const waiting = useMemo(() => (queueOn && waitingBoard ? windowRows(waitingBoard, current).length : 0), [queueOn, waitingBoard, current]);
 
   const toggleBay = (f: Filter) => {
     setBayFilter((fs) => (fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f]));
@@ -91,7 +97,7 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const boardShowing = view === 'kanban' || view === 'canvas';
   const layoutShown = boardShowing ? view : lastLayout;
   const boardCount = layoutShown === 'canvas' ? (canvas.doc?.items.filter((it) => it.kind === 'ref').length ?? '') : openCardCount;
-  const sideViews = sideViewsOf(views, layoutShown, { sessions: shownSessionCount, todos: openTodoCount, schedules: schedView.activeCount, prs: openPrCount, prsComing: githubPrs === 'coming', requested: requestedCount });
+  const sideViews = sideViewsOf(views, layoutShown, { sessions: shownSessionCount, todos: openTodoCount, schedules: schedView.activeCount, prs: openPrCount, prsComing: githubPrs === 'coming', requested: requestedCount, waiting });
   // The project's boards go under the Board view (under All projects, every project's, each
   // saying its project). The one it shows has the view's keys beside it, which go back to it, and
   // its count while it shows.

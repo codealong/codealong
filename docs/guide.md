@@ -64,7 +64,7 @@ does. Add project… at its foot opens Settings › Projects with a new project'
 projects… the list. ⇧⌘S,
 ⇧⌘P, ⇧⌘T, ⇧⌘L, ⇧⌘K and ⇧⌘B go straight to Sessions, PRs, Todo, Schedules (L for later), and the
 board as Kanban and as its Map or Canvas, whichever showed last (B for board: ⇧⌘C is often a
-clipboard manager's), from a text field too. Codealong opens again on the view you left and on
+clipboard manager's), and ⇧⌘I to Queue while it's on, from a text field too. Codealong opens again on the view you left and on
 what its panel showed: the row of Sessions, PRs, Todo or Kanban (each view keeps its own), or in
 Schedules the schedule and a session picked under it, each window its own. One that's gone by then
 gives way to the list's first. In the windows that float (the notch's session, the quick panel, the waiting window, the
@@ -135,6 +135,27 @@ off, so a narrowed list never looks whole. Board has a View of its own, with wha
 Dashboards and Team have no View: nothing narrows them. Each list keeps its own choices. On
 one line a row leads with its title, then what it's doing or says while there's room, then its
 chips at the line's end, the last of them giving way first, then the title.
+
+### Queue
+
+*Settings › Experimental, or `queue = true` under `[experimental]` in config.toml*
+
+Queue is an experiment, off until you turn it on. It's the first view in the sidebar (⇧⌘I), counted
+there, and lists everything that waits on you in the project shown, whichever kind it is and
+whichever of your machines it's on: the sessions that need you, the PRs waiting on your review, yours
+ready to merge, the todos due and the sessions whose turn ended, under a heading each, in the order
+Settings › Queue has them (*What waits on you, and in what order*), with what you moved to the top,
+what paged you and urgent work under Ahead of the rest. Each row says what it is, where, what it wants
+of you and since when. A session with a reply suggested for it (*Suggested replies*) has the first one
+on its row: a click sends it, wherever you are in the list. A right-click has the row's menu.
+
+Beside the list is the one you're on, as the card the waiting window shows it as, with the same keys
+(*Waiting on you*): ⌘⏎ answers and goes on, ⌘] goes on through every kind, and one that's dealt with
+gives its place to the next. ↑ ↓ on the list show the row before or after, and ⏎ goes to its box; a
+click does both. Show in Sessions, Show in PRs and Show in Todo, in a row's menu, go to it there. At
+the foot is what isn't waiting: how many sessions are at work, how many things come back from a snooze
+later today, and how many todos are ready to start. With nothing waiting, it lists the sessions at
+work.
 
 ### Sessions
 
@@ -4037,7 +4058,7 @@ session's right-click menu in Codealong*
 
 One input, and below it what you can do next: it finds and starts, and answering is the waiting
 window's (below). With nothing typed it lists what waits on you in `[queue] order` (Settings ›
-Queue): under First in line, any session moved to the top, that paged you or on urgent work
+Queue): under Ahead of the rest, any session moved to the top, that paged you or on urgent work
 (*What goes ahead of the rest*), then by default the sessions that need you, the PRs
 waiting on your review under Review requested, your own PRs ready to merge under Ready to merge
 (those of a repo with `reviews_first` on come ahead of the sessions that need you, under a Review
@@ -5410,7 +5431,7 @@ or steps through them:
 
 In Sessions and on the bar each leads its own heading or group rather than leaving it, so one on
 urgent work whose turn ended is first under Your turn, and Next (⌘]) goes to it before what's under
-Needs you. The quick panel lists them together, under First in line. Each says what it is with a
+Needs you. The quick panel lists them together, under Ahead of the rest. Each says what it is with a
 chip: a quiet **Top**, **Urgent** with a siren, and **Paged you** with a bell and a ring round it.
 Why is on the chip in the session's header, in the main window, the notch and the waiting window, and
 in its tooltip in a list.

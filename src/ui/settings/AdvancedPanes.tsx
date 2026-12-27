@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { askForCalendar, hearingStatus, saveConfigText } from '../../api';
 import { decisionsOf } from '../../decisions';
 import { calendarsByAccount, calendarSays, calendarsOff } from '../../meetings';
-import { cmd, keysIn, platform } from '../../platform';
+import { VIEW_CHORDS } from '../../mainKeys';
+import { chordSigns, cmd, keysIn, platform } from '../../platform';
 import { errorText } from '../../report';
 import type { CalendarStatus, Config, ConfigView, ExperimentalCfg, Profile, VoiceCfg } from '../../types';
 import { Button, CheckBox } from '../primitives';
@@ -48,7 +49,7 @@ export function AdvancedPane({ cfg, view, disabled, onSave }: PaneProps & { view
 /* ---- Experimental ---- */
 
 /** `[experimental]` as a file without the table has it: every experiment off. */
-const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false, dashboards: false };
+const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false, dashboards: false, queue: false };
 
 /** `[voice]` as a file without the table has it (config.rs `VoiceCfg`). */
 export const VOICE_DEFAULT: Required<VoiceCfg> = { locale: '', send_on_release: false, tell_every: 20, meetings: false, meetings_folder: '', meeting_account: '', meeting_model: '', meeting_lead: 1, meeting_countdown: 5, meeting_calendars_off: [] };
@@ -159,6 +160,13 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
             <small>
               The Board view: a project's work as Kanban columns or laid out on a canvas, and boards of your own for a release or a fix. Add to board in the menus, and <code className="ca-ic">codealong board</code> for agents.
             </small>
+          </label>
+        </section>
+        <section className="ca-settings-group">
+          <label className="ca-field ca-settings-check ca-settings-experiment">
+            <CheckBox checked={!!experimental.queue} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, queue: on } })} />
+            <span>Queue</span>
+            <small>Everything that waits on you as one list in the main window ({chordSigns(VIEW_CHORDS.queue)}), whatever kind it is: the sessions that need you, the PRs to review and to merge, the todos due and the turns that ended, in the order Settings › Queue has them, beside the one you’re on.</small>
           </label>
         </section>
         <section className="ca-settings-group">
