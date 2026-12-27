@@ -1980,9 +1980,9 @@ fn load_linked(dir: &Path) -> Vec<Linked> {
     crate::store::load_whole::<LinkedFile>(&linked_path(dir), "a list of linked devices").linked
 }
 
-/// Writes devices.json; a failure is also a notice (`store::save_whole`).
+/// Writes devices.json for you alone to read; a failure is also a notice (`store::save_whole_private`).
 fn save_linked(dir: &Path, linked: &[Linked]) -> Result<()> {
-    crate::store::save_whole(&linked_path(dir), &LinkedFile { linked: linked.to_vec() })
+    crate::store::save_whole_private(&linked_path(dir), &LinkedFile { linked: linked.to_vec() })
 }
 
 /// Read leniently: what each device last said is a cache, filled again as each connects.
@@ -2384,6 +2384,9 @@ mod tests {
         let kept = || mac.peers.phones_notified().into_iter().map(|p| (p.name, p.at)).collect::<Vec<_>>();
         until("the Mac to keep it", || kept() == [("iPhone".to_string(), at.clone())]);
         assert_eq!(load_linked(&mac.dir)[0].notify.as_ref(), Some(&at), "for the next launch too");
+        if !crate::os::is_windows() {
+            assert_eq!(crate::os::files::mode_of(&std::fs::metadata(linked_path(&mac.dir)).unwrap()) & 0o777, 0o600, "only yours to read");
+        }
         // This Mac isn't set to tell it anything, which the phone hears.
         until("why it's told nothing", || phone.notices(&key_of(&mac)).is_some_and(|s: NotifyStands| s.why.is_some_and(|w| w.contains("through = \"codealong\""))));
 

@@ -586,8 +586,8 @@ pub struct Notice {
     pub body: String,
     /// What a tap opens in the app: `codealong://session/@<short>:<key>`, or `codealong://queue`.
     pub link: String,
-    /// The project of the session it's about, as the phone's Queue has it, for a Focus that narrows
-    /// Queue to some; empty when it's about several.
+    /// The project of every session it's about, as the phone's Queue has it, for a Focus that narrows
+    /// Queue to some; empty when they're in several.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub project: String,
 }
