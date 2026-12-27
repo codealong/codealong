@@ -5,7 +5,8 @@
 //!
 //! It goes through the service `[paging]` names (paging.rs `notify`), and what it says goes to that
 //! service, so it says only what a page may: that a session asks, with its title and question under
-//! `include_note` and a link to it under `session_link`, and neither for a session in a boundary.
+//! `include_note` and a link to it under `session_link` (paging.rs `link`). One in a boundary has
+//! neither its words nor its name sent: its link opens Queue on the phone.
 //!
 //! To stay out of your way, it's sent only once the session has asked for `WAIT_MS` and still does.
 //! One you read or answer in that time, as you do at the machine, sends nothing. What's asked is
@@ -24,7 +25,7 @@ use crate::boundary::Reader;
 use crate::config::Config;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Need};
-use crate::paging::{link_to, notify, Notification};
+use crate::paging::{link, notify, Notification};
 use crate::util::{now_ms, one_line};
 
 /// How long a session asks before your phone is told.
@@ -37,9 +38,9 @@ const LATE_MS: i64 = 10 * 60_000;
 struct Ask {
     /// What it's told once by: the session's key, or a bot's ask's own id.
     id: String,
-    /// The session, which the link opens.
+    /// The session, which the link opens unless it's `private`.
     key: String,
-    /// A boundary keeps its words.
+    /// A boundary keeps its words and its name.
     private: bool,
     title: String,
     question: String,
@@ -133,21 +134,22 @@ impl Asks {
 
 /// What your phone says of `asks`: one with its title and question, several in one notification.
 fn words(cfg: &Config, asks: &[Ask]) -> Notification {
-    let (note, link) = cfg.paging.as_ref().map_or((false, false), |p| (p.include_note, p.session_link));
+    let note = cfg.paging.as_ref().is_some_and(|p| p.include_note);
+    let opens = |named: Option<&str>| cfg.paging.as_ref().and_then(|p| link(p, named));
     if let [a] = asks {
         let (title, body) = match note && !a.private {
             true if a.question.is_empty() => (a.title.clone(), "Asks you something.".to_string()),
             true => (a.title.clone(), a.question.clone()),
             false => ("Codealong".into(), "A session asks you something.".to_string()),
         };
-        return Notification { title, body, link: link_to(&a.key).filter(|_| link && !a.private) };
+        return Notification { title, body, link: opens(Some(a.key.as_str()).filter(|_| !a.private)) };
     }
     let sessions = asks.iter().map(|a| a.key.as_str()).collect::<HashSet<_>>().len();
     let said = if sessions == 1 { format!("A session asks you {} things", asks.len()) } else { format!("{sessions} sessions ask you something") };
     let mut titles: Vec<&str> = asks.iter().filter(|a| note && !a.private).map(|a| a.title.as_str()).collect();
     titles.dedup();
     let body = if titles.is_empty() { format!("{said}.") } else { one_line(&format!("{said}: {}", titles.join(", ")), 240) };
-    Notification { title: "Codealong".into(), body, link: link.then(|| "codealong://queue".to_string()) }
+    Notification { title: "Codealong".into(), body, link: opens(None) }
 }
 
 fn path() -> PathBuf {
@@ -288,14 +290,15 @@ mod tests {
     }
 
     /// What a bot asked from inside a boundary goes on being carried by its session once that's
-    /// outside: only that it asks is said.
+    /// outside: only that it asks is said, and the link is Queue's, which names no session.
     #[test]
     fn a_bots_ask_from_inside_a_boundary_stays_private_once_its_session_is_outside() {
         let paging = PagingCfg { enabled: true, include_note: true, session_link: true, ..PagingCfg::default() };
         let cfg = Config { paging: Some(paging), boundaries: vec![BoundaryCfg { name: "work".into(), accounts: vec!["kestrel".into()], ..Default::default() }], ..Config::default() };
         let said = |from: &str| words(&cfg, &asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, from)])));
-        assert_eq!(said("claude:kestrel:elm"), Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: None });
-        assert_eq!(said(KEY), Notification { title: "Night".into(), body: "Clear the disk?".into(), link: link_to(KEY) });
+        let private = Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: Some("codealong://queue".into()) };
+        assert_eq!(said("claude:kestrel:elm"), private);
+        assert_eq!(said(KEY), Notification { title: "Night".into(), body: "Clear the disk?".into(), link: Some(format!("codealong://session/{KEY}")) });
         // So is what it asks by its reply, or its harness's question tool, once it has run inside.
         for by_reply in [true, false] {
             let mut b = bot_board(&[]);
@@ -304,7 +307,7 @@ mod tests {
             let said = |b: &Board| words(&cfg, &asking(&cfg, b));
             assert_eq!(said(&b).body, "Shall I land it?");
             b.bots[0].past = vec![crate::schedules::PastSession { key: "claude:kestrel:elm".into(), n: 1, ..Default::default() }];
-            assert_eq!(said(&b), Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: None });
+            assert_eq!(said(&b), private);
         }
         let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]));
         assert_eq!(words(&cfg, &two).body, "A session asks you 2 things: Night");
@@ -357,10 +360,12 @@ mod tests {
         let two: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two), ("Codealong".into(), "2 sessions ask you something: Fix the login, Release notes".into(), Some("codealong://queue".into())));
         assert_eq!(said(&cfg(false, false), &two), ("Codealong".into(), "2 sessions ask you something.".into(), None));
-        // A session in a boundary is said to ask, and no more.
+        // A session in a boundary is said to ask, and no more: its link names no session.
         all.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
         let one = asking(&all, &board(vec![asks(KEY, NOW)]));
-        assert_eq!(said(&all, &one), ("Codealong".into(), "A session asks you something.".into(), None));
+        assert_eq!(said(&all, &one), ("Codealong".into(), "A session asks you something.".into(), Some("codealong://queue".into())));
+        let unlinked = Config { paging: cfg(true, false).paging, ..all.clone() };
+        assert_eq!(said(&unlinked, &one), ("Codealong".into(), "A session asks you something.".into(), None));
         let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two).1, "2 sessions ask you something: Release notes");
     }
