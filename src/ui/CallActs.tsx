@@ -3,7 +3,7 @@
 // you speak, since what you're saying may be to stop it. Now has it done at once. In the call window,
 // over whichever app you're in, and on the Queue page (asked 2026-12-27).
 
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { callQueue } from '../api';
 import { actGone } from '../queueTalk';
 import { errorText } from '../report';
@@ -25,7 +25,10 @@ export function CallActs({ call, onFailed }: { call: Pick<CallNow, 'id' | 'queue
 }
 
 function ActRow({ act, onCancel, onNow }: { act: CallAct; onCancel: () => void; onNow: () => void }) {
-  const time = { '--act-for': `${act.forMs}ms`, '--act-gone': `${-actGone(act, Date.now())}ms` } as CSSProperties;
+  // Read once, as it's drawn: its bar runs on from there by itself, and would skip ahead if it were
+  // told anew as each word that's said draws this again.
+  const [gone] = useState(() => actGone(act, Date.now()));
+  const time = { '--act-for': `${act.forMs}ms`, '--act-gone': `${-gone}ms` } as CSSProperties;
   return (
     <li className="ca-callact">
       <span className="ca-callact-label" title={act.label}>

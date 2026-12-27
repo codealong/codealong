@@ -901,6 +901,12 @@ pub fn end(id: &str, why: Option<String>) {
     let (call, now) = {
         let mut state = state();
         let Some(call) = state.take_if(|c| c.id == id) else { return };
+        // What a talk with the queue was about to do isn't done, which is said whoever ended it.
+        let undone = call.queue.as_ref().and_then(|q| q.desk.undone());
+        let why = match (why, undone) {
+            (Some(why), Some(undone)) => Some(format!("{}; {undone}", why.trim_end_matches('.'))),
+            (why, undone) => why.or(undone),
+        };
         let now = Now { ended: true, why_ended: why, ..call.now() };
         // Before anyone can look and find neither (`standing`).
         *ended() = Some(now.clone());

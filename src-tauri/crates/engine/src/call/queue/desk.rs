@@ -40,6 +40,8 @@ pub enum Kind {
 pub struct Pr {
     pub repo: String,
     pub number: u64,
+    /// The commit it stood at as you were told of it, which is all that's approved or merged.
+    pub head: Option<String>,
 }
 
 /// One thing that waits on you.
@@ -221,6 +223,18 @@ impl Act {
         self.what.label(&named(&self.on))
     }
 
+    /// It as a decision model is told what's on its way: what a session it may not read waits for left
+    /// out, `kept` being whether it's about one.
+    pub fn told(&self, kept: bool) -> String {
+        self.what.doing(&named(&self.on), kept)
+    }
+
+    /// The talk has gone on from what it's done to already, rather than once it's done: one with a time
+    /// to stop it, that can be taken back.
+    fn went_on(&self) -> bool {
+        !self.what.stays() && self.for_ms > 0
+    }
+
     fn shown(&self) -> CallAct {
         CallAct {
             id: self.id.clone(),
@@ -290,8 +304,10 @@ pub struct Desk {
     spoke_at: i64,
     working_out: bool,
     left: u32,
-    /// You asked to see the one it's on.
-    open: bool,
+    /// How many times you've asked to see one.
+    opened: u32,
+    /// You've said that's all, with something still on its way: it ends once that's done or stopped.
+    ending: bool,
 }
 
 impl Desk {
@@ -335,7 +351,6 @@ impl Desk {
     }
 
     fn go(&mut self, item: Item) {
-        self.open = false;
         if let Some(was) = self.on.replace(item.clone()).filter(|was| was.key != item.key) {
             self.before.retain(|b| b.key != was.key);
             self.before.push(was);
@@ -368,6 +383,7 @@ impl Desk {
     /// What you said, worked out: what to do about it.
     pub fn take(&mut self, intent: Intent, items: &[Item], now: i64) -> Vec<Do> {
         let mut out = Vec::new();
+        self.ending &= matches!(intent, Intent::Cancel | Intent::Now | Intent::End | Intent::Unclear | Intent::Which);
         match intent {
             Intent::Next => {
                 if let Some(was) = self.on.clone() {
@@ -382,7 +398,7 @@ impl Desk {
             }
             Intent::Back => out.push(match self.before.pop() {
                 Some(item) => {
-                    (self.on, self.open) = (Some(item.clone()), false);
+                    self.on = Some(item.clone());
                     Do::Show { said: String::new(), item }
                 }
                 None => Do::Say("There's nothing before this one.".into()),
@@ -400,7 +416,7 @@ impl Desk {
             Intent::Wider(words) => out.push(Do::Wider(words)),
             Intent::Open(item) => {
                 self.go(item.clone());
-                self.open = true;
+                self.opened += 1;
                 out.push(Do::Open(item));
             }
             Intent::Cancel => {
@@ -411,7 +427,11 @@ impl Desk {
                 Some(act) => act.now = true,
                 None => out.push(Do::Say("There's nothing on its way.".into())),
             },
-            Intent::End => out.push(Do::End(self.ending())),
+            Intent::End if !self.acts.is_empty() => {
+                self.ending = true;
+                out.push(Do::Say(format!("I'll finish once {} done. Say cancel to stop it.", if self.acts.len() == 1 { "that's" } else { "those are" })));
+            }
+            Intent::End => out.push(Do::End(self.summary())),
             Intent::Which => out.push(Do::Say("I'm not sure which one you mean. Say its name.".into())),
             Intent::Unclear => out.push(Do::Say("I'm not sure what to do with that. Say it another way, or say next.".into())),
         }
@@ -432,25 +452,21 @@ impl Desk {
         let here = self.on.as_ref().is_some_and(|i| on.iter().any(|o| o.key == i.key));
         self.n += 1;
         let time = what.time(on.len());
-        let act = Act { id: format!("a{}", self.n), what, on, for_ms: time.unwrap_or(0), left_ms: time.unwrap_or(0), at: now, held: false, now: false };
-        let mut out = Vec::new();
-        let said = match time {
-            Some(_) => format!("{}. Say cancel to stop it.", act.what.doing(&said_of(&act.on), act.on.iter().any(|i| i.kept)).trim_end_matches('.')),
-            None => act.what.done(&said_of(&act.on)),
-        };
+        let act = Act { id: format!("a{}", self.n), what, on, for_ms: time.unwrap_or(0), left_ms: time.unwrap_or(0), at: now, held: true, now: false };
+        if time.is_none() {
+            // What to say of it, and going on, is `did`'s: it can fail.
+            return vec![Do::Run(act)];
+        }
+        let said = format!("{}. Say cancel to stop it.", act.what.doing(&said_of(&act.on), act.on.iter().any(|i| i.kept)).trim_end_matches('.'));
+        let goes_on = here && act.went_on();
         // What it's done to is dealt with, unless it doesn't go (`failed`) or you stop it.
-        if !act.what.stays() {
+        if act.went_on() {
             for item in &act.on {
                 self.pass(item, true);
             }
         }
-        let goes_on = here && !act.what.stays();
-        match time {
-            Some(_) => self.acts.push(act),
-            None => out.push(Do::Run(act)),
-        }
-        out.push(if goes_on { self.on_to_next(&said, items) } else { Do::Say(said) });
-        out
+        self.acts.push(act);
+        vec![if goes_on { self.on_to_next(&said, items) } else { Do::Say(said) }]
     }
 
     /// You're heard to say something.
@@ -476,7 +492,9 @@ impl Desk {
         }
     }
 
-    /// The acts whose time has run out, taken off, once you're not speaking; the rest go on counting.
+    /// The acts whose time has run out, taken off, once you're not speaking; the rest go on counting. One
+    /// that's new begins to here, once it's been shown and said: working out what you said, and saying it
+    /// back, take none of its time.
     pub fn due(&mut self, now: i64) -> Vec<Act> {
         if self.working_out || now - self.spoke_at < SPEAKING_MS {
             return Vec::new();
@@ -491,14 +509,14 @@ impl Desk {
 
     /// An act was done: `said`, and on from what it was done to where the talk stayed on it.
     pub fn did(&mut self, act: &Act, said: &str, items: &[Item]) -> Option<Do> {
-        if !act.what.stays() {
+        if act.went_on() {
             return None;
         }
         for item in &act.on {
             self.pass(item, true);
         }
         let here = self.on.as_ref().is_some_and(|i| act.on.iter().any(|o| o.key == i.key));
-        let out = if here { self.on_to_next(said, items) } else { Do::Say(said.to_string()) };
+        let out = if here && !self.ending { self.on_to_next(said, items) } else { Do::Say(said.to_string()) };
         self.sees(items);
         Some(out)
     }
@@ -510,7 +528,7 @@ impl Desk {
     }
 
     fn back_in_line(&mut self, act: &Act) {
-        if !act.what.stays() {
+        if act.went_on() {
             self.dealt = self.dealt.saturating_sub(act.on.len() as u32);
             self.past.retain(|(key, _)| !act.on.iter().any(|i| i.key == *key));
         }
@@ -529,8 +547,23 @@ impl Desk {
         self.acts.iter_mut().find(|a| a.id == id).map(|a| a.now = true).is_some()
     }
 
+    /// You've said that's all, and nothing is on its way any more.
+    pub fn over(&self) -> bool {
+        self.ending && self.acts.is_empty()
+    }
+
+    /// What was still on its way, for one that ends before that's done: it isn't.
+    pub fn undone(&self) -> Option<String> {
+        let labels: Vec<String> = self.acts.iter().map(|a| format!("“{}”", a.shown_label().trim_end_matches('.'))).collect();
+        match labels.len() {
+            0 => None,
+            1 => Some(format!("{} wasn’t done", labels[0])),
+            _ => Some(format!("{} weren’t done", labels.join(" and "))),
+        }
+    }
+
     /// What to say as it ends, by you.
-    pub fn ending(&self) -> String {
+    pub fn summary(&self) -> String {
         let some = |n: u32, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
         match (self.dealt, self.left) {
             (0, 0) => "Nothing waits on you.".into(),
@@ -548,7 +581,7 @@ impl Desk {
             dealt: self.dealt,
             acts: self.acts.iter().map(Act::shown).collect(),
             asked,
-            open: self.open && self.on.is_some(),
+            opened: self.opened,
         }
     }
 }
@@ -571,7 +604,7 @@ mod tests {
     const NOW: i64 = 1_000_000_000;
 
     fn item(key: &str, kind: Kind, since: i64) -> Item {
-        let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 400 + since as u64 });
+        let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 400 + since as u64, head: Some("1a2b".into()) });
         Item { key: key.into(), kind, title: format!("{key} work"), project: "Northwind".into(), since, ahead: None, device: None, pr, kept: false }
     }
 
@@ -623,19 +656,48 @@ mod tests {
     }
 
     #[test]
-    fn one_you_asked_to_see_is_opened_until_the_talk_goes_on() {
+    fn asking_to_see_one_goes_to_it_and_counts_each_time() {
         let (mut d, items) = (on("retry"), queue());
-        let open = |d: &Desk| (d.shown(vec![]).at.unwrap_or_default(), d.shown(vec![]).open);
-        assert_eq!(open(&d), ("retry".into(), false));
+        let opened = |d: &Desk| (d.shown(vec![]).at.unwrap_or_default(), d.shown(vec![]).opened);
+        assert_eq!(opened(&d), ("retry".into(), 0));
         d.take(Intent::Open(items[2].clone()), &items, NOW);
-        assert_eq!(open(&d), ("hooks".into(), true));
-        // Said more of while you look at it, it's still that one.
-        d.take(Intent::Ask { on: items[2].clone(), words: "Why?".into() }, &items, NOW);
-        assert_eq!(open(&d), ("hooks".into(), true));
+        d.take(Intent::Open(items[2].clone()), &items, NOW);
+        assert_eq!(opened(&d), ("hooks".into(), 2), "asked again, it's opened again");
         d.take(Intent::Next, &items, NOW);
-        assert!(!d.shown(vec![]).open);
-        d.take(Intent::Back, &items, NOW);
-        assert_eq!(open(&d), ("hooks".into(), false), "gone back to, it isn't opened again");
+        assert_eq!(d.shown(vec![]).opened, 2);
+    }
+
+    #[test]
+    fn an_acts_time_begins_once_its_shown_however_long_your_words_took_to_work_out() {
+        let (mut d, items) = (on("retry"), queue());
+        d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
+        assert!(d.shown(vec![]).acts[0].held);
+        let late = NOW + 60_000;
+        assert_eq!(d.due(late), []);
+        assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms, d.shown(vec![]).acts[0].at), (false, REPLY_MS, late));
+        assert_eq!(d.due(late + REPLY_MS), []);
+        assert_eq!(d.due(late + REPLY_MS + SETTLE_MS).len(), 1);
+    }
+
+    #[test]
+    fn thats_all_waits_for_what_is_on_its_way() {
+        let (mut d, items) = (on("hooks"), queue());
+        d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        assert_eq!(said(&d.take(Intent::End, &items, NOW)), "I'll finish once that's done. Say cancel to stop it.");
+        assert_eq!((d.over(), d.undone().unwrap()), (false, "“Merge #403, hooks work” wasn’t done".to_string()));
+        assert_eq!(d.due(NOW), []);
+        let due = d.due(NOW + LASTING_MS + SETTLE_MS);
+        assert_eq!(d.did(&due[0], "Merged.", &items), Some(Do::Say("Merged.".into())), "and goes to no other");
+        assert!(d.over() && d.undone().is_none());
+        // Stopped, it's over as well; going on, it isn't.
+        let mut d = on("hooks");
+        d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        d.take(Intent::End, &items, NOW);
+        d.take(Intent::Cancel, &items, NOW);
+        assert!(d.over());
+        d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        d.take(Intent::Next, &items, NOW);
+        assert!(!d.over());
     }
 
     #[test]
@@ -646,6 +708,7 @@ mod tests {
         let allow = What::Allow { id: "c1".into(), call: "npm publish".into() };
         assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting that one run what it waits to. Say cancel to stop it.");
         assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
+        assert_eq!(d.due(NOW), []);
         let act = d.due(NOW + LASTING_MS + SETTLE_MS).remove(0);
         assert_eq!(act.what.done(&said_of(&act.on)), "That one is running it.");
         assert_eq!(d.failed(&act, "it's gone"), Do::Say("That one didn't go through: it's gone. It's still in your queue.".into()));
@@ -664,6 +727,7 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         let out = d.take(on_one(What::Reply("Thirty seconds".into()), "retry"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec!["tiles"], "Telling retry work: Thirty seconds. Say cancel to stop it.".to_string()));
+        assert_eq!(d.due(NOW), []);
         assert_eq!((d.due(NOW + REPLY_MS), d.shown(vec![]).acts.len()), (vec![], 1), "not before it's sure you aren't speaking");
         let due = d.due(NOW + REPLY_MS + SETTLE_MS);
         assert_eq!((due.len(), due[0].on[0].key.as_str(), d.did(&due[0], "", &items)), (1, "retry", None), "it has gone on already");
@@ -676,7 +740,7 @@ mod tests {
         let out = d.take(on_one(What::Merge, "hooks"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec![], "Merging #403, hooks work. Say cancel to stop it.".to_string()));
         assert_eq!(d.shown(vec![]).acts[0].label, "Merge #403, hooks work");
-        assert_eq!(d.due(NOW + REPLY_MS + SETTLE_MS), []);
+        assert_eq!((d.due(NOW), d.due(NOW + REPLY_MS + SETTLE_MS)), (vec![], vec![]));
         let due = d.due(NOW + LASTING_MS + SETTLE_MS);
         let out = d.did(&due[0], &due[0].what.done("#403, hooks work"), &items).unwrap();
         assert_eq!(out, Do::Show { said: "Merged #403, hooks work.".into(), item: items[0].clone() });
@@ -686,6 +750,7 @@ mod tests {
     fn nothing_is_done_while_you_speak_nor_until_what_you_said_is_known() {
         let (mut d, items) = (on("hooks"), queue());
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        assert_eq!(d.due(NOW), []);
         // Your first word is written as its time runs out, a second and more after you began.
         let end = NOW + LASTING_MS;
         d.speaks(end + SETTLE_MS - 100);
@@ -699,6 +764,7 @@ mod tests {
         assert_eq!(d.due(end + 120_000), []);
         // Said of something else, it goes on, with a moment to stop it still.
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        assert_eq!(d.due(NOW), []);
         d.speaks(end);
         d.works_out(true, end + 1_000);
         d.works_out(false, end + 2_000);
@@ -741,7 +807,11 @@ mod tests {
         let (mut d, items) = (on("tiles"), queue());
         let snooze = || What::Snooze { until: NOW + 1, said: "Monday 9 AM".into() };
         let out = d.take(on_one(snooze(), "tiles"), &items, NOW);
-        assert!(matches!(&out[0], Do::Run(a) if a.on[0].key == "tiles"));
+        let [Do::Run(act)] = out.as_slice() else { panic!("{out:?}") };
+        // It's said to be done, and gone on from, only once it is.
+        assert_eq!(d.failed(act, "it's gone"), Do::Say("#402, tiles work didn't go through: it's gone. It's still in your queue.".into()));
+        assert_eq!((d.shown(vec![]).at.as_deref(), d.shown(vec![]).dealt), (Some("tiles"), 0));
+        let out = [d.did(act, &act.what.done(&said_of(&act.on)), &items).unwrap()];
         assert_eq!((shows(&out), said(&out)), (vec!["retry"], "Snoozed until Monday 9 AM.".to_string()));
         let out = d.take(Intent::Do { what: snooze(), on: vec![items[0].clone(), items[2].clone()] }, &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec!["export"], "Snoozing 2 of them until Monday 9 AM. Say cancel to stop it.".to_string()));
@@ -765,8 +835,10 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "4 wait on you.");
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
+        d.due(NOW);
+        assert_eq!(d.due(NOW + REPLY_MS + SETTLE_MS).len(), 1);
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "You dealt with 1 thing, and 3 still wait on you.");
         d.sees(&[]);
-        assert_eq!(d.ending(), "You dealt with 1 thing, and nothing else waits.");
+        assert_eq!(d.summary(), "You dealt with 1 thing, and nothing else waits.");
     }
 }

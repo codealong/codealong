@@ -135,7 +135,7 @@ fn waiting(board: &Board, there: &[Lane], projects: &str) -> Vec<Item> {
                 since: p.since,
                 ahead: None,
                 device: None,
-                pr: Some(Pr { repo: p.repo_slug.clone(), number: p.number }),
+                pr: Some(Pr { repo: p.repo_slug.clone(), number: p.number, head: board.prs.iter().find(|b| b.key == p.key).and_then(|b| b.head_oid.clone()) }),
                 kept: false,
             },
             barfeed::Queued::Due(t) => Item { key: format!("todo:{}", t.id), kind: Kind::Due, title: t.title.clone(), project: t.project.clone(), since: t.since, ahead: None, device: None, pr: None, kept: false },
@@ -328,6 +328,12 @@ fn ask(engine: &Handle, name: &str, key: &str, p: impl serde::Serialize) -> Resu
     actions::run(engine, peers, name, key, p).map_err(|e| anyhow!(e))
 }
 
+/// `ask`, for a request that names its sessions in `keys`, by the names their own machine has for them.
+fn ask_of_key(engine: &Handle, name: &str, key: &str, p: impl serde::Serialize) -> Result<()> {
+    let peers = PEERS.get().ok_or_else(|| anyhow!("Codealong is still starting."))?;
+    actions::run_keys_heard(engine, peers, name, vec![key.to_string()], p).map(|_| ()).map_err(|e| anyhow!(e))
+}
+
 /// What a session waits on you for at a prompt.
 fn pending_of(engine: &Handle, item: &Item) -> Option<Pending> {
     if !matches!(item.kind, Kind::Needs) {
@@ -372,14 +378,25 @@ fn merge_op(b: &MergeBox) -> Result<Op> {
     Ok(Op::Merge { commit: Commit { method, title: None, body: None, email: None }, head: b.head.clone(), delete_branch: None })
 }
 
-/// Merges a PR as it was said to be: not where commits have come since the board read it, which you
-/// haven't been told of. What came of it.
-fn merge(engine: &Handle, item: &Item, pr: &Pr) -> Result<String> {
-    let b: MergeBox = typed(ask(engine, api::PR_MERGE_BOX, "", params::Pr { repo: pr.repo.clone(), number: pr.number })?).map_err(|e| anyhow!(e))?;
-    let known = engine.read(|board| board.prs.iter().find(|p| p.key == item.key).and_then(|p| p.head_oid.clone()));
-    if known.is_some_and(|head| head != b.head) {
-        bail!("commits have come to it since, so look at it first");
+/// Whether a PR still stands at the commit it did as you were told of it (`Pr::head`), however the
+/// board has moved on since: you've said nothing of what came after.
+fn as_told(pr: &Pr, head: &str) -> Result<()> {
+    match pr.head.as_deref() {
+        Some(told) if told == head => Ok(()),
+        Some(_) => bail!("commits have come to it since, so look at it first"),
+        None => bail!("its commits aren't read here yet"),
     }
+}
+
+/// A PR as GitHub has it now, if it's still as you were told.
+fn box_of(engine: &Handle, pr: &Pr) -> Result<MergeBox> {
+    let b: MergeBox = typed(ask(engine, api::PR_MERGE_BOX, "", params::Pr { repo: pr.repo.clone(), number: pr.number })?).map_err(|e| anyhow!(e))?;
+    as_told(pr, &b.head).map(|()| b)
+}
+
+/// Merges a PR as it was said to be. What came of it.
+fn merge(engine: &Handle, item: &Item, pr: &Pr) -> Result<String> {
+    let b = box_of(engine, pr)?;
     let op = merge_op(&b)?;
     let queued = matches!(op, Op::Enqueue { .. });
     ask(engine, api::PR_MERGE, "", params::PrMerge { repo: pr.repo.clone(), number: pr.number, id: b.id, op })?;
@@ -395,12 +412,15 @@ fn done_to(engine: &Handle, what: &What, item: &Item) -> Result<String> {
         What::Pick { id, question, label } => answer(params::Answer { id: id.clone(), answer: Some(api::Answer::Allow), answers: Some(json!({ question: [label] })), ..Default::default() })?,
         What::Allow { id, .. } => answer(params::Answer { id: id.clone(), answer: Some(api::Answer::Allow), ..Default::default() })?,
         What::Deny { id, words } => answer(params::Answer { id: id.clone(), answer: Some(api::Answer::Deny), message: words.clone(), ..Default::default() })?,
-        What::Approve => review(engine, pr()?, Verdict::Approve, "")?,
+        What::Approve => box_of(engine, pr()?).and_then(|_| review(engine, pr()?, Verdict::Approve, ""))?,
         What::Changes(words) => review(engine, pr()?, Verdict::RequestChanges, words)?,
         What::Merge => return merge(engine, item, pr()?),
         What::Snooze { until, .. } => {
             let snooze = params::Snooze { keys: vec![item.key.clone()], until: Some(*until), ..Default::default() };
-            ask(engine, if item.pr.is_some() { api::PR_SNOOZE } else { api::SESSION_SNOOZE }, if item.pr.is_some() { "" } else { &item.key }, snooze)?;
+            match item.pr {
+                Some(_) => ask(engine, api::PR_SNOOZE, "", snooze).map(|_| ())?,
+                None => ask_of_key(engine, api::SESSION_SNOOZE, &item.key, snooze)?,
+            }
         }
         What::Done => {
             let done: api::Done = typed(ask(engine, api::SESSION_DONE, &item.key, params::Done::default())?).map_err(|e| anyhow!(e))?;
@@ -462,7 +482,10 @@ impl At<'_> {
     fn ask_on_the_side(&self, on: &Item, words: &str) -> Result<()> {
         let from = match (&on.pr, on.kind) {
             (Some(_), _) => {
-                let account = crate::start::pick_account_where(self.cfg, Some(&on.project), &self.board.usage, &[], None, util::now_ms(), |a| !a.disabled).ok_or_else(|| anyhow!("none of your accounts has room to look into it"))?;
+                // One whose answer can be read out, where there is one.
+                let can = |a: &config::AccountCfg| !a.disabled && crate::harness::of(a).is_some_and(|h| h.supports_fresh_side());
+                let pick = |heard: bool| crate::start::pick_account_where(self.cfg, Some(&on.project), &self.board.usage, &[], None, util::now_ms(), |a| can(a) && (!heard || may_hear(self.cfg, &self.voice, &a.name)));
+                let account = pick(true).or_else(|| pick(false)).ok_or_else(|| anyhow!("none of your accounts has room to look into it"))?;
                 crate::side::ask_pr(self.board, self.cfg, &on.key, &account, crate::side::RunsOn { model: None, effort: None }, words, None)?;
                 From::Side { key: on.key.clone() }
             }
@@ -495,7 +518,9 @@ impl At<'_> {
                 if !turn.done {
                     return None;
                 }
-                let kept = self.board.session(key).is_some_and(|(_, s)| !may_hear(self.cfg, &self.voice, &s.account)) || !local;
+                // A PR's is answered on an account of its own.
+                let on = self.board.session(key).map(|(_, s)| &s.account).or(side.account.as_ref());
+                let kept = !local || on.is_none_or(|a| !may_hear(self.cfg, &self.voice, a));
                 Some(match &turn.error {
                     _ if kept => "it has answered, on screen.".into(),
                     Some(why) if turn.answer.trim().is_empty() => format!("it couldn't answer: {why}"),
@@ -520,7 +545,7 @@ impl At<'_> {
                 Do::Show { said, item } => self.show(&said, &item),
                 Do::Say(text) => self.say(&text),
                 Do::Seen(item) => {
-                    if let Err(e) = ask(self.engine, api::MARK_SEEN, &item.key, json!({ "keys": [item.key] })) {
+                    if let Err(e) = ask_of_key(self.engine, api::MARK_SEEN, &item.key, json!({})) {
                         eprintln!("codealong: {} wasn't marked seen from a talk: {e:#}", item.key);
                     }
                 }
@@ -574,9 +599,9 @@ impl At<'_> {
         };
         let pending = on.as_ref().and_then(|i| pending_of(self.engine, i));
         let context = words::Context { on: on.as_ref(), items: &self.items, acts: &acts, pending: pending.as_ref() };
-        let now = util::now_ms();
-        let intent = words::command(words, &context).map_or_else(|| self.worked_out(words, &context, now), Ok);
+        let intent = words::command(words, &context).map_or_else(|| self.worked_out(words, &context, util::now_ms()), Ok);
         let todo = self.with(|t| {
+            let now = util::now_ms();
             t.desk.works_out(false, now);
             match intent {
                 Ok(intent) => t.desk.take(intent, &self.items, now),
@@ -591,13 +616,13 @@ impl At<'_> {
     fn worked_out(&self, words: &str, c: &words::Context, now: i64) -> Result<desk::Intent> {
         let project = self.with(|t| t.project.clone()).unwrap_or_default();
         let decider = decisions::for_project(self.cfg, only(&project)).ok_or_else(|| anyhow!("no decision model is set up (Settings › Decisions)"))?;
-        let may = c.on.is_some_and(|on| {
-            on.device.is_none() && self.board.session(&on.key).is_none_or(|(l, s)| decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()))
-        });
-        let c = words::Context { on: c.on, items: c.items, acts: c.acts, pending: c.pending.filter(|_| may) };
+        let may = |on: &Item| on.device.is_none() && self.board.session(&on.key).is_none_or(|(l, s)| decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()));
+        let about: Vec<String> = c.acts.iter().map(|a| a.told(!a.on.iter().all(may))).collect();
+        let told = words::Context { on: c.on, items: c.items, acts: c.acts, pending: c.pending.filter(|_| c.on.is_some_and(may)) };
         let then = decisions::fingerprint(self.cfg);
-        let answer = decisions::ask_while(jev::Feature::QuickPanel, &decider, &words::request(words, &c, decider.model()), || decisions::still(then))?;
-        Ok(words::read(&answer, words, &c, now, &crate::schedules::rule::Local))
+        let answer = decisions::ask_while(jev::Feature::QuickPanel, &decider, &words::request(words, &told, &about, decider.model()), || decisions::still(then))?;
+        // Answered on this Mac by what it waits for, whether or not the model was told of that.
+        Ok(words::read(&answer, words, c, now, &crate::schedules::rule::Local))
     }
 }
 
@@ -647,6 +672,9 @@ pub(super) fn going(engine: &Handle, id: &str) -> bool {
     for act in &due {
         at.run(act);
     }
+    if at.with(|t| t.desk.over()) == Some(true) {
+        return at.carry_out(at.with(|t| Do::End(t.desk.summary())).into_iter().collect());
+    }
     at.answers(now);
     if let Some(why) = quiet {
         super::end(id, Some(why));
@@ -668,7 +696,7 @@ pub fn rehearse(board: &Board, cfg: &Config, row: usize, said: &[String]) -> Res
         let from = std::time::Instant::now();
         let (how, intent) = match words::command(words, &c) {
             Some(intent) => ("its words", intent),
-            None => ("the model", words::read(&decisions::ask(jev::Feature::Test, &decider, &words::request(words, &c, decider.model()))?, words, &c, util::now_ms(), &crate::schedules::rule::Local)),
+            None => ("the model", words::read(&decisions::ask(jev::Feature::Test, &decider, &words::request(words, &c, &[], decider.model()))?, words, &c, util::now_ms(), &crate::schedules::rule::Local)),
         };
         let on = |items: &[Item]| items.iter().map(Item::called).collect::<Vec<_>>().join("; ");
         let came = match &intent {
@@ -805,6 +833,20 @@ mod tests {
         assert_eq!((kept.lead.contains("Retry"), kept.lead.contains("npm"), kept.more.as_str()), (false, false, ""));
         assert!(!opening(&board, &cfg(&["claude"]), "", &voice()).contains("Retry backoff"));
         assert!(opening(&board, &cfg(&[]), "", &voice()).contains("\n2. Retry backoff, in Northwind: a session that needs them."));
+    }
+
+    #[test]
+    fn only_the_commit_you_were_told_of_is_merged_or_approved() {
+        let pr = |head: Option<&str>| Pr { repo: "northwind/shop".into(), number: 409, head: head.map(String::from) };
+        assert!(as_told(&pr(Some("1a2b")), "1a2b").is_ok());
+        assert!(as_told(&pr(Some("1a2b")), "3c4d").unwrap_err().to_string().starts_with("commits have come to it since"));
+        assert!(as_told(&pr(None), "3c4d").is_err());
+        // What's on its way keeps the commit it was said of, whatever the board reads meanwhile.
+        let row = |head: &str| Item { key: "northwind/shop#409".into(), kind: Kind::Merge, title: "Retry webhooks".into(), project: "Northwind".into(), since: 1, ahead: None, device: None, pr: Some(pr(Some(head))), kept: false };
+        let mut desk = Desk::default();
+        desk.take(desk::Intent::Do { what: What::Merge, on: vec![row("1a2b")] }, &[row("1a2b")], NOW);
+        desk.sees(&[row("3c4d")]);
+        assert_eq!(desk.acts()[0].on[0].pr.as_ref().unwrap().head.as_deref(), Some("1a2b"));
     }
 
     #[test]

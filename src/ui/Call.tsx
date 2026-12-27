@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { callAsked, callPlan, closeCall, onCall, onCallOpen } from '../api';
 import { callSays, endedSays, placeCall, type OnCall } from '../call';
 import { clock } from '../listening';
-import { isQueueTalk } from '../queueTalk';
+import { isQueueTalk, undone } from '../queueTalk';
 import { errorText } from '../report';
 import { flag, readStored, writeStored } from '../stored';
 import type { CallNow, CallPlan, CallQueue } from '../types';
@@ -162,16 +162,25 @@ function useCall() {
     return () => window.clearTimeout(t);
   }, [yours, close]);
 
+  /** End, pressed: with something still on its way it stays up to say that wasn't done. */
+  const end = () => {
+    const acts = shows.is === 'on' ? (shows.call.queue?.acts ?? []) : [];
+    if (shows.is !== 'on' || acts.length === 0) return close();
+    asking.current++;
+    line.current?.hangUp();
+    over(shows.call, endedSays(undone(acts.map((a) => a.label))));
+  };
+
   const mute = () => {
     quiet.current = !quiet.current;
     line.current?.mute(quiet.current);
     setMuted(quiet.current);
   };
-  return { shows, muted, mute, dial, close };
+  return { shows, muted, mute, dial, close, end };
 }
 
 export function Call() {
-  const { shows, muted, mute, dial, close } = useCall();
+  const { shows, muted, mute, dial, close, end } = useCall();
   if (shows.is === 'nothing') return null;
   const plan = shows.is === 'on' ? shows.call : shows.is === 'looking' ? null : shows.plan;
   return (
@@ -192,7 +201,7 @@ export function Call() {
       {shows.is === 'on' && shows.call.queue && <On queue={shows.call.queue} />}
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say goes to {shows.plan.audioGoesTo}’s voice, as do {isQueueTalk(shows.plan) ? 'the names of all that waits on you and what your agents last said there' : 'recent messages here and the replies it reads out'}. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
+          What you say goes to {shows.plan.audioGoesTo}’s voice, {isQueueTalk(shows.plan) ? 'as does what waits on you as you go through it: names, prompts, what your agents said, and the commands and questions they wait on. Your words and the names go to your decision model too' : 'as do recent messages here and the replies it reads out'}. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">
@@ -239,7 +248,7 @@ export function Call() {
                 <Icon name={muted ? 'microphone-off' : 'microphone'} size={16} />
               </button>
             )}
-            <button type="button" className="ca-live-btn is-stop" aria-label="End" title="End" onClick={close}>
+            <button type="button" className="ca-live-btn is-stop" aria-label="End" title="End" onClick={end}>
               <Icon name="x" size={16} />
             </button>
           </>

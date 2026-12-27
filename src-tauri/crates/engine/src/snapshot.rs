@@ -413,9 +413,10 @@ fn talk_plan(args: &Args, rest: &[String]) -> Done {
     let row = row.parse().map_err(|_| Stop::Usage)?;
     let cfg = config::current().map_err(failed)?;
     #[cfg(debug_assertions)]
-    let board = if args.has("--made-up") { crate::fixture::board(util::now_ms()) } else { (*board_now().board()).clone() };
+    let made_up = args.has("--made-up").then(|| crate::fixture::board(util::now_ms()));
     #[cfg(not(debug_assertions))]
-    let board = (*board_now().board()).clone();
+    let made_up = if args.has("--made-up") { return Err(Stop::Failed("This build has no made-up board: that's a debug build's, which scripts/engine.sh builds.".into())) } else { None };
+    let board = made_up.unwrap_or_else(|| (*board_now().board()).clone());
     let said: Vec<String> = said.iter().filter(|s| *s != "--made-up").cloned().collect();
     crate::call::queue::rehearse(&board, &cfg, row, &said).map(|lines| lines.join("\n")).map_err(failed)
 }
