@@ -3,7 +3,7 @@ import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, urgentAhead } from './ahead';
 import { readDraft, writeDraft } from './drafts';
-import { forkConversation, getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
+import { forkConversation, getAccounts, moveSession, moveSessionTo, openCall, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { awayFileMenu, CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
@@ -22,7 +22,7 @@ import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './type
 // What the engine says to Mark as done: done, unless a test says otherwise.
 vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), urgentAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
-vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openCall: vi.fn(() => Promise.resolve()), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
 vi.mock('./startAccounts', async (original) => ({ ...(await original<typeof import('./startAccounts')>()), startAccountsNow: vi.fn(() => []) }));
 
@@ -333,7 +333,7 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
   });
 
-  it('calls a session on this Mac while voice is on, by its key', async () => {
+  it('calls a session or a bot, here or on another Mac, while voice is on', () => {
     const voice = (on: boolean) => noteVoice({ experimental: { boards: false, voice: on }, listenings: {} });
     const call = (s: Session) => sessionActions(lane(), s, base).call;
     try {
@@ -348,8 +348,16 @@ describe('sessionMenu', () => {
       expect(call(session({ archived: true, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))).toBeUndefined();
       // A bot's stand-in (not archived) is still callable.
       expect(call(session({ key: 'bot:b-1', archived: false, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))?.label).toBe('Call');
-      // The microphone is here, and the call is run where its session is.
-      expect(call(session({ key: '@mini:claude:c:1' }))).toBeUndefined();
+      // One on another Mac is asked for by the name that Mac knows it by, with which Mac it is.
+      const asksFor = (s: Session) => {
+        vi.mocked(openCall).mockClear();
+        call(s)?.run();
+        return vi.mocked(openCall).mock.calls;
+      };
+      const standIn = (id: string) => session({ key: `bot:${id}`, bot: { id, slug: 'sec', name: 'Security', n: 1, current: false, paused: false } });
+      expect(asksFor(session({ key: '@mini:claude:c:1' }))).toEqual([['@mini:claude:c:1']]);
+      expect(asksFor(standIn('@mini:b-1'))).toEqual([['@mini:bot:b-1']]);
+      expect(asksFor(standIn('b-1'))).toEqual([['bot:b-1']]);
       expect(call(session({ helper: { parent: 'claude:c:boss', report: false } }))).toBeUndefined();
       expect(call(session({ visitor: 'Dana' }))).toBeUndefined();
     } finally {

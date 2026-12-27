@@ -1,5 +1,5 @@
 //! A call: talking with a session or a bot out loud, both ways at once (the engine's call.rs), as
-//! the window it's made from and a phone are told of it. What's said goes between the one you call
+//! the window or the device it's made from is told of it. What's said goes between the one you call
 //! from and the voice's provider, never between your devices: the Mac whose session it is hands on
 //! the offer of the one calling and the voice's answer (`CallAnswer`), then says how the call
 //! stands (`CallNow`).

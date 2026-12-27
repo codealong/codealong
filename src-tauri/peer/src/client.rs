@@ -1607,7 +1607,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1835,7 +1835,7 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
         assert!(!knows.iter().any(|k| k == proto::MAC_ACCEPT_ALL));
-        assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS), "a phone can't be called");
+        assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS || k == proto::MAC_CALLS), "a phone can't be called");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(proto::KNOWS.contains(&proto::MAC_ACCEPT_ALL));
         assert!(proto::KNOWS.contains(&proto::PHONE_CALLS));

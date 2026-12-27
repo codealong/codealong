@@ -337,16 +337,16 @@ pub const EAR_STOP: &str = "ear-stop";
 /// window at another Mac that starts showing it. Null for a session that never listened.
 pub const LISTENING_TAIL: &str = "listening-tail";
 /// Who a call to a session or a bot (`key`: its session's, or `bot:<id>`) would be with, and on whose
-/// voice (`calls::CallPlan`), or why there can't be one: for a phone to say before it calls
-/// (the engine's call.rs). Asked, as the other three are, by a phone alone, and only of a Mac that
-/// says it knows `proto::PHONE_CALLS`.
+/// voice (`calls::CallPlan`), or why there can't be one: for the one calling to say before it calls
+/// (the engine's call.rs). Asked, as the other three are, by a phone, of a Mac that says it knows
+/// `proto::PHONE_CALLS`; or by a window of another Mac, where both say `proto::MAC_CALLS`.
 pub const CALL_PLAN: &str = "call-plan";
-/// Calls `key` from the phone whose WebRTC `offer` it is (`params::CallStart`): its voice's answer and
-/// the call (`calls::CallAnswer`). The sound goes between the phone and the voice's provider.
+/// Calls `key` from the device whose WebRTC `offer` it is (`params::CallStart`): its voice's answer and
+/// the call (`calls::CallAnswer`). The sound goes between that device and the voice's provider.
 pub const CALL_START: &str = "call-start";
-/// How a call this phone is on stands (`params::CallNow`), once it's changed since `seen`, or after
+/// How a call this device is on stands (`params::CallNow`), once it's changed since `seen`, or after
 /// some seconds as it was (`calls::CallStands`). Asked again each time it's answered, which is also how
-/// that Mac knows the phone is there: a call ends once it hasn't been asked for a while.
+/// that Mac knows the one calling is there: a call ends once it hasn't been asked for a while.
 pub const CALL_NOW: &str = "call-now";
 /// Hangs up a call (`params::CallEnd`).
 pub const CALL_END: &str = "call-end";

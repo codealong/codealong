@@ -5890,13 +5890,19 @@ and the session is told that, and to ask before doing something hard to undo.
 
 You're on one call at a time. It ends when you hang up; after three minutes in which nobody says
 anything, or fifteen while the session works; when its window goes, or voice is turned off; and
-when the provider ends it, which it does after two hours. A session on another of your Macs is
-called from that Mac.
+when the provider ends it, which it does after two hours.
+
+A session or a bot on another of your machines is called the same way, from the Mac you're at. Its
+microphone hears you and it plays the voice; the machine the session is on does the rest, so the voice
+is on one of that machine's accounts, inside its boundaries. That machine has to be awake and connected,
+with voice on in its *Settings › Experimental* and remote control on in its *Settings › Devices*, and
+both need a Codealong that knows how: an older one is said to need updating. When the two lose touch
+you go on talking with the voice, and the call ends if they don't find each other within a minute.
 
 *Call* is on your phone too, in a session's or a bot's menu there: the sound goes straight between the
-phone and the voice's provider, and this Mac does the rest, so it has to be awake, with remote control
-on for the phone. The call goes on with the phone locked, and as it changes networks; this Mac ends it
-once it hasn't heard from the phone for a minute.
+phone and the voice's provider, and the Mac the session is on does the rest, so it has to be awake, with
+remote control on for the phone. The call goes on with the phone locked, and as it changes networks; that
+Mac ends it once it hasn't heard from the phone for a minute.
 
 **A session that listens.** *Listen…* in a session's menu has it hear you talk, or a meeting as
 it's said. Tell the session first what you want from the meeting, as you'd tell it anything, then

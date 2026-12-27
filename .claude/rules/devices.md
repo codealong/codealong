@@ -120,7 +120,9 @@ commands for a session (`api::SESSION_RUN`) and allowing `Run in your terminal` 
 same pattern behind `proto::MAC_RUN` (`DeviceView.runs`), gated in `peers/answer.rs`, `elsewhere`,
 `run_is_yours` and `deny_only`; toggling Accept all (`api::SESSION_ACCEPT_ALL`) follows the same
 pattern behind `proto::MAC_ACCEPT_ALL`, gated in `peers/answer.rs`, `elsewhere`, `app_only` and
-`accept_all_is_its_users`. The viewing
+`accept_all_is_its_users`. A call to a session there (`actions/calls.rs` `CALLS`, call/far.rs) goes
+behind `proto::MAC_CALLS` by the `byWindow` mark (below): a Mac that doesn't say the word has its call
+taken for an agent's and refused. The viewing
 Mac keeps which session a remote terminal is under from the last listing (a terminal keeps its id
 as it moves to another session there), relays its frames to the windows under `@short:id` and
 keeps a whole screen for a second window (remote_terminals.rs). Its windows show the drawer only

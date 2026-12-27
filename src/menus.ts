@@ -25,9 +25,9 @@ import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './sn
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
-import { canBecomeBot, underBotMenu } from './bots';
+import { BOT_PREFIX, canBecomeBot, isStandIn, underBotMenu } from './bots';
 import type { AccountInfo, BotItem, ForkPoint, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
-import { botViewOf, showBotConversation, showBotSession } from './botConversation';
+import { botAddress, botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
 import type { MergeForm } from './merge';
 import { prReady } from './prStatus';
@@ -839,17 +839,20 @@ const SESSION_MENU = [
   ['delete'],
 ] as const;
 
-/** Whether a session can be called from here: one on this Mac that isn't a teammate's, some
- *  session's helper, moved away, or a bot's archived session, while voice is turned on. Any other
- *  archived session is unarchived as the call starts. */
-export function canCall(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper' | 'movedTo' | 'bot'>): boolean {
-  return voiceNow().on && !s.key.startsWith('@') && !s.visitor && !s.helper && !s.movedTo && !(s.archived && s.bot);
+/** Who a call to a session, or to the bot whose stand-in it is, is asked for by, where it can be
+ *  called: one that isn't a teammate's, some session's helper, moved away, or a bot's archived
+ *  session, while voice is turned on. Any other archived session is unarchived as the call starts.
+ *  One on another of your Macs is called through that Mac, which says so when it can't be. */
+export function callee(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper' | 'movedTo' | 'bot'>): string | null {
+  if (!voiceNow().on || s.visitor || s.helper || s.movedTo || (s.archived && s.bot)) return null;
+  return isStandIn(s) ? botAddress(s.key.slice(BOT_PREFIX.length)) : s.key;
 }
 
 /** Calls a session, or the bot whose stand-in it is, in the call window. */
-export function callItem(s: Parameters<typeof canCall>[0], report: Pick<Report, 'error'>): MenuAction | undefined {
-  if (!canCall(s)) return undefined;
-  return { label: 'Call', run: () => void openCall(s.key).catch((e: unknown) => report.error(errorText(e))) };
+export function callItem(s: Parameters<typeof callee>[0], report: Pick<Report, 'error'>): MenuAction | undefined {
+  const who = callee(s);
+  if (!who) return undefined;
+  return { label: 'Call', run: () => void openCall(who).catch((e: unknown) => report.error(errorText(e))) };
 }
 
 /** A session's Listen…, or Stop listening while it hears: for one that isn't a teammate's, some

@@ -1657,14 +1657,18 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })?)
     }
 
-    /// Who a call to `with`, a session's key or a bot's stand-in, would be with (call.rs `plan`).
+    /// Who a call to `with`, a session's key or a bot's stand-in, here or on another of your Macs,
+    /// would be with (call.rs `plan`).
     fn call_plan(c, with: String) -> Result<crate::call::Plan, String> {
-        yours_to_call(c).and_then(|_| crate::call::plan_here(&c.engine, &with, crate::call::By::Window).map_err(words))
+        yours_to_call(c)?;
+        actions::typed(actions::run(&c.engine, &c.peers, codealong_peer::api::CALL_PLAN, &with, Value::Null)?)
     }
 
     /// Calls `with` from the window whose WebRTC `offer` it is: its voice's answer (call.rs `start`).
     fn call_start(c, with: String, offer: String) -> Result<crate::call::Answered, String> {
-        yours_to_call(c).and_then(|_| crate::call::start(&c.engine, &with, crate::call::By::Window, &offer).map_err(words))
+        yours_to_call(c)?;
+        let ask = actions::params::CallStart { key: with.clone(), offer };
+        actions::typed(actions::run(&c.engine, &c.peers, codealong_peer::api::CALL_START, &with, ask)?)
     }
 
     /// A call's window says it's still there, every few seconds: whether the call is still on.
@@ -1674,7 +1678,7 @@ calls! {
 
     /// Hangs up.
     fn call_end(c, id: String) -> Result<(), String> {
-        yours_to_call(c).map(|_| crate::call::end(&id, None))
+        yours_to_call(c).map(|_| crate::call::hang_up(&id))
     }
 
     /// Your meetings, the latest first (meetings.rs `yours`): the folders that say which meeting

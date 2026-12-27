@@ -24,7 +24,7 @@ use crate::util::{now_ms, words};
 use crate::{acp, config, harness, peerfeed, send, stops, transcript};
 mod aside;
 pub(crate) mod bots;
-mod calls;
+pub(crate) mod calls;
 mod device;
 mod done;
 mod files;
@@ -296,8 +296,8 @@ pub enum From {
     Device,
     /// A linked phone or tablet, which only watches (`Linked::watches`): it runs no agents, so
     /// what it sends is yours, as a window's is; and a read that one of another Mac's windows asks
-    /// for (`asked_by_window`), yours too. Otherwise as a device: nothing is left for someone here
-    /// to finish.
+    /// for, or a call one makes (`asked_by_window`), yours too. Otherwise as a device: nothing is
+    /// left for someone here to finish.
     Phone,
     /// The `codealong` command on this device, where an agent may have typed it: with the key
     /// of the session that ran it, when the command found one. It gets what a window has less
@@ -544,12 +544,14 @@ const REQUESTS: &[Request] = &[
     Request { name: api::EAR_STOP, here: ear_stop, command: in_windows_only, knows: ears, ..ANY },
     // Where a listening stands, for a window at another Mac that shows it.
     Request { name: api::LISTENING_TAIL, here: listening_tail, knows: ears, ..ANY },
-    // A call made from your phone to a session or a bot here (call.rs): the phone's alone to make,
-    // which says what goes where and turns its own microphone on (actions/calls.rs).
-    Request { name: api::CALL_PLAN, here: calls::plan, command: calls::from_the_phone, ..ANY },
-    Request { name: api::CALL_START, here: calls::start, command: calls::from_the_phone, ..ANY },
-    Request { name: api::CALL_NOW, here: calls::now, command: calls::from_the_phone, ..ANY },
-    Request { name: api::CALL_END, here: calls::end, command: calls::from_the_phone, ..ANY },
+    // A call to a session or a bot (call.rs), from a window here, or from your phone or another
+    // Mac's window to one here: yours alone to make, on the device whose microphone it turns on,
+    // which says first what goes where (actions/calls.rs). How one stands is kept back while
+    // nothing changes (`call::standing_for_device`), and answered well within the wait.
+    Request { name: api::CALL_PLAN, here: calls::plan, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, ..ANY },
+    Request { name: api::CALL_START, here: calls::start, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, wait: Some(Duration::from_secs(45)), ..ANY },
+    Request { name: api::CALL_NOW, here: calls::now, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, wait: Some(Duration::from_secs(25)), ..ANY },
+    Request { name: api::CALL_END, here: calls::end, command: calls::never_the_commands, knows: calls::from_a_mac, ..ANY },
     // What this Mac can hear with, about no session: asked of the server, whose hearing it is.
     Request { name: HEARING, only_here: Some("What a Mac can hear with is asked on that Mac."), here: hearing, ..ANY },
     // A meeting in your calendar is taken, or passed on, at this Mac: taking one turns on its
@@ -802,6 +804,16 @@ pub fn run_as(engine: &Handle, peers: &Peers, from: &From, name: &str, on: On, p
         if name == LISTEN {
             return crate::farear::listen_there(device, own, params, |params| ask_there(peers, req, from, device, own, params));
         }
+        // A call to a session on another Mac is run there, and followed here for the window that
+        // makes it, whose microphone it has (call/far.rs).
+        if name == api::CALL_PLAN {
+            crate::call::far::can_call().map_err(words)?;
+        }
+        if name == api::CALL_START {
+            let (all, to) = (peers.clone(), device.to_string());
+            let more = move |name: &str, params: Value| ask_device(&all, name, &to, params);
+            return crate::call::far::start(peers.name(device), || ask_there(peers, req, from, device, own, params), std::sync::Arc::new(more));
+        }
     }
     if on.split().0.is_none() {
         boundary_may(engine, from, name, on.split().1)?;
@@ -905,11 +917,12 @@ fn ask_there(peers: &Peers, req: &Request, from: &From, device: &str, own: &str,
     (req.back)(ask(peers, req, device, params)?, device)
 }
 
-/// What a Mac says in a read of another's session that one of its windows asks for (`WINDOWS_READ`):
+/// What a Mac says in a read of another's session that one of its windows asks for (`windows_read`),
+/// and in what a window asks about a call it makes to one (`calls::CALLS`):
 /// it's you at that Mac, not an agent there, so a boundary group keeps nothing from it, as it keeps
 /// nothing from your phone (peers/answer.rs). One that doesn't say it, the command's or a Mac's from
 /// before, reads as an agent's may, as does one from a Mac that hasn't said its command never sends
-/// this (`proto::MAC_READS`).
+/// this (`proto::MAC_READS`, and `proto::MAC_CALLS` for a call).
 const BY_WINDOW: &str = "byWindow";
 
 /// The reads a Mac's windows make of another Mac's sessions and bots as you do there. Not a
@@ -937,15 +950,20 @@ fn say_may_keep(mut page: Value, from: &From, may: bool) -> Value {
 fn say_whose(params: &mut Value, name: &str, from: &From) {
     let Value::Object(m) = params else { return };
     m.remove(BY_WINDOW);
-    if matches!(from, From::Here) && windows_read(name) {
+    if matches!(from, From::Here) && (windows_read(name) || calls::CALLS.contains(&name)) {
         m.insert(BY_WINDOW.into(), Value::Bool(true));
     }
 }
 
-/// Whether another Mac's request is a read one of its windows asked for (`BY_WINDOW`), given what
-/// that Mac's hello says it `knows`.
+/// Whether another Mac's request is a read one of its windows asked for, or about a call one makes
+/// (`BY_WINDOW`), given what that Mac's hello says it `knows`.
 pub(crate) fn asked_by_window(name: &str, params: &Value, knows: &[String]) -> bool {
-    windows_read(name) && knows.iter().any(|k| k == codealong_peer::proto::MAC_READS) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
+    let word = match name {
+        _ if calls::CALLS.contains(&name) => codealong_peer::proto::MAC_CALLS,
+        _ if windows_read(name) => codealong_peer::proto::MAC_READS,
+        _ => return false,
+    };
+    knows.iter().any(|k| k == word) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
 }
 
 /// Has the images a prompt for another device refers to kept there before it goes
