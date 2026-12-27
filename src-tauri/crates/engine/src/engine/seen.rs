@@ -209,12 +209,7 @@ impl Engine {
             }
         }
         if !raised {
-            let take_back = |seen: &mut SeenState, k: &str| match by.kind {
-                RaisedAs::Urgent => seen.clear_urgent(k, now, !by.agent),
-                RaisedAs::Loud => seen.clear_loud(k),
-                RaisedAs::Move | RaisedAs::Paged => seen.lower(k, now, !by.agent),
-            };
-            return Ok(keys.iter().fold(false, |changed, k| take_back(&mut self.seen, k) | changed));
+            return Ok(keys.iter().fold(false, |changed, k| self.seen.unraise(k, &by, now) | changed));
         }
         for k in keys {
             if !by.agent && !by.kind.lasts() {
@@ -472,6 +467,21 @@ mod tests {
         assert_eq!(e.on_raise(keys, false, loud, now_ms()), Ok(true));
         let s = now(&e);
         assert!(!s.is_loud() && s.quiet && s.status == Status::Idle && s.raised.is_none());
+    }
+
+    /// Made a bot while it was Loud, a session is one of the bot's: its turns that say nothing to you
+    /// are quiet (voice.rs), and it has no Loud in its menu to uncheck.
+    #[test]
+    fn a_bots_session_isnt_loud_whatever_it_was_before() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let key = "claude:claude:a".to_string();
+        assert_eq!(e.on_raise(std::slice::from_ref(&key), true, Raised { kind: RaisedAs::Loud, ..Default::default() }, now_ms()), Ok(true));
+        e.seen.set_quiet(&key, true);
+        let bot = Some(crate::model::SessionBot { id: "b-1".into(), current: true, ..Default::default() });
+        let s = e.with_snoozes(vec![Session { status: Status::Unread, bot, ..crate::fixtures::session(&key) }], &Default::default(), &Default::default(), now_ms()).remove(0);
+        assert!(!s.is_loud() && s.raised.is_none() && s.quiet && s.status == Status::Idle);
     }
 
     #[test]

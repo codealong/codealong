@@ -626,7 +626,7 @@ impl Engine {
             // ends) still brings it back.
             // A schedule quiets the session it keeps going again as it runs, Loud or not.
             let raises = seen.raises_of(&s.key);
-            board::apply_quiet(s, seen.is_quiet(&s.key) && !raises.iter().any(|r| r.raised.kind == crate::model::RaisedAs::Loud));
+            board::apply_quiet(s, seen.is_quiet(&s.key) && board::made_loud(s, raises).is_none());
             board::apply_helper(s);
             board::apply_round_to_come(s, to_come.contains(s.key.as_str()));
             board::apply_headless(s);
