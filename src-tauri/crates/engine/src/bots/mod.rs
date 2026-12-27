@@ -1253,20 +1253,25 @@ pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
 /// inside a boundary group that excludes `reader`.
 pub fn visible_asks_in(support: &std::path::Path, cfg: &Config, reader: Option<&crate::boundary::Reader>, bot_id: &str) -> Result<Vec<voice::OpenAsk>> {
     let file = load_in(support)?;
-    let Some(bot) = file.find(bot_id).cloned() else { bail!("There's no bot named {bot_id}. `codealong bot list` lists them.") };
-    let runs = schedules::load_runs_in(support)?;
+    let Some(bot) = file.find(bot_id) else { bail!("There's no bot named {bot_id}. `codealong bot list` lists them.") };
+    let mut item = saved_item(support, bot, &schedules::load_runs_in(support)?);
+    veil(cfg, reader, std::slice::from_mut(&mut item));
+    Ok(item.asks)
+}
+
+/// `bot` as its files alone have it, with what says who may read what it's at (`kept_out`): its
+/// sessions, status line and open asks.
+fn saved_item(support: &std::path::Path, bot: &Bot, runs: &Runs) -> Item {
     let track = runs.of.get(&bot.id);
-    let mut item = Item {
+    Item {
         session: track.and_then(|t| t.thread.clone()),
         kept: track.and_then(|t| t.was.last().map(|p| p.key.clone())),
         past: track.map(|t| t.was.clone()).unwrap_or_default(),
         status: voice::status_in(support, &bot.id),
         asks: voice::open_asks(&voice::read_in(support, &bot.id)),
-        bot,
+        bot: bot.clone(),
         ..Item::default()
-    };
-    veil(cfg, reader, std::slice::from_mut(&mut item));
-    Ok(item.asks)
+    }
 }
 
 /// The bots as a reader its account's boundary group keeps out has them (`boundary::reads_for`):

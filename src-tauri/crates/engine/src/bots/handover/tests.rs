@@ -19,8 +19,9 @@ fn bot(id: &str, slug: &str, name: &str) -> Bot {
     Bot { id: id.into(), slug: slug.into(), name: name.into(), prompt: "Keep watch.".into(), account: "atlas".into(), ..Bot::default() }
 }
 
+/// A bot's session, on the account its key names.
 fn session_of(key: &str, b: &Bot) -> Session {
-    Session { bot: Some(SessionBot { id: b.id.clone(), slug: b.slug.clone(), name: b.name.clone(), n: 1, current: true, ..Default::default() }), ..session(key) }
+    Session { account: boundary::account_of_key(key).unwrap().into(), bot: Some(SessionBot { id: b.id.clone(), slug: b.slug.clone(), name: b.name.clone(), n: 1, current: true, ..Default::default() }), ..session(key) }
 }
 
 /// Three bots, two of them with a session, as the files and the board have them.
@@ -231,7 +232,7 @@ fn a_boundary_keeps_both_a_brief_and_what_came_of_it_in() {
     // Ops works inside, the lead outside.
     let inside = "claude:work:ops";
     let ops = Bot { account: "work".into(), ..bot("b-ops", "ops", "Ops") };
-    board.lanes[0].sessions[1] = Session { account: "work".into(), ..session_of(inside, &ops) };
+    board.lanes[0].sessions[1] = session_of(inside, &ops);
     board.bots[1] = Item { bot: ops.clone(), session: Some(inside.into()), kept: Some(inside.into()), n: 1, ..Item::default() };
     change_bots(&dir, |f| {
         f.bots[1] = ops;
@@ -260,6 +261,49 @@ fn a_boundary_keeps_both_a_brief_and_what_came_of_it_in() {
     }
     assert_eq!(shown_in(&dir, &cfg, None, None, false).unwrap().len(), 1, "the open one");
     assert!(shown_in(&dir, &cfg, None, Some("b-docs"), true).unwrap().is_empty());
+}
+
+/// Two bots inside a boundary whose members' sign-ins must qualify hand each other work and all
+/// that's said of it, by the server's word for the sign-ins, which is on the board: the command
+/// asks nobody itself.
+#[test]
+fn bots_inside_one_commercial_boundary_hand_each_other_everything() {
+    let (dir, mut board) = three("commercial");
+    let mut cfg = cfg();
+    cfg.boundaries.push(BoundaryCfg { name: "Northwind".into(), accounts: vec!["atlas".into()], require_commercial: true, ..Default::default() });
+    let refused = run(&dir, &board, &cfg, Some(LEAD), give("ops", "Rotate the key.", &[]), NOW).unwrap_err().to_string();
+    assert!(refused.contains("outside the boundary Northwind"), "not known to qualify: {refused}");
+    board.sign_ins = vec![crate::signin::SignIn { account: "atlas".into(), commercial: true, verified: true, ..Default::default() }];
+    let h = run(&dir, &board, &cfg, Some(LEAD), give("ops", "Rotate the key.", &[]), NOW).unwrap();
+    assert!(run(&dir, &board, &cfg, Some(OPS), back(&h.id, "The new key is k-1."), NOW).unwrap().back.unwrap().told);
+    assert!(sent_to(&dir, "b-lead")[0].text.contains("> The new key is k-1."));
+    let again = run(&dir, &board, &cfg, Some(LEAD), give("ops", "Rotate the other.", &[]), NOW).unwrap();
+    run(&dir, &board, &cfg, Some(LEAD), Do::Withdraw { id: again.id, reason: "It's retired.".into() }, NOW).unwrap();
+    assert!(sent_to(&dir, "b-ops")[2].text.contains("> It's retired."));
+}
+
+/// What you wrote a bot is kept as what's sent to it is, by where its sessions ran as well as by
+/// its account, and once it's gone nothing says where that was.
+#[test]
+fn what_you_handed_a_bot_is_kept_by_where_it_worked_and_once_its_gone() {
+    let (dir, board) = three("yours-kept");
+    let mut cfg = cfg();
+    cfg.boundaries.push(BoundaryCfg { name: "Northwind".into(), accounts: vec!["work".into()], ..Default::default() });
+    run(&dir, &board, &cfg, None, give("docs", "Write up the key rotation.", &[]), NOW).unwrap();
+    let outside = Reader { account: "atlas".into(), qualifies: false };
+    let cut = |cfg: &Config, reader: Option<&Reader>| shown_in(&dir, cfg, reader, None, true).unwrap()[0].cut;
+    // On Auto, it may have run anywhere: it's by where it did.
+    change_bots(&dir, |f| {
+        f.bots[2].account = String::new();
+        Ok(())
+    })
+    .unwrap();
+    assert!(!cut(&cfg, Some(&outside)));
+    schedules::change_runs_in(&dir, |r| r.of.entry("b-docs".into()).or_default().thread = Some("claude:work:docs".into())).unwrap();
+    assert!(cut(&cfg, Some(&outside)) && !cut(&cfg, None) && !cut(&cfg, Some(&Reader { account: "work".into(), qualifies: true })));
+    apply_op_in(&dir, Op::Remove { id: "b-docs".into(), with_schedules: false, shown: None }, None, Some(&board), &cfg, NOW).unwrap();
+    assert!(cut(&cfg, Some(&outside)) && !cut(&cfg, None));
+    assert!(!cut(&Config::default(), Some(&outside)), "with no boundary, there's nothing to keep");
 }
 
 /// Each is between two bots of one machine, so neither leaves it while one is open.
