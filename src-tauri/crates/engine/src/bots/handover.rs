@@ -244,12 +244,13 @@ fn given_words(from: &Bot, h: &HandOver) -> String {
     format!("{} hands you work{} ({}):\n\n{}\n\n{whose}{yours}\n\n{}", link(from), about_words(h), h.id, quoted(&h.brief), how_back(&h.id))
 }
 
-/// Whether bot `id` may read what a session on `account` says: where it runs now and wherever its
-/// next session may start.
+/// Whether `bot` may read what a session on `account` says: where it runs now and wherever its
+/// next session may start. Whether an account's sign-in qualifies is the board's word, which the
+/// server keeps: the command and a bot's tools run in processes of their own, which never asked.
 fn may_have(cfg: &Config, board: &Board, bot: &Bot, account: &str, now: i64) -> bool {
     let unlisted = Item { bot: bot.clone(), ..Item::default() };
     let item = board.bots.iter().find(|i| i.bot.id == bot.id).unwrap_or(&unlisted);
-    crate::helpers::bot_may_read(Some(cfg), board, item, account, |a| crate::helpers::qualifies(Some(cfg), a, now))
+    crate::helpers::bot_may_read(Some(cfg), board, item, account, |a| cfg.accounts.iter().find(|x| x.name == a).is_some_and(|x| crate::start::qualifies_on(Some(board), x, now)))
 }
 
 /// Takes `text` to bot `to` as Codealong's message, or, where `yours`, as what you sent it.
@@ -522,11 +523,17 @@ pub struct Shown {
 pub fn shown_in(support: &Path, cfg: &Config, reader: Option<&Reader>, of: Option<&str>, all: bool) -> Result<Vec<Shown>> {
     let bots = super::load_in(support)?;
     let handle = |id: &str| bots.bots.iter().find(|b| b.id == id).map(|b| format!("{PREFIX}{}", b.slug));
-    // Said by session `key`, or, with none, by you to the bot `to`, whose accounts say who reads it.
+    let runs = schedules::load_runs_in(support)?;
+    // Said by session `key`, or, with none, by you to the bot `to`: that's kept as what's sent to
+    // the bot is (`super::veil`), and from a reader outside any group once nothing says where a bot
+    // that's gone worked.
     let reads = |key: &str, to: &str| match (reader, boundary::account_of_key(key)) {
         (None, _) => true,
         (Some(_), Some(account)) => boundary::may_read(cfg, reader, account),
-        (Some(r), None) => bots.bots.iter().find(|b| b.id == to).is_none_or(|b| boundary::reads_for(cfg, &b.account, &r.account, r.qualifies)),
+        (Some(r), None) => match bots.bots.iter().find(|b| b.id == to) {
+            Some(b) => !super::kept_out(cfg, r, &super::saved_item(support, b, &runs)),
+            None => !boundary::any(cfg),
+        },
     };
     let mut out: Vec<Shown> = load_in(support)?
         .into_iter()
