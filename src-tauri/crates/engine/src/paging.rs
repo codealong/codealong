@@ -324,7 +324,7 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
 }
 
 /// Opens Queue in Codealong for iPhone, which lists every session that asks or has paged you.
-const QUEUE: &str = "codealong://queue";
+pub(crate) const QUEUE: &str = "codealong://queue";
 
 /// What a tap on a page or a notification opens in Codealong for iPhone, under `session_link`: the
 /// session `named`, or Queue where there's none to name, since a boundary keeps its key
@@ -346,7 +346,7 @@ pub(crate) fn may_name(cfg: &Config, board: &Board, s: &Session) -> bool {
 
 /// The link that opens a session in Codealong for iPhone, which reads the key verbatim, including
 /// its colons. None for a key a path can't hold as it is.
-fn link_to(key: &str) -> Option<String> {
+pub(crate) fn link_to(key: &str) -> Option<String> {
     key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c)).then(|| format!("codealong://session/{key}"))
 }
 

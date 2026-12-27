@@ -490,8 +490,12 @@ fn set_notifications(doc: &mut toml_edit::DocumentMut, cfg: &super::Notification
     if *cfg == super::NotificationsCfg::default() && doc.get("notifications").is_none() {
         return;
     }
-    ensure_table(doc, "notifications", "# Notifications on your phone, through the service [paging] names. asks_you: a session asks you something.\n");
-    set_value(&mut doc["notifications"]["asks_you"], toml_edit::Value::from(cfg.asks_you));
+    ensure_table(doc, "notifications", "# Notifications on your phone. asks_you: a session asks you something. through: \"paging\", the service [paging] names, or \"codealong\", Codealong for iPhone.\n");
+    let t = &mut doc["notifications"];
+    set_value(&mut t["asks_you"], toml_edit::Value::from(cfg.asks_you));
+    if cfg.through != super::NotifyThrough::default() || t.get("through").is_some() {
+        set_value(&mut t["through"], toml_edit::Value::from(cfg.through.as_str()));
+    }
 }
 
 /// `text` with every setting set to `cfg`'s, each in its place; tables the file doesn't have

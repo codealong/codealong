@@ -14,6 +14,30 @@ pub struct Session {
     pub key: String,
 }
 
+/// `notify-me`: where Apple's push service takes what a machine tells the phone that asks.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NotifyMe {
+    /// The app's token there, as hex; empty when the phone takes no notifications (any more).
+    pub token: String,
+    /// The app's ID, which a push names as its topic.
+    pub app: String,
+    /// The Apple developer team the app is signed by, which the key a push goes under is of too.
+    pub team: String,
+    /// The app is signed for development, so its token is for Apple's sandbox servers.
+    pub sandbox: bool,
+    /// 32 random bytes as hex, which the phone made for this machine alone: what a notification
+    /// says is sealed with them (`super::Notice`).
+    pub seal: String,
+}
+
+/// Without the token or the key, so that neither ends up in a log.
+impl std::fmt::Debug for NotifyMe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotifyMe").field("on", &!self.token.is_empty()).field("app", &self.app).field("team", &self.team).field("sandbox", &self.sandbox).finish_non_exhaustive()
+    }
+}
+
 /// `session-page`: the newest page without `before`, else the one before that cursor.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

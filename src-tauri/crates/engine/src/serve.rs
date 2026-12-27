@@ -273,7 +273,7 @@ pub fn start() -> Result<Ctx, String> {
     let cut_by_us = continuer.clone();
     let reviewer = Arc::new(Mutex::new(autoreview::Reviewer::load()));
     let reviews = reviewer.clone();
-    let supervisor = Mutex::new(build_supervisor(continuer, reviewer));
+    let supervisor = Mutex::new(build_supervisor(continuer, reviewer, peers.clone()));
     let sup_engine = engine_slot.clone();
     // Orchestrators from before they woke a bot become what one is now, before the engine reads the
     // schedules and the bots (orchestrate.rs `adopt`).
@@ -1273,7 +1273,7 @@ fn stop_it(s: &Status, asked: Request) {
     }
 }
 
-fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<Mutex<autoreview::Reviewer>>) -> automate::Supervisor {
+fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<Mutex<autoreview::Reviewer>>, peers: peers::Peers) -> automate::Supervisor {
     let mut supervisor = automate::Supervisor::new();
     supervisor.add(LimitsAutomation(limits::Mover::default()));
     supervisor.add(crate::expiring::ExpiringAutomation::default());
@@ -1281,7 +1281,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(ReconnectAutomation(continuer));
     supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));
     supervisor.add(HelpersAutomation(Arc::new(Mutex::new(helpers::Reporter::new()))));
-    supervisor.add(crate::asknotify::AskNotifyAutomation::default());
+    supervisor.add(crate::asknotify::AskNotifyAutomation::new(peers));
     supervisor.add(VoiceAutomation(Arc::new(Mutex::new(crate::bots::voice::Voice::default()))));
     supervisor.add(AutoreviewAutomation(reviewer));
     supervisor.add(AgentDoneAutomation(None));
@@ -2286,7 +2286,7 @@ mod tests {
     fn supervisor_registers_agentdone_agentmove_and_outbox_independently() {
         let continuer = Arc::new(Mutex::new(reconnect::Continuer::default()));
         let reviewer = Arc::new(Mutex::new(autoreview::Reviewer::default()));
-        let supervisor = build_supervisor(continuer, reviewer);
+        let supervisor = build_supervisor(continuer, reviewer, peers::Peers::for_tests());
         let names = supervisor.names();
         for expected in ["agentdone", "agentmove", "outbox"] {
             assert!(names.contains(&expected), "missing {expected} in {names:?}");

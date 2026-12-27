@@ -1802,8 +1802,9 @@ mod tests {
     #[test]
     fn every_request_a_device_can_make_is_answered_here() {
         for (name, _) in api::REQUESTS {
-            // peers.rs keeps the list of replies to stream on the connection itself.
-            if name == api::SESSION_WATCH {
+            // peers.rs keeps the list of replies to stream on the connection itself, and where a
+            // phone takes notifications with its link.
+            if name == api::SESSION_WATCH || name == api::NOTIFY_ME {
                 continue;
             }
             assert!(find(name).is_some_and(|r| r.only_here.is_none()), "nothing answers {name}");

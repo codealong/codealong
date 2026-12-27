@@ -149,16 +149,39 @@ pub struct PagingCfg {
     pub session_link: bool,
 }
 
-/// What reaches your phone as an ordinary notification, by the service `[paging]` names and saying
-/// only what that lets it (the engine's asknotify.rs). A table of its own rather than a key of
-/// `[paging]`, which turns down one it doesn't know: a build from before it would read no settings
-/// at all.
+/// The way an ordinary notification goes to your phone. Pages don't go by it: they're
+/// `[paging]`'s alone.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum NotifyThrough {
+    /// The service `[paging]` names, while it's on, saying only what that lets it.
+    #[default]
+    Paging,
+    /// Codealong for iPhone, on each phone linked with this machine that takes them (the engine's
+    /// phonepush.rs), whatever `[paging]` says.
+    Codealong,
+}
+
+impl NotifyThrough {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Paging => "paging",
+            Self::Codealong => "codealong",
+        }
+    }
+}
+
+/// What reaches your phone as an ordinary notification (the engine's asknotify.rs), and the way it
+/// goes. A table of its own rather than keys of `[paging]`, which turns down one it doesn't know: a
+/// build from before it would read no settings at all.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct NotificationsCfg {
     /// A session asks you something.
     pub asks_you: bool,
+    pub through: NotifyThrough,
 }
 
 impl Default for Config {
@@ -1463,7 +1486,7 @@ mod tests {
                 }],
             },
             paging: Some(PagingCfg { enabled: true, provider: PagingProvider::Bark, allow: vec!["bot:nightly".into()], include_note: false, session_link: true }),
-            notifications: NotificationsCfg { asks_you: true },
+            notifications: NotificationsCfg { asks_you: true, through: NotifyThrough::Codealong },
             sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move, env: BTreeMap::from([("GOMAXPROCS".into(), "2".into())]) },
             reviews: ReviewsCfg { auto: true, account: "claude".into(), model: "opus".into(), effort: String::new(), other_harness: true, drafts: true, prompt: "Start two subagents.\nThen combine their findings.".into(), start: ReviewStart::Codealong, post: ReviewPost::None, submit: ReviewSubmit::Approve, auto_approve: false, reviewers: Vec::new(), verify: true, verify_account: String::new(), verify_model: String::new(), own: OwnReviewsCfg::default(), team_instructions: String::new(), never_submit: Vec::new() },
             pull_requests: PullRequestsCfg { nudge_by_default: true, nudge_about: NudgeAbout::FeedbackAndChecks, triage_nudges: true, nudge_bots: Vec::new(), rerequest_after_fixes: false, reviews_first: true },

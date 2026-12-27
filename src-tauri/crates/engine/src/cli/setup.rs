@@ -34,6 +34,14 @@ pub(super) enum ConfigCmd {
         #[arg(long)]
         device: String,
     },
+    /// Save your Apple push key in your own terminal, for notifications through Codealong for iPhone. FILE is the key as Apple gave it once, AuthKey_<ID>.p8, from Keys in your Apple developer account: one for Apple Push Notifications service, on the team that signed the app, for the Sandbox environment when you build the app yourself. It goes in the OS secret store, and nothing is sent. Run it on each machine that should tell your phone, then set [notifications] asks_you = true and through = "codealong" in config.toml.
+    Apns {
+        /// The key's file, which this leaves where it is.
+        file: String,
+        /// The key's ID, when the file isn't named AuthKey_<ID>.p8 any more.
+        #[arg(long, value_name = "ID")]
+        key_id: Option<String>,
+    },
     /// Whether a config.toml parses and passes the app's checks: the live one, or FILE. With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree has them; they go for the team once merged into the branch its pull requests merge into).
     Check {
         file: Option<String>,
@@ -270,6 +278,11 @@ pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
             let user = term.read_secure_line()?;
             crate::paging::setup_pushover(&token, &user, &device)?;
             paging_saved("Pushover device verified and keys saved. Set provider = \"pushover\" and choose who can page you in [paging] in config.toml.", json)
+        }
+        ConfigCmd::Apns { file, key_id } => {
+            paging_terminal()?;
+            let id = crate::phonepush::setup(&expand(&file), key_id.as_deref())?;
+            paging_saved(&format!("Apple push key {id} saved in the OS secret store. Set asks_you = true and through = \"codealong\" under [notifications] in config.toml, and turn on Notifications in Codealong on your phone, under Macs. Apple gives a key's file once: keep it somewhere safe for your other machines, or delete it."), json)
         }
         ConfigCmd::Show => {
             let out = config_view();

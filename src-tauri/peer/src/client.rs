@@ -155,6 +155,9 @@ struct State {
     lent: Vec<Lent>,
     /// Where each of them stands, as its Mac last said, by device key, then the listening's id.
     listenings: HashMap<String, HashMap<String, Listening>>,
+    /// What each Mac last answered on being told where this device takes notifications
+    /// (`Client::notices`), by device key, while it's connected.
+    notices: HashMap<String, api::NotifyStands>,
     cache_dirty: bool,
 }
 
@@ -236,6 +239,10 @@ impl EarAsk {
 
 /// This device's ear: does what the Mac, by its key, asks of it, or says why not.
 type Hear = dyn Fn(&str, EarAsk) -> std::result::Result<(), String> + Send + Sync;
+
+/// Where this device takes what the Mac, by its key, tells it (`api::NOTIFY_ME`): with no token when
+/// it takes nothing any more, and none when there's nothing to say, as before you turned it on.
+type NoticesAt = dyn Fn(&str) -> Option<params::NotifyMe> + Send + Sync;
 
 /// High-water mark for a closed or stopped side conversation, by id. Compares the server's
 /// monotonic `rev` when non-zero so stopping or unqueueing (which shrinks `turns`) never causes a
@@ -369,6 +376,10 @@ struct Inner {
     sending_image: std::sync::Mutex<()>,
     /// This device's ear, once its app hands it one (`Client::hears`).
     ear: std::sync::OnceLock<Box<Hear>>,
+    /// Where it takes notifications, once its app says how to ask (`Client::notices_at`).
+    notices_at: std::sync::OnceLock<Box<NoticesAt>>,
+    /// Held from asking that until the Mac has answered, so the last a Mac is told is how it is.
+    telling_notices: std::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -381,7 +392,7 @@ impl Client {
     pub fn new(dir: PathBuf, secret: SecretKey, name: String, app: String, kind: &str, on_change: Box<dyn Fn() + Send + Sync>) -> Client {
         let key = secret.public();
         let st = State { linked: load_linked(&dir), replicas: load_cache(&dir), ..Default::default() };
-        Client(Arc::new(Inner { hex: proto::key_hex(&key), key, secret, name, app, kind: kind.to_string(), dir, on_change, st: Mutex::new(st), gen: AtomicU64::new(0), ids: AtomicU64::new(1), iroh: Mutex::new(None), sending_image: std::sync::Mutex::new(()), ear: std::sync::OnceLock::new() }))
+        Client(Arc::new(Inner { hex: proto::key_hex(&key), key, secret, name, app, kind: kind.to_string(), dir, on_change, st: Mutex::new(st), gen: AtomicU64::new(0), ids: AtomicU64::new(1), iroh: Mutex::new(None), sending_image: std::sync::Mutex::new(()), ear: std::sync::OnceLock::new(), notices_at: std::sync::OnceLock::new(), telling_notices: std::sync::Mutex::new(()) }))
     }
 
     /// Hands this device's ear to the listenings of its Macs' sessions it asks for (`listen`), and
@@ -432,6 +443,33 @@ impl Client {
         let hex = self.linked_key(device)?;
         self.0.lock().lent.retain(|l| l.device != hex || if listening.is_empty() { l.session != key } else { l.listening != listening });
         self.ask(device, api::SESSION_LISTEN, json!({ "key": key, "on": false, "ask": {}, "listening": listening }), ACT_WAIT)
+    }
+
+    /// Has the Macs tell this device what asks you something there (`api::NOTIFY_ME`): each that can
+    /// is told where as it connects, from then, by asking `at`, on a thread of its own.
+    pub fn notices_at(&self, at: impl Fn(&str) -> Option<params::NotifyMe> + Send + Sync + 'static) {
+        let _ = self.0.notices_at.set(Box::new(at));
+    }
+
+    /// Tells every Mac connected now again, what `notices_at` answers having changed: another token,
+    /// or notifications turned on or off here.
+    pub fn notices_changed(&self) {
+        let here: Vec<String> = self.0.lock().conns.iter().filter(|(_, c)| c.linked_there).map(|(k, _)| k.clone()).collect();
+        for key in here {
+            tell_notices(&self.0, key);
+        }
+    }
+
+    /// Whether `device` said as it connected that it can tell this one what asks you something there
+    /// (`proto::PHONE_NOTICES`): not while it's away.
+    pub fn gives_notices(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_NOTICES))
+    }
+
+    /// Whether `device` tells this one what asks you something there, as it answered on this
+    /// connection: none while it hasn't been told where, or is from before it could be.
+    pub fn notices(&self, device: &str) -> Option<api::NotifyStands> {
+        self.0.lock().notices.iter().find(|(key, _)| *key == device || short_of(key) == device).map(|(_, s)| s.clone())
     }
 
     /// The device key of `device`, a linked one's or its short id.
@@ -535,6 +573,7 @@ impl Client {
             st.cache_dirty = true;
             // One that ends meanwhile says so to nobody.
             st.listenings.clear();
+            st.notices.clear();
             st.conns.drain().map(|(_, c)| c.close).collect()
         };
         for close in closes {
@@ -1241,6 +1280,7 @@ impl Inner {
         st.sides.remove(key);
         st.lent.retain(|l| l.device != key);
         st.listenings.remove(key);
+        st.notices.remove(key);
         save_linked(&self.dir, &st.linked);
         st.cache_dirty = true;
     }
@@ -1428,6 +1468,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
         // this device can tell.
         st.streams.remove(&hex);
         st.listenings.remove(&hex);
+        st.notices.remove(&hex);
     }
     drop(st);
     inner.changed();
@@ -1468,6 +1509,31 @@ fn answer(inner: &Arc<Inner>, st: &mut State, key: &str, tx: &Sender<Msg>, id: u
     });
 }
 
+/// Tells the Mac, by its key, where this device takes notifications, if it can be told and there's
+/// anything to say. On a thread of its own: the one that reads from that Mac reads its answer too.
+fn tell_notices(inner: &Arc<Inner>, key: String) {
+    let knows = inner.lock().conns.get(&key).is_some_and(|c| c.knows.iter().any(|k| k == proto::PHONE_NOTICES));
+    if !knows || inner.notices_at.get().is_none() {
+        return;
+    }
+    let client = Client(inner.clone());
+    std::thread::spawn(move || {
+        let one = client.0.telling_notices.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(at) = client.0.notices_at.get().and_then(|at| at(&key)) else { return };
+        let on = !at.token.is_empty();
+        // Not taken, it's told again as it next connects, or once something changes here.
+        let stands = client.ask(&key, api::NOTIFY_ME, of(at), READ_WAIT).and_then(read::<api::NotifyStands>).ok();
+        drop(one);
+        let mut st = client.0.lock();
+        match stands.filter(|_| on && st.conns.contains_key(&key)) {
+            Some(stands) => st.notices.insert(key, stands),
+            None => st.notices.remove(&key),
+        };
+        drop(st);
+        client.0.changed();
+    });
+}
+
 fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg) {
     let mut st = inner.lock();
     // A connection that was replaced or closed is on its way out: it's owed nothing.
@@ -1499,6 +1565,11 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         Msg::Standing { linked } => {
             if let Some(c) = st.conns.get_mut(key) {
                 c.linked_there = linked;
+            }
+            if linked && st.linked.iter().any(|l| l.key == key) {
+                drop(st);
+                tell_notices(inner, key.to_string());
+                return inner.changed();
             }
         }
         Msg::LinkAsk { .. } => {
@@ -1607,7 +1678,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::PHONE_NOTICES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1758,6 +1829,57 @@ mod tests {
     }
 
     #[test]
+    fn each_mac_is_told_where_this_device_takes_notifications_as_it_connects_and_as_that_changes() {
+        let dir = crate::fixtures::scratch("notices-at");
+        let [mini, old] = [0; 2].map(|_| proto::key_hex(&SecretKey::generate().public()));
+        save_linked(&dir, &[&mini, &old].map(|key| Linked { key: key.clone(), name: "Mini".into(), linked_at: 1 }));
+        let client = Client::new(dir.to_path_buf(), SecretKey::generate(), "Phone".into(), "1".into(), proto::PHONE, Box::new(|| {}));
+        let (tx, rx) = channel();
+        let connect = |key: &str, knows: &str| {
+            client.0.lock().conns.insert(key.into(), Conn { serial: 1, knows: vec![knows.into()], tx: tx.clone(), close: Arc::new(|| {}), name: "Mini".into(), app: "1".into(), linked_there: false, since: 1 });
+            handle(&client.0, key, 1, &tx, Msg::Standing { linked: true });
+        };
+        // What the Mac is asked next, answered as `why` says.
+        let told = |why: Option<&str>| {
+            let Ok(Msg::Req { id, method, params }) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("it wasn't told") };
+            assert_eq!(method, api::NOTIFY_ME);
+            handle(&client.0, &mini, 1, &tx, Msg::Res { id, ok: true, result: Some(of(api::NotifyStands { why: why.map(String::from) })), error: None });
+            serde_json::from_value::<params::NotifyMe>(params).unwrap()
+        };
+        let until = |stands: Option<api::NotifyStands>| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while client.notices(&mini[..10]) != stands {
+                assert!(Instant::now() < end, "{:?}", client.notices(&mini));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+
+        // Before its app says how to ask, and to a Mac from before it, nothing's said.
+        connect(&mini, proto::PHONE_NOTICES);
+        let token = Arc::new(Mutex::new(Some("a1".to_string())));
+        let now = token.clone();
+        client.notices_at(move |mac| now.lock().unwrap().clone().map(|token| params::NotifyMe { token, seal: mac.into(), ..Default::default() }));
+        connect(&old, proto::BOTS);
+        client.notices_changed();
+        assert_eq!(told(Some("No key.")), params::NotifyMe { token: "a1".into(), seal: mini.clone(), ..Default::default() }, "each by its own key");
+        until(Some(api::NotifyStands { why: Some("No key.".into()) }));
+        assert!(client.gives_notices(&mini) && !client.gives_notices(&old));
+
+        // As it connects again, and once that's changed here.
+        connect(&mini, proto::PHONE_NOTICES);
+        assert_eq!(told(None).token, "a1");
+        until(Some(api::NotifyStands { why: None }));
+        *token.lock().unwrap() = Some(String::new());
+        client.notices_changed();
+        assert_eq!(told(None).token, "", "it takes none any more");
+        until(None);
+        // With nothing to say yet, it says nothing.
+        *token.lock().unwrap() = None;
+        client.notices_changed();
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
     fn a_side_conversation_told_of_late_is_left_as_it_is_now() {
         let side = |answers: &[&str]| api::Side { id: "7-1".into(), key: "k".into(), turns: answers.iter().map(|a| api::SideTurn { question: "Why?".into(), answer: (*a).into(), ..Default::default() }).collect(), running: true, ..Default::default() };
         let mut sides = Sides::default();
@@ -1836,6 +1958,7 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
         assert!(!knows.iter().any(|k| k == proto::MAC_ACCEPT_ALL));
         assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS || k == proto::MAC_CALLS), "a phone can't be called");
+        assert!(!knows.iter().any(|k| k == proto::PHONE_NOTICES), "nor told where another takes notifications");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(proto::KNOWS.contains(&proto::MAC_ACCEPT_ALL));
         assert!(proto::KNOWS.contains(&proto::PHONE_CALLS));

@@ -1465,6 +1465,8 @@ mod tests {
         assert!(Cli::try_parse_from(["codealong", "config", "bark"]).is_ok());
         assert!(Cli::try_parse_from(["codealong", "config", "bark", "--server", "https://bark.example.com"]).is_ok());
         assert!(Cli::try_parse_from(["codealong", "config", "bark", "--key", "abc"]).is_err());
+        assert!(Cli::try_parse_from(["codealong", "config", "apns", "AuthKey_ABC123DEFG.p8"]).is_ok());
+        assert!(Cli::try_parse_from(["codealong", "config", "apns"]).is_err());
         assert!(page(&["me", "--provider", "bark"]).is_err());
         assert!(Cli::try_parse_from(["codealong", "config", "pushover", "--device", "phone"]).is_ok());
         assert!(Cli::try_parse_from(["codealong", "config", "pushover", "--device", "phone", "--token", "abc"]).is_err());

@@ -90,7 +90,13 @@ links take one-time codes, and each Mac's remote control switch and devices.log 
 
 ## Notifications
 
-Without a server the phone only knows while it's open, so v1 has none. Later, either each Mac
+Without a server the phone only knows while it's open, so v1 had none. There are two ways: each Mac
 sends pushes with your own APNs key (fine for your own builds, not for other people's), or a
 small relay holds Codealong's key and passes along end-to-end encrypted messages (works for
 everyone, but it's the one server devices.md chose not to have).
+
+2026-12-27: the first, for a session that asks you something (docs/guide.md, *A notification when a
+session asks you something*; the engine's phonepush.rs). The phone says where it takes them as it
+connects (`api::NOTIFY_ME`), and what they say is sealed for it already, so a relay would only take
+the place of the request to Apple. Pages stay with Bark and Pushover: an app needs Apple's leave for
+critical alerts.

@@ -47,10 +47,12 @@ mod answer;
 mod dashboards;
 mod kept;
 mod personal;
+mod phones;
 mod replication;
 mod terms;
 mod view;
 pub use kept::Talk;
+pub(crate) use phones::Phone;
 pub use view::{AskView, CutOff, DeviceFound, DeviceView, DevicesView, FoundView, MeView, DeviceScreen, ProjectThere, COLORS};
 use view::{caught_up, color_of, project_here, repos_here, short_of};
 #[cfg(test)]
@@ -146,6 +148,9 @@ pub struct Linked {
     /// (`DeviceScreen`) still opens from here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailnet: Option<IpAddr>,
+    /// Where a phone takes this machine's notifications (phones.rs); none when it takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<codealong_peer::api::params::NotifyMe>,
 }
 
 impl Linked {
@@ -1154,7 +1159,7 @@ impl Inner {
                 Via::Test => "test",
             };
             let kind = st.conns.get(key).and_then(|c| c.kind.clone());
-            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind, tailnet: st.conns.get(key).and_then(Conn::tailnet) };
+            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind, tailnet: st.conns.get(key).and_then(Conn::tailnet), notify: None };
             if let Err(e) = self.change_linked(st, |linked| linked.push(device)) {
                 st.view_dirty = true;
                 return Err(e);
@@ -2012,7 +2017,7 @@ mod tests {
         let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| **k != peerproto::BOT_SETTINGS).map(|k| k.to_string()).collect();
         {
             let mut st = peers.0.lock();
-            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None });
+            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None });
             st.conns.insert(key.clone(), Conn {
                 serial: 1, dialed: false, via: Via::Test, peer_user: None, addr: None,
                 tx: Out::new(tx, Closer::new(Arc::new(|| {}))), close: Closer::new(Arc::new(|| {})),
@@ -2358,6 +2363,63 @@ mod tests {
         phone.unlink(&d.key).unwrap();
         until("the Mac to forget the phone", || mac.peers.view().phones.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Where your phone takes notifications is kept with its link, told on each connection and as it
+    /// changes, and goes with the link, from either side.
+    #[test]
+    fn a_phone_says_where_it_takes_notifications_until_its_unlinked() {
+        use codealong_peer::api::{params::NotifyMe, NotifyStands};
+        let mac = device("Mini", vec![]);
+        *mac.peers.0.test_config.lock().unwrap() = Some(Ok(Arc::default()));
+        let secret = "00112233445566778899".to_string();
+        mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mac.peers.0.me.get().unwrap().key, secret }.encode();
+        let phone = codealong_peer::client::Client::new(mac.dir.with_extension("phone"), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+        let at = NotifyMe { token: "c0ffee".into(), app: "dev.example.app".into(), team: "ATLAS12345".into(), sandbox: true, seal: "0f".repeat(32) };
+        let says = Arc::new(Mutex::new(at.clone()));
+        let now = says.clone();
+        phone.notices_at(move |_| Some(now.lock().unwrap().clone()));
+        assert_eq!(phone.link_wire(&code, reconnect(&mac)).unwrap(), "Mini");
+        let kept = || mac.peers.phones_notified().into_iter().map(|p| (p.name, p.at)).collect::<Vec<_>>();
+        until("the Mac to keep it", || kept() == [("iPhone".to_string(), at.clone())]);
+        assert_eq!(load_linked(&mac.dir)[0].notify.as_ref(), Some(&at), "for the next launch too");
+        // This Mac isn't set to tell it anything, which the phone hears.
+        until("why it's told nothing", || phone.notices(&key_of(&mac)).is_some_and(|s: NotifyStands| s.why.is_some_and(|w| w.contains("through = \"codealong\""))));
+
+        // Another token takes its place; Apple having let go of the first says nothing of this one.
+        let first = mac.peers.phones_notified().remove(0);
+        *says.lock().unwrap() = NotifyMe { token: "beef".into(), ..at.clone() };
+        phone.notices_changed();
+        until("the new token", || kept().first().is_some_and(|(_, at)| at.token == "beef"));
+        mac.peers.notify_no_more(&first);
+        assert_eq!(kept().len(), 1);
+        mac.peers.notify_no_more(&mac.peers.phones_notified().remove(0));
+        assert!(kept().is_empty() && mac.peers.0.lock().linked.len() == 1, "it's linked still");
+
+        // Said again, then turned off there.
+        phone.notices_changed();
+        until("it again", || kept().len() == 1);
+        *says.lock().unwrap() = NotifyMe::default();
+        phone.notices_changed();
+        until("it to take none", || kept().is_empty());
+
+        *says.lock().unwrap() = at.clone();
+        phone.notices_changed();
+        until("it once more", || kept().len() == 1);
+        phone.unlink(&key_of(&mac)).unwrap();
+        until("the link to go, and that with it", || mac.peers.0.lock().linked.is_empty() && kept().is_empty());
+
+        // Nothing that isn't what it says goes into a request to Apple, and no Mac is told this way.
+        let ask = |watching, at: NotifyMe| mac.peers.0.notify_me("none", watching, serde_json::to_value(at).unwrap());
+        for wrong in [NotifyMe { token: "../x".into(), ..at.clone() }, NotifyMe { app: "a\nb".into(), ..at.clone() }, NotifyMe { team: "me".into(), ..at.clone() }, NotifyMe { seal: "0f".into(), ..at.clone() }] {
+            assert!(ask(true, wrong).is_err());
+        }
+        assert!(ask(true, at.clone()).is_ok() && ask(false, at).unwrap_err().contains("Only your linked phone"));
+        // Nor is one told anything by a machine whose [devices] is turned off.
+        assert_eq!(mac.peers.short().as_deref(), Some(short_of(&key_of(&mac))));
+        mac.peers.configure(&DevicesCfg::default());
+        assert_eq!(mac.peers.short(), None);
     }
 
     /// A phone's requests are yours (actions.rs `From::Phone`): it can run a command for a
@@ -3923,7 +3985,7 @@ mod tests {
 
     #[test]
     fn devices_have_a_color_their_key_picks_until_you_choose() {
-        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None, tailnet: None };
+        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None, tailnet: None, notify: None };
         // The same key picks the same color everywhere, never red or gray.
         assert_eq!(color_of(&l("00ab", None)), "purple");
         assert_eq!(color_of(&l("01ab", None)), "teal");
@@ -4189,7 +4251,7 @@ mod tests {
             old_lane.repo_slug = Some("acme/app".into());
             old_lane.project = "OldProject".into();
             let mut st = a.peers.0.lock();
-            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None, tailnet: None });
+            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None, tailnet: None, notify: None });
             st.replicas.insert(
                 old_key.clone(),
                 Cached { last_seen: 10, fed_at: 10, replica: Replica { lanes: vec![old_lane], archived_on_demand: false, ..Replica::default() }, ..Default::default() },
@@ -4569,7 +4631,7 @@ mod tests {
         {
             let mut st = State::default();
             let dev_key = "mac-reconn".to_string();
-            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None });
+            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None });
             let (tx, rx) = sync_channel::<Going>(4);
             let modern_knows: Vec<String> = peerproto::KNOWS.into_iter().map(String::from).collect();
             st.conns.insert(

@@ -37,6 +37,7 @@ use serde_json::{json, Map, Value};
 use crate::config::Config;
 use crate::jev::Feature;
 use crate::model::{Lane, Session};
+use crate::open_http::Http;
 
 /// The providers config.toml's `provider` takes, as their adapters name them.
 pub const PROVIDERS: [&str; 3] = ["typesafe", "openai", "gemini"];
@@ -628,49 +629,19 @@ pub fn worker(done: impl Fn(String, std::result::Result<Value, String>) + Send +
 
 /* ---- The request ---- */
 
-/// Requests go from a runtime of their own over connections kept open between them, so one
-/// asked soon after another skips connecting: Gemini's first byte came 30 to 40 ms after a
-/// request on a connection already open, and 100 to 160 ms after one on a new connection, most of
-/// that TLS (2026-12-17). HTTP/1.1, so the two copies of a quick panel request (`first_of_two`)
-/// go on connections of their own, as they did when they were measured. The key and the body
-/// never leave the process.
-struct Http {
-    runtime: tokio::runtime::Runtime,
-    client: reqwest::Client,
-}
-
 /// How long a connection is kept with nothing sent on it.
 const KEEP_OPEN: Duration = Duration::from_secs(5 * 60);
 
-/// The runtime and client every request goes through, made with the first.
+/// What every request goes through, made with the first, over connections kept open (open_http.rs):
+/// Gemini's first byte came 30 to 40 ms after a request on a connection already open, and 100 to
+/// 160 ms after one on a new connection, most of that TLS (2026-12-17). HTTP/1.1, so the two copies
+/// of a quick panel request (`first_of_two`) go on connections of their own, as they did when they
+/// were measured.
 fn http() -> Result<&'static Http> {
     static HTTP: std::sync::OnceLock<std::result::Result<Http, String>> = std::sync::OnceLock::new();
-    HTTP.get_or_init(|| {
-        // reqwest's rustls comes without a crypto provider here, and iroh names its own wherever
-        // it connects: iroh's (ring, with post-quantum key exchange) is the process's, unless
-        // something installed another first.
-        let _ = std::sync::Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("decisions-http")
-            // What it carries is mostly what a person waits on: the quick panel's answer.
-            .on_thread_start(crate::os::system::user_initiated_thread)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let client = reqwest::Client::builder()
-            .http1_only()
-            // As curl without `-L`: a redirect is the provider's answer, never followed, so the
-            // key and the text go only to its endpoint.
-            .redirect(reqwest::redirect::Policy::none())
-            .pool_idle_timeout(KEEP_OPEN)
-            .user_agent(format!("codealong/{}", crate::APP_VERSION))
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Http { runtime, client })
-    })
-    .as_ref()
-    .map_err(|e| anyhow!("Couldn't set up requests to decision models: {e}"))
+    HTTP.get_or_init(|| Http::start("decisions-http", |c| c.http1_only().pool_idle_timeout(KEEP_OPEN)))
+        .as_ref()
+        .map_err(|e| anyhow!("Couldn't set up requests to decision models: {e}"))
 }
 
 /// Sends a request: the HTTP status and the reply. Images take longer to send, so they get
@@ -691,23 +662,7 @@ fn headers_of(a: &dyn Adapter, key: &str, images: bool) -> Vec<(String, String)>
 /// POSTs a JSON body to `url` over a connection kept open (`http`): the status and the reply,
 /// or why there's none.
 fn send(url: &str, headers: Vec<(String, String)>, body: String, timeout: Duration) -> std::result::Result<(String, String), String> {
-    let http = http().map_err(|e| e.to_string())?;
-    let mut request = http.client.post(url).timeout(timeout).header("Content-Type", "application/json").header("Accept", "application/json").body(body);
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    let (tx, rx) = channel();
-    // Waited for on a channel, not with `block_on`, so it can be asked from any thread, one of
-    // another runtime's too.
-    http.runtime.spawn(async move {
-        let reply = async {
-            let r = request.send().await?;
-            let status = r.status().as_u16().to_string();
-            Ok::<_, reqwest::Error>((status, r.text().await?))
-        };
-        let _ = tx.send(reply.await.map_err(|e| format!("{:#}", anyhow::Error::from(e))));
-    });
-    rx.recv().map_err(|_| "the request ended without a reply".to_string())?
+    http().map_err(|e| e.to_string())?.post(url, headers, body, timeout)
 }
 
 /// Sends a request as two copies at once (`send`, each on a thread of its own) and gives back

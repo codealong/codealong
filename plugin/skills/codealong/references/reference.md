@@ -6900,6 +6900,14 @@ Commands:
             "pushover" (the default), enabled = true and allow = ["<full session key>",
             "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note
             and session_link are off by default
+  apns      Save your Apple push key in your own terminal, for notifications through
+            Codealong for iPhone. FILE is the key as Apple gave it once,
+            AuthKey_<ID>.p8, from Keys in your Apple developer account: one for Apple
+            Push Notifications service, on the team that signed the app, for the Sandbox
+            environment when you build the app yourself. It goes in the OS secret store,
+            and nothing is sent. Run it on each machine that should tell your phone,
+            then set [notifications] asks_you = true and through = "codealong" in
+            config.toml
   check     Whether a config.toml parses and passes the app's checks: the live one, or
             FILE. With --repo, a repo's team settings instead (.codealong/config.toml,
             as FOLDER's working tree has them; they go for the team once merged into the
@@ -6989,6 +6997,39 @@ Options:
 
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong config apns
+
+```
+Save your Apple push key in your own terminal, for notifications through Codealong for
+iPhone. FILE is the key as Apple gave it once, AuthKey_<ID>.p8, from Keys in your Apple
+developer account: one for Apple Push Notifications service, on the team that signed the
+app, for the Sandbox environment when you build the app yourself. It goes in the OS
+secret store, and nothing is sent. Run it on each machine that should tell your phone,
+then set [notifications] asks_you = true and through = "codealong" in config.toml
+
+Usage: codealong config apns [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The key's file, which this leaves where it is
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --key-id <ID>
+          The key's ID, when the file isn't named AuthKey_<ID>.p8 any more
 
       --table
           Tables, even when piped
