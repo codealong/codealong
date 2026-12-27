@@ -8,6 +8,7 @@ paths:
   - "src-tauri/crates/engine/src/meetings.rs"
   - "src-tauri/src/dictation.rs"
   - "src-tauri/crates/engine/src/call.rs"
+  - "src-tauri/crates/engine/src/call/**"
   - "src-tauri/crates/engine/src/harness/voices.rs"
   - "src-tauri/crates/engine/src/codex/voice.rs"
   - "src-tauri/src/call.rs"
@@ -172,6 +173,9 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   held one with OpenAI's voice from this Mac, connected 0.25 s after the answer and with no packet
   lost of 1,253 in 25 s. The provider's end is `ice-lite`, on UDP 3478 (and TCP 443, unused). WebKit
   in an iOS app wasn't tried: reports of its microphone behind a locked screen contradict each other.
+- A call to a session on another Mac is that Mac's, as a phone's is: it dials with its own Codex account
+  on the offer it's handed, and the provider answers whoever's offer that was, so the two needn't be on
+  one network. The Mac you're at keeps asking it how the call stands (call/far.rs).
 - What others offer (their docs, 2026-12-25), none of it open to another app: the Claude app calls
   one of its sessions (cloud ones on a phone), and Antigravity's voice mode is for the conversation
   it was started in. No link was found that starts any of them, Codex's among them.

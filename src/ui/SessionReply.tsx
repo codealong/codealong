@@ -44,7 +44,7 @@ import { SlashList, type SlashOption } from './SlashList';
 import { chordedReply, SuggestedReplies, type Denies, type PickHow } from './SuggestedReplies';
 import { useLatest } from '../latest';
 import { enterEndsTalk } from '../talk';
-import { canCall, REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
+import { callee, REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
 import type { MoveFollow } from '../handoff';
 import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
@@ -1093,7 +1093,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                 onDone={() => box.current?.focus()}
               />
             )}
-            <VoiceButtons box={box} who={!onlyAside && canCall(s) ? s.key : null} onFailed={(text) => setNote({ text, error: true })} />
+            <VoiceButtons box={box} who={onlyAside ? null : callee(s)} onFailed={(text) => setNote({ text, error: true })} />
             <SendButton
               stopButton={!!stopButton}
               stopping={stopping}

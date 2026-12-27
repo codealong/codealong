@@ -2171,6 +2171,7 @@ mod tests {
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" | "terminal-watch" => Ok(Value::Null),
                     "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER | codealong_peer::api::SESSION_ACCEPT_ALL => Ok(json!(true)),
+                    "call-plan" | "call-start" | "call-now" | "call-end" => Ok(json!({ "id": "c1", "with": "bot:b-1" })),
                     "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
                     // before it does (and a stop timeout or nested operation error reaches the
@@ -2729,6 +2730,50 @@ mod tests {
         let pd = phone.devices().remove(0);
         until("the Mini's hello", || phone.knows_terminals(&pd.short));
         assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_ACCEPT_ALL, req, Duration::from_secs(5)).unwrap(), json!(true));
+    }
+
+    /// Another Mac's windows call this one's sessions as a phone does, each Mac saying it knows how
+    /// (`proto::MAC_CALLS`); the one whose windows ask says nobody else there does.
+    #[test]
+    fn another_macs_windows_call_a_session_here() {
+        use crate::actions::ask_device;
+        use codealong_peer::api;
+        let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let (short, here) = (short_of(&key_of(&mini)).to_string(), key_of(&book));
+        until("the Mini's hello", || book.peers.knows(&short, peerproto::MAC_CALLS) == Some(true));
+        let start = json!({ "key": "claude:claude:s2", "offer": "v=0" });
+        // What's said on a call is told the session, so starting one needs remote control there.
+        assert!(ask_device(&book.peers, api::CALL_START, &short, start.clone()).unwrap_err().contains("Remote control is off on Mini"));
+        let on = DevicesCfg { remote_control: true, ..mini.peers.0.lock().cfg.clone() };
+        mini.board.lock().unwrap().devices = on.clone();
+        mini.peers.configure(&on);
+        let last = || mini.asked.lock().unwrap().last().cloned().unwrap();
+        for (method, params) in [(api::CALL_PLAN, json!({ "key": "claude:claude:s2" })), (api::CALL_START, start), (api::CALL_NOW, json!({ "call": "c1", "seen": 0 })), (api::CALL_END, json!({ "call": "c1" }))] {
+            let answer = ask_device(&book.peers, method, &short, params.clone()).unwrap();
+            assert_eq!((last().0.as_str(), &last().1["watching"]), (method, &json!(true)), "yours, as from a phone");
+            if method != api::CALL_END {
+                assert_eq!(answer, json!({ "id": peerfeed::remote_key(&short, "c1"), "with": peerfeed::remote_key(&short, "bot:b-1") }), "{method}");
+            }
+            // By a Mac that doesn't say only its windows ask, it's as an agent's.
+            let knows = |on: bool| {
+                let mut st = mini.peers.0.lock();
+                let knows = &mut st.conns.get_mut(&here).unwrap().knows;
+                knows.retain(|k| k != peerproto::MAC_CALLS);
+                knows.extend(on.then(|| peerproto::MAC_CALLS.to_string()));
+            };
+            knows(false);
+            ask_device(&book.peers, method, &short, params).unwrap();
+            assert_eq!((last().0.as_str(), &last().1["watching"]), (method, &json!(false)));
+            knows(true);
+        }
+        // One from before isn't asked.
+        book.peers.0.lock().conns.get_mut(&key_of(&mini)).unwrap().knows.retain(|k| k != peerproto::MAC_CALLS);
+        let before = mini.asked.lock().unwrap().len();
+        assert_eq!(ask_device(&book.peers, api::CALL_PLAN, &short, json!({ "key": "claude:claude:s2" })).unwrap_err(), "Update Codealong on Mini to call its sessions from here.");
+        assert_eq!(mini.asked.lock().unwrap().len(), before);
     }
 
     #[test]
