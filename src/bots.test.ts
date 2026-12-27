@@ -313,6 +313,15 @@ describe('deleting a bot', () => {
     expect(labels(botMenu(bot('x'), report, () => {}))).not.toContain('Delete bot…');
   });
 
+  it('has Call where it can be called, on another Mac too, but not once it’s archived', () => {
+    const report = { info: () => {}, error: () => {} };
+    const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
+    const call = { label: 'Call', run: () => {} };
+    expect(labels(botMenu(bot('x'), report, undefined, undefined, { call }))).toEqual(['Wake now', 'Call', 'Pause its schedules']);
+    expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { call }))).toEqual(['Call', 'separator', 'Edit bot…']);
+    for (const id of ['x', '@abc:x']) expect(labels(botMenu(bot(id, { archivedAt: 1 }), report, undefined, () => {}, { call }))).toEqual(['Delete bot…']);
+  });
+
   it('pins it to the desktop, or takes it off once it’s there, and on its card shows it in Codealong', () => {
     const report = { info: () => {}, error: () => {} };
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));

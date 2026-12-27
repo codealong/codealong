@@ -477,7 +477,7 @@ function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { b
               }}
               onDone={() => box.current?.focus()}
             />}
-            <VoiceButtons box={box} who={bot.id.startsWith('@') ? null : `${BOT_PREFIX}${bot.id}`} onFailed={(why) => report.error(why)} />
+            <VoiceButtons box={box} who={botAddress(bot.id)} onFailed={(why) => report.error(why)} />
             <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!message || sending} onClick={send}>
               <Icon name="arrow-up" size={16} stroke={2} />
             </button>
