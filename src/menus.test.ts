@@ -829,12 +829,12 @@ describe('what each window can do to a session', () => {
     'a session a conversation links, in the peek and the notch': { of: ['link'] },
     'a session a PR’s card names in the notch': { of: ['notchReview'] },
     'a session a todo’s card names in the notch': { of: ['notchTodo'] },
-    // Waiting.tsx `can`: the session shown is answered where it is, so Reply here is for another;
+    // WaitingWork.tsx `can`: the session shown is answered where it is, so Reply here is for another;
     // going on from it (`left`, `failed`) is for the one shown.
     'the waiting window’s card': { of: ['waiting', 'card'], without: ['reply'] },
     // SessionCard.tsx `whole`: the terminal under the box is the session shown's.
     'a session the waiting window’s card names': { of: ['waiting', 'card'], without: ['left', 'failed', 'ownTerminal'] },
-    // Waiting.tsx `sessionMenu`: a PR's card's sessions, a todo's, and what a conversation links.
+    // WaitingWork.tsx `sessionMenu`: a PR's card's sessions, a todo's, and what a conversation links.
     'a session a PR’s or a todo’s card names in the waiting window': { of: ['waiting', 'waitingNamed'], without: ['left', 'failed'] },
     'a session a conversation links, in the waiting window': { of: ['waiting', 'waitingNamed'], without: ['left', 'failed'] },
     'the notch’s card': { of: ['notch', 'card'] },

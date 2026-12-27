@@ -1,5 +1,5 @@
 // The end of what waits on you, where the notch and the waiting window work through it one at a
-// time (NotchSession.tsx, Waiting.tsx), as the iPhone's end page has it (EndView.swift). Opened
+// time (NotchSession.tsx, WaitingWork.tsx), as the iPhone's end page has it (EndView.swift). Opened
 // with nothing waiting it says so; gone on from the last one it says nothing else waits, with how
 // that one went, its check drawing in. What comes to wait on you next takes its place by itself
 // (useWaitingQueue.ts `first`), so it says that too. Under that, a tip on using Codealong, a new

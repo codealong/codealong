@@ -58,7 +58,7 @@ interface Opens {
 }
 
 /** A window that shows one session at a time and gives its keys to the queue after its own, as
- *  the waiting window and the notch do (Waiting.tsx, NotchSession.tsx). */
+ *  the waiting window and the notch do (WaitingWork.tsx, NotchSession.tsx). */
 function open(opens: Opens) {
   const shows: string[] = [];
   const seen: string[] = [];

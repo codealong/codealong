@@ -192,7 +192,7 @@ export const SESSION_CAN = {
   /** What a session's card adds to its window's part, in every window that shows one
    *  (ui/SessionCard.tsx). */
   card: ['terminal', 'editors', 'desktop', 'pin', 'mergeDone', 'doneHelpers', 'labels', 'answering', 'ownTerminal', 'keys'],
-  /** The windows' parts for the card they show: the waiting window's (ui/Waiting.tsx), the
+  /** The windows' parts for the card they show: the waiting window's (ui/WaitingWork.tsx), the
    *  notch's (ui/NotchSession.tsx) and the peek's (ui/Peek.tsx). */
   waiting: ['report', 'open', 'reveal', 'reply', 'rename', 'left', 'failed', 'moving', 'worktrees'],
   notch: ['report', 'open', 'reveal', 'rename', 'left', 'failed', 'moving'],
