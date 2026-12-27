@@ -501,7 +501,7 @@ function samplePulseCard(board) {
 // What Tauri calls the window: those that float have labels of their own, which the windows with the
 // board tell themselves from them by (api/core.ts `showsBoard`).
 function labelHere() {
-  return window.__CODEALONG_WAITING__ ? 'waiting' : window.__CODEALONG_BAR__ ? 'bar' : window.__CODEALONG_QUICK__ ? 'quick' : window.__CODEALONG_PEEK__ ? 'peek' : window.__CODEALONG_DESKTOP__ ? 'desktop' : window.__CODEALONG_CALL__ ? 'call' : 'main';
+  return window.__CODEALONG_WAITING__ ? 'waiting' : window.__CODEALONG_BAR__ ? 'bar' : window.__CODEALONG_QUICK__ ? 'quick' : window.__CODEALONG_KEPT__ ? 'kept-1' : window.__CODEALONG_PEEK__ ? 'peek' : window.__CODEALONG_DESKTOP__ ? 'desktop-1' : window.__CODEALONG_LINEAGE__ ? 'lineage' : window.__CODEALONG_CALL__ ? 'call' : 'main';
 }
 
 function sampleReport(board, days, account) {

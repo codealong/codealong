@@ -702,3 +702,52 @@ describe('the sidebar, with a session’s panel taking the whole window', () => 
     });
   });
 });
+
+describe('Queue', () => {
+  const now = Date.now();
+  const waits = (key: string, project: string, over: object = {}) => ({ lane: project, session: makeSession({ key, id: key.split(':').pop()!, title: `${key.split(':').pop()} waits`, status: 'unread', live: true, lastActivity: now - 10_000, statusSince: now - 10_000, ...over }) });
+  const hosted = waits('claude:claude:hosted', 'Northwind', { hosted: true, openTarget: 's|claude:claude:hosted|hosted' });
+  const other = waits('claude:claude:other', 'Atlas');
+  const boardOf = (loading: boolean) =>
+    makeBoard({
+      generatedAt: now,
+      rev: nextRev(),
+      loading,
+      experimental: { boards: false, voice: false, queue: true },
+      lanes: [hosted, other].map(({ lane, session }) =>
+        makeLane({ id: `/r/${lane}`, path: `/r/${lane}`, project: lane, repo: lane.toLowerCase(), callsign: lane.toLowerCase(), sessions: [session], targets: session.hosted ? [{ id: session.openTarget, icon: 'terminal', label: 'Show in main window', detail: null, kbd: null, disabled: false, group: 'session' }] : [] }),
+      ),
+      projects: ['Northwind', 'Atlas'].map((name) => ({ name, lanes: 1, repos: [{ name: name.toLowerCase(), lanes: 1, folder: false }] })),
+    });
+  const open = (project: string) => {
+    window.localStorage.setItem('codealong.view', 'queue');
+    window.localStorage.setItem('codealong.queueOn', '1');
+    window.localStorage.setItem('codealong.project', project);
+  };
+  const button = (c: HTMLElement, text: string) => [...c.querySelectorAll<HTMLButtonElement>('.ca-waiting button')].find((b) => b.textContent?.includes(text));
+
+  it('shows a session Codealong runs in Sessions, where it lives, from its card', async () => {
+    open('Northwind');
+    stubEngine(boardOf(false));
+    await withApp(async (c) => {
+      expect(c.querySelector('.ca-queue .ca-queuerow.is-selected')?.textContent).toContain('hosted waits');
+      const shows = button(c, 'Show in Sessions');
+      expect(shows).toBeDefined();
+      await act(async () => shows!.click());
+      await settle();
+      expect(c.querySelector('.ca-queue')).toBeNull();
+      expect(engine.sent('session_page').map((a) => a.key)).toContain(hosted.session.key);
+      expect(engine.sent('open_target')).toEqual([]);
+    });
+  });
+
+  it('is the list alone until the board is read, as every view is', async () => {
+    open('Northwind');
+    stubEngine(boardOf(true));
+    await withApp((c) => {
+      const body = c.querySelector('.ca-win-body.is-loading')!;
+      expect(body.querySelector(':scope > .ca-queue')).not.toBeNull();
+      expect(body.querySelectorAll(':scope > .ca-insp, :scope > .ca-queue ~ .ca-resizer')).toHaveLength(0);
+    });
+  });
+});

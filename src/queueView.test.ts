@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { queueFoot, queueListed, queueSections, quickReply } from './queueView';
 import { ALL_PROJECTS } from './quick';
-import type { Board, Lane, PrItem, Session } from './types';
+import type { Board, Lane, PrItem, Session, Todo } from './types';
 
 const NOW = new Date(2026, 10, 3, 15, 0).getTime();
 const HOUR = 3600e3;
@@ -52,12 +52,14 @@ describe('the Queue page', () => {
 
   it('counts what isn’t waiting: at work, back later today, and ready to start, of the project shown', () => {
     const snoozed = (key: string, until: number) => session(key, { status: 'unread', snoozedUntil: until });
+    const todo = (project: string, until: number) => ({ id: `${project}-${until}`, project, status: 'todo', snoozedUntil: until }) as unknown as Todo;
     const pr = (project: string, until: number) => ({ key: project, project, repoSlug: 'r', snoozedUntil: until, sessions: [], state: 'open' }) as unknown as PrItem;
     const b = board([lane('Northwind', [session('busy', { status: 'working' }), snoozed('today', NOW + HOUR), snoozed('tomorrow', NOW + 12 * HOUR)]), lane('Atlas', [session('there', { status: 'working' })])], {
+      todos: [todo('Northwind', NOW + HOUR), todo('Northwind', NOW + 12 * HOUR), { ...todo('Northwind', NOW + HOUR), status: 'done' }],
       prs: [pr('Northwind', NOW + 2 * HOUR), pr('Atlas', NOW + 2 * HOUR)],
       todoQueue: { due: [], ready: ['Northwind', 'Atlas', 'Atlas'].map((project, i) => ({ id: `t-${i}`, title: '', project, callsign: null, due: null, since: NOW, order: i })) },
     });
-    expect(queueFoot(b, 'Northwind', NOW)).toEqual({ working: 1, backToday: 2, ready: 1 });
-    expect(queueFoot(b, ALL_PROJECTS, NOW)).toEqual({ working: 2, backToday: 3, ready: 3 });
+    expect(queueFoot(b, 'Northwind', NOW)).toEqual({ working: 1, back: { sessions: 1, prs: 1, todos: 1 }, ready: 1 });
+    expect(queueFoot(b, ALL_PROJECTS, NOW)).toEqual({ working: 2, back: { sessions: 1, prs: 2, todos: 1 }, ready: 3 });
   });
 });

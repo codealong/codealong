@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { boardView, lanesAhead, observe, type Ahead } from './ahead';
 import { getDevices, onDevices } from './api';
-import { linkedSessions } from './devices';
+import { floatingBots, floatingLanes, linkedSessions, withBots } from './devices';
 import { reuse } from './reuse';
 import type { Board, DevicesView, Lane } from './types';
 
@@ -52,4 +52,15 @@ export function useObserve(engine: Pick<Board, 'generatedAt' | 'lanes'> | null, 
 export function useLinkedSessions(board: Board | null, devices: DevicesView | null, ahead: Ahead[]) {
   const there = useDeviceLanes(devices, ahead);
   return useMemo(() => linkedSessions(board, devices, there), [board, devices, there]);
+}
+
+/** The board what waits on you is worked out from (quick.ts `windowRows`): this Mac's, with your other
+ *  devices' sessions that wait here too, the connected ones' (devices.ts `floatingLanes`), and their
+ *  bots. `board` with the changes made here on top, `engineBoard` without. `there` is the other devices'
+ *  part of it. */
+export function useWaitingBoard(engineBoard: Board | null, board: Board | null, devices: DevicesView | null, deviceLanes: Lane[]): { everywhere: Board | null; there: Lane[] } {
+  const there = useMemo(() => floatingLanes(engineBoard?.devices, deviceLanes), [engineBoard?.devices, deviceLanes]);
+  const theirBots = useMemo(() => floatingBots(engineBoard?.devices, devices), [engineBoard?.devices, devices]);
+  const everywhere = useMemo(() => (board && there.length > 0 ? withBots({ ...board, lanes: board.lanes.concat(there) }, theirBots) : board), [board, there, theirBots]);
+  return { everywhere, there };
 }
