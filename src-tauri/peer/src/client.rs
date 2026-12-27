@@ -658,7 +658,7 @@ impl Client {
                 return Err(format!("Update Codealong on {name} to have its sessions listen from here."));
             }
             if method.starts_with("call-") && !conn.knows.iter().any(|k| k == proto::PHONE_CALLS) {
-                return Err(format!("Update Codealong on {name} to call its sessions from here."));
+                return Err(format!("Update Codealong on {name} to talk with its sessions from here."));
             }
             let tx = conn.tx.clone();
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
@@ -1704,7 +1704,7 @@ mod tests {
         assert!(!client.takes_ears(&mini));
         assert!(client.listen(&mini, "claude:claude:a", talk()).unwrap_err().contains("Update Codealong on Mini"));
         // Nor is one called that has no calls from a phone.
-        assert!(!client.takes_calls(&mini) && client.call(&mini, "claude:claude:a", "v=0").unwrap_err().contains("to call its sessions from here"));
+        assert!(!client.takes_calls(&mini) && client.call(&mini, "claude:claude:a", "v=0").unwrap_err().contains("to talk with its sessions from here"));
         on(proto::PHONE_CALLS);
         assert!(client.takes_calls(&mini));
         on(proto::PHONE_EARS);

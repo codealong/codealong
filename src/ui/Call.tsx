@@ -1,5 +1,5 @@
 // The call window's page (call.rs has its window; src/call.ts the microphone and the voice): a card
-// with who you're on with, where they are with it, what's said as captions, Mute and Hang up. The
+// with who you're on with, where they are with it, what's said as captions, Mute and End. People read “Talk” for a call everywhere. The
 // first time, it says where what you say goes before anything is heard, and waits for your OK; a
 // call is made only from here. It closes by itself a moment after the call ends, unless there's a
 // reason to read.
@@ -34,7 +34,7 @@ function Face({ plan }: { plan: CallPlan | null }) {
   const drawn = !!(plan?.face?.picture || plan?.face?.emoji);
   return (
     <span className={cx('ca-live-face', !drawn && 'is-plain')} aria-hidden="true">
-      {plan && drawn ? <SessionEmblem emblem={plan.face ?? undefined} of={plan.with} size={26} /> : <Icon name={plan?.bot ? 'robot' : 'phone'} size={18} />}
+      {plan && drawn ? <SessionEmblem emblem={plan.face ?? undefined} of={plan.with} size={26} /> : <Icon name={plan?.bot ? 'robot' : 'waveform'} size={18} />}
     </span>
   );
 }
@@ -158,15 +158,15 @@ export function Call() {
   if (shows.is === 'nothing') return null;
   const plan = shows.is === 'on' ? shows.call : shows.is === 'looking' ? null : shows.plan;
   return (
-    <section className={cx('ca-call', `is-${shows.is}`, shows.is === 'on' && `is-${shows.call.phase}`)} aria-label="Call" data-tauri-drag-region="deep">
+    <section className={cx('ca-call', `is-${shows.is}`, shows.is === 'on' && `is-${shows.call.phase}`)} aria-label="Talk" data-tauri-drag-region="deep">
       <header className="ca-live-head">
         <Face plan={plan} />
         <div className="ca-live-who">
-          <span className="ca-live-name">{plan?.name ?? 'Call'}</span>
+          <span className="ca-live-name">{plan?.name ?? 'Talk'}</span>
           <span className="ca-live-state">
             {shows.is === 'on' && <span className="ca-live-on" aria-hidden="true" />}
             <span className="ca-call-says" title={shows.is === 'on' ? callSays(shows.call, muted) : undefined}>
-              {shows.is === 'on' ? callSays(shows.call, muted) : shows.is === 'dialing' ? 'Calling…' : shows.is === 'asks' ? `Speaks on ${plan?.account}` : shows.is === 'looking' ? 'One moment…' : 'Not on a call'}
+              {shows.is === 'on' ? callSays(shows.call, muted) : shows.is === 'dialing' ? 'Connecting…' : shows.is === 'asks' ? `Speaks on ${plan?.account}` : shows.is === 'looking' ? 'One moment…' : 'Not talking'}
             </span>
           </span>
         </div>
@@ -174,7 +174,7 @@ export function Call() {
       </header>
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say on a call goes to {shows.plan.audioGoesTo}’s voice, as do recent messages here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
+          What you say goes to {shows.plan.audioGoesTo}’s voice, as do recent messages here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">
@@ -200,13 +200,13 @@ export function Call() {
             </Button>
             <Button
               variant="primary"
-              icon="phone"
+              icon="waveform"
               onClick={() => {
                 writeStored(toldKey(shows.plan.audioGoesTo), flag, true);
                 dial(shows.plan);
               }}
             >
-              Call
+              Talk
             </Button>
           </>
         ) : shows.is === 'over' ? (
@@ -220,8 +220,8 @@ export function Call() {
                 <Icon name={muted ? 'microphone-off' : 'microphone'} size={16} />
               </button>
             )}
-            <button type="button" className="ca-live-btn is-stop" aria-label="Hang up" title="Hang up" onClick={close}>
-              <Icon name="phone-off" size={16} />
+            <button type="button" className="ca-live-btn is-stop" aria-label="End" title="End" onClick={close}>
+              <Icon name="x" size={16} />
             </button>
           </>
         )}

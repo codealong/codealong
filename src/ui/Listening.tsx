@@ -16,7 +16,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { askMainToListen, hearingStatus, listeningOf, onHearing, onListenAsk, onListeningNotes, startListening, stopListening } from '../api';
-import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, talkShows, withLines, withRole, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat } from '../listening';
+import { askFor, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, MEETING_ROLES, ROLES, settledGone, SETTLING_MS, talkShows, withLines, withRole, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat } from '../listening';
 import { errorText } from '../report';
 import { below, showContextMenu } from '../contextMenu';
 import { hearingNamed, hearingSays } from '../said';
@@ -286,8 +286,8 @@ function HearingNow({ listenings, onShow }: { listenings: readonly BarListening[
 }
 
 /** What a listening does with what it hears, and what it hears, to pick: asked the same way by
- *  the dialog a session's Listen… opens and by the quick panel set to listen (Quick.tsx), which
- *  offers only a meeting's `roles`. `playing` are the apps to offer in place of everything the
+ *  the dialog a session's Listen… opens and by the quick panel set to listen (Quick.tsx), each with
+ *  the `roles` it offers. `playing` are the apps to offer in place of everything the
  *  Mac plays; `children` go between the two, where the dialog asks for anything to add. Picking
  *  what it does picks what it hears to go with it (listening.ts `withRole`). */
 export function ListenChoices({ ask, set, playing, roles = ROLES, leaveOut = false, children }: { ask: Pick<ListenAsk, 'role' | 'start' | 'mic' | 'system' | 'apps' | 'leaveOut'>; set: (next: Partial<ListenAsk>) => void; playing: HearingStatus['apps']; roles?: typeof ROLES; leaveOut?: boolean; children?: ReactNode }) {
@@ -296,7 +296,7 @@ export function ListenChoices({ ask, set, playing, roles = ROLES, leaveOut = fal
     <>
       <div className="ca-listendlg-field">
         <span>What it does</span>
-        <Seg label="What it does with what it hears" options={roles.map((r) => ({ id: r.id, label: r.label }))} value={ask.role} onPick={(id) => set(withRole(ask, id))} />
+        {roles.length > 1 && <Seg label="What it does with what it hears" options={roles.map((r) => ({ id: r.id, label: r.label }))} value={ask.role} onPick={(id) => set(withRole(ask, id))} />}
         <small>{role.says}</small>
       </div>
       {ask.role === 'requests' && (
@@ -352,11 +352,14 @@ const PROMPT_HINT: Record<ListenAsk['role'], string> = {
   custom: 'Count how often anyone says “synergy”',
 };
 
+/** The one role of a talk in writing, whose dialog has none to pick. */
+const TALK_ROLES = ROLES.filter((r) => r.id === 'talk');
+
 /** The dialog that sets a session's listening up. */
 function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => void }) {
   // One on another Mac hears with this one's ear, which can't leave out what this Mac plays.
   const canLeaveOut = !asked.key.startsWith('@');
-  const [ask, setAsk] = useState<ListenAsk>({ ...ASK, leaveOut: canLeaveOut });
+  const [ask, setAsk] = useState<ListenAsk>({ ...askFor(asked), leaveOut: canLeaveOut });
   const [hearing, setHearing] = useState<HearingStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -386,7 +389,7 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
   return (
     <Dialog
       className="ca-listendlg"
-      title="Listen"
+      title={asked.talk ? 'Talk, written replies' : 'Listen'}
       lede={
         ask.role === 'talk' ? (
           <>
@@ -408,13 +411,13 @@ function ListenDialog({ asked, onClose }: { asked: ListenAsked; onClose: () => v
             Cancel
           </Button>
           <Button variant="primary" size="sm" type="submit" icon="microphone" disabled={!!problem || busy}>
-            {busy ? 'Starting…' : 'Start listening'}
+            {busy ? 'Starting…' : asked.talk ? 'Start talking' : 'Start listening'}
           </Button>
         </>
       }
     >
       <div className="ca-dialog-body">
-        <ListenChoices ask={ask} set={set} playing={playing} leaveOut={canLeaveOut}>
+        <ListenChoices ask={ask} set={set} playing={playing} roles={asked.talk ? TALK_ROLES : MEETING_ROLES} leaveOut={canLeaveOut}>
           <label className="ca-listendlg-field">
             <span>{ask.role === 'custom' ? 'What to do with it' : 'Anything to add'}</span>
             <textarea className="ca-listendlg-prompt" rows={ask.role === 'custom' ? 4 : 2} value={ask.prompt} placeholder={PROMPT_HINT[ask.role]} onChange={(e) => set({ prompt: e.target.value })} />
@@ -440,5 +443,5 @@ export function ListenHost({ here }: { here: boolean }) {
       offElsewhere();
     };
   }, [here]);
-  return asked ? <ListenDialog key={asked.key} asked={asked} onClose={() => setAsked(null)} /> : null;
+  return asked ? <ListenDialog key={`${asked.key} ${!!asked.talk}`} asked={asked} onClose={() => setAsked(null)} /> : null;
 }

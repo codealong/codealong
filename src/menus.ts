@@ -319,6 +319,7 @@ export interface SessionActions {
   call?: MenuAction;
   /** Listen…, which asks what to listen to and what for, or Stop listening while it hears
    *  (listen.rs): for a session on this Mac, while voice is turned on. */
+  write?: MenuAction;
   listen?: MenuAction;
   rename?: MenuAction;
   seen?: MenuAction;
@@ -653,6 +654,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // The session carries on, waiting for you.
     stop: stoppable(s) ? { label: 'Stop turn', run: () => void said(`Stopping ${s.title}…`, sessionCancel(s.key)) } : undefined,
     call: callItem(s, report),
+    write: talkInWritingItem(lane, s),
     listen: listenItem(lane, s, report),
     rename: can.rename && (renames(s) || (s.bot?.current && !s.archived)) ? { label: 'Rename…', run: can.rename } : undefined,
     seen: seenable(s) ? { label: 'Mark as seen', run: () => settle('marked seen')(seenAhead([s.key])) } : can.answering ? aside : undefined,
@@ -834,7 +836,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'call', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'urgent', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
+  ['stop', 'call', 'write', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'urgent', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
   ['delete'],
 ] as const;
@@ -852,7 +854,7 @@ export function callee(s: Pick<Session, 'key' | 'archived' | 'visitor' | 'helper
 export function callItem(s: Parameters<typeof callee>[0], report: Pick<Report, 'error'>): MenuAction | undefined {
   const who = callee(s);
   if (!who) return undefined;
-  return { label: 'Call', run: () => void openCall(who).catch((e: unknown) => report.error(errorText(e))) };
+  return { label: 'Talk', run: () => void openCall(who).catch((e: unknown) => report.error(errorText(e))) };
 }
 
 /** A session's Listen…, or Stop listening while it hears: for one that isn't a teammate's, some
@@ -864,8 +866,18 @@ export function callItem(s: Parameters<typeof callee>[0], report: Pick<Report, '
 function listenItem(lane: Lane, s: Session, report: Report): MenuAction | undefined {
   const voice = voiceNow();
   if (voice.listenings[s.key]) return { label: 'Stop listening', run: () => void stopListening(s.key).catch((e: unknown) => report.error(errorText(e))) };
-  if (!voice.on || s.visitor || s.helper || s.movedTo || (s.archived && s.bot)) return undefined;
+  if (!canHear(s)) return undefined;
   return { label: 'Listen…', run: () => askToListen({ key: s.key, title: s.title, laneId: lane.id }) };
+}
+
+/** Whether a session can be asked to hear you or a meeting. */
+const canHear = (s: Session) => voiceNow().on && !s.visitor && !s.helper && !s.movedTo && !(s.archived && s.bot);
+
+/** Talk whose replies stay in writing: a listening of what you say, turned into text on this Mac
+ *  (listening.ts `ROLES`' talk). While the session hears, its menu has Stop listening alone. */
+function talkInWritingItem(lane: Lane, s: Session): MenuAction | undefined {
+  if (!canHear(s) || voiceNow().listenings[s.key]) return undefined;
+  return { label: 'Talk, written replies…', run: () => askToListen({ key: s.key, title: s.title, laneId: lane.id, talk: true }) };
 }
 
 /** A session's menu, as every window has it. */

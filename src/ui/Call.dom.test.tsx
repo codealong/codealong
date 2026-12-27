@@ -49,13 +49,13 @@ async function up() {
 describe('the call window', () => {
   it('says where your voice goes the first time, and calls once you say so', async () => {
     await up();
-    expect(text()).toContain('What you say on a call goes to OpenAI');
+    expect(text()).toContain('What you say goes to OpenAI');
     expect(place).not.toHaveBeenCalled();
-    await press('Call');
+    await press('Talk');
     expect(place.mock.calls[0][0]).toBe('bot:b1');
     expect(text()).toContain('Listening');
     // The next is made at once.
-    await press('Hang up');
+    await press('End');
     expect(line.hangUp).toHaveBeenCalledOnce();
     await act(async () => engine.emitTo('main', 'call-open', 'bot:b1'));
     expect(place).toHaveBeenCalledTimes(2);
@@ -93,7 +93,7 @@ describe('the call window', () => {
     await act(async () => engine.emit('call', call({ id: 'c0', ended: true, whyEnded: 'an earlier one' })));
     expect(text()).toContain('Listening');
     await act(async () => engine.emit('call', call({ ended: true, whyEnded: 'nobody had said anything for 3 minutes' })));
-    expect(text()).toContain('Call ended: nobody had said anything for 3 minutes.');
+    expect(text()).toContain('Ended: nobody had said anything for 3 minutes.');
     expect([line.hangUp.mock.calls.length, calls('close_call')]).toEqual([1, 0]);
     await press('Close');
     expect(calls('close_call')).toBe(1);
@@ -106,7 +106,7 @@ describe('the call window', () => {
     await up();
     // The engine has it on while the page still sets the connection up.
     await act(async () => engine.emit('call', call({ phase: 'listening' })));
-    await press('Hang up');
+    await press('End');
     expect(line.hangUp).not.toHaveBeenCalled();
     await act(async () => answers[0]({ on: line, call: call() }));
     expect([line.hangUp.mock.calls.length, text()]).toEqual([1, '']);

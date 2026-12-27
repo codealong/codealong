@@ -107,9 +107,9 @@ describe('a call', () => {
 
   it('lets the microphone go when the engine turns it down', async () => {
     engine.answer('call_start', () => {
-      throw 'You’re on a call with Atlas already.';
+      throw 'You’re talking with Atlas already.';
     });
-    await expect(placeCall('claude:a:1', () => {}, never)).rejects.toBe('You’re on a call with Atlas already.');
+    await expect(placeCall('claude:a:1', () => {}, never)).rejects.toBe('You’re talking with Atlas already.');
     expect([track.stopped, pcs[0].closed]).toEqual([true, true]);
   });
 
@@ -160,9 +160,9 @@ describe('what a call says', () => {
   });
 
   it('says why it ended only when it wasn’t you', () => {
-    expect(endedSays(null)).toBe('Call ended.');
-    expect(endedSays('voice was turned off')).toBe('Call ended: voice was turned off.');
-    expect(endedSays('usage limit reached.')).toBe('Call ended: usage limit reached.');
+    expect(endedSays(null)).toBe('Ended.');
+    expect(endedSays('voice was turned off')).toBe('Ended: voice was turned off.');
+    expect(endedSays('usage limit reached.')).toBe('Ended: usage limit reached.');
     expect(micProblem(new DOMException('x', 'NotFoundError'))).toContain('no microphone');
   });
 });

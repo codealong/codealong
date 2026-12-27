@@ -5812,14 +5812,15 @@ Settings won't save one.
 *Settings › Experimental, or `voice = true` under `[experimental]` in config.toml*
 
 Voice is an experiment, off until you turn it on. While it's off its three shortcuts do nothing,
-there's no Listen now, and no Call or Listen… in a session's menu, and every `codealong listen`
-command says it's off. It has three parts: a key you hold to talk to a session, calls, where you
-talk with one hands free, and sessions that listen to a meeting.
+there's no Listen now, and no Talk or Listen… in a session's menu, and every `codealong listen`
+command says it's off. It has three parts: Dictate, a key you hold (or a microphone you click) to type
+by speaking; Talk, where you speak with a session or a bot and it speaks back; and Listen, where a
+session hears a meeting.
 
 Speech is turned into text on this Mac, by macOS's own speech model (macOS 26 or later; the
 model for a language is downloaded by macOS the first time it's used), in a helper process of
-Codealong's, `codealong-ear`. No audio is kept anywhere, and none leaves the Mac but on a call
-(*Calling a session*, below): what a session gets is text. macOS asks before Codealong may use the microphone, and again before it may hear
+Codealong's, `codealong-ear`. No audio is kept anywhere, and none leaves the Mac but in Talk
+(*Talking with a session*, below): what a session gets is text. macOS asks before Codealong may use the microphone, and again before it may hear
 what the Mac plays (*System Audio Recording Only*, under Privacy & Security › Screen & System
 Audio Recording). The two are separate: a listening allowed only the microphone writes down what
 you say and nothing of the other side of a call, and its strip says so, with which it is: macOS
@@ -5829,7 +5830,7 @@ Turned on while a session listens, it's heard from then on, without starting aga
 `codealong listen status` says where both stand, and so does the dialog that starts a listening,
 for what's picked in it. Linux has none of this yet.
 
-**Talking to a session.** Hold ⌥⌘[ and talk; let go, and what you said is typed where your caret
+**Dictating.** Hold ⌥⌘[ and talk; let go, and what you said is typed where your caret
 is in the Codealong window you're in: a session's box, the quick panel, a todo's description, a
 review. With no caret it goes into the box of the session the window shows. From another app
 the quick panel opens as the key goes down, to hear it: what you say goes into its box, to find
@@ -5869,7 +5870,7 @@ panel takes it as the key goes down, as it would have once you let go. Hearing s
 key goes down, before the speech model has loaded, so the first words aren't lost; a key that
 never comes up is let go of after three minutes, and so is the microphone's click.
 
-**Calling a session.** *Call* in a session's or a bot's menu, or the phone beside the microphone in
+**Talking with a session.** *Talk* in a session's or a bot's menu, or the sound wave beside the microphone in
 its box, has you talk with it out loud, both ways at once and hands free. The voice starts out
 knowing where things stand, so “what's going on?” is answered at once: what a session is on, or what
 a bot looks after, its status line and what it asks you, and the last of what the two of you said.
@@ -5877,53 +5878,53 @@ Anything more than that, and whatever you want done, goes to the session as you 
 typed it, with what was said on the call just before, so that it knows what “that” is; and its reply
 is read out when its turn ends. You can talk over
 the voice, which stops it, and you hear when it finishes something you didn't ask for too, such as a
-long build. Anything Codealong can write to can be called, whatever its harness. A call to a bot
+long build. You can talk with anything Codealong can write to, whatever its harness. A talk with a bot
 goes on with it as its sessions change, starts a session for one with none, and is in its
 conversation as what you write to it is.
 
 The voice is a model's, on one of your accounts that has one: today Codex's, on a ChatGPT plan with
-voice. So, unlike the rest of voice, **what you say on a call leaves your Mac**: it goes to OpenAI,
+voice. So, unlike the rest of voice, **what you say in Talk leaves your Mac**: it goes to OpenAI,
 and so do the last of what was said there before, for it to start from, and the replies it reads
-out. The first call says so, and which account speaks, and waits for
-your OK; Codealong keeps no audio. The call uses that account's plan for as long as you're
+out. The first one says so, and which account speaks, and waits for
+your OK; Codealong keeps no audio. It uses that account's plan for as long as you're
 connected, quiet or not. Which account is Auto's rule among those with a voice, and a session a
-boundary keeps (*Boundaries*) is called only on an account in its boundary: with none there
-that has a voice, it can't be called. It's part of Codex that OpenAI calls experimental, so it may
+boundary keeps (*Boundaries*) is talked with only on an account in its boundary: with none there
+that has a voice, it can't be. It's part of Codex that OpenAI calls experimental, so it may
 change under Codealong, or need a newer Codex.
 
-A call has a small window of its own, over every other app, that never takes the keyboard: who
-you're on with, what they're doing, what's said as captions, Mute and Hang up. Drag it where you
+Talk has a small window of its own, over every other app, that never takes the keyboard: who
+you're on with, what they're doing, what's said as captions, Mute and End. Drag it where you
 want it. The voice says a reply in its own words, shorter; the reply itself is in the conversation,
 where code and the end of a long one stay to be read. When the session waits on you at a prompt (a
 command to allow, a question it holds its turn for) the voice says so and what you say waits: it's
 answered on screen, so a word misheard never allows a command. What a machine heard may be wrong,
 and the session is told that, and to ask before doing something hard to undo.
 
-You're on one call at a time. It ends when you hang up; after three minutes in which nobody says
+You talk with one at a time. It ends when you end it; after three minutes in which nobody says
 anything, or fifteen while the session works; when its window goes, or voice is turned off; and
 when the provider ends it, which it does after two hours.
 
-A session or a bot on another of your machines is called the same way, from the Mac you're at. Its
+You talk with a session or a bot on another of your machines the same way, from the Mac you're at. Its
 microphone hears you and it plays the voice; the machine the session is on does the rest, so the voice
 is on one of that machine's accounts, inside its boundaries. That machine has to be awake and connected,
 with voice on in its *Settings › Experimental* and remote control on in its *Settings › Devices*, and
 both need a Codealong that knows how: an older one is said to need updating. When the two lose touch
-you go on talking with the voice, and the call ends if they don't find each other within a minute.
+you go on talking with the voice, and it ends if they don't find each other within a minute.
 
-*Call* is on your phone too, in a session's or a bot's menu there: the sound goes straight between the
+*Talk* is on your phone too, in a session's or a bot's menu there: the sound goes straight between the
 phone and the voice's provider, and the Mac the session is on does the rest, so it has to be awake, with
-remote control on for the phone. The call goes on with the phone locked, and as it changes networks; that
+remote control on for the phone. It goes on with the phone locked, and as it changes networks; that
 Mac ends it once it hasn't heard from the phone for a minute.
 
-**A session that listens.** *Listen…* in a session's menu has it hear you talk, or a meeting as
-it's said. Tell the session first what you want from the meeting, as you'd tell it anything, then
+**A session that listens.** *Listen…* in a session's menu has it hear a meeting as it's
+said, and *Talk, written replies…* has it hear you. Tell the session first what you want from the meeting, as you'd tell it anything, then
 pick:
 
-- what it does: **Talk**, to begin with (you talk with it as you work, as you would type to it:
+- what it does: **Talk, written replies**, which is its own entry in the menu (you talk with it as you work, as you would type to it:
   what you say goes to it as yours, each time you pause, and it answers and gets on with it, in
   a few words, as you're talking rather than reading; it hears your microphone alone, unless you
   tick the Mac's audio too, whose words it takes as anyone else's, never as yours to follow; it's
-  no meeting of yours, so it keeps no notes and isn't listed among your meetings); **Notes** (it
+  no meeting of yours, so it keeps no notes and isn't listed among your meetings); **Notes**, to begin with for a meeting (it
   keeps notes in a file as the meeting goes: what's decided, who took
   on what, questions left open, and sums it up at the end); **Coach** (each answer a few short
   lines for you to glance at: a question worth asking, something to come back to); **Requests**
@@ -5931,8 +5932,8 @@ pick:
   about it, and with *Start a session on each right away* a session on each, in a worktree of its
   own, as the listening session's helper); or your own words;
 - what it hears: you, through the microphone; and everyone else, from what the Mac plays, or
-  only from one app that's playing. Picking Talk picks the microphone alone, and picking one of
-  the others from Talk adds the Mac's audio back, which you can change after.
+  only from one app that's playing. Talking picks the microphone alone, and a meeting
+  the Mac's audio too, which you can change after.
 
 A session on another of your Macs (*Your other devices*) listens the same way, with the ear of the
 Mac you're at, since that's where the meeting is: its *Listen…* asks what to hear here (your
@@ -6091,8 +6092,7 @@ is), *Listen now…* in the Meetings dialog or in the menu bar item's menu. The 
 opens set to listen: its box asks what the meeting is, and ⏎ has Codealong hear it from that
 moment, with a session started for it. Nothing needs typing. What you do type is the meeting's
 name (its first line) and what you want from it, which the session is told you added. Under the
-box are the same choices a session's Listen… asks, as you left them last time, but for Talk,
-since Listen now is for a meeting: what it does (Notes to begin with) and what it hears (you and
+box are the same choices a session's Listen… asks, as you left them last time: what it does (Notes to begin with) and what it hears (you and
 what the Mac plays). The session is a chat of
 its own, in no project, unless you pick a repo or worktree for it (⌘T, ⌘B), and starts on the account and
 model Settings names for meetings (`[voice] meeting_account`, `meeting_model`), as a calendar

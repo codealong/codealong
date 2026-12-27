@@ -90,7 +90,7 @@ pub fn start(mac: String, dial: impl FnOnce() -> Result<Value, String>, ask: Ask
     });
     if let Err(e) = followed {
         hang_up(&id, None);
-        return Err(format!("The call couldn't be followed: {e}."));
+        return Err(format!("It couldn't be followed: {e}."));
     }
     serde_json::to_value(call).map_err(|e| e.to_string())
 }
@@ -120,7 +120,7 @@ fn begin(mac: String, dial: impl FnOnce() -> Result<Value, String>, ask: Ask) ->
     }
     // Codealong began to stop meanwhile (`shut_down`).
     end_there(ask, &answered.call.id);
-    Err("The call was ended before it began.".into())
+    Err("It ended before it began.".into())
 }
 
 /// Whether voice is on here, which a call needs all along: while the settings don't read, as it was.
@@ -385,11 +385,11 @@ mod tests {
         let (ask, asked) = mini([]);
         // Another is turned away while the first is dialed, and once it's on.
         let first = || {
-            assert_eq!(begin("Mini".into(), || panic!("dialed"), ask.clone()).unwrap_err(), "You're on a call already.");
+            assert_eq!(begin("Mini".into(), || panic!("dialed"), ask.clone()).unwrap_err(), "You're talking already.");
             answered()
         };
         begin("Mini".into(), first, ask.clone()).unwrap();
-        assert_eq!(begin("Mini".into(), || panic!("dialed"), ask.clone()).unwrap_err(), "You're on a call with Kestrel already.");
+        assert_eq!(begin("Mini".into(), || panic!("dialed"), ask.clone()).unwrap_err(), "You're talking with Kestrel already.");
         assert_eq!(with().as_deref(), Some("Kestrel"), "nor is one of this Mac's own dialed");
         hang_up(ID, None);
         assert_eq!(next(&asked), end_asked());

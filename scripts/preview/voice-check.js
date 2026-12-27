@@ -1,7 +1,7 @@
 // Checks voice in the main window (src/listening.ts, ui/Listening.tsx, talk.ts). Off, as a new
-// config.toml has it, a session's menu has no Listen…. On, it has: its dialog asks what the
-// session does with what it hears (to talk with you, through the microphone alone, until you pick
-// a meeting's role, which hears everyone else too) and what it hears, won't start with nothing to hear, says why
+// config.toml has it, a session's menu has no Listen…. On, it has, and Talk, written replies…,
+// whose dialog hears the microphone alone. Listen…'s asks what the session does with a meeting,
+// which hears everyone else too, and what it hears, won't start with nothing to hear, says why
 // a start failed and stays, and asks the engine as picked. A session that listens wears a chip
 // on its row, is named in the window's bar with how long it has listened (a click shows it), has
 // Stop listening in its menu, leads Sessions under Listening (pinned, it's there and not under
@@ -94,14 +94,25 @@
     .then(function () { return menuOf(row(0)); })
     .then(function (labels) {
       check('on, it has', labels.indexOf('Listen…') >= 0, labels.join(' | '));
-      menuItem('Listen…')();
+      check('and to talk with it, its replies in writing', labels.indexOf('Talk, written replies…') >= 0, labels.join(' | '));
+      menuItem('Talk, written replies…')();
       return until(dialog, 3000, 'the dialog');
     })
     .then(function () { return wait(300); })
     .then(function () {
       var lede = q('.ca-dialog-lede', dialog()).textContent;
-      check('its dialog names the session, and asks first to talk with it, through the microphone alone', lede.indexOf('Voice A hears you as you talk') === 0 && box('You, through').checked && !box('Everyone else').checked, lede + ' / ' + box('You, through').checked + ', ' + box('Everyone else').checked);
+      check('talking with it, the dialog names the session, hears the microphone alone and has no role to pick', !button(dialog(), 'Coach') && lede.indexOf('Voice A hears you as you talk') === 0 && box('You, through').checked && !box('Everyone else').checked, lede + ' / ' + box('You, through').checked + ', ' + box('Everyone else').checked);
       check('and to leave out what this Mac plays, for this talk', box('Leave out what this Mac plays').checked);
+      button(dialog(), 'Cancel').click();
+      return until(function () { return !dialog(); }, 3000, 'the dialog to close');
+    })
+    .then(function () { return menuOf(row(0)); })
+    .then(function () {
+      menuItem('Listen…')();
+      return until(dialog, 3000, 'the dialog of Listen…');
+    })
+    .then(function () {
+      check('Listen… is for a meeting', !button(dialog(), 'Talk, written replies') && !!button(dialog(), 'Notes'));
       button(dialog(), 'Coach').click();
       return until(function () { return box('Everyone else').checked; }, 2000, 'a meeting’s role to hear everyone else');
     })

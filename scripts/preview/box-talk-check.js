@@ -62,8 +62,8 @@
   say('box talk check: waiting for the peek');
   until(function () { return box() && mic(); }, 20000, 'the peek’s box and its microphone')
     .then(function () {
-      check('with voice on, the box has a microphone beside Send', mic().getAttribute('aria-pressed') === 'false' && mic().getAttribute('aria-label') === 'Talk' && !!mic().nextElementSibling, mic().outerHTML.slice(0, 200));
-      check('its tooltip says what a click does', /^Talk, and what you say is typed here: click, and click again when you’re done/.test(mic().title), mic().title);
+      check('with voice on, the box has a microphone beside Send', mic().getAttribute('aria-pressed') === 'false' && mic().getAttribute('aria-label') === 'Dictate' && !!mic().nextElementSibling, mic().outerHTML.slice(0, 200));
+      check('its tooltip says what a click does', /^Dictate, and what you say is typed here: click, and click again when you’re done/.test(mic().title), mic().title);
       if (keys) check('and names the key held to talk', keys !== 'Option+Cmd+[' ? /, or hold \S+\.$/.test(mic().title) : /, or hold ⌥⌘\[\.$/.test(mic().title), mic().title + ' for ' + keys);
       else note('the board names no key held to talk: the tooltip names none');
       check('the box doesn’t have the keyboard yet', document.activeElement !== box());
@@ -103,7 +103,7 @@
     })
     .then(function () {
       check('what was said is typed at the caret', box().value === 'Then: Fix the login', box().value);
-      check('the microphone is quiet once it’s typed', mic().getAttribute('aria-label') === 'Talk' && !mic().querySelector('.ca-spoken-level'));
+      check('the microphone is quiet once it’s typed', mic().getAttribute('aria-label') === 'Dictate' && !mic().querySelector('.ca-spoken-level'));
       mic().click();
       return until(function () { return talks() === 3; }, 3000, 'another press begun');
     })

@@ -36,7 +36,7 @@
       return until(function () { return box() && mic(); }, 5000, 'its box and its microphone');
     })
     .then(function () {
-      check('with voice on, its box has a microphone', mic().getAttribute('aria-label') === 'Talk');
+      check('with voice on, its box has a microphone', mic().getAttribute('aria-label') === 'Dictate');
       setText(box(), 'Draft the notes');
       mic().click();
       return until(function () { return talks() === 1; }, 3000, 'the press begun');

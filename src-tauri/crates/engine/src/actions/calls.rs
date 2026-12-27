@@ -16,7 +16,7 @@ use crate::util::words;
 /// What's asked about a call.
 pub(super) const CALLS: [&str; 4] = [api::CALL_PLAN, api::CALL_START, api::CALL_NOW, api::CALL_END];
 
-const YOURS_ALONE: &str = "A call is yours to make, in Codealong's windows or on your phone.";
+const YOURS_ALONE: &str = "Talk is yours to start, in Codealong's windows or on your phone.";
 
 /// The command never calls: an agent may have typed it.
 pub(super) fn never_the_commands(_: &Value) -> Result<(), String> {
@@ -25,7 +25,7 @@ pub(super) fn never_the_commands(_: &Value) -> Result<(), String> {
 
 /// What a Mac must say to be asked for a call from here: one from before takes only a phone's.
 pub(super) fn from_a_mac(_: &Value) -> Option<(&'static str, &'static str)> {
-    Some((proto::MAC_CALLS, "to call its sessions from here."))
+    Some((proto::MAC_CALLS, "to talk with its sessions from here."))
 }
 
 /// What the call `c` asks about is made from. Another Mac's window asks as a phone does

@@ -219,11 +219,11 @@ export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaEleme
       type="button"
       className={cx('ca-composer-send', 'ca-composer-mic', mine && 'is-on')}
       aria-pressed={!!mine}
-      aria-label={mine ? 'Stop listening' : 'Talk'}
+      aria-label={mine ? 'Stop listening' : 'Dictate'}
       title={keysIn(
         mine
           ? 'Listening: click again, or ⏎, and what you said is typed here, to read over before it’s sent.'
-          : `Talk, and what you say is typed here: click, and click again when you’re done${keys ? `, or hold ${keys}` : ''}.`,
+          : `Dictate, and what you say is typed here: click, and click again when you’re done${keys ? `, or hold ${keys}` : ''}.`,
       )}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
@@ -246,12 +246,12 @@ function CallButton({ who, onFailed }: { who: string | null; onFailed: (text: st
     <button
       type="button"
       className="ca-composer-send ca-composer-mic"
-      aria-label="Call"
-      title="Call: talk with it out loud, hands free. What you say goes to it as you say it, and its replies are read out."
+      aria-label="Talk"
+      title="Talk with it out loud, hands free. What you say goes to it as you say it, and its replies are read out."
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => void openCall(who).catch((err: unknown) => onFailed(errorText(err)))}
     >
-      <Icon name="phone" size={14} stroke={2} />
+      <Icon name="waveform" size={14} stroke={2} />
     </button>
   );
 }

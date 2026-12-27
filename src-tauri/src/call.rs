@@ -47,7 +47,7 @@ pub fn open(app: &AppHandle, with: String) -> Result<()> {
     }
     let made = app.get_webview_window(LABEL).is_some();
     if !made {
-        let page = panel::Page { title: "Call", script: "window.__CODEALONG_CALL__ = true;", size: SIZE, focusable: false, first_mouse: true };
+        let page = panel::Page { title: "Talk", script: "window.__CODEALONG_CALL__ = true;", size: SIZE, focusable: false, first_mouse: true };
         panel::builder(app, LABEL, page).build()?;
     }
     let handle = app.clone();
