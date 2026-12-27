@@ -13,7 +13,8 @@
 //! another session sent, which their lines mark, nor, for a session another session or a schedule
 //! started, the prompt it was started with, which that one wrote.
 //!
-//! Only a helper of the session passing them on gets them (`helper_of`), and only words written in
+//! Only a helper of the session passing them on gets them (`helper_of`), or, with work a bot hands
+//! to another of your bots, that bot (bots/handover.rs), and only words written in
 //! the last two days (`WITHIN_MS`), whole (`pick`): a part of a message could say what the whole
 //! didn't. They stay in the sending session's boundary group as what it says does (send.rs
 //! `leaves_boundary`, by `Sender::Given`'s `from`).
@@ -169,10 +170,17 @@ fn came_in(board: &Board, cfg: &Config, s: &Session, since: i64) -> Result<Vec<C
 /// conversation is kept, and what says where a session came from: one of those files that doesn't
 /// read refuses too, since what started `from` can't be told.
 pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str, key: &str, wanted: &str, now: i64) -> Result<Given> {
-    let Some((_, s)) = board.session(from) else { bail!("Codealong doesn't know the session running this command ({from}), so it can't find what your user wrote it.") };
-    if !helper_of(board, from, key) {
+    if board.session(from).is_some() && !helper_of(board, from, key) {
         bail!("{key} isn't a helper this session started: --yours passes your user's words only to your own helpers (`codealong start --helper`).");
     }
+    words_of(board, cfg, support, from, wanted, now)
+}
+
+/// Your words `wanted` (or your latest, with none) as you wrote them to the session `from`, whole
+/// and in the last two days, quoted for whoever it passes them on to: a helper of its (`given`),
+/// or the bot its bot hands work to (bots/handover.rs).
+pub(crate) fn words_of(board: &Board, cfg: &Config, support: &std::path::Path, from: &str, wanted: &str, now: i64) -> Result<Given> {
+    let Some((_, s)) = board.session(from) else { bail!("Codealong doesn't know the session running this command ({from}), so it can't find what your user wrote it.") };
     let since = now - WITHIN_MS;
     let (yours, to) = match s.bot.as_ref() {
         Some(bot) => (from_bot(&crate::bots::voice::read_in(support, &bot.id), since), format!("{}{}", crate::bots::PREFIX, bot.slug)),
@@ -185,7 +193,7 @@ pub fn given(board: &Board, cfg: &Config, support: &std::path::Path, from: &str,
         if wanted.trim().is_empty() {
             bail!("Your user hasn't written to this session in the last two days, so there's nothing of theirs to pass on.");
         }
-        bail!("Your user didn't write that to this session in the last two days: --yours passes on a message of theirs whole, as they wrote it (leave the message out for their latest). Ask them, or tell the helper in your own words with a plain `session send`.");
+        bail!("Your user didn't write that to this session in the last two days: --yours passes on a message of theirs whole, as they wrote it (leave the message out for their latest). Ask them, or say it in your own words, without --yours.");
     };
     Ok(Given { text: given_text(&to, y), to })
 }

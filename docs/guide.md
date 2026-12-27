@@ -8533,7 +8533,8 @@ context cap. A new session starts from the standing prompt, then is told what it
 read first and keep up to date) and that the folder they're in is the place for the rest of what it
 keeps, which moves with it, but for Codealong's own files there, that what it hands off goes to helpers (`codealong start --helper
 --report`) unless you'll take it up or steer it yourself, when it starts a session of yours and says so,
-the session before it and where that one's conversation is, and the helpers still at work for it,
+the session before it and where that one's conversation is, the helpers still at work for it, and
+the work it has from other bots or waits for from them (*Work one bot hands another*),
 then what was sent to it (with nothing sent, to go on from its notes).
 One at work or waiting on you isn't taken over from until its turn has ended, however long it has
 gone on (an orchestrator's and a thread schedule's sessions likewise); what comes meanwhile waits
@@ -8777,7 +8778,8 @@ A bot's session is handed Codealong's own MCP server as it starts or resumes, wh
 takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its
 command line) and the sessions Codealong runs itself (an ACP agent's `session/new` and `session/load`).
 Its tools, `say`, `ask`, `asks`, `dismiss_ask` and `status`, do what `codealong bot say`, `bot ask`,
-`bot asks`, `bot ask --dismiss` and `bot status` do,
+`bot asks`, `bot ask --dismiss` and `bot status` do, `hand_over`, `hand_back` and `hand_overs` what
+the commands of those names do (*Work one bot hands another*),
 and Claude Code lets them through without asking. It's `codealong bot mcp <bot> --n <n>`, and speaks for the bot only by
 its session numbered `n` while that's the bot's: a session taken over from can't. It's never put in
 an account's settings, where every session would have it, so Codex app threads and the other
@@ -8836,6 +8838,36 @@ Antigravity's default. One that can't be told to (an account whose command skips
 prompts, Codex in a terminal, OpenCode, Cursor) isn't started or moved there, and you're told why. A
 session already running keeps the mode it's in until it next starts or goes on: start the bot
 afresh to have it ask now. Only you turn it off again.
+
+#### Work one bot hands another
+
+A bot that comes on work that's another bot's hands it over (`codealong bot hand-over <bot>
+"<brief>"`, or its `hand_over` tool), rather than do it or write to that bot and hope. A hand-over
+is kept until it's back, so it outlasts the sessions of both bots: each new session is told what its
+bot has and what it waits for, as one that was compacted is again.
+
+- **The other bot is told once, and so is the one that gave it.** The bot it goes to gets the brief,
+  what it's about (`--about` a PR, a todo, a session) and its id (`ho-…`). It hands it back with
+  what came of it (`codealong bot hand-back <id> "<what came of it>"`, `hand_back`), which goes to
+  whichever session the first bot has by then. Neither writes only to say it got it.
+- **One that isn't its to do comes back too**, with whose it is (`--not-mine`).
+- **A PR or a todo is with one bot at a time.** Another hand-over about it is turned down, naming the
+  bot that has it, until it's back or taken back (`codealong bot hand-over --withdraw <id>`, by the
+  bot that gave it or by you).
+- **It's the bot's word, not yours.** The brief goes as Codealong's message, quoted as the other
+  bot's, and says no go-ahead of yours came with it. With `--yours` the bot sends what you wrote it
+  along too: Codealong checks that you wrote it, whole, in the last two days, and quotes it as yours
+  apart from the brief.
+- **What's said in a boundary stays in it.** A bot inside one can't hand work to a bot outside, or
+  one that may start outside. A bot outside may hand work to one inside, and is then told that it's
+  back and whether it's done, but not what the other bot says of it: that bot is told to tell you.
+- **You can hand work over too**, with the same command in your own terminal. It goes to the bot as
+  yours, and what comes of it is in what the bot says to you.
+
+`codealong bot hand-overs [<bot>]` lists the open ones with their briefs, and with `--all` those over
+in the last month. A bot that may not message sessions (`--may-send=no`) can hand work back but not
+over. When you delete a bot, what it had goes back to the bots that gave it. A bot with one open,
+at either end, can't move to another computer until it's back.
 
 #### A bot that drafts your replies
 
@@ -9171,7 +9203,8 @@ schedule's watch and notes have a folder of their own in `schedules/`. The bots 
 each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
 changes` cursor among them), its conversation (`bots/<id>/conversation.jsonl`), status line
 (`status.json`), queued user messages (`queued.json`), boundary-crossing asks (`crossing.json`),
-in-flight PR merges (`merging.json`) and shared team memory (`team-memory.md`); what's
+in-flight PR merges (`merging.json`) and shared team memory (`team-memory.md`); the work they've
+handed one another is in `hand-overs.json`, and what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
 `schedule-runs.json` under its id, beside the schedules'. In-flight bot moves between linked
 machines are journaled in `bot-moves.json`, with old state folders kept under `moved-bots/` on the

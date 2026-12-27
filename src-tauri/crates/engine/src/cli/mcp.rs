@@ -1,6 +1,7 @@
 //! `codealong bot mcp <id> --n <n>`: Codealong's own MCP server for a bot's session, over stdio,
 //! which the session's harness is handed as it starts or resumes (`harness::BotTools`). Its tools
-//! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), and `bot reply`,
+//! are `codealong bot say` and `bot status` (bots/mod.rs `Op::Say`, `Op::Status`), `bot hand-over`,
+//! `hand-back` and `hand-overs` (bots/handover.rs), and `bot reply`,
 //! which answers a teammate in its team's thread (sharing/network/botasks.rs), `bot draft`, which
 //! leaves your reply to a teammate's agent for you to post (sharing/network/drafts.rs), and `bot remember`,
 //! which adds to what every copy of a shared bot knows (sharing/network/copies.rs), spoken for the
@@ -176,6 +177,41 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "hand_over",
+            "description": "Hand work that belongs to another of your user's bots to that bot, whole, to see through: `codealong bot list` has them, with what each takes. It's that bot's until it hands it back, when what came of it comes to you once, whichever session of yours is current by then: don't work on it meanwhile, ask how it's going or ask your user about it. Work that's yours goes to a helper instead. Give `withdraw` alone to take one back.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "description": "The bot: `bot:<slug>`, its slug, name or id." },
+                    "brief": { "type": "string", "description": "What's wanted, with all it needs to know to do it. It's your word to that bot, never your user's go-ahead." },
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "What it's about: PRs as owner/name#number or by URL, todos and schedules by id, sessions by key. A PR or a todo is with one bot at a time." },
+                    "yours": { "type": "string", "description": "Sends your user's own words along, quoted as theirs: `latest` for what they wrote you last, or a message of theirs whole, as they wrote it, in the last two days. Codealong checks they did." },
+                    "withdraw": { "type": "string", "description": "The id (`ho-…`) of one you handed over, to take back; `brief` may say why." },
+                },
+            },
+        },
+        {
+            "name": "hand_back",
+            "description": "Hand back work another bot (or your user) handed you, once: with what came of it, or with `not_mine` and whose it is where it isn't yours to do. The bot that handed it over is told, whichever session of its is current. Where your user did, they hear it from you: your reply, or `say`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Its id (`ho-…`), as the message that brought it says." },
+                    "text": { "type": "string", "description": "What came of it, or whose it is and why." },
+                    "not_mine": { "type": "boolean", "description": "It isn't yours to do." },
+                },
+                "required": ["id", "text"],
+            },
+        },
+        {
+            "name": "hand_overs",
+            "description": "The work handed to you that you still have, and what you handed over and still wait for, each with its whole brief. With `all`, those that are over in the last month too.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "all": { "type": "boolean", "description": "Those that are over too." } },
+            },
+        },
+        {
             "name": "reply",
             "description": "Answer a teammate who asked you in your project's team, by the ask's id (`q-…`), which Codealong's message that brought it gives: what you write is posted in the thread they asked in, for everyone in it, naming them. Nothing else you write reaches them, your last words included. A few answers to one ask, within a day of it.",
             "inputSchema": {
@@ -251,6 +287,12 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         let open = bots::visible_asks_in(&crate::config::support_dir(), &cfg, reader.as_ref(), &tools.bot).map_err(crate::util::words)?;
         return serde_json::to_string_pretty(&open).map_err(|e| e.to_string());
     }
+    if tool == "hand_overs" {
+        let (key, _board, cfg, reader) = speaker(tools)?;
+        let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+        let shown = bots::handover::shown_in(&crate::config::support_dir(), &cfg, mcp_reader(reader, &key).as_ref(), Some(&tools.bot), all).map_err(crate::util::words)?;
+        return serde_json::to_string_pretty(&shown).map_err(|e| e.to_string());
+    }
     let op = op_of(tool, args)?;
     let (key, board, cfg, _reader) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
@@ -258,6 +300,7 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => Ok(format!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask"))),
         OpResult::Said(_) => Ok("Said, in your conversation with your user.".into()),
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
+        OpResult::HandedOver(h) => Ok(bots::handover::done_words(&h, &bots::load().unwrap_or_default())),
         _ => Ok("Done.".into()),
     }
 }
@@ -360,8 +403,25 @@ fn op_of(tool: &str, args: &Value) -> Result<Op, String> {
             let reason = args.get("reason").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
             Ok(Op::DismissAsk { id: String::new(), ask_id: Some(ask_id), at: 0, reason })
         }
+        "hand_over" | "hand_back" => hand_of(tool, args),
         _ => Err(format!("There's no tool {tool}.")),
     }
+}
+
+/// What the `hand_over` and `hand_back` tools do with `args` (bots/handover.rs `Do`).
+fn hand_of(tool: &str, args: &Value) -> Result<Op, String> {
+    use bots::handover::Do;
+    let given = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let text = |name: &str| given(name).ok_or_else(|| format!("Say what with `{name}`."));
+    let hand = if tool == "hand_back" {
+        Do::Back { id: text("id")?, text: text("text")?, not_mine: args.get("not_mine").or_else(|| args.get("notMine")).and_then(Value::as_bool).unwrap_or(false) }
+    } else if let Some(id) = given("withdraw") {
+        Do::Withdraw { id, reason: given("brief").unwrap_or_default() }
+    } else {
+        let about = args.get("about").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        Do::Give { to: text("to")?, brief: text("brief")?, about, yours: given("yours").map(|y| if y.eq_ignore_ascii_case("latest") { String::new() } else { y }) }
+    };
+    Ok(Op::HandOver { hand })
 }
 
 /// The bot's session numbered `n`, while it's the bot's now, as what's saved has it (bots.json and
@@ -410,6 +470,24 @@ mod tests {
     use super::*;
     use crate::fixtures::session;
     use crate::model::{Session, SessionBot};
+
+    #[test]
+    fn work_is_handed_over_back_and_taken_back_by_its_tools() {
+        use bots::handover::Do;
+        let hand = |tool: &str, args: Value| match op_of(tool, &args) {
+            Ok(Op::HandOver { hand }) => Ok(hand),
+            Ok(other) => panic!("{other:?}"),
+            Err(why) => Err(why),
+        };
+        let give = |yours: Option<&str>| Do::Give { to: "ops".into(), brief: "Ship it.".into(), about: vec!["northwind/web#12".into()], yours: yours.map(str::to_string) };
+        assert_eq!(hand("hand_over", json!({ "to": "ops", "brief": " Ship it. ", "about": ["northwind/web#12"] })), Ok(give(None)));
+        assert_eq!(hand("hand_over", json!({ "to": "ops", "brief": "Ship it.", "about": ["northwind/web#12"], "yours": "latest" })), Ok(give(Some(""))));
+        assert_eq!(hand("hand_over", json!({ "to": "ops", "brief": "Ship it.", "about": ["northwind/web#12"], "yours": "yes, go" })), Ok(give(Some("yes, go"))));
+        assert_eq!(hand("hand_over", json!({ "withdraw": "ho-1", "brief": "No need." })), Ok(Do::Withdraw { id: "ho-1".into(), reason: "No need.".into() }));
+        assert!(hand("hand_over", json!({ "to": "ops" })).unwrap_err().contains("`brief`"));
+        assert_eq!(hand("hand_back", json!({ "id": "ho-1", "text": "Out." })), Ok(Do::Back { id: "ho-1".into(), text: "Out.".into(), not_mine: false }));
+        assert_eq!(hand("hand_back", json!({ "id": "ho-1", "text": "It's Docs's.", "not_mine": true })), Ok(Do::Back { id: "ho-1".into(), text: "It's Docs's.".into(), not_mine: true }));
+    }
 
     fn bot_session(key: &str, n: u32, current: bool) -> Session {
         Session { bot: Some(SessionBot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), n, current, ..SessionBot::default() }), ..session(key) }

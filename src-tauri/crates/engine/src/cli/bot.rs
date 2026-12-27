@@ -12,6 +12,7 @@ use crate::model::Board;
 use crate::schedules::{self, rule::Local, Ended};
 use crate::util::{expand, now_ms, one_line, tilde};
 
+use super::handovers;
 use super::*;
 
 #[derive(Subcommand, Debug)]
@@ -59,6 +60,12 @@ pub(super) enum BotCmd {
     Fresh { bot: String },
     /// Write to a bot: its session gets it once its turn ends, goes on with it out of sight if it stopped, or a new session starts for it. From another session, it goes as that session's words, not your user's.
     Send(BotSendArgs),
+    /// From a bot's session: hand work that belongs to another of your user's bots to that bot, whole, to see through. It's told once, and it's that bot's until it hands it back (`bot hand-back`), when what came of it comes to your bot once, whichever session it's on by then: don't ask how it's going, and neither of you writes only to say it has it. What you write is your word, never your user's go-ahead; `--yours` sends what they wrote you along, as theirs. It's turned down where the bot is outside your boundary, and for a PR or a todo another bot has. From your user's own terminal, it goes to the bot as theirs.
+    HandOver(handovers::HandOverArgs),
+    /// From the session of a bot that was handed work: hand it back, once, with what came of it, or with `--not-mine` and whose it is where it isn't yours to do. The bot that handed it over is told; where your user did, tell them yourself, in your reply or with `bot say`.
+    HandBack(handovers::HandBackArgs),
+    /// The work bots have handed one another and not had back: what a bot has, and what it waits for (`--all` for those that are over too), each with its brief.
+    HandOvers(handovers::HandOversArgs),
     /// Put an existing session under a bot as its helper: its turns report to the bot as they finish, and it nests under the bot in Sessions. User-only (an agent can't adopt one of your sessions).
     Attach(BotAttachArgs),
     /// Where a bot's folder and notes are, and what the notes say. The folder is its home for what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl, status.json, queued.json and crossing.json are Codealong's.
@@ -106,7 +113,7 @@ pub(super) enum BotCmd {
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
-    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply`, `draft_reply` and `remember` speak for the bot by its session numbered `--n` while that's the bot's session now.
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `hand_over`, `hand_back`, `hand_overs`, `reply`, `draft_reply` and `remember` speak for the bot by its session numbered `--n` while that's the bot's session now.
     Mcp {
         /// The bot, by its id.
         bot: String,
@@ -288,7 +295,7 @@ pub(super) struct BotAttachArgs {
 }
 
 /// What a message given as an argument or a file says: `-` as either reads it from stdin.
-fn message_of(message: Option<String>, file: Option<String>) -> Result<String> {
+pub(super) fn message_of(message: Option<String>, file: Option<String>) -> Result<String> {
     Ok(match message.as_deref() {
         Some("-") => read_text(None, Some("-".into()))?,
         _ => read_text(message, file)?,
@@ -416,6 +423,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             Op::Send { id: a.bot, text: message_of(a.message, a.message_file)? }
         }
         BotCmd::Attach(a) => return attach(c, a, json),
+        BotCmd::HandOver(a) => handovers::over(a)?,
+        BotCmd::HandBack(a) => handovers::back(a)?,
+        BotCmd::HandOvers(a) => return handovers::list(c, a, json),
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
         BotCmd::Reply { ask, text } => {
@@ -457,7 +467,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     };
     let by = match &op {
         Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
-        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } | Op::DismissAsk { .. } => find_me(c)?.0,
+        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } | Op::DismissAsk { .. } | Op::HandOver { .. } => find_me(c)?.0,
         _ => None,
     };
     // Whether a bot being removed has a session, for the line that says what becomes of it.
@@ -478,7 +488,10 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         return keep_watch(c, b, &w, json);
     }
     if json {
-        return print_json(&done);
+        return match &done {
+            OpResult::HandedOver(h) => print_json(&handovers::Printed::of(h, &bots::load()?)),
+            _ => print_json(&done),
+        };
     }
     print_op_result(done, c.app.is_some(), had_session);
     if let Some(said) = face_said {
@@ -625,6 +638,7 @@ fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => println!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask")),
         OpResult::Said(_) => println!("Said, in its conversation."),
         OpResult::Status(st) => println!("Its status: {}", st.line),
+        OpResult::HandedOver(h) => println!("{}", bots::handover::done_words(&h, &bots::load().unwrap_or_default())),
     }
 }
 
@@ -830,6 +844,11 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         println!("Takes: {}", b.takes.trim());
     }
     println!("Prompt: {}", b.prompt.trim());
+    // Which there are, not what they say: `bot hand-overs` cuts that for whoever reads it.
+    let open = bots::handover::open_with(&crate::config::support_dir(), &b.id)?;
+    if !open.is_empty() {
+        println!("Open hand-overs: {} (`codealong bot hand-overs {}`)", open.join(", "), b.slug);
+    }
     if !item.asks.is_empty() {
         println!("Open asks ({}):", item.asks.len());
         for a in &item.asks {

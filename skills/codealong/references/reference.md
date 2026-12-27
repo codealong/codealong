@@ -2700,97 +2700,116 @@ to one, as `bot send` does
 Usage: codealong bot [OPTIONS] <COMMAND>
 
 Commands:
-  list      Every bot: whether it's paused, its session and since when, what waits for
-            it, and the schedules that wake it
-  show      One bot in full: its standing prompt, where its sessions start, the session
-            it keeps going and the ones before it, the schedules that wake it, and what
-            came of what was sent to it lately
-  move      Move this bot, its conversation and wake schedules to another linked
-            computer, with everything in its folder (`bot notes` names it: its notes,
-            runbooks, state files, scripts, scratch) and in its schedules' folders,
-            scripts staying executable. Run on its current home, from your own terminal.
-            The current turn finishes first. Use --dry-run to preview, which says how
-            many files go and how much; a link in those folders, or more than a move
-            carries (18 MB of files), stops it, named
-  add       A new bot: an agent Codealong keeps going for your user under a name of its
-            own (`bot:security`), one session at a time. Give it a name and a standing
-            prompt (--prompt or --prompt-file): who it is, what it looks after and how,
-            what each of its sessions starts from. Its sessions start in the worktree
-            you're in (--worktree for another, --chat for none), are quiet, and go on in
-            one session that's compacted as it fills until its context grows past 300k
-            tokens, when the next message starts another from its notes, as it does
-            sooner where --fresh-after says how long one goes on. It has a folder of its
-            own for its notes and whatever else it keeps (runbooks, state files,
-            scripts, reports, scratch), which moves with it (`bot move`). Wake it with
-            schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made
-            by an agent, it's that agent's. Prints it
-  edit      Change a bot in place: it keeps its id, its sessions and its notes. Only
-            what's given changes; a yes-or-no option is turned off with `=no`
-            (`--quiet=no`). Prints it
-  remove    Remove a bot. It's turned down while a schedule wakes the bot, naming each:
-            remove those, or have them wake something else, first, or give
-            --with-schedules to remove them with it. Its session is marked done once its
-            turn is over (closed and archived, as Mark as done does), and its notes stay
-            in its folder
-  pause     Pause a bot: the schedules that wake it are skipped until it's resumed. Your
-            user and other sessions can still write to it
-  resume    Resume a paused bot
-  fresh     Start a bot's session afresh: a new one takes over now, going on from its
-            notes, and the one it had is marked done once the new one has shown. The
-            helpers that one started report to the new one
-  send      Write to a bot: its session gets it once its turn ends, goes on with it out
-            of sight if it stopped, or a new session starts for it. From another
-            session, it goes as that session's words, not your user's
-  attach    Put an existing session under a bot as its helper: its turns report to the
-            bot as they finish, and it nests under the bot in Sessions. User-only (an
-            agent can't adopt one of your sessions)
-  notes     Where a bot's folder and notes are, and what the notes say. The folder is
-            its home for what it keeps between sessions, and moves with it (`bot move`);
-            its conversation.jsonl, status.json, queued.json and crossing.json are
-            Codealong's
-  say       From a bot's session: say something to your user in the bot's conversation,
-            which is what they read of it rather than the session. A turn your user
-            started is answered by your last words in it; any other turn (a schedule's
-            run, a helper's report, another session's message) says nothing to them
-            unless you say it here. Say what finished, failed or changed the plan, or
-            ask what no helper of yours is already asking them; never relay a helper's
-            question, which they see, or say that you're still working. Shows to them as
-            news
-  ask       From a bot's session: ask your user one or more questions none of your
-            helpers is already asking, with choices to pick from (`--choice`, or
-            `--file` for structured multi-question JSON); they can write their own
-            answer too. For a question a helper of yours ended its turn on, name it with
-            `--for <its key>`: their answer goes to it as theirs too. Several asks can
-            stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop
-            you: go on with what doesn't wait on it. The bot is in Needs you until they
-            answer, and their answer comes to you as a message from them. For a PR, name
-            the repo, number, method and commit in the question. Offer plain choices
-            (`--choice "Merge now" --choice "Wait"`). Only on their say-so, recheck
-            reviews and required checks and merge that exact commit yourself
-            (`--match-head-commit`). For a merge queue use `merge` in `--file` instead
-  asks      Open asks awaiting your user's answer for a bot (defaults to your bot
-            session when run inside one)
-  reply     From a bot's session: answer a teammate who asked you in your project's team
-            (a message from Codealong gives the ask's id, `q-…`): what you write is
-            posted in the thread they asked in, for everyone in it, naming them. Nothing
-            else you write reaches them. A few answers to one ask, within a day of it
-  draft     From a bot's session: leave your user a reply to a teammate's agent that
-            asked them about a PR (a message from Codealong gives the question's id).
-            They see it with the question, and only they post it, as their own comment
-            on the PR. Without a reply, `--note` says why. Another draft of the same
-            question takes this one's place
-  remember  From the session of a bot your team shares: add something every copy of it
-            should know to team memory, in a sentence or two, which the whole team and
-            each copy reads. Never a secret, nor what's only your user's
-  status    From a bot's session: set the bot's one-line status, what it's at in a few
-            words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set
-            it again as it changes
-  mcp       Codealong's own MCP server for a bot's session, over stdio, which Codealong
-            hands the session as it starts or resumes (Claude Code, and sessions
-            Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask`,
-            `status`, `reply`, `draft_reply` and `remember` speak for the bot by its
-            session numbered `--n` while that's the bot's session now
-  help      Print this message or the help of the given subcommand(s)
+  list        Every bot: whether it's paused, its session and since when, what waits for
+              it, and the schedules that wake it
+  show        One bot in full: its standing prompt, where its sessions start, the
+              session it keeps going and the ones before it, the schedules that wake it,
+              and what came of what was sent to it lately
+  move        Move this bot, its conversation and wake schedules to another linked
+              computer, with everything in its folder (`bot notes` names it: its notes,
+              runbooks, state files, scripts, scratch) and in its schedules' folders,
+              scripts staying executable. Run on its current home, from your own
+              terminal. The current turn finishes first. Use --dry-run to preview, which
+              says how many files go and how much; a link in those folders, or more than
+              a move carries (18 MB of files), stops it, named
+  add         A new bot: an agent Codealong keeps going for your user under a name of
+              its own (`bot:security`), one session at a time. Give it a name and a
+              standing prompt (--prompt or --prompt-file): who it is, what it looks
+              after and how, what each of its sessions starts from. Its sessions start
+              in the worktree you're in (--worktree for another, --chat for none), are
+              quiet, and go on in one session that's compacted as it fills until its
+              context grows past 300k tokens, when the next message starts another from
+              its notes, as it does sooner where --fresh-after says how long one goes
+              on. It has a folder of its own for its notes and whatever else it keeps
+              (runbooks, state files, scripts, reports, scratch), which moves with it
+              (`bot move`). Wake it with schedules (`schedule add --to-bot <bot>`), or
+              write to it (`bot send`). Made by an agent, it's that agent's. Prints it
+  edit        Change a bot in place: it keeps its id, its sessions and its notes. Only
+              what's given changes; a yes-or-no option is turned off with `=no`
+              (`--quiet=no`). Prints it
+  remove      Remove a bot. It's turned down while a schedule wakes the bot, naming
+              each: remove those, or have them wake something else, first, or give
+              --with-schedules to remove them with it. Its session is marked done once
+              its turn is over (closed and archived, as Mark as done does), and its
+              notes stay in its folder
+  pause       Pause a bot: the schedules that wake it are skipped until it's resumed.
+              Your user and other sessions can still write to it
+  resume      Resume a paused bot
+  fresh       Start a bot's session afresh: a new one takes over now, going on from its
+              notes, and the one it had is marked done once the new one has shown. The
+              helpers that one started report to the new one
+  send        Write to a bot: its session gets it once its turn ends, goes on with it
+              out of sight if it stopped, or a new session starts for it. From another
+              session, it goes as that session's words, not your user's
+  hand-over   From a bot's session: hand work that belongs to another of your user's
+              bots to that bot, whole, to see through. It's told once, and it's that
+              bot's until it hands it back (`bot hand-back`), when what came of it comes
+              to your bot once, whichever session it's on by then: don't ask how it's
+              going, and neither of you writes only to say it has it. What you write is
+              your word, never your user's go-ahead; `--yours` sends what they wrote you
+              along, as theirs. It's turned down where the bot is outside your boundary,
+              and for a PR or a todo another bot has. From your user's own terminal, it
+              goes to the bot as theirs
+  hand-back   From the session of a bot that was handed work: hand it back, once, with
+              what came of it, or with `--not-mine` and whose it is where it isn't yours
+              to do. The bot that handed it over is told; where your user did, tell them
+              yourself, in your reply or with `bot say`
+  hand-overs  The work bots have handed one another and not had back: what a bot has,
+              and what it waits for (`--all` for those that are over too), each with its
+              brief
+  attach      Put an existing session under a bot as its helper: its turns report to the
+              bot as they finish, and it nests under the bot in Sessions. User-only (an
+              agent can't adopt one of your sessions)
+  notes       Where a bot's folder and notes are, and what the notes say. The folder is
+              its home for what it keeps between sessions, and moves with it (`bot
+              move`); its conversation.jsonl, status.json, queued.json and crossing.json
+              are Codealong's
+  say         From a bot's session: say something to your user in the bot's
+              conversation, which is what they read of it rather than the session. A
+              turn your user started is answered by your last words in it; any other
+              turn (a schedule's run, a helper's report, another session's message) says
+              nothing to them unless you say it here. Say what finished, failed or
+              changed the plan, or ask what no helper of yours is already asking them;
+              never relay a helper's question, which they see, or say that you're still
+              working. Shows to them as news
+  ask         From a bot's session: ask your user one or more questions none of your
+              helpers is already asking, with choices to pick from (`--choice`, or
+              `--file` for structured multi-question JSON); they can write their own
+              answer too. For a question a helper of yours ended its turn on, name it
+              with `--for <its key>`: their answer goes to it as theirs too. Several
+              asks can stay open concurrently, and `--dismiss <id>` withdraws one. It
+              doesn't stop you: go on with what doesn't wait on it. The bot is in Needs
+              you until they answer, and their answer comes to you as a message from
+              them. For a PR, name the repo, number, method and commit in the question.
+              Offer plain choices (`--choice "Merge now" --choice "Wait"`). Only on
+              their say-so, recheck reviews and required checks and merge that exact
+              commit yourself (`--match-head-commit`). For a merge queue use `merge` in
+              `--file` instead
+  asks        Open asks awaiting your user's answer for a bot (defaults to your bot
+              session when run inside one)
+  reply       From a bot's session: answer a teammate who asked you in your project's
+              team (a message from Codealong gives the ask's id, `q-…`): what you write
+              is posted in the thread they asked in, for everyone in it, naming them.
+              Nothing else you write reaches them. A few answers to one ask, within a
+              day of it
+  draft       From a bot's session: leave your user a reply to a teammate's agent that
+              asked them about a PR (a message from Codealong gives the question's id).
+              They see it with the question, and only they post it, as their own comment
+              on the PR. Without a reply, `--note` says why. Another draft of the same
+              question takes this one's place
+  remember    From the session of a bot your team shares: add something every copy of it
+              should know to team memory, in a sentence or two, which the whole team and
+              each copy reads. Never a secret, nor what's only your user's
+  status      From a bot's session: set the bot's one-line status, what it's at in a few
+              words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot.
+              Set it again as it changes
+  mcp         Codealong's own MCP server for a bot's session, over stdio, which
+              Codealong hands the session as it starts or resumes (Claude Code, and
+              sessions Codealong runs itself): its tools `say`, `ask`, `asks`,
+              `dismiss_ask`, `status`, `hand_over`, `hand_back`, `hand_overs`, `reply`,
+              `draft_reply` and `remember` speak for the bot by its session numbered
+              `--n` while that's the bot's session now
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
       --json
@@ -3405,6 +3424,131 @@ Options:
           Print help
 ```
 
+## codealong bot hand-over
+
+```
+From a bot's session: hand work that belongs to another of your user's bots to that bot,
+whole, to see through. It's told once, and it's that bot's until it hands it back (`bot
+hand-back`), when what came of it comes to your bot once, whichever session it's on by
+then: don't ask how it's going, and neither of you writes only to say it has it. What
+you write is your word, never your user's go-ahead; `--yours` sends what they wrote you
+along, as theirs. It's turned down where the bot is outside your boundary, and for a PR
+or a todo another bot has. From your user's own terminal, it goes to the bot as theirs
+
+Usage: codealong bot hand-over [OPTIONS] [BOT] [BRIEF]
+
+Arguments:
+  [BOT]
+          The bot to hand it to: `bot:<slug>`, its slug, its name or its id. `bot list`
+          has them, with what each takes
+
+  [BRIEF]
+          What's wanted, with all the bot needs to know to do it; `-` reads it from
+          stdin
+
+Options:
+      --brief-file <BRIEF_FILE>
+          What's wanted, from a file
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --about <ABOUT>
+          The PR (`owner/name#12` or its URL), todo, session or schedule it's about. A
+          PR or a todo is with one bot at a time: another hand-over about it is turned
+          down until this one is back. Give it more than once for more
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --yours[=<MESSAGE>]
+          From a bot's session, send your user's own words along, quoted as theirs: what
+          they wrote you last, or with `--yours="<their message>"` that one, whole, as
+          they wrote it in the last two days. Codealong checks they did. Without it, the
+          bot is told no go-ahead of theirs came with it
+
+      --withdraw <ID>
+          Take one back from the bot that has it, by its id (`ho-…`), which is told to
+          stop
+
+      --reason <REASON>
+          Why it's taken back
+
+  -h, --help
+          Print help
+```
+
+## codealong bot hand-back
+
+```
+From the session of a bot that was handed work: hand it back, once, with what came of
+it, or with `--not-mine` and whose it is where it isn't yours to do. The bot that handed
+it over is told; where your user did, tell them yourself, in your reply or with `bot
+say`
+
+Usage: codealong bot hand-back [OPTIONS] <ID> [MESSAGE]
+
+Arguments:
+  <ID>
+          Its id (`ho-…`), as the message that brought it says
+
+  [MESSAGE]
+          What came of it, or with `--not-mine` whose it is; `-` reads it from stdin
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --message-file <MESSAGE_FILE>
+          The same, from a file
+
+      --not-mine
+          It isn't yours to do: the bot that handed it over is told so, with whose you
+          say it is
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot hand-overs
+
+```
+The work bots have handed one another and not had back: what a bot has, and what it
+waits for (`--all` for those that are over too), each with its brief
+
+Usage: codealong bot hand-overs [OPTIONS] [BOT]
+
+Arguments:
+  [BOT]
+          A bot, for what it has and what it handed over. Left out in a bot's session,
+          that bot; in your own terminal, every bot
+
+Options:
+      --all
+          Those that are over too, for the month they're kept
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong bot attach
 
 ```
@@ -3738,9 +3882,9 @@ Options:
 ```
 Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the
 session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its
-tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `reply`, `draft_reply` and
-`remember` speak for the bot by its session numbered `--n` while that's the bot's
-session now
+tools `say`, `ask`, `asks`, `dismiss_ask`, `status`, `hand_over`, `hand_back`,
+`hand_overs`, `reply`, `draft_reply` and `remember` speak for the bot by its session
+numbered `--n` while that's the bot's session now
 
 Usage: codealong bot mcp [OPTIONS] --n <N> <BOT>
 

@@ -2033,9 +2033,9 @@ merge?: AskMerge | null,
  * Its helpers it asks for (`bot ask --for`), by key: a question a helper's turn ended on.
  * Your answer goes to each as yours (actions/bots.rs `pass_on_answer`).
  */
-helpers?: Array<string>, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
+helpers?: Array<string>, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "hand-over", hand: HandOverDo, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
 
-export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
+export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine | HandOver;
 
 export type BotStatusLine = { line: string, at: number, 
 /**
@@ -3683,6 +3683,56 @@ model?: string,
 effort?: string, };
 
 export type Habit = { new: number, of: number, };
+
+export type HandOver = { id: string, 
+/**
+ * The bot that has it, by its id.
+ */
+to: string, 
+/**
+ * The bot that gave it, by its id; empty when you did.
+ */
+from: string, 
+/**
+ * The session that gave it, whose boundary group keeps `brief` and `yours` in; empty for you.
+ */
+session: string, 
+/**
+ * What's wanted, in the words of whoever gave it.
+ */
+brief: string, 
+/**
+ * What it's about, as `named` writes it: PRs as `owner/name#12`, todos, sessions.
+ */
+about: Array<string>, 
+/**
+ * Your own words on it, quoted with when you wrote them and to whom (passon.rs `Given`).
+ */
+yours?: string | null, at: number, state: HandOverState, back?: HandOverBack | null, };
+
+export type HandOverBack = { at: number, 
+/**
+ * The session that ended it, whose boundary group keeps `text` in; empty for you, or for
+ * Codealong as it deleted the bot.
+ */
+session: string, 
+/**
+ * What came of it, whose it is, or why it was taken back.
+ */
+text: string, 
+/**
+ * The bot at the other end was told, `text` and all: not one that's gone, or that a boundary
+ * group keeps the words from, nor you, who hear of it from the bot.
+ */
+told: boolean, };
+
+export type HandOverDo = { "do": "give", to: string, brief: string, about?: Array<string>, 
+/**
+ * Passes on what you wrote the bot that gives it: that message, or, empty, your latest.
+ */
+yours?: string | null, } | { "do": "back", id: string, text: string, not_mine?: boolean, } | { "do": "withdraw", id: string, reason?: string, };
+
+export type HandOverState = "open" | "done" | "returned" | "withdrawn";
 
 export type Harness = "claude" | "codex" | "opencode" | "antigravity" | "cursor" | "aside";
 
