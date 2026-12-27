@@ -342,6 +342,13 @@ fn continuation(leading: &[Item], posts: &[i64], session: &str, n: u32, failed: 
     })
 }
 
+/// The bot's sessions, by number, whose last turn in its log is one you didn't start: its last
+/// words are a note you aren't shown as a message, whatever it posted or asked along the way.
+pub fn silent(log: &[Entry]) -> HashSet<u32> {
+    let last: HashMap<u32, Kind> = log.iter().filter(|e| e.along.is_none() && matches!(e.kind, Kind::Reply | Kind::Turn)).map(|e| (e.n, e.kind)).collect();
+    last.into_iter().filter(|(_, kind)| *kind == Kind::Turn).map(|(n, _)| n).collect()
+}
+
 /// Kind of the last turn (`Reply` or `Turn`) recorded in `log` for session `(key, n)`.
 fn last_turn_kind(log: &[Entry], key: &str, n: u32) -> Option<Kind> {
     log.iter().rev().find(|e| same_session(e, key, n) && e.along.is_none() && matches!(e.kind, Kind::Reply | Kind::Turn)).map(|e| e.kind)

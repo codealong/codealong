@@ -653,6 +653,9 @@ struct Engine {
     /// Each bot's open asks to you, oldest first, by the bot's id (bots/voice.rs `open_asks`),
     /// read again as its conversation changes (engine/watch.rs): puts the bot's session in Needs you.
     bot_asks: HashMap<String, Vec<crate::bots::voice::OpenAsk>>,
+    /// Each bot's sessions, by number, whose last turn you didn't start (bots/voice.rs `silent`),
+    /// by the bot's id, read with its asks: what such a turn's last words ask isn't asked of you.
+    bot_silent: HashMap<String, HashSet<u32>>,
     /// Why one of those files doesn't read, while it doesn't.
     schedules_problem: Option<String>,
     /// Worktrees' preview URLs (`previews.json`) and the servers in their folders.
@@ -855,6 +858,7 @@ impl Engine {
             schedule_runs: crate::schedules::Runs::default(),
             bots: crate::bots::File::default(),
             bot_asks: HashMap::new(),
+            bot_silent: HashMap::new(),
             schedules_problem: None,
             previews: board::Previews::default(),
             reusable: HashMap::new(),
@@ -1837,18 +1841,14 @@ impl Engine {
         self.schedules_problem = file.and(runs).and(bots).err().map(crate::util::words);
     }
 
-    /// Each bot's open asks to you, from its conversation (`bot_asks`).
+    /// Each bot's open asks to you, and which of its sessions' last turns weren't yours, from its
+    /// conversation (`bot_asks`, `bot_silent`).
     fn load_bot_asks(&mut self) {
+        use crate::bots::voice;
         let support = config::support_dir();
-        self.bot_asks = self
-            .bots
-            .bots
-            .iter()
-            .filter_map(|b| {
-                let open = crate::bots::voice::open_asks(&crate::bots::voice::read_in(&support, &b.id));
-                (!open.is_empty()).then(|| (b.id.clone(), open))
-            })
-            .collect();
+        let logs: Vec<_> = self.bots.bots.iter().map(|b| (b.id.clone(), voice::read_in(&support, &b.id))).collect();
+        self.bot_silent = logs.iter().map(|(id, log)| (id.clone(), voice::silent(log))).collect();
+        self.bot_asks = logs.iter().map(|(id, log)| (id.clone(), voice::open_asks(log))).filter(|(_, open)| !open.is_empty()).collect();
     }
 
     /// reviews.json as autoreview.rs last saved it, for the PRs' cards. One that doesn't read

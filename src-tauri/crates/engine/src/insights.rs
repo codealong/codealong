@@ -575,11 +575,10 @@ fn read_in(kind: Kind, response: &Value, zone: &dyn Zone) -> SessionInsight {
     out
 }
 
-/// Jev's read of a bot's turn that said nothing to you: one you didn't start (a schedule's run, a
-/// helper's report, another session's message), whose session is quiet for it (bots/voice.rs). Its
-/// last words are a note to itself that you aren't shown as a message, and what they say it asked
-/// you it asked with `codealong bot ask`, which waits on you by itself (`board::apply_bot_asks`),
-/// so its reply asks you nothing. The rest of the read stands.
+/// Jev's read of a bot's turn you didn't start: a schedule's run, a helper's report, another
+/// session's message (bots/voice.rs). Its last words are a note you aren't shown as a message, and
+/// what they say it asked you it asked with `codealong bot ask`, which waits on you by itself
+/// (`board::apply_bot_asks`), so its reply asks you nothing. The rest of the read stands.
 pub fn unheard(read: &SessionInsight) -> SessionInsight {
     SessionInsight { asks_you: read.asks_you.map(|_| 0.0), ending: read.ending.clone().filter(|e| !asking(e)), ..read.clone() }
 }

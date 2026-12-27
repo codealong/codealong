@@ -5495,14 +5495,15 @@ asks_you = true
 It's an ordinary notification, not a page: it rings once, goes by your Focus and your phone's
 silent switch, and repeats nothing. It needs no grant in `allow`. One goes out once a session has
 asked for 30 seconds and still does, so a question you read or answer at your computer in that time
-sends none, and each question is told once. A call to allow, an error and a turn that only ended
+sends none, and each question is told once, each of a bot's open asks by itself. A call to allow, an error and a turn that only ended
 send none, nor does a session that's snoozed, archived or in a worktree kept out of sight, nor one
 on another of your Macs, which tells your phone itself when it's set up there. Several at once
 come as one.
 
 As with a page, by default the service gets only “A session asks you something.” `include_note`
 under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
-session in Codealong for iPhone. Neither is sent for a session in a boundary. When one can't be
+session in Codealong for iPhone. Neither is sent for a session in a boundary, nor for a bot that
+has run or asked in one. When one can't be
 sent, a notice says why.
 
 #### Suggested replies

@@ -229,6 +229,14 @@ impl Engine {
         sessions
     }
 
+    /// Whether `s` is a bot's whose last turn you didn't start, by the bot's log (`bot_silent`), or
+    /// isn't known to be yours yet: from a turn's start until the log has it, its session is quiet
+    /// (`voice::Job::Hush`). Its quiet alone doesn't say, since one that posted or asked something
+    /// along the way isn't (`Voice`).
+    fn bot_turn_unheard(&self, s: &Session) -> bool {
+        s.bot.as_ref().is_some_and(|b| self.seen.is_quiet(&s.key) || self.bot_silent.get(&b.id).is_some_and(|n| n.contains(&b.n)))
+    }
+
     fn with_insights(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let tags = tags::current();
         if !self.cfg.decisions.sessions && tags.sessions.is_empty() {
@@ -246,10 +254,7 @@ impl Engine {
                     None => self.insights.put_off(s, now).map(|until| SessionInsight { waits_until: Some(until), ..Default::default() }),
                 };
                 let jev = asked.and_then(|(_, signature)| self.insights.for_session(&s.key, &signature)).or(put_off.as_ref());
-                // Its quiet is `Voice`'s word that the turn said nothing to you, and goes before
-                // the read of it: laid over after (`apply_quiet`), it leaves what needs you be.
-                let silent = s.bot.is_some() && self.seen.is_quiet(&s.key);
-                (jev.map(|i| if silent { crate::insights::unheard(i) } else { i.clone() }), crate::insights::landing_said(s))
+                (jev.map(|i| if self.bot_turn_unheard(s) { crate::insights::unheard(i) } else { i.clone() }), crate::insights::landing_said(s))
             } else {
                 (None, None)
             };
@@ -1556,9 +1561,10 @@ mod tests {
         }
     }
 
-    /// A bot's turn you didn't start says nothing to you, so its session is quiet, and a read of its
-    /// last words as asking you doesn't make it Needs you: "I've asked you on ask-1" was, each time
-    /// a helper reported. A turn that spoke to you is read as any session's.
+    /// A read of a bot's last words as asking you doesn't make it Needs you when you didn't start
+    /// the turn: "I've asked you on ask-1" did, each time a helper reported. Nor does it before its
+    /// log says whose turn it was, nor when the turn asked by `bot ask`, which ends its quiet. Its
+    /// reply to you is read as any session's.
     #[test]
     fn a_silent_bot_turn_read_as_asking_doesnt_need_you() {
         use super::*;
@@ -1579,6 +1585,14 @@ mod tests {
         assert_eq!(statuses(&e), [(Status::Unread, false), (Status::Needs, true)], "a session of yours you quieted still asks");
         e.seen.set_quiet("claude:claude:silent-bot", false);
         assert_eq!(statuses(&e)[0], (Status::Needs, true), "its reply to you asks you");
+        use crate::bots::voice::{silent, Entry, Kind};
+        let entry = |kind: Kind, at: i64| Entry { kind, at, n: 1, session: "claude:claude:silent-bot".into(), id: if kind == Kind::Ask { "ask-1".into() } else { String::new() }, ..Default::default() };
+        let mut log = vec![entry(Kind::You, NOW - 40), entry(Kind::Reply, NOW - 30), entry(Kind::Ask, NOW - 10), entry(Kind::Turn, NOW)];
+        e.bot_silent.insert("b-1".into(), silent(&log));
+        assert_eq!(statuses(&e)[0], (Status::Unread, false), "a schedule's run that asked on a card, its note no question");
+        log.push(entry(Kind::Reply, NOW + 10));
+        e.bot_silent.insert("b-1".into(), silent(&log));
+        assert_eq!(statuses(&e)[0], (Status::Needs, true));
     }
 
     #[test]
