@@ -728,10 +728,10 @@ async fn start_in_app(mirror: State<'_, view::Mirror>, request: crate::session_t
 /// bring the app it started in forward: the panel never makes Codealong the active app. A
 /// worktree on another device starts there, where whatever it opens comes forward.
 #[tauri::command]
-async fn start_from_quick(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, spec: start::StartSpec) -> Result<start::Started, String> {
+async fn start_from_quick(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, spec: start::StartSpec, allow_boundary: Option<bool>) -> Result<start::Started, String> {
     let mirror = mirror.inner().clone();
     blocking(move || {
-        let started: start::Started = view::call_as("start_from_quick", serde_json::json!({ "spec": spec }))?;
+        let started: start::Started = view::call_as("start_from_quick", serde_json::json!({ "spec": spec, "allowBoundary": allow_boundary }))?;
         if peerfeed::split_remote(&spec.lane_id).is_none() {
             if let Some(bundle) = quick::start_app(spec.place, &mirror.read(|b| b.apps.terminal_id.clone())) {
                 front::bring_forward(&app, bundle);
@@ -1649,7 +1649,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(call_asked() -> Option<String>),
         app_cmd!(close_call() -> ()),
         app_cmd!(start_in_app(request: crate::session_target::AppStart) -> ()),
-        app_cmd!(start_from_quick(spec: start::StartSpec) -> start::Started),
+        app_cmd!(start_from_quick(spec: start::StartSpec, allow_boundary: Option<bool>) -> start::Started),
         app_cmd!(quick_shortcut(which: Option<quick::Keys>) -> quick::ShortcutStatus),
         app_cmd!(pause_quick_shortcut(paused: bool) -> ()),
         app_cmd!(bar_mode() -> bar::ModeView),

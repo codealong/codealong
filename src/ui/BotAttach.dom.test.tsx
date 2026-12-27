@@ -3,7 +3,7 @@ import '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attachBotSession } from '../api';
+import { attachBotSession, botBoundaryCheck } from '../api';
 import { lane, session } from '../testing/fixtures';
 import type { BotItem } from '../types';
 import { BotAttachDialog } from './BotAttach';
@@ -11,6 +11,7 @@ import { BotAttachDialog } from './BotAttach';
 vi.mock('../api', async (original) => ({
   ...(await original<typeof import('../api')>()),
   attachBotSession: vi.fn(),
+  botBoundaryCheck: vi.fn().mockResolvedValue({ boundaries: [] }),
 }));
 
 let cleanup: (() => void) | null = null;
@@ -19,6 +20,8 @@ afterEach(() => {
   cleanup?.();
   cleanup = null;
   vi.mocked(attachBotSession).mockReset();
+  vi.mocked(botBoundaryCheck).mockReset();
+  vi.mocked(botBoundaryCheck).mockResolvedValue({ boundaries: [] });
 });
 
 function bot(over: Partial<BotItem> = {}): BotItem {
@@ -106,13 +109,49 @@ describe('BotAttachDialog', () => {
   });
 
   it('shows server rejection errors without closing', async () => {
-    vi.mocked(attachBotSession).mockRejectedValue(new Error('Boundary keeps it out.'));
+    vi.mocked(attachBotSession).mockRejectedValue(new Error('Bot is archived.'));
     const { host, done, closed } = mount(bot());
     await act(async () => {
       host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(host.querySelector('.ca-form-error')?.textContent).toBe('Boundary keeps it out.');
+    expect(host.querySelector('.ca-form-error')?.textContent).toBe('Bot is archived.');
     expect(done).toEqual([]);
     expect(closed()).toBe(0);
+  });
+
+  it('shows boundary note and optional override when the session is inside a boundary', async () => {
+    vi.mocked(botBoundaryCheck).mockResolvedValue({ boundaries: ['work'] });
+    vi.mocked(attachBotSession).mockResolvedValue(789);
+    const { host, done } = mount(bot({ name: 'Personal' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const box = host.querySelector('.ca-botattach-boundary');
+    expect(box?.textContent).toContain('Boundary: work');
+    expect(box?.textContent).toContain('By default, Personal gets turn-end notices');
+    expect(box?.classList.contains('is-allowed')).toBe(false);
+
+    // Submitting without ticking keeps the session inside its boundary.
+    await act(async () => {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(attachBotSession).toHaveBeenCalledWith('b-sec', 'claude:claude:s1', null, true);
+    expect(done).toEqual(['Put “Fix flaky build” under Personal (kept in work).']);
+
+    // Mounting again and ticking the override checkbox sends allowBoundary=true.
+    cleanup?.();
+    vi.mocked(attachBotSession).mockClear();
+    const second = mount(bot({ name: 'Personal' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const overrideCheck = second.host.querySelector<HTMLInputElement>('.ca-botattach-boundary input[type="checkbox"]')!;
+    act(() => overrideCheck.click());
+    expect(second.host.querySelector('.ca-botattach-boundary')?.classList.contains('is-allowed')).toBe(true);
+    await act(async () => {
+      second.host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(attachBotSession).toHaveBeenCalledWith('b-sec', 'claude:claude:s1', null, true, true);
+    expect(second.done).toEqual(['Put “Fix flaky build” under Personal (allowed across work).']);
   });
 });

@@ -47,3 +47,10 @@ export function emblemsLabel(boundary: BoundaryCfg): string {
   const v = boundary.emblems?.trim();
   return v || 'auto';
 }
+
+/** Names one or more boundary groups in plain prose ("the boundary work", "the boundaries work and client"). */
+export function boundaryWords(names: readonly string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return `the boundary ${names[0]}`;
+  return `the boundaries ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}

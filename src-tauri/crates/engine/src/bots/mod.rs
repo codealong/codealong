@@ -1485,16 +1485,63 @@ pub fn find_item<'a>(items: &'a [Item], name: &str) -> Option<&'a Item> {
         .or_else(|| items.iter().find(|i| i.bot.name.trim().eq_ignore_ascii_case(name)))
 }
 
+/// Boundary groups keeping a session or new helper account from a bot (`calls::bot_boundary_check`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BotBoundaryCheck {
+    /// Boundary groups keeping the session/account's words from the bot, in config order.
+    #[serde(default)]
+    pub boundaries: Vec<String>,
+}
+
+/// The boundary groups keeping a session on `account` (and, when given, its shown origin record
+/// before a copy writes its own) from bot `item`, in config order. Empty when the bot may read it
+/// directly (`helpers::bot_may_read`).
+pub fn attach_boundary_groups(
+    cfg: &Config,
+    board: &Board,
+    item: &Item,
+    account: &str,
+    shown_account: Option<&str>,
+    now: i64,
+) -> Vec<String> {
+    let qualifies = |a: &str| crate::helpers::qualifies(Some(cfg), a, now);
+    let mut groups = Vec::new();
+    for acct in std::iter::once(account).chain(shown_account) {
+        if crate::helpers::bot_may_read(Some(cfg), board, item, acct, qualifies) {
+            continue;
+        }
+        for b in cfg.boundaries.iter().filter(|b| crate::boundary::lists(b, acct)) {
+            let name = b.name.trim().to_string();
+            if !name.is_empty() && !groups.contains(&name) {
+                groups.push(name);
+            }
+        }
+    }
+    groups
+}
+
+/// "the boundary Work", or "the boundaries Work and Client".
+pub(crate) fn named_boundaries(groups: &[String]) -> String {
+    match groups {
+        [] => String::new(),
+        [one] => format!("the boundary {one}"),
+        [rest @ .., last] => format!("the boundaries {} and {last}", rest.join(", ")),
+    }
+}
+
 /// Whether `session` on `board` can be put under `bot` as its helper: validates bot and session
-/// existence, local/unarchived/non-bot/non-headless eligibility, boundary groups, and that it isn't
-/// already under this bot.
+/// existence, local/unarchived/non-bot/non-headless eligibility, and that it isn't already under
+/// this bot. Returns any boundary groups keeping the session from the bot so the caller can keep
+/// the boundary intact or record a user-approved bot-scoped override (`letout.rs`).
 pub fn check_attach<'a>(
     board: &'a Board,
     cfg: &Config,
     bot: &str,
     session: &str,
     now: i64,
-) -> std::result::Result<(&'a Item, &'a crate::model::Lane, &'a crate::model::Session), String> {
+) -> std::result::Result<(&'a Item, &'a crate::model::Lane, &'a crate::model::Session, Vec<String>), String> {
     let Some(item) = find_item(&board.bots, bot) else {
         return Err(format!("There's no bot named {bot}. `codealong bot list` lists them."));
     };
@@ -1506,14 +1553,20 @@ pub fn check_attach<'a>(
     if under_now {
         return Err(format!("“{}” is already under {}.", sess.title, item.bot.name));
     }
-    if !crate::helpers::bot_may_read(Some(cfg), board, item, &sess.account, |a| crate::helpers::qualifies(Some(cfg), a, now)) {
-        return Err(format!("“{}” runs on {}, whose boundary keeps it from {}.", sess.title, sess.account, item.bot.name));
-    }
-    Ok((item, lane, sess))
+    let shown = crate::transcript::shows(sess).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
+    let boundaries = attach_boundary_groups(cfg, board, item, &sess.account, shown.as_deref(), now);
+    Ok((item, lane, sess, boundaries))
 }
 
 /// The handoff message sent to a bot when your user puts an existing session under it as a helper.
-pub fn attach_message(lane: &crate::model::Lane, sess: &crate::model::Session, note: Option<&str>, may_send: bool) -> String {
+pub fn attach_message(
+    lane: &crate::model::Lane,
+    sess: &crate::model::Session,
+    note: Option<&str>,
+    may_send: bool,
+    boundaries: &[String],
+    boundary_allowed: bool,
+) -> String {
     let mut details = vec![sess.key.clone()];
     if !lane.starts_chats && !lane.callsign.trim().is_empty() {
         details.push(format!("in {}", lane.callsign.trim()));
@@ -1532,10 +1585,22 @@ pub fn attach_message(lane: &crate::model::Lane, sess: &crate::model::Session, n
     if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
         out.push_str(&format!("\n\nWhat they asked of you:\n{note}"));
     }
-    out.push_str(&format!(
-        "\n\nRead what it has done so far (`codealong session show {}` or `codealong session wait {}`) before acting.",
-        sess.key, sess.key
-    ));
+    if boundaries.is_empty() {
+        out.push_str(&format!(
+            "\n\nRead what it has done so far (`codealong session show {}` or `codealong session wait {}`) before acting.",
+            sess.key, sess.key
+        ));
+    } else if boundary_allowed {
+        out.push_str(&format!(
+            "\n\nYour user let you read this session across {}. Read what it has done so far (`codealong session transcript {}` or `codealong session wait {}`) before acting.",
+            named_boundaries(boundaries), sess.key, sess.key
+        ));
+    } else {
+        out.push_str(&format!(
+            "\n\nThis session runs inside {}, so its words stay there unless your user lets you read them (`codealong session transcript {}` asks them). Its turns still report to you as they finish, and `codealong session show {}` shows its metadata.",
+            named_boundaries(boundaries), sess.key, sess.key
+        ));
+    }
     if !may_send {
         out.push_str("\n\n(You may not message sessions directly; watch it and let your user know with `codealong bot say` when something needs them.)");
     }
@@ -1544,6 +1609,7 @@ pub fn attach_message(lane: &crate::model::Lane, sess: &crate::model::Session, n
 
 /// Posts the cold-handoff message to bot `bot_id` so it wakes up (or takes it after its current
 /// turn) aware of the attached helper.
+#[allow(clippy::too_many_arguments)]
 pub fn post_attached(
     support: &std::path::Path,
     bot_id: &str,
@@ -1551,6 +1617,8 @@ pub fn post_attached(
     sess: &crate::model::Session,
     note: Option<&str>,
     may_send: bool,
+    boundaries: &[String],
+    boundary_allowed: bool,
     now: i64,
 ) -> Result<Fired> {
     let asked = Fired {
@@ -1558,7 +1626,7 @@ pub fn post_attached(
         schedule: bot_id.to_string(),
         at: now,
         title: format!("Helper attached: {}", sess.title),
-        text: attach_message(lane, sess, note, may_send),
+        text: attach_message(lane, sess, note, may_send, boundaries, boundary_allowed),
         by_hand: true,
         codealong: true,
         ..Fired::default()
@@ -1592,22 +1660,21 @@ pub struct PendingNotice {
     pub always: bool,
 }
 
-/// Validates that a new helper session on `account` may start under local bot `bot` (non-archived
-/// and permitted by boundaries so the bot may read its helper's report).
-pub(crate) fn check_start_under<'a>(board: &'a Board, cfg: &Config, bot: &str, account: &str, now: i64) -> std::result::Result<&'a Item, String> {
+/// Validates that a new helper session on `account` may start under local bot `bot` (exists and
+/// non-archived) and returns any boundary groups keeping that account from the bot.
+pub(crate) fn check_start_under<'a>(board: &'a Board, cfg: &Config, bot: &str, account: &str, now: i64) -> std::result::Result<(&'a Item, Vec<String>), String> {
     let Some(item) = find_item(&board.bots, bot) else {
         return Err(format!("There's no bot named {bot}."));
     };
     available(&item.bot).map_err(crate::util::words)?;
-    if !crate::helpers::bot_may_read(Some(cfg), board, item, account, |a| crate::helpers::qualifies(Some(cfg), a, now)) {
-        return Err(format!("A session on {account} can't report to {} across a boundary.", item.bot.name));
-    }
-    Ok(item)
+    let boundaries = attach_boundary_groups(cfg, board, item, account, None, now);
+    Ok((item, boundaries))
 }
 
 /// Records a non-waking notice for bot `bot_id` that your user started a helper session under it
 /// from the quick panel. Carried into the bot's next turn (`Track::next_wake`) without waking it
 /// now; `helpers.rs` / `delegation.rs` reports once the helper's turn finishes.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn queue_started_under(
     support: &std::path::Path,
     bot_id: &str,
@@ -1615,6 +1682,8 @@ pub(crate) fn queue_started_under(
     lane_label: &str,
     session_key: Option<&str>,
     remote_device: Option<&str>,
+    boundaries: &[String],
+    boundary_allowed: bool,
 ) -> Result<()> {
     let place = match (lane_label.trim(), remote_device) {
         ("", Some(d)) => format!(" on {d}"),
@@ -1622,12 +1691,24 @@ pub(crate) fn queue_started_under(
         (l, Some(d)) => format!(" in {l} on {d}"),
         (l, None) => format!(" in {l}"),
     };
-    let text = match session_key {
-        Some(key) => format!(
+    let text = match (session_key, boundaries.is_empty(), boundary_allowed) {
+        (Some(key), true, _) => format!(
             "Your user started a helper under you ([{key}](codealong://session/{key}){place}): it will report to you when its turn ends."
         ),
-        None => format!(
+        (None, true, _) => format!(
             "Your user started a helper under you{place}: it will report to you when its turn ends."
+        ),
+        (Some(key), false, true) => format!(
+            "Your user started a helper under you ([{key}](codealong://session/{key}){place}) and let you read it across {}: it will report to you when its turn ends (`codealong session transcript {key}` or `codealong session wait {key}` reads it).",
+            named_boundaries(boundaries)
+        ),
+        (Some(key), false, false) => format!(
+            "Your user started a helper under you ([{key}](codealong://session/{key}){place}). It runs inside {}, so its words stay there unless your user lets you read them (`codealong session transcript {key}` asks them); its turns still report to you when they finish.",
+            named_boundaries(boundaries)
+        ),
+        (None, false, _) => format!(
+            "Your user started a helper under you{place}. It runs inside {}, so its words stay there unless your user lets you read them; its turns still report to you when they finish.",
+            named_boundaries(boundaries)
         ),
     };
     schedules::change_runs_in(support, |r| {
@@ -1639,6 +1720,7 @@ pub(crate) fn queue_started_under(
 
 /// Records a handoff notice for bot `bot_id` to be carried into its next wake (whether a first
 /// start or a reused session) without waking the bot now (`--no-wake` / unticked "Tell now").
+#[allow(clippy::too_many_arguments)]
 pub fn queue_attached(
     support: &std::path::Path,
     bot_id: &str,
@@ -1646,8 +1728,10 @@ pub fn queue_attached(
     sess: &crate::model::Session,
     note: Option<&str>,
     may_send: bool,
+    boundaries: &[String],
+    boundary_allowed: bool,
 ) -> Result<()> {
-    let text = attach_message(lane, sess, note, may_send);
+    let text = attach_message(lane, sess, note, may_send, boundaries, boundary_allowed);
     let key = sess.key.clone();
     schedules::change_runs_in(support, |r| {
         let notices = &mut r.of.entry(bot_id.to_string()).or_default().next_wake;
@@ -1660,6 +1744,11 @@ pub fn queue_attached(
 /// one while another session takes over for it.
 pub fn keeping<'a>(board: &'a Board, key: &str) -> Option<&'a Bot> {
     board.bots.iter().find(|b| b.session.as_deref() == Some(key)).map(|b| &b.bot)
+}
+
+/// The id of the bot whose current session is `key` (live or kept without a replacement yet).
+pub(crate) fn active_bot_id<'a>(board: &'a Board, key: &str) -> Option<&'a str> {
+    board.bots.iter().find(|b| is_kept_live(board, b, key)).map(|b| b.bot.id.as_str())
 }
 
 /// Whether saving `now` over `was` (none for a new bot) lets it wake sessions where it couldn't,

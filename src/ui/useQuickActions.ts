@@ -69,6 +69,8 @@ export interface QuickActionsArgs {
   forTodos: Todo[];
   todoIds: string[];
   startUnder: BotItem | null;
+  allowUnderBoundary?: boolean;
+  resetUnderBoundary?: () => void;
   improve: { shots: Attachment[] } | null;
   withShots: (words: string) => string;
   deviceInfo: DeviceView | null;
@@ -104,6 +106,11 @@ function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
 /** Helper fields added to `StartSpec` when the bottom start row starts under a coordinator bot. */
 function startUnderFields(over: unknown, startUnder: BotItem | null): Partial<StartSpec> {
   return !over && startUnder ? { from: botParentRef(startUnder), helper: true, report: true } : {};
+}
+
+/** Whether the bottom start row opted into a user-confirmed bot boundary override. */
+function underBoundaryAllowed(over: unknown, startUnder: BotItem | null, allowUnderBoundary: boolean | undefined): boolean {
+  return !over && !!startUnder && !!allowUnderBoundary;
 }
 
 /** Composes the prompt to deliver for a session or bot, stripping the `@slug` prefix when present. */
@@ -157,6 +164,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     forTodos,
     todoIds,
     startUnder,
+    allowUnderBoundary,
+    resetUnderBoundary,
     improve,
     withShots,
     deviceInfo,
@@ -334,6 +343,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const written = withAttachments(base, attached);
     const prompt = over?.prompt ?? withShots(written);
     const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder) };
+    const allowBoundary = underBoundaryAllowed(over, startUnder, allowUnderBoundary);
     if (!over) noteDone({ kind: 'start', target: whereLane.id, newWorktree: newTree }, 'start-row');
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
     const shows = !!prompt.trim() && showsStart(targetPlace, showOn, flip);
@@ -349,8 +359,9 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       setImprove(null);
       setError(null);
       setActiveKey(null);
+      resetUnderBoundary?.();
       void hideQuick();
-      void showMain({ kind: 'new', draft: { spec, does, placeLabel: places.find((p) => p.place === targetPlace)?.label ?? targetPlace, harness: harness ?? null, places: switchable, ...(shows && { sent: over?.prompt ?? fullPrompt }) } });
+      void showMain({ kind: 'new', draft: { spec, does, placeLabel: places.find((p) => p.place === targetPlace)?.label ?? targetPlace, harness: harness ?? null, places: switchable, ...(shows && { sent: over?.prompt ?? fullPrompt }), allowBoundary } });
       return;
     }
     const label = startingLabel(targetPlace, targetAccount, targetOnModel, whereLane, newTree, deviceInfo?.name ?? null);
@@ -364,9 +375,10 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     setImprove(null);
     setError(null);
     setActiveKey(null);
+    resetUnderBoundary?.();
     void tellOpener(to, { phase: 'begin', id, label });
     void hideQuick();
-    startFromQuick(spec)
+    startFromQuick(spec, allowBoundary)
       .then((started) => {
         startedAhead(started?.key, prompt, id);
         return tellOpener(to, { phase: 'end', id, key: started?.key ?? null, message: started?.message ?? null });

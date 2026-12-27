@@ -1526,17 +1526,7 @@ impl Engine {
                     }
                     let _ = reply.send(self.published_at());
                 }
-                Ok(Msg::Own(keys, reply)) => {
-                    let mut changed = false;
-                    for k in keys {
-                        changed |= self.seen.make_own(&k);
-                    }
-                    if changed {
-                        self.save_state();
-                        self.publish_for("made own");
-                    }
-                    let _ = reply.send(self.published_at());
-                }
+                Ok(Msg::Own(keys, reply)) => self.make_own(keys, reply),
                 Ok(Msg::AttachBot(key, op, reply)) => self.attach_bot(key, op, reply),
                 Ok(Msg::Talking(key, yours)) => {
                     // Only an automatic PR review's is kept: a helper of a session or bot stays its
@@ -1820,6 +1810,22 @@ impl Engine {
         perf::took(|| "engine tick".into(), t.elapsed());
     }
 
+    /// Marks helpers as your own sessions and revokes any bot-scoped boundary overrides for them.
+    fn make_own(&mut self, keys: Vec<String>, reply: Sender<i64>) {
+        let mut changed = false;
+        for k in keys {
+            if self.seen.make_own(&k) {
+                changed = true;
+                crate::letout::revoke_for_bot_detach(&k);
+            }
+        }
+        if changed {
+            self.save_state();
+            self.publish_for("made own");
+        }
+        let _ = reply.send(self.published_at());
+    }
+
     /// Applies or rolls back an explicit bot-helper attachment (`SeenState::bot_helpers`).
     fn attach_bot(&mut self, key: String, op: BotAttachOp, reply: Sender<(i64, crate::state::BotAttachPrev)>) {
         let prev = self.seen.bot_attach_prev(&key);
@@ -1842,6 +1848,7 @@ impl Engine {
         let bots = crate::bots::load().map(|b| self.bots = b);
         if bots.is_ok() {
             let live: HashSet<&str> = self.bots.bots.iter().map(|b| b.id.as_str()).collect();
+            crate::letout::prune_bots(&live);
             if self.seen.prune_bot_helpers(&live) {
                 self.save_state();
             }

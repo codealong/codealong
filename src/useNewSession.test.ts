@@ -219,4 +219,13 @@ describe('one the quick panel sent already (`[sessions] show_started`)', () => {
     expect(w.current.newShown).toMatchObject({ draft, over: 'row-a', sending: null });
     expect(engine.sent('start_from_quick')).toEqual([]);
   });
+
+  it('forwards allowBoundary when starting a draft that opted into a bot boundary override', async () => {
+    engine.answer('start_from_quick', { key: KEY, message: null });
+    const w = mountHook(useNewSession, has());
+    const overridden: NewSession = { ...sent, allowBoundary: true };
+    act(() => w.current.openNew(overridden, 'row-a'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(engine.sent('start_from_quick')).toEqual([{ spec: sent.spec, allowBoundary: true }]);
+  });
 });

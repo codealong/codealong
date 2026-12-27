@@ -458,7 +458,7 @@ mod tests {
         let s = super::super::schedule(&bot);
         let idle = crate::model::Session { status: Status::Idle, live: true, title: "Fix flaky build".into(), ..crate::fixtures::session("claude:claude:idle1") };
         let lane = crate::fixtures::lane("/r/app", vec![idle.clone()]);
-        super::super::queue_attached(&dir, "b-1", &lane, &idle, Some("Check on Monday"), true).unwrap();
+        super::super::queue_attached(&dir, "b-1", &lane, &idle, Some("Check on Monday"), true, &[], false).unwrap();
 
         let runs = schedules::load_runs_in(&dir).unwrap();
         assert!(runs.fired.is_empty(), "quiet attach must not wake the bot immediately");
@@ -502,9 +502,9 @@ mod tests {
         let bot = super::super::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), prompt: "Watch CI.".into(), ..Default::default() };
         let idle = crate::model::Session { status: Status::Idle, live: true, title: "Detached one".into(), ..crate::fixtures::session("claude:claude:detached") };
         let lane = crate::fixtures::lane("/r/app", vec![idle.clone()]);
-        super::super::queue_attached(&dir, "b-1", &lane, &idle, None, true).unwrap();
-        super::super::queue_started_under(&dir, "b-1", "claude:claude:local-h1", "api (main)", Some("claude:claude:local-h1"), None).unwrap();
-        super::super::queue_started_under(&dir, "b-1", "ticket:abcd-1", "api", None, Some("book")).unwrap();
+        super::super::queue_attached(&dir, "b-1", &lane, &idle, None, true, &[], false).unwrap();
+        super::super::queue_started_under(&dir, "b-1", "claude:claude:local-h1", "api (main)", Some("claude:claude:local-h1"), None, &[], false).unwrap();
+        super::super::queue_started_under(&dir, "b-1", "ticket:abcd-1", "api", None, Some("book"), &[], false).unwrap();
 
         let runs = schedules::load_runs_in(&dir).unwrap();
         let track = runs.of.get("b-1").expect("track holds notices").clone();

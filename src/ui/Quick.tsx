@@ -646,12 +646,12 @@ export function Quick() {
   const ranked = rankedBy(foundSessions, route ?? lastRoute);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const asSearch = !mentionActive && (route ?? lastRoute)?.action === 'find';
-  const { startUnder, underBotOption, foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
+  const { startUnder, startUnderBoundary, resetUnderBoundary, underBotOption, foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
     board,
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
-    start: { standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current },
+    start: { standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current, account, opens },
     prompt: { query, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
     list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },
@@ -753,6 +753,8 @@ export function Quick() {
     forTodos,
     todoIds,
     startUnder: startUnder?.bot ?? null,
+    allowUnderBoundary: !!startUnderBoundary?.allowed,
+    resetUnderBoundary,
     improve,
     withShots,
     deviceInfo,
@@ -1104,7 +1106,7 @@ export function Quick() {
           )}
         </div>
         {todo && <TodoStrip todo={todo} forTodos={forTodos} blocked={blocked} waitsOn={waitsOn} held={held} marked={marked} showSession={showSession} unlink={() => setTodoIds([])} />}
-        <QuickNotes error={error} info={info} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
+        <QuickNotes error={error} info={info} startUnderBoundary={inSendTo || listen ? null : startUnderBoundary} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
         {!inSendTo && (
           <QuickBar
             board={board}

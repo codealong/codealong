@@ -545,6 +545,19 @@ html.is-quick body {
 .ca-quick-error.is-info {
   color: var(--ink-2);
 }
+/* Starting a helper under a bot across a boundary: keeps it inside by default, with a toggle to
+   allow that bot to read it (QuickBits.tsx). */
+.ca-quick-boundary {
+  align-items: center;
+}
+.ca-quick-boundary.is-allowed {
+  color: var(--attn);
+  background: var(--attn-tint);
+}
+.ca-quick-boundary .ca-btn {
+  flex: none;
+  margin-left: auto;
+}
 /* Improve Codealong with its source in no project: the words, and the button that makes one. */
 .ca-quick-improve {
   align-items: center;

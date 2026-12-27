@@ -446,12 +446,19 @@ fn to_its_helper(board: &Board, starts: &Starts, sender: &Sender, to: &str) -> b
 /// it at once, and a held one's words show on the session that holds it (`held_pending`). One
 /// you let read the sender (letout.rs) may have its messages.
 pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
-    let from = sender.origin_key().filter(|from| !crate::letout::lets(&to.key, from))?;
+    let from = sender.origin_key()?;
+    if crate::letout::lets(&to.key, from) {
+        return None;
+    }
     // By its key when the board doesn't list it yet, as a session just started.
     let account = board.session(from).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(from))?;
     let group = crate::boundary::group_of(cfg, account)?;
+    let group_name = group.name.trim();
+    if crate::bots::active_bot_id(board, &to.key).is_some_and(|bot_id| crate::letout::lets_bot_in(bot_id, from, group_name)) {
+        return None;
+    }
     let qualifies = cfg.accounts.iter().find(|a| a.name == to.account).is_some_and(|a| crate::signin::current(a, crate::util::now_ms(), crate::signin::Ask::Never).qualifies());
-    (!crate::boundary::may_send(cfg, account, &to.account, qualifies)).then(|| group.name.trim().to_string())
+    (!crate::boundary::may_send(cfg, account, &to.account, qualifies)).then(|| group_name.to_string())
 }
 
 /// How a prompt reaches a session, tried in order until one works.

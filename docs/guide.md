@@ -4759,6 +4759,14 @@ decisions = "jev"
     before you answer (a helper its parent marked done, say) goes, since Codealong sends an
     archived session nothing, and its sender is told it wasn't sent. One that moved to another
     account goes to its copy.
+  - *Putting or starting a session under a bot.* Putting a boundary session under an outside bot
+    (*Put under bot*, `codealong bot attach --allow-boundary`) or starting one under a local bot
+    from the quick panel keeps the session inside its boundary by default (its turns still report,
+    and reading its words asks you first), or lets you explicitly allow that bot — across its
+    future session rotations while the helper stays attached — to read that one session and
+    receive its messages without asking. Detaching the session (*Make it my own*), moving it to
+    another bot, or deleting the bot revokes the grant. Only you can grant it, never an agent or
+    another machine.
 - **Decision models.** `decisions` names the one decision model that may read the boundary's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of
@@ -8697,11 +8705,13 @@ sessions, and only what you write into a turn it's still taking goes into that t
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. You can
 also put an existing local session under a bot as its helper — from the session's menu (*Put under
 bot*), by dragging its row onto the bot in the sidebar or its row in Sessions, or from your own terminal with
-`codealong bot attach <bot> <session> [--note "…"] [--no-wake]` (user-only; agents can't adopt
+`codealong bot attach <bot> <session> [--note "…"] [--no-wake] [--allow-boundary]` (user-only; agents can't adopt
 your sessions). The session keeps its original lineage, follows the bot across session rotations
-and even before the bot starts its first session, respects boundaries, and by default wakes
+and even before the bot starts its first session, respects boundaries (staying inside by default
+so the bot asks before reading it, with an explicit override option — or `--allow-boundary` — to let
+that bot read a non-sensitive session across its boundary), and by default wakes
 the bot with a handoff message (plus your optional note); *Make it my own* (or deleting the bot)
-releases it back to your own sessions. Pausing
+releases it back to your own sessions and revokes any boundary override for it. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
 it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
 remove or point elsewhere first, unless you say to remove those with it (`--with-schedules`); once

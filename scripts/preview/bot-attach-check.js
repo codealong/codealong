@@ -30,6 +30,7 @@
     })
     .then(function (dlg) {
       check('dialog names the bot', /Put under Release captain/.test(dlg.textContent), dlg.textContent.slice(0, 200));
+      check('no boundary box when session is not in a boundary', !q('.ca-botattach-boundary', dlg));
       var input = q('input:not([type="checkbox"])', dlg);
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Watch CI and land when green');
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -38,7 +39,32 @@
     })
     .then(function () {
       var call = sent('attach_bot_session')[0];
-      check('sent bot, note, and wake=true', call.bot === 'b-rel' && call.note === 'Watch CI and land when green' && call.wake === true, JSON.stringify(call));
+      check('sent bot, note, and wake=true without allowBoundary', call.bot === 'b-rel' && call.note === 'Watch CI and land when green' && call.wake === true && !call.allowBoundary, JSON.stringify(call));
+      // Open again with a boundary returned by bot_boundary_check to verify the inline override.
+      window.__BOT_BOUNDARY__ = ['work'];
+      rightClick(plainRow());
+      return wait(100);
+    })
+    .then(function () {
+      var pick = menuItem('Put under bot › Release captain') || menuItem(menuLabels().filter(function (l) { return /^Put under bot › /.test(l); })[0]);
+      pick();
+      return until(function () { return dialog() && q('.ca-botattach-boundary', dialog()); }, 5000, 'boundary note in dialog');
+    })
+    .then(function () {
+      var dlg = dialog();
+      var box = q('.ca-botattach-boundary', dlg);
+      check('shows boundary callout unchecked by default', /Boundary: work/.test(box.textContent) && !box.classList.contains('is-allowed'), box.textContent);
+      q('input[type="checkbox"]', box).click();
+      return until(function () { return q('.ca-botattach-boundary.is-allowed', dlg); }, 3000, 'override ticked');
+    })
+    .then(function () {
+      var dlg = dialog();
+      buttonOf(dlg, 'Put under bot').click();
+      return until(function () { return sent('attach_bot_session').length === 2 && !dialog(); }, 5000, 'attached with override');
+    })
+    .then(function () {
+      var call = sent('attach_bot_session')[1];
+      check('sent allowBoundary=true when override ticked', call.bot === 'b-rel' && call.allowBoundary === true, JSON.stringify(call));
       done();
     }, stopped);
 })();

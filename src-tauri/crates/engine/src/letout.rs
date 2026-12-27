@@ -177,13 +177,78 @@ impl Store {
         unsent
     }
 
+    /// Grants `reader` permission to read `key` as each boundary in `groups` keeps it, returning
+    /// the boundary names newly added.
+    pub fn grant_many(&mut self, reader: &str, key: &str, groups: &[String], at: i64) -> Vec<String> {
+        let mut added = Vec::new();
+        for group in groups {
+            let group = group.trim();
+            if !group.is_empty() && !self.lets_in(reader, key, group) {
+                self.grants.push(Grant { reader: reader.into(), key: key.into(), group: group.into(), at });
+                added.push(group.into());
+            }
+        }
+        added
+    }
+
+    /// Revokes grants for `(reader, key)`: only `groups` when `Some`, or all of them when `None`.
+    pub fn revoke(&mut self, reader: &str, key: &str, groups: Option<&[String]>) -> bool {
+        let before = self.grants.len();
+        self.grants.retain(|g| {
+            g.reader != reader
+                || g.key != key
+                || groups.is_some_and(|only| !only.iter().any(|x| x == &g.group))
+        });
+        self.grants.len() != before
+    }
+
+    /// Drops every bot-scoped grant (`bot:<id>`) for session `key` (called when detached via Make
+    /// it my own).
+    pub fn revoke_bot_grants_for(&mut self, key: &str) -> bool {
+        let before = self.grants.len();
+        self.grants.retain(|g| !(g.key == key && g.reader.starts_with(crate::bots::PREFIX)));
+        self.grants.len() != before
+    }
+
+    /// Carries any bot-scoped grants for session `from` over to `copy` when a session moves to a
+    /// copy, preserving each grant's exact boundary group name so a move into a different boundary
+    /// still fails closed.
+    pub fn transfer_bot_grants(&mut self, from: &str, copy: &str) -> bool {
+        if from == copy {
+            return false;
+        }
+        let carry: Vec<Grant> = self
+            .grants
+            .iter()
+            .filter(|g| g.key == from && g.reader.starts_with(crate::bots::PREFIX))
+            .cloned()
+            .collect();
+        let mut changed = false;
+        for g in carry {
+            if !self.lets_in(&g.reader, copy, &g.group) {
+                self.grants.push(Grant { key: copy.into(), ..g });
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Drops bot-scoped grants whose bot no longer exists in `live_bots` (called only after a
+    /// successful `bots.json` read so a corrupt file never wipes bot grants).
+    pub fn prune_bots(&mut self, live_bots: &std::collections::HashSet<&str>) -> bool {
+        let before = self.grants.len();
+        self.grants.retain(|g| g.reader.strip_prefix(crate::bots::PREFIX).is_none_or(|id| live_bots.contains(id)));
+        self.grants.len() != before
+    }
+
     /// Drops what no longer stands: asks a day old, whose session was archived, or an ask to read
     /// its session moved on from, and what was allowed a session since archived (`archived` says
-    /// which are). Whether it changed.
+    /// which are). Bot-scoped grants (`bot:<id>`) are pruned via `prune_bots` once `bots.json`
+    /// loads cleanly. Whether it changed.
     pub fn prune(&mut self, board: &Board, archived: impl Fn(&str) -> bool, now: i64) -> bool {
         let before = (self.asks.len(), self.grants.len());
         self.asks.retain(|a| !archived(&a.asker) && stands(a, board.session(&a.asker).map(|(_, s)| s), now));
-        self.grants.retain(|g| !archived(&g.reader));
+        self.grants.retain(|g| g.reader.starts_with(crate::bots::PREFIX) || !archived(&g.reader));
         before != (self.asks.len(), self.grants.len())
     }
 }
@@ -289,6 +354,115 @@ pub fn lets(reader: &str, key: &str) -> bool {
 /// keeps it (actions.rs `boundary_keeper`). Never outside the server.
 pub fn lets_in(reader: &str, key: &str, group: &str) -> bool {
     runs() && store().lock().is_ok_and(|st| st.lets_in(reader, key, group))
+}
+
+/// Whether you let bot `bot_id` (across its session rotations) read session `key`. Never outside
+/// the server.
+pub fn lets_bot(bot_id: &str, key: &str) -> bool {
+    lets(&crate::bots::stand_in_key(bot_id), key)
+}
+
+/// Whether you let bot `bot_id` (across its session rotations) read session `key` as the boundary
+/// group `group` keeps it. Never outside the server.
+pub fn lets_bot_in(bot_id: &str, key: &str, group: &str) -> bool {
+    lets_in(&crate::bots::stand_in_key(bot_id), key, group)
+}
+
+fn path_in(support: &std::path::Path) -> PathBuf {
+    support.join("let-out.json")
+}
+
+/// Grants bot `bot_id` permission to read session `key` across each boundary in `groups`
+/// (user-only; called when putting or starting a helper under a bot with a boundary override).
+/// Returns the boundary groups newly added so a failed attach can roll back only what it added.
+pub(crate) fn grant_bot_in(support: &std::path::Path, bot_id: &str, key: &str, groups: &[String], at: i64) -> anyhow::Result<Vec<String>> {
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reader = crate::bots::stand_in_key(bot_id);
+    if runs() && support == crate::config::support_dir() {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        let kept = st.clone();
+        let added = st.grant_many(&reader, key, groups, at);
+        if !added.is_empty() {
+            if let Err(e) = save(&st) {
+                *st = kept;
+                return Err(e);
+            }
+        }
+        return Ok(added);
+    }
+    let mut added = Vec::new();
+    let p = path_in(support);
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::store::change(&p, "what boundaries let out", |st: &mut Store| {
+        added = st.grant_many(&reader, key, groups, at);
+        !added.is_empty()
+    })?;
+    Ok(added)
+}
+
+/// Revokes bot `bot_id`'s grants for session `key` (`Some(groups)` for rollback of newly added
+/// groups, `None` for all groups).
+pub(crate) fn revoke_bot_in(support: &std::path::Path, bot_id: &str, key: &str, groups: Option<&[String]>) {
+    if groups.is_some_and(|g| g.is_empty()) {
+        return;
+    }
+    let reader = crate::bots::stand_in_key(bot_id);
+    if runs() && support == crate::config::support_dir() {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        if st.revoke(&reader, key, groups) {
+            if let Err(e) = save(&st) {
+                eprintln!("Couldn't save let-out.json: {e:#}");
+            }
+        }
+        return;
+    }
+    let p = path_in(support);
+    if p.exists() {
+        let _ = crate::store::change(&p, "what boundaries let out", |st: &mut Store| st.revoke(&reader, key, groups));
+    }
+}
+
+/// Drops bot-scoped grants for session `key` when the user detaches it (`Make it my own`).
+pub(crate) fn revoke_for_bot_detach(key: &str) {
+    if !runs() {
+        return;
+    }
+    let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+    if st.revoke_bot_grants_for(key) {
+        if let Err(e) = save(&st) {
+            eprintln!("Couldn't save let-out.json: {e:#}");
+        }
+    }
+}
+
+/// Carries any bot-scoped grants for session `from` over to `copy` on session handover.
+pub(crate) fn transfer_bot_grants(from: &str, copy: &str) {
+    if !runs() || from == copy {
+        return;
+    }
+    let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+    if st.transfer_bot_grants(from, copy) {
+        if let Err(e) = save(&st) {
+            eprintln!("Couldn't save let-out.json: {e:#}");
+        }
+    }
+}
+
+/// Drops bot-scoped grants for bots no longer in `live_bots`, called after `bots.json` reads cleanly.
+pub(crate) fn prune_bots(live_bots: &std::collections::HashSet<&str>) {
+    if !runs() {
+        return;
+    }
+    let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+    if st.prune_bots(live_bots) {
+        if let Err(e) = save(&st) {
+            eprintln!("Couldn't save let-out.json: {e:#}");
+        }
+    }
 }
 
 /// Holds `a` for you, saved before it's said to be: what `Store::ask` did, or why it couldn't.
@@ -877,6 +1051,115 @@ mod tests {
         on_board(&engine, &engine.board());
         assert!(pending_for(&engine.board(), SECRET).is_none());
         assert!(kept().asks.is_empty(), "nor kept for the next server");
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn bot_grants_grant_revoke_transfer_and_prune_when_bot_deleted() {
+        let mut st = Store::default();
+        let added = st.grant_many("bot:b-personal", SECRET, &["work".into(), "work".into(), "".into()], 1_000);
+        assert_eq!(added, vec!["work".to_string()]);
+        assert!(st.lets("bot:b-personal", SECRET));
+        assert!(st.lets_in("bot:b-personal", SECRET, "work"));
+        assert!(!st.lets_in("bot:b-personal", SECRET, "other"));
+        // Transferring a moved session carries the grant with its exact boundary group.
+        assert!(st.transfer_bot_grants(SECRET, "codex:codex-work:h2"));
+        assert!(st.lets_in("bot:b-personal", "codex:codex-work:h2", "work"));
+        assert!(!st.transfer_bot_grants(SECRET, "codex:codex-work:h2"), "idempotent");
+        // Session prune leaves bot grants untouched (even on an empty board); `prune_bots` drops
+        // them once bots.json loads without that bot.
+        assert!(!st.prune(&Board::default(), |_| true, 2_000));
+        let keep_set: std::collections::HashSet<&str> = ["b-personal"].into_iter().collect();
+        assert!(!st.prune_bots(&keep_set));
+        assert!(st.prune_bots(&std::collections::HashSet::new()), "bot deleted");
+        assert!(!st.lets("bot:b-personal", SECRET));
+        // Revoke only newly added groups (rollback), or all bot grants on detach.
+        st.grant_many("bot:b-1", SECRET, &["work".into(), "client".into()], 3_000);
+        assert!(st.revoke("bot:b-1", SECRET, Some(&["client".into()])));
+        assert!(st.lets_in("bot:b-1", SECRET, "work") && !st.lets_in("bot:b-1", SECRET, "client"));
+        assert!(st.revoke_bot_grants_for(SECRET));
+        assert!(!st.lets("bot:b-1", SECRET));
+    }
+
+    /// Bot-scoped boundary override (`bot:<id>` in `let-out.json`): lets the bot's active session
+    /// read that one session and receive its messages across bot rotations, keeps unrelated
+    /// sessions and retired bot sessions out, and revokes on detach.
+    #[test]
+    fn bot_boundary_override_follows_bot_rotations_and_revokes_on_detach() {
+        use crate::actions::boundary_may_read_in;
+        use crate::config::{self, AccountCfg};
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-letout-bot-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["letout::tests::bot_boundary_override_follows_bot_rotations_and_revokes_on_detach", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
+        let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let mut cfg = config::Config { accounts: vec![account("claude-work2", "claude"), account("claude", "claude")], ..Default::default() };
+        cfg.boundaries = vec![config::BoundaryCfg { name: "work".into(), accounts: vec!["claude-work2".into()], require_commercial: false, ..Default::default() }];
+        config::write(&cfg).unwrap();
+        let cfg = config::current().unwrap();
+        start();
+
+        const HELPER: &str = "claude:claude-work2:finances";
+        const OTHER_WORK: &str = "claude:claude-work2:payroll";
+        const BOT_S1: &str = "claude:claude:bot1";
+        const BOT_S2: &str = "claude:claude:bot2";
+        const OUTSIDER: &str = "claude:claude:other";
+        let work_sess = |key: &str| Session { account: "claude-work2".into(), title: "Finances".into(), ..session(key) };
+        let personal_sess = |key: &str| Session { account: "claude".into(), title: "Personal".into(), ..session(key) };
+        let make_board = |active_bot_session: &str| {
+            let bot_item = crate::bots::Item {
+                bot: crate::bots::Bot { id: "b-personal".into(), slug: "personal".into(), name: "Personal".into(), account: "claude".into(), ..Default::default() },
+                session: Some(active_bot_session.into()),
+                attached: vec![HELPER.into()],
+                ..Default::default()
+            };
+            Board {
+                lanes: vec![lane("/tmp/finances", vec![work_sess(HELPER), work_sess(OTHER_WORK), personal_sess(BOT_S1), personal_sess(BOT_S2), personal_sess(OUTSIDER)])],
+                bots: vec![bot_item],
+                ..Default::default()
+            }
+        };
+        let archived = crate::archived::ArchivedIndex::default();
+        let may = |b: &Board, caller: &str, target: &str| boundary_may_read_in(&cfg, b, &archived, &From::Command(Some(caller.into())), target).is_ok();
+        let from_helper = crate::send::Sender::Agent(Some(HELPER.into()));
+
+        // Before grant: Personal's session 1 cannot read HELPER or receive its messages.
+        let b1 = make_board(BOT_S1);
+        assert!(!may(&b1, BOT_S1, HELPER));
+        assert_eq!(crate::send::leaves_boundary(&b1, &cfg, &from_helper, b1.session(BOT_S1).unwrap().1).as_deref(), Some("work"));
+
+        // Grant bot:b-personal access to HELPER across `work`.
+        grant_bot_in(&crate::config::support_dir(), "b-personal", HELPER, &["work".into()], 1_000).unwrap();
+        assert!(may(&b1, BOT_S1, HELPER), "bot's active session reads HELPER");
+        assert!(!may(&b1, BOT_S1, OTHER_WORK), "never other sessions in work");
+        assert!(!may(&b1, OUTSIDER, HELPER), "never unrelated outside sessions");
+        assert_eq!(crate::send::leaves_boundary(&b1, &cfg, &from_helper, b1.session(BOT_S1).unwrap().1), None, "messages reach active bot session");
+        assert_eq!(crate::send::leaves_boundary(&b1, &cfg, &from_helper, b1.session(OUTSIDER).unwrap().1).as_deref(), Some("work"));
+
+        // Bot rotates to BOT_S2: BOT_S2 inherits access, retired BOT_S1 loses access!
+        let b2 = make_board(BOT_S2);
+        assert!(may(&b2, BOT_S2, HELPER), "rotated bot session inherits grant");
+        assert!(!may(&b2, BOT_S1, HELPER), "retired bot session loses grant");
+        assert_eq!(crate::send::leaves_boundary(&b2, &cfg, &from_helper, b2.session(BOT_S2).unwrap().1), None);
+        assert_eq!(crate::send::leaves_boundary(&b2, &cfg, &from_helper, b2.session(BOT_S1).unwrap().1).as_deref(), Some("work"));
+
+        // Detaching revokes the bot grant cleanly.
+        revoke_for_bot_detach(HELPER);
+        assert!(!may(&b2, BOT_S2, HELPER));
+        assert_eq!(crate::send::leaves_boundary(&b2, &cfg, &from_helper, b2.session(BOT_S2).unwrap().1).as_deref(), Some("work"));
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }

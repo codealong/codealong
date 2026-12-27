@@ -46,6 +46,34 @@
 
 /* Put under bot dialog (BotAttach.tsx). */
 .ca-botattach-body { display: grid; gap: var(--space-3); }
+.ca-botattach-boundary {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ca-botattach-boundary.is-allowed {
+  border-color: color-mix(in srgb, var(--attn) 35%, var(--line));
+  background: var(--attn-tint);
+}
+.ca-botattach-boundary-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-meta-strong);
+  color: var(--ink);
+}
+.ca-botattach-boundary.is-allowed .ca-botattach-boundary-head {
+  color: var(--attn);
+}
+.ca-botattach-boundary-copy {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-2);
+}
+.ca-botattach-boundary > .ca-meta { margin: 0; }
 
 .ca-check.ca-show-archived-bots { margin: var(--space-2) var(--space-2) 0; font: var(--type-meta); color: var(--ink-2); }
 .ca-archived-bot { color: var(--ink-2); }

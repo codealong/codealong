@@ -1331,9 +1331,10 @@ calls! {
     /// A start from the quick panel, kept for how your past starts weigh a new one (starts.rs).
     /// When `spec.from` names a local or linked bot (`bot:<id>` or `@<device>:bot:<id>`) with
     /// `spec.helper && spec.report`, starts a reporting helper under that bot instead of a standalone
-    /// session and queues a non-waking notice on the bot.
-    fn start_from_quick(c, spec: start::StartSpec) -> Result<start::Started, String> {
-        bots::start_from_quick(c, spec)
+    /// session and queues a non-waking notice on the bot. With `allow_boundary = true`, lets a local
+    /// bot read the newly started helper across its boundary (`letout.rs`).
+    fn start_from_quick(c, spec: start::StartSpec, allow_boundary: Option<bool>) -> Result<start::Started, String> {
+        bots::start_from_quick(c, spec, allow_boundary)
     }
 
     /// Moves or hands off a session to another account (`handoff::execute`), or, with `lane`, to
@@ -1840,12 +1841,26 @@ calls! {
         bots::bot_conversation(c, bot, before, limit)
     }
 
+    /// Checks which boundary groups keep `session` (Put under bot) or a new session on `account`
+    /// (Start under bot) from `bot` (bots/mod.rs `attach_boundary_groups`).
+    fn bot_boundary_check(c, bot: String, session: Option<String>, account: Option<String>) -> Result<crate::bots::BotBoundaryCheck, String> {
+        bots::bot_boundary_check(c, bot, session, account)
+    }
+
     /// Puts an existing local session under a bot as its helper (`SeenState::bot_helpers`),
     /// reporting its turns to the bot as they finish, and optionally wakes the bot with a handoff
-    /// message (and an optional note) or queues the handoff for its next wake. User-only: enforced
-    /// against caller identity here as well as in the CLI.
-    fn attach_bot_session(c, bot: String, session: String, note: Option<String>, wake: Option<bool>) -> Result<Option<i64>, String> {
-        bots::attach_bot_session(c, bot, session, note, wake)
+    /// message (and an optional note) or queues the handoff for its next wake. With
+    /// `allow_boundary = true`, also lets the bot (across rotations) read that session across its
+    /// boundary (`letout.rs`). User-only: enforced against caller identity here as well as in the CLI.
+    fn attach_bot_session(
+        c,
+        bot: String,
+        session: String,
+        note: Option<String>,
+        wake: Option<bool>,
+        allow_boundary: Option<bool>,
+    ) -> Result<Option<i64>, String> {
+        bots::attach_bot_session(c, bot, session, note, wake, allow_boundary)
     }
 
     /// A change to a todo or to the labels. Returns the time of the first board that shows it.
@@ -2125,10 +2140,10 @@ mod tests {
         // 1. An agent caller or an unverified socket caller (missing peer PID) is refused at the
         // server without changing ownership or schedule-runs.json.
         let agent_ctx = make_ctx(Caller::Agent("claude:claude:attacker".into()));
-        let err = attach_bot_session_in(&agent_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, 100).unwrap_err();
+        let err = attach_bot_session_in(&agent_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, false, 100).unwrap_err();
         assert!(err.contains("Only your user"), "{err}");
         let unverified_ctx = make_ctx(Caller::Unverified);
-        let err = attach_bot_session_in(&unverified_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, 100).unwrap_err();
+        let err = attach_bot_session_in(&unverified_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, false, 100).unwrap_err();
         assert!(err.contains("Couldn't verify caller process"), "{err}");
         assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), None);
         assert!(seen.lock().unwrap().is_own(&sess.key));
@@ -2140,7 +2155,7 @@ mod tests {
         let bad_support = dir.join("not-a-dir");
         std::fs::write(&bad_support, "blocker").unwrap();
         let user_ctx = make_ctx(Caller::User);
-        assert!(attach_bot_session_in(&user_ctx, &bad_support, &cfg, "b-1", &sess.key, Some("Watch CI"), true, 100).is_err());
+        assert!(attach_bot_session_in(&user_ctx, &bad_support, &cfg, "b-1", &sess.key, Some("Watch CI"), true, false, 100).is_err());
         assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), None, "rollback removes bot attachment");
         assert!(seen.lock().unwrap().is_own(&sess.key), "rollback restores prior own mark");
         assert!(handle.board().bots[0].attached.is_empty(), "board no longer exposes messaging trust");
@@ -2148,7 +2163,7 @@ mod tests {
         // Retrying the same note immediately against a valid support dir succeeds (not "already under").
         let wake_dir = dir.join("wake");
         std::fs::create_dir_all(&wake_dir).unwrap();
-        attach_bot_session_in(&user_ctx, &wake_dir, &cfg, "b-1", &sess.key, Some("Watch CI"), true, 200).unwrap();
+        attach_bot_session_in(&user_ctx, &wake_dir, &cfg, "b-1", &sess.key, Some("Watch CI"), true, false, 200).unwrap();
         assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), Some("b-1"));
         assert!(!seen.lock().unwrap().is_own(&sess.key));
         assert_eq!(handle.board().bots[0].attached, vec![sess.key.clone()]);
@@ -2159,13 +2174,102 @@ mod tests {
         let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: None, own: true, talking: false });
         let quiet_dir = dir.join("quiet");
         std::fs::create_dir_all(&quiet_dir).unwrap();
-        attach_bot_session_in(&user_ctx, &quiet_dir, &cfg, "b-1", &sess.key, Some("Watch on Monday"), false, 300).unwrap();
+        attach_bot_session_in(&user_ctx, &quiet_dir, &cfg, "b-1", &sess.key, Some("Watch on Monday"), false, false, 300).unwrap();
         assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), Some("b-1"));
         let runs = schedules::load_runs_in(&quiet_dir).unwrap();
         assert!(runs.fired.is_empty(), "quiet attach must not wake the bot");
         assert_eq!(runs.of["b-1"].next_wake.len(), 1);
         assert_eq!(runs.of["b-1"].next_wake[0].key, sess.key);
         assert!(runs.of["b-1"].next_wake[0].text.contains("Watch on Monday"));
+    }
+
+    #[test]
+    fn attach_bot_session_boundary_keep_and_override_with_rollback_and_reattach() {
+        let dir = crate::fixtures::scratch("calls-attach-bot-boundary");
+        let cfg: config::Config = toml::from_str(
+            r#"
+[[accounts]]
+name = "claude"
+harness = "claude"
+home = "/tmp/c"
+[[accounts]]
+name = "claude-work2"
+harness = "claude"
+home = "/tmp/w"
+[[boundaries]]
+name = "work"
+accounts = ["claude-work2"]
+require_commercial = false
+"#,
+        )
+        .unwrap();
+        let personal = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-personal".into(), slug: "personal".into(), name: "Personal".into(), account: "claude".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let other_bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-other".into(), slug: "other".into(), name: "Other".into(), account: "claude".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let work_bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-work".into(), slug: "work".into(), name: "Work".into(), account: "claude-work2".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let mut sess = model::Session { title: "Personal finances".into(), account: "claude-work2".into(), ..crate::fixtures::session("claude:claude-work2:fin") };
+        sess.account = "claude-work2".into();
+        let board = model::Board { lanes: vec![crate::fixtures::lane("/r/finances", vec![sess.clone()])], bots: vec![personal, other_bot, work_bot], ..model::Board::default() };
+
+        // Preflight check reports `work` for outside bot, empty for inside bot (both session and account modes).
+        assert_eq!(bots::bot_boundary_check_in(&board, &cfg, "b-personal", Some(&sess.key), None, 100).boundaries, vec!["work"]);
+        assert!(bots::bot_boundary_check_in(&board, &cfg, "b-work", Some(&sess.key), None, 100).boundaries.is_empty());
+        assert_eq!(bots::bot_boundary_check_in(&board, &cfg, "b-personal", None, Some("claude-work2"), 100).boundaries, vec!["work"]);
+        assert!(bots::bot_boundary_check_in(&board, &cfg, "b-work", None, Some("claude-work2"), 100).boundaries.is_empty());
+
+        let (handle, _seen) = engine::Handle::for_tests_attaching(board);
+        let ctx_for = |caller: Caller| Ctx { engine: handle.clone(), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let user_ctx = ctx_for(Caller::User);
+        let agent_ctx = ctx_for(Caller::Agent("claude:claude:agent".into()));
+
+        // Agent caller cannot grant a boundary override.
+        let agent_dir = dir.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        assert!(attach_bot_session_in(&agent_ctx, &agent_dir, &cfg, "b-personal", &sess.key, None, true, true, 100).is_err());
+        assert!(!agent_dir.join("let-out.json").exists());
+
+        // 1. Keeping inside boundary (`allow_boundary = false`) attaches without writing any letout grant.
+        let keep_dir = dir.join("keep");
+        std::fs::create_dir_all(&keep_dir).unwrap();
+        attach_bot_session_in(&user_ctx, &keep_dir, &cfg, "b-personal", &sess.key, None, true, false, 100).unwrap();
+        assert!(!keep_dir.join("let-out.json").exists(), "no boundary grant when not overridden");
+        let fired = &schedules::load_runs_in(&keep_dir).unwrap().fired[0];
+        assert!(fired.text.contains("runs inside the boundary work"), "{}", fired.text);
+
+        // 2. Allowing across boundary (`allow_boundary = true`) persists `bot:b-personal` grant and
+        // tells the bot it can read the transcript.
+        let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: None, own: false, talking: false });
+        let allow_dir = dir.join("allow");
+        std::fs::create_dir_all(&allow_dir).unwrap();
+        attach_bot_session_in(&user_ctx, &allow_dir, &cfg, "b-personal", &sess.key, None, true, true, 200).unwrap();
+        let kept: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(allow_dir.join("let-out.json")).unwrap()).unwrap();
+        assert!(kept.lets_in("bot:b-personal", &sess.key, "work"));
+        let fired = &schedules::load_runs_in(&allow_dir).unwrap().fired[0];
+        assert!(fired.text.contains("let you read this session across the boundary work"), "{}", fired.text);
+
+        // 3. Re-attaching to another bot without override revokes the previous bot's grant.
+        attach_bot_session_in(&user_ctx, &allow_dir, &cfg, "b-other", &sess.key, None, false, false, 300).unwrap();
+        let kept: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(allow_dir.join("let-out.json")).unwrap()).unwrap();
+        assert!(!kept.lets("bot:b-personal", &sess.key), "old bot's grant revoked on re-attach");
+        assert!(!kept.lets("bot:b-other", &sess.key));
+
+        // 4. Rollback on queue write failure removes any newly added bot grant.
+        let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: None, own: false, talking: false });
+        let fail_dir = dir.join("fail");
+        std::fs::create_dir_all(&fail_dir).unwrap();
+        // Make schedule-runs.json a directory so post_attached fails after grant_bot_in succeeds.
+        std::fs::create_dir_all(fail_dir.join("schedule-runs.json")).unwrap();
+        assert!(attach_bot_session_in(&user_ctx, &fail_dir, &cfg, "b-personal", &sess.key, None, true, true, 400).is_err());
+        let rolled: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(fail_dir.join("let-out.json")).unwrap()).unwrap();
+        assert!(!rolled.lets("bot:b-personal", &sess.key), "rollback removes newly added grant");
     }
 
     /// Only Codealong's own windows let what a session waits on through, or answer its questions:

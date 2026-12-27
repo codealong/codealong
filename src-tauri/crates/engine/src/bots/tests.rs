@@ -924,13 +924,15 @@ accounts = ["work"]
     l_remote.device = Some(crate::model::DeviceTag { name: "Mini".into(), short: "mini".into(), color: "teal".into(), online: true, last_seen: None });
 
     let board = Board { lanes: vec![l_local.clone(), l_remote], bots: vec![bot_item.clone()], ..Board::default() };
-    assert!(check_attach(&board, &cfg, "bot:sec", "claude:claude:fix", 100).is_ok());
+    assert_eq!(check_attach(&board, &cfg, "bot:sec", "claude:claude:fix", 100).unwrap().3, Vec::<String>::new());
     assert!(check_attach(&board, &cfg, "nope", "claude:claude:fix", 100).is_err());
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:away", 100).unwrap_err().contains("on this Mac"));
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:arch", 100).unwrap_err().contains("Unarchive"));
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:run", 100).unwrap_err().contains("headless"));
     assert!(check_attach(&board, &cfg, "sec", "claude:claude:bot1", 100).unwrap_err().contains("own session"));
-    assert!(check_attach(&board, &cfg, "sec", "codex:work:secret", 100).unwrap_err().contains("boundary"));
+    // A session inside a boundary isn't hard-blocked: check_attach names the boundary so the caller
+    // can keep it inside or record a user-approved override.
+    assert_eq!(check_attach(&board, &cfg, "sec", "codex:work:secret", 100).unwrap().3, vec!["Work".to_string()]);
 
     // Already under this bot: refused so we don't duplicate handoff messages.
     let mut already = board.clone();
@@ -940,12 +942,16 @@ accounts = ["work"]
     // Stand-in key lookup via `had`.
     assert_eq!(had(&board, &stand_in_key("b-1")).map(|b| b.bot.id.as_str()), Some("b-1"));
 
-    // Handoff message includes details, optional note, and send-permission caveat when may.send is off.
-    let msg = attach_message(&l_local, &s_ok, Some("Watch CI"), false);
+    // Handoff message includes details, optional note, send-permission caveat, and boundary wording.
+    let msg = attach_message(&l_local, &s_ok, Some("Watch CI"), false, &[], false);
     assert!(msg.contains("Fix flaky build") && msg.contains("codealong-fix") && msg.contains("branch fix-build"), "{msg}");
     assert!(msg.contains("What they asked of you:\nWatch CI"), "{msg}");
     assert!(msg.contains("may not message sessions directly"), "{msg}");
-    let fired = post_attached(&dir, "b-1", &l_local, &s_ok, Some("Watch CI"), true, 200).unwrap();
+    let kept_msg = attach_message(&l_local, &s_ok, None, true, &["Work".into()], false);
+    assert!(kept_msg.contains("runs inside the boundary Work") && kept_msg.contains("session transcript claude:claude:fix"), "{kept_msg}");
+    let allowed_msg = attach_message(&l_local, &s_ok, None, true, &["Work".into()], true);
+    assert!(allowed_msg.contains("let you read this session across the boundary Work") && allowed_msg.contains("session transcript claude:claude:fix"), "{allowed_msg}");
+    let fired = post_attached(&dir, "b-1", &l_local, &s_ok, Some("Watch CI"), true, &[], false, 200).unwrap();
     assert!(fired.codealong && fired.by_hand && fired.schedule == "b-1");
     assert!(!fired.text.contains("may not message sessions"));
     assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
@@ -1138,19 +1144,23 @@ fn start_under_validates_boundaries_and_queues_non_waking_notice() {
     let archived = crate::bots::Item { bot: Bot { archived_at: Some(100), ..bot("b-2", "old") }, ..Default::default() };
     let board = Board { bots: vec![active, archived], ..Board::default() };
 
-    assert!(check_start_under(&board, &cfg, "b-1", "atlas", 200).is_ok());
+    assert_eq!(check_start_under(&board, &cfg, "b-1", "atlas", 200).unwrap().1, Vec::<String>::new());
     assert!(check_start_under(&board, &cfg, "missing", "atlas", 200).is_err());
     assert!(check_start_under(&board, &cfg, "b-2", "atlas", 200).unwrap_err().contains("archived"));
-    assert!(check_start_under(&board, &cfg, "b-1", "corp", 200).unwrap_err().contains("boundary"));
+    assert_eq!(check_start_under(&board, &cfg, "b-1", "corp", 200).unwrap().1, vec!["work".to_string()]);
 
-    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None).unwrap();
-    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None).unwrap();
-    queue_started_under(&dir, "b-1", "ticket:abc", "api", None, Some("mini")).unwrap();
+    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None, &[], false).unwrap();
+    queue_started_under(&dir, "b-1", "claude:atlas:h1", "api (main)", Some("claude:atlas:h1"), None, &[], false).unwrap();
+    queue_started_under(&dir, "b-1", "ticket:abc", "api", None, Some("mini"), &[], false).unwrap();
+    queue_started_under(&dir, "b-1", "claude:corp:kept", "api (main)", Some("claude:corp:kept"), None, &["work".into()], false).unwrap();
+    queue_started_under(&dir, "b-1", "claude:corp:ok", "api (main)", Some("claude:corp:ok"), None, &["work".into()], true).unwrap();
     let runs = schedules::load_runs_in(&dir).unwrap();
     assert!(runs.fired.is_empty(), "must not wake the bot on start");
     let notices = &runs.of["b-1"].next_wake;
-    assert_eq!(notices.len(), 2);
+    assert_eq!(notices.len(), 4);
     assert!(notices[0].text.contains("codealong://session/claude:atlas:h1"));
     assert!(notices[0].text.contains("in api (main)"));
     assert!(notices[1].text.contains("in api on mini"));
+    assert!(notices[2].text.contains("runs inside the boundary work") && notices[2].text.contains("session transcript claude:corp:kept"));
+    assert!(notices[3].text.contains("let you read it across the boundary work") && notices[3].text.contains("session transcript claude:corp:ok"));
 }

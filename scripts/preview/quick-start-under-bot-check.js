@@ -64,6 +64,30 @@
     .then(function () {
       var spec = sent('start_from_quick')[1] && sent('start_from_quick')[1].spec;
       check('⌘⏎ with On its own starts a standalone session without from/helper/report', !!spec && !spec.from && !spec.helper && !spec.report && spec.prompt === PROMPT, JSON.stringify(spec));
+
+      // 3. Switching back to Under <Bot> across a boundary surfaces the non-blocking boundary note
+      // and toggling Allow across work sends allowBoundary=true.
+      window.__BOT_BOUNDARY__ = ['work'];
+      underChip().click();
+      return until(function () { return !!document.querySelector('.ca-quick-boundary'); }, 5000, 'quick boundary note');
+    })
+    .then(function () {
+      var note = document.querySelector('.ca-quick-boundary');
+      check('quick boundary note explains default keep-inside behavior', /in the boundary work/.test(note.textContent) && !note.classList.contains('is-allowed'), note.textContent);
+      note.querySelector('button').click();
+      return until(function () { return document.querySelector('.ca-quick-boundary.is-allowed'); }, 3000, 'quick boundary allowed');
+    })
+    .then(function () {
+      type(input(), PROMPT);
+      return wait(150);
+    })
+    .then(function () {
+      cmdEnter();
+      return until(function () { return sent('start_from_quick').length === 3; }, 5000, 'third start_from_quick');
+    })
+    .then(function () {
+      var req = sent('start_from_quick')[2];
+      check('⌘⏎ after Allow across work sends allowBoundary=true under the bot', !!req && req.allowBoundary === true && req.spec && req.spec.from === 'bot:b-sec', JSON.stringify(req));
       done();
     })
     .catch(function (e) { check('ran', false, String(e)); done(); });

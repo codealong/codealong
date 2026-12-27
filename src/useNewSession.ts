@@ -51,7 +51,7 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
     const at = Date.now();
     let started: Started | null;
     try {
-      started = await startFromQuick({ ...shown.draft.spec, prompt });
+      started = shown.draft.allowBoundary ? await startFromQuick({ ...shown.draft.spec, prompt }, true) : await startFromQuick({ ...shown.draft.spec, prompt });
     } catch (e) {
       mine((n) => ({ ...n, sending: null, error: errorText(e) }));
       throw e;
