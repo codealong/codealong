@@ -1676,6 +1676,13 @@ calls! {
         yours_to_call(c).map(|_| crate::call::alive(&id))
     }
 
+    /// On a talk with the queue: stops something it's about to do or has it done now, by the act's id, or
+    /// goes to a row, by its key (call/queue.rs).
+    fn call_queue(c, ask: actions::params::CallQueue) -> Result<(), String> {
+        yours_to_call(c)?;
+        crate::call::queue::asked_of(&c.engine, &ask).map_err(words)
+    }
+
     /// Hangs up.
     fn call_end(c, id: String) -> Result<(), String> {
         yours_to_call(c).map(|_| crate::call::hang_up(&id))

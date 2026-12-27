@@ -337,6 +337,49 @@ fn waiting_prs(board: &Board) -> Vec<BarReview> {
         .collect()
 }
 
+/// A row of what waits on you.
+#[derive(Clone, Copy, Debug)]
+pub enum Queued<'a> {
+    Session(&'a BarItem),
+    Review(&'a BarReview),
+    Due(&'a BarTodo),
+}
+
+impl Queued<'_> {
+    /// Its row's key in the windows (src/queue.ts `todoRowKey` for a todo's).
+    pub fn key(&self) -> String {
+        match self {
+            Queued::Session(s) => s.key.clone(),
+            Queued::Review(p) => p.key.clone(),
+            Queued::Due(t) => format!("todo:{}", t.id),
+        }
+    }
+}
+
+/// What waits on you as one list, in the order the windows go through it (src/queue.ts `byPlace`): what
+/// goes ahead of the rest first, then the reviews of repos that put them first, then a kind at a time
+/// as `[queue] order` has them, each in the feed's own order. The todos ready to start aren't in it.
+pub fn queued(feed: &BarFeed) -> Vec<Queued<'_>> {
+    let sessions = |group: Group| feed.items.iter().filter(move |i| i.group == group && i.raised.is_none() && !i.hidden);
+    let mut ahead: Vec<&BarItem> = feed.items.iter().filter(|i| matches!(i.group, Group::Needs | Group::Unread) && i.raised.is_some() && !i.hidden).collect();
+    // Those that are equal there go by what they wait as, in your order, then as the feed has them.
+    let kind = |i: &BarItem| feed.queue_order.iter().position(|k| k == if i.group == Group::Needs { "needs" } else { "unread" });
+    ahead.sort_by(|a, b| crate::board::raised_order(a.raised.as_ref(), b.raised.as_ref()).then(kind(a).cmp(&kind(b))));
+    let mut out: Vec<Queued> = ahead.into_iter().map(Queued::Session).collect();
+    out.extend(feed.reviews.iter().filter(|r| r.first).map(Queued::Review));
+    for kind in &feed.queue_order {
+        match kind.as_str() {
+            "needs" => out.extend(sessions(Group::Needs).map(Queued::Session)),
+            "unread" => out.extend(sessions(Group::Unread).map(Queued::Session)),
+            "reviews" => out.extend(feed.reviews.iter().filter(|r| !r.first && !r.merge).map(Queued::Review)),
+            "merges" => out.extend(feed.reviews.iter().filter(|r| r.merge).map(Queued::Review)),
+            "due" => out.extend(feed.due.iter().map(Queued::Due)),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The bar's feed, from the board and the worktrees of your other devices connected now. Status
 /// times don't move while a status lasts, so ordering by them keeps pills in place while agents
 /// work. Visitors, archived sessions and helpers that don't need you are left out, as on the board.

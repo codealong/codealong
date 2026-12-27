@@ -14,7 +14,7 @@ use crate::peerfeed::remote_key;
 use crate::util::words;
 
 /// What's asked about a call.
-pub(super) const CALLS: [&str; 4] = [api::CALL_PLAN, api::CALL_START, api::CALL_NOW, api::CALL_END];
+pub(super) const CALLS: [&str; 5] = [api::CALL_PLAN, api::CALL_START, api::CALL_NOW, api::CALL_END, api::CALL_QUEUE];
 
 const YOURS_ALONE: &str = "Talk is yours to start, in Codealong's windows or on your phone.";
 
@@ -65,6 +65,13 @@ pub(super) fn now(_: &Handle, c: &Call) -> Result<Value, String> {
     by(c)?;
     let p: params::CallNow = c.read()?;
     to_value(call::standing_for_device(&p.call, p.seen).ok_or(call::OVER)?)
+}
+
+/// What's asked of a talk with the queue while it's on (call/queue.rs).
+pub(super) fn queue(engine: &Handle, c: &Call) -> Result<Value, String> {
+    by(c)?;
+    let p: params::CallQueue = c.read()?;
+    call::queue::asked_of(engine, &p).map(|_| Value::Null).map_err(words)
 }
 
 pub(super) fn end(_: &Handle, c: &Call) -> Result<Value, String> {

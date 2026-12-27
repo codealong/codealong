@@ -285,6 +285,9 @@ pub const PHONE_CALLS: &str = "phone-calls-1";
 /// does, where an agent may have typed it. So a Mac takes a call only from a Mac that says it, and
 /// asks for one only of a Mac that does: one from before turns away any but a phone's.
 pub const MAC_CALLS: &str = "mac-calls-1";
+/// A Mac's word that it can talk with you about everything that waits on you (`calls::QUEUE` in place
+/// of a session's key, `api::CALL_QUEUE`): one from before says that session isn't on its board.
+pub const QUEUE_TALK: &str = "queue-talk-1";
 /// A phone's word that it hears for a Mac's listening (`api::EAR_START`, `api::EAR_STOP`,
 /// `Msg::Ears`), which its app says by handing its client an ear (`client::Client::hears`). Phones
 /// from before say `EARS` with the rest of what they know, and hear nothing.
@@ -299,7 +302,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 52] = [PHONE_NOTICES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, BOT_START_UNDER, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 53] = [PHONE_NOTICES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, BOT_START_UNDER, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

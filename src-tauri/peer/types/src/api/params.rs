@@ -861,6 +861,22 @@ pub struct CallNow {
     pub seen: u64,
 }
 
+/// `call-queue`: the call, and one of: an act of its to stop or to do now, by its id, or the row to
+/// go to, by its key.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "CallQueueAsk"))]
+#[serde(default)]
+pub struct CallQueue {
+    pub call: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<String>,
+}
+
 /// `call-end`: the call.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

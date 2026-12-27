@@ -133,7 +133,8 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedule-plan", takes: "<schedule>", run: schedule_plan },
     Mode { flag: "--spare-plan", takes: "<account | routing group | auto> [percent left] [how long before the reset]", run: spare_plan },
     Mode { flag: "--bot-conversation", takes: "<bot> [--last <n>]", run: bot_conversation },
-    Mode { flag: "--call-plan", takes: "<session key | bot>", run: call_plan },
+    Mode { flag: "--call-plan", takes: "<session key | bot | queue[:<project>]>", run: call_plan },
+    Mode { flag: "--talk-plan", takes: "<row, from 1> <something you'd say>… [--made-up]", run: talk_plan },
     Mode { flag: "--listen-plan", takes: "[what you'd type] [--in <worktree folder>]", run: listen_plan },
     Mode { flag: "--schedule-check", takes: "<schedule>", run: schedule_check },
     Mode { flag: "--schedule-run", takes: "<schedule>", run: schedule_run },
@@ -402,6 +403,21 @@ fn bot_conversation(args: &Args, rest: &[String]) -> Done {
     let last: usize = args.option("--last").and_then(|n| n.parse().ok()).unwrap_or(entries.len());
     let shown = &entries[entries.len().saturating_sub(last)..];
     Ok(pretty(&serde_json::json!({ "bot": bot.id, "status": crate::bots::voice::status_in(&support, &bot.id), "entries": shown })))
+}
+
+/// `codealong --snapshot --talk-plan <row> <something you'd say>… [--made-up]`: what each thing said on
+/// a talk with your queue, on that row of it (0 for none yet), would come to, doing none of it. Asks the
+/// decision model, as the talk does. `--made-up` has it on the made-up Mac's queue (fixture.rs).
+fn talk_plan(args: &Args, rest: &[String]) -> Done {
+    let [row, said @ ..] = rest else { return Err(Stop::Usage) };
+    let row = row.parse().map_err(|_| Stop::Usage)?;
+    let cfg = config::current().map_err(failed)?;
+    #[cfg(debug_assertions)]
+    let board = if args.has("--made-up") { crate::fixture::board(util::now_ms()) } else { (*board_now().board()).clone() };
+    #[cfg(not(debug_assertions))]
+    let board = (*board_now().board()).clone();
+    let said: Vec<String> = said.iter().filter(|s| *s != "--made-up").cloned().collect();
+    crate::call::queue::rehearse(&board, &cfg, row, &said).map(|lines| lines.join("\n")).map_err(failed)
 }
 
 /// `codealong --snapshot --call-plan <session key | bot>`: who a call would be with and on whose

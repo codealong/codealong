@@ -27,6 +27,7 @@
 //! Nothing is kept of it but what was sent, in the conversation of who you called.
 
 pub mod far;
+pub mod queue;
 mod stands;
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -87,6 +88,8 @@ pub trait Line: Send + Sync {
     /// Has it say something, whether or not you asked: in its own words, so nothing that has to
     /// be exact goes only this way.
     fn say(&self, text: &str) -> Result<()>;
+    /// Gives it something to go by from now on, saying nothing of it.
+    fn tell(&self, text: &str) -> Result<()>;
     fn hang_up(&self);
 }
 
@@ -172,6 +175,8 @@ struct Talk {
     working: bool,
     /// When either of you last said anything, or a reply came.
     said_at: i64,
+    /// When you were last heard to say a word.
+    mine_at: i64,
     over: Option<Option<String>>,
 }
 
@@ -180,6 +185,9 @@ impl Talk {
         match heard {
             Heard::Connected => self.connected = true,
             Heard::Saying { mine, more } => {
+                if mine {
+                    self.mine_at = now;
+                }
                 match self.lines.iter_mut().rev().find(|l| l.saying && l.mine == mine) {
                     Some(line) => line.text.push_str(&more),
                     None => {
@@ -263,11 +271,14 @@ impl Talk {
         if seen.at_prompt.is_none() && !self.asked.words.is_empty() {
             out.push(Do::Tell(std::mem::take(&mut self.asked)));
         }
-        let quiet = now - self.said_at;
-        if quiet >= if seen.working { QUIET_AT_WORK_MS } else { QUIET_MS } {
-            out.push(Do::End(format!("nobody had said anything for {} minutes", quiet / 60_000)));
-        }
+        out.extend(self.quiet(seen.working, now).map(Do::End));
         out
+    }
+
+    /// Why it's to end for nobody having said anything in too long, if it is.
+    fn quiet(&self, working: bool, now: i64) -> Option<String> {
+        let quiet = now - self.said_at;
+        (quiet >= if working { QUIET_AT_WORK_MS } else { QUIET_MS }).then(|| format!("nobody had said anything for {} minutes", quiet / 60_000))
     }
 
     fn phase(&self) -> Phase {
@@ -477,6 +488,9 @@ fn can_call(cfg: &Config, by: By) -> Result<()> {
 /// archived sessions as well without unarchiving them.
 fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, with: &str, by: By) -> Result<Plan> {
     can_call(cfg, by)?;
+    if let Some(project) = queue::of(with) {
+        return queue::plan(board, cfg, with, project);
+    }
     // A window's goes to that Mac (actions.rs `run_as`).
     if crate::peerfeed::split_remote(with).is_some() {
         bail!("That session is on another machine, which knows who a call to it would be with.");
@@ -512,6 +526,9 @@ pub fn plan_here(engine: &Handle, with: &str, by: By) -> Result<Plan> {
 
 /// What the voice of `account` is told as the call `plan` describes begins (`prompt`).
 fn opening_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, plan: &Plan, account: &AccountCfg) -> String {
+    if let Some(project) = queue::of(&plan.with) {
+        return queue::opening(board, cfg, project, &reader(board, account));
+    }
     let (found, bot) = called_in(board, archived, &plan.with).unwrap_or((None, None));
     prompt(&plan.name, &stands::of(board, archived, cfg, &config::support_dir(), &reader(board, account), found, bot, util::now_ms()))
 }
@@ -579,9 +596,18 @@ struct Call {
     alive_at: i64,
     /// How many times what its window is shown has changed (`Stands::change`), counted from 1.
     change: u64,
+    /// Where it is, for a talk with everything that waits on you.
+    queue: Option<queue::Talking>,
 }
 
 impl Call {
+    fn hear(&mut self, heard: Heard, now: i64) {
+        self.talk.hear(heard, now);
+        if let Some(q) = self.queue.as_mut().filter(|_| self.talk.mine_at == now) {
+            q.desk.speaks(now);
+        }
+    }
+
     /// Whether it has been too long since where it's made from said it's there, and what to say of it.
     fn gone(&self, now: i64) -> Option<&'static str> {
         let (after, why) = match self.by {
@@ -614,6 +640,7 @@ impl Call {
             phase: self.talk.phase(),
             waits_for: self.talk.at_prompt.clone(),
             lines: self.talk.lines.clone(),
+            queue: self.queue.as_ref().map(queue::Talking::shown),
             ..Now::default()
         }
     }
@@ -668,12 +695,12 @@ pub fn standing(id: &str, seen: u64, held: Duration) -> Option<Stands> {
     let mut state = state();
     loop {
         let Some(call) = state.as_mut().filter(|c| c.id == id) else {
-            return ended().clone().filter(|now| now.id == id).map(|call| Stands { change: seen + 1, call });
+            return ended().clone().filter(|now| now.id == id).map(|call| Stands { change: seen + 1, call, now: util::now_ms() });
         };
         call.alive_at = util::now_ms();
         let left = until.saturating_duration_since(Instant::now());
         if call.change != seen || left.is_zero() {
-            return Some(Stands { change: call.change, call: call.now() });
+            return Some(Stands { change: call.change, call: call.now(), now: util::now_ms() });
         }
         state = CHANGED.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
     }
@@ -712,12 +739,12 @@ fn dial_and_connect(
         }
         // What they said last was said before this, and isn't read out.
         let talk = Talk { said_at: now, reply: Some(before), ..Talk::default() };
-        *state = Some(Call { id: id.clone(), by, plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now, change: 1 });
+        *state = Some(Call { id: id.clone(), by, plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now, change: 1, queue: queue::of(&plan.with).map(queue::Talking::new) });
     }
     let on = {
         let id = id.clone();
         move |heard| {
-            with_call(&id, |c| c.talk.hear(heard, util::now_ms()));
+            with_call(&id, |c| c.hear(heard, util::now_ms()));
         }
     };
     let (line, sdp) = match dial(account, Dial { offer: offer.to_string(), prompt: opening_in(&board, &archived, cfg, &plan, account) }, Box::new(on)) {
@@ -786,7 +813,8 @@ pub fn start(engine: &Handle, with: &str, by: By, offer: &str) -> Result<Answere
     )?;
     let engine = engine.clone();
     let id = answered.call.id.clone();
-    std::thread::Builder::new().name("codealong-call".into()).spawn(move || while going(&engine, &id) {
+    let look = if queue::of(&answered.call.plan.with).is_some() { queue::going } else { going };
+    std::thread::Builder::new().name("codealong-call".into()).spawn(move || while look(&engine, &id) {
         std::thread::sleep(LOOK);
     })?;
     Ok(answered)
@@ -1191,6 +1219,9 @@ mod tests {
 
         struct FakeLine(Arc<AtomicBool>);
         impl Line for FakeLine {
+            fn tell(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
             fn say(&self, _text: &str) -> Result<()> { Ok(()) }
             fn hang_up(&self) { self.0.store(true, Ordering::SeqCst); }
         }
@@ -1301,7 +1332,7 @@ mod tests {
     }
 
     pub(super) fn from_a_phone(id: &str) -> Call {
-        Call { id: id.into(), by: By::Device, plan: Plan::default(), started_at: NOW, line: None, talk: Talk::default(), briefed: false, alive_at: NOW, change: 1 }
+        Call { id: id.into(), by: By::Device, plan: Plan::default(), started_at: NOW, line: None, talk: Talk::default(), briefed: false, alive_at: NOW, change: 1, queue: None }
     }
 
     #[test]
@@ -1314,7 +1345,7 @@ mod tests {
         assert_eq!((first.change, first.call.phase, first.call.ended), (1, Phase::Connecting, false));
         assert!(state().as_ref().unwrap().alive_at > NOW);
         // With nothing new it's answered as it was, once it has been held.
-        assert_eq!(standing("p1", 1, Duration::from_millis(5)).unwrap(), first);
+        assert_eq!(standing("p1", 1, Duration::from_millis(5)).map(|s| (s.change, s.call)), Some((first.change, first.call)));
         // One that waits hears of what's said as it is, and of the end.
         let waits = |seen| std::thread::spawn(move || standing("p1", seen, long).unwrap());
         let asked = waits(1);
