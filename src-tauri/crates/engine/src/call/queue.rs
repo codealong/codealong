@@ -129,7 +129,12 @@ impl Talking {
         let Intent::Do { what, on } = &intent else { return Said::All(intent) };
         let [item] = on.as_slice() else { return Said::All(intent) };
         let Some(a) = &item.ask else { return Said::All(intent) };
+        let heard = self.asks.as_ref().is_some_and(|(id, _)| *id == item.id());
         let answer = match what {
+            // For the screen, whatever is said to it (`ask_pending`).
+            What::Pick { .. } | What::Deny { .. } | What::Reply(_) if crate::bots::cross::is_question(&a.ask.id) => return Said::All(Intent::Open(item.clone())),
+            // Only once you've heard which PR it is, and how.
+            What::Merge if !heard => return Said::All(Intent::Go(item.clone())),
             // Its choice that merges is Codealong's to do, not an answer (bots/merge.rs).
             What::Pick { label, .. } if item.merges().is_some_and(|m| m.option == *label) => return Said::All(Intent::Do { what: What::Merge, on: on.clone() }),
             What::Pick { label, .. } => label.clone(),
@@ -207,7 +212,9 @@ fn bot_of<'a>(board: &'a Board, key: &str) -> Option<&'a crate::bots::Item> {
 fn asked_by(board: &Board, row: Item) -> Vec<Item> {
     let asks = bot_of(board, &row.key).filter(|_| row.device.is_none()).map(|b| (&b.bot.id, &b.asks)).filter(|(_, asks)| !asks.is_empty());
     let Some((bot, asks)) = asks else { return vec![row] };
-    asks.iter().map(|ask| Item { since: ask.at, ask: Some(Asks { bot: bot.clone(), ask: ask.clone() }), ..row.clone() }).collect()
+    // Its session at a prompt is one more, and first: it's stopped until that's answered.
+    let stopped = board.session(&row.key).is_some_and(|(_, s)| crate::send::waits_on_you(s)).then(|| row.clone());
+    stopped.into_iter().chain(asks.iter().map(|ask| Item { since: ask.at, ask: Some(Asks { bot: bot.clone(), ask: ask.clone() }), ..row.clone() })).collect()
 }
 
 /// Whether `voice` may have what `item` says: by the accounts its session, and its bot's, ran on.
@@ -298,13 +305,26 @@ fn says_ask(item: &Item, a: &Asks, pending: &Pending, first: &str) -> Says {
     let several = if a.ask.questions.len() > 1 { format!(" It asks {} things, one at a time.", a.ask.questions.len()) } else { String::new() };
     let about = [&a.ask.title, &a.ask.text].into_iter().map(|t| t.trim()).filter(|t| !t.is_empty() && a.ask.questions.first().is_none_or(|q| q.question.trim() != *t)).map(|t| util::clip(&spoken(t), SPOKEN_CHARS)).map(|t| if t.ends_with(['.', '?', '!', '…']) { t } else { format!("{t}.") }).collect::<Vec<_>>().join(" ");
     let about = if about.is_empty() { about } else { format!(" {about}") };
-    Says { lead: format!("{}{}.{first}{about}{several} {}", item.title, place(item), asks(pending)), more: String::new() }
+    // What the choice that merges does, in GitHub's words for the PR rather than the bot's.
+    let merges = a.ask.merge.as_ref().filter(|m| pending.questions.iter().any(|q| q.options.iter().any(|o| o.label == m.option))).map(|m| {
+        let how = match (m.queue, m.method.and_then(|how| serde_json::to_value(how).ok())) {
+            (true, _) => "put in its merge queue".to_string(),
+            (_, Some(how)) => format!("merged by {}", how.as_str().unwrap_or("merge").to_lowercase()),
+            (_, None) => "merged".into(),
+        };
+        format!(" {} is #{}, {}, in {}, {how} at commit {}.", m.option, m.number, m.title, m.repo, m.head.get(..7).unwrap_or(&m.head))
+    });
+    Says { lead: format!("{}{}.{first}{about}{several} {}{}", item.title, place(item), asks(pending), merges.unwrap_or_default()), more: String::new() }
 }
 
 /// The part of a bot's question to answer next, `n` of them answered, as what a session waits on you for
 /// is asked: by an id that says which of its questions, and which part.
 fn ask_pending(a: &Asks, n: usize) -> Option<Pending> {
     let question = a.ask.questions.get(n)?.clone();
+    if crate::bots::cross::is_question(&a.ask.id) {
+        // Codealong's own, whether its next session may start outside a boundary: for the screen.
+        return Some(Pending { id: a.id(), label: question.question, read: Some(Default::default()), ..Default::default() });
+    }
     Some(Pending { id: format!("{}#{n}", a.id()), label: question.question.clone(), questions: vec![question], ..Default::default() })
 }
 
@@ -404,14 +424,17 @@ fn brief(items: &[Item], first: &str) -> String {
 
 /// The account whose voice goes through `items`: one that may hear the most of them, Auto's pick among
 /// those that hear as much (asked 2026-12-27: where most of what waits is in a boundary, an account inside
-/// it reads the rest too), or with no room left on those, among the next.
+/// it reads the rest too), those signed out or at their limit after all the others.
 fn voice_of<'a>(cfg: &'a Config, board: &Board, items: &[Item], project: Option<&str>) -> Result<&'a config::AccountCfg> {
     let heard = |a: &config::AccountCfg| {
         let voice = super::reader(board, a);
-        items.iter().filter(|i| hears(cfg, board, &voice, i)).count()
+        let used = board.usage.iter().find(|u| u.account == a.name);
+        let signed_in = !used.is_some_and(|u| u.needs_sign_in);
+        let room = !used.is_some_and(|u| crate::start::near_limit(u, None, a.usage_cap));
+        (signed_in, room, items.iter().filter(|i| hears(cfg, board, &voice, i)).count())
     };
-    let by: BTreeMap<&str, usize> = cfg.accounts.iter().filter(|a| super::speaks(a)).map(|a| (a.name.as_str(), heard(a))).collect();
-    let mut counts: Vec<usize> = by.values().copied().collect();
+    let by: BTreeMap<&str, (bool, bool, usize)> = cfg.accounts.iter().filter(|a| super::speaks(a)).map(|a| (a.name.as_str(), heard(a))).collect();
+    let mut counts: Vec<(bool, bool, usize)> = by.values().copied().collect();
     counts.sort_unstable();
     counts.dedup();
     let found = counts.iter().rev().find_map(|most| voice_where(cfg, board, project, |a| by.get(a.name.as_str()) == Some(most)).ok());
@@ -472,6 +495,9 @@ fn reply(engine: &Handle, item: &Item, words: &str) -> Result<()> {
 
 /// Answers a bot's question, by its own id, as its card in a window does.
 fn answer_bot(engine: &Handle, a: &Asks, answers: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    if crate::bots::cross::is_question(&a.ask.id) {
+        bail!("that's answered on screen");
+    }
     let ask_id = Some(a.ask.id.clone()).filter(|id| !id.is_empty());
     ask(engine, api::BOT_ANSWER, "", params::BotAnswer { bot: a.bot.clone(), at: a.ask.at, text: String::new(), ask_id, answers: answers.clone() }).map(|_| ())
 }
@@ -553,7 +579,11 @@ fn done_to(engine: &Handle, what: &What, item: &Item) -> Result<String> {
         What::Approve => box_of(engine, pr()?).and_then(|_| review(engine, pr()?, Verdict::Approve, ""))?,
         What::Changes(words) => review(engine, pr()?, Verdict::RequestChanges, words)?,
         What::Merge => match (&item.ask, item.merges()) {
-            (Some(a), Some(m)) => return crate::calls::merge_for_bot(engine, &a.bot, &a.id(), &m.head).map(|p| if item.kept { act_said(what, item) } else { p.message }).map_err(|e| anyhow!(e)),
+            (Some(a), Some(m)) => return crate::calls::merge_for_bot(engine, &a.bot, &a.id(), &m.head).map(|p| match (item.kept, p.queued) {
+                (false, _) => p.message,
+                (true, true) => "That one is in its merge queue.".into(),
+                (true, false) => act_said(what, item),
+            }).map_err(|e| anyhow!(e)),
             _ => return merge(engine, item, pr()?),
         },
         What::Snooze { until, .. } => {
@@ -580,7 +610,8 @@ fn does(engine: &Handle, act: &Act) -> (String, Vec<(Item, String)>) {
         match done_to(engine, &act.what, item) {
             Ok(its) if act.on.len() == 1 => said = its,
             Ok(_) => {}
-            Err(e) => wrong.push((item.clone(), util::words(e))),
+            // Why can name what the voice may not have.
+            Err(e) => wrong.push((item.clone(), if item.kept { "why is on screen".into() } else { util::words(e) })),
         }
     }
     (said, wrong)
@@ -662,6 +693,11 @@ impl At<'_> {
         Ok(())
     }
 
+    /// Whether the voice may have what the bot whose session `key` is says, if it's one's.
+    fn bot_heard(&self, key: &str) -> bool {
+        bot_of(self.board, key).is_none_or(|b| !crate::bots::kept_out(self.cfg, &self.voice, b))
+    }
+
     /// The answer to something asked, once it's there.
     fn answered(&self, w: &Waited) -> Option<String> {
         match &w.from {
@@ -674,7 +710,7 @@ impl At<'_> {
                 }
                 // A PR's is answered on an account of its own.
                 let on = self.board.session(key).map(|(_, s)| &s.account).or(side.account.as_ref());
-                let kept = !local || on.is_none_or(|a| !may_hear(self.cfg, &self.voice, a));
+                let kept = !local || on.is_none_or(|a| !may_hear(self.cfg, &self.voice, a)) || !self.bot_heard(key);
                 Some(match &turn.error {
                     _ if kept => "it has answered, on screen.".into(),
                     Some(why) if turn.answer.trim().is_empty() => format!("it couldn't answer: {why}"),
@@ -684,7 +720,7 @@ impl At<'_> {
             From::Watch { key, reply } => {
                 let (_, s) = self.board.session(key)?;
                 let new = s.reply_tail.as_ref().filter(|r| Some(*r) != reply.as_ref() && s.status != Status::Working)?;
-                if !may_hear(self.cfg, &self.voice, &s.account) {
+                if !may_hear(self.cfg, &self.voice, &s.account) || !self.bot_heard(key) {
                     return Some("it has answered, on screen.".into());
                 }
                 Some(spoken(&whole_reply(self.board, self.cfg, key, new)))
@@ -735,7 +771,6 @@ impl At<'_> {
     fn run(&self, act: &Act) {
         // A merge takes a while, with its button gone: the next look has this as it is then.
         with_call(self.id, |c| c.talk.working = true);
-        self.with(|t| t.doing = Some(act.shown_label()));
         let (said, wrong) = does(self.engine, act);
         let next = self.with(|t| {
             t.doing = None;
@@ -754,7 +789,7 @@ impl At<'_> {
         };
         let asks = self.with(|t| t.asks.clone()).flatten();
         let pending = on.as_ref().and_then(|i| self.pending(i).filter(|p| asks == Some((i.id(), Request::of(p)))));
-        let context = words::Context { on: on.as_ref(), items: &self.items, acts: &acts, pending: pending.as_ref() };
+        let context = words::Context { on: on.as_ref(), items: &self.items, asks: &[], acts: &acts, pending: pending.as_ref() };
         let intent = words::command(words, &context).map_or_else(|| self.worked_out(words, &context, util::now_ms()), Ok);
         let todo = self.with(|t| {
             let now = util::now_ms();
@@ -775,9 +810,16 @@ impl At<'_> {
         let decider = decisions::for_project(self.cfg, only(&project)).ok_or_else(|| anyhow!("no decision model is set up (Settings › Decisions)"))?;
         let may = |on: &Item| on.device.is_none()
             && self.board.session(&on.key).is_none_or(|(l, s)| decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()))
-            && bot_of(self.board, &on.key).is_none_or(|b| decider.carries(decisions::for_bot(self.cfg, &self.board.lanes, &b.bot).as_ref()));
+            && bot_of(self.board, &on.key).is_none_or(|b| decider.carries(decisions::for_bot(self.cfg, &self.board.lanes, &b.bot).as_ref()))
+            // A question stays with whoever asked it, which another session may have taken over from.
+            && on.ask.as_ref().is_none_or(|a| match (self.board.session(&a.ask.session), boundary::account_of_key(&a.ask.session)) {
+                (Some((l, s)), _) => decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()),
+                (None, Some(account)) => decider.carries(decisions::for_session_anywhere(self.cfg, account).as_ref()),
+                (None, None) => true,
+            });
+        let asks: Vec<(String, String)> = c.items.iter().filter(|i| may(i)).filter_map(|i| Some((i.id(), util::clip(i.ask.as_ref().map(|a| a.ask.title.trim()).filter(|t| !t.is_empty())?, 200)))).collect();
         let about: Vec<String> = c.acts.iter().map(|a| a.told(!a.on.iter().all(may))).collect();
-        let told = words::Context { on: c.on, items: c.items, acts: c.acts, pending: c.pending.filter(|_| c.on.is_some_and(may)) };
+        let told = words::Context { on: c.on, items: c.items, asks: &asks, acts: c.acts, pending: c.pending.filter(|_| c.on.is_some_and(may)) };
         let then = decisions::fingerprint(self.cfg);
         let answer = decisions::ask_while(jev::Feature::QuickPanel, &decider, &words::request(words, &told, &about, decider.model()), || decisions::still(then))?;
         // Answered on this Mac by what it waits for, whether or not the model was told of that.
@@ -801,17 +843,19 @@ pub(super) fn going(engine: &Handle, id: &str) -> bool {
     let items = waiting_for(&cfg, &board, &voice, &project);
     let at = At { engine, id, cfg: &cfg, board: &board, items, voice, line };
     let Some((words, due, opens, quiet)) = with_call(id, |c| {
-        let (connected, there) = (c.talk.connected, c.there(now));
+        let (connected, there, seen) = (c.talk.connected, c.there(now), c.has_seen());
         let asked = std::mem::take(&mut c.talk.asked);
         let t = c.queue.as_mut()?;
         t.desk.sees(&at.items);
         let opens = connected && !t.opened;
         t.opened |= opens;
         // What you say is worked out before anything's time is up: it may be to stop it.
-        let due = if asked.words.is_empty() { t.desk.due(now, there) } else { Vec::new() };
+        let due = if asked.words.is_empty() { t.desk.due(now, there, seen) } else { None };
+        // At once, so that End never finds it neither on its way nor being done.
+        t.doing = due.as_ref().map(Act::shown_label);
         let waits = !t.waited.is_empty() || !t.desk.acts().is_empty();
         c.talk.working = !t.waited.is_empty();
-        if !due.is_empty() {
+        if due.is_some() {
             c.talk.said_at = now;
         }
         Some((asked.words, due, opens, c.talk.quiet(waits, now)))
@@ -831,7 +875,7 @@ pub(super) fn going(engine: &Handle, id: &str) -> bool {
             return false;
         }
     }
-    for act in &due {
+    if let Some(act) = &due {
         at.run(act);
     }
     if at.with(|t| t.desk.over()) == Some(true) {
@@ -852,7 +896,7 @@ pub fn rehearse(board: &Board, cfg: &Config, row: usize, said: &[String]) -> Res
     let items = waiting(board, &[], "");
     let on = row.checked_sub(1).map(|i| items.get(i).ok_or_else(|| anyhow!("only {} wait on you", items.len()))).transpose()?;
     let decider = decisions::for_project(cfg, None).ok_or_else(|| anyhow!("no decision model is set up"))?;
-    let c = words::Context { on, items: &items, acts: &[], pending: None };
+    let c = words::Context { on, items: &items, asks: &[], acts: &[], pending: None };
     let mut out = vec![format!("on: {}", on.map_or("none yet".into(), Item::called))];
     for words in said {
         let from = std::time::Instant::now();
@@ -1019,10 +1063,13 @@ mod tests {
         let question = |q: &str, choices: &[&str]| Question { question: q.into(), options: choices.iter().map(|c| Choice { label: c.to_string(), ..Default::default() }).collect(), header: None, multi_select: false, form: None };
         let one = BotAsk { id: "ask-1".into(), at: 1, questions: vec![question("Close the stale ones?", &["Close them", "Keep them"])], ..Default::default() };
         let merge = AskMerge { option: "Merge it".into(), repo: "northwind/shop".into(), number: 409, title: "Retry webhooks".into(), head: "1a2b".into(), ..Default::default() };
-        let two = BotAsk { id: "ask-2".into(), at: 2, title: "The webhook fix".into(), questions: vec![question("Which release?", &["This one", "The next"]), question("Merge #409?", &["Merge it", "Wait"])], merge: Some(merge), ..Default::default() };
+        let two = BotAsk { id: "ask-2".into(), at: 2, title: "The webhook fix".into(), questions: vec![question("Which release?", &["This one", "The next"]), question("Who tells them?", &["You", "I will"])], ..Default::default() };
+        let three = BotAsk { id: "ask-3".into(), at: 3, questions: vec![question("Merge #409?", &["Merge it", "Wait"])], merge: Some(merge), ..Default::default() };
         let mut board = board();
+        // As its open questions are laid over it (board/overlays.rs `apply_bot_asks`).
+        board.lanes[0].sessions[0].asks = true;
         let key = board.lanes[0].sessions[0].key.clone();
-        board.bots = vec![crate::bots::Item { session: Some(key), asks: vec![one, two], bot: crate::bots::Bot { id: "b-1".into(), name: "Triage".into(), account: "claude".into(), ..Default::default() }, ..Default::default() }];
+        board.bots = vec![crate::bots::Item { session: Some(key), asks: vec![one, two, three], bot: crate::bots::Bot { id: "b-1".into(), name: "Triage".into(), account: "claude".into(), ..Default::default() }, ..Default::default() }];
         board
     }
 
@@ -1030,26 +1077,45 @@ mod tests {
     fn a_bots_questions_are_each_said_and_answered_by_itself() {
         let board = with_a_bot();
         let items = waiting(&board, &[], "Northwind");
-        assert_eq!(items.iter().map(Item::id).collect::<Vec<_>>(), ["claude:claude:Retry backoff#ask-1", "claude:claude:Retry backoff#ask-2", "claude:claude:Invoice export"]);
+        assert_eq!(items.iter().map(Item::id).collect::<Vec<_>>(), ["b-1#ask-1", "b-1#ask-2", "b-1#ask-3", "claude:claude:Invoice export"]);
         let mut t = Talking::new("");
         let part = |i: usize, n: usize| ask_pending(items[i].ask.as_ref().unwrap(), n);
         let said = |i: usize, n: usize| says(&cfg(&[]), &board, &items[i], part(i, n).as_ref()).lead;
         assert_eq!(said(0, 0), "Retry backoff, in Northwind. It asks: Close the stale ones? The choices are: Close them; Keep them.");
         assert_eq!(said(1, 0), "Retry backoff, in Northwind. The webhook fix. It asks 2 things, one at a time. It asks: Which release? The choices are: This one; The next.");
-        assert_eq!(said(1, 1), "Then: Merge #409? The choices are: Merge it; Wait.");
+        assert_eq!(said(1, 1), "Then: Who tells them? The choices are: You; I will.");
         // Its one question is answered by its choice, or in your own words, to it and no other.
         let to = |i: usize, n: usize| Request::of(&part(i, n).unwrap());
         let picks = |i: usize, n: usize, label: &str| Intent::Do { what: What::Pick { to: to(i, n), question: "?".into(), label: label.into() }, on: vec![items[i].clone()] };
         let Said::All(Intent::Do { what: What::Answer { answers, words }, on }) = t.to_a_bot(picks(0, 0, "Close them"), part(0, 0).as_ref()) else { panic!() };
-        assert_eq!((answers["Close the stale ones?"].as_slice(), words.as_str(), on[0].id().as_str()), (["Close them".to_string()].as_slice(), "Close them", "claude:claude:Retry backoff#ask-1"));
+        assert_eq!((answers["Close the stale ones?"].as_slice(), words.as_str(), on[0].id().as_str()), (["Close them".to_string()].as_slice(), "Close them", "b-1#ask-1"));
         // One that asks two is answered once both are.
         let own = |n: usize, words: &str| Intent::Do { what: What::Deny { to: to(1, n), words: Some(words.into()) }, on: vec![items[1].clone()] };
         assert!(matches!(t.to_a_bot(own(0, "The next one after this"), part(1, 0).as_ref()), Said::Part(i) if i.id() == items[1].id()));
         assert_eq!(t.parts.as_ref().unwrap().1.len(), 1);
         let Said::All(Intent::Do { what: What::Answer { answers, .. }, .. }) = t.to_a_bot(own(1, "Not yet"), part(1, 1).as_ref()) else { panic!() };
-        assert_eq!((answers.len(), answers["Merge #409?"][0].as_str(), t.parts.is_none()), (2, "Not yet", true));
+        assert_eq!((answers.len(), answers["Who tells them?"][0].as_str(), t.parts.is_none()), (2, "Not yet", true));
         // Its choice that merges is a merge, with a merge's time to stop it.
-        assert!(matches!(t.to_a_bot(picks(1, 1, "Merge it"), part(1, 1).as_ref()), Said::All(Intent::Do { what: What::Merge, .. })));
+        assert_eq!(said(2, 0), "Retry backoff, in Northwind. It asks: Merge #409? The choices are: Merge it; Wait. Merge it is #409, Retry webhooks, in northwind/shop, merged at commit 1a2b.");
+        assert!(matches!(t.to_a_bot(picks(2, 0, "Merge it"), part(2, 0).as_ref()), Said::All(Intent::Do { what: What::Merge, .. })));
+        // Its session at a prompt is one of them too, and first; and what would let a bot out of a boundary
+        // is for the screen.
+        let mut stopped = with_a_bot();
+        stopped.lanes[0].sessions[0].asks = false;
+        assert_eq!(waiting(&stopped, &[], "Northwind")[..2].iter().map(Item::id).collect::<Vec<_>>(), ["claude:claude:Retry backoff", "b-1#ask-1"]);
+        let mut cross = items[0].ask.clone().unwrap();
+        cross.ask.id = format!("{}1", crate::bots::cross::PREFIX);
+        let its = Item { ask: Some(cross.clone()), ..items[0].clone() };
+        for what in [What::Reply("Allow on kestrel".into()), What::Pick { to: to(0, 0), question: "?".into(), label: "Allow on kestrel".into() }] {
+            assert!(matches!(t.to_a_bot(Intent::Do { what, on: vec![its.clone()] }, None), Said::All(Intent::Open(_))));
+        }
+        // One that merges is said before it's merged.
+        let merge = || Intent::Do { what: What::Merge, on: vec![items[2].clone()] };
+        assert!(matches!(t.to_a_bot(merge(), None), Said::All(Intent::Go(_))));
+        t.asks = Some((items[2].id(), to(2, 0)));
+        assert!(matches!(t.to_a_bot(merge(), None), Said::All(Intent::Do { what: What::Merge, .. })));
+        let p = ask_pending(&cross, 0).unwrap();
+        assert!(!words::is_call(&p) && p.questions.is_empty() && asks(&p).contains("on screen"));
         // Named from another, one with several is gone to first.
         let reply = Intent::Do { what: What::Reply("Yes".into()), on: vec![items[1].clone()] };
         assert!(matches!(t.to_a_bot(reply, None), Said::All(Intent::Go(i)) if i.id() == items[1].id()));
@@ -1067,6 +1133,10 @@ mod tests {
         assert_eq!(picked(&cfg, &items), voice_where(&cfg, &board(), None, |_| true).unwrap().name);
         work(&mut cfg);
         assert_eq!(picked(&cfg, &items), "codex-work", "all of what waits is in there");
+        // Signed out, it comes after one that would hear less.
+        let mut out = board();
+        out.usage = vec![serde_json::from_value(json!({ "account": "codex-work", "harness": "codex", "plan": null, "meters": [], "asOf": NOW, "error": null, "needsSignIn": true, "loading": false, "noLimits": false, "preferred": false, "rateLimited": false })).unwrap()];
+        assert_eq!(voice_of(&cfg, &out, &items, None).unwrap().name, "codex");
         // And a bot that ran inside is kept as its session is.
         let board = with_a_bot();
         let outside = super::super::reader(&board, &cfg.accounts[1]);

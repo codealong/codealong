@@ -8915,7 +8915,8 @@ that choice, and the card says what came of it (*Merged #12 as 9f8e7d6*) until t
 answered ask in the conversation shows it beside its title. What came of it, merged or refused and
 why, goes to the bot as a message, and to the PR's primary session when that isn't the bot's own.
 A PR put in its queue is followed: the bot is told once it merges, closes or is put out of the
-queue. Only a click on the card on the bot's computer can pick that choice. Other devices show
+queue. Only a click on the card on the bot's computer can pick that choice, or your word for it in Talk with
+your queue, once it has read the PR, how it merges and its commit out to you (*Talking with your queue*). Other devices show
 what it would do. Sending the label as an answer is refused. Even with two clicks or two windows
 open, Codealong merges once. If the server stops between GitHub merging the PR and Codealong
 recording your answer, it checks for the result when it starts again and every two minutes

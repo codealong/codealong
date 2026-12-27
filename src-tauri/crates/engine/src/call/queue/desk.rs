@@ -87,7 +87,8 @@ pub struct Item {
 impl Item {
     /// Which of what waits it is, where a bot's row can be several.
     pub fn id(&self) -> String {
-        self.ask.as_ref().map_or_else(|| self.key.clone(), |a| format!("{}#{}", self.key, a.id()))
+        // By the bot rather than its session, which another takes over from.
+        self.ask.as_ref().map_or_else(|| self.key.clone(), |a| format!("{}#{}", a.bot, a.id()))
     }
 
     /// The PR one of a bot's choices merges.
@@ -99,7 +100,10 @@ impl Item {
     pub fn called(&self) -> String {
         match &self.pr {
             Some(pr) => format!("#{}, {}", pr.number, self.title),
-            None => self.title.clone(),
+            None => match self.ask.as_ref().map(|a| a.ask.title.trim()).filter(|t| !t.is_empty()) {
+                Some(about) => format!("{}, {about}", self.title),
+                None => self.title.clone(),
+            },
         }
     }
 
@@ -160,6 +164,12 @@ impl What {
     /// can't be taken back, so that "cancel" can only be about it.
     fn stays(&self) -> bool {
         matches!(self, What::Allow { .. } | What::Approve | What::Changes(_) | What::Merge)
+    }
+
+    /// Whether an item can have it done, as one of `of`. Of a bot's questions, several at once can only be
+    /// put off: each is answered, or its PR merged, once you've heard that one.
+    fn fits_among(&self, item: &Item, of: usize) -> bool {
+        self.fits(item) && (of < 2 || item.ask.is_none() || matches!(self, What::Snooze { .. }))
     }
 
     /// Whether an item can have it done.
@@ -264,6 +274,8 @@ pub struct Act {
     held: bool,
     /// Said, or pressed, to be done now.
     now: bool,
+    /// Where it's stopped has had it since its time last began to run.
+    seen: bool,
 }
 
 impl Act {
@@ -271,28 +283,54 @@ impl Act {
         if self.held { self.left_ms } else { self.left_ms - (now - self.at) }
     }
 
-    /// What it's about: a merge a bot asks for, by the PR rather than the bot, unless it's `kept`.
-    fn name(&self, of: fn(&[Item]) -> String) -> String {
+    /// What it's about: a merge a bot asks for, by the PR rather than the bot.
+    fn name(&self) -> String {
         match self.on.as_slice() {
-            [one] if self.what == What::Merge && !one.kept => one.merges().map_or_else(|| of(&self.on), |m| format!("#{}, {}", m.number, m.title)),
-            on => of(on),
+            [one] if self.what == What::Merge => one.merges().map_or_else(|| named(&self.on), |m| format!("#{}, {}", m.number, m.title)),
+            on => named(on),
         }
     }
 
     /// The same, as the voice is given it.
     pub fn said(&self) -> String {
-        self.name(said_of)
+        if self.on.iter().any(|i| i.kept) { said_of(&self.on) } else { self.name() }
+    }
+
+    /// Whether `words` name it: by the number of a PR, where they've one, or else by what it does or
+    /// what it's done to, never by what a reply says.
+    pub fn is_named(&self, words: &[&str]) -> bool {
+        let name = self.on.iter().map(Item::called).chain([self.name()]).collect::<Vec<_>>().join(" ").to_lowercase();
+        let its: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).collect();
+        if words.iter().any(|w| w.parse::<u64>().is_ok()) {
+            return words.iter().any(|w| w.parse::<u64>().is_ok() && its.contains(w));
+        }
+        let does: &[&str] = match &self.what {
+            What::Merge => &["merge", "merging"],
+            What::Approve => &["approve", "approval", "approving"],
+            What::Changes(_) => &["changes", "review"],
+            What::Reply(_) | What::Deny { words: Some(_), .. } => &["reply", "message", "answer"],
+            What::Pick { .. } | What::Answer { .. } => &["answer", "reply"],
+            What::Allow { .. } => &["command", "allow"],
+            What::Snooze { .. } => &["snooze"],
+            What::Deny { .. } | What::Done => &[],
+        };
+        words.iter().any(|w| does.contains(w) || w.len() > 3 && its.contains(w))
     }
 
     /// It on its button.
     pub fn shown_label(&self) -> String {
-        self.what.label(&self.name(named))
+        self.what.label(&self.name())
     }
 
     /// It as a decision model is told what's on its way: what a session it may not read waits for left
     /// out, `kept` being whether it's about one.
     pub fn told(&self, kept: bool) -> String {
-        self.what.doing(&self.name(named), kept)
+        // A session's title goes either way, and what a bot asks doesn't.
+        let name = match self.on.as_slice() {
+            [one] if kept && one.ask.is_some() => one.title.clone(),
+            _ => self.name(),
+        };
+        self.what.doing(&name, kept)
     }
 
     /// The talk has gone on from what it's done to already, rather than once it's done: one with a time
@@ -528,7 +566,8 @@ impl Desk {
 
     fn act(&mut self, what: What, on: Vec<Item>, items: &[Item], now: i64) -> Vec<Do> {
         let asks = on.iter().any(|i| i.ask.is_some());
-        let mut on: Vec<Item> = on.into_iter().filter(|i| what.fits(i)).collect();
+        let of = on.len();
+        let mut on: Vec<Item> = on.into_iter().filter(|i| what.fits_among(i, of)).collect();
         // A PR as you were told of it, whatever has been read of it since (`Pr::head`).
         for (id, pr) in on.iter_mut().filter_map(|i| Some((i.id(), i.pr.as_mut()?))) {
             if let Some(head) = self.told.get(&id) {
@@ -547,7 +586,7 @@ impl Desk {
         let here = self.on.as_ref().is_some_and(|i| on.iter().any(|o| o.id() == i.id()));
         self.n += 1;
         let time = what.time(on.len());
-        let act = Act { id: format!("a{}", self.n), what, on, for_ms: time.unwrap_or(0), left_ms: time.unwrap_or(0), at: now, held: true, now: false };
+        let act = Act { id: format!("a{}", self.n), what, on, for_ms: time.unwrap_or(0), left_ms: time.unwrap_or(0), at: now, held: true, now: false, seen: false };
         if time.is_none() {
             // What to say of it, and going on, is `did`'s: it can fail.
             return vec![Do::Run(act)];
@@ -587,23 +626,27 @@ impl Desk {
         }
     }
 
-    /// The acts whose time has run out, taken off, once you're not speaking; the first of the rest goes on
-    /// counting, and each after it once that's gone. One that's new begins to here, once it's been shown
+    /// The act whose time has run out, taken off, once you're not speaking: one at a look, so that what
+    /// comes of it, or End, is known before another. The first of the rest goes on counting, and each after
+    /// it once that's gone. One that's new begins to here, once it's been shown
     /// and said: working out what you said, and saying it back, take none of its time. None count while
-    /// where you'd stop them isn't `there`: a phone that hasn't heard of them yet, or has gone quiet.
-    pub fn due(&mut self, now: i64, there: bool) -> Vec<Act> {
+    /// where you'd stop them isn't `there`: a phone that has gone quiet; and one's time begins only once
+    /// that has `seen` what's on its way as it stands, so that all of it is on the screen there.
+    pub fn due(&mut self, now: i64, there: bool, seen: bool) -> Option<Act> {
         if !there {
             self.hold(now);
         }
         if !there || self.working_out || now - self.spoke_at < SPEAKING_MS {
-            return Vec::new();
+            return None;
         }
         if let Some(act) = self.acts.first_mut().filter(|a| a.held) {
-            (act.left_ms, act.at, act.held) = (act.left_ms.max(AFTER_MS), now, false);
+            (act.left_ms, act.at, act.held, act.seen) = (act.left_ms.max(AFTER_MS), now, false, false);
         }
-        let (due, wait) = std::mem::take(&mut self.acts).into_iter().partition(|a| a.now || !a.held && a.left(now) + SETTLE_MS <= 0);
-        self.acts = wait;
-        due
+        for act in self.acts.iter_mut().filter(|a| !a.held && !a.seen) {
+            (act.seen, act.at) = (seen, now);
+        }
+        let at = self.acts.iter().position(|a| a.now || a.seen && !a.held && a.left(now) + SETTLE_MS <= 0)?;
+        Some(self.acts.remove(at))
     }
 
     /// What came of an act: `said` of what it was done to, and those of them it couldn't be, each with
@@ -617,6 +660,13 @@ impl Desk {
         } else {
             for item in &done {
                 self.pass(item, true);
+            }
+            // Put off, a bot's row takes all of its own with it.
+            if matches!(act.what, What::Snooze { .. }) {
+                for item in items.iter().filter(|i| done.iter().any(|d| d.key == i.key && d.id() != i.id())) {
+                    self.pass(item, false);
+                    self.skipped.retain(|(id, _)| *id != item.id());
+                }
             }
         }
         let why = |w: &str| w.trim_end_matches('.').to_string();
@@ -737,6 +787,13 @@ mod tests {
         d
     }
 
+    /// What's due at a look, seen all along by where it's stopped.
+    fn due(d: &mut Desk, now: i64, there: bool) -> Vec<Act> {
+        // Told of it at a look, and its time begins at the next.
+        let first = d.due(now, there, there);
+        first.or_else(|| d.due(now, there, there)).into_iter().collect()
+    }
+
     fn request(id: &str) -> Request {
         Request { id: id.into(), instance: None }
     }
@@ -792,10 +849,10 @@ mod tests {
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
         assert!(d.shown(vec![]).acts[0].held);
         let late = NOW + 60_000;
-        assert_eq!(d.due(late, true), []);
+        assert_eq!(due(&mut d, late, true), []);
         assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms, d.shown(vec![]).acts[0].at), (false, REPLY_MS, late));
-        assert_eq!(d.due(late + REPLY_MS, true), []);
-        assert_eq!(d.due(late + REPLY_MS + SETTLE_MS, true).len(), 1);
+        assert_eq!(due(&mut d, late + REPLY_MS, true), []);
+        assert_eq!(due(&mut d, late + REPLY_MS + SETTLE_MS, true).len(), 1);
     }
 
     #[test]
@@ -810,6 +867,14 @@ mod tests {
         let out = d.take(Intent::Do { what: answer(), on: vec![items[0].clone()] }, &items, NOW);
         assert_eq!(out, [Do::Show { said: "Answering triage work: Ship it. Say cancel to stop it.".into(), item: items[1].clone() }], "on to its other");
         assert_eq!(d.shown(vec![]).left, 2);
+        // Several at once are none of them heard, so none is answered; put off, they go together.
+        let mut two = Desk::default();
+        two.take(Intent::Go(items[2].clone()), &items, NOW);
+        assert_eq!(said(&two.take(Intent::Do { what: What::Reply("Rebase".into()), on: items.clone() }, &items, NOW)), "That isn't a session, so there's nobody to tell.");
+        two.take(Intent::Go(items[0].clone()), &items, NOW);
+        let snooze = two.take(Intent::Do { what: What::Snooze { until: 1, said: "tomorrow at 9".into() }, on: vec![items[0].clone()] }, &items, NOW);
+        let [Do::Run(act)] = snooze.as_slice() else { panic!("{snooze:?}") };
+        assert_eq!(shows(&[two.came(act, "Snoozed.", &[], &items).unwrap()]), ["tiles"]);
         // A question isn't marked done, nor its bot with it; and only a question takes an answer.
         assert_eq!(said(&d.take(Intent::Do { what: What::Done, on: vec![items[1].clone()] }, &items, NOW)), "That's a bot's question: answer it, or dismiss it on screen.");
         assert!(!What::Done.fits(&items[1]) && !answer().fits(&items[2]) && answer().fits(&items[1]));
@@ -824,6 +889,10 @@ mod tests {
         d.take(Intent::Next, &items, NOW);
         assert_eq!(said(&d.take(Intent::Do { what: What::Merge, on: vec![bot] }, &items, NOW)), "Merging #409, Retry webhooks. Say cancel to stop it.");
         assert_eq!((d.shown(vec![]).acts[0].label.as_str(), d.shown(vec![]).acts[0].for_ms), ("Merge #409, Retry webhooks", LASTING_MS));
+        // One kept from the voice is still named on screen, where it's stopped.
+        let kept = Item { kept: true, ..items[0].clone() };
+        assert_eq!(said(&d.take(Intent::Do { what: What::Merge, on: vec![kept] }, &items, NOW)), "Merging that one. Say cancel to stop it.");
+        assert_eq!(d.shown(vec![]).acts[1].label, "Merge #409, Retry webhooks");
     }
 
     #[test]
@@ -831,17 +900,19 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
         d.take(on_one(What::Reply("No".into()), "export"), &items, NOW);
-        assert_eq!(d.due(NOW, true), []);
+        assert_eq!(due(&mut d, NOW, true), []);
         assert_eq!(d.shown(vec![]).acts.iter().map(|a| a.held).collect::<Vec<_>>(), [false, true]);
         let first = NOW + REPLY_MS + SETTLE_MS;
-        assert_eq!(d.due(first, true).iter().map(|a| a.on[0].key.as_str()).collect::<Vec<_>>(), ["retry"]);
-        assert_eq!(d.due(first, true), []);
+        assert_eq!(due(&mut d, first, true).iter().map(|a| a.on[0].key.as_str()).collect::<Vec<_>>(), ["retry"]);
+        assert_eq!(due(&mut d, first, true), []);
         assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms), (false, REPLY_MS));
+        // Seen only as it stood before, it isn't done: a phone that lost its Mac has nothing to press.
+        assert_eq!(d.due(first + 1, true, true), None);
         // Pressed, the later goes before its turn.
         d.take(on_one(What::Reply("Go".into()), "retry"), &items, first);
         let last = d.shown(vec![]).acts[1].id.clone();
         assert!(d.hurry(&last));
-        assert_eq!(d.due(first + 1, true).len(), 1);
+        assert_eq!(due(&mut d, first + 1, true).len(), 1);
     }
 
     #[test]
@@ -849,14 +920,30 @@ mod tests {
         let (mut d, items) = (on("hooks"), queue());
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
         // The phone hasn't asked how it stands since.
-        assert_eq!((d.due(NOW, false), d.due(NOW + 40_000, false)), (vec![], vec![]));
-        assert_eq!(d.due(NOW + 50_000, true), []);
+        assert_eq!((due(&mut d, NOW, false), due(&mut d, NOW + 40_000, false)), (vec![], vec![]));
+        assert_eq!(due(&mut d, NOW + 50_000, true), []);
         assert_eq!(d.shown(vec![]).acts[0].left_ms, LASTING_MS);
         // It has gone quiet partway: what was left stands still, and there's a moment once it's back.
-        assert_eq!(d.due(NOW + 57_000, false), []);
+        assert_eq!(due(&mut d, NOW + 57_000, false), []);
         assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms), (true, 1_000));
-        assert_eq!(d.due(NOW + 90_000, true), []);
-        assert_eq!(d.due(NOW + 90_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
+        assert_eq!(due(&mut d, NOW + 90_000, true), []);
+        assert_eq!(due(&mut d, NOW + 90_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
+    }
+
+    #[test]
+    fn an_acts_whole_time_is_on_a_phones_screen() {
+        let (mut d, items) = (on("retry"), queue());
+        d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
+        // The phone goes on asking, and hasn't had it yet as its time runs.
+        for t in [0, 1_000, 3_000, 9_000] {
+            assert_eq!(d.due(NOW + t, true, false), None);
+            assert_eq!(d.shown(vec![]).acts[0].left_ms - (NOW + t - d.shown(vec![]).acts[0].at), REPLY_MS);
+        }
+        // It has it now: from here it's five seconds, whatever else comes to be on its way.
+        assert_eq!(d.due(NOW + 9_250, true, true), None);
+        d.take(on_one(What::Reply("No".into()), "export"), &items, NOW + 10_000);
+        assert_eq!(d.due(NOW + 9_250 + REPLY_MS, true, false), None);
+        assert!(d.due(NOW + 9_250 + REPLY_MS + SETTLE_MS, true, false).is_some());
     }
 
     #[test]
@@ -906,8 +993,8 @@ mod tests {
     fn of_several_only_those_it_couldnt_be_done_to_wait_again() {
         let (mut d, items) = (on("tiles"), queue());
         d.take(Intent::Do { what: What::Reply("Rebase".into()), on: vec![items[0].clone(), items[3].clone()] }, &items, NOW);
-        assert_eq!((d.due(NOW, true), d.shown(vec![]).left), (vec![], 2));
-        let act = d.due(NOW + REPLY_MS + EACH_MS + SETTLE_MS, true).remove(0);
+        assert_eq!((due(&mut d, NOW, true), d.shown(vec![]).left), (vec![], 2));
+        let act = due(&mut d, NOW + REPLY_MS + EACH_MS + SETTLE_MS, true).remove(0);
         let out = d.came(&act, "", &[(items[3].clone(), "it waits at a prompt.".into())], &items).unwrap();
         assert_eq!(out, Do::Say("1 of 2 didn't go through, and is still in your queue: export work, it waits at a prompt.".into()));
         assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (3, 1), "counted again at once, as it can be the last thing said");
@@ -919,8 +1006,8 @@ mod tests {
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "I'll finish once that's done. Say cancel to stop it.");
         assert_eq!((d.over(), d.undone().unwrap()), (false, "“Merge #403, hooks work” wasn’t done".to_string()));
-        assert_eq!(d.due(NOW, true), []);
-        let due = d.due(NOW + LASTING_MS + SETTLE_MS, true);
+        assert_eq!(due(&mut d, NOW, true), []);
+        let due = due(&mut d, NOW + LASTING_MS + SETTLE_MS, true);
         assert_eq!(d.came(&due[0], "Merged.", &[], &items), Some(Do::Say("Merged.".into())), "and goes to no other");
         assert!(d.over() && d.undone().is_none());
         // Stopped, it's over as well; going on, it isn't.
@@ -942,8 +1029,8 @@ mod tests {
         let allow = What::Allow { to: request("c1"), call: "npm publish".into() };
         assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting that one run what it waits to. Say cancel to stop it.");
         assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
-        assert_eq!(d.due(NOW, true), []);
-        let act = d.due(NOW + LASTING_MS + SETTLE_MS, true).remove(0);
+        assert_eq!(due(&mut d, NOW, true), []);
+        let act = due(&mut d, NOW + LASTING_MS + SETTLE_MS, true).remove(0);
         assert_eq!(act.what.done(&said_of(&act.on)), "That one is running it.");
         assert_eq!(d.came(&act, "", &gone(&act), &items).unwrap(), Do::Say("That one didn't go through: it's gone. It's still in your queue.".into()));
     }
@@ -961,9 +1048,9 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         let out = d.take(on_one(What::Reply("Thirty seconds".into()), "retry"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec!["tiles"], "Telling retry work: Thirty seconds. Say cancel to stop it.".to_string()));
-        assert_eq!(d.due(NOW, true), []);
-        assert_eq!((d.due(NOW + REPLY_MS, true), d.shown(vec![]).acts.len()), (vec![], 1), "not before it's sure you aren't speaking");
-        let due = d.due(NOW + REPLY_MS + SETTLE_MS, true);
+        assert_eq!(due(&mut d, NOW, true), []);
+        assert_eq!((due(&mut d, NOW + REPLY_MS, true), d.shown(vec![]).acts.len()), (vec![], 1), "not before it's sure you aren't speaking");
+        let due = due(&mut d, NOW + REPLY_MS + SETTLE_MS, true);
         assert_eq!((due.len(), due[0].on[0].key.as_str(), d.came(&due[0], "", &[], &items)), (1, "retry", None), "it has gone on already");
         assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (3, 1));
     }
@@ -974,8 +1061,8 @@ mod tests {
         let out = d.take(on_one(What::Merge, "hooks"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec![], "Merging #403, hooks work. Say cancel to stop it.".to_string()));
         assert_eq!(d.shown(vec![]).acts[0].label, "Merge #403, hooks work");
-        assert_eq!((d.due(NOW, true), d.due(NOW + REPLY_MS + SETTLE_MS, true)), (vec![], vec![]));
-        let due = d.due(NOW + LASTING_MS + SETTLE_MS, true);
+        assert_eq!((due(&mut d, NOW, true), due(&mut d, NOW + REPLY_MS + SETTLE_MS, true)), (vec![], vec![]));
+        let due = due(&mut d, NOW + LASTING_MS + SETTLE_MS, true);
         let out = d.came(&due[0], &due[0].what.done("#403, hooks work"), &[], &items).unwrap();
         assert_eq!(out, Do::Show { said: "Merged #403, hooks work.".into(), item: items[0].clone() });
     }
@@ -984,27 +1071,27 @@ mod tests {
     fn nothing_is_done_while_you_speak_nor_until_what_you_said_is_known() {
         let (mut d, items) = (on("hooks"), queue());
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
-        assert_eq!(d.due(NOW, true), []);
+        assert_eq!(due(&mut d, NOW, true), []);
         // Your first word is written as its time runs out, a second and more after you began.
         let end = NOW + LASTING_MS;
         d.speaks(end + SETTLE_MS - 100);
         assert!(d.shown(vec![]).acts[0].held);
-        assert_eq!(d.due(end + SETTLE_MS + 500, true), []);
+        assert_eq!(due(&mut d, end + SETTLE_MS + 500, true), []);
         // It's being worked out for as long as that takes.
         d.works_out(true, end + 3_000);
-        assert_eq!(d.due(end + 60_000, true), []);
+        assert_eq!(due(&mut d, end + 60_000, true), []);
         assert_eq!(said(&d.take(Intent::Cancel, &items, end + 60_000)), "Cancelled. #403, hooks work isn't merged.");
         d.works_out(false, end + 60_000);
-        assert_eq!(d.due(end + 120_000, true), []);
+        assert_eq!(due(&mut d, end + 120_000, true), []);
         // Said of something else, it goes on, with a moment to stop it still.
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
-        assert_eq!(d.due(NOW, true), []);
+        assert_eq!(due(&mut d, NOW, true), []);
         d.speaks(end);
         d.works_out(true, end + 1_000);
         d.works_out(false, end + 2_000);
-        assert_eq!(d.due(end + 2_000, true), []);
+        assert_eq!(due(&mut d, end + 2_000, true), []);
         assert!(!d.shown(vec![]).acts[0].held);
-        assert_eq!(d.due(end + 2_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
+        assert_eq!(due(&mut d, end + 2_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
     }
 
     #[test]
@@ -1029,7 +1116,7 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
         d.take(Intent::Now, &items, NOW);
-        let due = d.due(NOW + 1, true);
+        let due = due(&mut d, NOW + 1, true);
         assert_eq!(due.len(), 1);
         assert_eq!(d.came(&due[0], "", &gone(&due[0]), &items).unwrap(), Do::Say("retry work didn't go through: it's gone. It's still in your queue.".into()));
         assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (4, 0));
@@ -1068,8 +1155,8 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "4 wait on you.");
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
-        d.due(NOW, true);
-        assert_eq!(d.due(NOW + REPLY_MS + SETTLE_MS, true).len(), 1);
+        due(&mut d, NOW, true);
+        assert_eq!(due(&mut d, NOW + REPLY_MS + SETTLE_MS, true).len(), 1);
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "You dealt with 1 thing, and 3 still wait on you.");
         d.sees(&[]);
         assert_eq!(d.summary(), "You dealt with 1 thing, and nothing else waits.");
