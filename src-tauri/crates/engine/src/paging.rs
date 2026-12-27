@@ -1,5 +1,6 @@
 //! An agent paging its user, only from this machine's own socket. It's the caller's session
-//! that needs attention. No destination, session key or credentials come from the request.
+//! that needs attention, so it goes to the top of what waits on its user in Codealong too, however
+//! the page itself goes (`Through::page`). No destination, session key or credentials come from the request.
 //! Pushover handles repeats and acknowledgment, including when the machine sleeps. Bark
 //! rings on the phone itself for up to 30 seconds from a single push.
 //! https://github.com/Finb/bark-server/blob/master/docs/API_V2.md
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::{self, Config, PagingCfg, PagingProvider};
-use crate::model::{Board, Session};
+use crate::model::{Board, PageWent, Raised, RaisedAs, Session};
 use crate::{boundary, engine, http, os, schedules, store, throttle, util};
 
 const PUSHOVER: &str = "Codealong Pushover";
@@ -409,17 +410,75 @@ pub fn request(engine: &engine::Handle, pid: Option<u32>, note: Option<&str>, ch
     if check {
         return Ok(Report { session: key, said: Destination::check(page.provider)?.into() });
     }
-    let waiting = listen(&key);
-    let d = Destination::read(page.provider)?;
-    // A keychain prompt or validation may have taken time. Apply the current settings and
-    // check for a reply before committing to a page.
-    let current = config::current()?;
-    let board = engine.board();
-    ensure!(!waiting.answered.load(Ordering::Relaxed) && !page.stop(&current, &board), "The request is no longer current.");
-    let page = plan(&current, &board, &dir, &key, note)?;
-    reserve(&dir, util::now_ms())?;
-    let said = d.send(page, engine, waiting)?;
+    let through = Through { dir: &dir, cfg: &|| config::current().map(|c| (*c).clone()), ready: &Destination::read, send: &|d: Destination, page, waiting| d.send(page, engine, waiting) };
+    let said = through.page(engine, &key, page, note)?;
     Ok(Report { session: key, said })
+}
+
+/// What a page that's allowed goes through: the settings as they are at each step, and the paging
+/// service, made ready and asked. Tests give stand-ins.
+struct Through<'a, D> {
+    dir: &'a Path,
+    cfg: &'a dyn Fn() -> Result<Config>,
+    ready: &'a dyn Fn(PagingProvider) -> Result<D>,
+    send: &'a dyn Fn(D, Page, Arc<Waiting>) -> Result<String>,
+}
+
+/// Why a page that was allowed wasn't sent, or may not have been.
+enum Missed {
+    /// Answered, or no longer allowed, while the service was being made ready.
+    Off(anyhow::Error),
+    /// It didn't ring, or may not have: the session is still at the top, saying so.
+    Quiet(PageWent, anyhow::Error),
+}
+
+const AHEAD: &str = "This session is at the top of what waits on your user until they take it up.";
+
+impl<D> Through<'_, D> {
+    /// Puts the session at the top of what waits on its user, then pages them. It's moved first and
+    /// stays there however the page goes: the user allowed it to interrupt them, and a phone that
+    /// stays silent is the more reason to say so on their screen. Called off, it's as if it had
+    /// never asked. One that didn't ring takes nothing from an earlier one that did and that
+    /// they haven't taken up: it's that they were rung for.
+    fn page(&self, engine: &engine::Handle, key: &str, page: Page, note: Option<&str>) -> Result<String> {
+        let waiting = listen(key);
+        let at = util::now_ms();
+        let rang = engine.board().session(key).and_then(|(_, s)| s.paged.clone()).filter(|r| r.went == Some(PageWent::Sent));
+        let why = note.map(|n| util::one_line(n, crate::tags::NOTE_LONGEST)).filter(|n| !n.is_empty());
+        engine.paged(key, Raised { at, kind: RaisedAs::Paged, agent: true, note: why.clone(), ..Default::default() });
+        match self.send(engine, key, &page, note, waiting) {
+            Ok(said) => {
+                engine.page_went(key, at, Some(PageWent::Sent));
+                Ok(format!("{said} {AHEAD}"))
+            }
+            Err(Missed::Off(e)) => {
+                engine.page_went(key, at, None);
+                Err(e)
+            }
+            Err(Missed::Quiet(went, e)) => {
+                match rang {
+                    Some(earlier) => engine.paged(key, Raised { note: why.or(earlier.note.clone()), ..earlier }),
+                    None => engine.page_went(key, at, Some(went)),
+                }
+                bail!("{} {AHEAD}", util::words(e))
+            }
+        }
+    }
+
+    fn send(&self, engine: &engine::Handle, key: &str, page: &Page, note: Option<&str>, waiting: Arc<Waiting>) -> std::result::Result<String, Missed> {
+        let unsure = |e| Missed::Quiet(PageWent::Unsure, e);
+        let d = (self.ready)(page.provider).map_err(unsure)?;
+        // A keychain prompt or validation may have taken time. Apply the current settings and
+        // check for a reply before committing to a page.
+        let current = (self.cfg)().map_err(unsure)?;
+        let board = engine.board();
+        if waiting.answered.load(Ordering::Relaxed) || page.stop(&current, &board) {
+            return Err(Missed::Off(anyhow::anyhow!("The request is no longer current.")));
+        }
+        let page = plan(&current, &board, self.dir, key, note).map_err(Missed::Off)?;
+        reserve(self.dir, util::now_ms()).map_err(|e| Missed::Quiet(PageWent::Held, e))?;
+        (self.send)(d, page, waiting).map_err(unsure)
+    }
 }
 
 #[cfg(test)]
@@ -461,6 +520,70 @@ mod tests {
             assert!(!allowed(settings(KEY), &board(other)));
         }
         assert!(request(&engine::Handle::over(b), None, None, false).is_err());
+    }
+
+    /// Has the session page, with `ready` and `send` for the paging service, and says what the
+    /// caller was told and what the session was put ahead with, if it was: nothing here reaches a
+    /// real service or a stored key.
+    fn paged(grant: &str, dir: &Path, note: Option<&str>, ready: &dyn Fn() -> Result<()>, send: &dyn Fn(&Page) -> Result<String>) -> (Result<String>, Option<Raised>) {
+        paged_by(session(KEY), grant, dir, note, ready, send)
+    }
+
+    fn paged_by(s: Session, grant: &str, dir: &Path, note: Option<&str>, ready: &dyn Fn() -> Result<()>, send: &dyn Fn(&Page) -> Result<String>) -> (Result<String>, Option<Raised>) {
+        let (engine, seen) = engine::Handle::for_tests_raises(board(s));
+        let cfg = || Ok(settings(grant));
+        let through = Through { dir, cfg: &cfg, ready: &|_| ready(), send: &|(), page, _| send(&page) };
+        let said = plan(&settings(grant), &engine.board(), dir, KEY, None).and_then(|page| through.page(&engine, KEY, page, note));
+        // The rest is heard once this is answered.
+        engine.seen_at(KEY);
+        let kept = seen.lock().unwrap();
+        (said, kept.raises_of(KEY).first().map(|r| r.raised.clone()))
+    }
+
+    #[test]
+    fn a_page_puts_its_session_at_the_top_and_says_how_it_went() {
+        let ok = || Ok(());
+        let dir = scratch("page-ahead");
+        let sent = std::cell::RefCell::new(Vec::new());
+        let service = |page: &Page| {
+            sent.borrow_mut().push(page.message.clone());
+            Ok("Accepted.".to_string())
+        };
+        let (said, kept) = paged(KEY, &dir, Some("Checkout is\n down"), &ok, &service);
+        let kept = kept.expect("it's at the top");
+        assert_eq!((kept.kind, kept.agent, kept.went, kept.note.as_deref()), (RaisedAs::Paged, true, Some(PageWent::Sent), Some("Checkout is")));
+        assert!(said.unwrap().contains("at the top"));
+        // Another within five minutes doesn't ring, and it's at the top all the same.
+        let (said, kept) = paged(KEY, &dir, None, &ok, &service);
+        assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Held));
+        assert!(said.unwrap_err().to_string().contains("at the top"));
+        assert_eq!(sent.borrow().len(), 1);
+        // Where the one before it rang and still stands, that's what it says, with the newer why.
+        let rang = Raised { at: 5, kind: RaisedAs::Paged, went: Some(PageWent::Sent), agent: true, note: Some("Checkout is".into()), ..Default::default() };
+        let (_, kept) = paged_by(Session { paged: Some(rang.clone()), ..session(KEY) }, KEY, &dir, Some("Still down"), &ok, &service);
+        assert_eq!(kept, Some(Raised { note: Some("Still down".into()), ..rang }));
+        // So is one the service turned down, or whose keys don't read.
+        let dir = scratch("page-ahead-down");
+        let (said, kept) = paged(KEY, &dir, None, &ok, &|_| bail!("Couldn't reach it."));
+        assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Unsure));
+        assert!(said.unwrap_err().to_string().starts_with("Couldn't reach it."));
+        let (_, kept) = paged(KEY, &scratch("page-ahead-keys"), None, &|| bail!("No keys."), &service);
+        assert_eq!(kept.and_then(|k| k.went), Some(PageWent::Unsure));
+        assert_eq!(sent.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_page_that_isnt_allowed_or_was_answered_moves_nothing() {
+        let never = |_: &Page| -> Result<String> { panic!("nothing is sent") };
+        let (said, kept) = paged("claude:atlas:elm", &scratch("page-refused"), None, &|| Ok(()), &never);
+        assert!(said.is_err() && kept.is_none());
+        // Answered while the service was being made ready.
+        let answered = || {
+            replied(&crate::actions::From::Here, KEY, None);
+            Ok(())
+        };
+        let (said, kept) = paged(KEY, &scratch("page-answered"), None, &answered, &never);
+        assert!(said.unwrap_err().to_string().contains("no longer current") && kept.is_none());
     }
 
     #[test]

@@ -65,6 +65,32 @@ impl Handle {
         (Handle { tx, published: Arc::default(), terminal_use: None, elsewhere: Arc::default(), in_memory: true }, heard)
     }
 
+    /// A handle on `board` that keeps what puts sessions ahead of the rest as the engine would
+    /// (`Msg::Raise`, `Msg::PageWent`), for what pages.
+    #[cfg(test)]
+    pub fn for_tests_raises(board: Board) -> (Handle, Arc<Mutex<crate::state::SeenState>>) {
+        let (tx, rx) = channel();
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived: Arc::default(), done_after: Arc::default() }));
+        let seen: Arc<Mutex<crate::state::SeenState>> = Arc::default();
+        let kept = seen.clone();
+        std::thread::spawn(move || {
+            for msg in rx {
+                let mut seen = kept.lock().unwrap();
+                match msg {
+                    Msg::Raise(keys, _, by, reply) => {
+                        keys.iter().for_each(|k| seen.raise(k, by.clone()));
+                        let _ = reply.send(Ok(1));
+                    }
+                    Msg::PageWent(key, at, went) => seen.page_went(&key, at, went),
+                    // Asked last, to know the rest was heard.
+                    Msg::SeenAt(_, reply) => drop(reply.send(1)),
+                    _ => {}
+                }
+            }
+        });
+        (Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true }, seen)
+    }
+
     /// A handle on a published board whose archived sessions have been extracted into
     /// `ArchivedIndex` (matching production `Engine::publish`, unlike `Handle::over`). Handles
     /// `Msg::SetArchived` atomically so archive/unarchive tests observe real extraction.
@@ -568,15 +594,30 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).map_or(Ok(None), |r| r.map(Some))
     }
 
-    /// Moves sessions to the top of what waits on you, or back to their places with `raised`
-    /// false (`board::apply_raise`), as `by` says who and why. Returns the time of the board that
-    /// shows it, as `quiet` does, or why an agent may not (`board::raise_refused`).
+    /// Puts sessions ahead of the rest of what waits on you, or takes that back with `raised`
+    /// false (`board::apply_raise`), as `by` says what for, who and why. Returns the time of the
+    /// board that shows it, as `quiet` does, or why an agent may not (`board::raise_refused`,
+    /// `board::urgent_refused`).
     pub fn raise(&self, keys: Vec<String>, raised: bool, by: Raised) -> Result<Option<i64>, String> {
         let (tx, rx) = channel();
         if self.tx.send(Msg::Raise(keys, raised, by, tx)).is_err() {
             return Ok(None);
         }
         rx.recv_timeout(SHOWN_WAIT).ok().transpose()
+    }
+
+    /// Puts a session that pages you at the top of what waits on you, as `page` says when and why,
+    /// until you take it up. How it goes is said later (`page_went`), since asking the service
+    /// takes a while.
+    pub fn paged(&self, key: &str, page: Raised) {
+        // Not waited on past `SHOWN_WAIT`, nor stopped by: the page matters more than its place.
+        let _ = self.raise(vec![key.to_string()], true, page);
+    }
+
+    /// How the page a session sent at `at` went, or none where it was called off, which takes the
+    /// session back to its place (`SeenState::page_went`).
+    pub fn page_went(&self, key: &str, at: i64, went: Option<PageWent>) {
+        let _ = self.tx.send(Msg::PageWent(key.to_string(), at, went));
     }
 
     /// Moves a session to `place` once its turn ends and nothing waits on you, or with none, lets

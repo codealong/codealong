@@ -479,6 +479,11 @@ fn repo_seed(seeds: &[LaneSeed], repo_names: &HashMap<String, String>, repo_slug
     seeds.iter().enumerate().filter(of_repo).find(|(_, s)| s.origin == Origin::Main).or_else(|| seeds.iter().enumerate().find(of_repo)).map(|(i, _)| i)
 }
 
+/// How soon a session wants you: by its status, one that paged you being with those that need you.
+fn session_urgency(s: &Session) -> u8 {
+    if s.paged_midturn() { urgency(Status::Needs) } else { urgency(s.status) }
+}
+
 /// How urgent a status is. Idle and stopped rank the same: a Codex thread is never stopped, so
 /// telling them apart would only sort the harnesses apart.
 fn urgency(s: Status) -> u8 {
@@ -541,11 +546,14 @@ pub fn started_as_orchestrator(s: &Session) -> bool {
 /// When a session began waiting on you, for one that needs you: the list of those is a queue,
 /// the longest wait first, so a new one can't keep pushing an old one down.
 pub fn waiting_since(s: &Session) -> Option<i64> {
+    if s.paged_midturn() {
+        return s.paged.as_ref().map(|p| p.at);
+    }
     matches!(s.status, Status::Needs | Status::Error).then(|| s.status_since.unwrap_or(s.last_activity))
 }
 
 /// Most urgent first, the ones moved to the top first among their kind (`raised_order`); those
-/// that need you by how long they've waited, the rest by the one you last sent a prompt, with
+/// that need you, or paged you, by how long they've waited, the rest by the one you last sent a prompt, with
 /// the finished turns that are only yours to read after the others (`Session::waits_finished`).
 /// Activity would reorder working sessions with every tool call; your prompts only move one when
 /// you do something. The key settles a tie: the readers hand their sessions over in their maps'
@@ -553,8 +561,8 @@ pub fn waiting_since(s: &Session) -> Option<i64> {
 /// one to publish.
 fn sort_sessions(sessions: &mut [Session]) {
     sessions.sort_by(|a, b| {
-        urgency(a.status)
-            .cmp(&urgency(b.status))
+        session_urgency(a)
+            .cmp(&session_urgency(b))
             .then(raised_order(a.raised.as_ref(), b.raised.as_ref()))
             .then(a.waits_finished().cmp(&b.waits_finished()))
             .then(waiting_since(a).cmp(&waiting_since(b)))
@@ -1016,6 +1024,7 @@ pub fn logo_status_with<'a>(lanes: impl IntoIterator<Item = &'a Lane>, prs: &[Pr
     let sessions = lanes.into_iter().filter(|l| !l.hidden).flat_map(|l| &l.sessions)
         .filter(|s| !s.archived && s.visitor.is_none() && !s.unattended())
         .map(|s| match s.status {
+            Status::Working if s.paged_midturn() => LogoStatus::Needs,
             Status::Working => LogoStatus::Working,
             // Snoozed, it's off the bar's Needs you and Your turn, so off the mark too. Set aside,
             // its side conversation is at work for it, as the bar lists it, as is one waiting for
@@ -1778,6 +1787,11 @@ mod tests {
     /// these. `without` leaves one session out, as a filter does.
     fn rule_cases(without: Option<&str>) -> Vec<Lane> {
         const MIN: i64 = 60_000;
+        // One ahead of the rest for a page, or for urgent work.
+        let ahead = |kind: RaisedAs, when: i64, s: Session| {
+            let r = Some(Raised { at: when, kind, agent: true, note: Some("Customers can't pay".into()), ..Default::default() });
+            Session { raised: r.clone(), paged: r.clone().filter(|_| kind == RaisedAs::Paged), urgent: r.filter(|_| kind == RaisedAs::Urgent), ..s }
+        };
         // The id a scratchpad's folder names its maker by.
         const MAKER: &str = "abc12345-0000-0000-0000-000000000000";
         // A session of `id` in the worktree `at`, last prompted and last active so many minutes
@@ -1862,6 +1876,15 @@ mod tests {
             Session { snoozed_until: Some(NOW + 60 * MIN), ..said(at("unread", "snoozed", Status::Unread, 8, 7), "Done.") },
             Session { raised: Some(Raised { at: NOW - 2 * MIN, ..Default::default() }), ..said(at("unread", "raised", Status::Unread, 300, 200), "Ready when you are.") },
             Session { raised: Some(Raised { at: NOW - MIN, agent: true, ..Default::default() }), ..said(at("unread", "raised-by-an-agent", Status::Unread, 400, 100), "Have a look.") },
+            // Ones that paged you, the latest first, after your own moves; then urgent ones, by how
+            // they stand among the rest.
+            ahead(RaisedAs::Paged, NOW - 9 * MIN, said(at("unread", "paged", Status::Unread, 210, 190), "It's down.")),
+            ahead(RaisedAs::Paged, NOW - 8 * MIN, said(at("unread", "paged-last", Status::Unread, 220, 180), "Still down.")),
+            ahead(RaisedAs::Urgent, NOW - MIN, said(at("unread", "urgent", Status::Unread, 230, 170), "Fixed.")),
+            ahead(RaisedAs::Urgent, NOW - 70 * MIN, said(at("unread", "urgent-prompted-last", Status::Unread, 130, 120), "Shall I?")),
+            ahead(RaisedAs::Paged, NOW - MIN, said(at("paged", "midturn", Status::Working, 40, 2), "`npm run deploy`")),
+            Session { paged: Some(Raised { at: NOW - 2 * MIN, kind: RaisedAs::Paged, agent: true, ..Default::default() }), ..said(at("paged", "midturn-without-why", Status::Working, 41, 3), "`npm run roll-back`") },
+            said(at("paged", "working-beside", Status::Working, 5, 1), "`npm test`"),
             Session { raised: Some(Raised { at: NOW - 3 * MIN, ..Default::default() }), ..said(at("unread", "raised-before", Status::Unread, 100, 150), "Whenever.") },
             Session { raised: Some(Raised { at: NOW - 4 * MIN, agent: true, ..Default::default() }), ..said(at("unread", "raised-by-an-agent-before", Status::Unread, 50, 60), "When you can.") },
             // Nothing active: the one last active speaks for the worktree, whichever was prompted
@@ -1896,7 +1919,7 @@ mod tests {
         sessions.iter_mut().for_each(Session::settle_need);
         sessions.retain(|s| Some(s.key.as_str()) != without);
         let places = [
-            "needs", "failed", "working", "unread", "idle", "review", "draft", "approved", "changes", "merged", "closed", "review-at-work", "visited", "visitors-home", "visited-only", "reused", "empty", "dirty", "committed",
+            "needs", "failed", "working", "paged", "unread", "idle", "review", "draft", "approved", "changes", "merged", "closed", "review-at-work", "visited", "visitors-home", "visited-only", "reused", "empty", "dirty", "committed",
             "committed-undated", "makers-home",
         ];
         let mut seeds: Vec<LaneSeed> = places.iter().map(|p| LaneSeed { callsign: p.to_string(), ..seed(&format!("/r/spark-{p}"), p) }).collect();

@@ -1,6 +1,6 @@
 //! state.json (`SeenState`: what you've seen, pinned, archived and snoozed) as the engine holds
 //! it: read, saved, and never written over when it doesn't read. And what's done to sessions'
-//! marks that takes more than setting one: moving sessions to the top (`on_raise`), labelling
+//! marks that takes more than setting one: putting sessions ahead of the rest (`on_raise`), labelling
 //! them (`on_label`), and forgetting the marks, tags and suggested replies their sessions have
 //! moved past, which `publish` does each time it has composed a board, before that board is
 //! compared with the last one: whether or not it then goes out.
@@ -189,29 +189,63 @@ impl Engine {
         }
     }
 
-    /// Moves sessions to the top, as `raise` asks (`Msg::Raise`), or back to their places. An
-    /// agent's move either way is turned down, before any is made, where `board::raise_refused`
-    /// says, and one of yours wakes a snooze. True when anything changed.
+    /// Puts sessions ahead of the rest (`Msg::Raise`), as `by` says what for: moved to the top,
+    /// having paged you, or on urgent work; or with `raised` false, takes that back. An agent's
+    /// move or mark either way is turned down, before any is made, where `board::raise_refused` or
+    /// `board::urgent_refused` says; a page is one you allowed (paging.rs), which nothing here turns
+    /// down. A move of yours wakes a snooze, and nothing else does. True when anything changed.
     pub(super) fn on_raise(&mut self, keys: &[String], raised: bool, by: Raised, now: i64) -> Result<bool, String> {
-        if by.agent {
+        let urgent = by.kind == RaisedAs::Urgent;
+        if by.agent && by.kind != RaisedAs::Paged {
             let p = self.published.read().map_err(|_| "Codealong couldn't read its board.".to_string())?;
             for k in keys {
                 let Some((_, s)) = p.board.session(k) else { return Err("Codealong doesn't list that session.".to_string()) };
-                if let Some(why) = board::raise_refused(s, self.seen.raise_of(k), raised) {
+                let had = self.seen.raises_of(k);
+                let refused = if urgent { board::urgent_refused(s, &had, raised, now) } else { board::raise_refused(s, &had, raised) };
+                if let Some(why) = refused {
                     return Err(why);
                 }
             }
         }
         if !raised {
-            return Ok(keys.iter().fold(false, |changed, k| self.seen.lower(k, now, !by.agent) | changed));
+            let take_back = |seen: &mut SeenState, k: &str| if urgent { seen.clear_urgent(k, now, !by.agent) } else { seen.lower(k, now, !by.agent) };
+            return Ok(keys.iter().fold(false, |changed, k| take_back(&mut self.seen, k) | changed));
         }
         for k in keys {
-            if !by.agent {
+            if !by.agent && !urgent {
                 self.seen.wake(k, now);
             }
-            self.seen.raise(k, Raised { at: now, ..by.clone() });
+            // A page is told apart from a later one by when it went (`Msg::PageWent`).
+            self.seen.raise(k, Raised { at: if by.kind == RaisedAs::Paged { by.at } else { now }, ..by.clone() });
         }
         Ok(!keys.is_empty())
+    }
+
+    /// Forgets what had sessions ahead of the rest where that's over, for good: urgent work that's
+    /// finished or lapsed (`board::urgency_over`), which isn't urgent again with the next thing its
+    /// session is asked, and a page you answered since the last board (`board::page_answered`).
+    /// True when any was still shown, for the board to be composed again without it.
+    pub(super) fn end_raises(&mut self, board: &Board) -> bool {
+        if self.seen.raised.is_empty() {
+            return false;
+        }
+        let now = now_ms();
+        let was = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
+        let over = |r: &crate::state::Raise| {
+            let Some((_, s)) = board.session(&r.key) else { return false };
+            match r.raised.kind {
+                RaisedAs::Urgent => board::urgency_over(s, r, now),
+                RaisedAs::Paged => was.session(&r.key).is_some_and(|(_, w)| board::page_answered(w, s)),
+                RaisedAs::Move => false,
+            }
+        };
+        let shown = self.seen.raised.iter().any(|r| r.lowered.is_none() && over(r));
+        let had = self.seen.raised.len();
+        self.seen.raised.retain(|r| !over(r));
+        if self.seen.raised.len() != had {
+            self.save_state();
+        }
+        shown
     }
 
     /// Puts labels on sessions and takes others off, making a label of each name to put on that's

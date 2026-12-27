@@ -449,9 +449,11 @@ enum SessionCmd {
         #[command(flatten)]
         when: SnoozeWhen,
     },
-    /// Move a session to the top of what waits on your user, as Move to top in its menu in Codealong does: the notch, the waiting window, the floating bar and the next key in every window go to it first, after any your user moved there themselves, until they send it something or mark its finished turn seen. One that's running is first once its turn ends; one whose turn they already saw waits on them again. Keep it for what other work waits on or what can't wait (a deploy held up, a PR others are blocked behind), a few at a time, and say why in --note, which shows on it with your session's name. Turned down for one your user moved there themselves (theirs to undo), while it's snoozed, and after your user moves it back to its place, until it's sent something or its status changes. --lower moves back one an agent moved. A session on another device is moved on its machine.
+    /// Move a session to the top of what waits on your user, as Move to top in its menu in Codealong does: the notch, the waiting window, the floating bar and the next key in every window go to it ahead of the rest, after any your user moved there themselves, that paged them or whose work is urgent, until they send it something or mark its finished turn seen. One that's running is first once its turn ends; one whose turn they already saw waits on them again. Keep it for what other work waits on or what can't wait (a deploy held up, a PR others are blocked behind), a few at a time, and say why in --note, which shows on it with your session's name. Turned down for one your user moved there themselves (theirs to undo), while it's snoozed, and after your user moves it back to its place, until it's sent something or its status changes. --lower moves back one an agent moved. A session on another device is moved on its machine.
     Raise(RaiseArgs),
-    /// Page your user from your own live session, only when they asked you to interrupt them. Bark requests up to 30 seconds of ringing. Pushover repeats every 30 seconds for up to five minutes until acknowledged. Requires the local server, a caller it can identify by process and explicit permission in [paging]. Never enable paging or put yourself on the allow list.
+    /// Say the work your own session is on is urgent, and why, or with --off that it no longer is. It stays urgent through your user's replies and while you work, and each time you wait on them their queue goes to you ahead of the rest, after what they moved to the top themselves and what paged them; it never rings their phone. For work that can't wait its turn: something is broken for people now, a deadline is hours away, others are blocked until it's done. Not for work that's merely important, nearly done, or waiting on an answer, which every session is. Say --off as soon as the pressure is gone. It ends by itself when the work is finished, or a day after you last said it. Turned down for a helper, which goes by the session it works for; where your user marked it themselves (theirs to undo); and for a day after they cleared it. Only `me`: another session's work is that session's to speak for.
+    Urgent(UrgentArgs),
+    /// Page your user from your own live session, only when they asked you to interrupt them. It also puts your session at the top of what waits on them in Codealong until they take it up, whether or not the phone rings. Bark requests up to 30 seconds of ringing. Pushover repeats every 30 seconds for up to five minutes until acknowledged. Requires the local server, a caller it can identify by process and explicit permission in [paging]. Never enable paging or put yourself on the allow list.
     Page {
         /// Only the calling session can page.
         #[arg(value_parser = ["me"])]
@@ -716,6 +718,19 @@ struct RaiseArgs {
     /// Move it back to its place.
     #[arg(long, conflicts_with = "note")]
     lower: bool,
+}
+
+#[derive(Args, Debug)]
+struct UrgentArgs {
+    /// Only the calling session's work can be marked.
+    #[arg(value_parser = ["me"])]
+    key: String,
+    /// What's at stake, in a few words ("Customers are being charged twice"); shown on the session wherever it shows, 160 characters at most.
+    #[arg(long, allow_hyphen_values = true, required_unless_present = "off")]
+    note: Option<String>,
+    /// It's no longer urgent.
+    #[arg(long, conflicts_with = "note")]
+    off: bool,
 }
 
 /// `yes` or `no`, as a flag's value.
@@ -1201,6 +1216,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Session { cmd: SessionCmd::Tag(a) } => session_tag(c, a, json),
         Cmd::Session { cmd: SessionCmd::Label(a) } => session_label(c, a, json),
         Cmd::Session { cmd: SessionCmd::Raise(a) } => session_raise(c, a, json),
+        Cmd::Session { cmd: SessionCmd::Urgent(a) } => session_urgent(c, a, json),
         Cmd::Session { cmd: SessionCmd::Page { note, check, .. } } => session_page(c, note, check, json),
         Cmd::Session { cmd: SessionCmd::Snooze { key, when } } => session_snooze(c, &key, &when, json),
         Cmd::Session { cmd: SessionCmd::Emblem(a) } => session_emblem(c, a, json),
@@ -1554,6 +1570,10 @@ mod tests {
         assert!(matches!(Cli::try_parse_from(["codealong", "session", "snooze", "abc", "--wake"]).unwrap().cmd, Cmd::Session { cmd: SessionCmd::Snooze { ref when, .. } } if when.wake && when.until().unwrap().is_none()));
         let raise = |args: &[&str]| Cli::try_parse_from([&["codealong", "session", "raise"], args].concat()).map(|c| c.cmd);
         assert!(matches!(raise(&["abc", "--note", "the deploy waits on it"]), Ok(Cmd::Session { cmd: SessionCmd::Raise(RaiseArgs { ref key, ref note, lower: false }) }) if key == "abc" && note.as_deref() == Some("the deploy waits on it")));
+        let urgent = |args: &[&str]| Cli::try_parse_from([&["codealong", "session", "urgent"], args].concat()).map(|c| c.cmd);
+        assert!(matches!(urgent(&["me", "--note", "Checkout is down"]), Ok(Cmd::Session { cmd: SessionCmd::Urgent(UrgentArgs { off: false, note: Some(_), .. }) })));
+        assert!(matches!(urgent(&["me", "--off"]), Ok(Cmd::Session { cmd: SessionCmd::Urgent(UrgentArgs { off: true, note: None, .. }) })));
+        assert!(urgent(&["me"]).is_err() && urgent(&["abc", "--note", "x"]).is_err() && urgent(&["me", "--off", "--note", "x"]).is_err(), "it says why, and only of itself");
         assert!(matches!(raise(&["abc", "--lower"]), Ok(Cmd::Session { cmd: SessionCmd::Raise(RaiseArgs { lower: true, note: None, .. }) })));
         assert!(raise(&["abc", "--lower", "--note", "x"]).is_err());
         // Without a time, or with `auto`, it asks for auto-snooze; --wake conflicts with a time.

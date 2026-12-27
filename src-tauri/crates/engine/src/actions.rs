@@ -76,6 +76,9 @@ pub const CALENDAR: &str = "calendar";
 /// A session's own agent marking the turn it's taking seen (`codealong session seen me`), which
 /// no other device runs.
 pub const AGENT_SEEN: &str = "session-agent-seen";
+/// Says a session's work is urgent, or no longer is, by its own agent's word (session.rs
+/// `agent_urgent`). Yours is `api::SESSION_URGENT`.
+pub const AGENT_URGENT: &str = "session-agent-urgent";
 /// Archiving or unarchiving one or more idle sessions from the `codealong` command
 /// (`codealong session archive`), on this machine alone, with one Undo toast for the batch.
 pub const AGENT_ARCHIVE: &str = "session-agent-archive";
@@ -154,6 +157,15 @@ pub mod params {
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
     #[serde(default)]
     pub struct AgentSeen {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub note: Option<String>,
+    }
+
+    /// `session-agent-urgent`: whether the session's work is urgent, and why.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct AgentUrgent {
+        pub urgent: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub note: Option<String>,
     }
@@ -387,6 +399,8 @@ const REQUESTS: &[Request] = &[
     Request { name: api::MARK_UNREAD, here: mark_unread, ..ANY },
     // A session's agent says its own turn needs nothing from you, from the command on its Mac.
     Request { name: AGENT_SEEN, only_here: Some("A session marks its own turn seen, on the machine it runs on."), here: agent_seen, ..ANY },
+    // And that its own work is urgent.
+    Request { name: AGENT_URGENT, only_here: Some("A session marks its own work urgent, on the machine it runs on."), here: agent_urgent, ..ANY },
     // Archiving idle sessions from the command, on this Mac alone, with one Undo toast for a batch.
     Request { name: AGENT_ARCHIVE, only_here: Some("Archive sessions on the machine they run on."), here: agent_archive, ..ANY },
     // Deleting one for good, in a window on its own Mac, once its user has said so.
@@ -403,6 +417,8 @@ const REQUESTS: &[Request] = &[
     // A move to the top is kept there too. An agent may ask for one through the command, since it
     // only changes the order you're shown what waits on you in, and says it was the agent's.
     Request { name: api::SESSION_RAISE, here: raise, ..ANY },
+    // Your word alone: an agent's goes through AGENT_URGENT, for its own session.
+    Request { name: api::SESSION_URGENT, here: urgent, command: |_| Err("A session marks only its own work urgent, with `codealong session urgent me`.".into()), ..ANY },
     Request { name: api::SESSION_OWN, here: make_own, ..ANY },
     // A pin is this Mac's, as it lists its sessions; another device asks for one here.
     Request { name: api::SESSION_PIN, here: pin, ..ANY },
@@ -1904,6 +1920,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sessions_agent_marks_only_its_own_work_urgent_and_says_why() {
+        const KEY: &str = "claude:claude:k";
+        use crate::model::{Board, Session};
+        let s = Session { id: "k".into(), ..crate::fixtures::session(KEY) };
+        let (engine, seen) = Handle::for_tests_raises(Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() });
+        let peers = crate::peers::Peers::for_tests();
+        let ask = |from: From, name: &str, params: Value| run_as(&engine, &peers, &from, name, On::Key(KEY), params).map(|_| ());
+        let me = || From::Command(Some(KEY.into()));
+        let why = json!({ "urgent": true, "note": "Customers are\nbeing charged twice" });
+        assert!(ask(From::Command(Some("claude:claude:other".into())), AGENT_URGENT, why.clone()).unwrap_err().contains("only its own work"));
+        for from in [From::Command(None), From::Here, From::Device] {
+            assert!(ask(from, AGENT_URGENT, why.clone()).is_err());
+        }
+        assert!(ask(me(), AGENT_URGENT, json!({ "urgent": true })).unwrap_err().contains("--note"));
+        assert!(ask(me(), AGENT_URGENT, json!({ "urgent": true, "note": " " })).is_err());
+        assert!(ask(me(), AGENT_URGENT, json!({ "urgent": true, "note": "x".repeat(161) })).unwrap_err().contains("at most 160"));
+        // Nor through the request a window makes, which is its user's word.
+        assert!(command_may_ask(api::SESSION_URGENT, &json!({ "keys": [KEY], "urgent": true })).is_err());
+        assert!(seen.lock().unwrap().raises_of(KEY).is_empty(), "nothing so far");
+        ask(me(), AGENT_URGENT, why).unwrap();
+        let kept = seen.lock().unwrap().raises_of(KEY)[0].raised.clone();
+        assert_eq!((kept.kind, kept.agent, kept.note.as_deref()), (crate::model::RaisedAs::Urgent, true, Some("Customers are")));
+    }
+
+    #[test]
     fn a_label_answers_the_command_with_the_labels_a_session_wears_once_shown() {
         let mut s = crate::fixtures::session("claude:claude:a");
         s.labels = vec![crate::model::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }, crate::model::Label { id: "l2".into(), name: "Release".into(), color: "blue".into() }];
@@ -1941,6 +1982,8 @@ mod tests {
         assert_eq!((snooze.there)(json!({ "keys": ["claude:claude:abc"], "until": 1 }), "").unwrap(), json!({ "keys": ["claude:claude:abc"], "until": 1 }));
         let quiet = find(api::SESSION_QUIET).unwrap();
         assert_eq!((quiet.there)(json!({ "keys": ["claude:claude:abc"], "quiet": true }), "").unwrap(), json!({ "keys": ["claude:claude:abc"], "quiet": true }));
+        let urgent = find(api::SESSION_URGENT).unwrap();
+        assert_eq!((urgent.there)(json!({ "keys": ["claude:claude:abc"], "urgent": true }), "").unwrap(), json!({ "keys": ["claude:claude:abc"], "urgent": true }));
         let pin = find(api::SESSION_PIN).unwrap();
         assert_eq!((pin.there)(json!({ "keys": ["claude:claude:abc"], "pinned": true }), "").unwrap(), json!({ "keys": ["claude:claude:abc"], "pinned": true }));
         // Suggested replies go with the session's key there, and the suggester as its own device

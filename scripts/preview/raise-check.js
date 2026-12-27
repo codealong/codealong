@@ -1,9 +1,9 @@
 // Checks Move to top (menus.ts `sessionActions`, ahead.ts, queue.ts `byPlace` and `leftAfter`,
-// board.rs `apply_raise`): a session's menu has Move to top right before Snooze; moving one up
+// board.rs `apply_raise`): a session's menu has Move to top, then Urgent, right before Snooze; moving one up
 // asks the engine to, shows its Top chip at once and puts it first under its heading; ⌘] from the
 // session shown then goes to it, ahead of what needs you and of one an agent moved up earlier,
-// since it was moved up while you were elsewhere; its header says it's at the top. One an agent
-// moved up says who and why in its chip's tooltip and header, and Back in line, in its menu, puts
+// since it was moved up while you were elsewhere; its header has the chip too. One an agent
+// moved up says who and why in its chip's tooltip, and Back in line, in its menu, puts
 // it back, its chip gone at once.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/raise-check.js
 (function () {
@@ -54,9 +54,9 @@
   };
 
   var title = function () { var t = document.querySelector('.ca-sessinsp-title'); return t ? t.textContent : null; };
-  var status = function () { var t = document.querySelector('.ca-sessinsp-head'); return t ? t.textContent : ''; };
+  var headChip = function () { var c = document.querySelector('.ca-sessinsp-links .ca-aheadchip.is-moved'); return c ? c.title : ''; };
   var row = function (i) { return document.getElementById('row-' + picked[i].lane + '::' + picked[i].key); };
-  var chip = function (i) { var r = row(i); return r ? r.querySelector('.ca-raisedchip') : null; };
+  var chip = function (i) { var r = row(i); return r ? r.querySelector('.ca-aheadchip.is-moved') : null; };
   var above = function (i, j) { return !!row(i) && !!row(j) && !!(row(i).compareDocumentPosition(row(j)) & Node.DOCUMENT_POSITION_FOLLOWING); };
   var asked = function () { return calls('raise_sessions').map(function (c) { return c[1]; }); };
   var on = function (name) { return until(function () { return title() === name; }, 3000).catch(function () {}); };
@@ -82,7 +82,7 @@
     .then(function (labels) {
       var at = labels.indexOf('Move to top');
       check('a session’s menu has Move to top', at >= 0, labels.join(' | '));
-      check('right before Snooze', at >= 0 && /^Snooze › /.test(labels[at + 1]), labels.slice(at, at + 2).join(' | '));
+      check('then Urgent, right before Snooze', at >= 0 && /^Urgent/.test(labels[at + 1]) && /^Snooze › /.test(labels[at + 2]), labels.slice(at, at + 3).join(' | '));
       check('its row has no Top chip', !chip(3));
       menuItem('Move to top')();
       return until(function () { return asked().length === 1; }, 3000, 'Move to top asking the engine').then(function () { return wait(100); });
@@ -97,12 +97,12 @@
     })
     .then(function () {
       check('⌘] goes to it next, ahead of what needs you', title() === 'Raise D', title());
-      check('its header says it’s at the top', /moved to the top(?! by)/.test(status()), status());
+      check('its header says it’s at the top', /^Moved to the top\. /.test(headChip()), headChip());
       return next('Raise C');
     })
     .then(function () {
       check('⌘] from it goes on in the queue’s order: the agent’s next', title() === 'Raise C', title());
-      check('whose header says the agent moved it', /moved to the top by Orchestrator/.test(status()), status());
+      check('whose header says the agent moved it', /^Moved to the top by Orchestrator: The deploy waits on it\. /.test(headChip()), headChip());
       return next('Raise A');
     })
     .then(function () {

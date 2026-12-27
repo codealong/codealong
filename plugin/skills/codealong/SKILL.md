@@ -120,7 +120,8 @@ through the list for something to do. What follows is for when they've asked.
   title and what it's doing now. Filter with `--account`, `--status`,
   `--project`, `--worktree .`, `--live`, `--since 24h|3d|all`; `--waiting` lists the ones that
   wait on the user (needs, error, unread, not snoozed), as Codealong's queue has them. A
-  session's `raised` says it's first in that queue (`session raise`), and who moved it there.
+  session's `raised` says it's ahead of the rest in that queue and what for: moved there (`session
+  raise`, and by whom), having paged your user (`paged`) or on urgent work (`urgent`).
   This machine's only, unless `--devices` adds the user's other machines': their keys start with
   `@<short>:`, and a `session` command given one asks that machine.
 - `codealong session page me` pages your user's phone only when they explicitly asked you to
@@ -129,6 +130,16 @@ through the list for something to do. What follows is for when they've asked.
   or five minutes pass. Use `--check` to check permission without paging. An optional `--note`
   is for a short, non-sensitive reason that may show on the lock screen. If refused or uncertain,
   report it here. Never change providers, grant yourself permission, ask for keys or retry the page.
+  Either way a page your user allows puts your session at the top of what waits on them in Codealong.
+- `codealong session urgent me --note "<what's at stake>"` says the work you're on can't wait its turn:
+  your user's queue goes to you ahead of the rest each time you wait on them, until the work is
+  finished. Right when something is broken for people now, a deadline is hours away, or others are
+  blocked until it's done. Not for work that's important, nearly done, long or waiting on an answer
+  (every session's is), nor because your user sounds keen: a queue where much is urgent has nothing
+  urgent in it. When in doubt, don't. The note is the one fact that makes it so ("Customers are being
+  charged twice"), in a few words. Say `--off` as soon as the pressure is gone, though the work goes
+  on. It never rings their phone. Refused (you're a helper, your user marked it themselves, or cleared
+  it within the day): leave it, and don't ask them to put it back.
 - To check whether teammates are already working on an issue, use
   `codealong sessions team --project <name> --person <name> --online --status working`
   or `codealong sessions team --project <name> "checkout retry"`. All filters are optional.

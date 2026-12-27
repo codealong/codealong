@@ -1,7 +1,7 @@
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } from './ahead';
+import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, urgentAhead } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { forkConversation, getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
@@ -20,7 +20,7 @@ import type { TodoOp } from './todos';
 import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './types';
 
 // What the engine says to Mark as done: done, unless a test says otherwise.
-vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
+vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), urgentAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
@@ -233,6 +233,7 @@ describe('sessionMenu', () => {
       '-',
       'Mark as seen',
       'Move to top',
+      'Urgent',
       'Snooze ›',
       'Quiet',
       'Close terminal',
@@ -669,6 +670,31 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), session({ archived: true }), base).raise).toBeUndefined();
   });
 
+  it('marks its work urgent and clears it, apart from its place in line, and leaves a helper’s to its session', () => {
+    const urgent = { at: 1, kind: 'urgent' as const, agent: true };
+    const mark = vi.mocked(urgentAhead);
+    mark.mockClear();
+    const plain = sessionActions(lane(), session(), base).urgent;
+    expect([plain?.label, plain?.checked]).toEqual(['Urgent', false]);
+    plain?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], true);
+    const marked = sessionActions(lane(), session({ urgent, raised: urgent }), base);
+    // It's where it belongs, so there's nothing to put back in line.
+    expect([marked.raise?.label, marked.urgent?.checked]).toEqual(['Move to top', true]);
+    marked.urgent?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
+    const page = { at: 1, kind: 'paged' as const, agent: true };
+    expect(sessionActions(lane(), session({ paged: page, raised: page }), base).raise?.label).toBe('Back in line');
+    expect(sessionActions(lane(), session({ archived: true }), base).urgent).toBeUndefined();
+    expect(sessionActions(lane(), session({ helper: { parent: 'claude:c:9' } }), base).urgent).toBeUndefined();
+    // Of several, only the ones that aren't are marked, and all are cleared together.
+    const two = [session({ urgent, raised: urgent }), session({ key: 'claude:c:2' })];
+    sessionsActions(two.map((s) => ({ lane: lane(), session: s })), { report }).urgent?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:2'], true);
+    sessionsActions(two.map((s) => ({ lane: lane(), session: { ...s, urgent } })), { report }).urgent?.run();
+    expect(mark).toHaveBeenLastCalledWith(['claude:c:1', 'claude:c:2'], false);
+  });
+
   it('sets aside on ⌘E, in Mark as seen’s place, one that needs you while its side conversation answers', () => {
     const aside = vi.mocked(asideAhead);
     aside.mockClear();
@@ -1001,6 +1027,7 @@ describe('several sessions picked together', () => {
       'Mark 1 session as unread',
       'Pin 2 sessions',
       'Move 2 sessions to top',
+      'Urgent for 2 sessions',
       'Snooze 2 sessions ›',
       'Quiet 2 sessions',
       'Close 1 session',

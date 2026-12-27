@@ -224,8 +224,8 @@ export function inQueueOrder<T>(rows: T[], reads: PlaceReads<T>): T[] {
  * and the ones you've dealt with. The first is the one a window shows next. One the queue no
  * longer lists goes on from where it stood (`was`, while that's its own: answered, the board can
  * show it working before the answer's in); one that never waited goes from the top. One moved to
- * the top since the window came to `key` (`came`) goes first, though it's ahead of where you are:
- * you haven't passed it. One moved there before, which you went past, comes round as a skipped
+ * the top since the window came to `key` (`came`), or already there and come to wait since, goes
+ * first, though it's ahead of where you are: you haven't passed it. One moved there before, which you went past, comes round as a skipped
  * one does, so skipping from one moved to the top to another never comes back round to the first.
  * The latest first (`Reads.newestFirst`), one that came to wait since you came to `key` goes in there
  * too: it's the next to go to, and would come round last of all otherwise. Gone on to, it stands
@@ -238,7 +238,7 @@ export function leftAfter<T>(queue: T[], key: string, handled: Handled, reads: P
   const from = rows.find((r) => r.at.key === key)?.at ?? (was?.key === key ? { ...was, rank: rankIn(was.waits, !!was.first, reads.order), newest: newestIn(was.waits, reads) } : null);
   const i = from ? rows.findIndex((r) => byPlace(r.at, from) > 0) : 0;
   const at = i < 0 ? rows.length : i;
-  const fresh = ({ at }: { at: Place }) => came != null && ((at.raised != null && at.raised.at > came) || (!!at.newest && at.since > came));
+  const fresh = ({ at }: { at: Place }) => came != null && ((at.raised != null && Math.max(at.raised.at, at.since) > came) || (!!at.newest && at.since > came));
   // Those ahead of where you are that are fresh go in among the ones after it, in the queue's
   // order: one moved up by an agent still waits behind one you moved there yourself.
   const before = rows.slice(0, at);

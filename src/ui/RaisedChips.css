@@ -1,0 +1,32 @@
+/* What has a session ahead of the rest of what waits on you (RaisedChips.tsx). Top is a quiet chip,
+   as Snoozed is (LaneRow.css), Urgent is in the attention color, and Paged, the loudest there is,
+   has a ring of it too. */
+.ca-chip.ca-aheadchip {
+  gap: var(--space-1);
+  padding: 0 7px 0 6px;
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-chip.ca-aheadchip.is-paged,
+.ca-chip.ca-aheadchip.is-urgent {
+  background: var(--attn-tint);
+  color: var(--attn);
+}
+.ca-chip.ca-aheadchip.is-paged {
+  box-shadow: inset 0 0 0 1.5px var(--attn-solid);
+}
+.ca-chip.ca-aheadchip > .ca-icon {
+  flex: none;
+  color: inherit;
+}
+.ca-chip.ca-aheadchip > b {
+  flex: none;
+  font: var(--type-caption-heading);
+}
+/* Why gives way first, to an ellipsis, and the word stays whole. */
+.ca-aheadchip-why {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

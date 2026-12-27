@@ -20,7 +20,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::config::support_dir;
-use crate::model::{AgentSeen, DoneAfter, DoneAfterKept, Raised};
+use crate::model::{AgentSeen, DoneAfter, DoneAfterKept, PageWent, Raised, RaisedAs};
 use crate::store;
 use crate::util::{now_ms, DAY_MS};
 
@@ -70,8 +70,9 @@ pub struct SeenState {
     /// latest snooze of each.
     #[serde(default)]
     pub review_snoozes: Vec<Snooze>,
-    /// Sessions moved to the top of what waits on you, by you or an agent: the latest move of
-    /// each, until a prompt or a seen takes it up.
+    /// What has sessions ahead of the rest of what waits on you, the latest of each kind for a
+    /// session (`RaisedAs`): a move to the top, by you or an agent, and a page, until a prompt or
+    /// a seen takes the session up; and that its work is urgent, until that ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub raised: Vec<Raise>,
     /// Sessions to move to another place once their turn ends and nothing waits on you
@@ -258,14 +259,16 @@ impl DoneAfterEntry {
     }
 }
 
-/// A session moved to the top of what waits on you (`board::apply_raise`).
+/// A session ahead of the rest of what waits on you: moved to the top, having paged you, or on
+/// urgent work (`board::apply_raise`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Raise {
     pub key: String,
     pub raised: Raised,
-    /// When you moved it back to its place from where an agent had moved it: kept so the agent
-    /// doesn't move it up again before it moves on (`board::raise_refused`).
+    /// When you took back what an agent had done: moved it back to its place, kept so the agent
+    /// doesn't move it up again before it moves on (`board::raise_refused`), or cleared that it's
+    /// urgent, kept so its agent doesn't say so again at once (`board::urgent_refused`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lowered: Option<i64>,
 }
@@ -422,32 +425,54 @@ impl SeenState {
         self.snoozed.iter().find(|z| z.key == key)
     }
 
-    /// Moves a session to the top, in place of any move it had.
+    /// Puts a session ahead: moved to the top, having paged you or on urgent work, in place of
+    /// what it had of that kind.
     pub fn raise(&mut self, key: &str, raised: Raised) {
-        self.raised.retain(|r| r.key != key);
+        self.raised.retain(|r| r.key != key || r.raised.kind != raised.kind);
         self.raised.push(Raise { key: key.to_string(), raised, lowered: None });
     }
 
-    /// Moves a session back to its place. One an agent moved that you move back (`yours`) is
-    /// kept as moved back now, for `board::raise_refused`. True when it had been moved.
+    /// Moves a session back to its place, from a move to the top and a page alike. What an agent
+    /// did that you take back (`yours`) is kept as taken back now, for `board::raise_refused`.
+    /// That its work is urgent stands (`clear_urgent`). True when it had been moved.
     pub fn lower(&mut self, key: &str, now: i64, yours: bool) -> bool {
-        let Some(i) = self.raised.iter().position(|r| r.key == key && r.lowered.is_none()) else { return false };
-        if yours && self.raised[i].raised.agent {
-            self.raised[i].lowered = Some(now);
-        } else {
-            self.raised.remove(i);
-        }
-        true
+        self.take_back(key, now, yours, |kind| kind != RaisedAs::Urgent)
     }
 
-    /// Takes a session up: its move to the top, if it has one, is spent (`board::seen_takes_up`).
-    /// One you moved back to its place stays, for `board::raise_refused`.
+    /// Ends that a session's work is urgent. That you cleared it (`yours`), whoever had said so, is
+    /// kept, for `board::urgent_refused`. True when it was urgent.
+    pub fn clear_urgent(&mut self, key: &str, now: i64, yours: bool) -> bool {
+        self.take_back(key, now, yours, |kind| kind == RaisedAs::Urgent)
+    }
+
+    fn take_back(&mut self, key: &str, now: i64, yours: bool, of: impl Fn(RaisedAs) -> bool) -> bool {
+        let stands = |r: &Raise| r.key == key && r.lowered.is_none() && of(r.raised.kind);
+        let any = self.raised.iter().any(stands);
+        self.raised.retain(|r| !stands(r) || (yours && (r.raised.agent || r.raised.kind == RaisedAs::Urgent)));
+        self.raised.iter_mut().filter(|r| stands(r)).for_each(|r| r.lowered = Some(now));
+        any
+    }
+
+    /// Takes a session up: its move to the top and its page, if it has them, are spent
+    /// (`board::seen_takes_up`). One you moved back to its place stays, for
+    /// `board::raise_refused`, and so does that its work is urgent.
     pub fn take_up(&mut self, key: &str) {
-        self.raised.retain(|r| r.key != key || r.lowered.is_some());
+        self.raised.retain(|r| r.key != key || r.lowered.is_some() || r.raised.kind == RaisedAs::Urgent);
     }
 
-    pub fn raise_of(&self, key: &str) -> Option<&Raise> {
-        self.raised.iter().find(|r| r.key == key)
+    /// Notes how the page a session sent at `at` went, or with none takes it back, as one that
+    /// was called off. Not a later page's, nor one taken up meanwhile.
+    pub fn page_went(&mut self, key: &str, at: i64, went: Option<PageWent>) {
+        let it = |r: &Raise| r.key == key && r.raised.kind == RaisedAs::Paged && r.raised.at == at;
+        match went {
+            Some(_) => self.raised.iter_mut().filter(|r| it(r)).for_each(|r| r.raised.went = went),
+            None => self.raised.retain(|r| !it(r)),
+        }
+    }
+
+    /// What a session has of each kind (`Raise`), in no order.
+    pub fn raises_of(&self, key: &str) -> Vec<&Raise> {
+        self.raised.iter().filter(|r| r.key == key).collect()
     }
 
     /// Moves a session to `place` once it's free, in place of any move it waited to make; with
@@ -987,9 +1012,9 @@ impl SeenState {
         for m in &self.aside {
             aside.entry(m.key.as_str()).or_insert(m.at);
         }
-        let mut raised = HashMap::with_capacity(self.raised.len());
+        let mut raised: HashMap<&str, Vec<&Raise>> = HashMap::with_capacity(self.raised.len());
         for r in &self.raised {
-            raised.entry(r.key.as_str()).or_insert(r);
+            raised.entry(r.key.as_str()).or_default().push(r);
         }
         let quiet = self.quiet.iter().map(String::as_str).collect();
         let own = self.own.iter().map(String::as_str).collect();
@@ -1003,7 +1028,8 @@ impl SeenState {
 
     /// Transfers per-session state from `from` to `copy` when `from` moves to another account,
     /// harness, or worktree: pin slot (in place, or pinned at top when `was_pinned` from an async
-    /// handover), labels, quiet, own, talking, and any active snooze. True when anything changed.
+    /// handover), labels, quiet, own, talking, that its work is urgent (the copy goes on with the
+    /// work) or that you cleared it, and any active snooze. True when anything changed.
     pub fn hand_over(&mut self, from: &str, copy: &str, was_pinned: bool, now: i64) -> bool {
         if from.is_empty() || copy.is_empty() || from == copy {
             return false;
@@ -1038,6 +1064,11 @@ impl SeenState {
                 self.snoozed.push(Snooze { key: copy.to_string(), ..z });
                 changed = true;
             }
+        }
+        let urgent = |key: &str| self.raised.iter().position(|r| r.key == key && r.raised.kind == RaisedAs::Urgent);
+        if let (Some(i), None) = (urgent(from), urgent(copy)) {
+            self.raised[i].key = copy.to_string();
+            changed = true;
         }
         if let Some(d) = self.done_after.remove(from) {
             self.done_after.entry(copy.to_string()).or_insert(d);
@@ -1107,7 +1138,7 @@ pub struct SeenIndex<'a> {
     unread: HashMap<&'a str, &'a UnreadMark>,
     agent_seen: HashMap<&'a str, &'a AgentSeen>,
     aside: HashMap<&'a str, i64>,
-    raised: HashMap<&'a str, &'a Raise>,
+    raised: HashMap<&'a str, Vec<&'a Raise>>,
     quiet: HashSet<&'a str>,
     own: HashSet<&'a str>,
     talking: HashSet<&'a str>,
@@ -1139,8 +1170,8 @@ impl<'a> SeenIndex<'a> {
         self.aside.get(key).copied()
     }
 
-    pub fn raise_of(&self, key: &str) -> Option<&'a Raise> {
-        self.raised.get(key).copied()
+    pub fn raises_of(&self, key: &str) -> &[&'a Raise] {
+        self.raised.get(key).map_or(&[], Vec::as_slice)
     }
 
     pub fn is_quiet(&self, key: &str) -> bool {
@@ -1328,6 +1359,14 @@ mod tests {
     #[test]
     fn a_move_to_the_top_you_take_back_from_an_agent_is_kept_as_moved_back() {
         let mut s = SeenState::default();
+        trait One {
+            fn raise_of(&self, key: &str) -> Option<&Raise>;
+        }
+        impl One for SeenState {
+            fn raise_of(&self, key: &str) -> Option<&Raise> {
+                self.raises_of(key).first().copied()
+            }
+        }
         let by = |agent: bool| Raised { at: 10, agent, ..Default::default() };
         s.raise("mine", by(false));
         s.raise("its", by(true));
@@ -1347,6 +1386,65 @@ mod tests {
         assert_eq!(s.raise_of("its").map(|r| (r.lowered, r.raised.agent)), Some((None, false)));
         s.take_up("its");
         assert!(s.raised.is_empty());
+    }
+
+    #[test]
+    fn urgent_outlasts_what_takes_a_move_or_a_page_up() {
+        let mut s = SeenState::default();
+        let by = |kind: RaisedAs, at: i64| Raised { at, kind, agent: true, ..Default::default() };
+        let kinds = |s: &SeenState| s.raises_of("k").iter().filter(|r| r.lowered.is_none()).map(|r| r.raised.kind).collect::<Vec<_>>();
+        for kind in [RaisedAs::Move, RaisedAs::Paged, RaisedAs::Urgent] {
+            s.raise("k", by(kind, 10));
+        }
+        assert_eq!(kinds(&s), [RaisedAs::Move, RaisedAs::Paged, RaisedAs::Urgent], "one of each kind");
+        s.raise("k", by(RaisedAs::Urgent, 15));
+        assert_eq!(s.raises_of("k").len(), 3, "said again, it's the one it was");
+        // Taken up, or back in line, it's still urgent.
+        s.take_up("k");
+        assert_eq!(kinds(&s), [RaisedAs::Urgent]);
+        s.raise("k", by(RaisedAs::Paged, 20));
+        assert!(s.lower("k", 30, true));
+        assert_eq!(kinds(&s), [RaisedAs::Urgent]);
+        // Cleared by you, that's kept; by its agent, it goes.
+        assert!(s.clear_urgent("k", 40, true) && !s.clear_urgent("k", 50, true));
+        assert_eq!(s.raises_of("k").iter().find(|r| r.raised.kind == RaisedAs::Urgent).and_then(|r| r.lowered), Some(40));
+        s.raise("k", by(RaisedAs::Urgent, 60));
+        assert!(s.clear_urgent("k", 70, false));
+        assert!(s.raises_of("k").iter().all(|r| r.raised.kind != RaisedAs::Urgent));
+        // Your own mark too: that it isn't urgent is your last word on it.
+        s.raise("k", Raised { agent: false, ..by(RaisedAs::Urgent, 80) });
+        assert!(s.clear_urgent("k", 90, true));
+        assert_eq!(s.raises_of("k").iter().find(|r| r.raised.kind == RaisedAs::Urgent).and_then(|r| r.lowered), Some(90));
+    }
+
+    #[test]
+    fn how_a_page_went_is_noted_on_that_page_alone() {
+        let mut s = SeenState::default();
+        let page = |at: i64| Raised { at, kind: RaisedAs::Paged, agent: true, ..Default::default() };
+        let went = |s: &SeenState| s.raises_of("k").first().map(|r| r.raised.went);
+        s.raise("k", page(10));
+        s.page_went("k", 10, Some(PageWent::Held));
+        assert_eq!(went(&s), Some(Some(PageWent::Held)));
+        s.raise("k", page(20));
+        s.page_went("k", 10, Some(PageWent::Sent));
+        assert_eq!(went(&s), Some(None), "an earlier page's answer isn't this one's");
+        // Called off, it goes; one taken up meanwhile doesn't come back.
+        s.page_went("k", 20, None);
+        assert_eq!(went(&s), None);
+        s.page_went("k", 20, Some(PageWent::Sent));
+        assert_eq!(went(&s), None);
+    }
+
+    /// A state.json from before pages and urgency reads its moves as moves, and this build's
+    /// reads there as moves too: `kind` is left out for one.
+    #[test]
+    fn a_move_is_kept_as_it_always_was() {
+        let kept = r#"{"key":"k","raised":{"at":10,"agent":true}}"#;
+        let read: Raise = serde_json::from_str(kept).unwrap();
+        assert_eq!(read.raised.kind, RaisedAs::Move);
+        assert_eq!(serde_json::to_string(&read).unwrap(), kept);
+        let later: Raised = serde_json::from_str(r#"{"at":1,"kind":"someday"}"#).unwrap();
+        assert_eq!(later.kind, RaisedAs::Move, "a later build's kind");
     }
 
     #[test]
@@ -1583,7 +1681,7 @@ mod tests {
         s.mark_unread("claude:k:a", 20);
         s.mark_agent_seen("claude:k:a", AgentSeen { at: 30, note: Some("ok".into()) });
         s.set_aside("claude:k:a", 40);
-        s.raise("claude:k:a", Raised { at: 45, agent: false, note: None, by: None, by_title: None });
+        s.raise("claude:k:a", Raised { at: 45, ..Default::default() });
         s.set_quiet("claude:k:a", true);
         s.make_own("claude:k:a");
         s.set_talking("claude:k:a", true);
@@ -1597,7 +1695,7 @@ mod tests {
             assert_eq!(idx.unread_of(key), s.unread_of(key), "{key}");
             assert_eq!(idx.agent_seen_of(key), s.agent_seen_of(key), "{key}");
             assert_eq!(idx.aside_of(key), s.aside_of(key), "{key}");
-            assert_eq!(idx.raise_of(key), s.raise_of(key), "{key}");
+            assert_eq!(idx.raises_of(key), s.raises_of(key), "{key}");
             assert_eq!(idx.is_quiet(key), s.is_quiet(key), "{key}");
             assert_eq!(idx.is_own(key), s.is_own(key), "{key}");
             assert_eq!(idx.is_talking(key), s.is_talking(key), "{key}");

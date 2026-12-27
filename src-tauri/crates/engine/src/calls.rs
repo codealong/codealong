@@ -393,6 +393,12 @@ calls! {
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_RAISE, keys, actions::params::Raise { raised, ..Default::default() }).map(|v| v.and_then(shown_at))
     }
 
+    /// Says the work of sessions is urgent, or clears it with `urgent` false, each on the device
+    /// it's on.
+    fn urgent_sessions(c, keys: Vec<String>, urgent: bool) -> Result<Option<i64>, String> {
+        actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_URGENT, keys, actions::params::Urgent { keys: Vec::new(), urgent }).map(|v| v.and_then(shown_at))
+    }
+
     /// Makes helpers sessions of your own, for good, each on the device it's on.
     fn own_sessions(c, keys: Vec<String>) -> Result<Option<i64>, String> {
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_OWN, keys, actions::params::Own { keys: Vec::new() }).map(|v| v.and_then(shown_at))

@@ -982,10 +982,19 @@ snoozedWake?: SnoozeWake,
  */
 quiet?: boolean, 
 /**
- * Moved to the top of what waits on you (`Session::raised`): first in its group, and in the
+ * Ahead of the rest of what waits on you (`Session::raised`): first in its group, and in the
  * notch's queue.
  */
 raised?: Raised, 
+/**
+ * It paged you, and you haven't taken it up since (`Session::paged`): with what needs you,
+ * its turn running or not.
+ */
+paged?: Raised, 
+/**
+ * Its work is urgent (`Session::urgent`).
+ */
+urgent?: Raised, 
 /**
  * Your turn only to be read, its work being finished (`Session::waits_finished`): last in
  * its group, and in the notch's queue.
@@ -4823,6 +4832,8 @@ height: number, viewW: number, viewH: number,
  */
 recent?: Array<string>, };
 
+export type PageWent = "sent" | "held" | "unsure";
+
 export type PagingCfg = { enabled: boolean, provider: PagingProvider, allow: Array<string>, include_note: boolean, session_link: boolean, };
 
 export type PagingProvider = "pushover" | "bark";
@@ -5874,26 +5885,38 @@ own?: OwnMessage | null, };
 
 export type Raised = { 
 /**
- * When it was moved, by the clock of the session's Mac: a prompt sent to it after this, or
- * its finished turn seen, takes it back to its place.
+ * When it was moved, paged you or was marked urgent, by the clock of the session's Mac: a
+ * prompt sent to it after this, or its finished turn seen, takes a move or a page back.
  */
 at: number, 
 /**
- * An agent moved it (`codealong session raise`), not you at a window.
+ * What it's there for. Left out for a move to the top, which is all a Mac before 2026-12-26
+ * knows: it shows the others as an agent's.
+ */
+kind?: RaisedAs, 
+/**
+ * How the page went, for one that has gone (`RaisedAs::Paged`).
+ */
+went?: PageWent, 
+/**
+ * An agent did it (`codealong session raise`, `page` or `urgent`), not you at a window.
  */
 agent?: boolean, 
 /**
- * The agent's session, by its key on its own device, when the command found one.
+ * The agent's session, by its key on its own device, when the command found one and it's
+ * another: a page, and urgency marked by its own agent, name none.
  */
 by?: string | null, 
 /**
- * That session's title when it moved it, to name it by on any device.
+ * That session's title when it did it, to name it by on any device.
  */
 byTitle?: string | null, 
 /**
  * Why, in a sentence, when the agent said.
  */
 note?: string | null, };
+
+export type RaisedAs = "paged" | "urgent" | "move";
 
 export type Ran = { 
 /**
@@ -7060,11 +7083,25 @@ snoozedWake?: SnoozeWake,
  */
 quiet?: boolean, 
 /**
- * Moved to the top of what waits on you from Codealong (Move to top, `codealong session
- * raise`; `board::apply_raise`): every queue goes to it first, until you take it up. None
+ * What has it ahead of the rest of what waits on you (`board::apply_raise`): moved to the top
+ * (Move to top, `codealong session raise`), a page that rang your phone, or its work being
+ * urgent, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
  * from Macs before 2026-10-29, whose queues go by status and wait alone.
  */
 raised?: Raised, 
+/**
+ * It paged you (`codealong session page me`) and you haven't taken it up since: when, why
+ * and how the page went. Until then it's with what needs you, its turn running or not
+ * (`paged_midturn`). None from Macs before 2026-12-26.
+ */
+paged?: Raised, 
+/**
+ * What it's working on is urgent, by its own agent's word (`codealong session urgent me`) or
+ * yours: it stays through your replies, unlike a move to the top, until its agent or you say
+ * otherwise, its work is finished, or an agent's has lapsed (`board::urgency_over`). A helper
+ * has that of the session it works for, named in `by`. None from Macs before 2026-12-26.
+ */
+urgent?: Raised, 
 /**
  * Its own agent said the turn it just ended needs nothing from you (`codealong session seen
  * me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another

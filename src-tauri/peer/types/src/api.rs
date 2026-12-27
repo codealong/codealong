@@ -43,6 +43,10 @@ pub const SESSION_LABEL: &str = "session-label";
 /// false: every queue goes to them first, there and everywhere, until you take them up. Macs
 /// before 2026-10-29 refuse it as a request they don't know.
 pub const SESSION_RAISE: &str = "session-raise";
+/// Says the work of sessions (`keys`) is urgent, or clears it with `urgent` false, by your word:
+/// each goes ahead of the rest every time it waits on you, there and everywhere, until its work is
+/// finished or it's cleared. Macs before 2026-12-26 refuse it as a request they don't know.
+pub const SESSION_URGENT: &str = "session-urgent";
 /// Makes helpers (`keys`, `Session::helper`) sessions of your own: listed, waiting on you and
 /// counted as any of yours, there and everywhere, for good. Macs before 2026-10-10 refuse it as a
 /// request they don't know.
@@ -423,7 +427,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 106] = [
+pub const REQUESTS: [(&str, Reach); 107] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -482,6 +486,7 @@ pub const REQUESTS: [(&str, Reach); 106] = [
     (SESSION_QUIET, Reach::Organize),
     (SESSION_LABEL, Reach::Organize),
     (SESSION_RAISE, Reach::Organize),
+    (SESSION_URGENT, Reach::Organize),
     (SESSION_PIN, Reach::Organize),
     (SESSION_OWN, Reach::Organize),
     (SESSION_ARCHIVE, Reach::Organize),

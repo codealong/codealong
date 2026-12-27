@@ -1792,7 +1792,7 @@ in a session Codealong runs), and one whose turn ended on a command left running
 #### Working through what waits on you
 
 To work through what waits on you, ⌘⏎ in the box sends and goes on to the next session listed that
-waits on you (any moved to the top first, then Needs you, then Your turn, each the longest wait
+waits on you (any moved to the top, that paged you or on urgent work first, then Needs you, then Your turn, each the longest wait
 first, so one that comes back after you answered it waits behind the rest: *Move to top*; or the most
 recent first, *What waits on you, and in what order*), or, while the session waits on a call that can be allowed
 here, allows it and goes on; ⏎ sends and stays. **⌥⌘⏎** (or the caret beside Send, or `/done <prompt>`)
@@ -4037,7 +4037,8 @@ session's right-click menu in Codealong*
 
 One input, and below it what you can do next: it finds and starts, and answering is the waiting
 window's (below). With nothing typed it lists what waits on you in `[queue] order` (Settings ›
-Queue): any session moved to the top first, then by default the sessions that need you, the PRs
+Queue): under First in line, any session moved to the top, that paged you or on urgent work
+(*What goes ahead of the rest*), then by default the sessions that need you, the PRs
 waiting on your review under Review requested, your own PRs ready to merge under Ready to merge
 (those of a repo with `reviews_first` on come ahead of the sessions that need you, under a Review
 requested of their own), the sessions whose turn ended (the working ones when nothing waits on you),
@@ -4962,7 +4963,8 @@ them in (*What waits on you, and in what order*). With
 Settings › Automation › Put reviews before sessions that need you (`[pull_requests]
 reviews_first`, everywhere or for one repo, which a repo's team file can turn on for everyone), the
 PRs waiting on your review come first instead, ahead of everything else; the notch goes
-through them in the same order. A session moved to the top still comes before them.
+through them in the same order. A session moved to the top, one that paged you and one on urgent
+work still come before them.
 
 When you answer one of a bot’s questions and it still has others open, the waiting window
 stays on the bot even if your answer starts its session under a new ID. Your draft follows it.
@@ -4992,7 +4994,8 @@ week before (`due_within`, in days, up to 30); an overdue one waits until a sess
 it's done or snoozed. Beside the camera, the closed notch draws the first kind in your order that
 has any.
 A repo that puts its reviews first (Automation) still has its PRs waiting on your review go ahead of all of these, and a
-session moved to the top comes before everything. config.toml writes it as:
+session moved to the top, that paged you or on urgent work comes before everything (*What goes
+ahead of the rest*). config.toml writes it as:
 
 ```toml
 [queue]
@@ -5384,6 +5387,24 @@ another session's message), makes it void. Mark as unread, a side conversation's
 snooze that ends still bring it back. An agent can mark only its own
 session's turn, and the orchestrator does it on its quiet ticks.
 
+#### What goes ahead of the rest
+
+A few sessions go ahead of everything else that waits on you, in one order wherever Codealong lists
+or steps through them:
+
+1. the ones you moved to the top, the latest first (*Move to top*);
+2. the ones that paged you, the latest first (*Paging your phone*);
+3. the ones on urgent work, by what they wait on you for and for how long, as the rest go (*Urgent
+   work*);
+4. the ones an agent moved to the top, the latest first.
+
+In Sessions and on the bar each leads its own heading or group rather than leaving it, so one on
+urgent work whose turn ended is first under Your turn, and Next (⌘]) goes to it before what's under
+Needs you. The quick panel lists them together, under First in line. Each says what it is with a
+chip: a quiet **Top**, **Urgent** with a siren, and **Paged you** with a bell and a ring round it.
+Why is on the chip in the session's header, in the main window, the notch and the waiting window, and
+in its tooltip in a list.
+
 #### Move to top
 
 **Move to top** (beside Snooze, in a session's menu anywhere, ⌃⌘0, or for several picked in
@@ -5393,22 +5414,47 @@ it leads its own group on the bar, its heading in Sessions and the quick panel's
 It's first until you take it up: send it something, or mark its finished turn seen. One that's
 running is first once its turn ends, and one whose turn you'd already seen waits on you again as
 Your turn. Several moved go the latest first. **Back in line**, where Move to top was, puts it back
-in its place, and so does snoozing it (moving a snoozed one up wakes it). Its row has a Top chip and
-its header says it was moved to the top.
+in its place, and so does snoozing it (moving a snoozed one up wakes it). Its row and its header have
+a Top chip.
 
 An agent can move one up too, with `codealong session raise <session> --note "<why>"`, as an
-orchestrator does for what other work waits on (`--lower` puts it back). Its chip's tooltip and the
-header name the agent's session, with why. Every one you moved goes ahead of the ones agents did, an
+orchestrator does for what other work waits on (`--lower` puts it back). Its chip's tooltip names the
+agent's session, with why. Every one you moved goes ahead of the ones agents did, an
 agent can neither move nor put back one you moved there, it can't move up a session you snoozed,
 and once you put one an agent moved back in line, it can't move it up again until the session is
 sent something or its status changes. A session on
 another device is moved on its Mac, as a snooze is.
 
+#### Urgent work
+
+A session can say the work it's on is urgent: something is broken for people now, a deadline is hours
+away, others are blocked until it's done. It runs `codealong session urgent me --note "<why>"`, and
+the note, 160 characters at most, shows on it. Urgent is the work's rather than one turn's, so it
+stays through your replies and shows while the session works, and each time the session waits on you
+it goes ahead of the rest (*What goes ahead of the rest*). It never rings your phone, wakes a session
+you snoozed or brings back one whose turn you've seen.
+
+You can mark one yourself, with **Urgent** in a session's menu (or for several picked in Sessions),
+checked while its work is, and clear one there, whoever marked it. It also ends:
+
+- when its work is finished (see [Finished sessions](#finished-sessions)), or you archive it or mark
+  it done;
+- when the session says so (`--off`), for one it marked itself;
+- a day after an agent last said it, unless the session is waiting on you then: it ends once you've
+  seen that turn. One you marked stays until you clear it or its work is finished.
+
+An agent marks only its own session. It can't clear or replace your mark, and once you clear one it
+can't mark that session again for a day, whatever you send it meanwhile. A helper can't
+mark itself: it's as urgent as the session it works for, and says whose work that is. A session moved
+to another account takes the mark along. One on another device is marked on its Mac, which needs a
+Codealong that knows of urgent work.
+
 #### Paging your phone with Bark or Pushover
 
 If you tell an agent “Page me if the build fails”, it can run `codealong session page me`.
-Moving a session to the top of your queue never pages you. Paging is off until you set it up
-on the machine that runs the agent. Choose one service. Codealong calls it directly.
+Moving a session to the top of your queue never pages you, nor does marking its work urgent. Paging
+is off until you set it up on the machine that runs the agent. Choose one service. Codealong calls it
+directly.
 
 **Bark for iPhone**
 
@@ -5479,6 +5525,17 @@ Codealong allows one page attempt per machine per five minutes across both servi
 the server didn't get an answer. An accepted page means the service took it. Only you can
 tell whether you heard it.
 
+**In Codealong**
+
+A session that pages you goes to the top of what waits on you at once, after any you moved there
+yourself, with a **Paged you** chip that says when and why. One whose turn goes on is under Needs you
+meanwhile, still working, so you can answer it or stop it as you can any. It's there until you take it
+up: send it something, answer what it asks, mark it seen, snooze it or put it **Back in line**. If the
+phone may not have rung (the service couldn't be reached, or another page went out in the five
+minutes before), the session goes to the top all the same and its chip says **Tried to page you**,
+unless an earlier page of its that rang still stands. A page you haven't allowed moves nothing. The
+note shows on the session here even with `include_note` off, which is about what the service is sent.
+
 #### A notification when a session asks you something
 
 *`[notifications]` in config.toml*
@@ -5542,7 +5599,8 @@ session on another device keeps them on its Mac.
 Needs you, Your turn and Working are queues, the longest first, so a new one joins the end instead
 of pushing an old one down, and the notch works through them first come, first served (or Needs you and
 Your turn the most recent first, with Settings › Queue: *What waits on you, and in what order*); only a
-session moved to the top goes ahead (*Move to top*), and in Your turn the finished ones, which are
+session moved to the top, one that paged you and one on urgent work go ahead (*What goes ahead of the
+rest*), and in Your turn the finished ones, which are
 only yours to read, come after the rest (see [Finished sessions](#finished-sessions)). Pills that
 don't fit fold into one per group that lists them, and a session picked from that list, or from the
 recent pill's, shows in Codealong's window. The mark brings Codealong forward; drag the bar by it or

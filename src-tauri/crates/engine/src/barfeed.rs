@@ -212,11 +212,20 @@ pub struct BarItem {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub quiet: bool,
-    /// Moved to the top of what waits on you (`Session::raised`): first in its group, and in the
+    /// Ahead of the rest of what waits on you (`Session::raised`): first in its group, and in the
     /// notch's queue.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub raised: Option<crate::model::Raised>,
+    /// It paged you, and you haven't taken it up since (`Session::paged`): with what needs you,
+    /// its turn running or not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub paged: Option<crate::model::Raised>,
+    /// Its work is urgent (`Session::urgent`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub urgent: Option<crate::model::Raised>,
     /// Your turn only to be read, its work being finished (`Session::waits_finished`): last in
     /// its group, and in the notch's queue.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -346,6 +355,8 @@ pub fn feed(shown: Shown) -> BarFeed {
             }
             let waiting_helpers = s.waiting_on_helpers();
             let group = match group_of(s.status) {
+                // It paged you while its turn goes on: it needs you now.
+                _ if s.paged_midturn() => Group::Needs,
                 Some(Group::Working) => Group::Working,
                 _ if s.snoozed_until.is_some() => Group::Snoozed,
                 // Set aside, its side conversation is at work for it: with what's working, drawn
@@ -370,11 +381,12 @@ pub fn feed(shown: Shown) -> BarFeed {
             });
             // One set aside has been waiting on its side conversation since you set it aside;
             // one waiting on reporting helpers since the earliest helper began.
-            let at = s.aside.or_else(|| waiting_helpers.then(|| s.waiting_helpers.as_ref().map(|w| w.since)).flatten()).unwrap_or(s.status_since.unwrap_or(s.last_activity));
+            let paged_at = s.paged.as_ref().filter(|_| s.paged_midturn()).map(|p| p.at);
+            let at = paged_at.or(s.aside).or_else(|| waiting_helpers.then(|| s.waiting_helpers.as_ref().map(|w| w.since)).flatten()).unwrap_or(s.status_since.unwrap_or(s.last_activity));
             let item = BarItem {
                 key: s.key.clone(),
                 group,
-                status: if s.aside.is_some() || s.reading.is_some() || waiting_helpers { Status::Working } else { s.status },
+                status: if s.paged_midturn() { Status::Needs } else if s.aside.is_some() || s.reading.is_some() || waiting_helpers { Status::Working } else { s.status },
                 waiting: s.waits_in_background() || s.aside.is_some() || waiting_helpers,
                 asks: s.asks,
                 cut_off: s.cut_off,
@@ -394,6 +406,8 @@ pub fn feed(shown: Shown) -> BarFeed {
                 snoozed_wake: s.snoozed_wake,
                 quiet: s.quiet,
                 raised: s.raised.clone(),
+                paged: s.paged.clone(),
+                urgent: s.urgent.clone(),
                 finished: s.waits_finished(),
                 stoppable: s.stoppable,
                 emblem: s.emblem.clone(),
@@ -409,7 +423,7 @@ pub fn feed(shown: Shown) -> BarFeed {
     // Each group is a queue, the longest first: a new one joins the end, where the group folds,
     // and can't push an old one down or out of sight. A turn that ended again after you answered
     // it goes behind the ones that waited longer, so working through them is first come, first
-    // served. Only one moved to the top goes ahead (`board::raised_order`), and the finished
+    // served. Only one moved to the top, that paged you or on urgent work goes ahead (`board::raised_order`), and the finished
     // turns that are only yours to read come after the rest of theirs (`Session::waits_finished`).
     // With `[queue] newest_first`, what waits on you is a stack instead, the latest first; Working
     // isn't gone through, so it stays as it is.

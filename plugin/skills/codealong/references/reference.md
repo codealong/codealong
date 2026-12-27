@@ -4475,23 +4475,37 @@ Commands:
               2026-11-03 15:00). A session on another device is snoozed on its machine
   raise       Move a session to the top of what waits on your user, as Move to top in
               its menu in Codealong does: the notch, the waiting window, the floating
-              bar and the next key in every window go to it first, after any your user
-              moved there themselves, until they send it something or mark its finished
-              turn seen. One that's running is first once its turn ends; one whose turn
-              they already saw waits on them again. Keep it for what other work waits on
-              or what can't wait (a deploy held up, a PR others are blocked behind), a
-              few at a time, and say why in --note, which shows on it with your
-              session's name. Turned down for one your user moved there themselves
-              (theirs to undo), while it's snoozed, and after your user moves it back to
-              its place, until it's sent something or its status changes. --lower moves
-              back one an agent moved. A session on another device is moved on its
-              machine
+              bar and the next key in every window go to it ahead of the rest, after any
+              your user moved there themselves, that paged them or whose work is urgent,
+              until they send it something or mark its finished turn seen. One that's
+              running is first once its turn ends; one whose turn they already saw waits
+              on them again. Keep it for what other work waits on or what can't wait (a
+              deploy held up, a PR others are blocked behind), a few at a time, and say
+              why in --note, which shows on it with your session's name. Turned down for
+              one your user moved there themselves (theirs to undo), while it's snoozed,
+              and after your user moves it back to its place, until it's sent something
+              or its status changes. --lower moves back one an agent moved. A session on
+              another device is moved on its machine
+  urgent      Say the work your own session is on is urgent, and why, or with --off that
+              it no longer is. It stays urgent through your user's replies and while you
+              work, and each time you wait on them their queue goes to you ahead of the
+              rest, after what they moved to the top themselves and what paged them; it
+              never rings their phone. For work that can't wait its turn: something is
+              broken for people now, a deadline is hours away, others are blocked until
+              it's done. Not for work that's merely important, nearly done, or waiting
+              on an answer, which every session is. Say --off as soon as the pressure is
+              gone. It ends by itself when the work is finished, or a day after you last
+              said it. Turned down for a helper, which goes by the session it works for;
+              where your user marked it themselves (theirs to undo); and for a day after
+              they cleared it. Only `me`: another session's work is that session's to
+              speak for
   page        Page your user from your own live session, only when they asked you to
-              interrupt them. Bark requests up to 30 seconds of ringing. Pushover
-              repeats every 30 seconds for up to five minutes until acknowledged.
-              Requires the local server, a caller it can identify by process and
-              explicit permission in [paging]. Never enable paging or put yourself on
-              the allow list
+              interrupt them. It also puts your session at the top of what waits on them
+              in Codealong until they take it up, whether or not the phone rings. Bark
+              requests up to 30 seconds of ringing. Pushover repeats every 30 seconds
+              for up to five minutes until acknowledged. Requires the local server, a
+              caller it can identify by process and explicit permission in [paging].
+              Never enable paging or put yourself on the allow list
   emblem      Set the emblem a session shows beside its title wherever it shows (its
               rows and header, the floating bar, the notch, cards, your other devices):
               any emoji (--emoji), a picture file (--picture), or a picture drawn now
@@ -5317,15 +5331,15 @@ Options:
 ```
 Move a session to the top of what waits on your user, as Move to top in its menu in
 Codealong does: the notch, the waiting window, the floating bar and the next key in
-every window go to it first, after any your user moved there themselves, until they send
-it something or mark its finished turn seen. One that's running is first once its turn
-ends; one whose turn they already saw waits on them again. Keep it for what other work
-waits on or what can't wait (a deploy held up, a PR others are blocked behind), a few at
-a time, and say why in --note, which shows on it with your session's name. Turned down
-for one your user moved there themselves (theirs to undo), while it's snoozed, and after
-your user moves it back to its place, until it's sent something or its status changes.
---lower moves back one an agent moved. A session on another device is moved on its
-machine
+every window go to it ahead of the rest, after any your user moved there themselves,
+that paged them or whose work is urgent, until they send it something or mark its
+finished turn seen. One that's running is first once its turn ends; one whose turn they
+already saw waits on them again. Keep it for what other work waits on or what can't wait
+(a deploy held up, a PR others are blocked behind), a few at a time, and say why in
+--note, which shows on it with your session's name. Turned down for one your user moved
+there themselves (theirs to undo), while it's snoozed, and after your user moves it back
+to its place, until it's sent something or its status changes. --lower moves back one an
+agent moved. A session on another device is moved on its machine
 
 Usage: codealong session raise [OPTIONS] <KEY>
 
@@ -5353,14 +5367,59 @@ Options:
           Print help
 ```
 
+## codealong session urgent
+
+```
+Say the work your own session is on is urgent, and why, or with --off that it no longer
+is. It stays urgent through your user's replies and while you work, and each time you
+wait on them their queue goes to you ahead of the rest, after what they moved to the top
+themselves and what paged them; it never rings their phone. For work that can't wait its
+turn: something is broken for people now, a deadline is hours away, others are blocked
+until it's done. Not for work that's merely important, nearly done, or waiting on an
+answer, which every session is. Say --off as soon as the pressure is gone. It ends by
+itself when the work is finished, or a day after you last said it. Turned down for a
+helper, which goes by the session it works for; where your user marked it themselves
+(theirs to undo); and for a day after they cleared it. Only `me`: another session's work
+is that session's to speak for
+
+Usage: codealong session urgent [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+          Only the calling session's work can be marked
+          
+          [possible values: me]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --note <NOTE>
+          What's at stake, in a few words ("Customers are being charged twice"); shown
+          on the session wherever it shows, 160 characters at most
+
+      --off
+          It's no longer urgent
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong session page
 
 ```
 Page your user from your own live session, only when they asked you to interrupt them.
-Bark requests up to 30 seconds of ringing. Pushover repeats every 30 seconds for up to
-five minutes until acknowledged. Requires the local server, a caller it can identify by
-process and explicit permission in [paging]. Never enable paging or put yourself on the
-allow list
+It also puts your session at the top of what waits on them in Codealong until they take
+it up, whether or not the phone rings. Bark requests up to 30 seconds of ringing.
+Pushover repeats every 30 seconds for up to five minutes until acknowledged. Requires
+the local server, a caller it can identify by process and explicit permission in
+[paging]. Never enable paging or put yourself on the allow list
 
 Usage: codealong session page [OPTIONS] <KEY>
 

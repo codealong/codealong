@@ -237,6 +237,7 @@ export interface ServerCommands {
   token_report: { args: { days: number; account?: string | null }; result: TokenReport };
   unlink_device: { args: { key: string }; result: void };
   update_cli: { args: { name: string }; result: string };
+  urgent_sessions: { args: { keys: Array<string>; urgent: boolean }; result: number | null };
   use_reset: { args: { name: string; credit?: string | null }; result: ResetUsed };
   zoom: { args: { step: ZoomStep }; result: number };
 }

@@ -675,9 +675,43 @@ pub(super) fn raise(engine: &Handle, c: &Call) -> Result<Value, String> {
     if note.as_ref().is_some_and(|n| n.chars().count() > crate::tags::NOTE_LONGEST) {
         return Err(format!("The note is at most {} characters: a sentence on why.", crate::tags::NOTE_LONGEST));
     }
-    let by = crate::model::Raised { at: 0, agent, by: p.by.filter(|_| agent), by_title: p.by_title.filter(|_| agent), note };
+    let by = crate::model::Raised { at: 0, agent, by: p.by.filter(|_| agent), by_title: p.by_title.filter(|_| agent), note, ..Default::default() };
     Ok(shown_at(c, engine.raise(p.keys, p.raised, by)?))
 }
+
+/// Says the work of sessions (`keys`) is urgent, or clears it with `urgent` false, by your word,
+/// from a window here or on another device (`board::apply_raise`): an agent says so of its own
+/// session alone (`agent_urgent`).
+pub(super) fn urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Urgent = c.read()?;
+    let by = crate::model::Raised { kind: crate::model::RaisedAs::Urgent, ..Default::default() };
+    Ok(shown_at(c, engine.raise(p.keys, p.urgent, by)?))
+}
+
+/// Says the work a session is on is urgent, or no longer is, by its own agent's word: whether
+/// another's work is urgent is that session's to say, or its user's. It says why, since that's
+/// what its user decides by, and is turned down where `board::urgent_refused` says.
+pub(super) fn agent_urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AgentUrgent = c.read()?;
+    let key = c.session()?;
+    match c.from {
+        From::Command(Some(by)) if by == key => {}
+        From::Command(Some(_)) => return Err("A session marks only its own work urgent (`codealong session urgent me`): whether another's is that session's to say.".into()),
+        _ => return Err("Only a session's own agent marks its work urgent, with `codealong session urgent me` run in the session.".into()),
+    }
+    let note = p.note.map(|n| crate::util::one_line(&n, usize::MAX)).filter(|n| !n.is_empty());
+    if p.urgent && note.is_none() {
+        return Err("Say why it's urgent in --note, in a few words: that's what your user decides by.".into());
+    }
+    if note.as_ref().is_some_and(|n| n.chars().count() > URGENT_WHY_LONGEST) {
+        return Err(format!("The note is at most {URGENT_WHY_LONGEST} characters: it shows on the session, so say what's at stake in a few words."));
+    }
+    let by = crate::model::Raised { kind: crate::model::RaisedAs::Urgent, agent: true, note, ..Default::default() };
+    Ok(shown_at(c, engine.raise(vec![key.to_string()], p.urgent, by)?))
+}
+
+/// The most an agent says of why its work is urgent: it's read on a chip, at a glance.
+const URGENT_WHY_LONGEST: usize = 160;
 
 /// Quiets sessions (`keys`), or makes them heard again with `quiet` false.
 pub(super) fn quiet(engine: &Handle, c: &Call) -> Result<Value, String> {

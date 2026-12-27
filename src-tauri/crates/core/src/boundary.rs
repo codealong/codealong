@@ -431,7 +431,7 @@ pub fn veil(s: &mut Session) {
         i.note = None;
         i.background = None;
     }
-    if let Some(r) = s.raised.as_mut() {
+    for r in [&mut s.raised, &mut s.paged, &mut s.urgent].into_iter().flatten() {
         r.note = None;
     }
     if let Some(a) = s.agent_seen.as_mut() {

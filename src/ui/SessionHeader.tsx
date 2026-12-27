@@ -49,7 +49,7 @@ import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
 import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '../format';
 import { sessionName, sessionPlace } from '../harness';
-import { archivedShows, raisedBy, seenable, setAside, sideTitle, waitingHelpersWords, waitingOnHelpers } from '../lanes';
+import { archivedShows, seenable, setAside, sideTitle, waitingHelpersWords, waitingOnHelpers } from '../lanes';
 import { hearingShows } from '../listening';
 import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
@@ -73,6 +73,7 @@ import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
 import { PrChipCard } from './PrLink';
+import { AheadChips } from './RaisedChips';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
 import { runFolder } from './RunButton';
 import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
@@ -637,13 +638,12 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const quiet = s.quiet ? ' · quiet' : '';
   const agentSeen = s.agentSeen ? ' · seen by its agent' : '';
   const doneAfter = s.doneAfter ? ' · done after turn' : '';
-  const raised = s.raised ? ` · moved to the top${raisedBy(s.raised)}` : '';
   // Set aside, it says since when it has waited on its side conversation rather than on you.
   // Where the glyph shows something else (archived, listening), the line says the status too.
   const glyphSays = !archivedShows(s) && !(s.listening && hearingShows(s.status));
   const waitingSinceText = s.waitingHelpers && s.waitingHelpers.since > 0 ? ` · for ${duration(s.waitingHelpers.since, now)}` : '';
   const said = s.aside != null && setAside(s) ? `On the side · ${agoPhrase(s.aside, now)}` : waitingOnHelpers(s) ? `${waitingHelpersWords(s.waitingHelpers!)}${waitingSinceText}` : glyphSays ? since.charAt(0).toUpperCase() + since.slice(1) : `${s.asks ? 'Asks you' : STATUS_WORD[s.status]} · ${since}`;
-  const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen + doneAfter;
+  const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + snoozed + quiet + agentSeen + doneAfter;
   const naming = !!renaming && !!onRename;
   // Seen where the window says how, else by the session's own action, when it has a turn to see.
   const seen = named ? undefined : onSeen ? (seenable(s) ? onSeen : undefined) : actions?.seen?.run;
@@ -750,6 +750,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       </div>
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
+        <AheadChips of={s} now={now} />
         <HostAppChip app={s.hostApp} onOpen={!device ? () => onOpen(s.openTarget) : undefined} />
         {/* What the bot keeps now: a session another took over from keeps nothing. */}
         <KeptChips bot={s.bot?.current ? bot : undefined} />

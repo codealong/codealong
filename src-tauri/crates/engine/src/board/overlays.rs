@@ -684,40 +684,124 @@ pub fn snooze_called_back(s: &Session, at: i64) -> bool {
     from_turn || held_message
 }
 
-/// Applies a move to the top from Codealong to a session (`Session::raised`), after its snooze,
-/// before bays and headlines are worked out: every queue goes to it first (`raised_order`). It
-/// holds until you take it up: a prompt sent to it after it was moved puts it back in its place,
-/// and so does its finished turn marked seen, which takes the move away for good
-/// (`seen_takes_up`). One moved while its turn was over and seen (idle or stopped) waits on you
-/// as Your turn from then, as a mark of unread does, since it was moved to the top of what waits;
-/// one that's running keeps it, and is first once its turn ends. One moved back to its place
-/// (`Raise::lowered`) and an archived one show nothing.
-pub fn apply_raise(s: &mut Session, raise: Option<&Raise>) {
-    let Some(r) = raise.filter(|r| r.lowered.is_none()) else { return };
-    if s.archived || s.last_prompt_at > r.raised.at {
+/// How long an agent's word that its work is urgent lasts, and how long your clearing it holds
+/// against the agent's saying so again (`urgency_over`, `urgent_refused`): a day, so that one
+/// nobody ends doesn't stay ahead of newer work for good, and one you cleared isn't back at the
+/// next turn.
+pub const URGENT_MS: i64 = DAY_MS;
+
+/// Puts a session ahead of the rest of what waits on you (`Session::raised`), after its snooze,
+/// before bays and headlines are worked out, for what it has (`Raise`): moved to the top, having
+/// paged you (`Session::paged`), or its work being urgent (`Session::urgent`), the first of them
+/// by `raised_order`. Every queue goes by that.
+///
+/// A move and a page hold until you take the session up: a prompt sent to it since puts it back in
+/// its place, and so does marking it seen, which takes them away for good (`seen_takes_up`). So
+/// does answering a call or its questions, for a page (`page_answered`). One
+/// whose turn was over and seen (idle or stopped) waits on you as Your turn from then, as a mark of
+/// unread does, since it was put at the top of what waits. One that's running keeps a move for when
+/// its turn ends; a page asks for you now, so it's with what needs you meanwhile
+/// (`Session::paged_midturn`), its turn's status left as it is.
+///
+/// Urgent is the work's, not a turn's: neither a prompt nor a look ends it, and it brings nothing
+/// back that you've seen. It only has the session go first each time it waits on you
+/// (`urgency_over` says when it ends).
+///
+/// What you took back (`Raise::lowered`) and an archived session's show nothing.
+pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
+    if s.archived {
         return;
     }
-    if matches!(s.status, Status::Idle | Status::Stopped) {
+    let stands = |kind: RaisedAs| raises.iter().map(|r| (&r.raised, r.lowered)).find(|(r, lowered)| r.kind == kind && lowered.is_none()).map(|(r, _)| r);
+    let untaken = |kind: RaisedAs| stands(kind).filter(|r| s.last_prompt_at <= r.at).cloned();
+    let (moved, paged, urgent) = (untaken(RaisedAs::Move), untaken(RaisedAs::Paged), stands(RaisedAs::Urgent).cloned());
+    let back = moved.iter().chain(&paged).map(|r| r.at).max();
+    if let Some(at) = back.filter(|_| matches!(s.status, Status::Idle | Status::Stopped)) {
         s.status = Status::Unread;
-        s.status_since = Some(r.raised.at);
+        s.status_since = Some(at);
     }
-    s.raised = Some(r.raised.clone());
+    s.raised = [&moved, &paged, &urgent].into_iter().flatten().min_by(|a, b| raised_order(Some(a), Some(b))).cloned();
+    s.paged = paged;
+    s.urgent = urgent;
 }
 
-/// Whether marking a session seen takes it up, ending a move to the top: its turn is over (Your
-/// turn, a reply that asks you something, a turn that was cut off, or one already seen), as the
-/// windows' Mark as seen has it (lanes.ts `seenable`). Opening one that's running marks it seen
-/// too, which mustn't take away a move meant for when its turn ends; nor does looking at a call to
-/// allow, which waits on an answer.
+/// Gives helpers the urgency of the session they work for, at any depth: what a helper asks you is
+/// asked for that work, and holds it up. A helper marks none of its own (`urgent_refused`), so its
+/// word reaches you through the session that knows what it's for. It says whose work it is (`by`)
+/// and not why, which is that session's to say and may be inside a boundary the helper isn't in
+/// (boundary.rs). After `apply_raise` has been over them all.
+pub fn share_urgency(sessions: &mut [Session]) {
+    let urgent: HashMap<String, Raised> = sessions
+        .iter()
+        .filter(|s| !s.helps_an_agent())
+        .filter_map(|s| Some((s.key.clone(), Raised { by: Some(s.key.clone()), by_title: Some(s.title.clone()), note: None, ..s.urgent.clone()? })))
+        .collect();
+    if urgent.is_empty() {
+        return;
+    }
+    let parent = |s: &Session| s.helper.as_ref().filter(|_| s.helps_an_agent()).and_then(|h| h.parent.clone());
+    let parents: HashMap<String, String> = sessions.iter().filter_map(|s| Some((s.key.clone(), parent(s)?))).collect();
+    for s in sessions.iter_mut().filter(|s| s.helps_an_agent() && !s.archived) {
+        // As far up as there are helpers, and no further where records go round in a ring.
+        let mut above = parents.get(&s.key);
+        for _ in 0..parents.len() {
+            match above {
+                Some(k) if !urgent.contains_key(k) => above = parents.get(k),
+                _ => break,
+            }
+        }
+        let Some(u) = above.and_then(|k| urgent.get(k)) else { continue };
+        s.urgent = Some(u.clone());
+        if raised_order(Some(u), s.raised.as_ref()).is_lt() {
+            s.raised = s.urgent.clone();
+        }
+    }
+}
+
+/// Whether what a session has kept as urgent is over, and is to be forgotten: it's archived; its
+/// work is finished (`Session::finished`), by a turn that ended since it was marked; or it's an
+/// agent's that nobody has ended or said again for a day (`URGENT_MS`), but for while the session
+/// waits on you, when it would leave its place unseen. Yours stays until you clear it or the work
+/// is finished. Your clearing is over once it holds no more (`urgent_refused`).
+pub fn urgency_over(s: &Session, r: &Raise, now: i64) -> bool {
+    if let Some(cleared) = r.lowered {
+        return now - cleared >= URGENT_MS;
+    }
+    let finished = s.finished.is_some() && s.turn_ended.is_some_and(|t| t > r.raised.at);
+    let waits = matches!(s.status, Status::Needs | Status::Error | Status::Unread);
+    s.archived || finished || (r.raised.agent && now - r.raised.at >= URGENT_MS && !waits)
+}
+
+/// Whether marking a session seen takes it up, ending a move to the top or a page: its turn is over
+/// (Your turn, a reply that asks you something, a turn that was cut off, or one already seen), as
+/// the windows' Mark as seen has it (lanes.ts `seenable`), or it paged you while its turn goes on.
+/// Opening one that's running marks it seen too, which mustn't take away a move meant for when its
+/// turn ends; nor does looking at a call to allow, which waits on an answer.
 pub fn seen_takes_up(s: &Session) -> bool {
-    s.asks || (s.status == Status::Error && s.cut_off.is_some()) || matches!(s.status, Status::Unread | Status::Idle | Status::Stopped)
+    s.asks || s.paged_midturn() || (s.status == Status::Error && s.cut_off.is_some()) || matches!(s.status, Status::Unread | Status::Idle | Status::Stopped)
 }
 
-/// The order of sessions moved to the top (`Session::raised`), ahead of the rest: the ones you
-/// moved, then the ones agents did, so an agent's never goes over yours, each the latest first.
-/// Two that weren't moved are equal, and go by their status and wait.
+/// Whether you've taken up a page by answering what its session came to wait on, a call or its
+/// questions, from the board before (`was`) to this one: that's an answer to whoever paged you,
+/// wherever you gave it, though it's no prompt.
+pub fn page_answered(was: &Session, is: &Session) -> bool {
+    let page = |s: &Session| s.paged.as_ref().map(|r| r.at);
+    page(is).is_some() && page(was) == page(is) && was.waits_at_a_prompt() && is.status == Status::Working
+}
+
+/// The order of sessions ahead of the rest (`Session::raised`), the one place it's written: the
+/// ones you moved to the top, the latest first; then the ones that paged you, the latest first;
+/// then the ones on urgent work, which are equal, so that among them it's what they wait as and
+/// for how long, as among the rest; then the ones agents moved up, the latest first. Two that are
+/// none of these are equal too, and go by their status and wait.
+/// lanes.ts `byRaise` says the same for the windows.
 pub fn raised_order(a: Option<&Raised>, b: Option<&Raised>) -> std::cmp::Ordering {
-    let rank = |r: &Raised| (r.agent, Reverse(r.at));
+    let rank = |r: &Raised| match (r.kind, r.agent) {
+        (RaisedAs::Move, false) => (0, Reverse(r.at)),
+        (RaisedAs::Paged, _) => (1, Reverse(r.at)),
+        (RaisedAs::Urgent, _) => (2, Reverse(0)),
+        (RaisedAs::Move, true) => (3, Reverse(r.at)),
+    };
     match (a, b) {
         (Some(a), Some(b)) => rank(a).cmp(&rank(b)),
         (Some(_), None) => std::cmp::Ordering::Less,
@@ -730,8 +814,9 @@ pub fn raised_order(a: Option<&Raised>, b: Option<&Raised>) -> std::cmp::Orderin
 /// when it may: you moved it to the top yourself, which is yours to undo and goes ahead of any
 /// agent's; you snoozed it; or you moved it back to its place from where an agent had put it and
 /// it hasn't moved on since (no prompt sent to it, and its status hasn't changed).
-pub fn raise_refused(s: &Session, raise: Option<&Raise>, raised: bool) -> Option<String> {
-    if s.raised.as_ref().is_some_and(|r| !r.agent) {
+pub fn raise_refused(s: &Session, raises: &[&Raise], raised: bool) -> Option<String> {
+    let moves = || raises.iter().filter(|r| r.raised.kind != RaisedAs::Urgent);
+    if moves().any(|r| !r.raised.agent && r.lowered.is_none() && s.last_prompt_at <= r.raised.at) {
         return Some("Your user moved it to the top themselves, which is theirs to undo.".to_string());
     }
     if !raised {
@@ -743,9 +828,28 @@ pub fn raise_refused(s: &Session, raise: Option<&Raise>, raised: bool) -> Option
     if s.aside.is_some() {
         return Some("Your user set it aside until its side conversation answers. Leave it until then.".to_string());
     }
-    let lowered = raise.and_then(|r| r.lowered)?;
+    let lowered = moves().filter_map(|r| r.lowered).max()?;
     let moved_on = s.last_prompt_at > lowered || s.status_since.is_some_and(|t| t > lowered);
     (!moved_on).then(|| "Your user moved it back to its place after it was moved to the top. Leave it there until it moves on.".to_string())
+}
+
+/// Why a session's agent may not mark its work urgent, or say it no longer is (`urgent` false), or
+/// none when it may: it works for another session, which speaks for the work; you marked it
+/// yourself, which is yours to undo; or you cleared it within the day (`URGENT_MS`), whatever the
+/// session has been sent since, as the work is still the work you said isn't.
+pub fn urgent_refused(s: &Session, raises: &[&Raise], urgent: bool, now: i64) -> Option<String> {
+    let mut marks = raises.iter().filter(|r| r.raised.kind == RaisedAs::Urgent);
+    if marks.clone().any(|r| !r.raised.agent && r.lowered.is_none()) {
+        return Some(if urgent { "Your user marked it urgent themselves already. It stays so until they clear it or the work is finished." } else { "Your user marked it urgent themselves, which is theirs to undo." }.to_string());
+    }
+    if !urgent {
+        return None;
+    }
+    if s.helps_an_agent() {
+        return Some("You work for another session, which speaks for the work: report to it what's urgent and why. While its work is urgent, what you need your user for goes ahead with it.".to_string());
+    }
+    let cleared = marks.find_map(|r| r.lowered).is_some_and(|at| now - at < URGENT_MS);
+    cleared.then(|| "Your user cleared that this is urgent. Don't mark it again: say in your reply what has changed, and they can mark it themselves.".to_string())
 }
 
 /// Applies a mark of unread from Codealong to a session: one whose turn is over (idle or
@@ -1313,7 +1417,7 @@ mod tests {
         let unread = Session { status: Status::Unread, status_since: Some(NOW - 30 * MIN), last_prompt_at: NOW - 40 * MIN, ..crate::fixtures::session("k") };
         let raised = |s: &Session, r: Option<&Raise>| {
             let mut s = s.clone();
-            apply_raise(&mut s, r);
+            apply_raise(&mut s, r.as_slice());
             (s.status, s.status_since, s.raised.map(|r| r.at))
         };
         // Waiting on you, it keeps its status and its wait, and says it's first.
@@ -1362,19 +1466,176 @@ mod tests {
     fn an_agent_may_not_move_up_what_you_snoozed_or_moved_back() {
         let s = Session { status: Status::Unread, status_since: Some(NOW - 1_000), last_prompt_at: NOW - 2_000, ..crate::fixtures::session("k") };
         let lowered = |at: i64| Raise { key: "k".into(), raised: Raised { at: NOW - 5_000, agent: true, ..Default::default() }, lowered: Some(at) };
-        assert_eq!(raise_refused(&s, None, true), None);
-        assert!(raise_refused(&Session { snoozed_until: Some(NOW + 1), ..s.clone() }, None, true).is_some_and(|w| w.contains("snoozed")));
-        assert!(raise_refused(&s, Some(&lowered(NOW)), true).is_some_and(|w| w.contains("back to its place")));
+        assert_eq!(raise_refused(&s, &[], true), None);
+        assert!(raise_refused(&Session { snoozed_until: Some(NOW + 1), ..s.clone() }, &[], true).is_some_and(|w| w.contains("snoozed")));
+        assert!(raise_refused(&s, &[&lowered(NOW)], true).is_some_and(|w| w.contains("back to its place")));
         // Once it's moved on since, it may.
-        assert_eq!(raise_refused(&s, Some(&lowered(NOW - 1_500)), true), None, "its status changed since");
-        assert_eq!(raise_refused(&Session { last_prompt_at: NOW + 1, ..s.clone() }, Some(&lowered(NOW)), true), None, "sent a prompt since");
+        assert_eq!(raise_refused(&s, &[&lowered(NOW - 1_500)], true), None, "its status changed since");
+        assert_eq!(raise_refused(&Session { last_prompt_at: NOW + 1, ..s.clone() }, &[&lowered(NOW)], true), None, "sent a prompt since");
         // What you moved up is yours: an agent neither moves it again nor puts it back, though it
         // may put back its own.
-        let yours = Session { raised: Some(Raised { at: NOW, ..Default::default() }), ..s.clone() };
-        assert!(raise_refused(&yours, None, true).is_some_and(|w| w.contains("theirs to undo")));
-        assert!(raise_refused(&yours, None, false).is_some_and(|w| w.contains("theirs to undo")));
-        let its = Session { raised: Some(Raised { at: NOW, agent: true, ..Default::default() }), ..s.clone() };
-        assert_eq!(raise_refused(&its, None, false), None);
+        let moved = |agent: bool| Raise { key: "k".into(), raised: Raised { at: NOW, agent, ..Default::default() }, lowered: None };
+        assert!(raise_refused(&s, &[&moved(false)], true).is_some_and(|w| w.contains("theirs to undo")));
+        assert!(raise_refused(&s, &[&moved(false)], false).is_some_and(|w| w.contains("theirs to undo")));
+        assert_eq!(raise_refused(&s, &[&moved(true)], false), None);
+        // That its work is urgent is another matter, yours or not.
+        let urgent = Raise { raised: Raised { kind: RaisedAs::Urgent, ..moved(false).raised }, ..moved(false) };
+        assert_eq!(raise_refused(&s, &[&urgent], true), None);
+    }
+
+    const HOUR: i64 = 60 * 60_000;
+
+    /// What a session has been put ahead for, as state.json keeps it.
+    fn ahead(kind: RaisedAs, at: i64, agent: bool) -> Raise {
+        Raise { key: "k".into(), raised: Raised { at, kind, agent, note: Some("why".into()), ..Default::default() }, lowered: None }
+    }
+
+    #[test]
+    fn everything_ahead_of_the_rest_goes_in_one_order() {
+        let s = |key: &str, waited: i64, raises: &[Raise]| {
+            let mut s = Session { status: Status::Needs, status_since: Some(NOW - waited), last_prompt_at: NOW - 9 * HOUR, ..crate::fixtures::session(key) };
+            apply_raise(&mut s, &raises.iter().collect::<Vec<_>>());
+            s
+        };
+        let (yours, agents) = (|at| ahead(RaisedAs::Move, NOW - at, false), |at| ahead(RaisedAs::Move, NOW - at, true));
+        let (paged, urgent) = (|at| ahead(RaisedAs::Paged, NOW - at, true), |at, agent| ahead(RaisedAs::Urgent, NOW - at, agent));
+        let mut sessions = vec![
+            s("rest-new", 1, &[]),
+            s("rest-old", 9_000, &[]),
+            s("moved-by-agent-old", 8_000, &[agents(70)]),
+            s("moved-by-agent", 10, &[agents(5)]),
+            // Urgent ones are equal, whoever said so and whenever: the longest wait first.
+            s("urgent-new", 20, &[urgent(HOUR, true)]),
+            s("urgent-old", 7_000, &[urgent(5, false)]),
+            s("paged-old", 6_000, &[paged(300)]),
+            s("paged", 30, &[paged(100)]),
+            s("yours-old", 5_000, &[yours(400)]),
+            s("yours", 40, &[yours(200)]),
+            // One that's several goes by the first of them.
+            s("yours-paged-urgent", 50, &[urgent(1, true), paged(2), yours(300)]),
+        ];
+        sessions.reverse();
+        sort_sessions(&mut sessions);
+        let order: Vec<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(order, ["yours", "yours-paged-urgent", "yours-old", "paged", "paged-old", "urgent-old", "urgent-new", "moved-by-agent", "moved-by-agent-old", "rest-old", "rest-new"]);
+        // And it says all it is.
+        let all = sessions.iter().find(|s| s.key == "yours-paged-urgent").unwrap();
+        assert!(all.raised.as_ref().is_some_and(|r| r.kind == RaisedAs::Move) && all.paged.is_some() && all.urgent.is_some());
+    }
+
+    #[test]
+    fn a_page_asks_for_you_while_its_turn_goes_on() {
+        let page = ahead(RaisedAs::Paged, NOW - 1_000, true);
+        let laid = |status: Status, prompted: i64, r: &Raise| {
+            let mut s = Session { status, status_since: Some(NOW - HOUR), last_prompt_at: prompted, ..crate::fixtures::session("k") };
+            apply_raise(&mut s, &[r]);
+            s
+        };
+        // Its turn is as it was, so it can be steered and stopped, and it's with what needs you.
+        let working = laid(Status::Working, NOW - HOUR, &page);
+        assert!(working.status == Status::Working && working.paged_midturn() && seen_takes_up(&working));
+        assert_eq!(waiting_since(&working), Some(NOW - 1_000), "since it paged you");
+        assert_eq!(bay_of(std::slice::from_ref(&working), None), (Bay::Needs, Status::Needs));
+        assert_eq!(logo_status([&crate::fixtures::lane("/r", vec![working.clone()])], &[]), LogoStatus::Needs);
+        let plain = Session { status: Status::Working, ..crate::fixtures::session("a") };
+        let mut both = vec![plain, working];
+        sort_sessions(&mut both);
+        assert_eq!(both[0].key, "k");
+        // A helper nobody else would see is seen for as long.
+        assert!(!Session { headless: true, ..both.remove(0) }.unattended());
+        // Its turn over, seen or not, it waits on you; what you send it takes it up.
+        assert_eq!(laid(Status::Idle, NOW - HOUR, &page).status, Status::Unread);
+        let answered = laid(Status::Working, NOW, &page);
+        assert!(answered.paged.is_none() && answered.raised.is_none() && !answered.paged_midturn());
+        assert!(laid(Status::Unread, NOW - HOUR, &Raise { lowered: Some(NOW), ..page }).paged.is_none(), "back in line");
+    }
+
+    #[test]
+    fn answering_what_a_session_that_paged_you_waits_on_takes_its_page_up() {
+        let s = |status: Status, paged: Option<i64>| Session { status, paged: paged.map(|at| Raised { at, kind: RaisedAs::Paged, ..Default::default() }), ..crate::fixtures::session("k") };
+        assert!(page_answered(&s(Status::Needs, Some(5)), &s(Status::Working, Some(5))));
+        // Still waiting, never waiting, a reply that asks, or a page it sent once it went on.
+        assert!(!page_answered(&s(Status::Needs, Some(5)), &s(Status::Needs, Some(5))));
+        assert!(!page_answered(&s(Status::Working, Some(5)), &s(Status::Working, Some(5))));
+        assert!(!page_answered(&Session { asks: true, ..s(Status::Needs, Some(5)) }, &s(Status::Working, Some(5))));
+        assert!(!page_answered(&s(Status::Needs, None), &s(Status::Working, Some(9))) && !page_answered(&s(Status::Needs, Some(5)), &s(Status::Working, Some(9))));
+        assert!(!page_answered(&s(Status::Needs, None), &s(Status::Working, None)));
+    }
+
+    #[test]
+    fn urgent_stays_through_replies_and_brings_nothing_back_you_have_seen() {
+        let urgent = ahead(RaisedAs::Urgent, NOW - HOUR, true);
+        for status in [Status::Working, Status::Needs, Status::Unread, Status::Idle, Status::Stopped] {
+            // Prompted since it was marked, and marked seen since: it's still urgent, as it stood.
+            let mut s = Session { status, status_since: Some(NOW - 10), last_prompt_at: NOW, ..crate::fixtures::session("k") };
+            apply_raise(&mut s, &[&urgent]);
+            assert_eq!((s.status, s.status_since), (status, Some(NOW - 10)));
+            assert!(s.urgent.is_some() && s.raised == s.urgent && s.paged.is_none(), "{status:?}");
+        }
+        let mut archived = Session { archived: true, ..crate::fixtures::session("k") };
+        apply_raise(&mut archived, &[&urgent]);
+        assert!(archived.urgent.is_none());
+    }
+
+    #[test]
+    fn urgent_ends_when_the_work_does_or_nobody_says_it_again() {
+        use crate::model::Finished;
+        let s = |status: Status| Session { status, turn_ended: Some(NOW), ..crate::fixtures::session("k") };
+        let its = |ago: i64| ahead(RaisedAs::Urgent, NOW - ago, true);
+        let yours = |ago: i64| ahead(RaisedAs::Urgent, NOW - ago, false);
+        assert!(!urgency_over(&s(Status::Working), &its(HOUR), NOW));
+        // Its work finished, by a turn since: over, whoever said so. One marked after that turn is
+        // for what comes next.
+        let done = Session { finished: Some(Finished::default()), ..s(Status::Unread) };
+        assert!(urgency_over(&done, &its(HOUR), NOW) && urgency_over(&done, &yours(HOUR), NOW));
+        assert!(!urgency_over(&done, &yours(-1), NOW));
+        assert!(urgency_over(&Session { archived: true, ..s(Status::Idle) }, &yours(1), NOW));
+        // Nobody ended it: an agent's lapses in a day, but not from under you while it waits.
+        assert!(urgency_over(&s(Status::Working), &its(URGENT_MS), NOW) && urgency_over(&s(Status::Idle), &its(URGENT_MS), NOW));
+        for waits in [Status::Needs, Status::Error, Status::Unread] {
+            assert!(!urgency_over(&s(waits), &its(9 * URGENT_MS), NOW));
+        }
+        assert!(!urgency_over(&s(Status::Idle), &yours(9 * URGENT_MS), NOW), "yours is yours to clear");
+    }
+
+    #[test]
+    fn your_clearing_urgent_holds_for_a_day_whatever_is_sent() {
+        let s = Session { status: Status::Working, last_prompt_at: NOW, status_since: Some(NOW), ..crate::fixtures::session("k") };
+        let cleared = Raise { lowered: Some(NOW - HOUR), ..ahead(RaisedAs::Urgent, NOW - 2 * HOUR, true) };
+        assert!(urgent_refused(&s, &[&cleared], true, NOW).is_some_and(|w| w.contains("cleared")));
+        assert!(!urgency_over(&s, &cleared, NOW), "kept while it holds");
+        assert_eq!(urgent_refused(&s, &[&cleared], true, NOW + URGENT_MS), None);
+        assert!(urgency_over(&s, &cleared, NOW + URGENT_MS));
+        // Yours is yours to undo; its own is its to say again, and to end.
+        let yours = ahead(RaisedAs::Urgent, NOW, false);
+        assert!(urgent_refused(&s, &[&yours], true, NOW).is_some() && urgent_refused(&s, &[&yours], false, NOW).is_some());
+        let its = ahead(RaisedAs::Urgent, NOW, true);
+        assert!(urgent_refused(&s, &[&its], true, NOW).is_none() && urgent_refused(&s, &[&its], false, NOW).is_none());
+        // Moved to the top by you, it may still say so.
+        assert_eq!(urgent_refused(&s, &[&ahead(RaisedAs::Move, NOW, false)], true, NOW), None);
+    }
+
+    #[test]
+    fn a_helper_goes_by_the_urgency_of_the_work_it_helps_with() {
+        use crate::model::Helper;
+        let helper = |key: &str, of: &str, yours: bool| Session { helper: Some(Helper { parent: Some(of.into()), yours, ..Default::default() }), ..crate::fixtures::session(key) };
+        let mut boss = Session { title: "Fix the checkout".into(), ..crate::fixtures::session("boss") };
+        apply_raise(&mut boss, &[&ahead(RaisedAs::Urgent, NOW, true)]);
+        let moved = Session { raised: Some(Raised { at: NOW, ..Default::default() }), ..helper("moved", "boss", false) };
+        let mut all = vec![helper("deep", "near", false), helper("near", "boss", false), helper("yours", "boss", true), helper("other", "none", false), helper("a", "b", false), helper("b", "a", false), moved, boss];
+        share_urgency(&mut all);
+        let of = |key: &str| all.iter().find(|s| s.key == key).unwrap();
+        for key in ["near", "deep"] {
+            let u = of(key).urgent.as_ref().unwrap_or_else(|| panic!("{key}"));
+            assert_eq!((u.by.as_deref(), u.by_title.as_deref(), u.note.as_deref()), (Some("boss"), Some("Fix the checkout"), None), "whose, and not why");
+            assert_eq!(of(key).raised, of(key).urgent);
+        }
+        assert!(of("yours").urgent.is_none() && of("other").urgent.is_none() && of("a").urgent.is_none());
+        assert!(of("moved").urgent.is_some() && of("moved").raised.as_ref().is_some_and(|r| r.kind == RaisedAs::Move), "your own move still leads");
+        assert!(of("boss").urgent.as_ref().is_some_and(|u| u.by.is_none() && u.note.is_some()));
+        // It can't say so of itself.
+        assert!(urgent_refused(of("near"), &[], true, NOW).is_some_and(|w| w.contains("report to it")));
+        assert_eq!(urgent_refused(of("yours"), &[], true, NOW), None, "one you talk to is on work of yours");
     }
 
     #[test]
@@ -1771,7 +2032,7 @@ mod tests {
         assert_eq!((s.status, s.aside, s.excerpt.as_deref()), (Status::Needs, Some(set), Some("Asking on the side · Are we restoring for real?")));
         assert!(s.held_back());
         assert_eq!(lane_waiting_since(std::slice::from_ref(&s)), None);
-        assert!(raise_refused(&s, None, true).is_some());
+        assert!(raise_refused(&s, &[], true).is_some());
 
         // Once it has answered, or nothing answers any more, or you closed it as it answered, it
         // needs you again as it did.

@@ -15,6 +15,7 @@ import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snooze
 import { asQueued, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
 import { itemSection, sectionOf, todoItem, type TodoItem, type TodoSectionId } from './todos';
 import { prFlag } from './prStatus';
+import { pagedMidturn } from './raised';
 import { newWorkIn, takesNewWork } from './reusable';
 import type { Codec } from './stored';
 import type { Attachment, BarTodo, Board, DeviceFound, DeviceView, FolderLook, Lane, PrItem, PrState, RoutePick, Session, TextHit, Todo } from './types';
@@ -58,7 +59,7 @@ export function projectShownIn(project: string): string {
 export type RowGroup = 'handoff' | 'suggested' | 'skills' | 'mention' | 'bots' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
 
 /** What the panel's list calls each group of rows, over them. */
-export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Default bot', suggested: 'Suggested', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'Moved to top', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
+export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Default bot', suggested: 'Suggested', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'First in line', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
 
 /** Where a session goes in the empty panel's list by its status, as on the floating bar: errors
  *  wait on you like questions do. A helper or a headless run waits there only while it needs
@@ -69,7 +70,7 @@ function groupOf(s: Session): 'needs' | 'unread' | 'working' | null {
   // Set aside, its side conversation is at work for it: it's back once that's done. Waiting for
   // Jev's read of its reply, or on active reporting helpers, it's with working meanwhile.
   if (setAside(s) || readingReply(s) || waitingOnHelpers(s)) return 'working';
-  if (s.status === 'needs' || s.status === 'error') return 'needs';
+  if (pagedMidturn(s) || s.status === 'needs' || s.status === 'error') return 'needs';
   if (s.status === 'unread' || s.status === 'working') return s.status;
   return null;
 }
@@ -204,8 +205,8 @@ export function queueReads(board: Pick<Board, 'queue'>): Reads<QueueRow> {
  *  reviews of a repo that puts them first ahead of them all, under a heading of their own; with
  *  none of those, the ones working, the longest running first.
  *  Snoozed ones are left out until their time (`groupOf`), so a recent one is in `recentRows`.
- *  The ones moved to the top come first whatever they wait as (lanes.ts `byRaise`), under a
- *  heading of their own: under their statuses' they'd split those groups, a Needs you and a
+ *  The ones moved to the top, that paged you and on urgent work come first whatever they wait as
+ *  (lanes.ts `byRaise`), under a heading of their own: under their statuses' they'd split those groups, a Needs you and a
  *  Your turn above the Needs you and Your turn of the rest.
  *  `counts` has every group's full size, for the headings. */
 export function attentionRows(board: Board, project: string, limit = MAX_ROWS): { rows: QueueRow[]; counts: Record<'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working', number> } {

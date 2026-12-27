@@ -11,7 +11,7 @@ import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, foldWords, helperLine, isDone, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
+import { branchLabel, foldWords, helperLine, isDone, listedStatus, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -20,13 +20,14 @@ import { untilWords } from '../snooze';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { GroupBot, RepoName } from '../groups';
 import type { SaidLine } from '../quick';
-import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Raised, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
+import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
 import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
 import type { DragProps } from './useRowDrag';
 import { DoneAfterChip, FlagChip, InsightChips, LooksFinished } from './InsightBits';
 import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
 import { useHoverCard } from './HoverCard';
+import { AheadChips } from './RaisedChips';
 import { RowEnd } from './RowEnd';
 import { useRowPrs } from './SessionPrs';
 import { PreviewChip } from './PreviewBits';
@@ -374,6 +375,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
         {device}
         <span className="ca-chips ca-lane-lead ca-agentrow-chips">
           {where}
+          <AheadChips of={s} now={now} brief />
           <HostAppChip app={s.hostApp} />
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
           <StartedByChip bot={startedBy} onShow={onShowBot} />
@@ -381,7 +383,6 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
           <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
-          <RaisedChip raised={s.raised} />
           <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
           <DoneChip s={s} now={now} />
           {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
@@ -521,19 +522,6 @@ export function DoneChip({ s, now }: { s: Pick<Session, 'done' | 'archived'>; no
     <Chip className="ca-donechip" title={title}>
       <Icon name="hourglass" size={12} />
       {within ? untilShort(until, now) : 'Kept'}
-    </Chip>
-  );
-}
-
-/** A move to the top's chip: every queue goes to the session first, and its tooltip says who
- *  moved it there, why, and until when. */
-export function RaisedChip({ raised }: { raised: Raised | undefined }) {
-  if (!raised) return null;
-  const why = raised.note ? `: ${raised.note.replace(/\.$/, '')}` : '';
-  return (
-    <Chip className="ca-raisedchip" title={`Moved to the top${raisedBy(raised)}${why}. It’s first in every queue until you send it something or see its finished turn`}>
-      <Icon name="arrow-up" size={12} />
-      Top
     </Chip>
   );
 }

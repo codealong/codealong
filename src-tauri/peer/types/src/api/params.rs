@@ -659,6 +659,14 @@ pub struct Raise {
     pub note: Option<String>,
 }
 
+/// `session-urgent`: their work is urgent, or no longer, by your word.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Urgent {
+    pub keys: Vec<String>,
+    pub urgent: bool,
+}
+
 /// `session-pin`: pinned, or unpinned.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

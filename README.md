@@ -221,7 +221,8 @@ allowance goes unused. More in
   unless allowed.
 - **Paging your phone.** Let selected sessions, bots or schedules page your phone through
   Pushover or Bark (`codealong session page me`) when a build fails or something needs you, or
-  have it notified each time a session asks you something.
+  have it notified each time a session asks you something. One that paged you goes to the top of what
+  waits on you, and one can mark its work urgent to go ahead of the rest (`codealong session urgent me`).
 - **Boundaries.** Keep a set of accounts' sessions' words inside their boundary (optionally
   requiring commercial plans), with their own decision model and emblem drawing: Codealong asks
   you before a read or a message crosses out.

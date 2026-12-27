@@ -76,6 +76,17 @@ pub(super) struct SessionRow {
     /// not when only the read of that reply does. Left out while it isn't.
     #[serde(skip_serializing_if = "Option::is_none")]
     finished: Option<crate::model::Finished>,
+    /// It's ahead of the rest of what waits on its user, for the strongest of: moved to the top
+    /// (`session raise`, or by them), having paged them (`kind: paged`) or its work being urgent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raised: Option<crate::model::Raised>,
+    /// It paged its user, and they haven't taken it up since; `went` says how the page went.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paged: Option<crate::model::Raised>,
+    /// Its work is urgent, by its own agent's word (`session urgent me`) or its user's; on a
+    /// helper, as the work it helps with is, whose session `by` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    urgent: Option<crate::model::Raised>,
     /// What it helps, when it's a helper (`start --helper`, or an automatic review): `parent`,
     /// the session whose agent started it, or `pr`, the PR it reviews. Its turns are for that
     /// agent, not its user.
@@ -122,6 +133,9 @@ pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRo
         suggestions: s.suggestions.clone(),
         insight: s.insight.clone(),
         finished: s.finished.clone(),
+        raised: s.raised.clone(),
+        paged: s.paged.clone(),
+        urgent: s.urgent.clone(),
         helper: s.helper.clone(),
         headless: s.headless,
         said: None,
@@ -212,7 +226,7 @@ impl Wanted {
             && self.me.as_deref() != Some(s.key.as_str())
             && f.account.as_deref().map_or(true, |a| a == s.account)
             && self.status.map_or(true, |st| st == s.status)
-            && (!f.waiting || (matches!(s.status, Status::Needs | Status::Error | Status::Unread) && !s.held_back()))
+            && (!f.waiting || crate::changes::waits_on_user(s))
             && (!f.finished || s.finished.is_some())
             && f.project.as_deref().map_or(true, |p| p.eq_ignore_ascii_case(&lane.project))
             && self.worktree.as_deref().map_or(true, |w| w == lane.id)
@@ -837,6 +851,24 @@ pub(super) fn session_raise(c: &mut Client, a: RaiseArgs, json: bool) -> Result<
     let params = params::Raise { keys: vec![own], raised: !a.lower, agent: true, by: me.clone(), by_title, note: a.note };
     c.act(api::SESSION_RAISE, &key, params, me)?;
     let said = if a.lower { "Moved back to its place." } else { "Moved to the top of what waits on your user, after any they moved there themselves, until they send it something or see its finished turn." };
+    let out = ActOut { session: key, said: Some(said.to_string()), copy: None };
+    if json {
+        return print_json(&out);
+    }
+    println!("{said}");
+    Ok(())
+}
+
+/// `session urgent`: asked as the session running the command, which may mark only its own work
+/// (actions.rs `agent_urgent`), through the app, which keeps the mark as it keeps a move.
+pub(super) fn session_urgent(c: &mut Client, a: UrgentArgs, json: bool) -> Result<()> {
+    if c.app.is_none() {
+        bail!("Marking work urgent needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the mark, and its windows go by it.");
+    }
+    let key = resolve_session(c, &a.key)?;
+    let me = find_me(c)?.0;
+    c.act(actions::AGENT_URGENT, &key, params::AgentUrgent { urgent: !a.off, note: a.note }, me)?;
+    let said = if a.off { "No longer urgent." } else { "Marked urgent: each time you wait on your user, their queue goes to you ahead of the rest. Say `codealong session urgent me --off` once it isn't." };
     let out = ActOut { session: key, said: Some(said.to_string()), copy: None };
     if json {
         return print_json(&out);

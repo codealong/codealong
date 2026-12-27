@@ -5,6 +5,7 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { plain, type Group, type WaitCounts } from '../bar';
 import { dueWords } from '../due';
 import { ago } from '../format';
+import { pagedWords, urgentWords } from '../raised';
 import { hearingSays } from '../said';
 import { snoozedWords } from '../snooze';
 import type { BarItem, BarListening, BarRecent, BarReview, BarSnoozed, BarTodo, Status } from '../types';
@@ -25,7 +26,7 @@ function tone(status: Status): string {
 function sessionLabel(i: BarItem, now: number, place: PlaceWords): string {
   const device = i.device ? `On ${i.device.name} · ` : '';
   const where = `${STATUS_WORD[i.status]} · ${device}${place(i.project, i.callsign)} · ${i.account}`;
-  return [i.title, where, i.detail ? plain(i.detail, now) : ''].filter(Boolean).join('. ');
+  return [i.title, i.paged && pagedWords(i.paged, now), i.urgent && urgentWords(i.urgent), where, i.detail ? plain(i.detail, now) : ''].filter(Boolean).join('. ');
 }
 
 export interface SessionPillProps {
@@ -53,7 +54,7 @@ export function SessionPill({ item, now, peeked, told, onOpen, onMenu, onHover, 
   return (
     <button
       type="button"
-      className={cx('ca-hud-pill', tone(item.status), peeked && 'is-peeked', dragged && 'is-dragged')}
+      className={cx('ca-hud-pill', tone(item.status), item.paged ? 'is-paged' : item.urgent && 'is-urgent', peeked && 'is-peeked', dragged && 'is-dragged')}
       aria-label={measure ? undefined : sessionLabel(item, now, place)}
       title={told && !measure && !peeked ? sessionLabel(item, now, place) : undefined}
       aria-pressed={measure ? undefined : peeked}
@@ -79,6 +80,7 @@ export function SessionPill({ item, now, peeked, told, onOpen, onMenu, onHover, 
     >
       <StatusGlyph status={item.status} waiting={item.waiting} title="" />
       <SessionEmblem emblem={item.emblem} of={item.key} size={14} />
+      {(item.paged || item.urgent) && <Icon name={item.paged ? 'bell-ringing' : 'urgent'} size={12} />}
       <span>{item.title}</span>
       {item.device && <i className={`ca-labeldot is-${item.device.color}`} aria-hidden="true" />}
     </button>
