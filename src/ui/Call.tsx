@@ -1,22 +1,26 @@
 // The call window's page (call.rs has its window; src/call.ts the microphone and the voice): a card
-// with who you're on with, where they are with it, what's said as captions, Mute and End. People read “Talk” for a call everywhere. The
-// first time, it says where what you say goes before anything is heard, and waits for your OK; a
-// call is made only from here. It closes by itself a moment after the call ends, unless there's a
-// reason to read.
+// with who you're on with, where they are with it, what's said as captions, Mute and End; with your
+// queue, the one it's on and what it's about to do (CallActs.tsx). People read “Talk” for a call
+// everywhere. The first time, it says where what you say goes before anything is heard, and waits for
+// your OK; a call is made only from here. It closes by itself a moment after the call ends, unless
+// there's a reason to read.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callAsked, callPlan, closeCall, onCall, onCallOpen } from '../api';
 import { callSays, endedSays, placeCall, type OnCall } from '../call';
 import { clock } from '../listening';
+import { isQueueTalk } from '../queueTalk';
 import { errorText } from '../report';
 import { flag, readStored, writeStored } from '../stored';
-import type { CallNow, CallPlan } from '../types';
+import type { CallNow, CallPlan, CallQueue } from '../types';
+import { CallActs } from './CallActs';
 import { Button, cx, Icon, SessionEmblem } from './primitives';
 import { useNow } from './useNow';
 
 /** You've been told what of a call goes where, and went on. By where it goes, so another provider's
- *  is told too. Up to 0.63.0 it was `callTold`, said before what was said earlier went as well. */
-const toldKey = (goesTo: string) => `codealong.callToldAll.${goesTo}`;
+ *  is told too; and by itself for a talk with your queue, which more goes of. Up to 0.63.0 it was
+ *  `callTold`, said before what was said earlier went as well. */
+const toldKey = (plan: CallPlan) => `codealong.${isQueueTalk(plan) ? 'callToldQueue' : 'callToldAll'}.${plan.audioGoesTo}`;
 
 /** How long a call that you ended stays up. */
 const CLOSES_MS = 900;
@@ -34,8 +38,21 @@ function Face({ plan }: { plan: CallPlan | null }) {
   const drawn = !!(plan?.face?.picture || plan?.face?.emoji);
   return (
     <span className={cx('ca-live-face', !drawn && 'is-plain')} aria-hidden="true">
-      {plan && drawn ? <SessionEmblem emblem={plan.face ?? undefined} of={plan.with} size={26} /> : <Icon name={plan?.bot ? 'robot' : 'waveform'} size={18} />}
+      {plan && drawn ? <SessionEmblem emblem={plan.face ?? undefined} of={plan.with} size={26} /> : <Icon name={plan?.bot ? 'robot' : plan && isQueueTalk(plan) ? 'inbox' : 'waveform'} size={18} />}
     </span>
+  );
+}
+
+/** Which of what waits the talk is on, and how much is left of it. */
+function On({ queue }: { queue: CallQueue }) {
+  const left = queue.left === 0 ? 'Nothing left' : `${queue.left} left`;
+  return (
+    <div className="ca-call-on">
+      <span className="ca-call-at" title={queue.title || undefined}>
+        {queue.title || 'Your queue'}
+      </span>
+      <span className="ca-call-left">{left}</span>
+    </div>
   );
 }
 
@@ -101,7 +118,7 @@ function useCall() {
       callPlan(who).then(
         (plan) => {
           if (stale()) return;
-          if (readStored(toldKey(plan.audioGoesTo), flag, false)) dial(plan);
+          if (readStored(toldKey(plan), flag, false)) dial(plan);
           else setShows({ is: 'asks', plan });
         },
         (e: unknown) => !stale() && over(null, errorText(e)),
@@ -172,9 +189,10 @@ export function Call() {
         </div>
         {shows.is === 'on' && <Clock since={shows.call.startedAt} />}
       </header>
+      {shows.is === 'on' && shows.call.queue && <On queue={shows.call.queue} />}
       {shows.is === 'asks' ? (
         <p className="ca-call-words">
-          What you say goes to {shows.plan.audioGoesTo}’s voice, as do recent messages here and the replies it reads out. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
+          What you say goes to {shows.plan.audioGoesTo}’s voice, as do {isQueueTalk(shows.plan) ? 'the names of all that waits on you and what your agents last said there' : 'recent messages here and the replies it reads out'}. It uses {shows.plan.account}’s plan while you’re connected, quiet or not. Codealong keeps no audio.
         </p>
       ) : shows.is === 'over' ? (
         <p className="ca-call-words" role="status">
@@ -183,7 +201,7 @@ export function Call() {
       ) : (
         <div className="ca-live-window">
           <ol className="ca-live-lines" aria-live="off">
-            {shows.is === 'on' && shows.call.lines.length === 0 && <li className="ca-live-line is-aside">Say what you want done, or ask how it’s going.</li>}
+            {shows.is === 'on' && shows.call.lines.length === 0 && <li className="ca-live-line is-aside">{shows.call.queue ? 'Say next, or what to do with the one it’s on.' : 'Say what you want done, or ask how it’s going.'}</li>}
             {shows.is === 'on' && shows.call.lines.map((l, i) => (
               <li key={i} className={cx('ca-live-line', l.mine && 'is-you', l.saying && 'is-live')}>
                 {l.text}
@@ -192,6 +210,7 @@ export function Call() {
           </ol>
         </div>
       )}
+      {shows.is === 'on' && <CallActs call={shows.call} />}
       <div className="ca-call-controls">
         {shows.is === 'asks' ? (
           <>
@@ -202,7 +221,7 @@ export function Call() {
               variant="primary"
               icon="waveform"
               onClick={() => {
-                writeStored(toldKey(shows.plan.audioGoesTo), flag, true);
+                writeStored(toldKey(shows.plan), flag, true);
                 dial(shows.plan);
               }}
             >

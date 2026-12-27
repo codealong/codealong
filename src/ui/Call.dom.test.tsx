@@ -70,6 +70,30 @@ describe('the call window', () => {
     expect(place).not.toHaveBeenCalled();
   });
 
+  it('tells you apart what goes there of your queue, which is more', async () => {
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
+    engine.answer('call_plan', () => ({ ...plan, with: 'queue', name: 'Your queue', bot: false }));
+    await up();
+    expect(text()).toContain('as do the names of all that waits on you');
+    expect(place).not.toHaveBeenCalled();
+    await press('Talk');
+    expect(place.mock.calls[0][0]).toBe('queue');
+  });
+
+  it('shows what a talk with your queue is about to do, to stop or have done now', async () => {
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
+    engine.answer('call_queue', () => null);
+    await up();
+    const act1 = { id: 'a1', label: 'Merge #409, Retry webhooks once', key: 'k', forMs: 8000, leftMs: 8000, held: false, at: Date.now() };
+    await act(async () => engine.emit('call', call({ queue: { at: 'k', title: 'Retry webhooks once', left: 1, dealt: 0, acts: [act1], asked: [], open: false } })));
+    expect(text()).toContain('1 left');
+    expect(text()).toContain('Merge #409, Retry webhooks once');
+    await press('Cancel: Merge #409, Retry webhooks once');
+    await press('Now');
+    const none = { cancel: null, now: null, show: null };
+    expect(engine.sent('call_queue')).toEqual([{ ask: { ...none, call: 'c1', cancel: 'a1' } }, { ask: { ...none, call: 'c1', now: 'a1' } }]);
+  });
+
   it('puts itself away with nothing heard when you say not now', async () => {
     await up();
     await press('Not now');

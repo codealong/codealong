@@ -1,0 +1,76 @@
+/* What a talk with your queue is about to do (CallActs.tsx): a line each, its Cancel filling from the
+   left as its time runs out. */
+
+.ca-callacts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ca-callact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-callact-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-callact-cancel {
+  position: relative;
+  flex: none;
+  min-width: 84px;
+  height: 26px;
+  overflow: hidden;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--attn-solid);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  cursor: pointer;
+}
+.ca-callact-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--attn-tint);
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: ca-callact-fill var(--act-for) linear var(--act-gone) both;
+}
+.ca-callact-cancel.is-held .ca-callact-fill {
+  animation-play-state: paused;
+}
+.ca-callact-word {
+  position: relative;
+}
+.ca-callact-cancel:hover .ca-callact-fill {
+  background: color-mix(in srgb, var(--attn-solid) 28%, var(--attn-tint));
+}
+@keyframes ca-callact-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* On the Queue page, over the list's foot; in the call window, between its captions and buttons. */
+.ca-queue > .ca-callacts {
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.ca-call > .ca-callacts {
+  padding: 0 var(--space-4);
+}

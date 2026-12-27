@@ -2,22 +2,27 @@
 // beside the one you're on. What waits is Sessions', PRs' and Todo's apart; here it's in the order
 // every window works through it (`[queue]`), each row saying what it wants of you, and a reply
 // another session suggested a click away. The one shown is a card, as in the waiting window, and
-// goes on to the next as it's dealt with (WaitingWork.tsx, whose list this is). With nothing
-// waiting it lists the sessions at work. What's listed and counted is queueView.ts's.
+// goes on to the next as it's dealt with (WaitingWork.tsx, whose list this is). Talk goes through it
+// out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it lists the
+// sessions at work. What's listed and counted is queueView.ts's.
 
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
-import type { Reveal } from '../api';
+import { openCall, type Reveal } from '../api';
 import { dueWords } from '../due';
 import { ago } from '../format';
 import { sessionWhy } from '../lanes';
+import { useVoice } from '../listening';
 import type { View } from '../mainViews';
-import { bare } from '../platform';
+import { bare, platform } from '../platform';
+import { queueWith, useFollowTalk, useQueueTalk } from '../queueTalk';
+import { errorText } from '../report';
 import { queueFoot, queueListed, queueSections, quickReply } from '../queueView';
 import { reviewSince, statusTime, type WindowRow } from '../quick';
 import type { Board, DevicesView, Lane } from '../types';
+import { CallActs } from './CallActs';
 import { DeviceBadge } from './DeviceBadge';
 import { ListBar, ListTitle } from './ListBar';
-import { Icon, Row, SectionHeader, SessionEmblem, SessionGlyph } from './primitives';
+import { Button, cx, Icon, Row, SectionHeader, SessionEmblem, SessionGlyph } from './primitives';
 import { PrGlyph } from './PrsView';
 import { ProjectPrefix, ProjectTag } from './ProjectSaid';
 import { prWhy } from './QuickRows';
@@ -72,6 +77,15 @@ const domIdOf = (key: string) => `ca-queue-${key}`;
 function QueueList({ q, project, loading, setView }: { q: WaitingList; project: string; loading: boolean; setView: (view: View) => void }) {
   const { board, shown } = q;
   const { waiting, rows } = board ? queueListed(board, project) : { waiting: 0, rows: [] };
+  const voice = useVoice();
+  const talk = useQueueTalk();
+  // The talk and the page are on one row, whichever moved.
+  useFollowTalk(
+    talk,
+    rows.map((r) => r.key),
+    shown,
+    (key) => q.show(key, true),
+  );
   // However it came to be shown: from the list, or from the card, going on to the next.
   useEffect(() => {
     if (shown) document.getElementById(domIdOf(shown))?.scrollIntoView({ block: 'nearest' });
@@ -94,6 +108,11 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
     <main className="ca-board ca-queue" aria-label="Queue">
       <ListBar>
         <ListTitle count={waiting}>Queue</ListTitle>
+        {voice.on && platform() === 'mac' && (
+          <Button size="sm" icon="waveform" className={cx('ca-queue-talk', talk && 'is-on')} title={talk ? 'You’re talking with your queue: shows its window' : 'Talk through your queue out loud, hands free: it says what waits, and does what you say'} onClick={() => void openCall(talk?.with ?? queueWith(project)).catch((e: unknown) => q.say(errorText(e)))}>
+            {talk ? 'Talking' : 'Talk'}
+          </Button>
+        )}
       </ListBar>
       <div className="ca-board-body">
         {loading || !board ? (
@@ -106,7 +125,7 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
                 <SectionHeader label={s.label} count={s.rows.length} />
                 <div className="ca-bay-lanes">
                   {s.rows.map((r) => (
-                    <QueueRow key={r.key} r={r} q={q} selected={r.key === shown} />
+                    <QueueRow key={r.key} r={r} q={q} selected={r.key === shown} talking={r.key === talk?.queue?.at} />
                   ))}
                 </div>
               </section>
@@ -114,6 +133,7 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
           </div>
         )}
       </div>
+      {talk && <CallActs call={talk} onFailed={q.say} />}
       {board && !loading && <Foot board={board} project={project} now={q.now} setView={setView} />}
     </main>
   );
@@ -161,11 +181,11 @@ function saidOf(r: WindowRow, now: number): Said {
   };
 }
 
-function QueueRow({ r, q, selected }: { r: WindowRow; q: WaitingList; selected: boolean }) {
+function QueueRow({ r, q, selected, talking }: { r: WindowRow; q: WaitingList; selected: boolean; talking: boolean }) {
   const said = saidOf(r, q.now);
   const reply = r.kind === 'session' ? quickReply(r.session) : null;
   return (
-    <Row id={domIdOf(r.key)} selected={selected} className="ca-lane is-item ca-queuerow" onSelect={() => q.show(r.key)} onMenu={() => q.menu(r)}>
+    <Row id={domIdOf(r.key)} selected={selected} className={cx('ca-lane is-item ca-queuerow', talking && 'is-talking')} onSelect={() => q.show(r.key)} onMenu={() => q.menu(r)}>
       <span className="ca-seg ca-seg-glyph">{said.glyph}</span>
       <span className="ca-seg ca-seg-main">
         <span className="ca-lane-line1 ca-queuerow-title">

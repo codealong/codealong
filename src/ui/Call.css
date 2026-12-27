@@ -1,4 +1,5 @@
-/* The call window's card (Call.tsx), its window clear for 12px around it (call.rs `SIZE`): a listening's
+/* The call window's card (Call.tsx), its window clear for 12px around it (call.rs `SIZE`, and taller
+   for a talk with your queue, which the card fills): a listening's
    strip over a session's box is drawn as a call (Listening.css `.ca-live`), so its head, captions
    and buttons are that strip's. */
 
@@ -10,9 +11,9 @@ html.is-call body {
 .ca-call {
   position: fixed;
   top: 12px;
+  bottom: 12px;
   left: 12px;
   width: 320px;
-  height: 200px;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -52,6 +53,27 @@ html.is-call body {
 /* As specific as the strip's rule for its latest settled line (Listening.css), which it follows. */
 .ca-call .ca-live-lines .ca-live-line.is-you {
   color: var(--unread);
+}
+/* Which of your queue it's on, and how many are left. */
+.ca-call-on {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+}
+.ca-call-at {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-meta-strong);
+}
+.ca-call-left {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
 }
 .ca-call-words {
   flex: 1;

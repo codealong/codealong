@@ -1,6 +1,6 @@
 //! The window a call is made from (the engine's call.rs, Call.tsx): a small card that floats over
 //! every other app for as long as you're talking, with who you're on with, what's said as
-//! captions, Mute and Hang up. It has the microphone and plays the voice, over WebRTC between its
+//! captions, Mute and End. It has the microphone and plays the voice, over WebRTC between its
 //! page and the voice's provider, so it's a window of its own: a call goes on while the board's
 //! windows close, reload or show something else, and what's being heard is never out of sight.
 //!
@@ -25,6 +25,8 @@ use crate::panel;
 pub const LABEL: &str = "call";
 /// The card, 320 by 200, and 12 points around it for its shadow (Call.css `.ca-call`).
 const SIZE: (f64, f64) = (344.0, 224.0);
+/// How much taller it is for a talk with your queue, which says what it's about to do.
+const QUEUE_MORE: f64 = 96.0;
 const PANEL: panel::Config = panel::Config { keys: panel::Keys::WhenAsked, level: panel::Level::Kept, spaces: panel::Spaces::Stationary, unconstrained: false, tooltips: true, steps: panel::Steps::Two };
 
 struct CallWindow {
@@ -58,6 +60,9 @@ pub fn open(app: &AppHandle, with: String) -> Result<()> {
             let _ = panel::make(&w, PANEL);
             put(&w, &state.place);
         }
+        if let Some(frame) = panel::frame(&w) {
+            panel::set_frame(&w, sized(frame, &with));
+        }
         panel::show(&w);
         // A page still loading reads who it's to as it comes up.
         let _ = handle.emit_to(LABEL, "call-open", with);
@@ -75,6 +80,12 @@ fn put(w: &WebviewWindow, place: &Place) {
     if let Some(screen) = panel::pointer().and_then(|p| screen_at(p, &screens)).or(screens.first().copied()) {
         panel::set_frame(w, corner(screen.visible));
     }
+}
+
+/// The window where it is, as tall as who it calls needs: its top stays.
+fn sized(at: Rect, with: &str) -> Rect {
+    let queue = with.split(':').next() == Some(codealong_peer::calls::QUEUE);
+    Rect::from_top_left(at.x, at.top(), SIZE.0, SIZE.1 + if queue { QUEUE_MORE } else { 0.0 })
 }
 
 /// The top right of a screen's usable part, its shadow's room taken off the gap.
@@ -115,5 +126,15 @@ mod tests {
         let screen = Rect { x: 0.0, y: 0.0, w: 1512.0, h: 944.0 };
         let r = corner(screen);
         assert_eq!((r.right(), r.top(), r.w, r.h), (1512.0 - EDGE, 944.0 - TOP_GAP, SIZE.0, SIZE.1));
+    }
+
+    #[test]
+    fn a_talk_with_the_queue_is_taller_from_the_same_top() {
+        let at = corner(Rect { x: 0.0, y: 0.0, w: 1512.0, h: 944.0 });
+        for with in ["queue", "queue:Northwind"] {
+            let r = sized(at, with);
+            assert_eq!((r.x, r.top(), r.w, r.h), (at.x, at.top(), at.w, at.h + QUEUE_MORE), "{with}");
+            assert_eq!(sized(r, "claude:claude:s1"), at, "and as it was for a session");
+        }
     }
 }
