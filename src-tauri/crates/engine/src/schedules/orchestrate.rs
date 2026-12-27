@@ -374,6 +374,15 @@ fn watched(s: &Session) -> bool {
     s.orchestrator.is_none() && !s.archived && s.visitor.is_none() && !s.headless && !s.listening && !s.helping()
 }
 
+/// Whether what a session waits on you for is a bot's own question to you (`codealong bot ask`, or
+/// its reply to you): it's put to you in the bot's conversation, with its choices, and only you
+/// answer it, so a look at it finds nothing to do (196 of one project's 860 looks in three weeks
+/// were for another bot's, 2026-12-26). A bot's call to allow, an error or a turn gone quiet is
+/// still found.
+fn own_ask(s: &Session) -> bool {
+    s.bot.is_some() && matches!(s.need(), Some(crate::model::Need::Reply | crate::model::Need::Question))
+}
+
 /// Whether an orchestrator looked too lately to run again now for what it found (`GAP_MS`): what
 /// it found stays unseen, and its first run after the gap takes it with whatever else came. Two
 /// agents in one linked worktree (`shared`) don't wait: they overwrite each other's work
@@ -385,7 +394,7 @@ pub fn resting(runs: &[RunRecord], found: &[Found], now: i64) -> bool {
 
 /// What an orchestrator finds on the board to look at now, each by an id of its own that a run
 /// notes as seen, so each is told once: a session of its own that waits on you (a call to allow, a
-/// question, an error), a PR its sessions worked on, or of yours, that waits on you (approved, sent
+/// question, an error; not a bot's own question, `own_ask`), a PR its sessions worked on, or of yours, that waits on you (approved, sent
 /// back, or with failing checks) where no session of its own is told of it (nudges.rs `tells`), a linked
 /// worktree two agents work in at once, and a teammate's shared session (`team`) that's plainly the
 /// same work as one of its own (sharing/overlaps.rs). A finished turn, and a PR opened, merged or closed, aren't
@@ -409,7 +418,7 @@ pub fn found(board: &Board, file: &File, s: &Schedule, team: &[TeamSessionSummar
         })
     };
     for lane in board.lanes.iter().filter(|l| l.device.is_none() && keeps(&l.project)) {
-        for x in lane.sessions.iter().filter(|x| watched(x) && !x.held_back()) {
+        for x in lane.sessions.iter().filter(|x| watched(x) && !x.held_back() && !own_ask(x)) {
             let what = match x.status {
                 Status::Needs => need_words(x),
                 Status::Error => "stopped with an error".to_string(),
@@ -619,6 +628,26 @@ mod tests {
         assert_eq!(ids(found(&board, &file, s, &[], NOW, &[])), vec![format!("waits:claude:claude:asks:{}", NOW - 1000), format!("waits:claude:claude:failed:{}", NOW - 2000)]);
         // What one says is in words, not the mark the windows count a live time up from.
         assert_eq!(found(&board, &file, s, &[], NOW, &[])[0].text, "No activity for 2h 11m");
+    }
+
+    #[test]
+    fn a_bots_own_question_isnt_found_but_its_errors_and_calls_to_allow_are() {
+        let file = File { schedules: vec![orch("web", Some("Web"))], ..File::default() };
+        let bots = |status: Status, excerpt: &str, asks: bool| {
+            let bot = Some(crate::model::SessionBot { id: "b-ops".into(), slug: "ops".into(), name: "Ops".into(), current: true, ..Default::default() });
+            let board = Board { lanes: vec![lane("Web", "/w", vec![Session { bot, asks, excerpt: Some(excerpt.into()), ..session("ops", status, NOW - 1000) }])], ..Board::default() };
+            found(&board, &file, &file.schedules[0], &[], NOW, &[]).into_iter().map(|f| f.title).collect::<Vec<_>>()
+        };
+        // Its open asks, laid over its session (board/overlays.rs `apply_bot_asks`), and a question
+        // its harness holds for you.
+        assert!(bots(Status::Needs, "Asks you · Which PR carries the deploy?", true).is_empty());
+        assert!(bots(Status::Needs, "Asks you · Which PR carries the deploy?", false).is_empty());
+        assert_eq!(bots(Status::Needs, "Bash: terraform plan", false), ["“ops” waits on you to allow something"]);
+        assert_eq!(bots(Status::Error, "API error", false), ["“ops” stopped with an error"]);
+        // A session of yours that asks the same is still told.
+        let mine = Session { asks: true, excerpt: Some("Asks you · Which PR carries the deploy?".into()), ..session("mine", Status::Needs, NOW - 1000) };
+        let board = Board { lanes: vec![lane("Web", "/w", vec![mine])], ..Board::default() };
+        assert_eq!(found(&board, &file, &file.schedules[0], &[], NOW, &[]).len(), 1);
     }
 
     #[test]
