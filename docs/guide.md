@@ -5467,7 +5467,9 @@ and use that server's key. Give just the server name and optional port, without 
 
 Codealong keeps the key and server together in the OS secret store. Setup and `--check`
 don't send the key anywhere, so only a page tests delivery. Bark gets one critical notification
-request with up to 30 seconds of ringing. Codealong can't stop that sound once sent.
+request with up to 30 seconds of ringing. Codealong can't stop that sound once sent. A page shows
+Bark's icon rather than Codealong's: Bark fetches an icon before it shows an alert, which could hold a
+page back.
 
 **Pushover for iPhone or Android**
 
@@ -5481,6 +5483,9 @@ request with up to 30 seconds of ringing. Codealong can't stop that sound once s
    and device together in the OS secret store. Run it again to replace them.
    Codealong checks the device before each page because [Pushover](https://pushover.net/api)
    can deliver to all your devices if a name becomes invalid.
+3. For Codealong's icon on its alerts, upload [it](https://www.codealong.com/icon-192.png) as that
+   application's icon on Pushover's site. Pushover shows the application's icon with each message, so
+   Codealong can't send one.
 
 **Who can page you**
 
@@ -5564,6 +5569,12 @@ under `[paging]` adds the session's title and its question, and `session_link` m
 session in Codealong for iPhone. Neither is sent for a session in a boundary, nor for a bot that
 has run or asked in one. When one can't be
 sent, a notice says why.
+
+Through Bark it has Codealong's icon, with Bark's as a small badge on it. The icon is sent as an
+address, so your phone fetches the picture from codealong.com, which Bark does once and then keeps;
+when it can't, the notification comes 10 to 30 seconds later with Bark's icon. iOS treats one with an
+icon of its own as a message, which by default isn't held for the Scheduled Summary. Through Pushover
+the icon is the one you gave its application (above).
 
 #### Suggested replies
 
