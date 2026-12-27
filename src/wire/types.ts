@@ -1393,8 +1393,9 @@ nudgeAbout?: NudgeAbout,
  */
 prStopped: { [key in string]: PrStopped }, 
 /**
- * The bot each open PR is with, by the PR's key as the board has it: the one that asks you
- * about it (engine bots/owner.rs). None for a PR that's no bot's.
+ * The bot each PR is with, by the PR's key as the board has it: the one that asks you about it
+ * (engine bots/owner.rs). None for a PR that's no bot's, as a merged one is unless it's handed
+ * over still.
  */
 prBots?: { [key in string]: PrBot }, 
 /**

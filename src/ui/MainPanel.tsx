@@ -50,8 +50,8 @@ import type { PrRowItem } from './PrsView';
 import type { SessionItem } from './SessionsView';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { BotPanel } from './BotFace';
-import { PrBotsShown } from './PrBot';
-import { botOf, botRowOf, isStandIn, sessionPanelPrs } from '../bots';
+import { PrBots } from './PrBot';
+import { botOf, isStandIn, sessionPanelPrs } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
@@ -376,14 +376,10 @@ export function MainPanel(props: MainPanelProps) {
   const prPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
     // One only a team's talk names is read from GitHub, and is a PR like any other then.
     onlyNamed(item.pr) ? <NamedPr key={item.pr.key} item={item} whole={(pr) => wholePrPanel(prRowOf(pr), max, back, true)} /> : wholePrPanel(item, max, back);
-  const showBotFromPanel = (id: string) => {
-    const row = board && botRowOf(id, board, now);
-    if (row) showSessionFromPanel(row.lane, row.session);
-  };
   const wholePrPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo, unlisted = false): ReactNode =>
     drilledPanel(item.key, `PR #${item.pr.number}`) ?? (
     <PeekOnHover.Provider value={peekFromPanel}>
-      <PrBotsShown of={board?.prBots} onShow={showBotFromPanel}>
+      <PrBots.Provider value={board?.prBots}>
         <PrInspector
           key={item.pr.key}
           item={item}
@@ -407,7 +403,7 @@ export function MainPanel(props: MainPanelProps) {
           queue={viewQueue}
           nowhere={nowhere}
         />
-      </PrBotsShown>
+      </PrBots.Provider>
     </PeekOnHover.Provider>
   );
   const inspector = (lane: Lane | null, back?: PanelBackTo) => peeking(

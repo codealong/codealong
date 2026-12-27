@@ -18,7 +18,7 @@ import { reorderGroup } from './groups';
 import { helpsAnAgent, listedStatus, listedUnder, sessionPrs } from './lanes';
 import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
-import type { Board, Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, Schedule, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
+import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, Schedule, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status, UnreadSchedule } from './types';
 import type { PrSessionsElsewhere } from './boardLists';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
@@ -196,13 +196,6 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
     if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
   }
   return out;
-}
-
-/** The row bot `id` has on `board` (`botRows`), for a panel to show it by: null for one that's gone,
- *  or whose worktree isn't on the board. */
-export function botRowOf(id: string, board: Pick<Board, 'bots' | 'lanes'>, now: number): SessionItem | null {
-  const rows = board.lanes.flatMap((lane) => lane.sessions.filter((s) => !s.visitor).map((session): SessionItem => ({ kind: 'agent', key: `${lane.id}::${session.key}`, lane, session })));
-  return botRows((board.bots ?? []).filter((b) => b.id === id), rows, board.lanes, now)[0] ?? null;
 }
 
 /** Archived bots have a row only, below the active bots. A search by name or handle finds

@@ -51,7 +51,7 @@ import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
-import { PrBotsShown } from './PrBot';
+import { PrBots } from './PrBot';
 import { PrsElsewhere } from './SessionPrs';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
 import { SessionsBar, SessionsView } from './SessionsView';
@@ -839,9 +839,7 @@ export function MainBoardList(p: MainBoardListProps) {
   return (
     <BoardPrs.Provider value={prsByUrl}>
       <PrsElsewhere.Provider value={prsElsewhere}>
-        <PrBotsShown of={board?.prBots} onShow={(id) => reveal.current({ kind: 'bot', id })}>
-          {list}
-        </PrBotsShown>
+        <PrBots.Provider value={board?.prBots}>{list}</PrBots.Provider>
       </PrsElsewhere.Provider>
     </BoardPrs.Provider>
   );

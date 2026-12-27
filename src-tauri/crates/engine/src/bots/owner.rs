@@ -81,7 +81,8 @@ pub(crate) fn handed_in(support: &Path) -> Vec<HandOver> {
     })
 }
 
-/// The bot each open PR of `board` is with (`Board::pr_bots`), once the board has its bots.
+/// The bot each PR of `board` is with (`Board::pr_bots`), once the board has its bots: one that has
+/// merged or closed is with a bot only while it's handed over (`of`).
 pub(crate) fn of_prs(board: &Board, handed: &[HandOver]) -> BTreeMap<String, PrBot> {
     let named = |id: &str| board.bots.iter().find(|i| i.bot.id == id).map(|i| i.bot.name.clone());
     let with = |o: Owner| PrBot {
@@ -92,8 +93,7 @@ pub(crate) fn of_prs(board: &Board, handed: &[HandOver]) -> BTreeMap<String, PrB
         hand_over: o.handed.map(|h| h.id.clone()),
         from: o.handed.and_then(|h| named(&h.from)),
     };
-    let open = board.prs.iter().filter(|p| p.state.is_open());
-    open.filter_map(|p| Some((p.key.clone(), with(of(board, handed, &p.key)?)))).collect()
+    board.prs.iter().filter_map(|p| Some((p.key.clone(), with(of(board, handed, &p.key)?)))).collect()
 }
 
 #[cfg(test)]
@@ -177,6 +177,10 @@ mod tests {
         // Merged, it's only whoever has the work on it now.
         let merged = with(&|b| b.prs[0].state = PrState::Merged);
         assert_eq!((whose(&merged, &[], PR), whose(&merged, &[handed("b-2", PR)], PR)), (None, Some(("b-2".into(), true))));
+        // The board says the same of it (`codealong pr show` reads that), till it's handed back.
+        let back = HandOver { state: State::Done, back: Some(Back::default()), ..handed("b-2", PR) };
+        assert_eq!(of_prs(&merged, &[handed("b-2", PR)]).get(PR).map(|b| b.slug.as_str()), Some("ops"));
+        assert!(of_prs(&merged, &[back]).is_empty());
         // An archived bot can't ask, so it keeps no other from it.
         let away = with(&|b| b.bots[1].bot.archived_at = Some(1));
         assert_eq!(whose(&away, &[handed("b-2", PR)], PR), Some(("b-1".into(), false)));
