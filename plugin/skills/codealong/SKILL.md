@@ -796,13 +796,14 @@ through a plugin of its own: Codealong can't tell who started those, so they sho
 user's sessions with nothing tying them to yours.
 
 - With `--helper --report`, use `--device <name>` for a linked machine or `--device auto` to let
-  Codealong choose by load and available accounts for a chat or `--new-worktree` in this repo.
-  Bots use the helper setting their user chose when `--device` is omitted. Work on local edits
-  stays here by default. Only committed work available there can be used in another machine's
-  checkout. Check the choice with `--dry-run`. Keep the full `@<short>:` key for `session wait`,
-  `session send` and `session done`. The helper keeps running if this machine disconnects.
-  On reconnect Codealong checks its latest turn. Check `sessions --devices` before retrying a
-  start whose answer was lost. Reply to a linked bot with `session send @<short>:bot:<slug>`.
+  Codealong choose by free disk, load and available accounts for a chat or `--new-worktree` in
+  this repo. Bots use the helper setting their user chose when `--device` is omitted. Work on
+  local edits stays here by default. Only committed work available there can be used in another
+  machine's checkout. `--dry-run` says which machine it picks and why. Keep the full `@<short>:`
+  key for `session wait`, `session send` and `session done`. The helper keeps running if this
+  machine disconnects. On reconnect Codealong checks its latest turn. Check `sessions --devices`
+  before retrying a start whose answer was lost. Reply to a linked bot with `session send
+  @<short>:bot:<slug>`.
 - `codealong session wait <key>` waits for its turn to end and prints its reply (`reply`), or
   comes back early when it waits on your user (`waitsOnUser`, with what it waits on in
   `excerpt`): tell your user, then wait again with `--until-done`, which waits through it to

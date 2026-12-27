@@ -6725,7 +6725,7 @@ Options:
       --dry-run
           Print what the start would do (the command and environment, or the link)
           without starting anything. With --device, where that device would start it and
-          on what
+          on what; where Codealong picks the machine, which one and why
 
   -h, --help
           Print help
