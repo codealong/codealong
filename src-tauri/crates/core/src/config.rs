@@ -362,7 +362,7 @@ fn fold_legacy_boundaries(cfg: &mut Config, text: &str) -> std::result::Result<(
             j != i && has_all(accounts, inner) && inner_dec.is_some() && model_of(inner_dec.as_deref()) != outer_model
         });
         let chosen = if conflict { Some("none".into()) } else { decisions.clone() };
-        cfg.boundaries.push(BoundaryCfg { name: name.clone(), accounts: accounts.clone(), require_commercial: true, decisions: chosen, emblems: None });
+        cfg.boundaries.push(BoundaryCfg { name: name.clone(), accounts: accounts.clone(), require_commercial: true, decisions: chosen, ..BoundaryCfg::default() });
     }
     Ok(())
 }
@@ -517,11 +517,18 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub emblems: Option<String>,
+    /// With `[paging] session_link` on, a page or a notification of one of its sessions links to
+    /// that session, which sends the session's key (harness, account name and id) to the paging
+    /// service. Off, the link opens Queue and names none. Never its title or words, either way.
+    /// In config.toml only: Settings keeps it but has no control for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub session_link: bool,
 }
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, session_link: false }
     }
 }
 
@@ -1438,6 +1445,7 @@ mod tests {
                 require_commercial: true,
                 decisions: Some("none".into()),
                 emblems: Some("emoji".into()),
+                session_link: true,
             }],
             routing: RoutingCfg {
                 auto: "reviewers".into(),
@@ -2223,7 +2231,7 @@ members = [{ account = \"claude-work\" }]
 ";
         let cfg = from_text(text).unwrap();
         assert_eq!(cfg.boundaries.len(), 1);
-        assert_eq!(cfg.boundaries[0], BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into(), "codex-work".into()], require_commercial: true, decisions: Some("jev".into()), emblems: None });
+        assert_eq!(cfg.boundaries[0], BoundaryCfg { name: "authorized".into(), accounts: vec!["claude-work".into(), "codex-work".into()], require_commercial: true, decisions: Some("jev".into()), ..BoundaryCfg::default() });
         assert_eq!(cfg.routing.groups.len(), 2);
         assert_eq!(check_boundaries(&cfg), Ok(()));
         assert_eq!(check_routing_with(&cfg, |_| &[]), Ok(()));
@@ -2248,7 +2256,7 @@ home = "~/.claude-work"
 groups = [{ name = "work", boundary = true, decisions = "none", members = [{ account = "claude-work" }] }]
 "#;
         let parsed = from_text(inline).unwrap();
-        assert_eq!(parsed.boundaries, vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude-work".into()], require_commercial: true, decisions: Some("none".into()), emblems: None }]);
+        assert_eq!(parsed.boundaries, vec![BoundaryCfg { name: "work".into(), accounts: vec!["claude-work".into()], require_commercial: true, decisions: Some("none".into()), ..BoundaryCfg::default() }]);
         let saved_inline = with_config(inline, &parsed).unwrap();
         assert!(saved_inline.contains("[[boundaries]]"), "{saved_inline}");
         assert!(!saved_inline.contains("boundary = true"), "{saved_inline}");

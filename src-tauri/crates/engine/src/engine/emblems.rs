@@ -387,8 +387,8 @@ mod tests {
         cfg.emblems.account = "codex-team".into();
         cfg.accounts = vec![acct("atlas", "claude"), acct("codex", "codex"), acct("kestrel-team", "claude"), acct("codex-team", "codex"), acct("northwind", "claude"), acct("northwind-codex", "codex")];
         cfg.boundaries = vec![
-            BoundaryCfg { name: "authorized".into(), accounts: vec!["kestrel-team".into(), "codex-team".into()], require_commercial: true, decisions: Some("jev".into()), emblems: None },
-            BoundaryCfg { name: "personal".into(), accounts: vec!["northwind".into(), "northwind-codex".into()], require_commercial: false, decisions: Some("jev".into()), emblems: None },
+            BoundaryCfg { name: "authorized".into(), accounts: vec!["kestrel-team".into(), "codex-team".into()], require_commercial: true, decisions: Some("jev".into()), emblems: None, session_link: false },
+            BoundaryCfg { name: "personal".into(), accounts: vec!["northwind".into(), "northwind-codex".into()], require_commercial: false, decisions: Some("jev".into()), emblems: None, session_link: false },
         ];
         let m = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![m("kestrel-team"), m("codex-team")], ..Default::default() }];

@@ -32,6 +32,8 @@
 //!   when it's a qualifying member of the boundary else the first enabled qualifying drawing
 //!   account inside the boundary; an account name pins that member; `"emoji"` picks emoji via the
 //!   boundary's decision model; `"none"` disables automatic emblems inside the boundary.
+//! - Whether an alert on your phone may link to one of its sessions (`session_link`), which gives
+//!   the paging service that session's key: off unless it says so (`may_link`).
 //!
 //! It holds Codealong's own ways between sessions, not the operating system's: an agent that can
 //! read another account's folder on disk reads its transcripts there. A guard hook that stops an
@@ -270,6 +272,12 @@ pub fn decisions<'a>(cfg: &'a Config, account: &str) -> Option<&'a str> {
     Some(if models.all(|m| m == first) { first } else { "none" })
 }
 
+/// Whether a page or a notification may link to a session on `account`, and so give the paging
+/// service its key: every boundary that lists it says so (`session_link`). An account in none may.
+pub fn may_link(cfg: &Config, account: &str) -> bool {
+    cfg.boundaries.iter().filter(|b| lists(b, account)).all(|b| b.session_link)
+}
+
 /// A boundary presented as an ad-hoc `Usage` routing group when started directly by boundary name.
 pub fn as_group(cfg: &Config, name: &str) -> Option<crate::config::RoutingGroupCfg> {
     let b = named(cfg, name)?;
@@ -498,6 +506,7 @@ mod tests {
             require_commercial: true,
             decisions: Some("none".into()),
             emblems: None,
+            session_link: false,
         }];
         cfg.routing.groups = vec![
             RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work"), member("codex-work")], ..RoutingGroupCfg::default() },
@@ -546,6 +555,7 @@ mod tests {
             require_commercial: false,
             decisions: Some("jev".into()),
             emblems: None,
+            session_link: false,
         });
         // Members of `personal` read/send each other even when commercial_verified is false.
         assert!(may_read(&c, Some(&reader("codex", false)), "claude"));
@@ -712,6 +722,7 @@ mod tests {
                 require_commercial: false,
                 decisions: None,
                 emblems: None,
+                session_link: false,
             },
             BoundaryCfg {
                 name: "strict".into(),
@@ -719,6 +730,7 @@ mod tests {
                 require_commercial: true,
                 decisions: Some("none".into()),
                 emblems: Some("none".into()),
+                session_link: false,
             },
         ];
         // `group_of` prefers the commercial boundary; `account_qualifies` requires verification.

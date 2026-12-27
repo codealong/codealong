@@ -327,13 +327,21 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
 const QUEUE: &str = "codealong://queue";
 
 /// What a tap on a page or a notification opens in Codealong for iPhone, under `session_link`: the
-/// session `named`, or Queue where there's none to name, since it's in a boundary or there are
-/// several. Queue's link is the same whichever they are, so it says nothing of them.
+/// session `named`, or Queue where there's none to name, since a boundary keeps its key
+/// (`may_name`) or there are several. Queue's link is the same whichever they are, so it says
+/// nothing of them.
 pub(crate) fn link(paging: &PagingCfg, named: Option<&str>) -> Option<String> {
     if !paging.session_link {
         return None;
     }
     named.map_or_else(|| Some(QUEUE.to_string()), link_to)
+}
+
+/// Whether the link of an alert about `s` may name it: every boundary it's in says so (`[[boundaries]]
+/// session_link`), and for the session a bot keeps going, every one the bot has been in.
+pub(crate) fn may_name(cfg: &Config, board: &Board, s: &Session) -> bool {
+    let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
+    boundary::may_link(cfg, &s.account) && bot.is_none_or(|i| crate::bots::may_link(cfg, i))
 }
 
 /// The link that opens a session in Codealong for iPhone, which reads the key verbatim, including
@@ -366,7 +374,7 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     let outside = boundary::group_of(cfg, &s.account).is_none();
     let message = note.filter(|_| outside && paging.include_note).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
-    let link = link(paging, Some(key).filter(|_| outside));
+    let link = link(paging, Some(key).filter(|_| may_name(cfg, board, s)));
     Ok(Page { provider: paging.provider, key: key.into(), grant, message, link })
 }
 
@@ -721,8 +729,35 @@ mod tests {
         });
         // Queue, which names no session.
         assert_eq!(details(&cfg), (GENERIC.into(), Some("codealong://queue".into())));
+        // Its own link once its boundary lets it, and still not the note.
+        cfg.boundaries[0].session_link = true;
+        assert_eq!(details(&cfg), (GENERIC.into(), Some(format!("codealong://session/{KEY}"))));
         cfg.paging.as_mut().unwrap().session_link = false;
         assert_eq!(details(&cfg), (GENERIC.into(), None));
+    }
+
+    /// A bot's page links to its session only where every boundary the bot has been in lets it.
+    #[test]
+    fn a_bots_page_names_its_session_only_where_every_boundary_it_has_been_in_says_so() {
+        let dir = scratch("page-bot-link");
+        let mut cfg = settings(KEY);
+        cfg.paging.as_mut().unwrap().session_link = true;
+        for (name, account) in [("work", "kestrel"), ("client", "wren")] {
+            cfg.boundaries.push(config::BoundaryCfg { name: name.into(), accounts: vec![account.into()], ..Default::default() });
+        }
+        let mut b = board(Session { account: "atlas".into(), bot: Some(SessionBot { id: "b-1".into(), current: true, ..SessionBot::default() }), ..session(KEY) });
+        let past = |key: &str| schedules::PastSession { key: key.into(), ..Default::default() };
+        b.bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() }, past: vec![past("claude:kestrel:elm"), past("claude:wren:fir")], ..Default::default() }];
+        let own = format!("codealong://session/{KEY}");
+        for (work, client, expected) in [(false, false, "codealong://queue"), (true, false, "codealong://queue"), (false, true, "codealong://queue"), (true, true, own.as_str())] {
+            (cfg.boundaries[0].session_link, cfg.boundaries[1].session_link) = (work, client);
+            assert_eq!(plan(&cfg, &b, &dir, KEY, None).unwrap().link.as_deref(), Some(expected), "{work} {client}");
+        }
+        // One that starts in a boundary has been in it, whichever session it's on.
+        b.bots[0].past.clear();
+        b.bots[0].bot.account = "wren".into();
+        cfg.boundaries[1].session_link = false;
+        assert_eq!(plan(&cfg, &b, &dir, KEY, None).unwrap().link.as_deref(), Some("codealong://queue"));
     }
 
     /// All either service is sent of a session in a boundary, with everything `[paging]` can share

@@ -1303,9 +1303,21 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
 /// question or that it keeps going, whose messages those are; and any session it had before,
 /// whose question can still be open and whose notes its later sessions go on from.
 pub fn kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item) -> bool {
+    !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || ran_on(i).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+}
+
+/// The accounts bot `i`'s sessions ran on, as far back as it's kept.
+fn ran_on(i: &Item) -> impl Iterator<Item = &str> {
     let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
     let sessions = wrote.into_iter().flatten().chain(i.asks.iter().map(|a| a.session.as_str())).chain(i.past.iter().map(|p| p.key.as_str()));
-    !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || sessions.filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+    sessions.filter_map(crate::boundary::account_of_key)
+}
+
+/// Whether an alert may link to bot `i`'s session: every boundary it has been in, by where it
+/// starts and where its sessions ran as `kept_out` goes, lets one (`boundary::may_link`).
+pub fn may_link(cfg: &Config, i: &Item) -> bool {
+    let starts = crate::boundary::target_members(cfg, &i.bot.account).unwrap_or_default();
+    starts.into_iter().chain(ran_on(i)).all(|a| crate::boundary::may_link(cfg, a))
 }
 
 /// The session bot `i` had last: the one it keeps going, as the next message would find it, or its

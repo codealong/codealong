@@ -5,8 +5,8 @@
 //!
 //! It goes through the service `[paging]` names (paging.rs `notify`), and what it says goes to that
 //! service, so it says only what a page may: that a session asks, with its title and question under
-//! `include_note` and a link to it under `session_link` (paging.rs `link`). One in a boundary has
-//! neither its words nor its name sent: its link opens Queue on the phone.
+//! `include_note` and a link to it under `session_link` (paging.rs `link`). One in a boundary never
+//! has its words sent, and its link opens Queue on the phone unless its boundary lets it be named.
 //!
 //! To stay out of your way, it's sent only once the session has asked for `WAIT_MS` and still does.
 //! One you read or answer in that time, as you do at the machine, sends nothing. What's asked is
@@ -25,7 +25,7 @@ use crate::boundary::Reader;
 use crate::config::Config;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Need};
-use crate::paging::{link, notify, Notification};
+use crate::paging::{link, may_name, notify, Notification};
 use crate::util::{now_ms, one_line};
 
 /// How long a session asks before your phone is told.
@@ -38,10 +38,12 @@ const LATE_MS: i64 = 10 * 60_000;
 struct Ask {
     /// What it's told once by: the session's key, or a bot's ask's own id.
     id: String,
-    /// The session, which the link opens unless it's `private`.
+    /// The session.
     key: String,
-    /// A boundary keeps its words and its name.
+    /// A boundary keeps its words.
     private: bool,
+    /// The link may open the session itself (paging.rs `may_name`).
+    named: bool,
     title: String,
     question: String,
     since: i64,
@@ -66,8 +68,9 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         // goes by all the bot has been, as for any reader outside (`bots::kept_out`).
         let outside = Reader { account: String::new(), qualifies: false };
         let private = crate::boundary::group_of(cfg, &s.account).is_some() || bot.is_some_and(|i| crate::bots::kept_out(cfg, &outside, i));
+        let named = may_name(cfg, board, s);
         if let Some(i) = bot {
-            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at }));
+            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at }));
         }
         // With asks open, a need its reply would have is theirs, laid over it. Its harness's
         // question tool holds its turn, which nothing is laid over.
@@ -78,7 +81,7 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         };
         if own {
             let question = s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default();
-            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, title: one_line(&s.title, 100), question, since: s.status_since.unwrap_or(s.last_activity) });
+            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, since: s.status_since.unwrap_or(s.last_activity) });
         }
     }
     out
@@ -142,7 +145,7 @@ fn words(cfg: &Config, asks: &[Ask]) -> Notification {
             true => (a.title.clone(), a.question.clone()),
             false => ("Codealong".into(), "A session asks you something.".to_string()),
         };
-        return Notification { title, body, link: opens(Some(a.key.as_str()).filter(|_| !a.private)) };
+        return Notification { title, body, link: opens(Some(a.key.as_str()).filter(|_| a.named)) };
     }
     let sessions = asks.iter().map(|a| a.key.as_str()).collect::<HashSet<_>>().len();
     let said = if sessions == 1 { format!("A session asks you {} things", asks.len()) } else { format!("{sessions} sessions ask you something") };
@@ -309,6 +312,16 @@ mod tests {
             b.bots[0].past = vec![crate::schedules::PastSession { key: "claude:kestrel:elm".into(), n: 1, ..Default::default() }];
             assert_eq!(said(&b), private);
         }
+        // One boundary lets its sessions be linked, the other the bot has asked in doesn't: Queue
+        // still, until both do, and none of its words then either.
+        let mut mixed = cfg.clone();
+        mixed.boundaries[0].session_link = true;
+        mixed.boundaries.push(BoundaryCfg { name: "client".into(), accounts: vec!["wren".into()], ..Default::default() });
+        let from_both = bot_board(&[("ask-1", "Clear the disk?", NOW, "claude:kestrel:elm"), ("ask-2", "Which cap?", NOW - 1, "claude:wren:fir")]);
+        let first = |cfg: &Config| words(cfg, &asking(cfg, &from_both)[..1]);
+        assert_eq!(first(&mixed), private);
+        mixed.boundaries[1].session_link = true;
+        assert_eq!(first(&mixed), Notification { link: Some(format!("codealong://session/{KEY}")), ..private });
         let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]));
         assert_eq!(words(&cfg, &two).body, "A session asks you 2 things: Night");
     }
@@ -364,8 +377,12 @@ mod tests {
         all.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
         let one = asking(&all, &board(vec![asks(KEY, NOW)]));
         assert_eq!(said(&all, &one), ("Codealong".into(), "A session asks you something.".into(), Some("codealong://queue".into())));
+        // Unless its boundary lets it be linked, which sends its key and still none of its words.
+        all.boundaries[0].session_link = true;
+        let linked = asking(&all, &board(vec![asks(KEY, NOW)]));
+        assert_eq!(said(&all, &linked), ("Codealong".into(), "A session asks you something.".into(), Some(format!("codealong://session/{KEY}"))));
         let unlinked = Config { paging: cfg(true, false).paging, ..all.clone() };
-        assert_eq!(said(&unlinked, &one), ("Codealong".into(), "A session asks you something.".into(), None));
+        assert_eq!(said(&unlinked, &linked), ("Codealong".into(), "A session asks you something.".into(), None));
         let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two).1, "2 sessions ask you something: Release notes");
     }

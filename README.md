@@ -966,7 +966,7 @@ env = {}                       # environment variables for every session Codealo
 # provider = "pushover"        # "pushover" (repeats up to 5 minutes until acknowledged) or "bark" (iPhone critical notification)
 # allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
 # include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundaries
-# session_link = false         # a tap opens the session in Codealong for iPhone (shares its key with the service); one in a boundary opens Queue there, by a link that names no session
+# session_link = false         # a tap opens the session in Codealong for iPhone (shares its key with the service); one in a boundary opens Queue there, by a link that names no session, unless its boundary has session_link too
 
 # [notifications]              # ordinary notifications on your phone, through the service [paging] names while it's enabled, saying only what it allows (config.toml only)
 # asks_you = false             # one when a session has asked you something for 30 seconds
@@ -977,6 +977,7 @@ accounts = ["claude-work", "codex-work"]  # accounts inside the boundary (disjoi
 require_commercial = true      # when true (the default), only members whose provider says they're on a commercial plan count as in it
 decisions = "jev"              # the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
 # emblems = ""                 # "" (default): follow [emblems], drawing with an account inside this boundary; or a drawing account in this boundary, "emoji", or "none"
+# session_link = false         # with [paging] session_link on, let an alert link to one of its sessions, which sends that session's key (harness, account name, id) to the paging service (config.toml only)
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
