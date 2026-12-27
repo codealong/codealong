@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
+import { noteVoice } from '../listening';
 import * as fx from '../testing/fixtures';
 import type { BotItem } from '../types';
 import { BotPanel } from './BotFace';
@@ -52,6 +53,30 @@ function write(el: HTMLTextAreaElement, text: string) {
 }
 
 describe('the box of a bot with no session', () => {
+  it('calls the bot while voice is on, by the name its own Mac knows it by', async () => {
+    engine.answer('open_call', () => null);
+    noteVoice({ experimental: { boards: false, voice: true }, listenings: {} });
+    try {
+      for (const [id, laneId, asksFor] of [[BOT.id, '/r/app', 'bot:b-kes'], ['@mini:b-kes', '@mini:/r/app', '@mini:bot:b-kes']]) {
+        const lane = fx.lane({ id: laneId, project: 'Northwind' });
+        const el = document.body.appendChild(document.createElement('div'));
+        const root = createRoot(el);
+        act(() =>
+          root.render(
+            <BotPanel bot={{ ...BOT, id }} session={fx.session({ title: 'Kestrel', bot: { id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
+          ),
+        );
+        act(() => el.querySelector<HTMLButtonElement>('.ca-botbox button[aria-label="Call"]')!.click());
+        await settle();
+        expect(engine.sent('open_call').at(-1)).toEqual({ with: asksFor });
+        act(() => root.unmount());
+        el.remove();
+      }
+    } finally {
+      noteVoice({});
+    }
+  });
+
   it('takes a pasted screenshot, shows it over the words and sends it with them', async () => {
     // Each paste is kept under a name of its own, and the bot takes what's sent when the test says.
     const kept = [SHOT, LATE];

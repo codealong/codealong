@@ -600,8 +600,9 @@ export interface BotMenuCan {
 export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
   const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
   const archive = can.archive ? [{ label: 'Archive bot…', run: can.archive }] : [];
-  // One on another of your machines is woken, paused and restored there, and not pinned here.
-  if (b.id.startsWith('@')) return [...show, ...archive, ...(onEdit ? [{ label: 'Edit bot…', run: onEdit }] : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
+  // One on another of your machines is called from here, but woken, paused and restored there, and
+  // not pinned here.
+  if (b.id.startsWith('@')) return sections(can.call && b.archivedAt == null ? [can.call] : [], [...show, ...archive, ...(onEdit ? [{ label: 'Edit bot…', run: onEdit }] : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])]);
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
   if (b.archivedAt != null) return [...show, ...(can.desktop?.has('bot:' + b.id) ? desktop : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const acts = botActions(b, report, onEdit, onDelete);
