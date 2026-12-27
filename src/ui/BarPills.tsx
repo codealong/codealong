@@ -5,7 +5,7 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { plain, type Group, type WaitCounts } from '../bar';
 import { dueWords } from '../due';
 import { ago } from '../format';
-import { pagedWords, urgentWords } from '../raised';
+import { loudWords, pagedWords, urgentWords } from '../raised';
 import { hearingSays } from '../said';
 import { snoozedWords } from '../snooze';
 import type { BarItem, BarListening, BarRecent, BarReview, BarSnoozed, BarTodo, Status } from '../types';
@@ -26,7 +26,7 @@ function tone(status: Status): string {
 function sessionLabel(i: BarItem, now: number, place: PlaceWords): string {
   const device = i.device ? `On ${i.device.name} · ` : '';
   const where = `${STATUS_WORD[i.status]} · ${device}${place(i.project, i.callsign)} · ${i.account}`;
-  return [i.title, i.paged && pagedWords(i.paged, now), i.urgent && urgentWords(i.urgent), where, i.detail ? plain(i.detail, now) : ''].filter(Boolean).join('. ');
+  return [i.title, i.paged && pagedWords(i.paged, now), i.urgent && urgentWords(i.urgent), i.loud && loudWords(i.loud), where, i.detail ? plain(i.detail, now) : ''].filter(Boolean).join('. ');
 }
 
 export interface SessionPillProps {

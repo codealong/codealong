@@ -84,6 +84,14 @@ export async function urgentSessions(keys: string[], urgent: boolean): Promise<n
   return (await serverCall('urgent_sessions', { keys, urgent })) ?? null;
 }
 
+/** Makes sessions Loud, or takes that off with false, each on the device it's on. Returns the time
+ *  of the board that shows it, as `markSeen` does, and rejects with why when a device didn't (one on
+ *  an older Codealong can't); windows go through ahead.ts. */
+export async function loudSessions(keys: string[], loud: boolean): Promise<number | null> {
+  if (!inTauri || keys.length === 0) return null;
+  return (await serverCall('loud_sessions', { keys, loud })) ?? null;
+}
+
 /** Makes helpers sessions of your own, for good, each on the device it's on (Session.helper).
  *  Returns the time of the board that shows it, and rejects with why when a device didn't. */
 export async function ownSessions(keys: string[]): Promise<number | null> {

@@ -2,8 +2,9 @@
 // `sessionActions`): one that paged you while its turn goes on is first under Needs you, with a
 // Paged you chip saying when and why, and its header says why in full; urgent work whose turn
 // ended comes right after the one you moved to the top under Your turn, and shows while it works;
-// Back in line in the paged one's menu takes its page up, and it's with what's working again; and
-// Urgent in a session's menu is checked while its work is, clears it, and marks one that isn't.
+// Back in line in the paged one's menu takes its page up, and it's with what's working again;
+// Urgent is in a session's menu, checked, only while its work is, and clears it; and Loud, in any
+// session's, makes it Loud and quiet no more.
 // @fixture-run: PREVIEW_INIT=scripts/preview/urgent-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/urgent-check.js
 // @fixture-run: PREVIEW_SCHEME=dark PREVIEW_PLATFORM=linux PREVIEW_INIT=scripts/preview/urgent-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/urgent-check.js
 (function () {
@@ -68,14 +69,25 @@
       return menuOf(plain);
     })
     .then(function (labels) {
-      check('any other has Urgent unchecked', labels.indexOf('Urgent') >= 0, labels.join(' | '));
-      menuItem('Urgent')();
-      return until(function () { return asked('urgent_sessions').length === 2; }, 3000, 'marking one asking the engine').then(function () { return wait(150); });
+      check('any other has no Urgent, and Loud after Quiet', !labels.some(function (l) { return /^Urgent/.test(l); }) && labels.indexOf('Loud') === labels.indexOf('Quiet') + 1, labels.join(' | '));
+      menuItem('Loud')();
+      return until(function () { return asked('loud_sessions').length === 1; }, 3000, 'making one Loud asking the engine').then(function () { return wait(150); });
     })
     .then(function () {
-      var a = asked('urgent_sessions')[1];
-      check('which marks it', plain.id.slice(-a.keys[0].length) === a.keys[0] && a.urgent === true, JSON.stringify(a));
-      check('its chip at once, as your word', !!chip(a.keys[0], 'urgent') && /^Urgent, you said\./.test(chip(a.keys[0], 'urgent').title));
+      var a = asked('loud_sessions')[0];
+      check('which makes it Loud', plain.id.slice(-a.keys[0].length) === a.keys[0] && a.loud === true, JSON.stringify(a));
+      var c = chip(a.keys[0], 'loud');
+      check('its chip at once, with its icon', !!c && c.textContent === 'Loud' && !!c.querySelector('svg') && /^Loud: it goes ahead/.test(c.title), c ? c.title : 'no chip');
+      return menuOf(row(a.keys[0]));
+    })
+    .then(function (labels) {
+      check('and its menu has it checked', labels.indexOf('Loud ✓') >= 0, labels.join(' | '));
+      menuItem('Quiet')();
+      return until(function () { return asked('quiet_sessions').length === 1; }, 3000, 'quieting it asking the engine').then(function () { return wait(150); });
+    })
+    .then(function () {
+      var a = asked('quiet_sessions')[0];
+      check('quieted, it’s Loud no more', a.quiet === true && !chip(a.keys[0], 'loud'), JSON.stringify(a));
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);

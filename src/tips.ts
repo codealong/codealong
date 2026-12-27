@@ -119,6 +119,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'context', places: CONVERSATION, says: says`The pie beside Send in a session's box says how full its context window is. Point at it for the tokens and, on this machine, what it has cost.` },
   { id: 'fork', places: CONVERSATION, says: says`${code('/fork')} in a session's box copies its conversation into a new session, and you stay where you are.` },
   { id: 'quiet', places: ['board', 'session', 'end', 'working'], says: says`A session that loops or wakes on a schedule can be made Quiet from its right-click menu: it comes to you only when it needs you.` },
+  { id: 'loud', places: ['board', 'session', 'end'], says: says`A session you want to hear from first can be made Loud from its right-click menu: it goes ahead of the rest each time it waits on you.` },
   { id: 'handoff', places: ['board', 'session'], says: says`Move to, in a session's right-click menu, carries it on in another account, even another agent's: a Claude Code session in Codex, say.` },
   { id: 'move-account', places: ['board', 'session'], says: says`A session its account's limit stopped offers to go on in an account with room. Settings › Automation can move a Claude Code one by itself.` },
   { id: 'carry-on', places: ['board', 'session'], says: says`A session cut off partway, by its terminal closing or the machine restarting, says Cut off. Carry on resumes it where it stopped.` },

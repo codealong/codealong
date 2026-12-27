@@ -692,8 +692,8 @@ pub const URGENT_MS: i64 = DAY_MS;
 
 /// Puts a session ahead of the rest of what waits on you (`Session::raised`), after its snooze,
 /// before bays and headlines are worked out, for what it has (`Raise`): moved to the top, having
-/// paged you (`Session::paged`), or its work being urgent (`Session::urgent`), the first of them
-/// by `raised_order`. Every queue goes by that.
+/// paged you (`Session::paged`), its work being urgent (`Session::urgent`), or your having made it
+/// Loud (`Session::loud`), the first of them by `raised_order`. Every queue goes by that.
 ///
 /// A move and a page hold until you take the session up: a prompt sent to it since puts it back in
 /// its place, and so does marking it seen, which takes them away for good (`seen_takes_up`). So
@@ -705,7 +705,8 @@ pub const URGENT_MS: i64 = DAY_MS;
 ///
 /// Urgent is the work's, not a turn's: neither a prompt nor a look ends it, and it brings nothing
 /// back that you've seen. It only has the session go first each time it waits on you
-/// (`urgency_over` says when it ends).
+/// (`urgency_over` says when it ends). So does Loud, which is yours alone and ends when you say. A
+/// helper is neither by itself: it goes by the session it works for (`share_ahead`).
 ///
 /// What you took back (`Raise::lowered`) and an archived session's show nothing.
 pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
@@ -715,28 +716,40 @@ pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
     let stands = |kind: RaisedAs| raises.iter().map(|r| (&r.raised, r.lowered)).find(|(r, lowered)| r.kind == kind && lowered.is_none()).map(|(r, _)| r);
     let untaken = |kind: RaisedAs| stands(kind).filter(|r| s.last_prompt_at <= r.at).cloned();
     let (moved, paged, urgent) = (untaken(RaisedAs::Move), untaken(RaisedAs::Paged), stands(RaisedAs::Urgent).cloned());
+    let loud = stands(RaisedAs::Loud).filter(|_| !s.helps_an_agent()).cloned();
     let back = moved.iter().chain(&paged).map(|r| r.at).max();
     if let Some(at) = back.filter(|_| matches!(s.status, Status::Idle | Status::Stopped)) {
         s.status = Status::Unread;
         s.status_since = Some(at);
     }
-    s.raised = [&moved, &paged, &urgent].into_iter().flatten().min_by(|a, b| raised_order(Some(a), Some(b))).cloned();
+    s.raised = [&moved, &paged, &urgent, &loud].into_iter().flatten().min_by(|a, b| raised_order(Some(a), Some(b))).cloned();
     s.paged = paged;
     s.urgent = urgent;
+    s.loud = loud;
 }
 
-/// Gives helpers the urgency of the session they work for, at any depth: what a helper asks you is
-/// asked for that work, and holds it up. A helper marks none of its own (`urgent_refused`), so its
-/// word reaches you through the session that knows what it's for. It says whose work it is (`by`)
-/// and not why, which is that session's to say and may be inside a boundary the helper isn't in
+/// Gives helpers what the session they work for has ahead of the rest for as long as it lasts, at any
+/// depth: that its work is urgent, and that you made it Loud. What a helper asks you is asked for
+/// that work, and holds it up. A helper marks no urgency of its own (`urgent_refused`), so its word
+/// reaches you through the session that knows what it's for. It says whose work it is (`by`) and not
+/// why, which is that session's to say and may be inside a boundary the helper isn't in
 /// (boundary.rs). After `apply_raise` has been over them all.
-pub fn share_urgency(sessions: &mut [Session]) {
-    let urgent: HashMap<String, Raised> = sessions
-        .iter()
+pub fn share_ahead(sessions: &mut [Session]) {
+    share(sessions, |s| &mut s.urgent);
+    share(sessions, |s| &mut s.loud);
+}
+
+/// One kind of it, which `of` finds on a session.
+fn share(sessions: &mut [Session], of: fn(&mut Session) -> &mut Option<Raised>) {
+    let marked: HashMap<String, Raised> = sessions
+        .iter_mut()
         .filter(|s| !s.helps_an_agent())
-        .filter_map(|s| Some((s.key.clone(), Raised { by: Some(s.key.clone()), by_title: Some(s.title.clone()), note: None, ..s.urgent.clone()? })))
+        .filter_map(|s| {
+            let mark = of(s).clone()?;
+            Some((s.key.clone(), Raised { by: Some(s.key.clone()), by_title: Some(s.title.clone()), note: None, ..mark }))
+        })
         .collect();
-    if urgent.is_empty() {
+    if marked.is_empty() {
         return;
     }
     let parent = |s: &Session| s.helper.as_ref().filter(|_| s.helps_an_agent()).and_then(|h| h.parent.clone());
@@ -746,14 +759,14 @@ pub fn share_urgency(sessions: &mut [Session]) {
         let mut above = parents.get(&s.key);
         for _ in 0..parents.len() {
             match above {
-                Some(k) if !urgent.contains_key(k) => above = parents.get(k),
+                Some(k) if !marked.contains_key(k) => above = parents.get(k),
                 _ => break,
             }
         }
-        let Some(u) = above.and_then(|k| urgent.get(k)) else { continue };
-        s.urgent = Some(u.clone());
-        if raised_order(Some(u), s.raised.as_ref()).is_lt() {
-            s.raised = s.urgent.clone();
+        let Some(mark) = above.and_then(|k| marked.get(k)) else { continue };
+        *of(s) = Some(mark.clone());
+        if raised_order(Some(mark), s.raised.as_ref()).is_lt() {
+            s.raised = Some(mark.clone());
         }
     }
 }
@@ -799,7 +812,8 @@ pub fn page_answered(was: &Session, is: &Session) -> bool {
 /// The order of sessions ahead of the rest (`Session::raised`), the one place it's written: the
 /// ones you moved to the top, the latest first; then the ones that paged you, the latest first;
 /// then the ones on urgent work, which are equal, so that among them it's what they wait as and
-/// for how long, as among the rest; then the ones agents moved up, the latest first. Two that are
+/// for how long, as among the rest; then the ones you made Loud, equal too; then the ones agents
+/// moved up, the latest first. Two that are
 /// none of these are equal too, and go by their status and wait.
 /// lanes.ts `byRaise` says the same for the windows.
 pub fn raised_order(a: Option<&Raised>, b: Option<&Raised>) -> std::cmp::Ordering {
@@ -807,7 +821,8 @@ pub fn raised_order(a: Option<&Raised>, b: Option<&Raised>) -> std::cmp::Orderin
         (RaisedAs::Move, false) => (0, Reverse(r.at)),
         (RaisedAs::Paged, _) => (1, Reverse(r.at)),
         (RaisedAs::Urgent, _) => (2, Reverse(0)),
-        (RaisedAs::Move, true) => (3, Reverse(r.at)),
+        (RaisedAs::Loud, _) => (3, Reverse(0)),
+        (RaisedAs::Move, true) => (4, Reverse(r.at)),
     };
     match (a, b) {
         (Some(a), Some(b)) => rank(a).cmp(&rank(b)),
@@ -822,7 +837,7 @@ pub fn raised_order(a: Option<&Raised>, b: Option<&Raised>) -> std::cmp::Orderin
 /// agent's; you snoozed it; or you moved it back to its place from where an agent had put it and
 /// it hasn't moved on since (no prompt sent to it, and its status hasn't changed).
 pub fn raise_refused(s: &Session, raises: &[&Raise], raised: bool) -> Option<String> {
-    let moves = || raises.iter().filter(|r| r.raised.kind != RaisedAs::Urgent);
+    let moves = || raises.iter().filter(|r| !r.raised.kind.lasts());
     if moves().any(|r| !r.raised.agent && r.lowered.is_none() && s.last_prompt_at <= r.raised.at) {
         return Some("Your user moved it to the top themselves, which is theirs to undo.".to_string());
     }
@@ -1454,6 +1469,37 @@ mod tests {
     }
 
     #[test]
+    fn loud_stays_through_replies_and_is_yours_and_the_sessions_own() {
+        let loud = ahead(RaisedAs::Loud, NOW - HOUR, false);
+        for status in [Status::Working, Status::Needs, Status::Unread, Status::Idle, Status::Stopped] {
+            let mut s = Session { status, status_since: Some(NOW - 10), last_prompt_at: NOW, ..crate::fixtures::session("k") };
+            apply_raise(&mut s, &[&loud]);
+            assert_eq!((s.status, s.status_since), (status, Some(NOW - 10)), "it brings nothing back");
+            assert!(s.is_loud() && s.raised == s.loud && s.urgent.is_none(), "{status:?}");
+        }
+        let mut archived = Session { archived: true, ..crate::fixtures::session("k") };
+        apply_raise(&mut archived, &[&loud]);
+        assert!(!archived.is_loud());
+        // It neither stands in an agent's way nor is an agent's to take off.
+        assert_eq!(raise_refused(&crate::fixtures::session("k"), &[&loud], true), None);
+        assert_eq!(urgent_refused(&crate::fixtures::session("k"), &[&loud], true, NOW), None);
+        // What asks you for a Loud session's work goes ahead with it, and isn't Loud itself: not
+        // even one that was made so before it helped.
+        let helper = Session { helper: Some(crate::model::Helper { parent: Some("boss".into()), ..Default::default() }), ..crate::fixtures::session("h") };
+        let mut boss = Session { title: "Offline maps".into(), ..crate::fixtures::session("boss") };
+        apply_raise(&mut boss, &[&loud]);
+        let mut all = vec![helper, boss];
+        apply_raise(&mut all[0], &[&loud]);
+        share_ahead(&mut all);
+        assert!(!all[0].is_loud() && all[1].is_loud());
+        assert_eq!(all[0].raised.as_ref().map(|r| (r.kind, r.by.as_deref(), r.by_title.as_deref())), Some((RaisedAs::Loud, Some("boss"), Some("Offline maps"))));
+        // Both kinds go to a helper, the first of them leading.
+        apply_raise(&mut all[1], &[&loud, &ahead(RaisedAs::Urgent, NOW, true)]);
+        share_ahead(&mut all);
+        assert!(all[0].urgent.is_some() && all[0].loud.is_some() && all[0].raised.as_ref().is_some_and(|r| r.kind == RaisedAs::Urgent));
+    }
+
+    #[test]
     fn moved_to_the_top_goes_first_yours_before_agents_the_latest_first() {
         use std::cmp::Ordering::{Greater, Less};
         let r = |at: i64, agent: bool| Raised { at, agent, ..Default::default() };
@@ -1506,6 +1552,7 @@ mod tests {
         };
         let (yours, agents) = (|at| ahead(RaisedAs::Move, NOW - at, false), |at| ahead(RaisedAs::Move, NOW - at, true));
         let (paged, urgent) = (|at| ahead(RaisedAs::Paged, NOW - at, true), |at, agent| ahead(RaisedAs::Urgent, NOW - at, agent));
+        let loud = |at| ahead(RaisedAs::Loud, NOW - at, false);
         let mut sessions = vec![
             s("rest-new", 1, &[]),
             s("rest-old", 9_000, &[]),
@@ -1514,6 +1561,10 @@ mod tests {
             // Urgent ones are equal, whoever said so and whenever: the longest wait first.
             s("urgent-new", 20, &[urgent(HOUR, true)]),
             s("urgent-old", 7_000, &[urgent(5, false)]),
+            // So are Loud ones, whenever you made them so.
+            s("loud-new", 25, &[loud(HOUR)]),
+            s("loud-old", 6_500, &[loud(5)]),
+            s("loud-urgent", 60, &[loud(1), urgent(9, true)]),
             s("paged-old", 6_000, &[paged(300)]),
             s("paged", 30, &[paged(100)]),
             s("yours-old", 5_000, &[yours(400)]),
@@ -1524,7 +1575,7 @@ mod tests {
         sessions.reverse();
         sort_sessions(&mut sessions);
         let order: Vec<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
-        assert_eq!(order, ["yours", "yours-paged-urgent", "yours-old", "paged", "paged-old", "urgent-old", "urgent-new", "moved-by-agent", "moved-by-agent-old", "rest-old", "rest-new"]);
+        assert_eq!(order, ["yours", "yours-paged-urgent", "yours-old", "paged", "paged-old", "urgent-old", "loud-urgent", "urgent-new", "loud-old", "loud-new", "moved-by-agent", "moved-by-agent-old", "rest-old", "rest-new"]);
         // And it says all it is.
         let all = sessions.iter().find(|s| s.key == "yours-paged-urgent").unwrap();
         assert!(all.raised.as_ref().is_some_and(|r| r.kind == RaisedAs::Move) && all.paged.is_some() && all.urgent.is_some());
@@ -1647,7 +1698,7 @@ mod tests {
         apply_raise(&mut boss, &[&ahead(RaisedAs::Urgent, NOW, true)]);
         let moved = Session { raised: Some(Raised { at: NOW, ..Default::default() }), ..helper("moved", "boss", false) };
         let mut all = vec![helper("deep", "near", false), helper("near", "boss", false), helper("yours", "boss", true), helper("other", "none", false), helper("a", "b", false), helper("b", "a", false), moved, boss];
-        share_urgency(&mut all);
+        share_ahead(&mut all);
         let of = |key: &str| all.iter().find(|s| s.key == key).unwrap();
         for key in ["near", "deep"] {
             let u = of(key).urgent.as_ref().unwrap_or_else(|| panic!("{key}"));

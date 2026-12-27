@@ -121,7 +121,8 @@ through the list for something to do. What follows is for when they've asked.
   `--project`, `--worktree .`, `--live`, `--since 24h|3d|all`; `--waiting` lists the ones that
   wait on the user (needs, error, unread, not snoozed), as Codealong's queue has them. A
   session's `raised` says it's ahead of the rest in that queue and what for: moved there (`session
-  raise`, and by whom), having paged your user (`paged`) or on urgent work (`urgent`).
+  raise`, and by whom), having paged your user (`paged`), on urgent work (`urgent`) or made Loud by
+  them (`loud`), which only they do.
   This machine's only, unless `--devices` adds the user's other machines': their keys start with
   `@<short>:`, and a `session` command given one asks that machine.
 - `codealong session page me` pages your user's phone only when they explicitly asked you to

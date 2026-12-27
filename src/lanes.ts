@@ -331,19 +331,20 @@ export function sideTitle(g: Pick<SideGlance, 'question'>): string {
   return g.question || 'A side conversation';
 }
 
-/** Where what a session is ahead for comes: moved by you, having paged you, urgent, moved by an
- *  agent. */
-const raiseRank = (r: Raised) => (r.kind === 'paged' ? 1 : r.kind === 'urgent' ? 2 : r.agent ? 3 : 0);
+/** Where what a session is ahead for comes: moved by you, having paged you, urgent, Loud, moved by
+ *  an agent. */
+const raiseRank = (r: Raised) => (r.kind ? { paged: 1, urgent: 2, loud: 3, move: 0 }[r.kind] : r.agent ? 4 : 0);
 
 /**
  * The sessions ahead of the rest of what waits on you (`Session.raised`), in order: the ones you
- * moved to the top, then the ones that paged you, then the ones on urgent work, then the ones
- * agents moved up, so an agent's never goes over yours. Each is the latest first but urgent ones,
- * which are equal, so that they go by what they wait as and for how long, as the rest do. Two that
- * are none of these are equal too. As the engine has it (board.rs `raised_order`).
+ * moved to the top, then the ones that paged you, then the ones on urgent work, then the ones you
+ * made Loud, then the ones agents moved up, so an agent's never goes over yours. Each is the latest
+ * first but urgent and Loud ones, which are equal, so that they go by what they wait as and for how
+ * long, as the rest do. Two that are none of these are equal too. As the engine has it (board.rs
+ * `raised_order`).
  */
 export function byRaise(a: Raised | undefined, b: Raised | undefined): number {
-  if (a && b) return raiseRank(a) - raiseRank(b) || (a.kind === 'urgent' ? 0 : b.at - a.at);
+  if (a && b) return raiseRank(a) - raiseRank(b) || (a.kind === 'urgent' || a.kind === 'loud' ? 0 : b.at - a.at);
   return a ? -1 : b ? 1 : 0;
 }
 

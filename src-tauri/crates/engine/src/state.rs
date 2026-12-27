@@ -6,6 +6,7 @@
 //! and a PR whose review you snoozed stays out of Review requested, the bar's reviews and the
 //! mark until its time (`board::apply_review_snoozes`). A quiet session's turns don't wait on you
 //! until you make it heard again: it waits on you only when it needs you (`board::apply_quiet`).
+//! A Loud one, its opposite, goes ahead each time it does (`board::apply_raise`).
 //! A session moved to the top of what waits on you is first in every queue until you take it up
 //! (`board::apply_raise`), and a turn a session's own agent marked seen is idle rather than Your
 //! turn (`board::apply_agent_seen`). A session that needs you, set aside while its side
@@ -72,7 +73,8 @@ pub struct SeenState {
     pub review_snoozes: Vec<Snooze>,
     /// What has sessions ahead of the rest of what waits on you, the latest of each kind for a
     /// session (`RaisedAs`): a move to the top, by you or an agent, and a page, until a prompt or
-    /// a seen takes the session up; and that its work is urgent, until that ends.
+    /// a seen takes the session up; that its work is urgent, until that ends; and that you made it
+    /// Loud, until you take that off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub raised: Vec<Raise>,
     /// Sessions to move to another place once their turn ends and nothing waits on you
@@ -259,8 +261,8 @@ impl DoneAfterEntry {
     }
 }
 
-/// A session ahead of the rest of what waits on you: moved to the top, having paged you, or on
-/// urgent work (`board::apply_raise`).
+/// A session ahead of the rest of what waits on you: moved to the top, having paged you, on urgent
+/// work, or Loud (`board::apply_raise`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Raise {
@@ -380,7 +382,8 @@ impl SeenState {
         self.unread.retain(|u| u.at >= cutoff);
         self.agent_seen.retain(|m| m.seen.at >= cutoff);
         self.aside.retain(|m| m.at >= cutoff);
-        self.raised.retain(|r| r.lowered.unwrap_or(r.raised.at) >= cutoff);
+        // Loud is for as long as you leave it so.
+        self.raised.retain(|r| r.raised.kind == RaisedAs::Loud || r.lowered.unwrap_or(r.raised.at) >= cutoff);
         self.moving.retain(|_, m| m.at >= cutoff);
         self.done_after.retain(|_, d| d.at >= cutoff);
         self.done_after_kept.retain(|_, k| k.at >= cutoff);
@@ -425,8 +428,8 @@ impl SeenState {
         self.snoozed.iter().find(|z| z.key == key)
     }
 
-    /// Puts a session ahead: moved to the top, having paged you or on urgent work, in place of
-    /// what it had of that kind.
+    /// Puts a session ahead: moved to the top, having paged you, on urgent work or Loud, in place
+    /// of what it had of that kind.
     pub fn raise(&mut self, key: &str, raised: Raised) {
         self.raised.retain(|r| r.key != key || r.raised.kind != raised.kind);
         self.raised.push(Raise { key: key.to_string(), raised, lowered: None });
@@ -435,7 +438,7 @@ impl SeenState {
     /// Moves a session back to its place: you (`yours`) from a move to the top and a page alike, and
     /// an agent from its move alone, a page being yours to take up. What an agent did that you take
     /// back is kept as taken back now, for `board::raise_refused`. That its work is urgent stands
-    /// (`clear_urgent`). True when it had been moved.
+    /// (`clear_urgent`), as does Loud (`clear_loud`). True when it had been moved.
     pub fn lower(&mut self, key: &str, now: i64, yours: bool) -> bool {
         self.take_back(key, now, yours, |kind| kind == RaisedAs::Move || (yours && kind == RaisedAs::Paged))
     }
@@ -444,6 +447,11 @@ impl SeenState {
     /// kept, for `board::urgent_refused`. True when it was urgent.
     pub fn clear_urgent(&mut self, key: &str, now: i64, yours: bool) -> bool {
         self.take_back(key, now, yours, |kind| kind == RaisedAs::Urgent)
+    }
+
+    /// Takes Loud off a session. True when it was.
+    pub fn clear_loud(&mut self, key: &str) -> bool {
+        self.take_back(key, 0, false, |kind| kind == RaisedAs::Loud)
     }
 
     fn take_back(&mut self, key: &str, now: i64, yours: bool, of: impl Fn(RaisedAs) -> bool) -> bool {
@@ -456,9 +464,9 @@ impl SeenState {
 
     /// Takes a session up: its move to the top and its page, if it has them, are spent
     /// (`board::seen_takes_up`). One you moved back to its place stays, for
-    /// `board::raise_refused`, and so does that its work is urgent.
+    /// `board::raise_refused`, and so does what lasts (`RaisedAs::lasts`).
     pub fn take_up(&mut self, key: &str) {
-        self.raised.retain(|r| r.key != key || r.lowered.is_some() || r.raised.kind == RaisedAs::Urgent);
+        self.raised.retain(|r| r.key != key || r.lowered.is_some() || r.raised.kind.lasts());
     }
 
     /// Notes how the page a session sent at `at` went, or with none takes it away, as one that was
@@ -1030,7 +1038,7 @@ impl SeenState {
     /// Transfers per-session state from `from` to `copy` when `from` moves to another account,
     /// harness, or worktree: pin slot (in place, or pinned at top when `was_pinned` from an async
     /// handover), labels, quiet, own, talking, that its work is urgent (the copy goes on with the
-    /// work) or that you cleared it, and any active snooze. True when anything changed.
+    /// work) or that you cleared it, Loud, and any active snooze. True when anything changed.
     pub fn hand_over(&mut self, from: &str, copy: &str, was_pinned: bool, now: i64) -> bool {
         if from.is_empty() || copy.is_empty() || from == copy {
             return false;
@@ -1066,10 +1074,12 @@ impl SeenState {
                 changed = true;
             }
         }
-        let urgent = |key: &str| self.raised.iter().position(|r| r.key == key && r.raised.kind == RaisedAs::Urgent);
-        if let (Some(i), None) = (urgent(from), urgent(copy)) {
-            self.raised[i].key = copy.to_string();
-            changed = true;
+        for kind in [RaisedAs::Urgent, RaisedAs::Loud] {
+            let had = |key: &str| self.raised.iter().position(|r| r.key == key && r.raised.kind == kind);
+            if let (Some(i), None) = (had(from), had(copy)) {
+                self.raised[i].key = copy.to_string();
+                changed = true;
+            }
         }
         if let Some(d) = self.done_after.remove(from) {
             self.done_after.entry(copy.to_string()).or_insert(d);
@@ -1416,6 +1426,23 @@ mod tests {
         s.raise("k", Raised { agent: false, ..by(RaisedAs::Urgent, 80) });
         assert!(s.clear_urgent("k", 90, true));
         assert_eq!(s.raises_of("k").iter().find(|r| r.raised.kind == RaisedAs::Urgent).and_then(|r| r.lowered), Some(90));
+    }
+
+    #[test]
+    fn loud_lasts_until_you_take_it_off() {
+        let mut s = SeenState::default();
+        let month_ago = now_ms() - 2 * KEEP_MS;
+        s.raise("k", Raised { at: month_ago, kind: RaisedAs::Loud, ..Default::default() });
+        s.raise("k", Raised { at: month_ago, ..Default::default() });
+        s.take_up("k");
+        assert!(!s.lower("k", 20, true) && !s.clear_urgent("k", 20, true));
+        // However long ago you made it so.
+        let dir = crate::fixtures::scratch("loud-kept");
+        s.save_to(&dir.join("state.json")).unwrap();
+        let mut s = SeenState::load_from(&dir.join("state.json")).unwrap();
+        assert!(matches!(s.raises_of("k")[..], [r] if r.raised.kind == RaisedAs::Loud && r.lowered.is_none()));
+        assert!(s.clear_loud("k") && !s.clear_loud("k"));
+        assert!(s.raised.is_empty(), "nobody else can make it Loud again, so nothing is kept of it");
     }
 
     #[test]

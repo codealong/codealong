@@ -226,6 +226,10 @@ pub struct BarItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub urgent: Option<crate::model::Raised>,
+    /// It's Loud, or helps one that is (`Session::loud`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub loud: Option<crate::model::Raised>,
     /// Your turn only to be read, its work being finished (`Session::waits_finished`): last in
     /// its group, and in the notch's queue.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -451,6 +455,7 @@ pub fn feed(shown: Shown) -> BarFeed {
                 raised: s.raised.clone(),
                 paged: s.paged.clone(),
                 urgent: s.urgent.clone(),
+                loud: s.loud.clone(),
                 finished: s.waits_finished(),
                 stoppable: s.stoppable,
                 emblem: s.emblem.clone(),
@@ -466,7 +471,7 @@ pub fn feed(shown: Shown) -> BarFeed {
     // Each group is a queue, the longest first: a new one joins the end, where the group folds,
     // and can't push an old one down or out of sight. A turn that ended again after you answered
     // it goes behind the ones that waited longer, so working through them is first come, first
-    // served. Only one moved to the top, that paged you or on urgent work goes ahead (`board::raised_order`), and the finished
+    // served. Only one moved to the top, that paged you, on urgent work or Loud goes ahead (`board::raised_order`), and the finished
     // turns that are only yours to read come after the rest of theirs (`Session::waits_finished`).
     // With `[queue] newest_first`, what waits on you is a stack instead, the latest first; Working
     // isn't gone through, so it stays as it is.

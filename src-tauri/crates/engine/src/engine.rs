@@ -187,7 +187,7 @@ pub enum Msg {
     /// Labels put on sessions, by name or id, and taken off. The reply is the time of the board
     /// that shows it, published at once, or why it couldn't be done.
     Label(Vec<String>, Vec<String>, Vec<String>, Sender<std::result::Result<i64, String>>),
-    /// Sessions put ahead of the rest, moved to the top, having paged you or on urgent work
+    /// Sessions put ahead of the rest, moved to the top, having paged you, on urgent work or Loud
     /// (`Raised::kind`), or with false, taken back; and who by and why (its time is the engine's).
     /// The reply is the time of the board that shows it, published at once, or why an agent's was
     /// turned down.

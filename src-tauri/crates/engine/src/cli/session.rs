@@ -77,7 +77,8 @@ pub(super) struct SessionRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     finished: Option<crate::model::Finished>,
     /// It's ahead of the rest of what waits on its user, for the strongest of: moved to the top
-    /// (`session raise`, or by them), having paged them (`kind: paged`) or its work being urgent.
+    /// (`session raise`, or by them), having paged them (`kind: paged`), its work being urgent, or its user having made it Loud
+    /// (`kind: loud`).
     #[serde(skip_serializing_if = "Option::is_none")]
     raised: Option<crate::model::Raised>,
     /// It paged its user, and they haven't taken it up since; `went` says how the page went.
@@ -869,6 +870,26 @@ pub(super) fn session_urgent(c: &mut Client, a: UrgentArgs, json: bool) -> Resul
     let me = find_me(c)?.0;
     c.act(actions::AGENT_URGENT, &key, params::AgentUrgent { urgent: !a.off, note: a.note }, me)?;
     let said = if a.off { "No longer urgent." } else { "Marked urgent: each time you wait on your user, their queue goes to you ahead of the rest. Say `codealong session urgent me --off` once it isn't." };
+    let out = ActOut { session: key, said: Some(said.to_string()), copy: None };
+    if json {
+        return print_json(&out);
+    }
+    println!("{said}");
+    Ok(())
+}
+
+/// `session loud`: your own word, from your own terminal (calls.rs `loud_sessions`, which turns a
+/// session's agent down wherever the command runs).
+pub(super) fn session_loud(c: &mut Client, a: LoudArgs, json: bool) -> Result<()> {
+    if find_me(c)?.0.is_some() {
+        bail!("{}", actions::ONLY_YOU_MAKE_LOUD);
+    }
+    if c.app.is_none() {
+        bail!("Making a session Loud needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the mark, and its windows go by it.");
+    }
+    let key = resolve_session(c, &a.key)?;
+    c.call_server_typed::<Option<i64>>("loud_sessions", serde_json::json!({ "keys": [key], "loud": !a.off }))?;
+    let said = if a.off { "No longer Loud." } else { "Loud: each time it waits on you, your queue goes to it ahead of the rest." };
     let out = ActOut { session: key, said: Some(said.to_string()), copy: None };
     if json {
         return print_json(&out);

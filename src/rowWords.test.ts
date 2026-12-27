@@ -24,6 +24,8 @@ describe('rowWords', () => {
   it('says first what has it ahead of the rest: moved up, then a page, then urgent work', () => {
     const [move, paged, urgent] = [{ at: 1 }, { at: 1, kind: 'paged' as const, agent: true }, { at: 1, kind: 'urgent' as const, agent: true }];
     expect(said({ status: 'needs', need: 'approval', raised: move, paged, urgent })).toEqual(['Top', '[Paged you]', '[Urgent]', '[Needs approval]']);
+    const loud = { at: 1, kind: 'loud' as const };
+    expect(said({ status: 'working', raised: urgent, urgent, loud })).toEqual(['[Urgent]', 'Loud']);
     // Ahead by the page alone, it wasn't moved to the top by anyone.
     expect(said({ status: 'working', raised: paged, paged })).toEqual(['[Paged you]']);
     expect(said({ status: 'working', raised: { ...paged, went: 'held' }, paged: { ...paged, went: 'held' } })).toEqual(['[Tried to page you]']);

@@ -191,13 +191,13 @@ Go over each session in `waiting` that `changed` this tick or has neither `sugge
 - Move one to the top of what waits on your user (`codealong session raise <key> --note "<why>"`)
   only when something else waits on it or it can't wait: a deploy held up on its answer, a PR
   others are blocked behind, a session about to lose its context or its limit. Every queue then
-  goes to it ahead of the rest, after any your user moved there, that paged them or whose work is
-  urgent, until they send it something or see its finished turn; one that's running is first once
+  goes to it ahead of the rest, after any your user moved there or made Loud, that paged them or
+  whose work is urgent, until they send it something or see its finished turn; one that's running is first once
   its turn ends. Keep it to two or three at a time, and say in the note the one fact that puts it
   first, which shows on it. `waiting`'s `raised` says which are there and who moved them, `paged`
   which paged your user and haven't been taken up, and `urgent` which say their work is: go over
-  those first. Whether a session's work is urgent is its own to say, or your user's, so there's no
-  marking another's. Refused (your user moved it there themselves, snoozed it, or moved it back to
+  those first, then any whose `raised` is `loud`, which your user wants to hear from first. Whether a
+  session's work is urgent is its own to say, and which are Loud your user's, so mark neither. Refused (your user moved it there themselves, snoozed it, or moved it back to
   its place): leave it, and don't move it up again until it's moved on. `--lower` puts back one you
   moved once its reason has passed.
 

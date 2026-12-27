@@ -1,5 +1,5 @@
 // Checks Move to top (menus.ts `sessionActions`, ahead.ts, queue.ts `byPlace` and `leftAfter`,
-// board.rs `apply_raise`): a session's menu has Move to top, then Urgent, right before Snooze; moving one up
+// board.rs `apply_raise`): a session's menu has Move to top, right before Snooze; moving one up
 // asks the engine to, shows its Top chip at once and puts it first under its heading; ⌘] from the
 // session shown then goes to it, ahead of what needs you and of one an agent moved up earlier,
 // since it was moved up while you were elsewhere; its header has the chip too. One an agent
@@ -82,7 +82,7 @@
     .then(function (labels) {
       var at = labels.indexOf('Move to top');
       check('a session’s menu has Move to top', at >= 0, labels.join(' | '));
-      check('then Urgent, right before Snooze', at >= 0 && /^Urgent/.test(labels[at + 1]) && /^Snooze › /.test(labels[at + 2]), labels.slice(at, at + 3).join(' | '));
+      check('right before Snooze', at >= 0 && /^Snooze › /.test(labels[at + 1]), labels.slice(at, at + 2).join(' | '));
       check('its row has no Top chip', !chip(3));
       menuItem('Move to top')();
       return until(function () { return asked().length === 1; }, 3000, 'Move to top asking the engine').then(function () { return wait(100); });

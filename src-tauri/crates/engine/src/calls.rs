@@ -400,6 +400,13 @@ calls! {
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_URGENT, keys, actions::params::Urgent { keys: Vec::new(), urgent }).map(|v| v.and_then(shown_at))
     }
 
+    /// Makes sessions Loud, or takes that off with `loud` false, each on the device it's on. Yours
+    /// alone to say: in a window, or your own terminal.
+    fn loud_sessions(c, keys: Vec<String>, loud: bool) -> Result<Option<i64>, String> {
+        user_only(c, actions::ONLY_YOU_MAKE_LOUD)?;
+        actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_LOUD, keys, actions::params::Loud { keys: Vec::new(), loud }).map(|v| v.and_then(shown_at))
+    }
+
     /// Makes helpers sessions of your own, for good, each on the device it's on.
     fn own_sessions(c, keys: Vec<String>) -> Result<Option<i64>, String> {
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_OWN, keys, actions::params::Own { keys: Vec::new() }).map(|v| v.and_then(shown_at))

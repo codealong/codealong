@@ -467,8 +467,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
     /// What has it ahead of the rest of what waits on you (`board::apply_raise`): moved to the top
-    /// (Move to top, `codealong session raise`), a page that rang your phone, or its work being
-    /// urgent, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
+    /// (Move to top, `codealong session raise`), a page that rang your phone, its work being
+    /// urgent, or your having made it Loud, whichever goes first (`board::raised_order`). Every queue goes by this alone. None
     /// from Macs before 2026-10-29, whose queues go by status and wait alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
@@ -486,6 +486,12 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub urgent: Option<Raised>,
+    /// You made it Loud, the opposite of quiet: it goes ahead each time it waits on you, for as long
+    /// as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
+    /// in `by`, and isn't Loud itself (`is_loud`). None from Macs before 2026-12-28.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub loud: Option<Raised>,
     /// Its own agent said the turn it just ended needs nothing from you (`codealong session seen
     /// me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another
     /// turn of its starts. None from Macs before 2026-10-30, which show such a turn as Your turn.
@@ -991,6 +997,11 @@ impl Session {
         self.connection_lost.is_some() || self.limit.is_some() || self.signed_out.is_some() || self.cut_off.is_some()
     }
 
+    /// Whether you made it Loud itself, and not only the session it works for.
+    pub fn is_loud(&self) -> bool {
+        self.loud.as_ref().is_some_and(|r| r.by.is_none())
+    }
+
     /// Whether it paged you while its turn goes on: the page asks for you now, so it's listed with
     /// what needs you, though its turn runs as any does and can be steered or stopped.
     /// `src/lanes.ts` `listedStatus` says the same for the windows.
@@ -1118,6 +1129,7 @@ impl Session {
             raised: None,
             paged: None,
             urgent: None,
+            loud: None,
             agent_seen: None,
             side_answer: None,
             aside: None,
@@ -1413,6 +1425,8 @@ pub enum RaisedAs {
     Paged,
     /// Its work is urgent: it lasts until that ends.
     Urgent,
+    /// You made it Loud: it lasts until you take that off.
+    Loud,
     /// A move to the top, used once: until you take the session up. Also what a later build's
     /// kind reads as.
     #[default]
@@ -1421,6 +1435,11 @@ pub enum RaisedAs {
 }
 
 impl RaisedAs {
+    /// Whether it outlasts your replies, being the session's rather than one turn's.
+    pub fn lasts(self) -> bool {
+        matches!(self, RaisedAs::Urgent | RaisedAs::Loud)
+    }
+
     fn is_move(&self) -> bool {
         *self == RaisedAs::Move
     }
@@ -1442,13 +1461,13 @@ pub enum PageWent {
 }
 
 /// A session ahead of the rest of what waits on you (`Session::raised`, `Session::paged`,
-/// `Session::urgent`): what for, when, by whom and why. The queues go to them by
+/// `Session::urgent`, `Session::loud`): what for, when, by whom and why. The queues go to them by
 /// `board::raised_order`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Raised {
-    /// When it was moved, paged you or was marked urgent, by the clock of the session's Mac: a
+    /// When it was moved, paged you, was marked urgent or made Loud, by the clock of the session's Mac: a
     /// prompt sent to it after this, or its finished turn seen, takes a move or a page back.
     pub at: i64,
     /// What it's there for. Left out for a move to the top, which is all a Mac before 2026-12-26
@@ -1937,6 +1956,7 @@ mod tests {
                 "branch": "login", "archived": true, "attachCommand": "claude attach j1", "continues": "claude:claude2:from",
                 "origin": { "key": "claude:claude2:from", "how": "fork" }, "stalledSince": 5,
                 "insight": { "asksYou": 0.75, "landing": "pushed" }, "asks": true, "hosted": true, "stoppable": true, "snoozedUntil": 6, "quiet": true,
+                "loud": { "at": 13, "kind": "loud" },
                 "raised": { "at": 11, "agent": true, "by": "claude:claude:sup", "byTitle": "Supervisor", "note": "The deploy waits on it" },
                 "agentSeen": { "at": 12, "note": "Nothing new on the deploy" },
                 "suggestions": { "replies": ["Yes, push it", "Run the tests first"], "picks": { "Push it?": ["Yes"] }, "why": { "Push it?": "Its checks pass" }, "note": "It asks whether to push", "by": "claude:claude:sup", "byTitle": "Supervisor", "at": 10, "promptAt": 4 },

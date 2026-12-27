@@ -12,7 +12,7 @@
 
 import { botOp, closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, openCall, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
-import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead, urgentAhead } from './ahead';
+import { archiveAhead, asideAhead, doneAhead, labelAhead, loudAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead, urgentAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { shortOf } from './devices';
 import { addToDraft } from './drafts';
@@ -345,8 +345,9 @@ export interface SessionActions {
   /** Move to top, or Back in line once it's there: every queue goes to it first until you take
    *  it up (board.rs `apply_raise`). Back in line for one that paged you too. */
   raise?: MenuAction;
-  /** Urgent, checked while its work is: it goes ahead of the rest every time it waits on you, until
-   *  its work is finished or you clear it. */
+  /** Urgent, checked, while its agent says its work is (or you did, before Loud took its place): it
+   *  goes ahead of the rest every time it waits on you, until its work is finished or you clear it
+   *  here. */
   urgent?: MenuAction;
   snooze?: MenuGroup;
   /** The auto-snooze choice for this session (snooze.ts `autoSnooze`), shown on its split Snooze button. */
@@ -356,6 +357,9 @@ export interface SessionActions {
   /** Quiet, checked while it is: its turns don't wait on you, only what needs you does, until
    *  it's unchecked (board.rs `apply_quiet`). */
   quiet?: MenuAction;
+  /** Loud, checked while it is, the opposite of Quiet: it goes ahead of the rest every time it waits
+   *  on you, until it's unchecked (board.rs `apply_raise`). */
+  loud?: MenuAction;
   /** A helper (Session.helper) made a session of your own, for good: listed and waiting on you
    *  as any of yours. */
   own?: MenuAction;
@@ -670,8 +674,8 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Kept on the Mac it runs on, so it's first on every device. It joins the top of what waits
     // on you rather than leaving it, so a window working through that stays.
     raise: s.archived ? undefined : { label: outOfLine(s) ? 'Back in line' : 'Move to top', run: () => void raiseAhead([s.key], !outOfLine(s)).catch((e: unknown) => report.error(errorText(e))) },
-    // A helper goes by the session it works for (board.rs `share_urgency`).
-    urgent: s.archived || helpsAnAgent(s) ? undefined : urgentItem([s], 'Urgent', report),
+    // A helper goes by the session it works for (board.rs `share_ahead`).
+    urgent: s.urgent && !s.archived && !helpsAnAgent(s) ? urgentItem([s], 'Urgent', report) : undefined,
     // On the Mac it runs on, which keeps it, so it's snoozed on every device. Auto snooze is
     // offered first on ⇧⌘H, followed by the manual times.
     snooze: auto ? snoozeMenu([s.key], now, { until: s.snoozedUntil, forRoom: s.snoozedForRoom, wake: s.snoozedWake, auto, onDone: settle('snoozed'), chords: !!can.keys }) : undefined,
@@ -690,6 +694,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
             else act.catch((e: unknown) => report.error(errorText(e)));
           },
         },
+    loud: canBeLoud(s) ? loudItem([s], 'Loud', report) : undefined,
     // Kept on the Mac it runs on too, with that Mac's labels.
     labels: s.visitor ? undefined : labelsMenu([s], can.labels ?? [], report),
     relabel: s.visitor || !can.labels ? undefined : { labels: can.labels, run: (add, remove) => void labelAhead([s.key], add, remove).catch((e: unknown) => report.error(errorText(e))) },
@@ -837,7 +842,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'call', 'write', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'urgent', 'snooze', 'quiet', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
+  ['stop', 'call', 'write', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'urgent', 'snooze', 'quiet', 'loud', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
   ['delete'],
 ] as const;
@@ -925,12 +930,30 @@ export interface SessionsCan {
   keys?: boolean | 'chords';
 }
 
-/** Whether the work of `list` is urgent, checked while all of it is: picked, it's all marked, or all
- *  cleared. Nobody has to say why of their own. */
+/** That the work of `list` is urgent, which picking it clears: whether it is is its agent's to say. */
 function urgentItem(list: Session[], label: string, report: Report): MenuAction {
-  const all = list.every((s) => s.urgent);
-  const mark = list.filter((s) => !s.urgent !== all).map((s) => s.key);
-  return { label, checked: all, run: () => void urgentAhead(mark, !all).catch((e: unknown) => report.error(errorText(e))) };
+  return {
+    label,
+    checked: true,
+    run: () =>
+      void urgentAhead(
+        list.map((s) => s.key),
+        false,
+      ).catch((e: unknown) => report.error(errorText(e))),
+  };
+}
+
+/** Whether a session can be made Loud, or be so no longer: not a helper, which goes by the session it
+ *  works for, nor a bot's, which is one of many: it's the bot that's heard from (session.rs `loud`). */
+function canBeLoud(s: Session): boolean {
+  return !s.archived && !helpsAnAgent(s) && !s.bot && !s.orchestrator;
+}
+
+/** Whether `list` is Loud, checked while all of it is: picked, they're all made so, or none is. */
+function loudItem(list: Session[], label: string, report: Report): MenuAction {
+  const all = list.every((s) => s.loud);
+  const mark = list.filter((s) => !s.loud !== all).map((s) => s.key);
+  return { label, checked: all, run: () => void loudAhead(mark, !all).catch((e: unknown) => report.error(errorText(e))) };
 }
 
 /** What can be done to several sessions at once, by the names `SessionActions` gives them, so
@@ -946,11 +969,13 @@ export interface SessionsActions {
   /** Moves them to the top, in the order they're listed; puts them back in line while every one
    *  of them is there already. */
   raise?: MenuAction;
-  /** Checked while the work of every one of them is urgent, which it clears; else it marks them. */
+  /** Checked, for those of them whose work is urgent, which it clears. */
   urgent?: MenuAction;
   snooze?: MenuGroup;
   /** Checked while every one of them is quiet, which it makes heard again; else it quiets them. */
   quiet?: MenuAction;
+  /** Checked while every one of them is Loud, which it takes off them; else it makes them so. */
+  loud?: MenuAction;
   /** Each label checked while every one of them wears it, which takes it off them all; else it
    *  puts it on the ones without it (`labelsMenu`). */
   labels?: MenuGroup;
@@ -992,7 +1017,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   const those = (name: keyof SessionActions) => own.filter((x) => x.a[name]).map((x) => x.s);
   const keysOf = (list: Session[]) => list.map((s) => s.key);
   const all = own.map((x) => x.s);
-  const [stop, seen, unread, raise, urgent, snooze, quiet, close, doneOrOff] = (['stop', 'seen', 'unread', 'raise', 'urgent', 'snooze', 'quiet', 'close', 'done'] as const).map(those);
+  const [stop, seen, unread, raise, urgent, snooze, quiet, loud, close, doneOrOff] = (['stop', 'seen', 'unread', 'raise', 'urgent', 'snooze', 'quiet', 'loud', 'close', 'done'] as const).map(those);
   // An orchestrator's session it keeps going itself, picked with others, is turned off from its
   // own menu alone, never marked done with them.
   const done = doneOrOff.filter((s) => !keptByOrchestrator(s));
@@ -1126,6 +1151,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
             },
           }
         : undefined,
+    loud: loud.length > 0 ? loudItem(loud, `Loud for ${count(loud.length, 'session')}`, report) : undefined,
     close:
       close.length > 0
         ? {
@@ -1164,7 +1190,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
 const SESSIONS_MENU = [
   ['carryOn'],
   ['boards', 'labels'],
-  ['stop', 'seen', 'unread', 'pin', 'raise', 'urgent', 'snooze', 'quiet', 'close', 'done', 'archive'],
+  ['stop', 'seen', 'unread', 'pin', 'raise', 'urgent', 'snooze', 'quiet', 'loud', 'close', 'done', 'archive'],
   ['copyId'],
 ] as const;
 

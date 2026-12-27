@@ -265,6 +265,25 @@ describe('lanesAhead', () => {
     expect([cleared.urgent, cleared.raised]).toEqual([undefined, undefined]);
   });
 
+  it('makes a session Loud at once, and quieting it takes that off', () => {
+    const lanes = [lane([session('u', 'unread'), session('q', 'idle', { quiet: true }), session('z', 'needs', { snoozedUntil: NOW + 60_000 })])];
+    const [l] = lanesAhead(lanes, [change({ kind: 'loud', keys: ['u', 'q', 'z'], loud: true })]);
+    // Quiet no more; whether the turn it ended waits on you is the board's to say.
+    expect(l.sessions.map((s) => [s.key, s.status, s.raised?.kind, !!s.quiet, s.snoozedUntil ?? null])).toEqual([
+      ['u', 'unread', 'loud', false, null],
+      ['q', 'idle', 'loud', false, null],
+      ['z', 'needs', 'loud', false, NOW + 60_000],
+    ]);
+    const loud = { at: NOW - 9_000, kind: 'loud' as const };
+    const marked = [lane([session('u', 'unread', { raised: loud, loud })])];
+    expect(lanesAhead(marked, [change({ kind: 'seen', keys: ['u'] })])[0].sessions[0]).toMatchObject({ status: 'idle', loud, raised: loud });
+    const [quiet] = lanesAhead(marked, [change({ kind: 'quiet', keys: ['u'], quiet: true })])[0].sessions;
+    expect([quiet.status, quiet.quiet, quiet.loud, quiet.raised]).toEqual(['idle', true, undefined, undefined]);
+    const made = change({ kind: 'loud', keys: ['u'], loud: true }, { doneAt: NOW });
+    expect(settled(made, boardView(NOW, [lanes]), NOW)).not.toBeNull();
+    expect(settled(made, boardView(NOW, [marked]), NOW)).toBeNull();
+  });
+
   it('takes a page sent mid-turn up as you see it or answer it, its turn going on', () => {
     const page = { at: NOW - 9_000, kind: 'paged' as const, agent: true, note: 'Search is down' };
     const lanes = [lane([session('p', 'working', { paged: page, raised: page }), session('w', 'working')])];

@@ -600,7 +600,7 @@ impl Engine {
     /// board::apply_headless, board::apply_agent_seen,
     /// board::apply_side_answer, board::apply_aside, board::apply_unread, board::apply_snooze,
     /// board::apply_raise, board::apply_labels, where it moves once free, and last, over them all,
-    /// board::share_urgency). A snooze's time coming changes nothing on disk: the 30-second
+    /// board::share_ahead). A snooze's time coming changes nothing on disk: the 30-second
     /// heartbeat's publish brings it back.
     #[cfg(test)]
     pub(super) fn with_snoozes(&self, sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64) -> Vec<Session> {
@@ -624,7 +624,9 @@ impl Engine {
             // Quiet and a helper's or headless run's rule first, so that what you do to it
             // yourself after (a side conversation you asked, a mark of unread, a snooze that
             // ends) still brings it back.
-            board::apply_quiet(s, seen.is_quiet(&s.key));
+            // A schedule quiets the session it keeps going again as it runs, Loud or not.
+            let raises = seen.raises_of(&s.key);
+            board::apply_quiet(s, seen.is_quiet(&s.key) && !raises.iter().any(|r| r.raised.kind == crate::model::RaisedAs::Loud));
             board::apply_helper(s);
             board::apply_round_to_come(s, to_come.contains(s.key.as_str()));
             board::apply_headless(s);
@@ -635,7 +637,7 @@ impl Engine {
             // A mark of unread next: a snooze keeps a session marked unread off the bar too.
             board::apply_unread(s, seen.unread_of(&s.key), seen_at);
             board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
-            board::apply_raise(s, seen.raises_of(&s.key));
+            board::apply_raise(s, raises);
             board::settle_agent_seen(s);
             board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);
             // Where it moves once it's free, which placemove.rs makes.
@@ -648,7 +650,7 @@ impl Engine {
                 .filter(|k| !s.archived && matches!(s.status, Status::Needs | Status::Error | Status::Unread) && s.last_prompt_at <= k.at && seen_at < k.at)
                 .cloned();
         }
-        board::share_urgency(&mut sessions);
+        board::share_ahead(&mut sessions);
         sessions
     }
 

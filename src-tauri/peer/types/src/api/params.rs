@@ -691,6 +691,14 @@ pub struct Urgent {
     pub urgent: bool,
 }
 
+/// `session-loud`: Loud, or no longer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Loud {
+    pub keys: Vec<String>,
+    pub loud: bool,
+}
+
 /// `session-pin`: pinned, or unpinned.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
