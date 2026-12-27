@@ -51,6 +51,7 @@ import { PrPills } from './PrPills';
 import { PrReviewers } from './PrReviewers';
 import type { PanelHeadOf } from './PanelHead';
 import { prActions, PrStrip } from './PrStrip';
+import { PrBotChip } from './PrBot';
 import { BranchLabel, Button, cx, headerMenu, Icon, Tabs, type PanelBackTo } from './primitives';
 import { ProjectPrefix, ProjectSaidHere } from './ProjectSaid';
 import { PrGlyph, prIsOpen, reviewSnoozed, snoozedFrom, syncWords, type PrPlace, type PrRowItem } from './PrsView';
@@ -461,6 +462,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
               <span>by {pr.author ?? 'unknown'}</span>
             </>
           )}
+          <PrBotChip pr={pr} />
         </div>
         <div className="ca-prinsp-status">
           {reviewSnoozed(pr) ? (

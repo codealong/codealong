@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archivedBotRows, botOfItem, botOfSession, canBecomeBot, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { archivedBotRows, botOfItem, botOfSession, canBecomeBot, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowOf, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -148,6 +148,11 @@ describe('the bots a view lists', () => {
     // A visiting copy ordered ahead of the home worktree is skipped, matching `sessionItemsOf`.
     expect(botRowTarget(bot('b-1', { project: 'Northwind', worktree: '/r', session: 'k-live' }), [visited, work, chats])).toEqual({ key: '/r::k-live', laneId: '/r', project: 'Northwind' });
     expect(botRowTarget(bot('b-2', { project: 'Northwind', worktree: '/r' }), [visited, work, chats])).toEqual({ key: '/r::bot:b-2', laneId: '/r', project: 'Northwind' });
+    // As a panel shows one by its id (`botRowOf`): its session, else its stand-in, or nothing.
+    const at = (b: BotItem) => botRowOf(b.id, { bots: [b], lanes: [visited, work, chats] }, NOW)?.key;
+    expect(at(bot('b-1', { project: 'Northwind', worktree: '/r', session: 'k-live' }))).toBe('/r::k-live');
+    expect(at(bot('b-2', { project: 'Northwind', worktree: '/r' }))).toBe('/r::bot:b-2');
+    expect(botRowOf('b-gone', { bots: [], lanes: [work] }, NOW)).toBeNull();
     expect(botRowTarget(bot('b-chat'), [visited, work, chats])).toEqual({ key: '/chats::bot:b-chat', laneId: '/chats', project: ALL_PROJECTS });
     expect(botRowTarget(bot('b-3'), [visited, work, chats])).toEqual({ key: '/chats::k-orch', laneId: '/chats', project: 'Atlas' });
     expect(botRowTarget(bot('b-gone', { worktree: '/missing' }), [visited, work, chats])).toBeNull();

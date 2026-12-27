@@ -34,6 +34,7 @@ import { ProjectSaidHere } from './ProjectSaid';
 import { cx, HarnessChip, Icon, MoreChip, PR_ICON, PR_WORD, RepoChip, Row, SectionHeader, WorktreeChip } from './primitives';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { SnoozeChip } from './LaneRow';
+import { PrBotFace } from './PrBot';
 import { EndWords, ProjectTile } from './RowEnd';
 import { useRowDrag, type DragProps } from './useRowDrag';
 import { cmd } from '../platform';
@@ -358,6 +359,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
                 <EndWords word={prEndWord(pr, section)} title={prPills(pr).map((p) => p.title || p.text).join('\n')} />
                 {snooze}
               </span>
+              <PrBotFace pr={pr} />
               {under !== 'repo' && <ProjectTile project={pr.project} repo={pr.repo} more={[pr.head && `${pr.head}${pr.base ? ` → ${pr.base}` : ''}`]} />}
             </span>
           ) : (
@@ -394,7 +396,10 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
                 </ProjectSaidHere>
               )}
             </div>
-            <span className="ca-lane-right">{diff}</span>
+            <span className="ca-lane-right">
+              <PrBotFace pr={pr} />
+              {diff}
+            </span>
           </div>
         )}
       </div>

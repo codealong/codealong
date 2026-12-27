@@ -307,6 +307,8 @@ impl Engine {
         board.bots.iter_mut().for_each(|i| i.asks = self.bot_asks.get(&i.bot.id).cloned().unwrap_or_default());
         crate::bots::home::carried(&crate::config::support_dir(), &mut board.bots);
         board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));
+        // Once the bots have what you put under them, and the PRs their primary sessions.
+        board.pr_bots = crate::bots::owner::of_prs(&board, &crate::bots::handover::kept().hand_overs);
         // The dashboards each keeps, a click from its settings, while there are dashboards.
         if self.cfg.experimental.dashboards {
             let mut kept = crate::dashboards::kept_by_bots(now);

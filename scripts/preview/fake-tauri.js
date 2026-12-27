@@ -728,6 +728,8 @@ function withExperiments(board) {
   // `{ shared: {…} }` makes it your copy of a bot the team shares (`Bot::shared`, `own`), as
   // scripts/preview/shared-bots-init.js has it.
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
+  // The bot each PR is with (bots/owner.rs), by the PR's key, when a check or an init script set it.
+  if (window.__PR_BOTS__) out.prBots = window.__PR_BOTS__;
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
   if (voice && window.__MEETING__) out.meeting = window.__MEETING__;

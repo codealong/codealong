@@ -51,6 +51,7 @@ import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
+import { PrBotsShown } from './PrBot';
 import { PrsElsewhere } from './SessionPrs';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
 import { SessionsBar, SessionsView } from './SessionsView';
@@ -837,7 +838,11 @@ export function MainBoardList(p: MainBoardListProps) {
   // A chip of a worktree's own PR says what the board knows of it (chips.tsx `BoardPrs`).
   return (
     <BoardPrs.Provider value={prsByUrl}>
-      <PrsElsewhere.Provider value={prsElsewhere}>{list}</PrsElsewhere.Provider>
+      <PrsElsewhere.Provider value={prsElsewhere}>
+        <PrBotsShown of={board?.prBots} onShow={(id) => reveal.current({ kind: 'bot', id })}>
+          {list}
+        </PrBotsShown>
+      </PrsElsewhere.Provider>
     </BoardPrs.Provider>
   );
 }

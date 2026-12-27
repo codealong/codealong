@@ -50,7 +50,8 @@ import type { PrRowItem } from './PrsView';
 import type { SessionItem } from './SessionsView';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { BotPanel } from './BotFace';
-import { botOf, isStandIn, sessionPanelPrs } from '../bots';
+import { PrBotsShown } from './PrBot';
+import { botOf, botRowOf, isStandIn, sessionPanelPrs } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
@@ -375,32 +376,38 @@ export function MainPanel(props: MainPanelProps) {
   const prPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo): ReactNode =>
     // One only a team's talk names is read from GitHub, and is a PR like any other then.
     onlyNamed(item.pr) ? <NamedPr key={item.pr.key} item={item} whole={(pr) => wholePrPanel(prRowOf(pr), max, back, true)} /> : wholePrPanel(item, max, back);
+  const showBotFromPanel = (id: string) => {
+    const row = board && botRowOf(id, board, now);
+    if (row) showSessionFromPanel(row.lane, row.session);
+  };
   const wholePrPanel = (item: PrRowItem, max?: { on: boolean; toggle: () => void }, back?: PanelBackTo, unlisted = false): ReactNode =>
     drilledPanel(item.key, `PR #${item.pr.number}`) ?? (
     <PeekOnHover.Provider value={peekFromPanel}>
-      <PrInspector
-        key={item.pr.key}
-        item={item}
-        unlisted={unlisted}
-        now={now}
-        report={report}
-        lanes={board?.lanes ?? []}
-        usage={board?.usage ?? []}
-        reviews={repoReviews(board, item.pr.repoSlug)}
-        apps={board?.apps}
-        teamFiles={board?.teamFiles}
-        onMenu={(at) => prMenu(item, at)}
-        onShowSession={showFromPanel}
-        onOpenSession={openFromPanel}
-        onShowLane={showLaneFromPanel}
-        onLaneMenu={laneMenu}
-        onSessionMenu={(lane, s) => sessionMenu(lane, s, 'worktree')}
-        maximized={max?.on}
-        onMaximize={max?.toggle}
-        back={back}
-        queue={viewQueue}
-        nowhere={nowhere}
-      />
+      <PrBotsShown of={board?.prBots} onShow={showBotFromPanel}>
+        <PrInspector
+          key={item.pr.key}
+          item={item}
+          unlisted={unlisted}
+          now={now}
+          report={report}
+          lanes={board?.lanes ?? []}
+          usage={board?.usage ?? []}
+          reviews={repoReviews(board, item.pr.repoSlug)}
+          apps={board?.apps}
+          teamFiles={board?.teamFiles}
+          onMenu={(at) => prMenu(item, at)}
+          onShowSession={showFromPanel}
+          onOpenSession={openFromPanel}
+          onShowLane={showLaneFromPanel}
+          onLaneMenu={laneMenu}
+          onSessionMenu={(lane, s) => sessionMenu(lane, s, 'worktree')}
+          maximized={max?.on}
+          onMaximize={max?.toggle}
+          back={back}
+          queue={viewQueue}
+          nowhere={nowhere}
+        />
+      </PrBotsShown>
     </PeekOnHover.Provider>
   );
   const inspector = (lane: Lane | null, back?: PanelBackTo) => peeking(

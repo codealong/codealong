@@ -241,6 +241,11 @@ pub struct Board {
     /// says.
     #[serde(default)]
     pub pr_stopped: std::collections::BTreeMap<String, crate::nudges::Stopped>,
+    /// The bot each open PR is with, by the PR's key as the board has it: the one that asks you
+    /// about it (engine bots/owner.rs). None for a PR that's no bot's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub pr_bots: std::collections::BTreeMap<String, crate::bots::PrBot>,
     /// Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
     /// repos' pull requests.
     #[serde(default)]
@@ -368,6 +373,7 @@ impl Board {
             sessions: self.sessions.clone(),
             nudge_about: self.nudge_about.clone(),
             pr_stopped: self.pr_stopped.clone(),
+            pr_bots: self.pr_bots.clone(),
             repos: self.repos.clone(),
             team_files: self.team_files.clone(),
             repo_settings: self.repo_settings.clone(),

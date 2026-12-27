@@ -168,6 +168,12 @@ pub fn load_in(support: &Path) -> Result<Vec<HandOver>> {
     Ok(crate::store::read::<Store>(&support.join(FILE), WHAT)?.unwrap_or_default().hand_overs)
 }
 
+/// The hand-overs for the board, read again only once the file changes; none where it doesn't read.
+pub(crate) fn kept() -> std::sync::Arc<Store> {
+    static KEPT: crate::store::Cached<Store> = crate::store::Cached::new();
+    KEPT.read_or_default(&crate::config::support_dir().join(FILE))
+}
+
 /// Changes the hand-overs under the file's lock, those long over dropped as it's written.
 fn change_in<R>(support: &Path, now: i64, f: impl FnOnce(&mut Vec<HandOver>) -> Result<R>) -> Result<R> {
     let mut out = None;

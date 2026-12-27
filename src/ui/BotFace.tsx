@@ -250,9 +250,10 @@ export function BotMark({ bot, face, of, status, away = false, none = false, orc
   );
 }
 
-/** A bot's chip on a dashboard it keeps (DashboardsHost.tsx, showing its session or panel in
- *  Sessions): its face, or a robot, and its handle (`bot:security`). */
-export function BotChip({ bot, face, title, does, onOpen }: { bot: Pick<SessionBot, 'id' | 'slug'>; face?: Emblem; title: string; does?: string; onOpen?: () => void }) {
+/** A bot's chip, on a dashboard it keeps (DashboardsHost.tsx, showing its session or panel in
+ *  Sessions) and on a PR it's with (PrBot.tsx): its face, or a robot, and its handle
+ *  (`bot:security`). */
+export function BotChip({ bot, face, title, does, onOpen }: { bot: Pick<SessionBot, 'id' | 'slug'>; face?: Emblem | null; title: string; does?: string; onOpen?: () => void }) {
   return (
     <Chip className="ca-botchip" title={title} act={onOpen} does={onOpen ? does : undefined}>
       {face?.picture || face?.emoji ? <SessionEmblem emblem={face} of={bot.id} size={14} /> : <Icon name="robot" size={12} />}
