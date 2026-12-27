@@ -2331,7 +2331,7 @@ harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisi
  * Trust boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions
  * keep what they say among themselves and where their words may go (decision model, emblems).
  */
-boundaries?: Array<BoundaryCfg>, routing: RoutingCfg, sessions: SessionsCfg, paging?: PagingCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
+boundaries?: Array<BoundaryCfg>, routing: RoutingCfg, sessions: SessionsCfg, paging?: PagingCfg, notifications: NotificationsCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
@@ -4695,6 +4695,12 @@ signIn?: string | null,
  * start that never made its session waits on (origins.rs `stuck_notices`).
  */
 screen?: string | null, };
+
+export type NotificationsCfg = { 
+/**
+ * A session asks you something.
+ */
+asks_you: boolean, };
 
 export type NudgeAbout = "everything" | "feedback" | "feedback-and-checks" | "feedback-and-merges" | "feedback-checks-and-merges";
 

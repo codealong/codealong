@@ -220,7 +220,8 @@ allowance goes unused. More in
   diffs to Google Cloud Storage, AWS S3 or R2, or a local folder, keeping boundary accounts local
   unless allowed.
 - **Paging your phone.** Let selected sessions, bots or schedules page your phone through
-  Pushover or Bark (`codealong session page me`) when a build fails or something needs you.
+  Pushover or Bark (`codealong session page me`) when a build fails or something needs you, or
+  have it notified each time a session asks you something.
 - **Boundaries.** Keep a set of accounts' sessions' words inside their boundary (optionally
   requiring commercial plans), with their own decision model and emblem drawing: Codealong asks
   you before a read or a message crosses out.
@@ -965,6 +966,9 @@ env = {}                       # environment variables for every session Codealo
 # allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
 # include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundaries
 # session_link = false         # include a `codealong://session/…` link with the page; always off for boundaries
+
+# [notifications]              # ordinary notifications on your phone, through the service [paging] names while it's enabled, saying only what it allows (config.toml only)
+# asks_you = false             # one when a session has asked you something for 30 seconds
 
 [[boundaries]]                 # Settings › Boundaries (disjoint trust boundaries; legacy `[[routing.groups]]` with `boundary = true` are read as these too)
 name = "authorized"            # `codealong account check --boundary authorized` (or `--group authorized`) for a repo's guard hook

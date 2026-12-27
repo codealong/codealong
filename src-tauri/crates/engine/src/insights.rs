@@ -189,23 +189,25 @@ pub const LANDING: [(&str, &str); 6] = [
 
 /// How a reply can leave things with the user, by name, with what each means. Jev tells a
 /// question apart from an offer of more work much better as a choice among these than asked
-/// yes or no whether the reply asks something: on 363 replies on one Mac (2026-10-16), at the
-/// board's `ASKS_YOU`, the yes or no question read 10 to 12 replies that only offered more,
-/// handed over next steps or reported as asking; this choice read 3, and both caught all 19 that
-/// asked. A reply that waits on something the agent started had no ending of its own, and was
-/// read as a question or as blocked: a one-line reply saying it waited on what a Monitor would
-/// report asked you 0.87, and 0.01 once `waiting` was offered (2026-10-29). Over 300 replies on
-/// one Mac (80 of them about waiting), it took 2 more that wait on the agent's own work out (one
-/// waiting on its specs before it committed, 0.92 to 0.53), read 3 that wait on the user's
-/// decision as asking, and 3 others just over the line (0.70 to 0.74) fell just under it (0.63
-/// to 0.68).
+/// yes or no whether the reply asks something (2026-10-16), and a reply that waits on what the
+/// agent started needs an ending of its own, or it reads as a question (2026-10-29).
+///
+/// Asking is told from the rest by whether the agent's work stops for the answer, not by whether
+/// the reply has a question in it: what asks makes a session Needs you, and can notify your phone
+/// (asknotify.rs). Worded by the question alone, it took in follow-ups offered once the work was
+/// done ("Want me to fix that too?"), questions still open from an earlier turn, said again in one
+/// that news of a PR started, and a helper or a card elsewhere that waited on the user. On 96
+/// replies read by hand (2026-12-26, .claude/rules/jev.md), that wording read 21 of the 39 that
+/// didn't ask as asking on Gemini Decision 2 and 33 on Jev 1.16; this one, at the board's
+/// `ASKS_YOU`, 2 and 5, and 49 and 47 of the 57 that did, where that one had 56. What it lets go is
+/// still Your turn, and says it offers more or leaves a next step.
 pub const ENDINGS: [(&str, &str); 6] = [
-    ("question", "It asks the user a question or for a decision, or says it still waits for their answer to one it asked before, and won't go on without it: 'Should I merge it?', 'Which of these do you want?', 'I'm still waiting on your answer about X.'"),
-    ("blocked", "It can't go on until the user does something only they can do, such as signing in, connecting an account or granting access, and says to tell it when that's done."),
-    ("offer", "Its work is done, and it offers more if the user wants it: 'Say if you want X', 'I can also do Y', 'If you want, I can…'."),
-    ("handoff", "Its work is done, and it leaves next steps for the user to take themselves, needing no answer: merging, deploying, sending, reviewing, or telling it when something happened."),
-    ("waiting", "It isn't done, and goes on by itself without the user: it waits on something it started that will tell it when it's done (a subagent or background agent, a build, tests, CI, a command or watch it left running in the background): 'Waiting on the build; the monitor will tell me when it finishes.', 'Waiting on the agent's findings before editing.'"),
-    ("report", "It reports what was done or found, and asks nothing."),
+    ("question", "Its work stops here until the user answers: it asks for the choice, the approval or the fact it needs to go on with what they asked for: 'Shall I land it?', 'Which of these do you want?', 'I need X from you before I can go on.'"),
+    ("blocked", "Its work stops here until the user does something only they can do, such as signing in, connecting an account or granting access, and it says to tell it when that's done."),
+    ("offer", "What the user asked for is done or answered, and it asks about or offers other work on top, even as a question: 'Want me to fix that too?', 'Should I do it as a separate PR?', 'Say if you want X', 'I can also do Y.'"),
+    ("handoff", "It leaves something for the user to do or try themselves: merging, deploying, sending, reviewing, trying a fix and saying what happened, or answering a helper, another session or a card that waits on them somewhere else."),
+    ("waiting", "It isn't done, and goes on by itself without the user: it waits on something it started that will tell it when it's done (a subagent or background agent, a build, tests, CI, a command or watch it left running in the background) or on another person's review, whatever it reminds the user is still open."),
+    ("report", "It reports what was done, found or changed since, and asks nothing new; it may remind the user of a question still open from before."),
 ];
 
 /// The endings that wait on the user's answer: the chance a reply asks you something is theirs
@@ -219,15 +221,16 @@ pub fn asking(ending: &str) -> bool {
 
 /// What a turn is asked, by name, in its signature: a change to the questions makes each recent
 /// turn a moment to ask about again, so what the board shows follows the new questions.
-const TURN_QUESTIONS: &str = "endings with waiting and background agents, the likeliest kept; landing at 0.6 and not for bots; the day it waits for; auto-snooze duration";
+const TURN_QUESTIONS: &str = "endings by whether its work stops for the answer, the likeliest kept; landing at 0.6 and not for bots; the day it waits for; auto-snooze duration";
 /// Earlier `TURN_QUESTIONS` strings that already asked `waits_until`, so `Store::put_off` keeps
 /// the deferred date for turns too old to re-ask after an upgrade.
 const PRIOR_TURN_QUESTIONS: &[&str] = &[
+    "endings with waiting and background agents, the likeliest kept; landing at 0.6 and not for bots; the day it waits for; auto-snooze duration",
     "endings with waiting and background agents, the likeliest kept; the day it waits for; auto-snooze duration",
     "endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration",
 ];
 /// What a background command is asked, in its signature: a change makes live ones asked again.
-const BACKGROUND_QUESTIONS: &str = "background kind, reply ending with background agents, finished, and auto-snooze duration";
+const BACKGROUND_QUESTIONS: &str = "background kind, reply ending by whether its work stops for the answer, finished, and auto-snooze duration";
 const QUIET_QUESTIONS: &str = "waits for input and auto-snooze duration";
 const APPROVAL_QUESTIONS: &str = "risk and auto-snooze duration";
 
@@ -570,6 +573,15 @@ fn read_in(kind: Kind, response: &Value, zone: &dyn Zone) -> SessionInsight {
     }
     out.confidence = asked.iter().filter_map(|id| jev::confidence(response, id)).reduce(f64::min);
     out
+}
+
+/// Jev's read of a bot's turn that said nothing to you: one you didn't start (a schedule's run, a
+/// helper's report, another session's message), whose session is quiet for it (bots/voice.rs). Its
+/// last words are a note to itself that you aren't shown as a message, and what they say it asked
+/// you it asked with `codealong bot ask`, which waits on you by itself (`board::apply_bot_asks`),
+/// so its reply asks you nothing. The rest of the read stands.
+pub fn unheard(read: &SessionInsight) -> SessionInsight {
+    SessionInsight { asks_you: read.asks_you.map(|_| 0.0), ending: read.ending.clone().filter(|e| !asking(e)), ..read.clone() }
 }
 
 /// What a session shows of its moment: Jev's read, with the landing its reply's first line says
@@ -942,6 +954,17 @@ mod tests {
         assert_eq!(turn["questions"]["finished"]["instructions"], "Is the task `latest prompt` asked for complete, with nothing left for the agent to do?");
         s.last_prompt = s.first_prompt.clone();
         assert!(request(&s, Kind::Turn, "m", None)["state"].get("latest prompt").is_none());
+    }
+
+    /// A bot's turn that said nothing to you asks you nothing, whatever its last words say it asked
+    /// (`bot ask` does that by itself); how far it got and what it waits for stand.
+    #[test]
+    fn a_silent_bot_turns_read_asks_nothing() {
+        let read = SessionInsight { asks_you: Some(0.95), ending: Some("question".into()), landing: Some("pushed".into()), finished: Some(0.1), ..Default::default() };
+        assert_eq!(unheard(&read), SessionInsight { asks_you: Some(0.0), ending: None, ..read.clone() });
+        let handoff = SessionInsight { asks_you: Some(0.2), ending: Some("handoff".into()), ..read };
+        assert_eq!(unheard(&handoff).ending.as_deref(), Some("handoff"));
+        assert_eq!(unheard(&SessionInsight::default()), SessionInsight::default(), "one that read no reply still didn't");
     }
 
     /// Running background subagents go into the state and the turn's signature so the decision

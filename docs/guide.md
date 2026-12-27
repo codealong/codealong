@@ -5479,6 +5479,32 @@ Codealong allows one page attempt per machine per five minutes across both servi
 the server didn't get an answer. An accepted page means the service took it. Only you can
 tell whether you heard it.
 
+#### A notification when a session asks you something
+
+*`[notifications]` in config.toml*
+
+With paging set up (above) and on, Codealong can tell your phone by itself each time a session
+comes to be labeled *Asks you*: its reply asks for what its work stops for, its agent asks with its
+harness's question tool, or a bot asks you.
+
+```toml
+[notifications]
+asks_you = true
+```
+
+It's an ordinary notification, not a page: it rings once, goes by your Focus and your phone's
+silent switch, and repeats nothing. It needs no grant in `allow`. One goes out once a session has
+asked for 30 seconds and still does, so a question you read or answer at your computer in that time
+sends none, and each question is told once. A call to allow, an error and a turn that only ended
+send none, nor does a session that's snoozed, archived or in a worktree kept out of sight, nor one
+on another of your Macs, which tells your phone itself when it's set up there. Several at once
+come as one.
+
+As with a page, by default the service gets only “A session asks you something.” `include_note`
+under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
+session in Codealong for iPhone. Neither is sent for a session in a boundary. When one can't be
+sent, a notice says why.
+
 #### Suggested replies
 
 An agent that reads your sessions for you can suggest what you might answer each one: start a
@@ -6428,8 +6454,12 @@ An old `[jev]` table is read as `[decisions]` with Jev the only model, and Setti
 Once per turn, Jev reads the end of the last reply, with the latest prompt it answers and the
 first prompt the session was started on, and the command a session runs or waits on. A reply that
 asks you something it waits on (a question, a choice, a go-ahead, or a sign-in only you can do)
-turns *Your turn* into *Needs you*, with the question; one that offers more work ("say if you
-want…") or leaves you next steps to take yourself stays *Your turn*. A turn that just ended stays
+turns *Your turn* into *Needs you*, with the question. What counts is that its work stops for your
+answer, not that there's a question in it: one whose work is done and that offers more, even as a
+question ("Want me to fix that too?"), that leaves you next steps to take yourself, or that only
+reminds you of something still open stays *Your turn*. Nor does a bot's turn you didn't start ask
+you anything by its reply, which you aren't shown as a message: a bot asks you with
+`codealong bot ask`. A turn that just ended stays
 *Working* while Jev reads its reply, three seconds at most, so it goes straight to where the read
 puts it rather than to *Your turn* and then *Needs you*. A busy session quiet on a
 long build stays *Working* instead of *stuck*; a command left running in the background says

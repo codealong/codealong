@@ -142,3 +142,23 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   yes that also picks: 0.51 against 0.49), and two questions read as new work. A reply that's
   the harness's own error text isn't given as what the agent said (`claude/turns.rs`), which is
   what made "try again" read against the right reply. A request was 600 to 1,750 tokens, 950 on average: the 130 of both tries came to half a cent.
+- Whether a reply asks you something (insights.rs `ENDINGS`, `board::ASKS_YOU`, 2026-12-26, on one
+  machine's ended turns, Gemini Decision 2 with Jev 1.16 its fallback). Worded by the question
+  ("asks the user a question … or says it still waits for their answer to one it asked before"),
+  at 0.7, three kinds of reply were read as asking that didn't stop for an answer: a follow-up
+  offered once the work was done ("Want me to fix that too?"), a question still open from an
+  earlier turn said again in one a PR's news started, and a helper or a card elsewhere that waited
+  on the user. Worded by whether the work stops for the answer, with those three named under
+  `offer`, `report` and `handoff`, of 96 replies read by hand the 39 that didn't ask came back asking
+  2 times on Gemini (21 before) and 5 on Jev (33), and the 57 that did 49 and 47 (56 before on
+  both), at 0.6; at 0.7 as few false and 45 on each. On 557 replies of other sessions, Gemini
+  read 58 as asking before and 31 after, 30 of them rightly by hand. The old wording's false
+  ones weren't close calls: it gave 11 of Gemini's 0.9 or more, and Jev 25, so no cutoff
+  told them apart. Beside it, a yes/no question ("Has the agent stopped in the middle of what the
+  user asked for, unable to go on until…") said yes to half the replies that didn't ask on
+  Gemini and most on Jev, and helped neither alone nor combined. An example in `blocked` counts: with "plugging something in"
+  there, every step of a hardware troubleshooting chat asked you.
+- A bot's turn its user didn't start (a schedule's run, a helper's report) mostly ends on what it
+  asked them elsewhere ("I've asked you on ask-…"), read as asking at 0.8 to 1.0. It isn't the
+  question's to tell: such a turn says nothing to the user (bots/voice.rs), and the engine drops
+  that part of its read (insights.rs `unheard`).

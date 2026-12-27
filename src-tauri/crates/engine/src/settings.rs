@@ -474,6 +474,10 @@ start = \" terminal \"
         let off = Config { paging: Some(PagingCfg::default()), ..cfg };
         assert_eq!(parse(&with_config(&text, &off).unwrap()).unwrap().paging, off.paging);
         assert!(parse("[paging]\ntoken = \"keep this out of settings\"").is_err());
+        // Notifications are off, and not written, until they're turned on.
+        assert!(!old.contains("[notifications]") && !parse(&old).unwrap().notifications.asks_you);
+        let text = with_config("[notifications]\nasks_you = true\n", &Config { notifications: Default::default(), ..full() }).unwrap();
+        assert!(text.contains("asks_you = false") && !parse(&text).unwrap().notifications.asks_you);
     }
 
     #[test]

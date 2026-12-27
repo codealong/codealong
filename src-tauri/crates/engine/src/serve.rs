@@ -1281,6 +1281,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(ReconnectAutomation(continuer));
     supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));
     supervisor.add(HelpersAutomation(Arc::new(Mutex::new(helpers::Reporter::new()))));
+    supervisor.add(crate::asknotify::AskNotifyAutomation::default());
     supervisor.add(VoiceAutomation(Arc::new(Mutex::new(crate::bots::voice::Voice::default()))));
     supervisor.add(AutoreviewAutomation(reviewer));
     supervisor.add(AgentDoneAutomation(None));

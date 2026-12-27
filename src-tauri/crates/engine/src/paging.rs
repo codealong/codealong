@@ -4,6 +4,9 @@
 //! rings on the phone itself for up to 30 seconds from a single push.
 //! https://github.com/Finb/bark-server/blob/master/docs/API_V2.md
 //! https://pushover.net/api and https://pushover.net/api/receipts
+//!
+//! The same service carries the ordinary notifications Codealong sends by itself (`notify`, for
+//! asknotify.rs): one push at the volume and through the Focus your phone gives any app.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,6 +54,16 @@ impl Pushover {
 
     fn address(&self) -> Value {
         json!({"token": self.token, "user": self.user, "device": self.device})
+    }
+
+    fn notify(&self, n: &Notification) -> Result<()> {
+        let mut body = self.address();
+        body["title"] = json!(n.title);
+        body["message"] = json!(n.body);
+        if let Some(url) = &n.link {
+            body["url"] = json!(url);
+        }
+        post("messages", &body).context("Couldn't confirm delivery to Pushover.").map(|_| ())
     }
 
     // Pushover falls back to all devices for an invalid name. Check again before each send.
@@ -125,12 +138,26 @@ impl Bark {
         if let Some(url) = &page.link {
             body["url"] = json!(url);
         }
+        self.push(&body)
+    }
+
+    fn notify(&self, n: &Notification) -> Result<()> {
+        let mut body = json!({
+            "device_key": self.key, "title": n.title, "body": n.body, "level": "active", "group": "Codealong",
+        });
+        if let Some(url) = &n.link {
+            body["url"] = json!(url);
+        }
+        self.push(&body)
+    }
+
+    fn push(&self, body: &Value) -> Result<()> {
         let url = format!("{}/push", self.server);
-        let response = http::call("POST", &url, &[], Some(&body), Duration::from_secs(10)).ok()
-            .context("Couldn't reach Bark. The page may already be on its way.")?;
+        let response = http::call("POST", &url, &[], Some(body), Duration::from_secs(10)).ok()
+            .context("Couldn't reach Bark. The push may already be on its way.")?;
         ensure!(response.status == 200, "Bark returned HTTP {}.", response.status);
         ensure!(response.json().and_then(|v| v["code"].as_u64()) == Some(200),
-            "Couldn't confirm that Bark accepted the page. Check your server and device key.");
+            "Couldn't confirm that Bark accepted the push. Check your server and device key.");
         Ok(())
     }
 }
@@ -169,6 +196,13 @@ impl Destination {
                 Ok(Self::Pushover(d))
             }
             PagingProvider::Bark => Ok(Self::Bark(Bark::read()?)),
+        }
+    }
+
+    fn notify(&self, n: &Notification) -> Result<()> {
+        match self {
+            Self::Pushover(d) => d.notify(n),
+            Self::Bark(d) => d.notify(n),
         }
     }
 
@@ -279,6 +313,28 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
     bail!("This session isn't allowed to page you. Your user controls [paging] allow in config.toml. Don't change it yourself.");
 }
 
+/// The link that opens a session in Codealong for iPhone, which reads the key verbatim, including
+/// its colons. None for a key a path can't hold as it is.
+pub(crate) fn link_to(key: &str) -> Option<String> {
+    key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c)).then(|| format!("codealong://session/{key}"))
+}
+
+/// An ordinary notification on your phone. Its words go to the service `[paging]` names, so whoever
+/// writes it goes by `include_note`, `session_link` and the session's boundary, as a page does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Notification {
+    pub title: String,
+    pub body: String,
+    pub link: Option<String>,
+}
+
+/// Sends `n` through the service `[paging]` names. It rings no longer than any app's and repeats
+/// nothing, so neither a page's grant nor its five minutes' rest applies.
+pub(crate) fn notify(cfg: &Config, n: &Notification) -> Result<()> {
+    let paging = cfg.paging.as_ref().filter(|p| p.enabled).context("[paging] is off in config.toml, and it names the service that reaches your phone. See `codealong config bark --help`.")?;
+    Destination::read(paging.provider)?.notify(n)
+}
+
 fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) -> Result<Page> {
     let paging = cfg.paging.as_ref().filter(|p| p.enabled).context("Paging is off. See [paging] in config.toml and `codealong config bark --help` or `codealong config pushover --help`.")?;
     let (lane, s) = board.session(key).context("The session asking to page isn't on this machine's board.")?;
@@ -287,9 +343,7 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     let outside = boundary::group_of(cfg, &s.account).is_none();
     let message = note.filter(|_| outside && paging.include_note).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
-    // iPhone reads the key verbatim, including its colons. Omit an unsafe path altogether.
-    let simple = key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c));
-    let link = (outside && paging.session_link && simple).then(|| format!("codealong://session/{key}"));
+    let link = link_to(key).filter(|_| outside && paging.session_link);
     Ok(Page { provider: paging.provider, key: key.into(), grant, message, link })
 }
 
@@ -665,6 +719,38 @@ mod tests {
             assert!(said.contains("Bark") && !said.contains("acknowledged") && !said.contains(TOKEN));
             stand_in::set(None);
         }
+    }
+
+    /// An ordinary notification: neither service is asked to ring on, repeat or go past a Focus.
+    #[test]
+    fn a_notification_is_one_quiet_push_through_the_service_paging_names() {
+        let n = Notification { title: "Fix the login".into(), body: "Shall I land it?".into(), link: link_to(KEY) };
+        let link = format!("codealong://session/{KEY}");
+        let sent = |provider, item: String, url: &'static str, reply: &'static str, expected: Value| {
+            stand_in::set(Some(Box::new(move |program, args, input, _| {
+                assert!(!args.join(" ").contains(TOKEN));
+                if program == "secret-tool" {
+                    return Ok(item.clone());
+                }
+                let input = input.unwrap();
+                if input.contains("/1/users/validate.json") {
+                    return Ok("{\"status\":1,\"devices\":[\"phone\"]}\n200".into());
+                }
+                assert!(input.contains(url), "{input}");
+                assert_eq!(request_body(input), expected);
+                Ok(format!("{reply}\n200"))
+            })));
+            let mut cfg = settings(KEY);
+            cfg.paging.as_mut().unwrap().provider = provider;
+            os::as_if(os::Os::Linux, || notify(&cfg, &n).unwrap());
+            cfg.paging.as_mut().unwrap().enabled = false;
+            assert!(notify(&cfg, &n).is_err(), "off with [paging]");
+            stand_in::set(None);
+        };
+        sent(PagingProvider::Bark, format!("{TOKEN}:https://api.day.app"), "https://api.day.app/push", "{\"code\":200}",
+            json!({"title": "Fix the login", "body": "Shall I land it?", "device_key": TOKEN, "level": "active", "group": "Codealong", "url": link}));
+        sent(PagingProvider::Pushover, format!("{TOKEN}:{USER}:phone"), "https://api.pushover.net/1/messages.json", "{\"status\":1}",
+            json!({"title": "Fix the login", "message": "Shall I land it?", "token": TOKEN, "user": USER, "device": "phone", "url": link}));
     }
 
     #[test]

@@ -485,6 +485,15 @@ fn set_paging(doc: &mut toml_edit::DocumentMut, paging: Option<&super::PagingCfg
     set_value(&mut t["session_link"], Value::from(p.session_link));
 }
 
+fn set_notifications(doc: &mut toml_edit::DocumentMut, cfg: &super::NotificationsCfg) {
+    // Like [updates]: only a file that has the table or turns one on gets it.
+    if *cfg == super::NotificationsCfg::default() && doc.get("notifications").is_none() {
+        return;
+    }
+    ensure_table(doc, "notifications", "# Notifications on your phone, through the service [paging] names. asks_you: a session asks you something.\n");
+    set_value(&mut doc["notifications"]["asks_you"], toml_edit::Value::from(cfg.asks_you));
+}
+
 /// `text` with every setting set to `cfg`'s, each in its place; tables the file doesn't have
 /// yet are added, commented as a new file would be.
 pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
@@ -638,6 +647,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     set_boundaries(&mut doc, &cfg.boundaries);
     set_routing(&mut doc, &cfg.routing);
     set_paging(&mut doc, cfg.paging.as_ref());
+    set_notifications(&mut doc, &cfg.notifications);
 
     // Like [updates]: only a file that has the table or turns one of these off gets it.
     if cfg.sessions != SessionsCfg::default() || doc.get("sessions").is_some() {
@@ -1670,6 +1680,7 @@ pub fn render(cfg: &Config) -> String {
     }
     let mut paging = toml_edit::DocumentMut::new();
     set_paging(&mut paging, cfg.paging.as_ref());
+    set_notifications(&mut paging, &cfg.notifications);
     s.push_str(&paging.to_string());
     if cfg.sessions != SessionsCfg::default() {
         s.push('\n');
