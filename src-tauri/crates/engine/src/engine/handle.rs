@@ -77,9 +77,19 @@ impl Handle {
             for msg in rx {
                 let mut seen = kept.lock().unwrap();
                 match msg {
-                    Msg::Raise(keys, _, by, reply) => {
-                        keys.iter().for_each(|k| seen.raise(k, by.clone()));
+                    Msg::Raise(keys, raised, by, reply) => {
+                        for k in &keys {
+                            if raised {
+                                seen.raise(k, by.clone());
+                            } else {
+                                seen.unraise(k, &by, 1);
+                            }
+                        }
                         let _ = reply.send(Ok(1));
+                    }
+                    Msg::Quiet(keys, quiet, reply) => {
+                        keys.iter().for_each(|k| drop(seen.set_quiet(k, quiet)));
+                        let _ = reply.send(1);
                     }
                     Msg::PageWent(key, at, went) => seen.page_went(&key, at, went),
                     // Asked last, to know the rest was heard.

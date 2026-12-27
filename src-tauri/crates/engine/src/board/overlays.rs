@@ -716,7 +716,7 @@ pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
     let stands = |kind: RaisedAs| raises.iter().map(|r| (&r.raised, r.lowered)).find(|(r, lowered)| r.kind == kind && lowered.is_none()).map(|(r, _)| r);
     let untaken = |kind: RaisedAs| stands(kind).filter(|r| s.last_prompt_at <= r.at).cloned();
     let (moved, paged, urgent) = (untaken(RaisedAs::Move), untaken(RaisedAs::Paged), stands(RaisedAs::Urgent).cloned());
-    let loud = stands(RaisedAs::Loud).filter(|_| !s.helps_an_agent()).cloned();
+    let loud = made_loud(s, raises).cloned();
     let back = moved.iter().chain(&paged).map(|r| r.at).max();
     if let Some(at) = back.filter(|_| matches!(s.status, Status::Idle | Status::Stopped)) {
         s.status = Status::Unread;
@@ -726,6 +726,13 @@ pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
     s.paged = paged;
     s.urgent = urgent;
     s.loud = loud;
+}
+
+/// That you made `s` Loud, where it counts. A helper goes by the session it works for
+/// (`share_ahead`). A bot's session is one of many, and most of its turns say nothing to you.
+pub fn made_loud<'a>(s: &Session, raises: &[&'a Raise]) -> Option<&'a Raised> {
+    let its_own = !s.helps_an_agent() && s.bot.is_none();
+    raises.iter().find(|r| its_own && r.raised.kind == RaisedAs::Loud).map(|r| &r.raised)
 }
 
 /// Gives helpers what the session they work for has ahead of the rest for as long as it lasts, at any

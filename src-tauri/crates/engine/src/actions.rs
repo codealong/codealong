@@ -1966,12 +1966,47 @@ mod tests {
         assert!(ask(me(), AGENT_URGENT, json!({ "urgent": true, "note": "x".repeat(161) })).unwrap_err().contains("at most 160"));
         // Nor through the request a window makes, which is its user's word.
         assert!(command_may_ask(api::SESSION_URGENT, &json!({ "keys": [KEY], "urgent": true })).is_err());
-        // Nor is any session Loud by an agent's word, its own or another's.
-        assert!(command_may_ask(api::SESSION_LOUD, &json!({ "keys": [KEY], "loud": true })).unwrap_err().contains("Only your user"));
         assert!(seen.lock().unwrap().raises_of(KEY).is_empty(), "nothing so far");
         ask(me(), AGENT_URGENT, why).unwrap();
         let kept = seen.lock().unwrap().raises_of(KEY)[0].raised.clone();
         assert_eq!((kept.kind, kept.agent, kept.note.as_deref()), (crate::model::RaisedAs::Urgent, true, Some("Customers are")));
+    }
+
+    #[test]
+    fn you_alone_make_a_session_of_your_own_loud_and_quieting_it_takes_that_off() {
+        use crate::model::{Board, Helper, RaisedAs, Session, SessionBot};
+        const YOURS: &str = "claude:claude:k";
+        const HELPER: &str = "claude:claude:h";
+        const BOTS: &str = "claude:claude:b";
+        let sessions = vec![
+            crate::fixtures::session(YOURS),
+            Session { helper: Some(Helper { parent: Some(YOURS.into()), ..Default::default() }), ..crate::fixtures::session(HELPER) },
+            Session { bot: Some(SessionBot { id: "b-1".into(), current: true, ..Default::default() }), ..crate::fixtures::session(BOTS) },
+        ];
+        let (engine, seen) = Handle::for_tests_raises(Board { lanes: vec![crate::fixtures::lane("/r", sessions)], ..Board::default() });
+        let peers = crate::peers::Peers::for_tests();
+        let ask = |from: From, name: &str, params: Value| run_as(&engine, &peers, &from, name, On::Device(None), params).map(|_| ());
+        let is_loud = |key: &str| seen.lock().unwrap().raises_of(key).iter().any(|r| r.raised.kind == RaisedAs::Loud && !r.raised.agent);
+        let loud = |key: &str, loud: bool| json!({ "keys": [key], "loud": loud });
+        // No agent's word makes one so, its own session or another's.
+        assert!(command_may_ask(api::SESSION_LOUD, &loud(YOURS, true)).unwrap_err().contains("Only your user"));
+        for from in [From::Here, From::Device] {
+            ask(from.clone(), api::SESSION_LOUD, loud(YOURS, true)).unwrap();
+            assert!(is_loud(YOURS));
+            // Quieting it is as good as saying it isn't, but for an agent's.
+            ask(From::Command(Some("claude:claude:other".into())), api::SESSION_QUIET, json!({ "keys": [YOURS], "quiet": true })).unwrap();
+            ask(from.clone(), api::SESSION_QUIET, json!({ "keys": [YOURS], "quiet": false })).unwrap();
+            assert!(is_loud(YOURS));
+            ask(from, api::SESSION_QUIET, json!({ "keys": [YOURS], "quiet": true })).unwrap();
+            assert!(!is_loud(YOURS));
+        }
+        // A helper goes by its session, and a bot's session is one of many: neither is made so, and
+        // both can have it taken off.
+        for (key, why) in [(HELPER, "is a helper"), (BOTS, "bot’s session")] {
+            assert!(ask(From::Here, api::SESSION_LOUD, loud(key, true)).unwrap_err().contains(why), "{key}");
+            ask(From::Here, api::SESSION_LOUD, loud(key, false)).unwrap();
+            assert!(!is_loud(key));
+        }
     }
 
     #[test]

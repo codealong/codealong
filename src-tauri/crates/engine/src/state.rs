@@ -454,6 +454,15 @@ impl SeenState {
         self.take_back(key, 0, false, |kind| kind == RaisedAs::Loud)
     }
 
+    /// Takes back what `by` put a session ahead for, as whose it is says. True when it stood.
+    pub fn unraise(&mut self, key: &str, by: &Raised, now: i64) -> bool {
+        match by.kind {
+            RaisedAs::Urgent => self.clear_urgent(key, now, !by.agent),
+            RaisedAs::Loud => self.clear_loud(key),
+            RaisedAs::Move | RaisedAs::Paged => self.lower(key, now, !by.agent),
+        }
+    }
+
     fn take_back(&mut self, key: &str, now: i64, yours: bool, of: impl Fn(RaisedAs) -> bool) -> bool {
         let stands = |r: &Raise| r.key == key && r.lowered.is_none() && of(r.raised.kind);
         let any = self.raised.iter().any(stands);

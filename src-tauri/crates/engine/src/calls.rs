@@ -2401,6 +2401,16 @@ require_commercial = false
         crate::views::test_gone(app);
     }
 
+    #[test]
+    fn no_agent_makes_a_session_loud_and_one_elsewhere_is_asked_of_its_machine() {
+        let ctx = |caller: Caller| Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let made = |c: &Ctx, key: &str| call(c, "loud_sessions", serde_json::json!({ "keys": [key], "loud": true })).expect("a call the server knows");
+        assert_eq!(made(&ctx(Caller::Agent("claude:claude:agent".into())), "claude:claude:gone").unwrap_err(), actions::ONLY_YOU_MAKE_LOUD);
+        assert_eq!(made(&ctx(Caller::Unverified), "claude:claude:gone").unwrap_err(), "Couldn't verify caller process.");
+        // Your own terminal's word goes to the machine the session is on, which isn't linked here.
+        assert!(made(&ctx(Caller::Pid(std::process::id())), "@a1b2c3d4e5:claude:claude:abc").unwrap_err().contains("isn't linked"));
+    }
+
     /// A held message is used as an answer only from Codealong's own windows: an agent's session,
     /// a process that isn't a window and a view the server didn't see as this build's app are
     /// refused in the command's words, before anything is looked for.

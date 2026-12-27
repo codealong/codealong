@@ -887,7 +887,7 @@ pub(super) fn session_loud(c: &mut Client, a: LoudArgs, json: bool) -> Result<()
     if c.app.is_none() {
         bail!("Making a session Loud needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the mark, and its windows go by it.");
     }
-    let key = resolve_session(c, &a.key)?;
+    let key = resolve_any_session(c, &a.key)?;
     c.call_server_typed::<Option<i64>>("loud_sessions", serde_json::json!({ "keys": [key], "loud": !a.off }))?;
     let said = if a.off { "No longer Loud." } else { "Loud: each time it waits on you, your queue goes to it ahead of the rest." };
     let out = ActOut { session: key, said: Some(said.to_string()), copy: None };
