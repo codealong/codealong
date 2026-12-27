@@ -490,7 +490,7 @@ fn set_notifications(doc: &mut toml_edit::DocumentMut, cfg: &super::Notification
     if *cfg == super::NotificationsCfg::default() && doc.get("notifications").is_none() {
         return;
     }
-    ensure_table(doc, "notifications", "# Notifications on your phone. asks_you: a session asks you something. through: \"paging\", the service [paging] names, or \"codealong\", Codealong for iPhone.\n");
+    ensure_table(doc, "notifications", "# Notifications on your phone. asks_you: a session asks you something, or a Loud one stops. through: \"paging\", the service [paging] names, or \"codealong\", Codealong for iPhone.\n");
     let t = &mut doc["notifications"];
     set_value(&mut t["asks_you"], toml_edit::Value::from(cfg.asks_you));
     if cfg.through != super::NotifyThrough::default() || t.get("through").is_some() {

@@ -2,10 +2,13 @@
 //! asks_you`): the end of its reply asks for what its work stops for (insights.rs `ENDINGS`), its
 //! agent asked with its harness's question tool, or a bot asked with `codealong bot ask`. Just what
 //! the windows label *Asks you*: a call to allow, an error and a turn that only ended send nothing.
+//! But a session you made Loud (`Session::is_loud`) tells you of those too, each time it stops,
+//! with how it did.
 //!
 //! It goes the way `[notifications] through` names. Through the service `[paging]` names (paging.rs
 //! `notify`), what it says goes to that service, so it says only what a page may: that a session
-//! asks, with its title and question under `include_note` and a link to it under `session_link`
+//! asks, with its title and question (or how it stopped) under `include_note` and a link to it under
+//! `session_link`
 //! (paging.rs `link`). One in a boundary never has its words sent, and its link opens Queue on the
 //! phone unless its boundary lets it be named. Through Codealong for iPhone (phonepush.rs), only your
 //! phone reads it, so it says all of that of any session, whatever `[paging]` and a boundary say.
@@ -25,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use crate::automate::{self, WakeTimer};
 use crate::config::{Config, NotifyThrough};
 use crate::engine::{Handle, Trouble};
-use crate::model::{Board, Need};
+use crate::model::{Board, Need, Session, Status};
 use crate::paging::{bot_of, keeps_words, link, link_to, may_name, notify, Notification, QUEUE};
 use crate::peers::Peers;
 use crate::phonepush::About;
@@ -36,9 +39,11 @@ const WAIT_MS: i64 = 30_000;
 /// A question older than this when it's first seen isn't told.
 const LATE_MS: i64 = 10 * 60_000;
 
-/// A question a session asks you.
+/// A question a session asks you, or a Loud one's stop.
 #[derive(Debug, Clone, PartialEq)]
 struct Ask {
+    /// It stopped, and asks nothing: `question` has how.
+    stopped: bool,
     /// What it's told once by: the session's key, or a bot's ask's own id.
     id: String,
     /// The session.
@@ -53,10 +58,32 @@ struct Ask {
     since: i64,
 }
 
-/// The questions sessions on this machine ask you, where the bar would show them: not of one
-/// that's snoozed, archived, set aside for its side conversation, or in a worktree kept out of
-/// sight. Another device's are its own to tell.
-fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
+/// How a session that asks you nothing has stopped, in plain words at `now`, and when. None while it
+/// works, or once you've seen that it did.
+fn stop_of(s: &Session, now: i64) -> Option<(String, i64)> {
+    let says = s.excerpt.as_deref().map(|e| crate::board::excerpt_at(e, now)).filter(|e| !e.is_empty());
+    let with = |lead: &str| says.as_deref().map_or(format!("{lead}."), |e| format!("{lead}: {e}"));
+    let how = match (s.status, s.need()) {
+        (Status::Unread, _) => says.clone().unwrap_or("Its turn ended.".into()),
+        (Status::Error, _) if s.limit.is_some() => with("Hit its usage limit"),
+        (Status::Error, _) if s.cut_off.is_some() => with("Was cut off"),
+        (Status::Error, _) => with("Stopped with an error"),
+        (Status::Needs, Some(Need::Approval)) => with("Waits on you to allow a call"),
+        (Status::Needs, _) => says.clone().unwrap_or("Needs you.".into()),
+        _ => return None,
+    };
+    // A move to the top, Mark as unread and a snooze's end put a new time on a turn that ended before.
+    let since = match s.status {
+        Status::Unread => s.turn_ended.unwrap_or(s.status_since.map_or(s.last_activity, |t| t.min(s.last_activity))),
+        _ => s.status_since.unwrap_or(s.last_activity),
+    };
+    Some((one_line(&how, 240), since))
+}
+
+/// The questions sessions on this machine ask you, and the stops of Loud ones, where the bar would
+/// show them: not of one that's snoozed, archived, set aside for its side conversation, or in a
+/// worktree kept out of sight. Another device's are its own to tell.
+fn asking(cfg: &Config, board: &Board, now: i64) -> Vec<Ask> {
     let listed = board
         .lanes
         .iter()
@@ -70,7 +97,7 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         let private = keeps_words(cfg, board, s);
         let named = may_name(cfg, board, s);
         if let Some(i) = bot {
-            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), project: project.into(), since: a.at }));
+            out.extend(open.iter().map(|a| Ask { stopped: false, id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), project: project.into(), since: a.at }));
         }
         // With asks open, a need its reply would have is theirs, laid over it. Its harness's
         // question tool holds its turn, which nothing is laid over.
@@ -81,7 +108,10 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         };
         if own {
             let question = s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default();
-            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, project: project.into(), since: s.status_since.unwrap_or(s.last_activity) });
+            out.push(Ask { stopped: false, id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, project: project.into(), since: s.status_since.unwrap_or(s.last_activity) });
+        } else if s.is_loud() && s.reading.is_none() && (open.is_empty() || s.need() != Some(Need::Reply)) {
+            let stop = stop_of(s, now).map(|(how, since)| Ask { stopped: true, id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question: how, project: project.into(), since });
+            out.extend(stop);
         }
     }
     out
@@ -113,7 +143,7 @@ impl Asks {
         }
         let told = self.told.get_or_insert_with(kept);
         let (mut due, mut next) = (Vec::new(), None::<i64>);
-        for a in asking(cfg, board).into_iter().filter(|a| now - a.since <= LATE_MS && told.get(&a.id).is_none_or(|t| a.since > *t)) {
+        for a in asking(cfg, board, now).into_iter().filter(|a| now - a.since <= LATE_MS && told.get(&a.id).is_none_or(|t| a.since > *t)) {
             let at = a.since + WAIT_MS;
             if now < at {
                 next = Some(next.map_or(at, |n| n.min(at)));
@@ -149,12 +179,16 @@ fn words(cfg: &Config, asks: &[Ask]) -> Notification {
         let (title, body) = match says(a) {
             true if a.question.is_empty() => (a.title.clone(), "Asks you something.".to_string()),
             true => (a.title.clone(), a.question.clone()),
-            false => ("Codealong".into(), "A session asks you something.".to_string()),
+            false => ("Codealong".into(), crate::phonepush::general(a.stopped).to_string()),
         };
         return Notification { title, body, link: opens(Some(a)) };
     }
     let sessions = asks.iter().map(|a| a.key.as_str()).collect::<HashSet<_>>().len();
-    let said = if sessions == 1 { format!("A session asks you {} things", asks.len()) } else { format!("{sessions} sessions ask you something") };
+    let said = match sessions {
+        1 => format!("A session asks you {} things", asks.len()),
+        _ if asks.iter().any(|a| a.stopped) => format!("{sessions} sessions wait on you"),
+        _ => format!("{sessions} sessions ask you something"),
+    };
     let mut titles: Vec<&str> = asks.iter().filter(|a| says(a)).map(|a| a.title.as_str()).collect();
     titles.dedup();
     let body = if titles.is_empty() { format!("{said}.") } else { one_line(&format!("{said}: {}", titles.join(", ")), 240) };
@@ -171,7 +205,7 @@ fn about(asks: &[Ask]) -> About<'_> {
         _ => None,
     };
     let project = asks.first().map_or("", |a| a.project.as_str());
-    About { one, project: if asks.iter().all(|a| a.project == project) { project } else { "" } }
+    About { one, project: if asks.iter().all(|a| a.project == project) { project } else { "" }, stopped: !asks.is_empty() && asks.iter().all(|a| a.stopped) }
 }
 
 /// Sends your phone `asks` the way `[notifications]` names, and no other when that fails.
@@ -295,7 +329,7 @@ mod tests {
         let read = Session { status: Status::Idle, asks: false, excerpt: None, ..asks(KEY, NOW) };
         assert!(due(&mut a, &board(vec![read]), NOW + WAIT_MS).is_empty());
         // One its harness holds the turn for goes on asking while you think it over.
-        let held = asking(&Config::default(), &board(vec![Session { asks: false, ..asks(KEY, NOW) }]));
+        let held = asking(&Config::default(), &board(vec![Session { asks: false, ..asks(KEY, NOW) }]), NOW);
         assert_eq!(unseen(held.clone(), |_| Some(NOW + 5_000)), []);
         assert_eq!(unseen(held.clone(), |_| Some(NOW - 5_000)), held, "seen before it asked");
         assert_eq!(unseen(held.clone(), |_| None), held);
@@ -330,7 +364,7 @@ mod tests {
     fn a_bots_ask_from_inside_a_boundary_stays_private_once_its_session_is_outside() {
         let paging = PagingCfg { enabled: true, include_note: true, session_link: true, ..PagingCfg::default() };
         let cfg = Config { paging: Some(paging), boundaries: vec![BoundaryCfg { name: "work".into(), accounts: vec!["kestrel".into()], ..Default::default() }], ..Config::default() };
-        let said = |from: &str| words(&cfg, &asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, from)])));
+        let said = |from: &str| words(&cfg, &asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, from)]), NOW));
         let private = Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: Some("codealong://queue".into()) };
         assert_eq!(said("claude:kestrel:elm"), private);
         assert_eq!(said(KEY), Notification { title: "Night".into(), body: "Clear the disk?".into(), link: Some(format!("codealong://session/{KEY}")) });
@@ -339,7 +373,7 @@ mod tests {
             let mut b = bot_board(&[]);
             let session = b.lanes[0].sessions[0].clone();
             b.lanes[0].sessions[0] = Session { asks: by_reply, ..session };
-            let said = |b: &Board| words(&cfg, &asking(&cfg, b));
+            let said = |b: &Board| words(&cfg, &asking(&cfg, b, NOW));
             assert_eq!(said(&b).body, "Shall I land it?");
             b.bots[0].past = vec![crate::schedules::PastSession { key: "claude:kestrel:elm".into(), n: 1, ..Default::default() }];
             assert_eq!(said(&b), private);
@@ -350,12 +384,76 @@ mod tests {
         mixed.boundaries[0].session_link = true;
         mixed.boundaries.push(BoundaryCfg { name: "client".into(), accounts: vec!["wren".into()], ..Default::default() });
         let from_both = bot_board(&[("ask-1", "Clear the disk?", NOW, "claude:kestrel:elm"), ("ask-2", "Which cap?", NOW - 1, "claude:wren:fir")]);
-        let first = |cfg: &Config| words(cfg, &asking(cfg, &from_both)[..1]);
+        let first = |cfg: &Config| words(cfg, &asking(cfg, &from_both, NOW)[..1]);
         assert_eq!(first(&mixed), private);
         mixed.boundaries[1].session_link = true;
         assert_eq!(first(&mixed), Notification { link: Some(format!("codealong://session/{KEY}")), ..private });
-        let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]));
+        let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]), NOW);
         assert_eq!(words(&cfg, &two).body, "A session asks you 2 things: Night");
+    }
+
+    /// A session you made Loud, asking you nothing.
+    fn loud(status: Status, since: i64, excerpt: &str) -> Session {
+        Session { asks: false, status, last_activity: since, excerpt: Some(excerpt.into()), loud: Some(crate::model::Raised { at: 1, kind: crate::model::RaisedAs::Loud, ..Default::default() }), ..asks(KEY, since) }
+    }
+
+    #[test]
+    fn a_loud_session_tells_you_each_time_it_stops() {
+        let mut a = Asks::default();
+        let ended = board(vec![loud(Status::Unread, NOW, "Tiles load with no signal.")]);
+        assert!(due(&mut a, &ended, NOW + 1_000).is_empty());
+        let told = a.due(&Config::default(), &ended, NOW + WAIT_MS, HashMap::new);
+        assert_eq!(told.iter().map(|a| (a.stopped, a.title.as_str(), a.question.as_str())).collect::<Vec<_>>(), [(true, "Fix the login", "Tiles load with no signal.")]);
+        assert!(due(&mut a, &ended, NOW + 60_000).is_empty(), "told once");
+        // Its next turn's end is another.
+        let later = NOW + 120_000;
+        assert_eq!(due(&mut a, &board(vec![loud(Status::Unread, later, "Done.")]), later + WAIT_MS), [KEY]);
+        // Marked unread, moved up or back from a snooze, a turn that ended long before isn't one.
+        let brought_back = Session { status_since: Some(NOW), last_activity: NOW - LATE_MS - 1, ..loud(Status::Unread, NOW, "Done.") };
+        assert!(due(&mut Asks::default(), &board(vec![brought_back.clone()]), NOW + WAIT_MS).is_empty());
+        assert!(due(&mut Asks::default(), &board(vec![Session { turn_ended: Some(NOW - LATE_MS - 1), last_activity: NOW, ..brought_back }]), NOW + WAIT_MS).is_empty());
+        // At work, seen, or out of sight, it says nothing; nor does a helper of its.
+        let s = loud(Status::Unread, NOW, "Done.");
+        let helper = Session { loud: s.loud.clone().map(|r| crate::model::Raised { by: Some("claude:atlas:elm".into()), ..r }), ..s.clone() };
+        for quiet in [Session { status: Status::Working, ..s.clone() }, Session { status: Status::Idle, ..s.clone() }, Session { snoozed_until: Some(NOW + 3_600_000), ..s.clone() }, Session { archived: true, ..s.clone() }, helper] {
+            assert!(due(&mut Asks::default(), &board(vec![quiet.clone()]), NOW + WAIT_MS).is_empty(), "{:?}", quiet.status);
+        }
+    }
+
+    #[test]
+    fn a_loud_session_says_how_it_stopped() {
+        let how = |s: Session| stop_of(&s, NOW).map(|(how, _)| how);
+        assert_eq!(how(loud(Status::Needs, NOW, "Bash · `rm -rf build`")).as_deref(), Some("Waits on you to allow a call: Bash · `rm -rf build`"));
+        assert_eq!(how(loud(Status::Error, NOW, "API Error: overloaded")).as_deref(), Some("Stopped with an error: API Error: overloaded"));
+        assert_eq!(how(Session { excerpt: None, ..loud(Status::Unread, NOW, "") }).as_deref(), Some("Its turn ended."));
+        let stuck = Session { stalled_since: Some(NOW - 131 * 60_000), ..loud(Status::Needs, NOW, &crate::board::stalled_excerpt(NOW - 131 * 60_000, None)) };
+        assert_eq!(how(stuck).as_deref(), Some("No activity for 2h 11m"), "with no mark of the windows'");
+        assert_eq!(how(loud(Status::Working, NOW, "`npm test`")), None);
+        // Its question is told as any session's is.
+        let asked = Session { loud: loud(Status::Needs, NOW, "").loud, ..asks(KEY, NOW) };
+        assert!(matches!(&asking(&Config::default(), &board(vec![asked]), NOW)[..], [a] if !a.stopped && a.question == "Shall I land it?"));
+    }
+
+    #[test]
+    fn a_loud_sessions_stop_says_no_more_than_paging_lets_it() {
+        let cfg = |note| Config { paging: Some(PagingCfg { enabled: true, include_note: note, ..PagingCfg::default() }), ..Config::default() };
+        let stop = asking(&Config::default(), &board(vec![loud(Status::Unread, NOW, "Tiles load with no signal.")]), NOW);
+        let said = |cfg: &Config, asks: &[Ask]| (words(cfg, asks).title, words(cfg, asks).body);
+        assert_eq!(said(&cfg(true), &stop), ("Fix the login".into(), "Tiles load with no signal.".into()));
+        assert_eq!(said(&cfg(false), &stop), ("Codealong".into(), "A Loud session stopped.".into()));
+        // One in a boundary keeps its words, as its questions do.
+        let mut kept = cfg(true);
+        kept.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
+        let private = asking(&kept, &board(vec![loud(Status::Unread, NOW, "Tiles load with no signal.")]), NOW);
+        assert_eq!(said(&kept, &private).1, "A Loud session stopped.");
+        // Through Codealong for iPhone, only the phone reads it.
+        kept.notifications.through = NotifyThrough::Codealong;
+        assert_eq!(said(&kept, &private).1, "Tiles load with no signal.");
+        assert!(about(&private).stopped);
+        // With a question beside it, both wait on you.
+        let both = asking(&Config::default(), &board(vec![loud(Status::Unread, NOW, "Done."), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]), NOW);
+        assert_eq!(said(&cfg(true), &both).1, "2 sessions wait on you: Fix the login, Release notes");
+        assert!(!about(&both).stopped);
     }
 
     #[test]
@@ -394,7 +492,7 @@ mod tests {
     #[test]
     fn it_says_only_what_paging_lets_it() {
         let cfg = |note, link| Config { paging: Some(PagingCfg { enabled: true, include_note: note, session_link: link, ..PagingCfg::default() }), ..Config::default() };
-        let one: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW)]));
+        let one: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW)]), NOW);
         let said = |cfg: &Config, asks: &[Ask]| {
             let n = words(cfg, asks);
             (n.title, n.body, n.link)
@@ -402,20 +500,20 @@ mod tests {
         assert_eq!(said(&cfg(false, false), &one), ("Codealong".into(), "A session asks you something.".into(), None));
         let mut all = cfg(true, true);
         assert_eq!(said(&all, &one), ("Fix the login".into(), "Shall I land it?".into(), Some(format!("codealong://session/{KEY}"))));
-        let two: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
+        let two: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]), NOW);
         assert_eq!(said(&all, &two), ("Codealong".into(), "2 sessions ask you something: Fix the login, Release notes".into(), Some("codealong://queue".into())));
         assert_eq!(said(&cfg(false, false), &two), ("Codealong".into(), "2 sessions ask you something.".into(), None));
         // A session in a boundary is said to ask, and no more: its link names no session.
         all.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
-        let one = asking(&all, &board(vec![asks(KEY, NOW)]));
+        let one = asking(&all, &board(vec![asks(KEY, NOW)]), NOW);
         assert_eq!(said(&all, &one), ("Codealong".into(), "A session asks you something.".into(), Some("codealong://queue".into())));
         // Unless its boundary lets it be linked, which sends its key and still none of its words.
         all.boundaries[0].session_link = true;
-        let linked = asking(&all, &board(vec![asks(KEY, NOW)]));
+        let linked = asking(&all, &board(vec![asks(KEY, NOW)]), NOW);
         assert_eq!(said(&all, &linked), ("Codealong".into(), "A session asks you something.".into(), Some(format!("codealong://session/{KEY}"))));
         let unlinked = Config { paging: cfg(true, false).paging, ..all.clone() };
         assert_eq!(said(&unlinked, &linked), ("Codealong".into(), "A session asks you something.".into(), None));
-        let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
+        let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]), NOW);
         assert_eq!(said(&all, &two).1, "2 sessions ask you something: Release notes");
         // Through Codealong's own app only your phone reads it, which has all of it in the feed.
         for paging in [None, all.paging.clone()] {
@@ -430,7 +528,7 @@ mod tests {
     fn it_names_the_project_of_the_sessions_that_ask_when_its_one() {
         let of = |sessions: Vec<(&str, &str)>| {
             let lanes = sessions.iter().map(|(key, project)| crate::model::Lane { project: project.to_string(), ..lane("/r", vec![asks(key, NOW)]) }).collect();
-            asking(&Config::default(), &Board { lanes, ..Board::default() })
+            asking(&Config::default(), &Board { lanes, ..Board::default() }, NOW)
         };
         let said = |asks: &[Ask]| (about(asks).one.map(String::from), about(asks).project.to_string());
         assert_eq!(said(&of(vec![(KEY, "Northwind")])), (Some(KEY.into()), "Northwind".into()));
@@ -446,7 +544,7 @@ mod tests {
     /// what's set from before there was another goes through the service `[paging]` names.
     #[test]
     fn it_goes_the_way_notifications_names_and_no_other() {
-        let asks = asking(&Config::default(), &board(vec![asks(KEY, NOW)]));
+        let asks = asking(&Config::default(), &board(vec![asks(KEY, NOW)]), NOW);
         let went = |cfg: &Config| crate::util::words(send(cfg, &Peers::for_tests(), &asks).unwrap_err());
         let set = crate::config::from_text("[notifications]\nasks_you = true\n").unwrap();
         assert_eq!(set.notifications, through(NotifyThrough::Paging));
