@@ -317,9 +317,10 @@ export interface SessionActions {
   /** Calls it, to talk with it out loud hands free (the engine's call.rs): for a session on this
    *  Mac, while voice is turned on. */
   call?: MenuAction;
+  /** Talk, its replies in writing (listen.rs `Role::Talk`), where Listen… is offered. */
+  write?: MenuAction;
   /** Listen…, which asks what to listen to and what for, or Stop listening while it hears
    *  (listen.rs): for a session on this Mac, while voice is turned on. */
-  write?: MenuAction;
   listen?: MenuAction;
   rename?: MenuAction;
   seen?: MenuAction;
