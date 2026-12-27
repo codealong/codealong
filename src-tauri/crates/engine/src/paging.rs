@@ -26,6 +26,10 @@ const PUSHOVER: &str = "Codealong Pushover";
 const PUSHOVER_SETUP: &str = "Run `codealong config pushover --device <name>` in your own terminal to set up Pushover.";
 const BARK: &str = "Codealong Bark";
 const BARK_SETUP: &str = "Run `codealong config bark` in your own terminal to set up Bark.";
+/// Codealong's icon, which Bark's app fetches and shows on a notification in place of its own. It's
+/// kept there for good by its address, so a changed picture needs a new address. Bark hands iOS the
+/// file as it is, for a picture about 40 points wide: 192 pixels is enough on any iPhone.
+const ICON: &str = "https://www.codealong.com/icon-192.png";
 const EXPIRE: i64 = 300;
 const GENERIC: &str = "An agent needs your attention.";
 
@@ -131,6 +135,9 @@ impl Bark {
         Self::new(server, key)
     }
 
+    // No `ICON`: Bark holds an alert back while it fetches one, for 10 seconds when nothing answers
+    // and about 30, all iOS gives it, in Game Mode (https://github.com/Finb/Bark/issues/336). A Bark
+    // from before 2026 lost the critical sound too when that time ran out.
     fn send(&self, page: &Page) -> Result<()> {
         let mut body = json!({
             "device_key": self.key, "title": "Codealong", "body": page.message,
@@ -144,7 +151,7 @@ impl Bark {
 
     fn notify(&self, n: &Notification) -> Result<()> {
         let mut body = json!({
-            "device_key": self.key, "title": n.title, "body": n.body, "level": "active", "group": "Codealong",
+            "device_key": self.key, "title": n.title, "body": n.body, "level": "active", "group": "Codealong", "icon": ICON,
         });
         if let Some(url) = &n.link {
             body["url"] = json!(url);
@@ -835,6 +842,7 @@ mod tests {
                 let input = input.unwrap();
                 assert_eq!(input.lines().next().unwrap(), format!("url = \"{server}/push\""));
                 assert!(input.contains("request = \"POST\""));
+                // No icon, which could hold the page back.
                 let mut expected = json!({"title":"Codealong","device_key":TOKEN,"body":GENERIC,"level":"critical","sound":"alarm","call":"1"});
                 if details {
                     expected["body"] = json!("Check the build");
@@ -877,7 +885,7 @@ mod tests {
             stand_in::set(None);
         };
         sent(PagingProvider::Bark, format!("{TOKEN}:https://api.day.app"), "https://api.day.app/push", "{\"code\":200}",
-            json!({"title": "Fix the login", "body": "Shall I land it?", "device_key": TOKEN, "level": "active", "group": "Codealong", "url": link}));
+            json!({"title": "Fix the login", "body": "Shall I land it?", "device_key": TOKEN, "level": "active", "group": "Codealong", "icon": "https://www.codealong.com/icon-192.png", "url": link}));
         sent(PagingProvider::Pushover, format!("{TOKEN}:{USER}:phone"), "https://api.pushover.net/1/messages.json", "{\"status\":1}",
             json!({"title": "Fix the login", "message": "Shall I land it?", "token": TOKEN, "user": USER, "device": "phone", "url": link}));
     }
