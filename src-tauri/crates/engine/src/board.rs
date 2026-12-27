@@ -996,6 +996,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         when_limited: Default::default(),
         nudge_about: Default::default(),
         pr_stopped: Default::default(),
+        pr_bots: Default::default(),
         repos: Default::default(),
         team_files: Vec::new(),
         repo_settings: Default::default(),

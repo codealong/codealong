@@ -58,6 +58,7 @@
   gap: var(--space-1);
 }
 /* Two columns down the list, each keeping its room when a row has nothing in it. */
+.ca-rowend-bot,
 .ca-rowend-place {
   display: inline-flex;
   align-items: center;

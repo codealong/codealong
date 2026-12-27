@@ -13,13 +13,11 @@
 //! (`refuses`, mod.rs `ask_in`). What a bot says to you (`bot say`) isn't: it's news, and asks
 //! nothing of you.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use serde::Serialize;
-
 use super::handover::{self, HandOver};
-use super::{had, Item, PREFIX};
+use super::{had, Item, PrBot};
 use crate::model::Board;
 
 /// The bot a PR or a todo is with, and the open hand-over it has it by; none where it's the bot's
@@ -39,7 +37,7 @@ pub(crate) fn of<'a>(board: &'a Board, handed: &'a [HandOver], about: &str) -> O
     }
     let same = |key: &str| crate::prlinks::pr_key(key) == crate::prlinks::pr_key(about);
     let pr = board.prs.iter().filter(|p| p.state.is_open() && same(&p.key)).find_map(|p| p.primary.as_deref());
-    let todo = || board.todos.iter().filter(|t| t.status != crate::todos::TodoStatus::Done && t.id == about).find_map(|t| Some(t.primary.as_ref()?.session.as_str()));
+    let todo = || board.todos.iter().filter(|t| crate::todos::is_open(t) && t.id == about).find_map(|t| Some(t.primary.as_ref()?.session.as_str()));
     let item = working_on(board, pr.or_else(todo)?)?;
     there(&item).then_some(Owner { item, handed: None })
 }
@@ -83,21 +81,19 @@ pub(crate) fn handed_in(support: &Path) -> Vec<HandOver> {
     })
 }
 
-/// Whose a PR is, as `codealong pr show` has it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Shown {
-    /// `bot:<slug>`.
-    pub bot: String,
-    pub name: String,
-    /// The open hand-over it has it by; none where the PR is the bot's own work.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hand_over: Option<String>,
-}
-
-/// Whose PR `key` is, for `codealong pr show`: none where it's no bot's.
-pub fn shown(board: &Board, handed: &[HandOver], key: &str) -> Option<Shown> {
-    of(board, handed, key).map(|o| Shown { bot: format!("{PREFIX}{}", o.item.bot.slug), name: o.item.bot.name.clone(), hand_over: o.handed.map(|h| h.id.clone()) })
+/// The bot each open PR of `board` is with (`Board::pr_bots`), once the board has its bots.
+pub(crate) fn of_prs(board: &Board, handed: &[HandOver]) -> BTreeMap<String, PrBot> {
+    let named = |id: &str| board.bots.iter().find(|i| i.bot.id == id).map(|i| i.bot.name.clone());
+    let with = |o: Owner| PrBot {
+        id: o.item.bot.id.clone(),
+        slug: o.item.bot.slug.clone(),
+        name: o.item.bot.name.clone(),
+        face: o.item.face.clone(),
+        hand_over: o.handed.map(|h| h.id.clone()),
+        from: o.handed.and_then(|h| named(&h.from)),
+    };
+    let open = board.prs.iter().filter(|p| p.state.is_open());
+    open.filter_map(|p| Some((p.key.clone(), with(of(board, handed, &p.key)?)))).collect()
 }
 
 #[cfg(test)]
@@ -176,6 +172,7 @@ mod tests {
         assert_eq!(whose(&with(&|b| b.prs[0].primary = None), &[], PR), None);
         assert_eq!(whose(&with(&|b| b.lanes[0].sessions[2].helper.as_mut().unwrap().yours = true), &[], PR), None, "a helper you took over");
         assert_eq!(whose(&with(&|b| b.todos[0].status = TodoStatus::Done), &[], "t-1"), None);
+        assert_eq!(whose(&with(&|b| b.todos[0].archived_at = Some(1)), &[], "t-1"), None);
         assert_eq!(whose(&board(), &[], "northwind/web#99"), None);
         // Merged, it's only whoever has the work on it now.
         let merged = with(&|b| b.prs[0].state = PrState::Merged);
@@ -198,7 +195,10 @@ mod tests {
         let over = [handed("b-2", PR)];
         assert!(why("b-1", &over, &[PR]).unwrap().contains("it was handed that (ho-1)"));
         assert_eq!(why("b-2", &over, &[PR]), None);
-        assert_eq!(shown(&b, &over, PR), Some(Shown { bot: "bot:ops".into(), name: "OPS".into(), hand_over: Some("ho-1".into()) }));
+        // The board says both: whose it is, and who handed it over.
+        let with = |handed: &[HandOver]| of_prs(&b, handed).remove(PR).unwrap();
+        assert_eq!(with(&over), PrBot { id: "b-2".into(), slug: "ops".into(), name: "OPS".into(), hand_over: Some("ho-1".into()), from: Some("LEAD".into()), ..PrBot::default() });
+        assert_eq!(with(&[]), PrBot { id: "b-1".into(), slug: "lead".into(), name: "LEAD".into(), ..PrBot::default() });
         // What nobody has, and what isn't a PR or a todo, anyone asks about.
         assert_eq!(why("b-2", &[], &["northwind/web#99", "c:a:h", "s-1", "#12", ""]), None);
     }
@@ -216,6 +216,12 @@ mod tests {
         let ask = || Op::Ask { title: String::new(), text: String::new(), question: "Ship it now?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![PR.into()], merge: None, helpers: vec![] };
         let run = |by: &str, op: Op| apply_op_in(&dir, op, Some(by), Some(&b), &crate::config::Config::default(), 1);
         assert!(run("c:a:ops", ask()).unwrap_err().to_string().contains("nothing was asked"));
+        // Nor one that only offers to merge it, past the look at GitHub that asks where it stands.
+        let head = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+        let merge = codealong_peer::bots::AskMerge { option: "Now".into(), repo: "northwind/web".into(), number: 12, head: head.into(), ..Default::default() };
+        let offers = Op::Ask { title: String::new(), text: String::new(), question: "Merge it?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![], merge: Some(merge), helpers: vec![] };
+        let said = crate::bots::apply_locked(&dir, offers, Some("c:a:ops"), Some(&b), &crate::config::Config::default(), 1).unwrap_err().to_string();
+        assert!(said.contains("northwind/web#12 is with [LEAD]"), "{said}");
         assert!(crate::bots::voice::read_in(&dir, "b-2").is_empty());
         run("c:a:ops", Op::Say { text: "The rollout is done.".into(), about: vec![PR.into()] }).unwrap();
         run("c:a:lead", ask()).unwrap();

@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{support_dir, Config};
 use crate::model::Board;
 use crate::schedules::{self, rule::Zone, Fired, Leaving, Runs, Schedule, To, Track, When};
-pub use codealong_model::bots::{Bot, CopyOf, Item, May, FRESH_AFTER};
+pub use codealong_model::bots::{Bot, CopyOf, Item, May, PrBot, FRESH_AFTER};
 
 /// How much context, in tokens, a bot's session goes on with: once its harness says the latest call
 /// sent more (`Session::context`), the bot's next message starts another session from its notes

@@ -1393,6 +1393,11 @@ nudgeAbout?: NudgeAbout,
  */
 prStopped: { [key in string]: PrStopped }, 
 /**
+ * The bot each open PR is with, by the PR's key as the board has it: the one that asks you
+ * about it (engine bots/owner.rs). None for a PR that's no bot's.
+ */
+prBots?: { [key in string]: PrBot }, 
+/**
  * Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
  * repos' pull requests.
  */
@@ -5216,6 +5221,20 @@ staleApproval?: StaleApproval, };
 export type PrAt = { pr: PrItem, lanes: Array<Lane>, apps: AppNames, };
 
 export type PrAutoMerge = { method: PrMethod | null, by: string | null, at: number | null, };
+
+export type PrBot = { id: string, 
+/**
+ * What a command names it by (`Bot::slug`).
+ */
+slug: string, name: string, face?: Emblem | null, 
+/**
+ * The open hand-over it has it by; none where the PR is the bot's own work.
+ */
+handOver?: string | null, 
+/**
+ * The bot that handed it over, by name; none when you did.
+ */
+from?: string | null, };
 
 export type PrCommentIn = { id: string, author: string, body: string, path: string | null, };
 
