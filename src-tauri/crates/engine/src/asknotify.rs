@@ -11,13 +11,16 @@
 //! One you read or answer in that time, as you do at the machine, sends nothing. What's asked is
 //! told once: a board that has it again isn't news, nor is one after Codealong's server starts
 //! again (phone-asks.json), nor a question already old when it's first seen (`LATE_MS`), as every one
-//! waiting is when this is turned on.
+//! waiting is when this is turned on. Each of a bot's open asks is a question of its own, told as
+//! it's asked, whatever the bot does since: its session shows the first of them with the time of the
+//! last (`board::apply_bot_asks`), which tells two apart from neither.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::automate::{self, WakeTimer};
+use crate::boundary::Reader;
 use crate::config::Config;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Need};
@@ -29,40 +32,67 @@ const WAIT_MS: i64 = 30_000;
 /// A question older than this when it's first seen isn't told.
 const LATE_MS: i64 = 10 * 60_000;
 
-/// A session that asks you something.
+/// A question a session asks you.
 #[derive(Debug, Clone, PartialEq)]
 struct Ask {
+    /// What it's told once by: the session's key, or a bot's ask's own id.
+    id: String,
+    /// The session, which the link opens.
     key: String,
-    account: String,
+    /// A boundary keeps its words.
+    private: bool,
     title: String,
     question: String,
     since: i64,
 }
 
-/// The sessions on this machine that ask you something, where the bar would show them: not one
+/// The questions sessions on this machine ask you, where the bar would show them: not of one
 /// that's snoozed, archived, set aside for its side conversation, or in a worktree kept out of
 /// sight. Another device's are its own to tell.
-fn asking(board: &Board) -> impl Iterator<Item = Ask> + '_ {
-    board
+fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
+    let listed = board
         .lanes
         .iter()
         .filter(|l| l.device.is_none() && !l.hidden)
         .flat_map(|l| &l.sessions)
-        .filter(|s| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none() && s.reading.is_none())
-        .filter(|s| matches!(s.need(), Some(Need::Question | Need::Reply)))
-        .map(|s| Ask {
-            key: s.key.clone(),
-            account: s.account.clone(),
-            title: one_line(&s.title, 100),
-            question: s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default(),
-            since: s.status_since.unwrap_or(s.last_activity),
-        })
+        .filter(|s| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none());
+    let mut out = Vec::new();
+    for s in listed {
+        let private = crate::boundary::group_of(cfg, &s.account).is_some();
+        let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
+        let open = bot.map_or(&[][..], |i| &i.asks);
+        if let Some(i) = bot.filter(|i| !i.asks.is_empty()) {
+            // Its session now carries what an earlier one asked, which can have been inside a
+            // boundary this one isn't in: its words go by all the bot has been, as for any reader
+            // outside (`bots::kept_out`).
+            let private = private || crate::bots::kept_out(cfg, &Reader { account: String::new(), qualifies: false }, i);
+            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at }));
+        }
+        // With asks open, a need its reply would have is theirs, laid over it. Its harness's
+        // question tool holds its turn, which nothing is laid over.
+        let own = match s.need() {
+            Some(Need::Question) => true,
+            Some(Need::Reply) => open.is_empty() && s.reading.is_none(),
+            _ => false,
+        };
+        if own {
+            let question = s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default();
+            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, title: one_line(&s.title, 100), question, since: s.status_since.unwrap_or(s.last_activity) });
+        }
+    }
+    out
+}
+
+/// Leaves out what you've looked at since it was asked, by when each session was last seen: a
+/// question its harness or a bot asks goes on waiting on you while you think it over.
+fn unseen(asks: Vec<Ask>, seen_at: impl Fn(&str) -> Option<i64>) -> Vec<Ask> {
+    asks.into_iter().filter(|a| seen_at(&a.key).is_none_or(|t| t < a.since)).collect()
 }
 
 /// What your phone has been told, and when to look again.
 #[derive(Default)]
 struct Asks {
-    /// When each session's question was last told, while a question from before it could still be
+    /// When each question (`Ask::id`) was last told, while a question from before it could still be
     /// told (`LATE_MS`). None until phone-asks.json is read.
     told: Option<HashMap<String, i64>>,
     wake: WakeTimer,
@@ -72,14 +102,14 @@ impl Asks {
     /// The questions to tell your phone at `now`, noted as told; `kept` is what was told before
     /// this server started. A question told is one asked before it was told, whatever a later board
     /// says of when that was: a harness's record and its hook time the same question a moment apart.
-    fn due(&mut self, board: &Board, now: i64, kept: impl FnOnce() -> HashMap<String, i64>) -> Vec<Ask> {
+    fn due(&mut self, cfg: &Config, board: &Board, now: i64, kept: impl FnOnce() -> HashMap<String, i64>) -> Vec<Ask> {
         self.wake.observe(board.rev);
         if board.loading {
             return Vec::new();
         }
         let told = self.told.get_or_insert_with(kept);
         let (mut due, mut next) = (Vec::new(), None::<i64>);
-        for a in asking(board).filter(|a| now - a.since <= LATE_MS && told.get(&a.key).is_none_or(|t| a.since > *t)) {
+        for a in asking(cfg, board).into_iter().filter(|a| now - a.since <= LATE_MS && told.get(&a.id).is_none_or(|t| a.since > *t)) {
             let at = a.since + WAIT_MS;
             if now < at {
                 next = Some(next.map_or(at, |n| n.min(at)));
@@ -88,15 +118,15 @@ impl Asks {
             }
         }
         told.retain(|_, t| now - *t <= LATE_MS);
-        told.extend(due.iter().map(|a| (a.key.clone(), now)));
+        told.extend(due.iter().map(|a| (a.id.clone(), now)));
         self.wake.schedule(next);
         due
     }
 
     /// The look asked for at `at` came: what's due, unless a later board was looked at meanwhile,
     /// and when to look next.
-    fn woke(&mut self, at: i64, board: &Board, now: i64) -> (Vec<Ask>, Option<i64>) {
-        let due = if self.wake.on_woke(at, board.rev) { self.due(board, now, HashMap::new) } else { Vec::new() };
+    fn woke(&mut self, at: i64, cfg: &Config, board: &Board, now: i64) -> (Vec<Ask>, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due(cfg, board, now, HashMap::new) } else { Vec::new() };
         (due, self.wake.take_wake())
     }
 }
@@ -104,17 +134,18 @@ impl Asks {
 /// What your phone says of `asks`: one with its title and question, several in one notification.
 fn words(cfg: &Config, asks: &[Ask]) -> Notification {
     let (note, link) = cfg.paging.as_ref().map_or((false, false), |p| (p.include_note, p.session_link));
-    let outside = |a: &Ask| crate::boundary::group_of(cfg, &a.account).is_none();
     if let [a] = asks {
-        let (title, body) = match note && outside(a) {
+        let (title, body) = match note && !a.private {
             true if a.question.is_empty() => (a.title.clone(), "Asks you something.".to_string()),
             true => (a.title.clone(), a.question.clone()),
             false => ("Codealong".into(), "A session asks you something.".to_string()),
         };
-        return Notification { title, body, link: link_to(&a.key).filter(|_| link && outside(a)) };
+        return Notification { title, body, link: link_to(&a.key).filter(|_| link && !a.private) };
     }
-    let titles: Vec<&str> = asks.iter().filter(|a| note && outside(a)).map(|a| a.title.as_str()).collect();
-    let said = format!("{} sessions ask you something", asks.len());
+    let sessions = asks.iter().map(|a| a.key.as_str()).collect::<HashSet<_>>().len();
+    let said = if sessions == 1 { format!("A session asks you {} things", asks.len()) } else { format!("{sessions} sessions ask you something") };
+    let mut titles: Vec<&str> = asks.iter().filter(|a| note && !a.private).map(|a| a.title.as_str()).collect();
+    titles.dedup();
     let body = if titles.is_empty() { format!("{said}.") } else { one_line(&format!("{said}: {}", titles.join(", ")), 240) };
     Notification { title: "Codealong".into(), body, link: link.then(|| "codealong://queue".to_string()) }
 }
@@ -134,22 +165,25 @@ fn tell(engine: &Handle, asks: &Arc<Mutex<Asks>>, due: Vec<Ask>) {
     automate::spawn_worker("codealong-ask-notify", move || {
         // Unsaved, a question told just before the server starts again is only told twice.
         let _ = crate::store::save(&path(), &told);
+        // Asked of the engine from here: a board is published on its own thread.
+        let due = unseen(due, |key| engine.seen_at(key));
+        if due.is_empty() {
+            return;
+        }
         let sent = crate::config::current().and_then(|cfg| notify(&cfg, &words(&cfg, &due)));
         engine.went(Trouble::AskNotify, sent.map_err(crate::util::words));
     });
-}
-
-fn on() -> bool {
-    crate::config::current().is_ok_and(|c| c.notifications.asks_you)
 }
 
 /// Looks again at `at`, whether a board comes by then or not.
 fn look_at(engine: &Handle, asks: &Arc<Mutex<Asks>>, at: i64) {
     let (engine, asks) = (engine.clone(), asks.clone());
     automate::spawn_wake_loop("codealong-ask-notify-wake", at, move |at| {
+        // Looked at even when it's been turned off meanwhile, so that the timer knows it woke.
+        let cfg = crate::config::current().unwrap_or_default();
         let board = engine.board();
-        let (due, next) = asks.lock().ok()?.woke(at, &board, now_ms());
-        if on() {
+        let (due, next) = asks.lock().ok()?.woke(at, &cfg, &board, now_ms());
+        if cfg.notifications.asks_you {
             tell(&engine, &asks, due);
         }
         next
@@ -166,12 +200,10 @@ impl automate::Automation for AskNotifyAutomation {
     }
 
     fn on_board(&mut self, engine: &Handle, board: &Board) -> Result<(), String> {
-        if !on() {
-            return Ok(());
-        }
+        let Some(cfg) = crate::config::current().ok().filter(|c| c.notifications.asks_you) else { return Ok(()) };
         let (due, wake) = {
             let mut a = self.0.lock().map_err(|_| "Your phone isn't told what asks you something after an internal error. Quitting Codealong and its server starts it afresh.".to_string())?;
-            (a.due(board, now_ms(), || crate::store::read_or_default(&path())), a.wake.take_wake())
+            (a.due(&cfg, board, now_ms(), || crate::store::read_or_default(&path())), a.wake.take_wake())
         };
         tell(engine, &self.0, due);
         if let Some(at) = wake {
@@ -200,7 +232,7 @@ mod tests {
     }
 
     fn due(a: &mut Asks, b: &Board, now: i64) -> Vec<String> {
-        a.due(b, now, HashMap::new).into_iter().map(|a| a.key).collect()
+        a.due(&Config::default(), b, now, HashMap::new).into_iter().map(|a| a.id).collect()
     }
 
     #[test]
@@ -209,7 +241,7 @@ mod tests {
         let b = board(vec![asks(KEY, NOW)]);
         assert!(due(&mut a, &b, NOW + 1_000).is_empty());
         assert_eq!(a.wake.take_wake(), Some(NOW + WAIT_MS), "looked at again though no board comes");
-        let (told, next) = a.woke(NOW + WAIT_MS, &b, NOW + WAIT_MS);
+        let (told, next) = a.woke(NOW + WAIT_MS, &Config::default(), &b, NOW + WAIT_MS);
         assert_eq!((told.len(), told[0].question.as_str(), next), (1, "Shall I land it?", None));
         assert!(due(&mut a, &b, NOW + WAIT_MS + 1_000).is_empty());
         // The same question, timed a moment later by its harness's record.
@@ -225,12 +257,53 @@ mod tests {
         assert!(due(&mut a, &board(vec![asks(KEY, NOW)]), NOW + 1_000).is_empty());
         let read = Session { status: Status::Idle, asks: false, excerpt: None, ..asks(KEY, NOW) };
         assert!(due(&mut a, &board(vec![read]), NOW + WAIT_MS).is_empty());
+        // One its harness holds the turn for goes on asking while you think it over.
+        let held = asking(&Config::default(), &board(vec![Session { asks: false, ..asks(KEY, NOW) }]));
+        assert_eq!(unseen(held.clone(), |_| Some(NOW + 5_000)), []);
+        assert_eq!(unseen(held.clone(), |_| Some(NOW - 5_000)), held, "seen before it asked");
+        assert_eq!(unseen(held.clone(), |_| None), held);
+    }
+
+    /// A bot's open asks as the board has them: its session now shows the first with the time of
+    /// the last. `from` is the session that asked each.
+    fn bot_board(open: &[(&str, &str, i64, &str)]) -> Board {
+        let asks_open: Vec<crate::bots::voice::OpenAsk> = open.iter().map(|(id, title, at, from)| crate::bots::voice::OpenAsk { id: id.to_string(), title: title.to_string(), at: *at, session: from.to_string(), ..Default::default() }).collect();
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "night".into(), name: "Night".into(), ..Default::default() };
+        let mut s = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), current: true, ..Default::default() }), ..asks(KEY, NOW) };
+        crate::board::apply_bot_asks(&mut s, &asks_open);
+        Board { bots: vec![crate::bots::Item { bot, session: Some(KEY.into()), asks: asks_open, ..Default::default() }], ..board(vec![s]) }
+    }
+
+    #[test]
+    fn each_of_a_bots_open_asks_is_told_once_in_its_own_words() {
+        let mut a = Asks::default();
+        let first = ("ask-1", "Clear the disk?", NOW, KEY);
+        assert_eq!(due(&mut a, &bot_board(&[first]), NOW + WAIT_MS), ["b-1/ask-1"]);
+        let later = NOW + 120_000;
+        let both = bot_board(&[first, ("ask-2", "Which cap?", later, KEY)]);
+        let told = a.due(&Config::default(), &both, later + WAIT_MS, HashMap::new);
+        assert_eq!(told.iter().map(|a| (a.id.as_str(), a.title.as_str(), a.question.as_str())).collect::<Vec<_>>(), [("b-1/ask-2", "Night", "Which cap?")]);
+        // The first answered, the second is still the one told.
+        assert!(due(&mut a, &bot_board(&[("ask-2", "Which cap?", later, KEY)]), later + 60_000).is_empty());
+    }
+
+    /// What a bot asked from inside a boundary goes on being carried by its session once that's
+    /// outside: only that it asks is said.
+    #[test]
+    fn a_bots_ask_from_inside_a_boundary_stays_private_once_its_session_is_outside() {
+        let paging = PagingCfg { enabled: true, include_note: true, session_link: true, ..PagingCfg::default() };
+        let cfg = Config { paging: Some(paging), boundaries: vec![BoundaryCfg { name: "work".into(), accounts: vec!["kestrel".into()], ..Default::default() }], ..Config::default() };
+        let said = |from: &str| words(&cfg, &asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, from)])));
+        assert_eq!(said("claude:kestrel:elm"), Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: None });
+        assert_eq!(said(KEY), Notification { title: "Night".into(), body: "Clear the disk?".into(), link: link_to(KEY) });
+        let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]));
+        assert_eq!(words(&cfg, &two).body, "A session asks you 2 things: Night");
     }
 
     #[test]
     fn what_was_told_or_old_as_the_server_starts_is_not_told_again() {
         let b = board(vec![asks(KEY, NOW)]);
-        let told = Asks::default().due(&b, NOW + 60_000, || HashMap::from([(KEY.to_string(), NOW + WAIT_MS)]));
+        let told = Asks::default().due(&Config::default(), &b, NOW + 60_000, || HashMap::from([(KEY.to_string(), NOW + WAIT_MS)]));
         assert!(told.is_empty(), "told by the server before");
         assert!(due(&mut Asks::default(), &b, NOW + LATE_MS + 1).is_empty(), "already old");
         assert_eq!(due(&mut Asks::default(), &b, NOW + 60_000), [KEY], "asked as the server started again");
@@ -263,7 +336,7 @@ mod tests {
     #[test]
     fn it_says_only_what_paging_lets_it() {
         let cfg = |note, link| Config { paging: Some(PagingCfg { enabled: true, include_note: note, session_link: link, ..PagingCfg::default() }), ..Config::default() };
-        let one: Vec<Ask> = asking(&board(vec![asks(KEY, NOW)])).collect();
+        let one: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW)]));
         let said = |cfg: &Config, asks: &[Ask]| {
             let n = words(cfg, asks);
             (n.title, n.body, n.link)
@@ -271,12 +344,14 @@ mod tests {
         assert_eq!(said(&cfg(false, false), &one), ("Codealong".into(), "A session asks you something.".into(), None));
         let mut all = cfg(true, true);
         assert_eq!(said(&all, &one), ("Fix the login".into(), "Shall I land it?".into(), Some(format!("codealong://session/{KEY}"))));
-        let two: Vec<Ask> = asking(&board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }])).collect();
+        let two: Vec<Ask> = asking(&Config::default(), &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two), ("Codealong".into(), "2 sessions ask you something: Fix the login, Release notes".into(), Some("codealong://queue".into())));
         assert_eq!(said(&cfg(false, false), &two), ("Codealong".into(), "2 sessions ask you something.".into(), None));
         // A session in a boundary is said to ask, and no more.
         all.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
+        let one = asking(&all, &board(vec![asks(KEY, NOW)]));
         assert_eq!(said(&all, &one), ("Codealong".into(), "A session asks you something.".into(), None));
+        let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two).1, "2 sessions ask you something: Release notes");
     }
 }
