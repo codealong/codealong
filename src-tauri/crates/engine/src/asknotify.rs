@@ -170,16 +170,21 @@ fn path() -> PathBuf {
     crate::config::support_dir().join("phone-asks.json")
 }
 
+fn about(asks: &[Ask]) -> About<'_> {
+    let one = match asks {
+        [a] => Some(a.id.as_str()),
+        _ => None,
+    };
+    let project = asks.first().map_or("", |a| a.project.as_str());
+    About { one, project: if asks.iter().all(|a| a.project == project) { project } else { "" } }
+}
+
 /// Sends your phone `asks` the way `[notifications]` names, and no other when that fails.
 fn send(cfg: &Config, peers: &Peers, asks: &[Ask]) -> anyhow::Result<()> {
     let n = words(cfg, asks);
-    let one = match asks {
-        [a] => Some(About { id: &a.id, project: &a.project }),
-        _ => None,
-    };
     match cfg.notifications.through {
         NotifyThrough::Paging => notify(cfg, &n),
-        NotifyThrough::Codealong => crate::phonepush::notify(peers, &n, one),
+        NotifyThrough::Codealong => crate::phonepush::notify(peers, &n, about(asks)),
     }
 }
 
@@ -423,6 +428,19 @@ mod tests {
             assert_eq!(said(&own, &one), ("Fix the login".into(), "Shall I land it?".into(), Some(format!("codealong://session/{KEY}"))));
             assert_eq!(said(&own, &two), ("Codealong".into(), "2 sessions ask you something: Fix the login, Release notes".into(), Some("codealong://queue".into())));
         }
+    }
+
+    /// A Focus on the phone that narrows Queue to some projects goes by the one it's about.
+    #[test]
+    fn it_names_the_project_of_the_sessions_that_ask_when_its_one() {
+        let of = |sessions: Vec<(&str, &str)>| {
+            let lanes = sessions.iter().map(|(key, project)| crate::model::Lane { project: project.to_string(), ..lane("/r", vec![asks(key, NOW)]) }).collect();
+            asking(&Config::default(), &Board { lanes, ..Board::default() })
+        };
+        let said = |asks: &[Ask]| (about(asks).one.map(String::from), about(asks).project.to_string());
+        assert_eq!(said(&of(vec![(KEY, "Northwind")])), (Some(KEY.into()), "Northwind".into()));
+        assert_eq!(said(&of(vec![(KEY, "Northwind"), ("claude:atlas:elm", "Northwind")])), (None, "Northwind".into()));
+        assert_eq!(said(&of(vec![(KEY, "Northwind"), ("claude:atlas:elm", "Harbor")])), (None, String::new()));
     }
 
     fn through(through: NotifyThrough) -> crate::config::NotificationsCfg {

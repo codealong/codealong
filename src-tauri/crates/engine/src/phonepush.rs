@@ -123,18 +123,18 @@ pub(crate) fn why_none(cfg: &Config) -> Option<String> {
     (!os::secrets::has(KEY)).then(|| "It has no Apple push key: run `codealong config apns` in a terminal there.".to_string())
 }
 
-/// What a notification of one question is about.
-#[derive(Clone, Copy)]
+/// What a notification is about.
+#[derive(Clone, Copy, Default)]
 pub(crate) struct About<'a> {
-    /// The session, or a bot's ask: another question of the same takes its place on the phone, the
-    /// one before it having been answered.
-    pub id: &'a str,
+    /// The session, or a bot's ask, when it's one question: another of the same takes its place on
+    /// the phone, the one before it having been answered.
+    pub one: Option<&'a str>,
+    /// The project of every session it's about; empty when they're in several.
     pub project: &'a str,
 }
 
-/// Tells each of your phones that take notifications of `n`, and what it's about when it's one
-/// question.
-pub(crate) fn notify(peers: &Peers, n: &Notification, about: Option<About>) -> Result<()> {
+/// Tells each of your phones that take notifications of `n`, and what it's about.
+pub(crate) fn notify(peers: &Peers, n: &Notification, about: About) -> Result<()> {
     let phones = peers.phones_notified();
     ensure!(!phones.is_empty(), "No phone takes notifications from this machine. On your phone, open Codealong's Macs and turn on Notifications there.");
     let mac = peers.short().context("Your phone is told through [devices], which is off in config.toml.")?;
@@ -145,7 +145,7 @@ pub(crate) fn notify(peers: &Peers, n: &Notification, about: Option<About>) -> R
 
 struct Sent<'a> {
     n: &'a Notification,
-    about: Option<About<'a>>,
+    about: About<'a>,
     /// This machine's short id.
     mac: &'a str,
     /// In seconds.
@@ -186,7 +186,7 @@ impl Sent<'_> {
 
     fn push(&self, at: &NotifyMe, token: &str) -> Result<Push> {
         let link = self.n.link.as_deref().map_or(QUEUE.to_string(), |l| self.from_here(l));
-        let sealed = seal(&at.seal, &Notice { title: self.n.title.clone(), body: self.n.body.clone(), link, project: self.about.map(|a| a.project.to_string()).unwrap_or_default() })?;
+        let sealed = seal(&at.seal, &Notice { title: self.n.title.clone(), body: self.n.body.clone(), link, project: self.about.project.to_string() })?;
         let body = json!({
             "aps": {
                 "alert": { "title": "Codealong", "body": GENERAL },
@@ -208,9 +208,9 @@ impl Sent<'_> {
             ("apns-priority", "10".into()),
             ("apns-expiration", (self.now + KEPT_FOR).to_string()),
         ];
-        if let Some(about) = self.about {
+        if let Some(one) = self.about.one {
             // Apple reads this, so it says nothing of what it stands for without the seal's key.
-            let id = Sha256::new().chain_update(&at.seal).chain_update(about.id).finalize();
+            let id = Sha256::new().chain_update(&at.seal).chain_update(one).finalize();
             headers.push(("apns-collapse-id", HEXLOWER.encode(&id[..16])));
         }
         let host = if at.sandbox { "api.sandbox.push.apple.com" } else { "api.push.apple.com" };
@@ -331,8 +331,8 @@ mod tests {
         serde_json::from_slice(text).unwrap()
     }
 
-    fn sent<'a>(n: &'a Notification, about: Option<&'a str>) -> Sent<'a> {
-        Sent { n, about: about.map(|id| About { id, project: "Northwind" }), mac: "0123456789", now: NOW }
+    fn sent<'a>(n: &'a Notification, one: Option<&'a str>) -> Sent<'a> {
+        Sent { n, about: About { one, project: "Northwind" }, mac: "0123456789", now: NOW }
     }
 
     #[test]
@@ -361,7 +361,7 @@ mod tests {
         let n = asks(None);
         let [a, b] = [0; 2].map(|_| serde_json::from_str::<serde_json::Value>(&sent(&n, None).push(&phone("iPhone").at, "t").unwrap().body).unwrap()["sealed"].as_str().unwrap().to_string());
         assert!(a != b && opened(&a) == opened(&b));
-        assert_eq!((opened(&a).link.as_str(), opened(&a).project.as_str()), ("codealong://queue", ""));
+        assert_eq!(opened(&a).link, "codealong://queue");
         // An app from a store, or TestFlight, has the other service's token.
         let store = NotifyMe { sandbox: false, ..phone("iPhone").at };
         assert!(sent(&n, None).push(&store, "t").unwrap().url.starts_with("https://api.push.apple.com/3/device/"));

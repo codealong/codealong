@@ -285,6 +285,15 @@ pub fn unread(path: &Path) -> bool {
 /// read when it was loaded: what's in memory started from empty, so saving it would lose what
 /// the file holds. Once that file is gone (removed by hand), there's nothing left to lose.
 pub fn save_whole<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> Result<()> {
+    save_whole_with(path, value, |bytes| write(path, bytes))
+}
+
+/// `save_whole`, for a file only you may read.
+pub fn save_whole_private<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> Result<()> {
+    save_whole_with(path, value, |bytes| write_private(path, bytes))
+}
+
+fn save_whole_with<T: Serialize + DeserializeOwned>(path: &Path, value: &T, write: impl FnOnce(Vec<u8>) -> Result<()>) -> Result<()> {
     let mut unread = UNREAD.lock().unwrap_or_else(|e| e.into_inner());
     let done = match unread.get(path) {
         Some(why) if path.symlink_metadata().is_ok() => {
@@ -298,7 +307,7 @@ pub fn save_whole<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> Re
         }
         _ => {
             unread.remove(path);
-            save(path, value)
+            serde_json::to_vec_pretty(value).map_err(Into::into).and_then(write)
         }
     };
     noted(path, done)
