@@ -728,13 +728,14 @@ impl By {
         let room = |m: &Machine| m.disk().map_or(LoadLevel::Busy, crate::load::room_level);
         let full = |m: &Machine| m.disk().is_some_and(|d| d.level == LoadLevel::Strained);
         let level = |m: &Machine| m.load.map_or(LoadLevel::Busy, |l| l.level);
-        let per_cpu = |m: &Machine| m.load.and_then(|l| l.per_cpu);
+        // In tenths, as it's read (load.rs `rounded`): 0.7 less 0.2 is a little under a half.
+        let per_cpu = |m: &Machine| m.load.and_then(|l| l.per_cpu).map(|p| (p * 10.0).round() as i64);
         let free = |m: &Machine| m.disk().map(|d| d.free.min(ROOM_ENOUGH));
         match self {
             By::Room => room(a) < room(b),
             By::Full => !full(a) && full(b),
             By::Level => level(a) < level(b),
-            By::PerCpu => per_cpu(a).zip(per_cpu(b)).is_some_and(|(a, b)| b - a >= 0.5 && b >= a * 1.25),
+            By::PerCpu => per_cpu(a).zip(per_cpu(b)).is_some_and(|(a, b)| b - a >= 5 && b * 4 >= a * 5),
             By::Free => free(a).zip(free(b)).is_some_and(|(a, b)| a > b && a >= b + b / 4),
         }
     }
@@ -786,20 +787,25 @@ fn candidates(view: &server::DevicesSummary, worktree: bool) -> Vec<Machine<'_>>
     order
 }
 
-/// Why the machine at `i` of `order` was picked, for a dry run: what sets it ahead of the next (for
-/// another machine, of the first it's clearly ahead of, which says why it isn't this one), or that
-/// those before it couldn't start the helper, and what they said (`refused`).
+/// Why the machine at `i` of `order` was picked, for a dry run: what sets this one ahead of the
+/// next, or another ahead of this one; or that those before it couldn't start the helper, and what
+/// they said (`refused`).
 fn why_picked(order: &[Machine], i: usize, worktree: bool, refused: &[String]) -> String {
     let (m, behind) = (&order[i], &order[i + 1..]);
     if i > 0 {
         let before: Vec<&str> = order[..i].iter().map(|m| m.name).collect();
         return format!("Picked {}: {} came first and couldn’t start it. {}", m.name, before.join(" and "), refused.join(" "));
     }
-    let Some(next) = behind.first() else { return format!("Picked {}: no other machine is ready to take it.", m.name) };
-    let ahead_of = |o: &Machine| By::order(worktree).into_iter().find(|by| by.ahead(m, o)).map(|by| by.words(m, o));
-    let why = match m.is_here() {
-        true => ahead_of(next).unwrap_or_else(|| format!("little sets it apart from {}, so it stays here", next.name)),
-        false => behind.iter().find_map(ahead_of).unwrap_or_else(|| format!("little sets it apart from {}", next.name)),
+    // What settles it between two, when that's in favor of the first.
+    let ahead = |a: &Machine, b: &Machine| By::order(worktree).into_iter().find(|by| by.ahead(a, b) || by.ahead(b, a)).filter(|by| by.ahead(a, b)).map(|by| by.words(a, b));
+    let why = match (behind.first(), behind.iter().find(|o| o.is_here())) {
+        (None, _) => "no other machine is ready to take it".into(),
+        (Some(_), Some(here)) => ahead(m, here).unwrap_or_else(|| {
+            // Little between it and this one, which a third machine is clearly ahead of.
+            let third = behind.iter().find_map(|o| ahead(o, here).map(|why| format!("as good as {}, which is ahead of this machine: {why}", o.name)));
+            third.unwrap_or_else(|| "little sets it apart from this machine".into())
+        }),
+        (Some(next), None) => ahead(m, next).unwrap_or_else(|| format!("little sets it apart from {}, so it stays here", next.name)),
     };
     format!("Picked {}: {why}.", m.name)
 }
@@ -937,6 +943,10 @@ mod tests {
         assert_eq!(why(&pair((3.0, 300), (1.2, 300)), false), "Picked Atlas: a load of 1.2 per CPU, against 3 here.");
         assert_eq!(order(&pair((1.4, 300), (1.2, 300)), false), ["", "atlas"]);
         assert_eq!(why(&pair((1.4, 300), (1.2, 300)), false), "Picked this machine: little sets it apart from Atlas, so it stays here.");
+        // Half a task is half a task, whatever floats make of 0.7 less 0.2.
+        for (here, there) in [(0.7, 0.2), (0.8, 0.3), (1.5, 1.0)] {
+            assert_eq!(order(&pair((here, 300), (there, 300)), false), ["atlas", ""], "{here} against {there}");
+        }
         // Free disk, by a quarter more, and not past what a worktree needs.
         for worktree in [false, true] {
             assert_eq!(order(&pair((1.2, 60), (1.2, 90)), worktree), ["atlas", ""]);
@@ -955,6 +965,7 @@ mod tests {
         let busy = |per_cpu| load(Busy, Some(per_cpu), None);
         let steps = machines(busy(1.8), vec![worker("Atlas", busy(1.4)), worker("Kestrel", busy(1.0))]);
         assert_eq!(order(&steps, false), ["atlas", "kestrel", ""]);
+        assert_eq!(why(&steps, false), "Picked Atlas: as good as Kestrel, which is ahead of this machine: a load of 1 per CPU, against 1.8 here.");
     }
 
     /// A machine from before the disk was read, or one that says no load at all.
