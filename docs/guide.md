@@ -5517,9 +5517,11 @@ service's keys are stored without sending a page.
 
 By default the service gets “An agent needs your attention.” To send a short reason with
 `codealong session page me --note "The build failed"`, add `include_note = true` under
-`[paging]`. To include a link to the session, add `session_link = true`. Those options share the
-first line of the note (up to 240 characters) or the session key with the service, and a note
-can appear on your lock screen. Both stay off for sessions in a boundary.
+`[paging]`. To have a tap open the session in Codealong for iPhone, add `session_link = true`. Those
+options share the first line of the note (up to 240 characters) or the session key with the service,
+and a note can appear on your lock screen. A session in a boundary shares neither: its page has no
+note, and with `session_link` on a tap opens Queue in the app, where the session is first or near it.
+That link names no session.
 
 Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
 to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
@@ -5566,8 +5568,9 @@ come as one.
 
 As with a page, by default the service gets only “A session asks you something.” `include_note`
 under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
-session in Codealong for iPhone. Neither is sent for a session in a boundary, nor for a bot that
-has run or asked in one. When one can't be
+session in Codealong for iPhone, or Queue there when several ask at once. For a session in a
+boundary, or a bot that has run or asked in one, no title or question is sent, and a tap opens Queue
+too: that link names no session. When one can't be
 sent, a notice says why.
 
 Through Bark it has Codealong's icon, with Bark's as a small badge on it. The icon is sent as an

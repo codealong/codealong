@@ -87,7 +87,7 @@ impl Pushover {
         body["expire"] = json!(EXPIRE);
         if let Some(url) = &page.link {
             body["url"] = json!(url);
-            body["url_title"] = json!("Open session");
+            body["url_title"] = json!(if url == QUEUE { "Open queue" } else { "Open session" });
         }
         let reply = post("messages", &body).context("Couldn't confirm delivery to Pushover. The page may already be on its way.")?;
         reply.receipt.filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -323,9 +323,22 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
     bail!("This session isn't allowed to page you. Your user controls [paging] allow in config.toml. Don't change it yourself.");
 }
 
+/// Opens Queue in Codealong for iPhone, which lists every session that asks or has paged you.
+const QUEUE: &str = "codealong://queue";
+
+/// What a tap on a page or a notification opens in Codealong for iPhone, under `session_link`: the
+/// session `named`, or Queue where there's none to name, since it's in a boundary or there are
+/// several. Queue's link is the same whichever they are, so it says nothing of them.
+pub(crate) fn link(paging: &PagingCfg, named: Option<&str>) -> Option<String> {
+    if !paging.session_link {
+        return None;
+    }
+    named.map_or_else(|| Some(QUEUE.to_string()), link_to)
+}
+
 /// The link that opens a session in Codealong for iPhone, which reads the key verbatim, including
 /// its colons. None for a key a path can't hold as it is.
-pub(crate) fn link_to(key: &str) -> Option<String> {
+fn link_to(key: &str) -> Option<String> {
     key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c)).then(|| format!("codealong://session/{key}"))
 }
 
@@ -353,7 +366,7 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     let outside = boundary::group_of(cfg, &s.account).is_none();
     let message = note.filter(|_| outside && paging.include_note).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
-    let link = link_to(key).filter(|_| outside && paging.session_link);
+    let link = link(paging, Some(key).filter(|_| outside));
     Ok(Page { provider: paging.provider, key: key.into(), grant, message, link })
 }
 
@@ -706,7 +719,34 @@ mod tests {
             accounts: vec!["atlas".into()],
             ..Default::default()
         });
+        // Queue, which names no session.
+        assert_eq!(details(&cfg), (GENERIC.into(), Some("codealong://queue".into())));
+        cfg.paging.as_mut().unwrap().session_link = false;
         assert_eq!(details(&cfg), (GENERIC.into(), None));
+    }
+
+    /// All either service is sent of a session in a boundary, with everything `[paging]` can share
+    /// on: that an agent needs you, and the way to Queue.
+    #[test]
+    fn a_page_from_inside_a_boundary_opens_queue_and_sends_nothing_of_its_session() {
+        let dir = scratch("page-queue");
+        let mut cfg = settings(KEY);
+        cfg.boundaries.push(config::BoundaryCfg { name: "work".into(), accounts: vec!["atlas".into()], ..Default::default() });
+        let p = cfg.paging.as_mut().unwrap();
+        (p.include_note, p.session_link) = (true, true);
+        let b = board(Session { account: "atlas".into(), title: "Fix the login".into(), ..session(KEY) });
+        let page = plan(&cfg, &b, &dir, KEY, Some("Check the build")).unwrap();
+        let expect = |body: Value, reply: &'static str| {
+            stand_in::set(Some(Box::new(move |_, _, input, _| {
+                assert_eq!(request_body(input.unwrap()), body);
+                Ok(format!("{reply}\n200"))
+            })));
+        };
+        expect(json!({"title":"Codealong","device_key":TOKEN,"body":GENERIC,"level":"critical","sound":"alarm","call":"1","url":"codealong://queue"}), "{\"code\":200}");
+        Bark::new("https://api.day.app", TOKEN).unwrap().send(&page).unwrap();
+        expect(json!({"title":"Codealong","message":GENERIC,"token":TOKEN,"user":USER,"device":"phone","priority":2,"retry":30,"expire":300,"url":"codealong://queue","url_title":"Open queue"}), "{\"status\":1,\"receipt\":\"abc123\"}");
+        Pushover::new(TOKEN, USER, "phone").unwrap().send(&page).unwrap();
+        stand_in::set(None);
     }
 
     #[test]
