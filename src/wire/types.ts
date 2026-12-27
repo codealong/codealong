@@ -2150,6 +2150,25 @@ folder: string,
  */
 calendars?: Array<CalendarInfo>, };
 
+export type CallAct = { id: string, 
+/**
+ * What, for its button: "Merge #409, Retry webhooks once".
+ */
+label: string, 
+/**
+ * The row it's about, by key; empty for several.
+ */
+key: string, 
+/**
+ * How long it had, and what was left of it as this was told, which stands still while `held`:
+ * you're speaking, or what you said is being worked out.
+ */
+forMs: number, leftMs: number, held: boolean, 
+/**
+ * When that was left (this Mac's clock), so an answer of the same act later counts on from it.
+ */
+at: number, };
+
 export type CallAnswer = { sdp: string, call: CallNow, };
 
 export type CallLine = { mine: boolean, text: string, 
@@ -2162,7 +2181,11 @@ export type CallNow = { id: string, startedAt: number, phase: CallPhase,
 /**
  * What they wait on you for, by hand.
  */
-waitsFor: string | null, lines: Array<CallLine>, ended: boolean, 
+waitsFor: string | null, lines: Array<CallLine>, 
+/**
+ * Where it is among what waits on you, for a talk with the whole queue.
+ */
+queue?: CallQueue, ended: boolean, 
 /**
  * Why it ended, when it wasn't you who hung up.
  */
@@ -2195,6 +2218,30 @@ bot: boolean, face: Emblem | null,
  * The account whose plan speaks, and whose servers the audio goes to.
  */
 account: string, audioGoesTo: string, };
+
+export type CallQueue = { 
+/**
+ * The one it's on, by its row's key: a session's, a PR's, or `todo:<id>`.
+ */
+at: string | null, title: string, 
+/**
+ * How many still wait, the one it's on among them, and how many were dealt with on it.
+ */
+left: number, dealt: number, 
+/**
+ * What it's about to do, each with the time you have to stop it, the latest last.
+ */
+acts: Array<CallAct>, 
+/**
+ * What it asked a session on the side and waits to hear, by title.
+ */
+asked: Array<string>, 
+/**
+ * You asked to see the one it's on, while the talk stays there: a phone opens its page.
+ */
+open: boolean, };
+
+export type CallQueueAsk = { call: string, cancel: string | null, now: string | null, show: string | null, };
 
 export type Checks = { passed: number, failed: number, pending: number, skipped: number, 
 /**

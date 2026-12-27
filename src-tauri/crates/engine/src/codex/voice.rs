@@ -17,6 +17,13 @@
 //!   it was and what was going on, it said it was ChatGPT all the same (0.180.0, 2026-12-26, twice).
 //!   The same words as a `developer` item of `initialItems` it does go by. Those take 128 items
 //!   and 8,192 tokens in all, by Codex's own count (four bytes to one), and v3 alone has them.
+//! - `thread/realtime/appendText` as a `developer` item gives it more to go by on the way, which it
+//!   says nothing of by itself (0.180.0, 2026-12-27, a talk with made-up rows of a queue, twelve
+//!   things said by a recorded voice): asked about a row it was told of so, it answered from that; and
+//!   each of the nine things it was told to pass on ("next", "merge it", "wait, cancel that") came as a
+//!   `handoff_request` 0.8 to 1.9 s after the words ended, the three questions it could answer not at all.
+//! - What you say is written as you say it (`transcript/delta`), its first word about 1.4 s after you
+//!   begin, and passed on 0.4 to 0.8 s after its last.
 //! - Talking over it stops it. Silence is billed as talk is (`session.usage.updated` counts the
 //!   time connected), and a session is over after two hours (`session.started`'s `expires_at`).
 
@@ -55,6 +62,10 @@ struct Realtime {
 impl Line for Realtime {
     fn say(&self, text: &str) -> Result<()> {
         ask(&self.client, "thread/realtime/appendSpeech", json!({ "threadId": self.thread, "text": text }), SAY).map(|_| ())
+    }
+
+    fn tell(&self, text: &str) -> Result<()> {
+        ask(&self.client, "thread/realtime/appendText", json!({ "threadId": self.thread, "role": "developer", "text": text }), SAY).map(|_| ())
     }
 
     fn hang_up(&self) {

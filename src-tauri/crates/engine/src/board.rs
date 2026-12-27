@@ -1823,6 +1823,8 @@ mod tests {
             // A helper it started waits in its terminal on a screen of its own (starting.rs).
             Session { excerpt: Some(format!("{START_WAITS}Codex: Hooks need review")), ..at("needs", "start", Status::Needs, 19, 16) },
             at("needs", "unsaid", Status::Needs, 6, 5),
+            // Urgent, as finished turns elsewhere are: which goes first is what each waits as, in your order.
+            ahead(RaisedAs::Urgent, NOW - 2 * MIN, said(at("needs", "urgent-asks", Status::Needs, 12, 9), "Bash · `make deploy`")),
             // No time for when it began to wait: it waits since it was last active.
             Session { status_since: None, ..said(at("needs", "untimed", Status::Needs, 70, 28), "Bash · `ls`") },
             Session { status_since: Some(NOW - 35 * MIN), ..said(at("needs", "failed-beside", Status::Error, 80, 2), "API error") },
@@ -2024,13 +2026,29 @@ mod tests {
                 without.push(serde_json::json!({ "lane": lane.id, "session": s.key, "bay": now.bay, "glyph": now.glyph, "headline": now.headline, "detail": now.detail }));
             }
         }
-        let made = serde_json::json!({ "lanes": lanes, "says": says, "without": without });
+        // What waits on you among them, in the order the queue goes to it, as `[queue]` has it each way:
+        // barfeed.rs `queued`, which the windows' own (quick.ts `windowRows`) are held to.
+        let due = vec![crate::barfeed::BarTodo { id: "t-due".into(), title: "Renew the certificate".into(), project: "Spark".into(), callsign: None, due: None, since: NOW - 7 * 60_000, order: 0 }];
+        let queue: Vec<serde_json::Value> = [(vec!["needs", "reviews", "merges", "due", "unread", "ready"], false), (vec!["unread", "due", "needs"], true)]
+            .into_iter()
+            .map(|(order, newest_first)| {
+                let queue = crate::config::QueueCfg { order: order.into_iter().map(String::from).collect(), newest_first, ..Default::default() };
+                // One that paged you is always ahead of the rest, so the case without that isn't one here.
+                let mut lanes = lanes.clone();
+                lanes.iter_mut().for_each(|l| l.sessions.retain(|s| s.paged.is_none() || s.raised.is_some()));
+                let board = Board { lanes, queue, generated_at: NOW, todo_queue: crate::barfeed::TodoQueue { due: due.clone(), ready: vec![] }, ..Default::default() };
+                let keys: Vec<String> = crate::barfeed::queued(&crate::barfeed::feed(crate::shown::Shown::here(&board))).iter().map(crate::barfeed::Queued::key).collect();
+                serde_json::json!({ "queue": board.queue, "due": due, "keys": keys })
+            })
+            .collect();
+        assert!(queue[0]["keys"].as_array().is_some_and(|k| k.len() > 10), "a queue worth ordering: {queue:?}");
+        let made = serde_json::json!({ "lanes": lanes, "says": says, "without": without, "queue": queue });
         let path = crate::fixtures::manifest_dir().join("../../../src/testing/ruleCases.json");
         if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
             // A worktree to a line, and a session left out to a line, so a rule that changes
             // shows as the lines it changed.
             let lines = |of: &str| made[of].as_array().unwrap().iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join(",\n");
-            let text = format!("{{\n  \"lanes\": [\n{}\n  ],\n  \"says\": {},\n  \"without\": [\n{}\n  ]\n}}\n", lines("lanes"), made["says"], lines("without"));
+            let text = format!("{{\n  \"lanes\": [\n{}\n  ],\n  \"says\": {},\n  \"queue\": [\n{}\n  ],\n  \"without\": [\n{}\n  ]\n}}\n", lines("lanes"), made["says"], lines("queue"), lines("without"));
             std::fs::write(&path, text).unwrap();
         }
         let kept: serde_json::Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();

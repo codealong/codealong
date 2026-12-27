@@ -506,6 +506,18 @@ impl Client {
         read(self.ask(device, api::CALL_NOW, of(params::CallNow { call: call.into(), seen }), CALL_NOW_WAIT)?)
     }
 
+    /// Whether `device` can talk with you about everything that waits on you (`proto::QUEUE_TALK`): a
+    /// call to `calls::QUEUE` there.
+    pub fn talks_queue(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::QUEUE_TALK))
+    }
+
+    /// Stops something a talk with the queue on `device` is about to do, has it done now, or takes the
+    /// talk to another row.
+    pub fn call_queue(&self, device: &str, ask: params::CallQueue) -> std::result::Result<(), String> {
+        self.ask(device, api::CALL_QUEUE, of(ask), READ_WAIT).map(|_| ())
+    }
+
     /// Hangs up call `call` on `device`.
     pub fn end_call(&self, device: &str, call: &str) -> std::result::Result<(), String> {
         self.ask(device, api::CALL_END, of(params::CallEnd { call: call.into() }), READ_WAIT).map(|_| ())
@@ -1678,7 +1690,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::PHONE_NOTICES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS)).map(String::from).collect()
 }
 
 #[cfg(test)]

@@ -350,6 +350,9 @@ pub const CALL_START: &str = "call-start";
 pub const CALL_NOW: &str = "call-now";
 /// Hangs up a call (`params::CallEnd`).
 pub const CALL_END: &str = "call-end";
+/// On a talk with the queue (`calls::CallQueue`): stops something it's about to do, or has it done
+/// now, or takes it to another row (`params::CallQueue`). Of a Mac that says `proto::QUEUE_TALK`.
+pub const CALL_QUEUE: &str = "call-queue";
 /// Signs one of the device's accounts in (`params::AccountSignIn`) for you at another device: its
 /// harness's own sign-in runs there, out of sight, and the answer (`SignInRun`) carries the page it
 /// prints for a browser anywhere, where you sign in with the provider. The sign-in is made and kept
@@ -434,7 +437,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 108] = [
+pub const REQUESTS: [(&str, Reach); 109] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -449,6 +452,7 @@ pub const REQUESTS: [(&str, Reach); 108] = [
     (CALL_START, Reach::Control),
     (CALL_NOW, Reach::Read),
     (CALL_END, Reach::Read),
+    (CALL_QUEUE, Reach::Control),
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),

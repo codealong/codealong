@@ -9,7 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import cases from './testing/ruleCases.json';
 import { bySession, helpsAnAgent, needOf, relaned, sessionHeadline, unattended, unfinished, waitsInBackground, waitsOnYou } from './lanes';
-import type { Bay, Lane, Session, Status } from './types';
+import { ALL_PROJECTS, windowRows } from './quick';
+import type { BarTodo, Bay, Board, Lane, Session, Status } from './types';
 
 /** What the engine's own rules say of a session that it isn't sent with. */
 interface Says {
@@ -99,4 +100,15 @@ describe('the windows work out what the engine does', () => {
       }
     });
   }
+});
+
+describe('what waits on you, in one order', () => {
+  // A talk with the queue goes through it in the engine's (barfeed.rs `queued`), the windows in theirs.
+  const queues = cases.queue as unknown as { queue: Board['queue']; due: BarTodo[]; keys: string[] }[];
+  it.each(queues.map((q) => [q.queue!.order.join(', '), q] as const))('goes as the engine has it, with %s', (_, q) => {
+    // As the case leaves them out: one that paged you is always ahead of the rest.
+    const sent = lanes.map((l) => ({ ...l, sessions: l.sessions.filter((s) => !s.paged || s.raised) }));
+    const board = { lanes: sent, prs: [], todos: [], queue: q.queue, todoQueue: { due: q.due, ready: [] } } as unknown as Board;
+    expect(windowRows(board, ALL_PROJECTS).map((r) => r.key)).toEqual(q.keys);
+  });
 });

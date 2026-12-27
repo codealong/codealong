@@ -176,6 +176,12 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
 - A call to a session on another Mac is that Mac's, as a phone's is: it dials with its own Codex account
   on the offer it's handed, and the provider answers whoever's offer that was, so the two needn't be on
   one network. The Mac you're at keeps asking it how the call stands (call/far.rs).
+- A talk with the queue (call/queue.rs) was tried on made-up rows with recorded speech (2026-12-27):
+  told to pass on every word that does something, the voice did in 12 of 12, 0.8 to 1.9 s after the
+  words ended. Its first written word came about 1.4 s after speech began, which is what
+  `desk.rs` `SETTLE_MS` waits past an act's time for. Told of a row as a `developer` item in the
+  middle of the call, it answered from it. `--snapshot --talk-plan <row> <words>… [--made-up]` prints
+  what words would come to, and `--call-plan queue` what its voice is told.
 - What others offer (their docs, 2026-12-25), none of it open to another app: the Claude app calls
   one of its sessions (cloud ones on a phone), and Antigravity's voice mode is for the conversation
   it was started in. No link was found that starts any of them, Codex's among them.
@@ -219,6 +225,8 @@ What macOS's speech recognition and audio capture take and give, as codealong-ea
   that macOS lets the window have the microphone, that WebKit's echo cancellation keeps the voice
   from hearing itself, what its voice processing does to other apps' sound and to a listening's tap
   (above), and a call while a key is held to talk.
+
+- Not yet run for real (2026-12-27): a talk with the queue in the app, on what really waits.
 
 - The calendar was read for real on 2026-11-10, by the helper under the server once its user
   turned meetings on and answered macOS's prompt: five sources (three CalDAV, which is how

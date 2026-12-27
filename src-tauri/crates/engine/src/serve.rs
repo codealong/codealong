@@ -269,6 +269,7 @@ pub fn start() -> Result<Ctx, String> {
         )
     };
     let publishes = peers.clone();
+    crate::call::queue::reaches(peers.clone());
     let continuer = Arc::new(Mutex::new(reconnect::Continuer::default()));
     let cut_by_us = continuer.clone();
     let reviewer = Arc::new(Mutex::new(autoreview::Reviewer::load()));

@@ -551,6 +551,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::CALL_PLAN, here: calls::plan, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, ..ANY },
     Request { name: api::CALL_START, here: calls::start, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, wait: Some(Duration::from_secs(45)), ..ANY },
     Request { name: api::CALL_NOW, here: calls::now, command: calls::never_the_commands, back: calls::there, knows: calls::from_a_mac, wait: Some(Duration::from_secs(25)), ..ANY },
+    Request { name: api::CALL_QUEUE, here: calls::queue, command: calls::never_the_commands, knows: calls::from_a_mac, ..ANY },
     Request { name: api::CALL_END, here: calls::end, command: calls::never_the_commands, knows: calls::from_a_mac, ..ANY },
     // What this Mac can hear with, about no session: asked of the server, whose hearing it is.
     Request { name: HEARING, only_here: Some("What a Mac can hear with is asked on that Mac."), here: hearing, ..ANY },

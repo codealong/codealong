@@ -272,7 +272,7 @@ mod tests {
     }
 
     fn stands(change: u64, call: Now) -> Result<Value, String> {
-        serde_json::to_value(Stands { change, call }).map_err(|e| e.to_string())
+        serde_json::to_value(Stands { change, call, now: 0 }).map_err(|e| e.to_string())
     }
 
     fn answered() -> Result<Value, String> {

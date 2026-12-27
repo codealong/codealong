@@ -57,7 +57,7 @@ pub fn next_morning(now: i64, zone: &dyn Zone) -> i64 {
 }
 
 /// The next Monday at 9 AM after `next_morning` (a week on when `next_morning` is Monday).
-fn next_monday(now: i64, zone: &dyn Zone) -> i64 {
+pub fn next_monday(now: i64, zone: &dyn Zone) -> i64 {
     let morning = next_morning(now, zone);
     let c = zone.civil(morning);
     let day = days_from_civil(c.year, c.month, c.day);
@@ -72,7 +72,7 @@ fn next_monday(now: i64, zone: &dyn Zone) -> i64 {
 }
 
 /// 5 PM today on `zone`'s clock, if it is after small hours and at least an hour off.
-fn this_evening(now: i64, zone: &dyn Zone) -> Option<i64> {
+pub fn this_evening(now: i64, zone: &dyn Zone) -> Option<i64> {
     let c = zone.civil(now);
     if c.hour < SMALL_HOURS {
         return None;

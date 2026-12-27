@@ -211,8 +211,11 @@ Starting is checked without starting one.
   (ear.rs), asking the person for nothing.
 - `--snapshot --transcribe <sound file> [locale]`: a recording's words as a listening would write
   them to its transcript, the file in place of the microphone.
-- `--snapshot --call-plan <session key | bot>`: who a call would be with, on whose voice, and what
-  that voice would be told before anything is said (call.rs `rehearse`), calling nobody.
+- `--snapshot --call-plan <session key | bot | queue[:<project>]>`: who a talk would be with, on whose
+  voice, and what that voice would be told before anything is said (call.rs `rehearse`), calling nobody.
+- `--snapshot --talk-plan <row, from 1> <something you'd say>… [--made-up]`: what each thing said on a
+  talk with your queue, on that row (0 for none yet), would come to (call/queue.rs `rehearse`), doing
+  none of it. It asks the decision model. `--made-up` has it on the made-up Mac's queue.
 - `--snapshot --listen-plan [what you'd type] [--in <worktree folder>]`: what Listen now would
   start for a meeting that's in no calendar (meetings.rs `plan`), hearing nothing.
 

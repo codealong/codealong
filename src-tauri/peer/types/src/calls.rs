@@ -62,9 +62,56 @@ pub struct CallNow {
     /// What they wait on you for, by hand.
     pub waits_for: Option<String>,
     pub lines: Vec<CallLine>,
+    /// Where it is among what waits on you, for a talk with the whole queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub queue: Option<CallQueue>,
     pub ended: bool,
     /// Why it ended, when it wasn't you who hung up.
     pub why_ended: Option<String>,
+}
+
+/// Who a talk with everything that waits on you is with, in place of a session's key; with a
+/// project after a colon, with what waits in it, and with several, a line each, in any of them.
+pub const QUEUE: &str = "queue";
+
+/// Where a talk with the queue stands (the engine's call/queue.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct CallQueue {
+    /// The one it's on, by its row's key: a session's, a PR's, or `todo:<id>`.
+    pub at: Option<String>,
+    pub title: String,
+    /// How many still wait, the one it's on among them, and how many were dealt with on it.
+    pub left: u32,
+    pub dealt: u32,
+    /// What it's about to do, each with the time you have to stop it, the latest last.
+    pub acts: Vec<CallAct>,
+    /// What it asked a session on the side and waits to hear, by title.
+    pub asked: Vec<String>,
+    /// You asked to see the one it's on, while the talk stays there: a phone opens its page.
+    pub open: bool,
+}
+
+/// Something a talk is about to do as you, once its time runs out: Cancel, on screen or said,
+/// stops it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CallAct {
+    pub id: String,
+    /// What, for its button: "Merge #409, Retry webhooks once".
+    pub label: String,
+    /// The row it's about, by key; empty for several.
+    pub key: String,
+    /// How long it had, and what was left of it as this was told, which stands still while `held`:
+    /// you're speaking, or what you said is being worked out.
+    pub for_ms: i64,
+    pub left_ms: i64,
+    pub held: bool,
+    /// When that was left (this Mac's clock), so an answer of the same act later counts on from it.
+    pub at: i64,
 }
 
 /// The answer to a caller's offer, with the call it's on.
@@ -82,4 +129,7 @@ pub struct CallAnswer {
 pub struct CallStands {
     pub change: u64,
     pub call: CallNow,
+    /// The Mac's clock as it answered, which a phone's can differ from: how much of an act's time is
+    /// left goes by it (`CallAct::at`).
+    pub now: i64,
 }
