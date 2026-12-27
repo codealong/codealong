@@ -114,7 +114,7 @@
     .then(function () {
       check('Listen… is for a meeting', !button(dialog(), 'Talk, written replies') && !!button(dialog(), 'Notes'));
       button(dialog(), 'Coach').click();
-      return until(function () { return box('Everyone else').checked; }, 2000, 'a meeting’s role to hear everyone else');
+      return until(function () { return button(dialog(), 'Coach').getAttribute('aria-checked') === 'true' && !!button(dialog(), 'Only Meet'); }, 3000, 'Coach picked, and the apps that play');
     })
     .then(function () {
       var lede = q('.ca-dialog-lede', dialog()).textContent;
