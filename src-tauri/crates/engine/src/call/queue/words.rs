@@ -24,6 +24,8 @@ const ROWS: usize = 40;
 pub struct Context<'a> {
     pub on: Option<&'a Item>,
     pub items: &'a [Item],
+    /// What a bot's questions are about, by their items' ids: those the model may read.
+    pub asks: &'a [(String, String)],
     pub acts: &'a [Act],
     /// What the one it's on waits on you for at a prompt, where it does.
     pub pending: Option<&'a Pending>,
@@ -133,9 +135,9 @@ fn named(said: &str, acts: &[Act]) -> Vec<String> {
     if acts.len() < 2 {
         return Vec::new();
     }
-    let words: Vec<&str> = said.split(' ').filter(|w| w.len() > 3 && !matches!(*w, "cancel" | "that" | "this" | "wait" | "stop" | "please" | "actually")).collect();
-    let all = said.split(' ').any(|w| matches!(w, "all" | "both" | "everything"));
-    let is = |a: &Act| all || plain(&a.shown_label()).split(' ').any(|l| words.iter().any(|w| l == *w || (*w == "reply" || *w == "message") && l == "tell" || *w == "approval" && l == "approve"));
+    let words: Vec<&str> = said.split(' ').filter(|w| !matches!(*w, "cancel" | "that" | "this" | "wait" | "stop" | "please" | "actually")).collect();
+    let all = words.iter().any(|w| matches!(*w, "all" | "both" | "everything"));
+    let is = |a: &Act| all || a.is_named(&words);
     acts.iter().filter(|a| is(a)).map(|a| a.id.clone()).collect()
 }
 
@@ -161,7 +163,7 @@ fn groups(items: &[Item]) -> Vec<(String, String, Vec<Item>)> {
     out
 }
 
-fn card(item: &Item) -> Value {
+fn card(item: &Item, asks: &[(String, String)]) -> Value {
     let what = match item.kind {
         _ if item.ask.is_some() => "a question one of their bots, an agent kept going under a name, asks them",
         Kind::Needs => "a coding agent's session that needs an answer from them",
@@ -173,6 +175,9 @@ fn card(item: &Item) -> Value {
     let mut card = json!({ "title": item.title, "what": what, "project": item.project });
     if let Some(pr) = &item.pr {
         card["number"] = json!(pr.number);
+    }
+    if let Some((_, about)) = asks.iter().find(|(id, _)| *id == item.id()) {
+        card["asks"] = json!(about);
     }
     card
 }
@@ -189,7 +194,7 @@ const WHENS: [(&str, &str); 6] = [
 /// What a decision model is asked about `words`: `about` is what's on its way, and `c` what it may read
 /// of where the talk stands, which can be less than `read` goes by.
 pub fn request(words: &str, c: &Context, about: &[String], model: &str) -> Value {
-    let rows: Map<String, Value> = c.items.iter().take(ROWS).enumerate().map(|(i, item)| (format!("i{}", i + 1), card(item))).collect();
+    let rows: Map<String, Value> = c.items.iter().take(ROWS).enumerate().map(|(i, item)| (format!("i{}", i + 1), card(item, c.asks))).collect();
     let here = c.on.and_then(|on| c.items.iter().take(ROWS).position(|i| i.id() == on.id())).map(|i| format!("i{}", i + 1));
     let mut which = rows.clone();
     which.insert("this".into(), json!("The one they're on (`on`): the words name no other, or say 'it', 'this' or 'that'."));
@@ -266,7 +271,7 @@ fn addressed(words: &str) -> String {
     let small = words.to_lowercase();
     let start = ["okay, ", "okay ", "ok, ", "ok "].iter().find(|p| small.starts_with(*p)).map_or(0, |p| p.len());
     let rest = &small[start..];
-    let cut = ["tell it that ", "tell them that ", "tell it to ", "tell them to ", "tell it ", "tell them ", "tell that one ", "ask for changes, ", "ask for changes: ", "request changes, ", "request changes: ", "reply that ", "reply ", "answer ", "say that ", "say "].iter().find(|p| rest.starts_with(*p)).map_or(0, |p| p.len());
+    let cut = ["tell them all to ", "tell all of them to ", "tell them all that ", "tell them all ", "tell it that ", "tell them that ", "tell it to ", "tell them to ", "tell it ", "tell them ", "tell that one ", "ask for changes, ", "ask for changes: ", "request changes, ", "request changes: ", "reply that ", "reply ", "answer ", "say that ", "say "].iter().find(|p| rest.starts_with(*p)).map_or(0, |p| p.len());
     // Lowercasing can change a letter's length; only plain text is cut.
     let kept = words.get(start + cut..).filter(|_| words.len() == small.len()).unwrap_or(words).trim();
     let mut chars = kept.chars();
@@ -277,6 +282,7 @@ fn addressed(words: &str) -> String {
 pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone) -> Intent {
     let top = |id: &str| jev::choice(answer, id).into_iter().next();
     let Some((act, p)) = top("act") else { return Intent::Unclear };
+    let p_act = p;
     let lasting = matches!(act.as_str(), "allow" | "approve" | "merge" | "changes" | "done");
     if p < if lasting { VERY_SURE } else { SURE } {
         return Intent::Unclear;
@@ -308,6 +314,12 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
         "ask" => one.map_or(Intent::Which, |on| Intent::Ask { on, words: words.trim().to_string() }),
         "tell" => {
             let Some(on) = one else { return act_on(What::Reply(addressed(words))) };
+            // The choice that merges is a merge, and takes being as sure of; short of that nothing's said to
+            // the bot, whose question any words would answer.
+            let merge = c.question().filter(|_| here).zip(on.merges()).and_then(|((_, q), m)| q.options.iter().position(|o| o.label == m.option));
+            if (p_act < VERY_SURE || sure < VERY_SURE) && merge.is_some_and(|i| top("pick").is_some_and(|(id, _)| id == format!("c{}", i + 1))) {
+                return Intent::Unclear;
+            }
             let picked = c.question().filter(|_| here).and_then(|(p, q)| {
                 let (id, sure) = top("pick")?;
                 let option = id.strip_prefix('c')?.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?)).filter(|_| sure >= VERY_SURE)?;
@@ -385,7 +397,7 @@ mod tests {
     #[test]
     fn a_command_is_known_by_its_words_alone() {
         let all = items();
-        let on = |i: usize| Context { on: Some(&all[i]), items: &all, acts: &[], pending: None };
+        let on = |i: usize| Context { on: Some(&all[i]), items: &all, asks: &[], acts: &[], pending: None };
         for (words, wants) in [("Next.", Intent::Next), ("Okay, skip this one.", Intent::Next), ("What's next?", Intent::Next), ("Go back", Intent::Back), ("Say that again, please.", Intent::Again), ("That's all.", Intent::End), ("Cancel that", Intent::Cancel)] {
             assert_eq!(command(words, &on(0)), Some(wants), "{words}");
         }
@@ -398,13 +410,13 @@ mod tests {
             assert_eq!(command(words, &on(2)), None, "{words}");
         }
         // Before it's on any, yes is to begin.
-        assert_eq!(command("Yes", &Context { on: None, items: &all, acts: &[], pending: None }), Some(Intent::Next));
+        assert_eq!(command("Yes", &Context { on: None, items: &all, asks: &[], acts: &[], pending: None }), Some(Intent::Next));
     }
 
     #[test]
     fn yes_and_no_are_to_what_it_waits_to_run() {
         let (all, call) = (items(), call());
-        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&call) };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: Some(&call) };
         assert_eq!(command("Yes, let it run that.", &c), Some(Intent::Do { what: What::Allow { to: request_of("c1"), call: "npm run migrate".into() }, on: vec![all[0].clone()] }));
         assert_eq!(command("No", &c), Some(Intent::Do { what: What::Deny { to: request_of("c1"), words: None }, on: vec![all[0].clone()] }));
     }
@@ -412,13 +424,13 @@ mod tests {
     #[test]
     fn whats_on_its_way_is_stopped_by_anything_that_sounds_like_it() {
         let (all, acts, call) = (items(), merging("hooks"), call());
-        let c = Context { on: Some(&all[2]), items: &all, acts: &acts, pending: None };
+        let c = Context { on: Some(&all[2]), items: &all, asks: &[], acts: &acts, pending: None };
         for words in ["Wait, cancel that.", "Wait", "Stop!", "No", "Hold on", "Oh no, cancel it", "Never mind"] {
             assert_eq!(command(words, &c), Some(Intent::Cancel), "{words}");
         }
         assert_eq!([command("Yes", &c), command("Do it right away", &c)], [Some(Intent::Now), Some(Intent::Now)]);
         // Gone on to another row, a bare yes or no is that one's, and the rest still stop it.
-        let on_another = Context { on: Some(&all[0]), items: &all, acts: &acts, pending: Some(&call) };
+        let on_another = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &acts, pending: Some(&call) };
         assert!(matches!(command("No", &on_another), Some(Intent::Do { what: What::Deny { .. }, .. })));
         assert!(matches!(command("Yes", &on_another), Some(Intent::Do { what: What::Allow { .. }, .. })));
         assert_eq!(command("Wait", &on_another), Some(Intent::Cancel));
@@ -428,15 +440,17 @@ mod tests {
     fn one_of_several_on_their_way_is_stopped_by_its_name() {
         let all = items();
         let mut desk = Desk::default();
-        for (what, i) in [(What::Merge, 2), (What::Reply("Use staging".into()), 0)] {
+        for (what, i) in [(What::Merge, 2), (What::Reply("Merge it after 409".into()), 0)] {
             desk.take(Intent::Do { what, on: vec![all[i].clone()] }, &all, NOW);
         }
         let acts = desk.acts().to_vec();
         let ids: Vec<String> = acts.iter().map(|a| a.id.clone()).collect();
-        let c = Context { on: Some(&all[1]), items: &all, acts: &acts, pending: None };
+        let c = Context { on: Some(&all[1]), items: &all, asks: &[], acts: &acts, pending: None };
         let stops = |words: &str| command(words, &c).unwrap();
         assert_eq!(stops("Wait, cancel the merge"), Intent::Stop(vec![ids[0].clone()]));
         assert_eq!(stops("Cancel the reply to retry"), Intent::Stop(vec![ids[1].clone()]));
+        assert_eq!([stops("Cancel 409"), stops("Cancel the merge of 409")], [const { () }; 2].map(|()| Intent::Stop(vec![ids[0].clone()])));
+        assert_eq!(stops("Cancel the merge of 410"), Intent::Cancel, "none of them, so the latest said");
         assert_eq!(stops("Cancel both of them"), Intent::Stop(ids));
         // With no name, it's the one that was just said back.
         assert_eq!([stops("Cancel that"), stops("Wait"), stops("No, cancel it please")], [const { Intent::Cancel }; 3]);
@@ -458,7 +472,7 @@ mod tests {
     #[test]
     fn what_the_model_picks_is_done_to_the_row_it_names() {
         let all = items();
-        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: None };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: None };
         let read = |a: Value, words: &str| read(&a, words, &c, NOW, &Local);
         assert_eq!(read(answer("approve", 0.9, "i2", &[]), "Approve the tiles one"), Intent::Do { what: What::Approve, on: vec![all[1].clone()] });
         assert_eq!(read(answer("tell", 0.8, "this", &[]), "Okay, tell it to use staging"), Intent::Do { what: What::Reply("Use staging".into()), on: vec![all[0].clone()] });
@@ -480,7 +494,7 @@ mod tests {
     #[test]
     fn an_answer_to_a_question_picks_its_choice_only_where_its_just_that() {
         let (all, q) = (items(), question());
-        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&q) };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: Some(&q) };
         let read = |pick: &str, words: &str| read(&answer("tell", 0.9, "this", &[("pick", pick)]), words, &c, NOW, &Local);
         assert_eq!(read("c1", "Thirty seconds"), Intent::Do { what: What::Pick { to: request_of("q1"), question: "Which cap?".into(), label: "30 seconds".into() }, on: vec![all[0].clone()] });
         // With more said, your own words answer it.
@@ -493,7 +507,7 @@ mod tests {
     #[test]
     fn only_the_row_its_on_has_its_command_let_run() {
         let (all, call) = (items(), call());
-        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&call) };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: Some(&call) };
         // Another's hasn't been said to you: it's gone to instead.
         assert_eq!(read(&answer("allow", 0.95, "i4", &[]), "Let the maps one run", &c, NOW, &Local), Intent::Go(all[3].clone()));
         // Nor is it of several, though the one it's on is among them: the rest haven't been said.
@@ -517,7 +531,7 @@ mod tests {
             Pending { link: Some("https://example.com".into()), ..label("Sign in") },
         ];
         for p in &on_screen {
-            let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(p) };
+            let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: Some(p) };
             assert!(["Yes", "Let it", "No"].iter().all(|w| command(w, &c).is_none()), "{}", p.label);
             assert_eq!(read(&answer("allow", 0.95, "this", &[]), "Yes, let it", &c, NOW, &Local), Intent::Go(all[0].clone()));
             // Something said to its agent doesn't turn it down either.
@@ -525,9 +539,35 @@ mod tests {
         }
         // A plan takes what you'd have changed of it, as typing that there does.
         let plan = Pending { plan: true, ..label("Plan") };
-        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&plan) };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: &[], pending: Some(&plan) };
         assert_eq!(command("Yes", &c), None);
         assert!(matches!(read(&answer("tell", 0.95, "this", &[]), "Use staging", &c, NOW, &Local), Intent::Do { what: What::Deny { words: Some(_), .. }, .. }));
+    }
+
+    #[test]
+    fn a_bots_choice_that_merges_takes_being_as_sure_of_as_a_merge() {
+        use super::super::desk::Asks;
+        use codealong_peer::bots::{AskMerge, BotAsk};
+        let mut all = items();
+        let merge = AskMerge { option: "5 minutes".into(), number: 409, ..Default::default() };
+        all[0].ask = Some(Asks { bot: "b-1".into(), ask: BotAsk { id: "ask-1".into(), merge: Some(merge), ..Default::default() } });
+        let q = question();
+        let asks = [(all[0].id(), "The webhook fix".to_string())];
+        let c = Context { on: Some(&all[0]), items: &all, asks: &asks, acts: &[], pending: Some(&q) };
+        let picks = |p: f64, choice: &str| match read(&answer("tell", p, "this", &[("pick", choice)]), "That", &c, NOW, &Local) {
+            Intent::Do { what: What::Pick { label, .. }, .. } => Some(label),
+            _ => None,
+        };
+        assert_eq!((picks(0.6, "c1").as_deref(), picks(0.6, "c2"), picks(0.8, "c2").as_deref()), (Some("30 seconds"), None, Some("5 minutes")));
+        // Short of it, nothing is said to the bot either, of what's meant or of which question.
+        assert_eq!(read(&answer("tell", 0.6, "this", &[("pick", "c2")]), "The second", &c, NOW, &Local), Intent::Unclear);
+        let which = json!({ "answers": { "act": { "probabilities": { "tell": 0.9 } }, "which": { "probabilities": { "this": 0.55 } }, "pick": { "probabilities": { "c2": 0.9 } } } });
+        assert_eq!(read(&which, "The second", &c, NOW, &Local), Intent::Unclear);
+        // Said outright, it's one as well.
+        assert_eq!(command("Merge it", &c), Some(Intent::Do { what: What::Merge, on: vec![all[0].clone()] }));
+        // Which of a bot's it is, is told where it may be.
+        let told = |asks: &[(String, String)]| request("That", &Context { asks, ..c }, &[], "m")["state"]["rows"]["i1"]["asks"].clone();
+        assert_eq!((told(&asks), told(&[])), (json!("The webhook fix"), Value::Null));
     }
 
     #[test]
@@ -550,7 +590,7 @@ mod tests {
         let told = |kept: bool| desk.acts()[0].told(kept);
         assert_eq!((told(false).as_str(), told(true).as_str()), ("Letting retry work run npm run migrate", "Letting retry work run what it waits to"));
         // What it may not read of the row it's on isn't asked of it, and is gone by all the same.
-        let c = Context { on: Some(&all[0]), items: &all, acts: desk.acts(), pending: Some(&call) };
+        let c = Context { on: Some(&all[0]), items: &all, asks: &[], acts: desk.acts(), pending: Some(&call) };
         let asked = request("Let it", &Context { pending: None, ..c }, &[told(true)], "m").to_string();
         assert!(!asked.contains("migrate") && !asked.contains("permission to run a command\""), "{asked}");
         assert!(matches!(read(&answer("allow", 0.95, "this", &[]), "Let it", &c, NOW, &Local), Intent::Do { what: What::Allow { .. }, .. }));
@@ -558,7 +598,7 @@ mod tests {
 
     #[test]
     fn what_an_agent_is_told_leaves_out_what_was_said_to_the_talk() {
-        for (words, told) in [("Tell it that staging is fine", "Staging is fine"), ("okay tell them to wait", "Wait"), ("Say yes", "Yes"), ("Use the staging key", "Use the staging key"), ("Ask for changes, round half even", "Round half even"), ("tell it", "Tell it"), ("Répondez oui", "Répondez oui")] {
+        for (words, told) in [("Tell it that staging is fine", "Staging is fine"), ("okay tell them to wait", "Wait"), ("Say yes", "Yes"), ("Use the staging key", "Use the staging key"), ("Ask for changes, round half even", "Round half even"), ("tell it", "Tell it"), ("Tell them all to rebase", "Rebase"), ("Répondez oui", "Répondez oui")] {
             assert_eq!(addressed(words), told);
         }
     }
