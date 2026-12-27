@@ -8326,7 +8326,7 @@ An orchestrator from before they were bots, which kept a session of its own, bec
 Codealong started: its bot took over its session, its earlier ones and its notes, and its account
 and what it may do. Its watch wakes it only when
 something it keeps watch over needs a look: a session that starts to wait on you (a call to allow,
-a question, an error), a PR its sessions worked on, or of yours, approved, sent back or failing its
+a question, an error; not another bot's question, which that bot asks you itself), a PR its sessions worked on, or of yours, approved, sent back or failing its
 checks while no session of its own is told of it (its nudge), and two agents working in one linked
 worktree at once, and a teammate's shared session that names the same branch or issue as one of
 yours (*Check for overlapping work*). A finished turn, or a PR opened or merged, isn't a run of its own: Codealong

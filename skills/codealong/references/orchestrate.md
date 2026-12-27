@@ -11,12 +11,12 @@ Codealong runs each as a bot (`bot:orchestrator`, or `bot:<project>-orchestrator
 schedule that wakes it (`codealong orchestrator list`): the bot keeps one session going, compacted
 as it fills (with its notes kept between sessions, a new one taking over from them once its
 context passes 300k tokens, and a periodic fresh start optional), and the
-schedule wakes it only when something it keeps watch over needs a look (a
-session newly waiting on the user, a PR of theirs approved, sent back or failing its checks with
-no session told of it, two agents in one worktree), at most every 15 minutes, with all that came
-meanwhile in one run, so nothing runs, and no usage is spent, while nothing changes. It shows in
-the sidebar and under the Bots group in Sessions for what it keeps watch over, quiet unless it asks
-the user something.
+schedule wakes it only when something it keeps watch over needs a look (a session newly waiting
+on the user, but for another bot's question, which it asks them itself, a PR of theirs approved,
+sent back or failing its checks with no session told of it, two agents in one worktree), at most
+every 15 minutes, with all that came meanwhile in one run, so nothing runs, and no usage is
+spent, while nothing changes. It shows in the sidebar and under the Bots group in Sessions for
+what it keeps watch over, quiet unless it asks the user something.
 
 Each tick you find what changed, read what waits on the user, tag it and suggest replies, watch
 for agents getting in each other's way, and keep running notes of the work. That work shows on
