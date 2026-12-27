@@ -166,7 +166,7 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
           <label className="ca-field ca-settings-check ca-settings-experiment">
             <CheckBox checked={!!experimental.queue} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, queue: on } })} />
             <span>Queue</span>
-            <small>Everything that waits on you as one list in the main window ({chordSigns(VIEW_CHORDS.queue)}), whatever kind it is: the sessions that need you, the PRs to review and to merge, the todos due and the turns that ended, in the order Settings › Queue has them, beside the one you’re on.</small>
+            <small>Everything that waits on you as one list in the main window ({chordSigns(VIEW_CHORDS.queue)}), whatever kind it is: the sessions that need you, the PRs to review and to merge, the todos due and the turns that ended, in the order Settings › Queue has them, beside the one you’re on. With Voice on too, Talk goes through it with you out loud, here and on your iPhone.</small>
           </label>
         </section>
         <section className="ca-settings-group">

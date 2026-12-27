@@ -710,7 +710,9 @@ Voice is an experiment too (macOS 26, Settings › Experimental). Hold ⌥⌘[ a
 said is typed where your caret is in Codealong, or from another app into the quick panel, which
 opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. Or talk with a session or
 a bot hands free (Talk in its menu): it does what you say and its replies are read out, by
-a voice on a ChatGPT plan of yours. And a session can listen to you (Talk, written replies) or to a
+a voice on a ChatGPT plan of yours. With Queue on too, talk with everything that waits on you at once: it
+goes through it with you, and what can't be taken back shows on screen first, with time to cancel it.
+And a session can listen to you (Talk, written replies) or to a
 meeting (Listen…), using this Mac, another linked Mac's ear or your iPhone's: it takes your spoken turns,
 keeps notes, coaches you a few words at a time beside your camera, or files a todo for each thing
 a customer asks for. Press ⌥⌘= as one begins (Listen now) and Codealong hears it from then on, with
@@ -1050,7 +1052,7 @@ boards = false                 # the Board view, as Map, Kanban and Canvas, Add 
 voice = false                  # the keys held to dictate, Talk (in a session's or a bot's menu), sessions that listen to a meeting (Listen…), and `codealong listen`
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
-queue = false                  # the Queue view (⇧⌘I): everything that waits on you as one list, beside the one you're on, in the order of [queue]
+queue = false                  # the Queue view (⇧⌘I): everything that waits on you as one list, beside the one you're on, in the order of [queue]; with voice, Talk goes through it with you
 dashboards = false             # the Dashboards view: pages in a project that agents, schedules and scripts write to with `codealong dashboard`
 
 [experiments."two-ways"]       # an experiment by name, once [experimental] experiments is on: `codealong exp run --preset two-ways`; `codealong exp presets` lists them

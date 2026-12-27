@@ -170,10 +170,10 @@ describe('what a call says', () => {
 describe('what the page and the app hold alike', () => {
   const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
-  it('the window is the card’s size, with the same room for its shadow on every side', () => {
-    const [w, h] = /const SIZE: \(f64, f64\) = \((\d+)\.0, (\d+)\.0\);/.exec(read('../src-tauri/src/call.rs'))!.slice(1).map(Number);
+  it('the window is as wide as the card, which fills its height, with the same room for its shadow on every side', () => {
+    const [w] = /const SIZE: \(f64, f64\) = \((\d+)\.0, \d+\.0\);/.exec(read('../src-tauri/src/call.rs'))!.slice(1).map(Number);
     const card = /\n\.ca-call \{([^}]*)\}/.exec(read('./ui/Call.css'))![1];
-    for (const rule of ['top: 12px;', 'left: 12px;', `width: ${w - 24}px;`, `height: ${h - 24}px;`]) expect(card).toContain(rule);
+    for (const rule of ['top: 12px;', 'left: 12px;', `width: ${w - 24}px;`, 'bottom: 12px;']) expect(card).toContain(rule);
   });
 
   it('what a session is told of a call begins as the conversation looks for it', () => {

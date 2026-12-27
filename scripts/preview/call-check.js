@@ -2,11 +2,15 @@
 // you say goes, all of it readable in the window, and that its microphone isn't asked for before you
 // go on; then the call as the engine tells it: who with, what they're doing, the clock, the latest of
 // what's said in sight as more comes, yours told from the voice's; Mute and Hang up whole in the
-// window whatever it shows; and why a call ended, which stays to be read.
+// window whatever it shows; and why a call ended, which stays to be read. Then a talk with all that
+// waits on you, in its taller window: the one it's on and how many are left, and what it's about to
+// do, each whole with its Cancel, the captions still in sight over two of them.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh call '' scripts/preview/call-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh call '' scripts/preview/call-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=344,320 scripts/preview.sh call '' scripts/preview/call-check.js
 (function () {
   localStorage.removeItem('codealong.callToldAll.OpenAI');
+  localStorage.removeItem('codealong.callToldQueue.OpenAI');
   var plan = { with: 'bot:b1', name: 'Kestrel release', bot: true, face: { emoji: '🦅', name: 'Eagle' }, account: 'codex-northwind', audioGoesTo: 'OpenAI' };
   var asked = 0;
   // Nobody's microphone and no provider: enough of both for the page to place a call.
@@ -29,6 +33,7 @@
     call_alive: true,
     call_end: null,
     close_call: null,
+    call_queue: null,
   });
   var card = function () { return q('.ca-call'); };
   var text = function () { return card() ? card().textContent : ''; };
@@ -89,6 +94,33 @@
       button('Close').click();
       return until(function () { return calls('close_call').length === 1 && !card(); }, 3000, 'the window put away');
     })
-    .then(function () { check('Close puts the window away', true); done(); })
+    .then(function () {
+      check('Close puts the window away', true);
+      if (window.innerHeight < 300) return;
+      Object.assign(plan, { with: 'queue', name: 'Your queue', bot: false, face: null });
+      Object.assign(now, plan, { id: 'c2', ended: false, whyEnded: null, lines: [line(false, 'It’s ready to merge.'), line(true, 'Merge it')] });
+      window.__emit('call-open', 'queue');
+      var act = function (id, label) { return { id: id, label: label, key: '', forMs: 8000, leftMs: 4000, held: true, at: Date.now() }; };
+      return until(function () { return /What you say goes to OpenAI/.test(text()); }, 5000, 'where it goes')
+        .then(function () {
+          var words = q('.ca-call-words', card());
+          check('the first talk with the queue says what more of yours goes', /all that waits on you/.test(text()) && words.scrollHeight <= words.clientHeight + 1, text());
+          button('Talk').click();
+          return until(function () { return /Listening/.test(text()); }, 5000, 'the talk');
+        })
+        .then(function () { return goes({ queue: { at: 'k', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], open: false, acts: [act('a1', 'Tell Invoice totals: ' + LONG), act('a2', 'Merge #409, Retry webhooks once')] } }, function () { return all('.ca-callact', card()).length === 2; }, 'what it’s about to do'); })
+        .then(function () {
+          check('it says which one it’s on, and how many are left', /Retry webhooks once6 left/.test(q('.ca-call-on', card()).textContent), q('.ca-call-on', card()).textContent);
+          check('each thing about to happen is whole, its Cancel with it', all('.ca-callact, .ca-callact-cancel', card()).every(function (b) { return cut(b, card()) === 0; }));
+          check('what’s said is still in sight, and End', cut(all('.ca-live-line', card()).pop(), q('.ca-live-window', card())) === 0 && cut(button('End'), card()) === 0, String(cut(all('.ca-live-line', card()).pop(), q('.ca-live-window', card()))));
+          all('.ca-callact-cancel', card())[1].click();
+          return until(function () { return calls('call_queue').length === 1; }, 3000, 'Cancel');
+        })
+        .then(function () {
+          var ask = calls('call_queue')[0][1].ask;
+          check('Cancel stops the one it’s on', ask.call === 'c2' && ask.cancel === 'a2', JSON.stringify(ask));
+        });
+    })
+    .then(done)
     .catch(stopped);
 })();

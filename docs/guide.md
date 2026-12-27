@@ -155,7 +155,8 @@ gives its place to the next. ↑ ↓ on the list show the row before or after, a
 click does both. Show in Sessions, Show in PRs and Show in Todo, in a row's menu, go to it there. At
 the foot is what isn't waiting: how many sessions are at work, how many things come back from a snooze
 later today, and how many todos are ready to start. With nothing waiting, it lists the sessions at
-work.
+work. With voice on too, *Talk* at the head of the list goes through it with you out loud (*Talking
+with your queue*, under [Voice](#voice)).
 
 ### Sessions
 
@@ -5990,6 +5991,41 @@ you go on talking with the voice, and it ends if they don't find each other with
 phone and the voice's provider, and the Mac the session is on does the rest, so it has to be awake, with
 remote control on for the phone. It goes on with the phone locked, and as it changes networks; that
 Mac ends it once it hasn't heard from the phone for a minute.
+
+**Talking with your queue.** With both Queue and voice on in *Settings › Experimental*, *Talk* at the head
+of the Queue view has you talk with everything that waits on you, in place of one session: all of
+it, or the project's you're showing. The voice says how much waits and what's first, then goes
+through it in the queue's order. It reads out what each one wants, the end of what a session said, or
+how a PR's checks are, and does what you say with it:
+
+- *Next*, *skip it*, *go back*, *say that again*, or another by name (“the one about the export”).
+- An answer to a session, said as you'd say it: “thirty seconds, but make it a setting”. It goes in
+  your words. A choice of a question it asks can be picked by what it says.
+- *Let it run that*, *approve it*, *ask for changes, …*, *merge it*.
+- *Snooze it until tomorrow*, *that one's done*, or several at once: “snooze everything in Northwind until
+  Monday”.
+- A question about the one you're on (“why did it pick that?”), which its session answers on the
+  side, as `/side` does, or an agent of yours for a PR; and one about all of the work, which goes to the bot that
+  keeps watch. You go on meanwhile, and hear the answer when it comes.
+- *That's all*, and it says what you dealt with and what's left.
+
+**Nothing you can't take back is done the moment you say it.** What's about to be done is said back, and
+stands on screen, in Talk's window and on the Queue page, with *Cancel*, a button that fills as the time you
+have runs out: five seconds for a reply, a choice or a session marked done, eight for a command let
+run, a review or a merge, and more for several at once. Press it, or say “cancel” or “wait”; *Now*, or
+“do it now”, doesn't wait. Its time stands still while you speak and until what you said has been worked
+out, so what you say to stop it isn't too late. A merge goes the way the PR's merge box would, into the queue where its
+branch has one, and never past what GitHub or your rules hold it for; one that has had commits since you were
+told of it isn't merged. A snooze is done at once. What didn't go through is said, and is still in your
+queue.
+
+The Queue page shows the one you're talking about as you come to it, and picking another there takes the
+talk to it. A first talk says what goes to the voice's provider: what you say, the names of all that
+waits on you and what your agents last said there. A session a boundary keeps from the voice's account
+is said to be there and no more, and one on another of your machines is named, what it says left on
+screen; both can still be answered. What you mean is worked out by your
+decision model (*Settings › Decisions*), for all but the plainest commands, on what you said and the names
+of what waits. Say something it isn't sure of and it asks rather than guess.
 
 **A session that listens.** *Listen…* in a session's menu has it hear a meeting as it's
 said, and *Talk, written replies…* has it hear you. Tell the session first what you want from the meeting, as you'd tell it anything, then

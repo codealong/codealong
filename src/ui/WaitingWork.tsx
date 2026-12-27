@@ -173,6 +173,8 @@ export interface WaitingList {
   show: (key: string, quiet?: boolean) => void;
   focusBox: () => void;
   menu: (row: WindowRow) => void;
+  /** Says what went wrong, on the strip of the one shown. */
+  say: (why: string) => void;
   /** Sends a session a reply, wherever the card is; from the one shown it goes on to the next. */
   reply: (s: Session, text: string) => void;
 }
@@ -439,6 +441,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
       if (!keep) window.setTimeout(focusBox);
     },
     focusBox,
+    say: report.error,
     menu: (row) => {
       if (row.kind === 'session') showMenu(sessionMenu(row.lane, row.session));
       else if (row.kind === 'review') prMenu(row.pr.url, row.pr);

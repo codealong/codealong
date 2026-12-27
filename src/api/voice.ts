@@ -162,6 +162,13 @@ export async function callAlive(id: string): Promise<boolean> {
   return serverCall('call_alive', { id });
 }
 
+/** On a talk with your queue: stops something it's about to do or has it done now, by the act's id, or
+ *  takes the talk to a row, by its key. */
+export async function callQueue(ask: { call: string } & ({ cancel: string } | { now: string } | { show: string })): Promise<void> {
+  if (!inTauri) return;
+  await serverCall('call_queue', { ask: { cancel: null, now: null, show: null, ...ask } });
+}
+
 export async function callEnd(id: string): Promise<void> {
   if (!inTauri) return;
   await serverCall('call_end', { id });

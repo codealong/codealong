@@ -82,3 +82,19 @@
   font: var(--type-meta-strong);
   color: var(--ink-2);
 }
+
+/* Talk, at the head's end, and while a talk is on, in the green of hearing. */
+.ca-queue-talk {
+  margin-left: auto;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+.ca-queue-talk.is-on {
+  border-color: var(--hearing-solid);
+  background: var(--hearing-solid);
+  color: var(--on-fill-strong);
+}
+/* The row the talk is on. */
+.ca-queuerow.ca-lane.is-talking {
+  background: color-mix(in srgb, var(--hearing-solid) 14%, var(--surface));
+}
