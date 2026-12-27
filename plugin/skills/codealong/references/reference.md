@@ -5580,7 +5580,7 @@ Options:
 
       --note <NOTE>
           A short, non-sensitive reason. Sent only with [paging] include_note, never for
-          a session in a boundary
+          a session in a boundary or a bot that has been in one
 
       --check
           Check permission and whether keys are stored, without contacting the paging

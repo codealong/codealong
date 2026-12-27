@@ -459,7 +459,7 @@ enum SessionCmd {
         /// Only the calling session can page.
         #[arg(value_parser = ["me"])]
         key: String,
-        /// A short, non-sensitive reason. Sent only with [paging] include_note, never for a session in a boundary.
+        /// A short, non-sensitive reason. Sent only with [paging] include_note, never for a session in a boundary or a bot that has been in one.
         #[arg(long)]
         note: Option<String>,
         /// Check permission and whether keys are stored, without contacting the paging service or ringing.

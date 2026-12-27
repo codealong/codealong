@@ -23,11 +23,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::automate::{self, WakeTimer};
-use crate::boundary::Reader;
 use crate::config::{Config, NotifyThrough};
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Need};
-use crate::paging::{link, link_to, may_name, notify, Notification, QUEUE};
+use crate::paging::{bot_of, keeps_words, link, link_to, may_name, notify, Notification, QUEUE};
 use crate::peers::Peers;
 use crate::phonepush::About;
 use crate::util::{now_ms, one_line};
@@ -44,7 +43,7 @@ struct Ask {
     id: String,
     /// The session.
     key: String,
-    /// A boundary keeps its words.
+    /// A boundary keeps its words (paging.rs `keeps_words`).
     private: bool,
     /// The link may open the session itself (paging.rs `may_name`).
     named: bool,
@@ -66,13 +65,9 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         .filter(|(_, s)| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none());
     let mut out = Vec::new();
     for (project, s) in listed {
-        let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
+        let bot = bot_of(board, s).filter(|_| s.bot.as_ref().is_some_and(|b| b.current));
         let open = bot.map_or(&[][..], |i| &i.asks);
-        // A bot's session carries what its earlier ones asked, and works from their notes and
-        // conversation, which can have been inside a boundary this one isn't in: whatever it asks
-        // goes by all the bot has been, as for any reader outside (`bots::kept_out`).
-        let outside = Reader { account: String::new(), qualifies: false };
-        let private = crate::boundary::group_of(cfg, &s.account).is_some() || bot.is_some_and(|i| crate::bots::kept_out(cfg, &outside, i));
+        let private = keeps_words(cfg, board, s);
         let named = may_name(cfg, board, s);
         if let Some(i) = bot {
             out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), project: project.into(), since: a.at }));
