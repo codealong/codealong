@@ -93,7 +93,7 @@ pub(super) fn fetch_deployments(owner: &str, name: &str) -> Result<Value> {
     let (query, first) = (format!("query={DEPLOYMENTS_QUERY}"), format!("first={DEPLOYMENTS}"));
     let (owner, name) = (format!("owner={owner}"), format!("name={name}"));
     let args = ["api", "graphql", "-f", &query, "-F", &first, "-f", &owner, "-f", &name];
-    Ok(serde_json::from_str(&procs::run("gh", &args, None, Duration::from_secs(30))?)?)
+    Ok(serde_json::from_str(&read(|| procs::run("gh", &args, None, Duration::from_secs(30)), |_| "")?)?)
 }
 
 /// The deployments to production in an answer of `DEPLOYMENTS_QUERY` (its `deployments`

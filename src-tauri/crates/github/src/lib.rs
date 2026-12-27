@@ -254,7 +254,7 @@ fn paged(ask: &dyn Fn(&[&str]) -> Result<String>, query: &str, fields: &[String]
 
 /// `paged` through `gh`.
 fn gh_paged(query: &str, fields: &[String], at: &str, most: u64) -> Result<Value> {
-    paged(&|args| procs::run("gh", args, None, Duration::from_secs(30)), query, fields, at, most, PAGE)
+    paged(&|args| read(|| procs::run("gh", args, None, Duration::from_secs(30)), |_| ""), query, fields, at, most, PAGE)
 }
 
 /// PRs that ask for your review, in every repo, and those someone else assigned you to
@@ -479,24 +479,58 @@ fn failed(e: &anyhow::Error, what: &str) -> Failure {
     } else if msg.to_lowercase().contains("rate limit") {
         Failure::RateLimited { resets: None }
     } else {
+        // What the board says leaves out why, so `server.log` has it.
+        eprintln!("GitHub: couldn't load {what}: {}", msg.trim());
         Failure::Other(format!("GitHub: couldn't load {what}"))
     }
 }
 
-/// What a `gh` that couldn't reach GitHub says, which a try a few minutes later may get past: its
-/// own words for a name that didn't look up ("error connecting to api.github.com" over "check your
-/// internet connection or https://githubstatus.com", seen on 2026-10-17 starting a review just
-/// after a wake), `procs::run`'s for one that took too long, and the gateway errors GitHub answers
-/// with while it's struggling, in gh's `HTTP <code>: <reason>`. And `DIDNT_ANSWER`, which
-/// `gh_failed` says in place of all of them.
-const UNREACHABLE: &[&str] = &["error connecting to", "timed out after", "HTTP 502", "HTTP 503", "HTTP 504", DIDNT_ANSWER];
+/// A read of GitHub's, `ask`, asked once more at once when its connection was never made or was
+/// lost (`connection_lost`), which `said` finds in what a `gh` that failed printed. While
+/// something fills this Mac's connection, some of the reads a poll starts together give up on
+/// GitHub's handshake after Go's ten seconds as the others get through in three to seven, and one
+/// that did put up the notice that GitHub didn't answer until the next poll, a minute later (five
+/// times or more on 2026-12-26). One GitHub turned down would be turned down again, and one that took
+/// `gh`'s whole time has waited long enough. Only for what changes nothing on GitHub: a change
+/// whose connection was lost may have been made.
+fn read<T>(ask: impl Fn() -> Result<T>, said: impl Fn(&T) -> &str) -> Result<T> {
+    let answer = ask();
+    let words = match &answer {
+        Ok(printed) => said(printed).to_string(),
+        Err(e) => format!("{e:#}"),
+    };
+    if !connection_lost(&words) {
+        return answer;
+    }
+    eprintln!("GitHub's connection was lost, so it's asked again: {}", words.trim());
+    ask()
+}
+
+/// What a `gh` that failed printed on stderr, for `read`.
+fn said_failing(o: &procs::Output) -> &str {
+    if o.ok { "" } else { &o.err }
+}
+
+/// What a `gh` that couldn't reach GitHub says, beside a lost connection's words
+/// (`connection_lost`: "error connecting to api.github.com" over "check your internet connection or
+/// https://githubstatus.com", seen on 2026-10-17 starting a review just after a wake), which a try a
+/// few minutes later may get past: `procs::run`'s for one that took too long, and the gateway errors
+/// GitHub answers with while it's struggling, in gh's `HTTP <code>: <reason>`. And `DIDNT_ANSWER`,
+/// which `gh_failed` says in place of all of them.
+const UNREACHABLE: &[&str] = &["timed out after", "HTTP 502", "HTTP 503", "HTTP 504", DIDNT_ANSWER];
+
+/// Whether a `gh` call's connection to GitHub was never made or was lost, as it says it: its own
+/// words for a name that didn't look up, or a line ending in Go's (`util::GO_CONNECTION_LOST`).
+fn connection_lost(said: &str) -> bool {
+    said.contains("error connecting to") || said.lines().any(|l| codealong_sys::util::GO_CONNECTION_LOST.iter().any(|w| l.trim_end().ends_with(w)))
+}
 
 /// Whether a `gh` call failed for want of reaching GitHub, not because of what it asked: gh's
-/// words for it (`UNREACHABLE`), or a line ending in Go's for a connection lost or never made
-/// (`util::GO_CONNECTION_LOST`). What's tried again later rather than given up on. `said` is the
-/// error as `util::words` has it, lines and all.
+/// words for it (`UNREACHABLE`), or for a connection lost or never made (`connection_lost`).
+/// What's tried again later rather than given up on. `said` is the error as `util::words` has it,
+/// lines and all.
 pub fn unreachable(said: &str) -> bool {
-    UNREACHABLE.iter().any(|w| said.contains(w)) || said.lines().any(|l| codealong_sys::util::GO_CONNECTION_LOST.iter().any(|w| l.trim_end().ends_with(w)))
+    UNREACHABLE.iter().any(|w| said.contains(w)) || connection_lost(said)
 }
 
 /// What's said of a read from GitHub that couldn't reach it (`unreachable`), whatever `gh` said:
@@ -623,7 +657,7 @@ fn fetch_made_group(keys: &[String]) -> std::result::Result<Value, Failure> {
     for (flag, field) in &fields {
         args.extend([*flag, field.as_str()]);
     }
-    let o = procs::run_output("gh", &args, None, Duration::from_secs(30)).map_err(|e| failed(&e, "the PRs sessions made"))?;
+    let o = read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing).map_err(|e| failed(&e, "the PRs sessions made"))?;
     let data = serde_json::from_str::<Value>(&o.out).ok().and_then(|v| v.get("data").cloned()).filter(|d| d.as_object().is_some_and(|d| d.values().any(|v| !v.is_null())));
     // With nothing answered, why is in what it printed: a refusal for want of points comes as an
     // error in the answer.
@@ -761,7 +795,7 @@ pub fn merged_heads(slug: &str, heads: &[String]) -> (Vec<(String, Option<String
         for field in &fields {
             args.extend(["-f", field.as_str()]);
         }
-        let o = match procs::run_output("gh", &args, None, Duration::from_secs(30)) {
+        let o = match read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing) {
             Ok(o) => o,
             Err(e) => return (said, Some(failed(&e, "merged PRs"))),
         };
@@ -1666,6 +1700,52 @@ mod tests {
         // Its own words for them, so a review that couldn't read the PR is still tried again.
         assert!(unreachable(DIDNT_ANSWER));
         assert!(!unreachable("GitHub didn't answer for o/r#7."));
+    }
+
+    /// A poll whose connection wasn't made said that GitHub didn't answer until the next one, a
+    /// minute later, though asking again at once would have been answered (2026-12-26). `gh`'s
+    /// words are its own for a handshake that never finished.
+    #[test]
+    fn a_read_whose_connection_was_lost_is_asked_once_more() {
+        const HANDSHAKE: &str = "Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout\n";
+        // How often it's asked, and whether it's answered in the end, by what each try says.
+        let asked = |tries: &[Result<procs::Output, &str>]| {
+            let n = std::cell::Cell::new(0);
+            let ask = || {
+                n.set(n.get() + 1);
+                match &tries[n.get() - 1] {
+                    Ok(o) => Ok(procs::Output { ok: o.ok, out: o.out.clone(), err: o.err.clone() }),
+                    Err(e) => Err(anyhow!("{e}")),
+                }
+            };
+            let answered = read(ask, said_failing).is_ok_and(|o| o.ok);
+            (n.get(), answered)
+        };
+        let printed = |ok: bool, err: &str| Ok(procs::Output { ok, out: String::new(), err: err.into() });
+        assert_eq!(asked(&[printed(false, HANDSHAKE), printed(true, "")]), (2, true));
+        assert_eq!(asked(&[Err("gh error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"), printed(true, "")]), (2, true));
+        assert_eq!(asked(&[printed(false, HANDSHAKE), printed(false, HANDSHAKE)]), (2, false), "twice at most");
+        assert_eq!(asked(&[printed(true, HANDSHAKE)]), (1, true), "one that was answered");
+        for turned_down in ["gh: Could not resolve to a Repository with the name 'a/b'.", "gh: Bad credentials (HTTP 401)", "gh: API rate limit exceeded for user ID 1.", "gh: Bad Gateway (HTTP 502)"] {
+            assert_eq!(asked(&[printed(false, turned_down)]), (1, false), "{turned_down}");
+        }
+        assert_eq!(asked(&[Err("gh timed out after 30s")]), (1, false), "it has waited long enough");
+    }
+
+    /// The pages of a repo's PRs are read so.
+    #[test]
+    fn a_page_whose_connection_was_lost_is_asked_for_again() {
+        let mut asked = 0;
+        procs::stand_in::set(Some(Box::new(move |_, _, _, _| {
+            asked += 1;
+            if asked == 1 {
+                return Err(anyhow!("gh Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout"));
+            }
+            Ok(r#"{"data":{"repository":{"open":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7}]}}}}"#.into())
+        })));
+        let read = gh_paged("q", &[], "/data/repository/open", 10);
+        procs::stand_in::set(None);
+        assert_eq!(read.unwrap().pointer("/data/repository/open/nodes/0/number"), Some(&serde_json::json!(7)));
     }
 
     /// Every read that couldn't reach GitHub says so in the same words, whatever gh said, so a
