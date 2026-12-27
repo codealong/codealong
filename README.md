@@ -1049,6 +1049,7 @@ boards = false                 # the Board view, as Map, Kanban and Canvas, Add 
 voice = false                  # the keys held to dictate, Talk (in a session's or a bot's menu), sessions that listen to a meeting (Listen…), and `codealong listen`
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
+queue = false                  # the Queue view (⇧⌘I): everything that waits on you as one list, beside the one you're on, in the order of [queue]
 dashboards = false             # the Dashboards view: pages in a project that agents, schedules and scripts write to with `codealong dashboard`
 
 [experiments."two-ways"]       # an experiment by name, once [experimental] experiments is on: `codealong exp run --preset two-ways`; `codealong exp presets` lists them

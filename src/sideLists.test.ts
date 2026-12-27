@@ -24,7 +24,8 @@ const on = (over: Partial<FiltersOn> = {}): FiltersOn => ({
 
 describe('the sidebar’s views', () => {
   it('lists the Board view once, for Kanban and Canvas both, with the keys of the layout a click on it shows', () => {
-    const views = sideViewsOf(VIEWS, 'canvas', counts);
+    const [queue, ...views] = sideViewsOf(VIEWS, 'canvas', { ...counts, waiting: 7 });
+    expect([queue.label, queue.count, queue.badge, queue.badgeTitle, queue.kbd]).toEqual(['Queue', '', 7, '7 wait on you', ['⇧', '⌘', 'I']]);
     expect(views.map((v) => [v.id, v.label, v.count])).toEqual([
       ['sessions', 'Sessions', 12],
       ['prs', 'PRs', 5],
@@ -38,7 +39,7 @@ describe('the sidebar’s views', () => {
     expect(views[5].kbd).toBeUndefined();
     expect(views[4].icon).toBe('layout-kanban');
     expect(views[4].kbd).toEqual(['⇧', '⌘', 'B']);
-    expect(sideViewsOf(VIEWS, 'kanban', counts)[4].kbd).toEqual(['⇧', '⌘', 'K']);
+    expect(sideViewsOf(VIEWS, 'kanban', counts)[5].kbd).toEqual(['⇧', '⌘', 'K']);
     expect(views[0].kbd).toEqual(['⇧', '⌘', 'S']);
   });
 
@@ -47,19 +48,20 @@ describe('the sidebar’s views', () => {
     expect(viewsFor({ boards: true, dashboards: true, team: false }).at(-1)?.id).toBe('dashboards');
   });
 
-  it('has no Board view while boards are off', () => {
+  it('has no Queue, nor a Board view, while those are off', () => {
     expect(sideViewsOf(viewsFor({ boards: false, dashboards: false }), 'kanban', counts).map((v) => v.id)).toEqual(['sessions', 'prs', 'todo', 'schedules']);
+    expect(viewsFor({ boards: false, dashboards: false, queue: true })[0].id).toBe('queue');
   });
 
   it('counts no PRs while GitHub’s are on their way and none is listed, and badges the ones that want your review', () => {
-    const prs = (c: Partial<ViewCounts>) => sideViewsOf(VIEWS, 'kanban', { ...counts, ...c })[1];
+    const prs = (c: Partial<ViewCounts>) => sideViewsOf(VIEWS, 'kanban', { ...counts, ...c }).find((v) => v.id === 'prs')!;
     expect(prs({ prs: 0, prsComing: true }).count).toBe('');
     expect(prs({ prs: 3, prsComing: true }).count).toBe(3);
     expect(prs({ prs: 0 }).count).toBe(0);
     expect([prs({}).badge, prs({}).badgeTitle]).toEqual([undefined, '0 want your review']);
     expect([prs({ requested: 2 }).badge, prs({ requested: 2 }).badgeTitle]).toEqual([2, '2 want your review']);
-    // Only the PRs view has a badge.
-    expect(sideViewsOf(VIEWS, 'kanban', { ...counts, requested: 2 })[0].badge).toBeUndefined();
+    // No other view has one for that.
+    expect(sideViewsOf(VIEWS, 'kanban', { ...counts, requested: 2 }).filter((v) => v.badge).map((v) => v.id)).toEqual(['prs']);
   });
 });
 

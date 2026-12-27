@@ -14,7 +14,7 @@ import { errorText, type Report } from '../report';
 import { reviewsSnoozeMenu } from '../snooze';
 import { reviewChange, STATUSES, STATUS_WORD, todosPrompt, waitingChange, type TodoOp } from '../todos';
 import type { ChromeProfile, Label, Lane, PathKind, Pr, PrItem, Profile, Schedule, Session, Todo } from '../types';
-import { cleanUpItem, copyItem, deleteItem, desktopItem, type Editors, item, laidOut, newSessionItem, prItem, reuseItem, sections, some } from './shared';
+import { revealWords, cleanUpItem, copyItem, deleteItem, desktopItem, type Editors, item, laidOut, newSessionItem, prItem, reuseItem, sections, some } from './shared';
 
 export interface LanesCan {
   report: Report;
@@ -201,7 +201,7 @@ export function laneActions(lane: Lane, can: LaneCan): LaneActions {
     finder: other('l|finder'),
     preview: other('l|preview'),
     pr: prItem(lane, report),
-    reveal: can.reveal && { label: 'Open in main window', run: can.reveal },
+    reveal: can.reveal && { label: revealWords('Sessions'), run: can.reveal },
     newSession: newSessionItem(lane, can.newSession),
     setPreview: can.setPreview && !lane.device ? { label: lane.preview?.set ? 'Change preview URL…' : 'Set preview URL…', run: can.setPreview } : undefined,
     automation: can.automation && lane.repoSlug && !lane.device ? { label: `Automation for ${lane.repoSlug}…`, run: () => can.automation?.(lane.repoSlug ?? '') } : undefined,
@@ -395,7 +395,7 @@ export function prMenu(pr: Pick<Pr, 'url' | 'number'> & { head?: string | null; 
       { label: 'Open on GitHub', run: can.open ?? (() => void openUrl(pr.url).catch((e: unknown) => report.error(errorText(e)))) },
       ...(s ? [{ label: s.session.live ? 'Open its session' : 'Open its latest session', run: s.open }] : []),
       ...(can.review ? [{ label: 'Review with', items: can.review }] : []),
-      ...(can.reveal ? [{ label: 'Open in main window', run: can.reveal }] : []),
+      ...(can.reveal ? [{ label: revealWords('PRs'), run: can.reveal }] : []),
     ],
     [...(can.approve ? [{ label: `Approve #${pr.number}`, run: can.approve }] : []), ...some(can.snooze), ...some(nudgeItem(pr, report)), ...some(primaryItem(pr, can.lanes, report))],
     [...some(can.pin), ...(can.desktop && pr.key ? [desktopItem('pr', pr.key, can.desktop, report)] : [])],
@@ -597,7 +597,7 @@ export function todoMenu(t: Todo, can: TodoCan): MenuSpec {
     [
       { label: 'Start session…', run: can.start },
       ...(s ? [{ label: `Open ${s.session.account}: ${s.session.title.slice(0, 48)}`, run: s.open }] : []),
-      ...(can.reveal ? [{ label: 'Open in main window', run: can.reveal }] : []),
+      ...(can.reveal ? [{ label: revealWords('Todo'), run: can.reveal }] : []),
     ],
     edit ? [...statusItems([t], edit), ...waitingItems([t], edit, report), ...reviewItems([t], edit)] : [],
     [...some(can.snooze), ...(edit ? [dueItem([t], edit), ...labelsItems(t, edit), ...projectItems(t, edit)] : [])],

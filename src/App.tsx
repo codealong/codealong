@@ -1,12 +1,8 @@
-// The main window. One project at a time, picked in the switcher at top left. The sidebar
-// picks the view and narrows it: device, how recently active, status, and views you saved
-// (Sidebar.tsx); it collapses to a rail. The main area has five views: Sessions lists every session,
-// pinned ones first in your order; Worktrees lists pinned worktrees in your order, then every
-// other worktree once, in Needs you, Working, Your turn, In review, Idle or Merged, with a line
-// for each agent that needs you, is working or just finished; PRs lists the project's pull
-// requests; Todo lists work you mean to hand an agent, and the sessions on it; the Board view
-// shows one of the project's boards (boards/model.ts) as Kanban, in columns (KanbanView.tsx), or
-// as Canvas, laid out in space to be remembered by where it is (CanvasView.tsx).
+// The main window. One project at a time, picked in the switcher at top left. The sidebar picks the
+// view (mainViews.ts); it collapses to a rail. Queue lists everything that waits on you
+// (QueuePage.tsx); Sessions every session, pinned ones first in your order; PRs the project's pull
+// requests; Todo work you mean to hand an agent, and the sessions on it; the Board view one of the
+// project's boards (boards/model.ts) as Kanban (KanbanView.tsx) or as Canvas (CanvasView.tsx).
 // The box in the middle of the title bar opens the quick panel, the way into finding and starting
 // anything; ⌘F finds in the whole window, as a browser's find does (ui/WindowFind.tsx), and ⌥⌘F
 // filters the view's list (ui/ListBar.tsx).
@@ -61,6 +57,7 @@ import { useBoardHistory } from './useBoardHistory';
 import { asQueued } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
+import { useWaitingBoard } from './useWaitingBoard';
 import { useBoard } from './useBoard';
 import { useDevices, useObserve, useLinkedSessions } from './useDevices';
 import { useTextSearch } from './useTextSearch';
@@ -86,6 +83,7 @@ import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
 import { MainBoardList } from './ui/MainBoardList';
 import { DashboardsHost } from './ui/dashboards/DashboardsHost';
+import { QueuePage } from './ui/QueuePage';
 import { BotPageHost, MainDialogs } from './ui/MainDialogs';
 import { canvasBatchKeys, canvasPanelKind, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
@@ -848,6 +846,7 @@ export function App() {
     boards,
     canvas,
     schedView,
+    waitingBoard: useWaitingBoard(engineBoard, localBoard, devices, deviceLanes).everywhere,
     todoStore,
     canvasFacetOptions,
     setCanvasFit,
@@ -966,7 +965,7 @@ export function App() {
           }
         />
         {prefs.sideCollapsed ? <span aria-hidden="true" /> : <Resizer panel="before" cssVar="--sidebar-w" onResize={prefs.setSidebarWidth} />}
-        {view === 'team' ? <TeamPage /> : view === 'dashboards' ? <DashboardsHost v={dashView} /> : <MainBoardList
+        {view === 'team' ? <TeamPage /> : view === 'dashboards' ? <DashboardsHost v={dashView} /> : view === 'queue' ? <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} reveal={(r) => reveal.current(r)} setView={setView} onResize={setPanelWidth.session} /> : <MainBoardList
           boardRef={boardRef}
           listRef={listRef}
           searchRef={searchRef}
@@ -1031,8 +1030,8 @@ export function App() {
           setShowArchivedTodos={setShowArchivedTodos}
         />}
         {/* Until the board is read, or the PRs view's PRs, the panel has nothing to show either: the board takes its room. */}
-        {panelKind && !reading && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
-        {!reading && !boardless && !boardHidden && (
+        {panelKind && !reading && view !== 'queue' && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
+        {!reading && !boardless && !boardHidden && view !== 'queue' && (
           <MainPanel
             view={view}
             selected={selected}

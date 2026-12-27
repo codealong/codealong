@@ -26,3 +26,11 @@ html.is-waiting body {
 .ca-waiting-empty {
   margin: auto;
 }
+/* In the main window, in a view's panel's place beside a list (QueuePage.tsx): its head is level
+   with the list's, and it scrolls inside. */
+.ca-waiting.ca-insp {
+  gap: 0;
+  padding: 0;
+  overflow: clip;
+  background: var(--surface);
+}

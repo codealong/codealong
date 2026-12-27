@@ -3,15 +3,17 @@
 // as a card for its kind (a session's, SessionCard.tsx; a PR's, PrCard.tsx; a due todo's,
 // TodoCard.tsx), and goes on to the next as each is dealt with, in the order `[queue]` puts them in
 // (quick.ts `windowRows`), by the rules every window's queue goes by (queue.ts, useWaitingQueue.ts).
-// The host says whose board it is, what "the main window" is from there, and when it's up.
+// The host says whose board it is, what "the main window" is from there, and when it's up. The main
+// window's Queue page (QueuePage.tsx) has a list of what waits beside the card, drawn by the host
+// and told what the card shows (`WaitingList`).
 
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { PrTab } from '../agentReview';
 import type { Reveal, WaitingOpen } from '../api';
-import { renameAhead, sentWorthSaying } from '../ahead';
+import { renameAhead, sendAhead, sentWorthSaying } from '../ahead';
 import { prCardItem, prSessionsOf } from '../boardLists';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
-import { deviceOf, floatingBots, floatingLanes, withBots } from '../devices';
+import { deviceOf } from '../devices';
 import { useEditorIcons } from '../editors';
 import { useSessionHistory } from '../history';
 import { moveDraft } from '../drafts';
@@ -21,15 +23,17 @@ import * as menus from '../menus';
 import { openWhere, where } from '../open';
 import { prRefOf } from '../prLinks';
 import { attentionRows, reviewSince, WINDOW_READS, windowReads, windowRows, type WindowRow } from '../quick';
-import { todoRowKey } from '../queue';
+import { todoRowKey, type Shown } from '../queue';
 import { todoProjects, useTodoStore } from '../todos';
 import { TodoCard, type TodoCardCan } from './TodoCard';
 import { errorText, type Report } from '../report';
 import { repoReviews } from '../repoSettings';
 import type { Board, DevicesView, Lane, PrItem, Session, Todo } from '../types';
 import { MOVE_FOLLOW_WAIT_MS, useMoveFollow } from '../useMoveFollow';
+import { useWaitingBoard } from '../useWaitingBoard';
 import { shownSession, useWaitingQueue } from '../useWaitingQueue';
 import { dialogUp } from './focusTrap';
+import { cx } from './primitives';
 import { PrCard, type CameFrom, type PrWindowCan } from './PrCard';
 import { showPrTab } from './PrInspector';
 import { usePrLinks } from './PrLink';
@@ -88,6 +92,43 @@ function useWaitingSession(board: Board | null, key: string | null, setKey: Reac
   return { replying: copy ?? direct ?? (holding ? previous : null), holding };
 }
 
+/** The session, PR or due todo the card is of, as the queue takes it (queue.ts `Shown`). */
+function shownOf(replying: Placed | null, reviewing: PrItem | null, todoing: Todo | null, queue: readonly WindowRow[]): Shown | null {
+  if (replying) return shownSession(replying.session);
+  if (reviewing) return { key: reviewing.key, title: `#${reviewing.number} ${reviewing.title}`, since: reviewSince(reviewing), seenable: false, skipsOnSeen: true };
+  if (!todoing) return null;
+  const due = queue.find((r): r is Extract<WindowRow, { kind: 'todo' }> => r.kind === 'todo' && r.todo.id === todoing.id);
+  // One dealt with that waits again (opened again, due again) comes back, as in the notch.
+  return { key: todoRowKey(todoing.id), title: todoing.title || 'Untitled todo', since: due?.todo.since, seenable: false, skipsOnSeen: true, comesBack: true };
+}
+
+/** The latest session that worked on a PR, where it's listed. */
+function latestOn(pr: PrItem, lanes: readonly Lane[] | undefined): Placed | null {
+  const found = pr.sessions.flatMap((x) => {
+    const lane = lanes?.find((l) => l.id === x.lane);
+    const session = lane?.sessions.find((s) => s.key === x.key);
+    return lane && session ? [{ lane, session }] : [];
+  });
+  return liveOrLatest(found);
+}
+
+/** Calls `gone` as the one shown by `key` stops waiting while it stays shown. */
+function useOnceGone(key: string | null, waits: boolean, gone: () => void) {
+  const was = useRef<{ key: string | null; waits: boolean }>({ key: null, waits: false });
+  const goneNow = useLatest(gone);
+  useEffect(() => {
+    const before = was.current;
+    was.current = { key, waits };
+    if (key && before.key === key && before.waits && !waits) goneNow.current();
+  }, [key, waits, goneNow]);
+}
+
+/** Where a host with ⌃- of its own would have the sessions looked at here kept: nothing is. */
+const NOT_KEPT = 'codealong.sessionHistory:none';
+
+/** The keyboard to the card's box. */
+const focusBox = () => document.querySelector<HTMLTextAreaElement>('.ca-waiting .ca-composer textarea')?.focus();
+
 /** What a host asks of it. */
 export interface WaitingHandle {
   /** Brought up: on what was asked for, else on the one shown while it `wasUp`, else on the first
@@ -108,16 +149,35 @@ export interface WaitingWorkProps {
   /** Up, and the board read since it came up. */
   up: boolean;
   read: boolean;
-  /** Where the sessions looked at here are kept, for ⌃- and ⌃⇧- (history.ts), a host's own. */
-  lookedKey: string;
-  /** Its card's head is its window's title bar. */
-  titleBar: boolean;
+  /** Where the sessions looked at here are kept, for ⌃- and ⌃⇧- (history.ts), a host's own; null
+   *  where those keys are the host's. */
+  lookedKey: string | null;
+  /** It fills a window of its own: its card's head is the window's title bar, and a letter typed
+   *  with nothing focused goes to its box. */
+  ownWindow: boolean;
   /** Shows something in the main window. */
   showMain: (r: Reveal) => void;
   handle?: Ref<WaitingHandle>;
+  /** A list of what waits, before the card (QueuePage.tsx). */
+  list?: (q: WaitingList) => ReactNode;
 }
 
-export function WaitingWork({ engineBoard, board, devices, deviceLanes, project, up, read, lookedKey, titleBar, showMain, handle }: WaitingWorkProps) {
+/** What a list of what waits goes by, and does. */
+export interface WaitingList {
+  /** This Mac's board with your other devices' sessions, as what waits is worked out from it. */
+  board: Board | null;
+  /** The one shown, by its row's key. */
+  shown: string | null;
+  now: number;
+  /** Shows a row's, with the cursor in its box unless the keyboard stays (`quiet`). */
+  show: (key: string, quiet?: boolean) => void;
+  focusBox: () => void;
+  menu: (row: WindowRow) => void;
+  /** Sends a session a reply, wherever the card is; from the one shown it goes on to the next. */
+  reply: (s: Session, text: string) => void;
+}
+
+export function WaitingWork({ engineBoard, board, devices, deviceLanes, project, up, read, lookedKey, ownWindow, showMain, handle, list }: WaitingWorkProps) {
   // The session or PR shown, by its key; none shows the first that waits, or says nothing does.
   const [key, setKey] = useState<string | null>(null);
   // The session the PR `pr` was shown in place of, from its chip or a link in its conversation.
@@ -126,16 +186,14 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // to the session as it did, unless it was shown some other way since (a review the queue went
   // on to).
   const fromChips = useRef(new Map<string, CameFrom>());
+  // The one shown from the keyboard on a list, which stays there: its box doesn't take the cursor.
+  const [quiet, setQuiet] = useState<string | null>(null);
   // The session shown with its name ready to change.
   const [renameKey, setRenameKey] = useState<string | null>(null);
   const now = useNow(30_000);
   const icons = useEditorIcons(board?.apps);
   const onDesktop = menus.useDesktopPins();
-  // Your other devices' sessions wait here too, the connected ones' (devices.ts `floatingLanes`),
-  // with what any window changed of them (useDevices.ts).
-  const there = useMemo(() => floatingLanes(engineBoard?.devices, deviceLanes), [engineBoard?.devices, deviceLanes]);
-  const theirBots = useMemo(() => floatingBots(engineBoard?.devices, devices), [engineBoard?.devices, devices]);
-  const everywhere = useMemo(() => (board && there.length > 0 ? withBots({ ...board, lanes: board.lanes.concat(there) }, theirBots) : board), [board, there, theirBots]);
+  const { everywhere, there } = useWaitingBoard(engineBoard, board, devices, deviceLanes);
   // The session shown, while it's on the board or another device's.
   const { replying, holding } = useWaitingSession(everywhere, key, setKey);
   // A PR waiting on your review, or one shown from a session's chip, while the board lists it.
@@ -153,37 +211,32 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // as done archives the one it goes on from.
   const answerable = useMemo(() => new Set(everywhere ? [...everywhere.lanes.flatMap((l) => l.sessions.map((s) => s.key)), ...everywhere.prs.map((p) => p.key), ...everywhere.todos.map((t) => todoRowKey(t.id))] : []), [everywhere]);
   const shownKey = replying?.session.key ?? reviewing?.key ?? (todoing ? todoRowKey(todoing.id) : null);
-  const looked = useSessionHistory(up ? shownKey : null, (k) => answerable.has(k), lookedKey);
+  const looked = useSessionHistory(up && lookedKey ? shownKey : null, (k) => answerable.has(k), lookedKey ?? NOT_KEPT);
 
   /** Shows a session or a PR here, in place of the one shown: a PR in place of the session `at`,
    *  when it was shown from one. */
   const show = (k: string, rename = false, at: CameFrom | null = null) => {
     setKey(k);
+    setQuiet(null);
     setRenameKey(rename ? k : null);
     setFrom(at && { ...at, pr: k });
     if (at) fromChips.current.set(k, at);
     else fromChips.current.delete(k);
   };
 
-  const dueSince = (id: string) => queue.find((r): r is Extract<WindowRow, { kind: 'todo' }> => r.kind === 'todo' && r.todo.id === id)?.todo.since;
   const way = useWaitingQueue<WindowRow>({
     waiting: queue,
     along: queue,
     reads: everywhere ? windowReads(everywhere) : WINDOW_READS,
-    shown: replying
-      ? shownSession(replying.session)
-      : reviewing
-        ? { key: reviewing.key, title: `#${reviewing.number} ${reviewing.title}`, since: reviewSince(reviewing), seenable: false, skipsOnSeen: true }
-        : todoing
-          ? // One dealt with that waits again (opened again, due again) comes back, as in the notch.
-            { key: todoRowKey(todoing.id), title: todoing.title || 'Untitled todo', since: dueSince(todoing.id), seenable: false, skipsOnSeen: true, comesBack: true }
-          : null,
+    shown: shownOf(replying, reviewing, todoing, queue),
     show: (row) => show(row.key),
-    travel: (dir) => {
-      const to = dir === 'back' ? looked.goBack() : looked.goForward();
-      if (to) show(to, false, fromChips.current.get(to) ?? null);
-      return to !== null;
-    },
+    travel: lookedKey
+      ? (dir) => {
+          const to = dir === 'back' ? looked.goBack() : looked.goForward();
+          if (to) show(to, false, fromChips.current.get(to) ?? null);
+          return to !== null;
+        }
+      : undefined,
   });
 
   // Opening: on what was asked for; with nothing asked, on the one shown while it's up, else the
@@ -222,13 +275,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // the card's box still there. One shown again from the window's history that doesn't wait stays.
   const todoKey = todoing ? todoRowKey(todoing.id) : null;
   const todoWaits = !!todoing && !!engineBoard?.todoQueue?.due.some((t) => t.id === todoing.id);
-  const todoWas = useRef<{ key: string | null; waits: boolean }>({ key: null, waits: false });
-  const stepOn = useLatest(() => (way.queue?.next ? void way.run('next') : went('last')));
-  useEffect(() => {
-    const was = todoWas.current;
-    todoWas.current = { key: todoKey, waits: todoWaits };
-    if (todoKey && was.key === todoKey && was.waits && !todoWaits) stepOn.current();
-  }, [todoKey, todoWaits, stepOn]);
+  useOnceGone(todoKey, todoWaits, () => (way.queue?.next ? void way.run('next') : went('last')));
 
   /** Done with the one shown and nothing else waits: the window says so, and how it went. */
   const went = (to: 'on' | 'last' | 'stay' | 'away') => {
@@ -251,6 +298,18 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // What its host asks of it, read as it's asked.
   useImperativeHandle(handle, () => ({ open, report }));
 
+  /** What was done with the row `key` didn't go (a message, a merge, a review, a start), after the
+   *  window went on from it: it's back in what's left, and the strip says why. With nothing shown
+   *  since, the window is back on it, since it may not wait on you and nothing else would bring it
+   *  back. */
+  const cameBack = (key: string, why?: string | null) => {
+    way.again(key);
+    const on = shownNow.current === null ? key : undefined;
+    if (on) setKey(on);
+    if (why) way.say({ text: why, error: true }, on);
+  };
+  const unsent = (s: Session, why: string) => cameBack(s.key, `Didn’t send to ${s.title}: ${why}`);
+
   /** What the window does for a session's actions (SessionCard.tsx has the rest): the one shown
    *  goes on to the next that waits once it's left what waits on you; another is shown here. */
   // Mark as done's question about helpers whose work isn't over, for a PR card's session menu
@@ -263,19 +322,8 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     reply: s.key === shownKey ? undefined : () => show(s.key),
     rename: () => show(s.key, true),
     left: s.key === shownKey ? (done) => went(way.left(s.key, done)) : undefined,
-    // Its merge was refused after the window went on from it: it's back in what's left, the strip
-    // saying why, and with nothing shown since, the window is back on it, as for a review.
-    failed:
-      s.key === shownKey
-        ? (why) => {
-            way.again(s.key);
-            const said = why && { text: why, error: true };
-            if (shownNow.current === null) {
-              setKey(s.key);
-              if (said) way.say(said, s.key);
-            } else if (said) way.say(said);
-          }
-        : undefined,
+    // Its merge was refused after the window went on from it.
+    failed: s.key === shownKey ? (why) => cameBack(s.key, why) : undefined,
     moving: s.key === shownKey ? (copy) => moveFollow.start(s.key, copy) : undefined,
     worktrees: board?.lanes,
   }) satisfies menus.CanIn<'waiting'>;
@@ -283,15 +331,6 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     menus.sessionMenu(lane, s, { ...can(lane, s), ...({ terminal: board?.apps.terminal ?? 'Terminal', editors: board ? { apps: board.apps, icons } : undefined, desktop: onDesktop, labels: board?.labels, doneHelpers: board ? { lanes: board.lanes, ask: askingHelpers.ask } : undefined } satisfies menus.CanIn<'waitingNamed'>) });
   const showMenu = (spec: MenuSpec) => void showContextMenu(spec).catch((e: unknown) => report.error(errorText(e)));
 
-  /** The latest session that worked on a PR, where it's listed. */
-  const prSession = (pr: PrItem): { lane: Lane; session: Session } | null => {
-    const found = pr.sessions.flatMap((x) => {
-      const lane = board?.lanes.find((l) => l.id === x.lane);
-      const session = lane?.sessions.find((s) => s.key === x.key);
-      return lane && session ? [{ lane, session }] : [];
-    });
-    return liveOrLatest(found);
-  };
   /** A click on the chip of the session shown's PR, or on a link to it in the conversation: the
    *  PR here in the session's place, on the tab the link goes to. */
   const followPr = (pr: PrItem, tab: PrTab | null = null) => {
@@ -312,15 +351,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     open: openHere,
     reveal: () => revealPr(pr),
     left: (done) => went(way.left(pr.key, done)),
-    // The review didn't go, after the window went on from it: it's back in what's left, and the
-    // strip says why; with nothing shown since, the window is back on it.
-    failed: (why) => {
-      way.again(pr.key);
-      if (shownNow.current === null) {
-        setKey(pr.key);
-        way.say({ text: why, error: true }, pr.key);
-      } else way.say({ text: why, error: true });
-    },
+    failed: (why) => cameBack(pr.key, why),
   });
 
   /** What the window does for a todo's card: Done, a snooze or a start goes on to the next that
@@ -331,13 +362,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     return {
       report,
       left: (done) => went(way.left(rowKey, done)),
-      failed: (why) => {
-        way.again(rowKey);
-        if (shownNow.current === null) {
-          setKey(rowKey);
-          way.say({ text: why, error: true }, rowKey);
-        } else way.say({ text: why, error: true });
-      },
+      failed: (why) => cameBack(rowKey, why),
       showTodo: (t) => showMain({ kind: 'todo', id: t.id }),
       showSession: (lane, s) => (s.archived ? showMain({ kind: 'session', laneId: lane.id, key: s.key }) : show(s.key)),
       showLane: revealLane,
@@ -346,6 +371,19 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
       sessionMenu: (l, s) => showMenu(sessionMenu(l, s)),
       todoMenu: (card) => showMenu(menus.todoMenu(todo, { report, ...card, reveal: () => showMain({ kind: 'todo', id: todo.id }), desktop: onDesktop })),
     };
+  };
+
+  /** A PR's menu, on a link to it or its row in a list: `pr` where the board lists it. */
+  const prMenu = (url: string, pr: PrItem | null) => {
+    const s = pr ? latestOn(pr, board?.lanes) : null;
+    showMenu(
+      menus.prMenu(pr ?? { url, number: prRefOf(url)?.number ?? 0 }, {
+        report,
+        session: s ? { ...s, open: () => openSession(s.lane, s.session) } : undefined,
+        reveal: pr ? () => revealPr(pr) : undefined,
+        desktop: onDesktop,
+      }),
+    );
   };
 
   // PR links in a conversation shown here (PrLink.tsx): a click on one shows the PR here as its
@@ -361,17 +399,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     showBot: (b) => showMain({ kind: 'bot', id: b.id }),
     openSession,
     sessionMenu: (lane, s) => showMenu(sessionMenu(lane, s)),
-    prMenu: (url, pr) => {
-      const s = pr ? prSession(pr) : null;
-      showMenu(
-        menus.prMenu(pr ?? { url, number: prRefOf(url)?.number ?? 0 }, {
-          report,
-          session: s ? { ...s, open: () => openSession(s.lane, s.session) } : undefined,
-          reveal: pr ? () => revealPr(pr) : undefined,
-          desktop: onDesktop,
-        }),
-      );
-    },
+    prMenu,
   }, board, there, devices?.devices);
 
   // The queue's keys, with nothing else taking them, and typing with nothing focused goes to the
@@ -385,26 +413,56 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
         return;
       }
       const el = document.activeElement;
-      if (e.key.length === 1 && !chordMod(e) && (!el || el === document.body)) {
-        document.querySelector<HTMLTextAreaElement>('.ca-waiting .ca-composer textarea')?.focus();
+      if (ownWindow && e.key.length === 1 && !chordMod(e) && (!el || el === document.body)) {
+        focusBox();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onQueueKey]);
+  }, [onQueueKey, ownWindow]);
 
-  const back = looked.back ? () => void way.run('historyBack') : null;
+  /** What a list beside the card is told, and does. */
+  const listed: WaitingList = {
+    board: everywhere,
+    shown: shownKey,
+    now,
+    show: (k, keep = false) => {
+      show(k);
+      setQuiet(keep ? k : null);
+      if (!keep && k === shownKey) focusBox();
+    },
+    focusBox,
+    menu: (row) => {
+      if (row.kind === 'session') showMenu(sessionMenu(row.lane, row.session));
+      else if (row.kind === 'review') prMenu(row.pr.url, row.pr);
+      else {
+        const todo = todoStore.todos.find((t) => t.id === row.todo.id);
+        if (todo) showMenu(menus.todoMenu(todo, { report, start: () => listed.show(row.key), reveal: () => showMain({ kind: 'todo', id: todo.id }), desktop: onDesktop }));
+      }
+    },
+    reply: (s, text) => {
+      sendAhead(s, text).then(
+        (sent) => sentWorthSaying(sent) && report.info(sent.message),
+        (e: unknown) => unsent(s, errorText(e)),
+      );
+      if (s.key === shownKey) went(way.answered(s.key, 'Sent'));
+    },
+  };
+
+  const back = lookedKey && looked.back ? () => void way.run('historyBack') : null;
   const apps = board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' };
 
-  return (
-    <div className="ca-waiting" data-tauri-drag-region={!titleBar || replying || reviewing || todoing ? undefined : 'deep'}>
+  // The main window zooms its whole page.
+  const zoom = ownWindow ? board?.zoom : undefined;
+  const card = (
+    <div className={cx('ca-waiting', !ownWindow && 'ca-insp')} data-tauri-drag-region={!ownWindow || replying || reviewing || todoing ? undefined : 'deep'}>
       {replying ? (
         <SessionCard
           lane={replying.lane}
           session={replying.session}
           apps={apps}
           now={now}
-          zoom={board?.zoom}
+          zoom={zoom}
           board={everywhere}
           prsElsewhere={prSessionsOf(devices)}
           device={deviceOf(devices, replying.session.key)}
@@ -417,15 +475,15 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           onShowPr={revealPr}
           onFollowPr={followPr}
           prCan={(pr) => {
-            const on = prSession(pr);
+            const on = latestOn(pr, board?.lanes);
             return { session: on ? { ...on, open: () => openSession(on.lane, on.session) } : undefined };
           }}
-          autoFocus
+          autoFocus={quiet !== shownKey}
           keys
           reconnecting={holding}
           queue={way.queue}
           notice={way.notice}
-          hotkeys={{ onBack: back, titleBar }}
+          hotkeys={{ onBack: back, titleBar: ownWindow }}
           renaming={renameKey === replying.session.key}
           onRename={(name) => {
             const s = replying.session;
@@ -438,18 +496,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
             // gone in.
             if (sentWorthSaying(sent)) report.info(sent.message);
           }}
-          // It didn't go, after the window went on from it: it's back in what's left, and the
-          // strip says why; at the end of what waits, the window is back on it, as for a review,
-          // since it may not wait on you and nothing else would bring it back.
-          onFailed={(why) => {
-            const s = replying.session;
-            const said = { text: `Didn’t send to ${s.title}: ${why}`, error: true };
-            way.again(s.key);
-            if (shownNow.current === null) {
-              setKey(s.key);
-              way.say(said, s.key);
-            } else way.say(said);
-          }}
+          onFailed={(why) => unsent(replying.session, why)}
         />
       ) : reviewing ? (
         <PrCard
@@ -457,7 +504,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           // Where it lives on this Mac, as the PR panel shows it.
           item={prCardItem(reviewing, board?.lanes ?? [])}
           now={now}
-          zoom={board?.zoom}
+          zoom={zoom}
           apps={apps}
           lanes={board?.lanes ?? []}
           usage={board?.usage ?? []}
@@ -465,10 +512,10 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           teamFiles={board?.teamFiles}
           can={reviewCan(reviewing)}
           from={cameFrom ? { ...cameFrom, onBack: (said) => returnFrom(reviewing.key, said) } : undefined}
-          autoFocus
+          autoFocus={quiet !== shownKey}
           queue={way.queue}
           notice={way.notice}
-          hotkeys={{ onBack: back, titleBar }}
+          hotkeys={{ onBack: back, titleBar: ownWindow }}
           onShowSession={(_l, s) => show(s.key)}
           onOpenSession={openSession}
           onShowLane={revealLane}
@@ -486,11 +533,11 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           usage={board.usage}
           projects={todoProjects(board.projects)}
           now={now}
-          zoom={board.zoom}
+          zoom={zoom}
           can={todoCan(todoing)}
           queue={way.queue}
           notice={way.notice}
-          hotkeys={{ onBack: back, titleBar }}
+          hotkeys={{ onBack: back, titleBar: ownWindow }}
         />
       ) : !board || board.loading ? (
         <Reading what="Reading sessions…" place="waiting" server />
@@ -499,5 +546,13 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
       )}
       {askingHelpers.dialog}
     </div>
+  );
+  return list ? (
+    <>
+      {list(listed)}
+      {card}
+    </>
+  ) : (
+    card
   );
 }
