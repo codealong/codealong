@@ -246,11 +246,14 @@ impl Engine {
                     None => self.insights.put_off(s, now).map(|until| SessionInsight { waits_until: Some(until), ..Default::default() }),
                 };
                 let jev = asked.and_then(|(_, signature)| self.insights.for_session(&s.key, &signature)).or(put_off.as_ref());
-                (jev, crate::insights::landing_said(s))
+                // Its quiet is `Voice`'s word that the turn said nothing to you, and goes before
+                // the read of it: laid over after (`apply_quiet`), it leaves what needs you be.
+                let silent = s.bot.is_some() && self.seen.is_quiet(&s.key);
+                (jev.map(|i| if silent { crate::insights::unheard(i) } else { i.clone() }), crate::insights::landing_said(s))
             } else {
                 (None, None)
             };
-            if let Some(i) = crate::insights::merged(jev, said, tag) {
+            if let Some(i) = crate::insights::merged(jev.as_ref(), said, tag) {
                 board::apply_insight(s, &i);
                 board::settle_background_insight(s, &i, self.seen.seen_at(&s.key), now);
             }
@@ -1551,6 +1554,31 @@ mod tests {
             assert_eq!((sessions[0].status, sessions[0].asks, sessions[0].excerpt.clone()), (s.status, false, s.excerpt.clone()), "{:?}", s.status);
             assert!(crate::automate::in_turn(&sessions[0]), "still in its turn, for its conversation's reader");
         }
+    }
+
+    /// A bot's turn you didn't start says nothing to you, so its session is quiet, and a read of its
+    /// last words as asking you doesn't make it Needs you: "I've asked you on ask-1" was, each time
+    /// a helper reported. A turn that spoke to you is read as any session's.
+    #[test]
+    fn a_silent_bot_turn_read_as_asking_doesnt_need_you() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.cfg.decisions.sessions = true;
+        e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..crate::bots::Bot::default() }] };
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:silent-bot".into()), n: 1, ..Default::default() });
+        const NOW: i64 = 1_800_000_000_000;
+        let ended = |id: &str| Session { status: Status::Unread, status_since: Some(NOW), last_activity: NOW, reply_tail: Some("The fix is ready. I've asked you whether to push it.".into()), ..Session::new(Harness::Claude, "claude", id) };
+        let sessions = e.with_bots(vec![ended("silent-bot"), ended("yours")]);
+        for s in &sessions {
+            let signature = crate::insights::ask(s, NOW).unwrap().1;
+            e.insights.answered(s.key.clone(), signature, SessionInsight { asks_you: Some(0.95), ending: Some("question".into()), ..Default::default() }, NOW);
+            e.seen.set_quiet(&s.key, true);
+        }
+        let statuses = |e: &Engine| e.with_insights(sessions.clone(), NOW).into_iter().map(|s| (s.status, s.asks)).collect::<Vec<_>>();
+        assert_eq!(statuses(&e), [(Status::Unread, false), (Status::Needs, true)], "a session of yours you quieted still asks");
+        e.seen.set_quiet("claude:claude:silent-bot", false);
+        assert_eq!(statuses(&e)[0], (Status::Needs, true), "its reply to you asks you");
     }
 
     #[test]

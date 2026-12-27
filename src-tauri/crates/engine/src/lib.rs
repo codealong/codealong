@@ -28,6 +28,7 @@ mod agentdone;
 mod agentmove;
 mod antigravity;
 pub mod archived;
+pub mod asknotify;
 mod artifacts;
 mod aside;
 mod automate;

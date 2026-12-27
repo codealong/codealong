@@ -117,6 +117,8 @@ pub enum Trouble {
     PlaceMove,
     /// Pushover couldn't be asked to stop an outstanding page early.
     Paging,
+    /// Why your phone wasn't told a session asks you something (asknotify.rs).
+    AskNotify,
     /// Why a session wasn't told its PR was approved, when Codealong sends that itself
     /// (nudges.rs).
     Nudges,
@@ -160,9 +162,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 29] = {
+    const ALL: [Trouble; 30] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Resets, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Resets, AgentMove, PlaceMove, Paging, AskNotify, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -184,6 +186,7 @@ impl Trouble {
             Trouble::AgentMove => ("agent-move", "A session didn't move"),
             Trouble::PlaceMove => ("place-move", "A session didn't move"),
             Trouble::Paging => ("paging", "Couldn't stop a Pushover page"),
+            Trouble::AskNotify => ("ask-notify", "Your phone wasn't told a session asks you something"),
             Trouble::Nudges => ("nudges", "A session wasn't told its PR was approved"),
             Trouble::TerminalRuns => ("terminal-runs", "A session wasn't told what a command printed"),
             Trouble::Reconnect => ("reconnect", "A session wasn't told to carry on"),
@@ -287,6 +290,7 @@ impl Engine {
             trouble(Trouble::AgentMove),
             trouble(Trouble::PlaceMove),
             trouble(Trouble::Paging),
+            trouble(Trouble::AskNotify),
             trouble(Trouble::Nudges),
             trouble(Trouble::TerminalRuns),
             trouble(Trouble::Reconnect),
@@ -393,7 +397,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "resets", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "resets", "agent-move", "place-move", "paging", "ask-notify", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
         );
     }
 
