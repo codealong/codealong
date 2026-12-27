@@ -40,6 +40,16 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
 - When GitHub is asked, how long it's left alone after a refusal for want of points, and what
   `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `Schedule`,
   `Event::PollEnded`), `github/lib.rs` (`Failure`), and `github/poll.rs` (`RESERVE`).
+- While something fills this Mac's connection, `gh` gives up on GitHub's TLS handshake after ten
+  seconds, exits 1 and prints only `Post "https://api.github.com/graphql": net/http: TLS handshake
+  timeout` on stderr (seen with a proxy that never answers one, 2026-12-27). GitHub "didn't answer" 11
+  times on 2026-12-26, each time until the next poll. macOS's log still had nine of them (`log show
+  --predicate 'process == "gh"'`): in five, a `gh` started 10 to 15 s before the notice never came to
+  check a certificate (`SecTrustEvaluateIfNecessary`), as others started in the same second did in 3 to
+  7; one had run its whole 30 s; three had checked one, and why they failed isn't known, since nothing
+  kept what `gh` said. `symptomsd`'s `TCP metrics` lines there have the bytes sent and resent. So the
+  poll's reads are asked once more at once when their connection was lost (`github/lib.rs` `read`,
+  `connection_lost`), and what `gh` said of one that failed in the end is in `server.log`.
 - `gh api graphql` exits 1 when any part of a query failed (a repo you can't see is `null` under
   its alias, with a `NOT_FOUND` error) and still prints the rest: `github/poll.rs` (`glance_some`).
   A PR number a repo doesn't have is `{"pullRequest": null}` under its alias, `NOT_FOUND` too.

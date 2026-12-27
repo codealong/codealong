@@ -142,7 +142,7 @@ fn glance_some(slugs: &[String]) -> std::result::Result<Glance, Failure> {
     for field in &fields {
         args.extend(["-f", field.as_str()]);
     }
-    let o = procs::run_output("gh", &args, None, Duration::from_secs(30)).map_err(|e| failed(&e, "PRs"))?;
+    let o = read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing).map_err(|e| failed(&e, "PRs"))?;
     let (points, body) = answer_parts(&o.out);
     // A repo GitHub doesn't show you fails the command, with the others answered. With nothing
     // answered, why is in what it printed: a refusal for want of points comes as an error in
