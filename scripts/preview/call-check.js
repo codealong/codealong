@@ -108,7 +108,7 @@
           button('Talk').click();
           return until(function () { return /Listening/.test(text()); }, 5000, 'the talk');
         })
-        .then(function () { return goes({ queue: { at: 'k', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], opened: 0, acts: [act('a1', 'Tell Invoice totals: ' + LONG), act('a2', 'Merge #409, Retry webhooks once')] } }, function () { return all('.ca-callact', card()).length === 2; }, 'what it’s about to do'); })
+        .then(function () { return goes({ queue: { at: 'k', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], opened: 0, open: null, acts: [act('a1', 'Tell Invoice totals: ' + LONG), act('a2', 'Merge #409, Retry webhooks once')] } }, function () { return all('.ca-callact', card()).length === 2; }, 'what it’s about to do'); })
         .then(function () {
           check('it says which one it’s on, and how many are left', /Retry webhooks once6 left/.test(q('.ca-call-on', card()).textContent), q('.ca-call-on', card()).textContent);
           check('each thing about to happen is whole, its Cancel with it', all('.ca-callact, .ca-callact-cancel', card()).every(function (b) { return cut(b, card()) === 0; }));

@@ -32,7 +32,7 @@
     var talk = { with: 'queue', name: 'Your queue', bot: false, face: null };
     Object.assign(plan, talk);
     Object.assign(call, talk, {
-      queue: { at: 'pr', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], opened: 0, acts: [act('a1', 'Tell Invoice totals: Yes, round them per line and say so in the notes', 1500), act('a2', 'Merge #409, Retry webhooks once', 5000)] },
+      queue: { at: 'pr', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], opened: 0, open: null, acts: [act('a1', 'Tell Invoice totals: Yes, round them per line and say so in the notes', 1500), act('a2', 'Merge #409, Retry webhooks once', 5000)] },
       lines: [
         { mine: false, text: 'Retry webhooks once is ready to merge: it’s approved and its checks pass.', saying: false },
         { mine: true, text: 'Merge it', saying: false },

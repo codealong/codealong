@@ -2237,9 +2237,10 @@ acts: Array<CallAct>,
  */
 asked: Array<string>, 
 /**
- * How many times you've asked to see the one it's on: a phone opens its page as this goes up.
+ * How many times you've asked to see one, and which the last was, by its row's key: a phone opens
+ * its page as the count goes up.
  */
-opened: number, };
+opened: number, open: string | null, };
 
 export type CallQueueAsk = { call: string, cancel: string | null, now: string | null, show: string | null, };
 

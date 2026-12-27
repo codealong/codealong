@@ -598,6 +598,10 @@ struct Call {
     change: u64,
     /// Where it is, for a talk with everything that waits on you.
     queue: Option<queue::Talking>,
+    /// The change the device it's made from has it as of, and the one what it's about to do last changed
+    /// at (`there`).
+    seen: u64,
+    acts_at: u64,
 }
 
 impl Call {
@@ -606,6 +610,12 @@ impl Call {
         if let Some(q) = self.queue.as_mut().filter(|_| self.talk.mine_at == now) {
             q.desk.speaks(now);
         }
+    }
+
+    /// Whether where it's made from has what it's about to do on screen to stop: a window here is told at
+    /// once, and a device once it has asked how the call stands since, as it does all along.
+    fn there(&self, now: i64) -> bool {
+        self.by == By::Window || self.seen >= self.acts_at && now - self.alive_at < HELD.as_millis() as i64 + 5_000
     }
 
     /// Whether it has been too long since where it's made from said it's there, and what to say of it.
@@ -679,6 +689,10 @@ fn with_call<R>(id: &str, f: impl FnOnce(&mut Call) -> R) -> Option<R> {
         let now = call.now();
         let changed = now != was;
         call.change += changed as u64;
+        let acts = |n: &Now| n.queue.as_ref().map(|q| q.acts.iter().map(|a| a.id.clone()).collect::<Vec<_>>());
+        if acts(&now) != acts(&was) {
+            call.acts_at = call.change;
+        }
         (out, call.by, changed.then_some(now))
     };
     if let Some(now) = now {
@@ -697,7 +711,7 @@ pub fn standing(id: &str, seen: u64, held: Duration) -> Option<Stands> {
         let Some(call) = state.as_mut().filter(|c| c.id == id) else {
             return ended().clone().filter(|now| now.id == id).map(|call| Stands { change: seen + 1, call, now: util::now_ms() });
         };
-        call.alive_at = util::now_ms();
+        (call.alive_at, call.seen) = (util::now_ms(), call.seen.max(seen));
         let left = until.saturating_duration_since(Instant::now());
         if call.change != seen || left.is_zero() {
             return Some(Stands { change: call.change, call: call.now(), now: util::now_ms() });
@@ -739,7 +753,7 @@ fn dial_and_connect(
         }
         // What they said last was said before this, and isn't read out.
         let talk = Talk { said_at: now, reply: Some(before), ..Talk::default() };
-        *state = Some(Call { id: id.clone(), by, plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now, change: 1, queue: queue::of(&plan.with).map(queue::Talking::new) });
+        *state = Some(Call { id: id.clone(), by, plan: plan.clone(), started_at: now, line: None, talk, briefed: false, alive_at: now, change: 1, queue: queue::of(&plan.with).map(queue::Talking::new), seen: 0, acts_at: 0 });
     }
     let on = {
         let id = id.clone();
@@ -1337,8 +1351,19 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_phone_is_there_once_it_has_asked_since_and_while_it_goes_on_asking() {
+        let mut call = from_a_phone("p2");
+        assert!(call.there(NOW));
+        (call.change, call.acts_at) = (5, 5);
+        assert!(!call.there(NOW), "it hasn't heard of what's about to be done");
+        call.seen = 5;
+        assert!(call.there(NOW + 12_000) && !call.there(NOW + 20_000), "nor can it stop it once it has gone quiet");
+        assert!(Call { by: By::Window, seen: 0, ..call }.there(NOW + 60_000));
+    }
+
     pub(super) fn from_a_phone(id: &str) -> Call {
-        Call { id: id.into(), by: By::Device, plan: Plan::default(), started_at: NOW, line: None, talk: Talk::default(), briefed: false, alive_at: NOW, change: 1, queue: None }
+        Call { id: id.into(), by: By::Device, plan: Plan::default(), started_at: NOW, line: None, talk: Talk::default(), briefed: false, alive_at: NOW, change: 1, queue: None, seen: 0, acts_at: 0 }
     }
 
     #[test]

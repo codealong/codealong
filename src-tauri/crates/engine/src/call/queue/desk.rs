@@ -5,9 +5,11 @@
 //! What you say does a thing in one of two ways. What's easily undone, or does nothing to anyone,
 //! is done at once: going on, a snooze. What isn't (a reply, a command let run, an approval, a
 //! merge) is an `Act`: said back and shown on screen with the time you have to stop it, and done
-//! once that runs out (asked 2026-12-27: approvals and merges by voice, each with a timer and a way
+//! once that runs out, one after another, so that the lock screen of a phone or a watch has each to stop (asked 2026-12-27: approvals and merges by voice, each with a timer and a way
 //! to cancel it on screen). Its time stands still while you speak and until what you said is worked
 //! out, so that a "wait, cancel that" is never overtaken by what it's about.
+
+use std::collections::HashMap;
 
 use codealong_peer::calls::{CallAct, CallQueue};
 
@@ -304,8 +306,11 @@ pub struct Desk {
     spoke_at: i64,
     working_out: bool,
     left: u32,
-    /// How many times you've asked to see one.
+    /// How many times you've asked to see one, and which last, by key.
     opened: u32,
+    open: Option<String>,
+    /// The commit each PR stood at as you were last told of it, by its row's key.
+    told: HashMap<String, Option<String>>,
     /// You've said that's all, with something still on its way: it ends once that's done or stopped.
     ending: bool,
 }
@@ -350,6 +355,14 @@ impl Desk {
         }
     }
 
+    /// It comes to `item`, which is told of as it stands now.
+    fn show(&mut self, said: &str, item: Item) -> Do {
+        if let Some(pr) = &item.pr {
+            self.told.insert(item.key.clone(), pr.head.clone());
+        }
+        Do::Show { said: said.to_string(), item }
+    }
+
     fn go(&mut self, item: Item) {
         if let Some(was) = self.on.replace(item.clone()).filter(|was| was.key != item.key) {
             self.before.retain(|b| b.key != was.key);
@@ -364,7 +377,7 @@ impl Desk {
         let here = self.on.as_ref().map(|i| i.key.clone());
         if let Some(next) = self.ahead(items).into_iter().find(|i| Some(&i.key) != here.as_ref()).cloned() {
             self.go(next.clone());
-            return Do::Show { said: said.to_string(), item: next };
+            return self.show(said, next);
         }
         if let Some(was) = self.on.take() {
             self.before.push(was);
@@ -399,24 +412,24 @@ impl Desk {
             Intent::Back => out.push(match self.before.pop() {
                 Some(item) => {
                     self.on = Some(item.clone());
-                    Do::Show { said: String::new(), item }
+                    self.show("", item)
                 }
                 None => Do::Say("There's nothing before this one.".into()),
             }),
             Intent::Again => out.push(match self.on.clone() {
-                Some(item) => Do::Show { said: String::new(), item },
+                Some(item) => self.show("", item),
                 None => self.on_to_next("", items),
             }),
             Intent::Go(item) => {
                 self.go(item.clone());
-                out.push(Do::Show { said: String::new(), item });
+                out.push(self.show("", item));
             }
             Intent::Do { what, on } => out.extend(self.act(what, on, items, now)),
             Intent::Ask { on, words } => out.push(Do::Ask { on, words }),
             Intent::Wider(words) => out.push(Do::Wider(words)),
             Intent::Open(item) => {
                 self.go(item.clone());
-                self.opened += 1;
+                (self.opened, self.open) = (self.opened + 1, Some(item.key.clone()));
                 out.push(Do::Open(item));
             }
             Intent::Cancel => {
@@ -440,7 +453,13 @@ impl Desk {
     }
 
     fn act(&mut self, what: What, on: Vec<Item>, items: &[Item], now: i64) -> Vec<Do> {
-        let on: Vec<Item> = on.into_iter().filter(|i| what.fits(i)).collect();
+        let mut on: Vec<Item> = on.into_iter().filter(|i| what.fits(i)).collect();
+        // A PR as you were told of it, whatever has been read of it since (`Pr::head`).
+        for (key, pr) in on.iter_mut().filter_map(|i| Some((&i.key, i.pr.as_mut()?))) {
+            if let Some(head) = self.told.get(key) {
+                pr.head = head.clone();
+            }
+        }
         if on.is_empty() {
             return vec![Do::Say(match what {
                 What::Merge => "That one isn't ready to merge.".into(),
@@ -457,7 +476,7 @@ impl Desk {
             // What to say of it, and going on, is `did`'s: it can fail.
             return vec![Do::Run(act)];
         }
-        let said = format!("{}. Say cancel to stop it.", act.what.doing(&said_of(&act.on), act.on.iter().any(|i| i.kept)).trim_end_matches('.'));
+        let said = format!("{}. Say cancel to stop it.", act.what.doing(&said_of(&act.on), act.on.iter().any(|i| i.kept || i.device.is_some())).trim_end_matches('.'));
         let goes_on = here && act.went_on();
         // What it's done to is dealt with, unless it doesn't go (`failed`) or you stop it.
         if act.went_on() {
@@ -492,53 +511,66 @@ impl Desk {
         }
     }
 
-    /// The acts whose time has run out, taken off, once you're not speaking; the rest go on counting. One
-    /// that's new begins to here, once it's been shown and said: working out what you said, and saying it
-    /// back, take none of its time.
-    pub fn due(&mut self, now: i64) -> Vec<Act> {
-        if self.working_out || now - self.spoke_at < SPEAKING_MS {
+    /// The acts whose time has run out, taken off, once you're not speaking; the first of the rest goes on
+    /// counting, and each after it once that's gone. One that's new begins to here, once it's been shown
+    /// and said: working out what you said, and saying it back, take none of its time. None count while
+    /// where you'd stop them isn't `there`: a phone that hasn't heard of them yet, or has gone quiet.
+    pub fn due(&mut self, now: i64, there: bool) -> Vec<Act> {
+        if !there {
+            self.hold(now);
+        }
+        if !there || self.working_out || now - self.spoke_at < SPEAKING_MS {
             return Vec::new();
         }
-        for act in self.acts.iter_mut().filter(|a| a.held) {
+        if let Some(act) = self.acts.first_mut().filter(|a| a.held) {
             (act.left_ms, act.at, act.held) = (act.left_ms.max(AFTER_MS), now, false);
         }
-        let (due, wait) = std::mem::take(&mut self.acts).into_iter().partition(|a| a.now || a.left(now) + SETTLE_MS <= 0);
+        let (due, wait) = std::mem::take(&mut self.acts).into_iter().partition(|a| a.now || !a.held && a.left(now) + SETTLE_MS <= 0);
         self.acts = wait;
         due
     }
 
-    /// An act was done: `said`, and on from what it was done to where the talk stayed on it.
-    pub fn did(&mut self, act: &Act, said: &str, items: &[Item]) -> Option<Do> {
+    /// What came of an act: `said` of what it was done to, and those of them it couldn't be, each with
+    /// why, which wait on you again. What to say, and on from what it was done to where the talk stayed on
+    /// it.
+    pub fn came(&mut self, act: &Act, said: &str, wrong: &[(Item, String)], items: &[Item]) -> Option<Do> {
+        let failed = |i: &Item| wrong.iter().any(|(w, _)| w.key == i.key);
+        let (not, done): (Vec<Item>, Vec<Item>) = act.on.iter().cloned().partition(failed);
         if act.went_on() {
-            return None;
+            self.back_in_line(&not);
+        } else {
+            for item in &done {
+                self.pass(item, true);
+            }
         }
-        for item in &act.on {
-            self.pass(item, true);
-        }
-        let here = self.on.as_ref().is_some_and(|i| act.on.iter().any(|o| o.key == i.key));
-        let out = if here && !self.ending { self.on_to_next(said, items) } else { Do::Say(said.to_string()) };
+        let why = |w: &str| w.trim_end_matches('.').to_string();
+        let say = match wrong {
+            [] => said.to_string(),
+            [(item, w)] if act.on.len() == 1 => sentence(format!("{} didn't go through: {}. It's still in your queue.", item.said(), why(w))),
+            _ => format!("{} of {} didn't go through, and {} still in your queue: {}.", wrong.len(), act.on.len(), if wrong.len() == 1 { "is" } else { "are" }, wrong.iter().map(|(i, w)| format!("{}, {}", i.said(), why(w))).collect::<Vec<_>>().join("; ")),
+        };
+        let here = self.on.as_ref().is_some_and(|i| done.iter().any(|o| o.key == i.key));
+        let out = match act.went_on() {
+            true => (!wrong.is_empty()).then_some(Do::Say(say)),
+            false if here && !self.ending => Some(self.on_to_next(&say, items)),
+            false => Some(Do::Say(say)),
+        };
         self.sees(items);
-        Some(out)
+        out
     }
 
-    /// It couldn't be: what it was to be done to waits again.
-    pub fn failed(&mut self, act: &Act, why: &str) -> Do {
-        self.back_in_line(act);
-        Do::Say(sentence(format!("{} didn't go through: {}. It's still in your queue.", said_of(&act.on), why.trim_end_matches('.'))))
-    }
-
-    fn back_in_line(&mut self, act: &Act) {
-        if act.went_on() {
-            self.dealt = self.dealt.saturating_sub(act.on.len() as u32);
-            self.past.retain(|(key, _)| !act.on.iter().any(|i| i.key == *key));
-        }
+    fn back_in_line(&mut self, on: &[Item]) {
+        self.dealt = self.dealt.saturating_sub(on.len() as u32);
+        self.past.retain(|(key, _)| !on.iter().any(|i| i.key == *key));
     }
 
     /// Cancel, on screen or said: what to say of it, and nothing for one that's gone already.
     pub fn cancel(&mut self, id: &str) -> Option<Do> {
         let at = self.acts.iter().position(|a| a.id == id)?;
         let act = self.acts.remove(at);
-        self.back_in_line(&act);
+        if act.went_on() {
+            self.back_in_line(&act.on);
+        }
         Some(Do::Say(stopped(&act)))
     }
 
@@ -582,6 +614,7 @@ impl Desk {
             acts: self.acts.iter().map(Act::shown).collect(),
             asked,
             opened: self.opened,
+            open: self.open.clone(),
         }
     }
 }
@@ -628,6 +661,11 @@ mod tests {
         d
     }
 
+    /// None of what an act was about could be done to.
+    fn gone(act: &Act) -> Vec<(Item, String)> {
+        act.on.iter().map(|i| (i.clone(), "it's gone.".to_string())).collect()
+    }
+
     fn on_one(what: What, key: &str) -> Intent {
         Intent::Do { what, on: vec![queue().into_iter().find(|i| i.key == key).unwrap()] }
     }
@@ -663,8 +701,9 @@ mod tests {
         d.take(Intent::Open(items[2].clone()), &items, NOW);
         d.take(Intent::Open(items[2].clone()), &items, NOW);
         assert_eq!(opened(&d), ("hooks".into(), 2), "asked again, it's opened again");
+        // Gone on from before a phone has asked, it's still that one that's opened.
         d.take(Intent::Next, &items, NOW);
-        assert_eq!(d.shown(vec![]).opened, 2);
+        assert_eq!((d.shown(vec![]).opened, d.shown(vec![]).open.as_deref()), (2, Some("hooks")));
     }
 
     #[test]
@@ -673,10 +712,86 @@ mod tests {
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
         assert!(d.shown(vec![]).acts[0].held);
         let late = NOW + 60_000;
-        assert_eq!(d.due(late), []);
+        assert_eq!(d.due(late, true), []);
         assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms, d.shown(vec![]).acts[0].at), (false, REPLY_MS, late));
-        assert_eq!(d.due(late + REPLY_MS), []);
-        assert_eq!(d.due(late + REPLY_MS + SETTLE_MS).len(), 1);
+        assert_eq!(d.due(late + REPLY_MS, true), []);
+        assert_eq!(d.due(late + REPLY_MS + SETTLE_MS, true).len(), 1);
+    }
+
+    #[test]
+    fn each_has_a_whole_time_of_its_own_one_after_another() {
+        let (mut d, items) = (on("retry"), queue());
+        d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
+        d.take(on_one(What::Reply("No".into()), "export"), &items, NOW);
+        assert_eq!(d.due(NOW, true), []);
+        assert_eq!(d.shown(vec![]).acts.iter().map(|a| a.held).collect::<Vec<_>>(), [false, true]);
+        let first = NOW + REPLY_MS + SETTLE_MS;
+        assert_eq!(d.due(first, true).iter().map(|a| a.on[0].key.as_str()).collect::<Vec<_>>(), ["retry"]);
+        assert_eq!(d.due(first, true), []);
+        assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms), (false, REPLY_MS));
+        // Pressed, the later goes before its turn.
+        d.take(on_one(What::Reply("Go".into()), "retry"), &items, first);
+        let last = d.shown(vec![]).acts[1].id.clone();
+        assert!(d.hurry(&last));
+        assert_eq!(d.due(first + 1, true).len(), 1);
+    }
+
+    #[test]
+    fn no_time_goes_by_while_a_phone_cant_stop_it() {
+        let (mut d, items) = (on("hooks"), queue());
+        d.take(on_one(What::Merge, "hooks"), &items, NOW);
+        // The phone hasn't asked how it stands since.
+        assert_eq!((d.due(NOW, false), d.due(NOW + 40_000, false)), (vec![], vec![]));
+        assert_eq!(d.due(NOW + 50_000, true), []);
+        assert_eq!(d.shown(vec![]).acts[0].left_ms, LASTING_MS);
+        // It has gone quiet partway: what was left stands still, and there's a moment once it's back.
+        assert_eq!(d.due(NOW + 57_000, false), []);
+        assert_eq!((d.shown(vec![]).acts[0].held, d.shown(vec![]).acts[0].left_ms), (true, 1_000));
+        assert_eq!(d.due(NOW + 90_000, true), []);
+        assert_eq!(d.due(NOW + 90_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
+    }
+
+    #[test]
+    fn a_pr_is_dealt_with_as_you_were_told_of_it_not_as_its_read_since() {
+        let (mut d, items) = (on("hooks"), queue());
+        let mut later = queue();
+        for item in later.iter_mut() {
+            if let Some(pr) = &mut item.pr {
+                pr.head = Some("3c4d".into());
+            }
+        }
+        // Commits came after it was read out, and before you said to merge it.
+        d.sees(&later);
+        let head = |d: &Desk| d.acts().last().unwrap().on[0].pr.as_ref().unwrap().head.clone();
+        d.take(Intent::Do { what: What::Merge, on: vec![later[2].clone()] }, &later, NOW);
+        assert_eq!(head(&d).as_deref(), Some("1a2b"));
+        // Hearing it again, it's what's there now.
+        d.take(Intent::Again, &later, NOW);
+        d.take(Intent::Do { what: What::Merge, on: vec![later[2].clone()] }, &later, NOW);
+        assert_eq!(head(&d).as_deref(), Some("3c4d"));
+        let _ = items;
+    }
+
+    #[test]
+    fn a_command_on_another_machine_is_on_its_button_and_isnt_said() {
+        let mut items = queue();
+        items[0].device = Some("Studio".into());
+        let mut d = Desk::default();
+        d.take(Intent::Go(items[0].clone()), &items, NOW);
+        let allow = What::Allow { id: "c1".into(), call: "npm publish".into() };
+        assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting retry work run what it waits to. Say cancel to stop it.");
+        assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
+    }
+
+    #[test]
+    fn of_several_only_those_it_couldnt_be_done_to_wait_again() {
+        let (mut d, items) = (on("tiles"), queue());
+        d.take(Intent::Do { what: What::Reply("Rebase".into()), on: vec![items[0].clone(), items[3].clone()] }, &items, NOW);
+        assert_eq!((d.due(NOW, true), d.shown(vec![]).left), (vec![], 2));
+        let act = d.due(NOW + REPLY_MS + EACH_MS + SETTLE_MS, true).remove(0);
+        let out = d.came(&act, "", &[(items[3].clone(), "it waits at a prompt.".into())], &items).unwrap();
+        assert_eq!(out, Do::Say("1 of 2 didn't go through, and is still in your queue: export work, it waits at a prompt.".into()));
+        assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (3, 1), "counted again at once, as it can be the last thing said");
     }
 
     #[test]
@@ -685,9 +800,9 @@ mod tests {
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "I'll finish once that's done. Say cancel to stop it.");
         assert_eq!((d.over(), d.undone().unwrap()), (false, "“Merge #403, hooks work” wasn’t done".to_string()));
-        assert_eq!(d.due(NOW), []);
-        let due = d.due(NOW + LASTING_MS + SETTLE_MS);
-        assert_eq!(d.did(&due[0], "Merged.", &items), Some(Do::Say("Merged.".into())), "and goes to no other");
+        assert_eq!(d.due(NOW, true), []);
+        let due = d.due(NOW + LASTING_MS + SETTLE_MS, true);
+        assert_eq!(d.came(&due[0], "Merged.", &[], &items), Some(Do::Say("Merged.".into())), "and goes to no other");
         assert!(d.over() && d.undone().is_none());
         // Stopped, it's over as well; going on, it isn't.
         let mut d = on("hooks");
@@ -708,10 +823,10 @@ mod tests {
         let allow = What::Allow { id: "c1".into(), call: "npm publish".into() };
         assert_eq!(said(&d.take(Intent::Do { what: allow, on: vec![items[0].clone()] }, &items, NOW)), "Letting that one run what it waits to. Say cancel to stop it.");
         assert_eq!(d.shown(vec![]).acts[0].label, "Let retry work run npm publish");
-        assert_eq!(d.due(NOW), []);
-        let act = d.due(NOW + LASTING_MS + SETTLE_MS).remove(0);
+        assert_eq!(d.due(NOW, true), []);
+        let act = d.due(NOW + LASTING_MS + SETTLE_MS, true).remove(0);
         assert_eq!(act.what.done(&said_of(&act.on)), "That one is running it.");
-        assert_eq!(d.failed(&act, "it's gone"), Do::Say("That one didn't go through: it's gone. It's still in your queue.".into()));
+        assert_eq!(d.came(&act, "", &gone(&act), &items).unwrap(), Do::Say("That one didn't go through: it's gone. It's still in your queue.".into()));
     }
 
     #[test]
@@ -727,10 +842,10 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         let out = d.take(on_one(What::Reply("Thirty seconds".into()), "retry"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec!["tiles"], "Telling retry work: Thirty seconds. Say cancel to stop it.".to_string()));
-        assert_eq!(d.due(NOW), []);
-        assert_eq!((d.due(NOW + REPLY_MS), d.shown(vec![]).acts.len()), (vec![], 1), "not before it's sure you aren't speaking");
-        let due = d.due(NOW + REPLY_MS + SETTLE_MS);
-        assert_eq!((due.len(), due[0].on[0].key.as_str(), d.did(&due[0], "", &items)), (1, "retry", None), "it has gone on already");
+        assert_eq!(d.due(NOW, true), []);
+        assert_eq!((d.due(NOW + REPLY_MS, true), d.shown(vec![]).acts.len()), (vec![], 1), "not before it's sure you aren't speaking");
+        let due = d.due(NOW + REPLY_MS + SETTLE_MS, true);
+        assert_eq!((due.len(), due[0].on[0].key.as_str(), d.came(&due[0], "", &[], &items)), (1, "retry", None), "it has gone on already");
         assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (3, 1));
     }
 
@@ -740,9 +855,9 @@ mod tests {
         let out = d.take(on_one(What::Merge, "hooks"), &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec![], "Merging #403, hooks work. Say cancel to stop it.".to_string()));
         assert_eq!(d.shown(vec![]).acts[0].label, "Merge #403, hooks work");
-        assert_eq!((d.due(NOW), d.due(NOW + REPLY_MS + SETTLE_MS)), (vec![], vec![]));
-        let due = d.due(NOW + LASTING_MS + SETTLE_MS);
-        let out = d.did(&due[0], &due[0].what.done("#403, hooks work"), &items).unwrap();
+        assert_eq!((d.due(NOW, true), d.due(NOW + REPLY_MS + SETTLE_MS, true)), (vec![], vec![]));
+        let due = d.due(NOW + LASTING_MS + SETTLE_MS, true);
+        let out = d.came(&due[0], &due[0].what.done("#403, hooks work"), &[], &items).unwrap();
         assert_eq!(out, Do::Show { said: "Merged #403, hooks work.".into(), item: items[0].clone() });
     }
 
@@ -750,27 +865,27 @@ mod tests {
     fn nothing_is_done_while_you_speak_nor_until_what_you_said_is_known() {
         let (mut d, items) = (on("hooks"), queue());
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
-        assert_eq!(d.due(NOW), []);
+        assert_eq!(d.due(NOW, true), []);
         // Your first word is written as its time runs out, a second and more after you began.
         let end = NOW + LASTING_MS;
         d.speaks(end + SETTLE_MS - 100);
         assert!(d.shown(vec![]).acts[0].held);
-        assert_eq!(d.due(end + SETTLE_MS + 500), []);
+        assert_eq!(d.due(end + SETTLE_MS + 500, true), []);
         // It's being worked out for as long as that takes.
         d.works_out(true, end + 3_000);
-        assert_eq!(d.due(end + 60_000), []);
+        assert_eq!(d.due(end + 60_000, true), []);
         assert_eq!(said(&d.take(Intent::Cancel, &items, end + 60_000)), "Cancelled. #403, hooks work isn't merged.");
         d.works_out(false, end + 60_000);
-        assert_eq!(d.due(end + 120_000), []);
+        assert_eq!(d.due(end + 120_000, true), []);
         // Said of something else, it goes on, with a moment to stop it still.
         d.take(on_one(What::Merge, "hooks"), &items, NOW);
-        assert_eq!(d.due(NOW), []);
+        assert_eq!(d.due(NOW, true), []);
         d.speaks(end);
         d.works_out(true, end + 1_000);
         d.works_out(false, end + 2_000);
-        assert_eq!(d.due(end + 2_000), []);
+        assert_eq!(d.due(end + 2_000, true), []);
         assert!(!d.shown(vec![]).acts[0].held);
-        assert_eq!(d.due(end + 2_000 + AFTER_MS + SETTLE_MS).len(), 1);
+        assert_eq!(d.due(end + 2_000 + AFTER_MS + SETTLE_MS, true).len(), 1);
     }
 
     #[test]
@@ -795,10 +910,9 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
         d.take(Intent::Now, &items, NOW);
-        let due = d.due(NOW + 1);
+        let due = d.due(NOW + 1, true);
         assert_eq!(due.len(), 1);
-        assert_eq!(d.failed(&due[0], "Its terminal is gone."), Do::Say("retry work didn't go through: Its terminal is gone. It's still in your queue.".into()));
-        d.sees(&items);
+        assert_eq!(d.came(&due[0], "", &gone(&due[0]), &items).unwrap(), Do::Say("retry work didn't go through: it's gone. It's still in your queue.".into()));
         assert_eq!((d.shown(vec![]).left, d.shown(vec![]).dealt), (4, 0));
     }
 
@@ -809,9 +923,9 @@ mod tests {
         let out = d.take(on_one(snooze(), "tiles"), &items, NOW);
         let [Do::Run(act)] = out.as_slice() else { panic!("{out:?}") };
         // It's said to be done, and gone on from, only once it is.
-        assert_eq!(d.failed(act, "it's gone"), Do::Say("#402, tiles work didn't go through: it's gone. It's still in your queue.".into()));
+        assert_eq!(d.came(act, "", &gone(act), &items).unwrap(), Do::Say("#402, tiles work didn't go through: it's gone. It's still in your queue.".into()));
         assert_eq!((d.shown(vec![]).at.as_deref(), d.shown(vec![]).dealt), (Some("tiles"), 0));
-        let out = [d.did(act, &act.what.done(&said_of(&act.on)), &items).unwrap()];
+        let out = [d.came(act, &act.what.done(&said_of(&act.on)), &[], &items).unwrap()];
         assert_eq!((shows(&out), said(&out)), (vec!["retry"], "Snoozed until Monday 9 AM.".to_string()));
         let out = d.take(Intent::Do { what: snooze(), on: vec![items[0].clone(), items[2].clone()] }, &items, NOW);
         assert_eq!((shows(&out), said(&out)), (vec!["export"], "Snoozing 2 of them until Monday 9 AM. Say cancel to stop it.".to_string()));
@@ -835,8 +949,8 @@ mod tests {
         let (mut d, items) = (on("retry"), queue());
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "4 wait on you.");
         d.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
-        d.due(NOW);
-        assert_eq!(d.due(NOW + REPLY_MS + SETTLE_MS).len(), 1);
+        d.due(NOW, true);
+        assert_eq!(d.due(NOW + REPLY_MS + SETTLE_MS, true).len(), 1);
         assert_eq!(said(&d.take(Intent::End, &items, NOW)), "You dealt with 1 thing, and 3 still wait on you.");
         d.sees(&[]);
         assert_eq!(d.summary(), "You dealt with 1 thing, and nothing else waits.");

@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use super::desk::{Act, Intent, Item, Kind, What};
 use crate::autosnooze;
 use crate::jev;
+use crate::snoozewhen;
 use crate::schedules::rule::Zone;
 
 /// How sure the model has to be of what to do, and of what can't be taken back.
@@ -31,7 +32,7 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// The call it waits on you to allow.
     fn call(&self) -> Option<&Pending> {
-        self.pending.filter(|p| p.questions.is_empty() && p.cannot.is_none() && !p.no_once)
+        self.pending.filter(|p| is_call(p))
     }
 
     /// The one question it waits on you to answer, with choices.
@@ -112,6 +113,17 @@ pub fn command(words: &str, c: &Context) -> Option<Intent> {
         }
     }
     None
+}
+
+/// Whether what a session waits on you for is a call that can be let run by voice, once it's been said.
+/// What isn't one is for the screen: a plan, a message to let in, or something let across a boundary or
+/// to another account, of which a "yes" can last.
+pub fn is_call(p: &Pending) -> bool {
+    p.questions.is_empty() && p.cannot.is_none() && !p.no_once && !for_the_screen(p)
+}
+
+fn for_the_screen(p: &Pending) -> bool {
+    p.plan || p.message || p.wake.is_some() || p.read.is_some() || p.leaves.is_some() || p.move_to.is_some() || p.link.is_some()
 }
 
 /// What a session waits to run, short: its call's own line.
@@ -228,7 +240,8 @@ fn until(id: &str, now: i64, zone: &dyn Zone) -> (i64, String) {
         "hour" => (now + HOUR, "an hour from now".into()),
         "hours" => (now + 3 * HOUR, "three hours from now".into()),
         "evening" => autosnooze::this_evening(now, zone).map_or_else(|| (now + 3 * HOUR, "three hours from now".into()), |at| (at, "5 PM".into())),
-        "monday" => (autosnooze::next_monday(now, zone), "Monday at 9".into()),
+        // The coming one, as it's said, which on a Sunday is tomorrow.
+        "monday" => (snoozewhen::until("mon", now, zone).unwrap_or(now + 7 * 24 * HOUR), "Monday at 9".into()),
         _ => (autosnooze::next_morning(now, zone), "tomorrow at 9".into()),
     }
 }
@@ -286,6 +299,10 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
                 let option = id.strip_prefix('c')?.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?)).filter(|_| sure >= VERY_SURE)?;
                 Some(What::Pick { id: p.id.clone(), question: q.question.clone(), label: option.label.clone() })
             });
+            // Neither an answer to what's asked on screen nor a no to it.
+            if here && c.pending.is_some_and(|p| for_the_screen(p) && !p.plan) {
+                return Intent::Open(on);
+            }
             let what = picked.unwrap_or_else(|| match c.pending.filter(|p| here && p.cannot.is_none()) {
                 // At a prompt, what you say instead turns it down, as typing there does.
                 Some(p) => What::Deny { id: p.id.clone(), words: Some(addressed(words)) },
@@ -449,6 +466,44 @@ mod tests {
         }
         let Intent::Do { what: What::Reply(words), on } = read(&answer("tell", 0.95, "p2", &[]), "Tell them to rebase", &c, NOW, &Local) else { panic!() };
         assert_eq!((words.as_str(), on.len()), ("Rebase", 2), "several are told the same");
+    }
+
+    #[test]
+    fn what_lets_something_across_a_boundary_isnt_a_command_to_say_yes_to() {
+        let all = items();
+        let crossing = || codealong_peer::api::Crossing::default();
+        let label = |l: &str| Pending { id: "c1".into(), label: l.into(), ..Default::default() };
+        let on_screen = [
+            Pending { read: Some(crossing()), ..label("Read “Tile review” · kept in Atlas") },
+            Pending { leaves: Some(crossing()), ..label("Send to “Tile review” · leaves Atlas") },
+            Pending { move_to: Some(Default::default()), ..label("Move to codex · skips permission prompts") },
+            Pending { message: true, ..label("A message") },
+            Pending { link: Some("https://example.com".into()), ..label("Sign in") },
+        ];
+        for p in &on_screen {
+            let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(p) };
+            assert!(["Yes", "Let it", "No"].iter().all(|w| command(w, &c).is_none()), "{}", p.label);
+            assert_eq!(read(&answer("allow", 0.95, "this", &[]), "Yes, let it", &c, NOW, &Local), Intent::Go(all[0].clone()));
+            // Something said to its agent doesn't turn it down either.
+            assert_eq!(read(&answer("tell", 0.95, "this", &[]), "Use staging", &c, NOW, &Local), Intent::Open(all[0].clone()));
+        }
+        // A plan takes what you'd have changed of it, as typing that there does.
+        let plan = Pending { plan: true, ..label("Plan") };
+        let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&plan) };
+        assert_eq!(command("Yes", &c), None);
+        assert!(matches!(read(&answer("tell", 0.95, "this", &[]), "Use staging", &c, NOW, &Local), Intent::Do { what: What::Deny { words: Some(_), .. }, .. }));
+    }
+
+    #[test]
+    fn until_monday_is_the_coming_one() {
+        use crate::schedules::rule::tests::{ms, Fake};
+        let zone = Fake { offset_hours: -7, summer: None };
+        // Sunday, 2026-11-01, 3 PM there; and the Thursday before.
+        for now in [ms(&zone, 2026, 11, 1, 15, 0), ms(&zone, 2026, 10, 29, 15, 0)] {
+            assert_eq!(until("monday", now, &zone), (ms(&zone, 2026, 11, 2, 9, 0), "Monday at 9".to_string()));
+        }
+        // On a Monday, it's the next.
+        assert_eq!(until("monday", ms(&zone, 2026, 11, 2, 15, 0), &zone).0, ms(&zone, 2026, 11, 9, 9, 0));
     }
 
     #[test]
