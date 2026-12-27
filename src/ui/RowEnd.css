@@ -57,6 +57,11 @@
   align-items: center;
   gap: var(--space-1);
 }
+/* Their own tooltips would stand in for the one that says how the bot came to have the PR. */
+.ca-rowend-bot > .ca-emblem,
+.ca-botchip > .ca-emblem {
+  pointer-events: none;
+}
 /* Two columns down the list, each keeping its room when a row has nothing in it. */
 .ca-rowend-bot,
 .ca-rowend-place {

@@ -241,8 +241,9 @@ pub struct Board {
     /// says.
     #[serde(default)]
     pub pr_stopped: std::collections::BTreeMap<String, crate::nudges::Stopped>,
-    /// The bot each open PR is with, by the PR's key as the board has it: the one that asks you
-    /// about it (engine bots/owner.rs). None for a PR that's no bot's.
+    /// The bot each PR is with, by the PR's key as the board has it: the one that asks you about it
+    /// (engine bots/owner.rs). None for a PR that's no bot's, as a merged one is unless it's handed
+    /// over still.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub pr_bots: std::collections::BTreeMap<String, crate::bots::PrBot>,
