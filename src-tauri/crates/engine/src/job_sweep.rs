@@ -18,6 +18,7 @@
 //!   clone or a worktree it made beside its other scratch files. A clean clone of what's on a
 //!   remote goes with them;
 //! - while the worktree it holds is there: that goes first, and takes the record with it;
+//! - while its harness wouldn't let it go (`Finished::held`), which it's asked at the next look;
 //! - for its days, counted from when its record last changed, while its session is Done
 //!   (board/done.rs) or isn't listed: one you archived, rather than marked done, keeps nothing, so
 //!   its job goes at the next look (`wait_for`);
@@ -76,6 +77,9 @@ pub struct Finished {
     pub worktree: Option<PathBuf>,
     /// A process still runs it, waiting for its next message, or it's the one this process runs in.
     pub running: bool,
+    /// Why its harness wouldn't let it go as things are, known without asking it. It isn't asked,
+    /// so the job doesn't wait out the day that a refusal costs.
+    pub held: Option<String>,
     /// What drops it, and its scratch files with it.
     pub forget: AccountCommand,
 }
@@ -180,6 +184,9 @@ fn verdict(job: &Finished, session: Option<String>, kept: Option<&Kept>, wait_ms
     let due = job.changed + wait_ms;
     if now < due {
         return Verdict::Until(due);
+    }
+    if let Some(why) = &job.held {
+        return Verdict::Stays(why.clone());
     }
     match kept {
         Some(k) if now < k.at + DAY_MS => Verdict::Stays(k.why.clone()),
@@ -311,6 +318,7 @@ mod tests {
             changed: AT,
             worktree: None,
             running: false,
+            held: None,
             forget: AccountCommand { command: "claude rm 1df9ebbd".into(), env: vec![], unset: vec![] },
         }
     }
@@ -356,6 +364,17 @@ mod tests {
         let on = |now: i64| verdict(&finished("s1"), None, Some(&kept), WAIT, now, &|_| false);
         assert_eq!(on(tried + DAY_MS - 1), Verdict::Stays(kept.why.clone()));
         assert_eq!(on(tried + DAY_MS), Verdict::Goes);
+    }
+
+    /// One its harness wouldn't let go as things are isn't asked for, so it goes at the first look
+    /// after it would, not a day after a refusal.
+    #[test]
+    fn a_job_its_harness_wouldnt_let_go_yet_is_left_for_the_next_look() {
+        let due = AT + WAIT;
+        let held = Finished { held: Some("its service isn't running".into()), ..finished("s1") };
+        assert_eq!(at(&held, due - 1), Verdict::Until(due), "not due in any case");
+        assert_eq!(at(&held, due), Verdict::Stays("its service isn't running".into()));
+        assert_eq!(at(&finished("s1"), due), Verdict::Goes);
     }
 
     #[test]
