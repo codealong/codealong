@@ -167,11 +167,11 @@ export function QuickInput(props: QuickInputProps) {
             type="button"
             className={cx('ca-quick-mic', talking && 'is-on')}
             aria-pressed={talking}
-            aria-label={talking ? 'Stop listening' : 'Talk'}
+            aria-label={talking ? 'Stop listening' : 'Dictate'}
             title={keysIn(
               talking
                 ? 'Listening: click, or let go of the key, and what you said is typed here. With Shift held as you do, it starts a session with it at once.'
-                : `Talk, and what you say is typed here: click, and click again when you’re done${talkKeys ? `, or hold ${talkKeys} from any app` : ''}. With Shift held as you stop, it starts a session with it at once.`,
+                : `Dictate, and what you say is typed here: click, and click again when you’re done${talkKeys ? `, or hold ${talkKeys} from any app` : ''}. With Shift held as you stop, it starts a session with it at once.`,
             )}
             // The keyboard stays in the box, where the words go.
             onMouseDown={(e) => e.preventDefault()}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saidOnCall, saysNothing, settledGone, talkShows, toldIn, type Captions, type WaveColumn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withCalls, withLines, withRole } from './listening';
+import { asCue, askFor, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saidOnCall, saysNothing, settledGone, talkShows, toldIn, type Captions, type WaveColumn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withCalls, withLines, withRole } from './listening';
 import * as fx from './testing/fixtures';
 import type { ListeningGlance, MeetingAhead, TranscriptItem } from './types';
 
@@ -259,7 +259,9 @@ describe('a listening, in words', () => {
   });
 
   it('is asked, until you say otherwise, to talk with you through the microphone', () => {
-    expect(ASK).toMatchObject({ role: 'talk', mic: true, system: false, apps: [] });
+    expect(askFor({ talk: true })).toMatchObject({ role: 'talk', mic: true, system: false, apps: [] });
+    // Listen… is for a meeting, which is everyone.
+    expect(askFor({})).toMatchObject({ role: 'notes', mic: true, system: true });
     expect(ROLES[0].id).toBe('talk');
   });
 

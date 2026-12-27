@@ -340,14 +340,14 @@ describe('sessionMenu', () => {
       voice(false);
       expect(call(session())).toBeUndefined();
       voice(true);
-      expect(call(session())?.label).toBe('Call');
-      expect(labels(sessionMenu(lane(), session(), base))).toContain('Call');
+      expect(call(session())?.label).toBe('Talk');
+      expect(labels(sessionMenu(lane(), session(), base))).toContain('Talk');
       // An archived session is unarchived as the call starts, except a moved-away stub or a bot's.
-      expect(call(session({ archived: true }))?.label).toBe('Call');
+      expect(call(session({ archived: true }))?.label).toBe('Talk');
       expect(call(session({ archived: true, movedTo: 'claude:c:copy' }))).toBeUndefined();
       expect(call(session({ archived: true, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))).toBeUndefined();
       // A bot's stand-in (not archived) is still callable.
-      expect(call(session({ key: 'bot:b-1', archived: false, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))?.label).toBe('Call');
+      expect(call(session({ key: 'bot:b-1', archived: false, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }))?.label).toBe('Talk');
       // One on another Mac is asked for by the name that Mac knows it by, with which Mac it is.
       const asksFor = (s: Session) => {
         vi.mocked(openCall).mockClear();
@@ -371,7 +371,7 @@ describe('sessionMenu', () => {
     const voice = (listenings: Record<string, ListeningGlance>) => noteVoice({ experimental: { boards: false, voice: true }, listenings });
     try {
       voice({});
-      expect(labels(sessionMenu(lane(), session({ archived: true }), base))).toContain('Listen…');
+      expect(labels(sessionMenu(lane(), session({ archived: true }), base))).toEqual(expect.arrayContaining(['Listen…', 'Talk, written replies…']));
       expect(labels(sessionMenu(lane(), session({ archived: true, movedTo: 'claude:c:copy' }), base))).not.toContain('Listen…');
       expect(labels(sessionMenu(lane(), session({ archived: true, bot: { id: 'b-1', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } }), base))).not.toContain('Listen…');
       expect(labels(sessionMenu(lane(), session({ helper: { parent: 'claude:c:boss', report: false } }), base))).not.toContain('Listen…');
@@ -381,6 +381,7 @@ describe('sessionMenu', () => {
       // engine's farear.rs), so its menu stops it.
       voice({ [there.key]: { id: 'l1', startedAt: 1, role: 'notes', mic: true, playback: true, transcript: '', notes: '', cueAt: 0 } as ListeningGlance });
       expect(labels(sessionMenu(remote, there, base))).toContain('Stop listening');
+      expect(labels(sessionMenu(remote, there, base))).not.toContain('Talk, written replies…');
       // Not a teammate's session shown here, whose Mac isn't yours.
       voice({});
       expect(labels(sessionMenu(remote, { ...there, visitor: 'Dana' }, base))).not.toContain('Listen…');

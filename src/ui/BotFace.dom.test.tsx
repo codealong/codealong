@@ -66,7 +66,7 @@ describe('the box of a bot with no session', () => {
             <BotPanel bot={{ ...BOT, id }} session={fx.session({ title: 'Kestrel', bot: { id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
           ),
         );
-        act(() => el.querySelector<HTMLButtonElement>('.ca-botbox button[aria-label="Call"]')!.click());
+        act(() => el.querySelector<HTMLButtonElement>('.ca-botbox button[aria-label="Talk"]')!.click());
         await settle();
         expect(engine.sent('open_call').at(-1)).toEqual({ with: asksFor });
         act(() => root.unmount());

@@ -78,17 +78,17 @@ const TALK_SHORTCUTS: typeof SHORTCUTS = [
   {
     which: 'talk',
     key: 'talk',
-    title: 'Talk to what you’re looking at',
-    name: 'Shortcut held to talk',
-    called: 'the shortcut held to talk',
+    title: 'Dictate into what you’re looking at',
+    name: 'Shortcut held to dictate',
+    called: 'the shortcut held to dictate',
     says: 'Hold it and talk; let go and what you said is typed where your caret is in Codealong: a session’s box, the quick panel, a todo. From another app the quick panel opens to hear it. Nothing is sent until you send it, unless you keep Shift down as you let go there, which starts a session with it at once.',
   },
   {
     which: 'talkorchestrator',
     key: 'talk_orchestrator',
-    title: 'Talk to the bot that keeps watch',
-    name: 'Shortcut held to talk to the bot that keeps watch',
-    called: 'the shortcut held to talk to the bot that keeps watch',
+    title: 'Dictate to the bot that keeps watch',
+    name: 'Shortcut held to dictate to the bot that keeps watch',
+    called: 'the shortcut held to dictate to the bot that keeps watch',
     says: 'Hold it and talk, from any app; let go and what you said is in the box of the bot that keeps watch over All projects (else over a project), with Codealong’s window brought forward on it. Keep Shift down as you let go to send it instead.',
   },
   {
@@ -175,7 +175,7 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
             <CheckBox checked={experimental.voice} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, voice: on } })} />
             <span>Voice</span>
             <small>
-              Talk to a session by holding a key, call one to talk hands free (Call in its menu, or a bot’s), and have a session listen to a meeting: it keeps notes, coaches you as it goes, or files a todo for each thing a customer asks for (Listen now, or Listen… in a session’s menu). Speech is turned into text on this Mac, by macOS 26’s own model, except on a call, where what you say goes to the voice’s provider (OpenAI, on a ChatGPT plan of yours). Codealong keeps no audio. macOS asks before Codealong may use the microphone or hear what the Mac plays.
+              Dictate by holding a key, talk with a session or a bot hands free (Talk in its menu, or the sound wave in its box), and have a session listen to a meeting: it keeps notes, coaches you as it goes, or files a todo for each thing a customer asks for (Listen now, or Listen… in a session’s menu). Speech is turned into text on this Mac, by macOS 26’s own model, except in Talk, where what you say goes to the voice’s provider (OpenAI, on a ChatGPT plan of yours). Codealong keeps no audio. macOS asks before Codealong may use the microphone or hear what the Mac plays.
             </small>
           </label>
           {experimental.voice && (
@@ -186,7 +186,7 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
                 <small>One language at a time, as you talk and in meetings. Its speech model is downloaded by macOS the first time it’s used.</small>
               </label>
               <div className="ca-settings-part">
-                <h4 className="ca-label">Talk</h4>
+                <h4 className="ca-label">Dictate</h4>
                 {TALK_SHORTCUTS.filter((f) => f.which !== 'listen').map(voiceShortcut)}
                 <label className="ca-field ca-settings-check">
                   <CheckBox checked={voice.send_on_release} onChange={(on) => setVoice({ send_on_release: on })} />

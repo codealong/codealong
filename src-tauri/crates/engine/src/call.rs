@@ -91,6 +91,7 @@ pub trait Line: Send + Sync {
 }
 
 /// What another device that asks about a call that isn't on is told.
+/// Phones and other Macs know it by these words, whatever their build, and say it in their own.
 pub const OVER: &str = "That call is over.";
 
 /// A call as the window or device it's made from is told of it.
@@ -394,10 +395,10 @@ fn called_in<'a>(board: &'a Board, archived: &'a crate::archived::ArchivedIndex,
         return Ok((None, None));
     };
     if session.moved_to.is_some() {
-        bail!("{} moved to another session: call that one instead.", send::quoted(&session.title));
+        bail!("{} moved to another session: talk with that one instead.", send::quoted(&session.title));
     }
     if session.bot.is_some() || crate::bots::gone_on_from_in(board, archived, with).is_some() {
-        bail!("{} is an archived session of a bot: call the bot instead.", send::quoted(&session.title));
+        bail!("{} is an archived session of a bot: talk with the bot instead.", send::quoted(&session.title));
     }
     Ok((Some((lane, session)), None))
 }
@@ -422,7 +423,7 @@ fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Opt
     if !cfg.accounts.iter().any(speaks) {
         // Said on the device you call from, which may be another than the one whose accounts these are.
         let with_one: Vec<&str> = crate::harness::all().into_iter().filter(|h| h.speaks()).map(|h| h.harness().word()).collect();
-        bail!("A call needs an account with a voice, and there's none turned on where it runs: add one of {} there, signed in on a plan with voice.", with_one.join(" or "));
+        bail!("Talk needs an account with a voice, and there's none turned on where it runs: add one of {} there, signed in on a plan with voice.", with_one.join(" or "));
     }
     let may = |a: &AccountCfg| speaks(a) && may_hear(cfg, board, a, account, bot);
     if !cfg.accounts.iter().any(may) {
@@ -467,7 +468,7 @@ fn can_call(cfg: &Config, by: By) -> Result<()> {
     listen::turned_on(cfg)?;
     // Its window is WebKit's on macOS; the one on Linux isn't built with WebRTC everywhere.
     if crate::os::current() != crate::os::Os::MacOs {
-        return Err(crate::os::only_on_macos("Calling a session"));
+        return Err(crate::os::only_on_macos("Talking with a session"));
     }
     Ok(())
 }
@@ -729,7 +730,7 @@ fn dial_and_connect(
     if was_archived {
         if state().as_ref().is_none_or(|c| c.id != id) {
             line.hang_up();
-            bail!("The call was ended before it began.");
+            bail!("It ended before it began.");
         }
         if let Err(e) = unarchive(&plan.with) {
             line.hang_up();
@@ -749,7 +750,7 @@ fn dial_and_connect(
     }) else {
         // Hung up while it was being dialed.
         line.hang_up();
-        bail!("The call was ended before it began.");
+        bail!("It ended before it began.");
     };
     Ok(Answered { sdp, call })
 }
@@ -757,8 +758,8 @@ fn dial_and_connect(
 /// Why there can't be another call while one with `name` is on: there's one at a time, here or from here.
 fn already(name: &str) -> String {
     match name {
-        "" => "You're on a call already.".into(),
-        name => format!("You're on a call with {name} already."),
+        "" => "You're talking already.".into(),
+        name => format!("You're talking with {name} already."),
     }
 }
 

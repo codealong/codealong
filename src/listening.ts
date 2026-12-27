@@ -80,19 +80,18 @@ export function useListening(key: string): ListeningGlance | undefined {
 
 /** What a listening session can be asked to make of what it hears, in the dialog's order. */
 export const ROLES: { id: ListenRole; label: string; says: string }[] = [
-  { id: 'talk', label: 'Talk', says: 'You talk with it as you work: what you say goes to it as yours, as if you’d typed it, each time you pause, and it answers and gets on with it. Nothing is kept as a meeting.' },
+  { id: 'talk', label: 'Talk, written replies', says: 'You talk with it as you work: what you say goes to it as yours, as if you’d typed it, each time you pause, and it answers and gets on with it. Nothing is kept as a meeting.' },
   { id: 'notes', label: 'Notes', says: 'Keeps notes as the meeting goes: what’s decided, who took on what, questions left open. Sums it up when it ends.' },
   { id: 'coach', label: 'Coach', says: 'Tells you, a few words at a time, what to ask or come back to. Its latest shows in the notch, by your camera.' },
   { id: 'requests', label: 'Requests', says: 'Files a todo for each thing asked for on a call: a bug, a fix, a feature, with what was said about it.' },
   { id: 'custom', label: 'Your own', says: 'Does what you write below with what it hears.' },
 ];
 
-/** The roles for a meeting, which Listen now offers: it starts a session for one, kept among
- *  your meetings, where talking with a session is a session's own Listen…. */
+/** The roles for a meeting, which Listen now and a session's Listen… offer. Talking with a session
+ *  is its own entry in its menu, whose dialog asks for no role. */
 export const MEETING_ROLES = ROLES.filter((r) => r.id !== 'talk');
 
-/** What a session's Listen… asks for until you say otherwise: to talk with it, through the
- *  microphone (asked 2026-12-21). */
+/** What talking with a session in writing asks for: your microphone alone. */
 export const ASK: ListenAsk = { mic: true, system: false, apps: [], role: 'talk', prompt: '', start: false, leaveOut: true };
 
 /** Whether a listening asked for so leaves what this Mac plays out of your words: a talk through
@@ -570,7 +569,12 @@ export interface ListenAsked {
   title: string;
   /** Its worktree, for the main window to show the session with the dialog. */
   laneId: string;
+  /** To talk with it, its replies in writing, rather than have it hear a meeting. */
+  talk?: boolean;
 }
+
+/** What the dialog starts from: a talk through your microphone, or a meeting's notes. */
+export const askFor = (asked: Pick<ListenAsked, 'talk'>): ListenAsk => (asked.talk ? ASK : { ...ASK, ...withRole(ASK, 'notes') });
 
 /** Asks this window for the dialog that sets a session's listening up (ui/Listening.tsx
  *  `ListenHost`, which every window that has session menus mounts). */

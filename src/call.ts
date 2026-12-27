@@ -40,7 +40,7 @@ export function callSays(call: Pick<CallNow, 'phase' | 'waitsFor'>, muted: boole
 }
 
 /** What's said once it's over: why, when it wasn't you who hung up. */
-export const endedSays = (why: string | null): string => (why ? `Call ended: ${why}.` : 'Call ended.').replace(/\.\.$/, '.');
+export const endedSays = (why: string | null): string => (why ? `Ended: ${why}.` : 'Ended.').replace(/\.\.$/, '.');
 
 /** Resolves once the page can be seen: WebKit gives a page the microphone only then, and asks
  *  nobody meanwhile (call.rs in the app). */

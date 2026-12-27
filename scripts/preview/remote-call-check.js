@@ -1,5 +1,5 @@
 // Checks that a session on another Mac can be called from here (menus.ts `callee`): its menu has
-// Call, the phone is whole beside its box's microphone, and either asks for the call window with the
+// Talk, the sound wave is whole beside its box's microphone, and either asks for the call window with the
 // key that names its Mac, which is how the engine knows where to ask (call/far.rs).
 // @fixture-run: PREVIEW_VOICE=1 PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-call-check.js
 // @fixture-run: PREVIEW_SCHEME=dark PREVIEW_VOICE=1 PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-call-check.js
@@ -30,31 +30,31 @@
   };
 
   var row = function () { return picked && document.getElementById('row-' + picked.lane + '::' + picked.key); };
-  var phone = function () { return q('.ca-sessinsp .ca-composer button[aria-label="Call"]'); };
+  var wave = function () { return q('.ca-sessinsp .ca-composer button[aria-label="Talk"]'); };
   var asked = function () { return calls('open_call').map(function (c) { return c[1].with; }); };
 
   until(function () { return !!row(); }, 20000, 'the Mac mini’s session (run with PREVIEW_DEVICES)')
     .then(function () { return wait(300); })
     .then(function () { return menuOf(row()); })
     .then(function (labels) {
-      check('its menu has Call', labels.indexOf('Call') >= 0, labels.join(' | '));
-      menuItem('Call')();
+      check('its menu has Talk', labels.indexOf('Talk') >= 0, labels.join(' | '));
+      menuItem('Talk')();
       return until(function () { return asked().length === 1; }, 3000, 'the call window');
     })
     .then(function () {
       check('it calls it by the key that names its Mac', asked()[0] === picked.key && /^@9f8e7d6c5b:/.test(asked()[0]), String(asked()[0]));
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      return until(phone, 5000, 'the phone in its box');
+      return until(wave, 5000, 'the sound wave in its box');
     })
     .then(function () {
-      var at = phone().getBoundingClientRect();
+      var at = wave().getBoundingClientRect();
       var box = q('.ca-sessinsp .ca-composer').getBoundingClientRect();
-      check('the phone is whole in its box', at.width > 0 && at.left >= box.left && at.right <= box.right && at.bottom <= box.bottom + 1, JSON.stringify([at, box]));
-      phone().click();
+      check('the sound wave is whole in its box', at.width > 0 && at.left >= box.left && at.right <= box.right && at.bottom <= box.bottom + 1, JSON.stringify([at, box]));
+      wave().click();
       return until(function () { return asked().length === 2; }, 3000, 'the call window from the box');
     })
     .then(function () {
-      check('and so does the phone', asked()[1] === picked.key, String(asked()[1]));
+      check('and so does the sound wave', asked()[1] === picked.key, String(asked()[1]));
     })
     .catch(function (e) { check('ran', false, String(e)); })
     .then(done);

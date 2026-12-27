@@ -43,14 +43,14 @@
   var line = function (mine, words, saying) { return { mine: mine, text: words, saying: !!saying }; };
   var LONG = 'The release is ready to go: every check passed, the notes are written, and the only thing left is whether to hold it for the settings page.';
 
-  until(function () { return /What you say on a call goes to OpenAI/.test(text()); }, 20000, 'where it goes')
+  until(function () { return /What you say goes to OpenAI/.test(text()); }, 20000, 'where it goes')
     .then(function () {
       var words = q('.ca-call-words', card());
       check('the first call says where your voice goes, and whose plan it uses', /codex-northwind’s plan/.test(text()), text());
       check('all of it is readable without scrolling', words.scrollHeight <= words.clientHeight + 1, words.scrollHeight + ' in ' + words.clientHeight);
-      check('Not now and Call are whole in the card', cut(button('Not now'), card()) === 0 && cut(button('Call'), card()) === 0);
+      check('Not now and Talk are whole in the card', cut(button('Not now'), card()) === 0 && cut(button('Talk'), card()) === 0);
       check('nothing asked for the microphone', asked === 0, String(asked));
-      button('Call').click();
+      button('Talk').click();
       return until(function () { return /Listening/.test(text()); }, 5000, 'the call');
     })
     .then(function () {
@@ -71,7 +71,7 @@
     .then(function (yours) {
       var settled = all('.ca-live-line', card()).pop();
       check('the latest line keeps your color once it has settled', getComputedStyle(settled).color === yours, getComputedStyle(settled).color + ' not ' + yours);
-      check('Mute and Hang up are whole in the card', cut(button('Mute'), card()) === 0 && cut(button('Hang up'), card()) === 0);
+      check('Mute and End are whole in the card', cut(button('Mute'), card()) === 0 && cut(button('End'), card()) === 0);
       return goes({ phase: 'byHand', waitsFor: 'It needs your approval: Bash · npm publish --access public --tag latest' }, function () { return /needs your approval/.test(text()); }, 'what it waits on');
     })
     .then(function () {
@@ -81,11 +81,11 @@
     })
     .then(function () {
       check('muted, the microphone is off', track.enabled === false);
-      return goes({ ended: true, whyEnded: 'nobody had said anything for 3 minutes' }, function () { return /Call ended: nobody/.test(text()); }, 'why it ended');
+      return goes({ ended: true, whyEnded: 'nobody had said anything for 3 minutes' }, function () { return /Ended: nobody/.test(text()); }, 'why it ended');
     })
     .then(function () { return wait(1500); })
     .then(function () {
-      check('why it ended stays to be read', /Call ended: nobody had said anything for 3 minutes\./.test(text()) && calls('close_call').length === 0, text());
+      check('why it ended stays to be read', /Ended: nobody had said anything for 3 minutes\./.test(text()) && calls('close_call').length === 0, text());
       button('Close').click();
       return until(function () { return calls('close_call').length === 1 && !card(); }, 3000, 'the window put away');
     })

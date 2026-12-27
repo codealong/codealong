@@ -2772,7 +2772,7 @@ mod tests {
         // One from before isn't asked.
         book.peers.0.lock().conns.get_mut(&key_of(&mini)).unwrap().knows.retain(|k| k != peerproto::MAC_CALLS);
         let before = mini.asked.lock().unwrap().len();
-        assert_eq!(ask_device(&book.peers, api::CALL_PLAN, &short, json!({ "key": "claude:claude:s2" })).unwrap_err(), "Update Codealong on Mini to call its sessions from here.");
+        assert_eq!(ask_device(&book.peers, api::CALL_PLAN, &short, json!({ "key": "claude:claude:s2" })).unwrap_err(), "Update Codealong on Mini to talk with its sessions from here.");
         assert_eq!(mini.asked.lock().unwrap().len(), before);
     }
 
