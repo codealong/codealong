@@ -3695,7 +3695,8 @@ Options:
       --about <ABOUT>
           A session, todo, PR or schedule this ask concerns, or a teammate's session by
           its id in `sessions team`, shown as link chips. Give it more than once for
-          more
+          more. One about a PR or a todo that's with another bot (`bot hand-over`, or a
+          helper of that bot's works on it) is turned down, naming the bot
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
@@ -5919,7 +5920,10 @@ Commands:
           agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote
           it, its text, its comments on lines and its verdict), one kept in Codealong
           too; not to a session outside the boundary of the one that wrote it, or for a
-          review another of your machines wrote, outside that of a session of the PR's
+          review another of your machines wrote, outside that of a session of the PR's.
+          Where it's with one of your user's bots, which bot (`bot`): the one it was
+          handed to, else, while it's open, the one whose helper works on it. Only that
+          bot asks your user about it
   link    Link a session to a PR it worked on that Codealong can't see by itself: a PR
           opened another way (the website, an API tool), or one worked on from a
           worktree that isn't on its branch
@@ -5999,7 +6003,9 @@ where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). A
 the latest review an agent wrote of it is there whole (`agentReview`: the commit it's
 of, who wrote it, its text, its comments on lines and its verdict), one kept in
 Codealong too; not to a session outside the boundary of the one that wrote it, or for a
-review another of your machines wrote, outside that of a session of the PR's
+review another of your machines wrote, outside that of a session of the PR's. Where it's
+with one of your user's bots, which bot (`bot`): the one it was handed to, else, while
+it's open, the one whose helper works on it. Only that bot asks your user about it
 
 Usage: codealong pr show [OPTIONS] <PR>
 

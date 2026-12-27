@@ -91,6 +91,9 @@ struct PrDetail<'a> {
     /// The latest review an agent wrote of it (`agent_review`), which scripts/land.sh prints.
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_review: Option<WrittenReview>,
+    /// The bot it's with, the only one that asks its user about it (bots/owner.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<crate::bots::owner::Shown>,
 }
 
 /// The latest review an agent wrote of PR `key`, of whichever commit: its text, its comments on
@@ -176,8 +179,9 @@ pub(super) fn pr_show(c: &mut Client, pr: &str, json: bool) -> Result<()> {
     let all = all_sessions(board);
     let rows: Vec<SessionRow> = p.sessions.iter().filter_map(|ps| all.iter().find(|(s, _)| s.key == ps.key)).map(|(s, l)| session_row(s, l, &board.todos)).collect();
     let nudge_about = p.nudge.then(|| crate::nudges::about_of(board, p));
+    let bot = crate::bots::owner::shown(board, &crate::bots::owner::handed_in(&crate::config::support_dir()), &p.key);
     if json {
-        return print_json(&PrDetail { pr: p, session_rows: rows, nudge_about, agent_review });
+        return print_json(&PrDetail { pr: p, session_rows: rows, nudge_about, agent_review, bot });
     }
     println!("{} {} ({})", p.key, p.title, lower_debug(&p.state));
     println!("{} → {}  {}", p.head, p.base.as_deref().unwrap_or("?"), p.url);
@@ -197,6 +201,9 @@ pub(super) fn pr_show(c: &mut Client, pr: &str, json: bool) -> Result<()> {
             None => ", primary".to_string(),
         };
         println!("Session: {} {} ({}, {}{pushed}{primary})", r.key, r.title, r.status, tilde(Path::new(&r.worktree)));
+    }
+    if let Some(b) = &bot {
+        println!("With: {} ({}){}", b.name, b.bot, b.hand_over.as_ref().map(|id| format!(", handed to it as {id}")).unwrap_or_default());
     }
     if rows.is_empty() {
         println!("No session is linked. `codealong pr link {} --session <key>` links one.", p.key);
