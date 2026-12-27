@@ -8860,6 +8860,11 @@ bot has and what it waits for, as one that was compacted is again.
 - **A PR or a todo is with one bot at a time.** Another hand-over about it is turned down, naming the
   bot that has it, until it's back or taken back (`codealong bot hand-over --withdraw <id>`, by the
   bot that gave it or by you).
+- **One bot asks you about a PR or a todo.** It's the bot it was handed to, or else, while the PR is
+  open or the todo isn't done, the bot whose helper (or own session) is its primary session. An ask
+  about it from another bot is turned down, and that bot is told whose it is. It can still tell you
+  something about it (`bot say`), or ask the bot that has it to hand it over. `codealong pr show <pr>`
+  says which bot has a PR. A helper you've made your own is yours, so what it works on is no bot's.
 - **It's the bot's word, not yours.** The brief goes as Codealong's message, quoted as the other
   bot's, and says no go-ahead of yours came with it. With `--yours` the bot sends what you wrote it
   along too: Codealong checks that you wrote it, whole, in the last two days, and quotes it as yours

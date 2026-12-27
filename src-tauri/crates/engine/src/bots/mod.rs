@@ -28,6 +28,7 @@ pub mod cross;
 pub mod handover;
 pub mod home;
 pub mod merge;
+pub mod owner;
 mod transfer;
 pub mod prompt;
 pub mod tools;
@@ -517,7 +518,8 @@ pub(crate) fn helps_bot(board: &Board, bot_id: &str, key: &str) -> bool {
 /// What the session `by` asks you for its bot (`Op::Ask`), with one or more structured questions,
 /// one of whose choices may merge a PR (`merge`, as GitHub has it once `merge::resolved`): that
 /// choice says what it does in Codealong's words. One it asks for its helpers names them
-/// (`helpers`), each one of its own (`helps_bot`), and links to them as what it's about too.
+/// (`helpers`), each one of its own (`helps_bot`), and links to them as what it's about too. One
+/// about a PR or a todo that's another bot's is turned down.
 #[allow(clippy::too_many_arguments)]
 fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, asked: Asked, now: i64) -> Result<voice::Entry> {
     let Asked { about, merge, helpers } = asked;
@@ -540,6 +542,11 @@ fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, ti
         if !about.contains(h) {
             about.push(h.clone());
         }
+    }
+    // One bot asks you about a PR or a todo: the one it's with (owner.rs).
+    let merges = merge.as_ref().map(|m| m.key());
+    if let Some(why) = board.and_then(|b| owner::refuses(b, &owner::handed_in(support), &bot.id, about.iter().map(String::as_str).chain(merges.as_deref()))) {
+        bail!(why);
     }
     let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, helpers, ..voice::Entry::default() };
     voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
