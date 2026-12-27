@@ -105,9 +105,7 @@ pub(super) fn attach_bot_session_in(
         crate::letout::revoke_bot_in(support, &bot_id, &sess.key, Some(&granted));
         return Err(words(e));
     }
-    if let Some(old_bot) = prev.bot.as_deref().filter(|old| *old != bot_id) {
-        crate::letout::revoke_bot_in(support, old_bot, &sess.key, None);
-    }
+    crate::letout::revoke_other_bots_in(support, &bot_id, &sess.key);
     Ok(Some(at))
 }
 
@@ -293,6 +291,65 @@ fn start_under_bot(c: &Ctx, spec: crate::start::StartSpec, allow_boundary: bool)
     start_under_bot_with_cfg(c, &config::support_dir(), &cfg, spec, allow_boundary)
 }
 
+fn append_note(message: Option<String>, note: String) -> Option<String> {
+    Some(match message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
+        Some(existing) => format!("{existing} {note}"),
+        None => note,
+    })
+}
+
+/// Records the bot's start-under notice and optional boundary override after a local helper starts.
+/// Fails closed when the launcher returned no session key (e.g. Codex/OpenCode in a terminal) or
+/// persisting the grant failed, telling the user via `Started.message` rather than dropping the
+/// requested override silently.
+fn finalize_local_start_under(
+    support: &Path,
+    bot: &crate::bots::Bot,
+    lane_label: &str,
+    mut started: crate::start::Started,
+    boundaries: &[String],
+    allow_boundary: bool,
+    now: i64,
+) -> crate::start::Started {
+    let want_override = allow_boundary && !boundaries.is_empty();
+    match started.key.clone() {
+        Some(key) => {
+            let granted = if want_override {
+                match crate::letout::grant_bot_in(support, &bot.id, &key, boundaries, now) {
+                    Ok(_) => true,
+                    Err(e) => {
+                        eprintln!("Couldn't grant bot boundary override in let-out.json: {e:#}");
+                        started.message = append_note(
+                            started.message,
+                            format!(
+                                "Started without saving the boundary override for {} ({e:#}), so {} will ask before reading it.",
+                                bot.name, bot.name
+                            ),
+                        );
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            let _ = crate::bots::queue_started_under(support, &bot.id, &key, lane_label, Some(&key), None, boundaries, granted);
+        }
+        None if want_override => {
+            started.message = append_note(
+                started.message,
+                format!(
+                    "Started without letting {} read across {}: this launch didn't report a session ID, so {} will ask before reading it.",
+                    bot.name,
+                    crate::bots::named_boundaries(boundaries),
+                    bot.name,
+                ),
+            );
+        }
+        None => {}
+    }
+    started
+}
+
 fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec: crate::start::StartSpec, allow_boundary: bool) -> Result<crate::start::Started, String> {
     app_only(c, "Starting a session under a bot from the quick panel is for Codealong's windows: use `codealong start --helper --report` from the bot itself.")?;
     let (mut bot_device, bare_id) = spec.from.as_deref().and_then(parse_bot_parent).ok_or("Missing target bot.")?;
@@ -316,21 +373,7 @@ fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec:
             let run_spec = crate::start::StartSpec { from: Some(format!("bot:{}", item.bot.id)), helper: true, report: true, ..spec };
             let author = crate::acp::QueueAuthor::from_sender(&crate::send::Sender::You);
             let started = crate::start::start_here_as(&c.engine, &run_spec, author, None).map_err(words)?;
-            if let Some(ref key) = started.key {
-                let granted = if allow_boundary && !boundaries.is_empty() {
-                    match crate::letout::grant_bot_in(support, &item.bot.id, key, &boundaries, now) {
-                        Ok(_) => true,
-                        Err(e) => {
-                            eprintln!("Couldn't grant bot boundary override in let-out.json: {e:#}");
-                            false
-                        }
-                    }
-                } else {
-                    false
-                };
-                let _ = crate::bots::queue_started_under(support, &item.bot.id, key, &lane_label, Some(key), None, &boundaries, granted);
-            }
-            Ok(started)
+            Ok(finalize_local_start_under(support, &item.bot, &lane_label, started, &boundaries, allow_boundary, now))
         }
         // Case B: linked bot + lane on that same linked Mac.
         (Some(bot_dev), Some((lane_dev, own_lane))) if bot_dev == lane_dev => {
@@ -500,5 +543,62 @@ mod tests {
         // Case A refuses archived bot.
         let err = start_under_bot_with_cfg(&user_ctx, &dir, &cfg, spec, false).unwrap_err();
         assert!(err.contains("archived"), "{err}");
+    }
+
+    #[test]
+    fn finalize_local_start_under_reports_dropped_boundary_override_on_keyless_or_save_error() {
+        let dir = crate::fixtures::scratch("finalize-start-under-boundary");
+        let bot = crate::bots::Bot { id: "b-personal".into(), slug: "personal".into(), name: "Personal".into(), ..Default::default() };
+        let boundaries = vec!["work".to_string()];
+
+        // 1. Keyless start (e.g. Codex/OpenCode in a terminal) with allow_boundary=true fails closed
+        // and explains on Started.message that the requested override was not applied.
+        let keyless_dir = dir.join("keyless");
+        std::fs::create_dir_all(&keyless_dir).unwrap();
+        let keyless = crate::start::Started { key: None, message: Some("Opened in Ghostty.".into()) };
+        let out = finalize_local_start_under(&keyless_dir, &bot, "finances", keyless, &boundaries, true, 100);
+        assert!(!keyless_dir.join("let-out.json").exists(), "must not write a grant without a session key");
+        let msg = out.message.as_deref().unwrap_or("");
+        assert!(msg.contains("Opened in Ghostty.") && msg.contains("Started without letting Personal read across the boundary work"), "{msg}");
+
+        // Without allow_boundary, a keyless start leaves Started.message untouched.
+        let untouched = finalize_local_start_under(
+            &keyless_dir,
+            &bot,
+            "finances",
+            crate::start::Started { key: None, message: Some("Opened in Ghostty.".into()) },
+            &boundaries,
+            false,
+            100,
+        );
+        assert_eq!(untouched.message.as_deref(), Some("Opened in Ghostty."));
+
+        // 2. When persisting let-out.json fails, Started.message tells the user and the bot's notice
+        // reflects that the helper stayed inside its boundary.
+        let err_dir = dir.join("grant-err");
+        std::fs::create_dir_all(err_dir.join("let-out.json")).unwrap();
+        let keyed = crate::start::Started { key: Some("codex:work:s1".into()), message: None };
+        let out = finalize_local_start_under(&err_dir, &bot, "finances", keyed, &boundaries, true, 200);
+        assert!(out.message.as_deref().is_some_and(|m| m.contains("Started without saving the boundary override for Personal")), "{:?}", out.message);
+        let runs = crate::schedules::load_runs_in(&err_dir).unwrap();
+        assert!(runs.of["b-personal"].next_wake[0].text.contains("runs inside the boundary work"));
+
+        // 3. Normal keyed start with allow_boundary=true persists the grant cleanly without mutating message.
+        let ok_dir = dir.join("ok");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        let ok = finalize_local_start_under(
+            &ok_dir,
+            &bot,
+            "finances",
+            crate::start::Started { key: Some("claude:work:s2".into()), message: None },
+            &boundaries,
+            true,
+            300,
+        );
+        assert_eq!(ok.message, None);
+        let kept: crate::letout::Store = serde_json::from_str(&std::fs::read_to_string(ok_dir.join("let-out.json")).unwrap()).unwrap();
+        assert!(kept.lets_in("bot:b-personal", "claude:work:s2", "work"));
+        let runs = crate::schedules::load_runs_in(&ok_dir).unwrap();
+        assert!(runs.of["b-personal"].next_wake[0].text.contains("let you read it across the boundary work"));
     }
 }

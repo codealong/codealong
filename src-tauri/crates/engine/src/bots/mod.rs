@@ -1747,6 +1747,12 @@ pub fn keeping<'a>(board: &'a Board, key: &str) -> Option<&'a Bot> {
 }
 
 /// The id of the bot whose current session is `key` (live or kept without a replacement yet).
+///
+/// Unlike paging grants (`Track::confirmed_start` / `paging::grant_for`), bot-scoped boundary
+/// overrides go by `is_kept_live` without requiring a launcher-confirmed session ID: any matched
+/// session already runs on the bot's own account and acts as the bot everywhere else, and
+/// requiring confirmation would turn overrides off for bots started in terminal harnesses whose
+/// launcher returns no session key.
 pub(crate) fn active_bot_id<'a>(board: &'a Board, key: &str) -> Option<&'a str> {
     board.bots.iter().find(|b| is_kept_live(board, b, key)).map(|b| b.bot.id.as_str())
 }
