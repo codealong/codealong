@@ -22,6 +22,13 @@ export function actGone(act: Pick<CallAct, 'forMs' | 'leftMs' | 'at' | 'held'>, 
   return Math.min(act.forMs, Math.max(0, act.forMs - left));
 }
 
+/** What was still on its way as a talk was ended, as the engine says it of one that ends by itself
+ *  (desk.rs `undone`): it wasn't done. */
+export function undone(labels: string[]): string {
+  const said = labels.map((l) => `“${l.replace(/\.$/, '')}”`);
+  return `${said.join(' and ')} ${said.length === 1 ? 'wasn’t' : 'weren’t'} done`;
+}
+
 let on: CallNow | null = null;
 let watching = false;
 const seers = new Set<() => void>();

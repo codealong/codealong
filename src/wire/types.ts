@@ -2237,9 +2237,9 @@ acts: Array<CallAct>,
  */
 asked: Array<string>, 
 /**
- * You asked to see the one it's on, while the talk stays there: a phone opens its page.
+ * How many times you've asked to see the one it's on: a phone opens its page as this goes up.
  */
-open: boolean, };
+opened: number, };
 
 export type CallQueueAsk = { call: string, cancel: string | null, now: string | null, show: string | null, };
 

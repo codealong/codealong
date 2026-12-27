@@ -104,11 +104,11 @@
       return until(function () { return /What you say goes to OpenAI/.test(text()); }, 5000, 'where it goes')
         .then(function () {
           var words = q('.ca-call-words', card());
-          check('the first talk with the queue says what more of yours goes', /all that waits on you/.test(text()) && words.scrollHeight <= words.clientHeight + 1, text());
+          check('the first talk with the queue says what more of yours goes', /what waits on you as you go through it/.test(text()) && words.scrollHeight <= words.clientHeight + 1, text());
           button('Talk').click();
           return until(function () { return /Listening/.test(text()); }, 5000, 'the talk');
         })
-        .then(function () { return goes({ queue: { at: 'k', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], open: false, acts: [act('a1', 'Tell Invoice totals: ' + LONG), act('a2', 'Merge #409, Retry webhooks once')] } }, function () { return all('.ca-callact', card()).length === 2; }, 'what it’s about to do'); })
+        .then(function () { return goes({ queue: { at: 'k', title: 'Retry webhooks once', left: 6, dealt: 3, asked: [], opened: 0, acts: [act('a1', 'Tell Invoice totals: ' + LONG), act('a2', 'Merge #409, Retry webhooks once')] } }, function () { return all('.ca-callact', card()).length === 2; }, 'what it’s about to do'); })
         .then(function () {
           check('it says which one it’s on, and how many are left', /Retry webhooks once6 left/.test(q('.ca-call-on', card()).textContent), q('.ca-call-on', card()).textContent);
           check('each thing about to happen is whole, its Cancel with it', all('.ca-callact, .ca-callact-cancel', card()).every(function (b) { return cut(b, card()) === 0; }));

@@ -19,6 +19,7 @@ const VERY_SURE: f64 = 0.7;
 const ROWS: usize = 40;
 
 /// What the talk stands on as you say something.
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub on: Option<&'a Item>,
     pub items: &'a [Item],
@@ -159,8 +160,9 @@ const WHENS: [(&str, &str); 6] = [
     ("unsaid", "They don't say until when"),
 ];
 
-/// What a decision model is asked about `words`.
-pub fn request(words: &str, c: &Context, model: &str) -> Value {
+/// What a decision model is asked about `words`: `about` is what's on its way, and `c` what it may read
+/// of where the talk stands, which can be less than `read` goes by.
+pub fn request(words: &str, c: &Context, about: &[String], model: &str) -> Value {
     let rows: Map<String, Value> = c.items.iter().take(ROWS).enumerate().map(|(i, item)| (format!("i{}", i + 1), card(item))).collect();
     let here = c.on.and_then(|on| c.items.iter().take(ROWS).position(|i| i.key == on.key)).map(|i| format!("i{}", i + 1));
     let mut which = rows.clone();
@@ -168,7 +170,6 @@ pub fn request(words: &str, c: &Context, model: &str) -> Value {
     for (id, says, _) in groups(c.items) {
         which.insert(id, json!(says));
     }
-    let about: Vec<String> = c.acts.iter().map(|a| a.shown_label()).collect();
     let mut state = json!({ "words": words, "rows": rows, "on": here.map_or(json!("none of them yet"), |h| json!(h)) });
     if !about.is_empty() {
         state["about_to_happen"] = json!(about);
@@ -261,7 +262,7 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
     };
     // Which one is asked again only where it makes a difference to someone.
     let rows = rows.filter(|_| sure >= if lasting { VERY_SURE } else { SURE });
-    let one = rows.as_ref().and_then(|r| r.first().cloned());
+    let one = rows.as_ref().filter(|r| r.len() == 1).map(|r| r[0].clone());
     let here = one.as_ref().is_some_and(|i| c.on.is_some_and(|on| on.key == i.key));
     let act_on = |what: What| match rows.clone() {
         Some(on) => Intent::Do { what, on },
@@ -279,7 +280,7 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
         "open" => one.map_or(Intent::Which, Intent::Open),
         "ask" => one.map_or(Intent::Which, |on| Intent::Ask { on, words: words.trim().to_string() }),
         "tell" => {
-            let Some(on) = one else { return Intent::Which };
+            let Some(on) = one else { return act_on(What::Reply(addressed(words))) };
             let picked = c.question().filter(|_| here).and_then(|(p, q)| {
                 let (id, sure) = top("pick")?;
                 let option = id.strip_prefix('c')?.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?)).filter(|_| sure >= VERY_SURE)?;
@@ -296,6 +297,8 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
         "allow" | "deny" => match c.call().filter(|_| here) {
             Some(p) if act == "allow" => act_on(What::Allow { id: p.id.clone(), call: call_of(p) }),
             Some(p) => act_on(What::Deny { id: p.id.clone(), words: None }),
+            // Several at once are none of them heard.
+            None if rows.as_ref().is_some_and(|r| r.len() > 1) => Intent::Which,
             None => one.map_or(Intent::Which, Intent::Go),
         },
         "approve" => act_on(What::Approve),
@@ -322,7 +325,7 @@ mod tests {
     const NOW: i64 = 1_798_400_000_000;
 
     fn item(key: &str, kind: Kind, project: &str) -> Item {
-        let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 409 });
+        let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 409, head: None });
         Item { key: key.into(), kind, title: format!("{key} work"), project: project.into(), since: 1, ahead: None, device: None, pr, kept: false }
     }
 
@@ -429,7 +432,7 @@ mod tests {
         assert_eq!(read("c1", "Thirty seconds"), Intent::Do { what: What::Pick { id: "q1".into(), question: "Which cap?".into(), label: "30 seconds".into() }, on: vec![all[0].clone()] });
         // With more said, your own words answer it.
         assert_eq!(read("own", "Thirty, but make it a setting"), Intent::Do { what: What::Deny { id: "q1".into(), words: Some("Thirty, but make it a setting".into()) }, on: vec![all[0].clone()] });
-        let asked = request("Thirty", &c, "m");
+        let asked = request("Thirty", &c, &[], "m");
         assert_eq!(asked["questions"]["pick"]["criteria"]["c2"], "5 minutes");
         assert_eq!((&asked["state"]["on"], &asked["state"]["rows"]["i3"]["number"]), (&json!("i1"), &json!(409)));
     }
@@ -440,6 +443,26 @@ mod tests {
         let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&call) };
         // Another's hasn't been said to you: it's gone to instead.
         assert_eq!(read(&answer("allow", 0.95, "i4", &[]), "Let the maps one run", &c, NOW, &Local), Intent::Go(all[3].clone()));
+        // Nor is it of several, though the one it's on is among them: the rest haven't been said.
+        for (act, which) in [("allow", "all"), ("allow", "p2"), ("deny", "all"), ("ask", "all"), ("open", "p2"), ("go", "all")] {
+            assert_eq!(read(&answer(act, 0.95, which, &[]), "Let them all run", &c, NOW, &Local), Intent::Which, "{act} {which}");
+        }
+        let Intent::Do { what: What::Reply(words), on } = read(&answer("tell", 0.95, "p2", &[]), "Tell them to rebase", &c, NOW, &Local) else { panic!() };
+        assert_eq!((words.as_str(), on.len()), ("Rebase", 2), "several are told the same");
+    }
+
+    #[test]
+    fn a_model_is_told_whats_on_its_way_without_what_it_may_not_read() {
+        let (all, call) = (items(), call());
+        let mut desk = Desk::default();
+        desk.take(Intent::Do { what: What::Allow { id: "c1".into(), call: call_of(&call) }, on: vec![all[0].clone()] }, &all, NOW);
+        let told = |kept: bool| desk.acts()[0].told(kept);
+        assert_eq!((told(false).as_str(), told(true).as_str()), ("Letting retry work run npm run migrate", "Letting retry work run what it waits to"));
+        // What it may not read of the row it's on isn't asked of it, and is gone by all the same.
+        let c = Context { on: Some(&all[0]), items: &all, acts: desk.acts(), pending: Some(&call) };
+        let asked = request("Let it", &Context { pending: None, ..c }, &[told(true)], "m").to_string();
+        assert!(!asked.contains("migrate") && !asked.contains("permission to run a command\""), "{asked}");
+        assert!(matches!(read(&answer("allow", 0.95, "this", &[]), "Let it", &c, NOW, &Local), Intent::Do { what: What::Allow { .. }, .. }));
     }
 
     #[test]

@@ -90,8 +90,8 @@ pub struct CallQueue {
     pub acts: Vec<CallAct>,
     /// What it asked a session on the side and waits to hear, by title.
     pub asked: Vec<String>,
-    /// You asked to see the one it's on, while the talk stays there: a phone opens its page.
-    pub open: bool,
+    /// How many times you've asked to see the one it's on: a phone opens its page as this goes up.
+    pub opened: u32,
 }
 
 /// Something a talk is about to do as you, once its time runs out: Cancel, on screen or said,

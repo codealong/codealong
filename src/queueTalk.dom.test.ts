@@ -8,7 +8,7 @@ import { actGone, isQueueTalk, queueWith, useFollowTalk, useQueueTalk } from './
 import type { CallNow, CallQueueAsk } from './types';
 
 const talk = (at: string | null, id = 'c1'): CallNow =>
-  ({ id, with: 'queue', name: 'Your queue', bot: false, face: null, account: 'codex', audioGoesTo: 'OpenAI', startedAt: 1, phase: 'listening', waitsFor: null, lines: [], ended: false, whyEnded: null, queue: { at, title: '', left: 3, dealt: 0, acts: [], asked: [], open: false } });
+  ({ id, with: 'queue', name: 'Your queue', bot: false, face: null, account: 'codex', audioGoesTo: 'OpenAI', startedAt: 1, phase: 'listening', waitsFor: null, lines: [], ended: false, whyEnded: null, queue: { at, title: '', left: 3, dealt: 0, acts: [], asked: [], opened: 0 } });
 
 const asked = () => engine.sent('call_queue').map((a) => (a.ask as CallQueueAsk).show);
 

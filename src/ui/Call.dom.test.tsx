@@ -74,7 +74,8 @@ describe('the call window', () => {
     localStorage.setItem('codealong.callToldAll.OpenAI', '1');
     engine.answer('call_plan', () => ({ ...plan, with: 'queue', name: 'Your queue', bot: false }));
     await up();
-    expect(text()).toContain('as do the names of all that waits on you');
+    expect(text()).toContain('as does what waits on you as you go through it');
+    expect(text()).toContain('decision model');
     expect(place).not.toHaveBeenCalled();
     await press('Talk');
     expect(place.mock.calls[0][0]).toBe('queue');
@@ -85,13 +86,41 @@ describe('the call window', () => {
     engine.answer('call_queue', () => null);
     await up();
     const act1 = { id: 'a1', label: 'Merge #409, Retry webhooks once', key: 'k', forMs: 8000, leftMs: 8000, held: false, at: Date.now() };
-    await act(async () => engine.emit('call', call({ queue: { at: 'k', title: 'Retry webhooks once', left: 1, dealt: 0, acts: [act1], asked: [], open: false } })));
+    await act(async () => engine.emit('call', call({ queue: { at: 'k', title: 'Retry webhooks once', left: 1, dealt: 0, acts: [act1], asked: [], opened: 0 } })));
     expect(text()).toContain('1 left');
     expect(text()).toContain('Merge #409, Retry webhooks once');
     await press('Cancel: Merge #409, Retry webhooks once');
     await press('Now');
     const none = { cancel: null, now: null, show: null };
     expect(engine.sent('call_queue')).toEqual([{ ask: { ...none, call: 'c1', cancel: 'a1' } }, { ask: { ...none, call: 'c1', now: 'a1' } }]);
+    // Ended with that on its way, it stays up to say it wasn't done.
+    await press('End');
+    expect(line.hangUp).toHaveBeenCalledOnce();
+    expect(text()).toContain('Ended: “Merge #409, Retry webhooks once” wasn’t done.');
+    expect(calls('close_call')).toBe(0);
+  });
+
+  it('fills Cancel from where its time was as it came, however often it’s told of again', async () => {
+    localStorage.setItem('codealong.callToldAll.OpenAI', '1');
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    try {
+      await up();
+      const its = { id: 'a1', label: 'Merge #409', key: 'k', forMs: 8000, leftMs: 8000, held: false, at: 1_000_000 };
+      const tell = (over: object, words: string) => act(async () => engine.emit('call', call({ lines: [{ mine: false, text: words, saying: true }], queue: { at: 'k', title: 'x', left: 1, dealt: 0, acts: [{ ...its, ...over }], asked: [], opened: 0 } })));
+      const gone = () => document.querySelector<HTMLElement>('.ca-callact-cancel')!.style.getPropertyValue('--act-gone');
+      vi.setSystemTime(1_002_000);
+      await tell({}, 'Merging');
+      expect(gone()).toBe('-2000ms');
+      // Another word a while later: its bar has run on by itself.
+      vi.setSystemTime(1_005_000);
+      await tell({}, 'Merging it');
+      expect(gone()).toBe('-2000ms');
+      // Held as you speak, it's drawn anew.
+      await tell({ held: true, leftMs: 3000 }, 'Merging it');
+      expect(gone()).toBe('-5000ms');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('puts itself away with nothing heard when you say not now', async () => {
