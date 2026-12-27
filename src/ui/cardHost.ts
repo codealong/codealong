@@ -11,7 +11,7 @@
 
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import type { PrTab } from '../agentReview';
-import { barNote, getBoard, prAt, showMain, windowToast, zoomWindows } from '../api';
+import { barNote, getBoard, prAt, showMain, showsBoard, windowToast, zoomWindows } from '../api';
 import { boardView, lanesAhead, observe, useAhead } from '../ahead';
 import { showContextMenu } from '../contextMenu';
 import { deviceOf, shortOf, withBots } from '../devices';
@@ -161,7 +161,8 @@ export function useLiveSession(told: Told | null, shown: boolean): LiveSession {
  *  the card says where it got to. True when it took the key. */
 export function zoomKey(e: KeyboardEvent, report: Report): boolean {
   const step = zoomStep(e);
-  if (!step) return false;
+  // A window with the board zooms its whole page itself (mainKeys.ts), a card in it too (Queue's).
+  if (!step || showsBoard()) return false;
   e.preventDefault();
   zoomWindows(step).then(
     (percent) => report.info(`Zoomed to ${percent}%.`),
@@ -173,7 +174,7 @@ export function zoomKey(e: KeyboardEvent, report: Report): boolean {
 /** ⌘R on a card in a window that floats: what it shows is read again, as in the board's windows
  *  (`reloadCard`). True when it took the key. */
 export function reloadKey(e: KeyboardEvent, report: Report): boolean {
-  if (!reloadPressed(e)) return false;
+  if (!reloadPressed(e) || showsBoard()) return false;
   e.preventDefault();
   reloadCard(report);
   return true;

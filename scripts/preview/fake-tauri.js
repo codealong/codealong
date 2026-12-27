@@ -498,6 +498,12 @@ function samplePulseCard(board) {
   };
 }
 
+// What Tauri calls the window: those that float have labels of their own, which the windows with the
+// board tell themselves from them by (api/core.ts `showsBoard`).
+function labelHere() {
+  return window.__CODEALONG_WAITING__ ? 'waiting' : window.__CODEALONG_BAR__ ? 'bar' : window.__CODEALONG_QUICK__ ? 'quick' : window.__CODEALONG_PEEK__ ? 'peek' : window.__CODEALONG_DESKTOP__ ? 'desktop' : window.__CODEALONG_CALL__ ? 'call' : 'main';
+}
+
 function sampleReport(board, days, account) {
   var accounts = (board.usage || []).map(function (u) { return u.account; }).filter(function (a) { return !account || a === account; });
   var weight = {};
@@ -2518,7 +2524,8 @@ window.__TAURI_INTERNALS__ = {
   },
   unregisterCallback: function () {},
   convertFileSrc: function (p, protocol) { return protocol === 'codealong-dash' ? dashPage(p) : p; },
-  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+  // The window the page is, by the flag its script sets (main.tsx): the board's is `main`.
+  metadata: { currentWindow: { get label() { return labelHere(); } }, currentWebview: { get label() { return labelHere(); }, get windowLabel() { return labelHere(); } } },
 };
 // Listeners the page has let go of, by id: they hear nothing more.
 var unlistened = {};
