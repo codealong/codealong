@@ -965,7 +965,7 @@ env = {}                       # environment variables for every session Codealo
 # enabled = false              # off until turned on
 # provider = "pushover"        # "pushover" (repeats up to 5 minutes until acknowledged) or "bark" (iPhone critical notification)
 # allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
-# include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundaries
+# include_note = false         # share the first line of `--note` (up to 240 chars) with the service; never from a session in a boundary, or a bot that has been in one
 # session_link = false         # a tap opens the session in Codealong for iPhone (shares its key with the service); one in a boundary opens Queue there, by a link that names no session, unless its boundary has session_link too
 
 # [notifications]              # ordinary notifications on your phone (config.toml only)

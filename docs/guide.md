@@ -5554,7 +5554,8 @@ and a note can appear on your lock screen. The key holds the session's harness, 
 its id, not its title. A session in a boundary shares neither: its page has no note, and with
 `session_link` on a tap opens Queue in the app, where the session is first or near it, by a link that
 names no session. To have its page open the session itself, let its boundary share the key (see
-*Boundaries*).
+*Boundaries*). The same goes for a bot that has run or asked in a boundary, wherever it runs now, as
+what it goes on from can be from inside.
 
 Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
 to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
@@ -5575,8 +5576,8 @@ No in its own terminal, tell it what to do instead or mark it seen). An agent pu
 doesn't take the page away. If the phone may not have rung (the service couldn't be reached, or
 another page went out in the five minutes before), the session goes to the top all the same and its
 chip says **Tried to page you**, unless an earlier page of its that rang still stands. A page you
-haven't allowed moves nothing. The note shows on the session here even with `include_note` off, which
-is about what the service is sent.
+haven't allowed moves nothing. The note shows on the session here even with `include_note` off or kept in
+by a boundary, which are about what the service is sent.
 
 #### A notification when a session asks you something
 

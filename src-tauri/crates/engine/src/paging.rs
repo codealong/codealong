@@ -337,11 +337,25 @@ pub(crate) fn link(paging: &PagingCfg, named: Option<&str>) -> Option<String> {
     named.map_or_else(|| Some(QUEUE.to_string()), link_to)
 }
 
+/// The bot whose session `s` is, now or before it went on to another.
+pub(crate) fn bot_of<'a>(board: &'a Board, s: &Session) -> Option<&'a crate::bots::Item> {
+    s.bot.as_ref().and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id))
+}
+
+/// Whether a boundary keeps the words of an alert about `s` (its title, a question, a page's note)
+/// from the paging service, whatever `include_note` says. A bot's session carries what its earlier
+/// ones asked, and works from their notes and conversation, which can have been inside a boundary
+/// this one isn't in: what it says goes by all the bot has been, as for any reader outside
+/// (`bots::kept_out`).
+pub(crate) fn keeps_words(cfg: &Config, board: &Board, s: &Session) -> bool {
+    let outside = boundary::Reader { account: String::new(), qualifies: false };
+    boundary::group_of(cfg, &s.account).is_some() || bot_of(board, s).is_some_and(|i| crate::bots::kept_out(cfg, &outside, i))
+}
+
 /// Whether the link of an alert about `s` may name it: every boundary it's in says so (`[[boundaries]]
-/// session_link`), and for the session a bot keeps going, every one the bot has been in.
+/// session_link`), and for a bot's session, every one the bot has been in.
 pub(crate) fn may_name(cfg: &Config, board: &Board, s: &Session) -> bool {
-    let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
-    boundary::may_link(cfg, &s.account) && bot.is_none_or(|i| crate::bots::may_link(cfg, i))
+    boundary::may_link(cfg, &s.account) && bot_of(board, s).is_none_or(|i| crate::bots::may_link(cfg, i))
 }
 
 /// The link that opens a session in Codealong for iPhone, which reads the key verbatim, including
@@ -371,8 +385,7 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     let (lane, s) = board.session(key).context("The session asking to page isn't on this machine's board.")?;
     ensure!(lane.device.is_none() && s.live && !s.archived && s.snoozed_until.is_none(), "Only a live local session that isn't archived or snoozed can page.");
     let grant = grant_for(paging, s, board, dir)?;
-    let outside = boundary::group_of(cfg, &s.account).is_none();
-    let message = note.filter(|_| outside && paging.include_note).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
+    let message = note.filter(|_| paging.include_note && !keeps_words(cfg, board, s)).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
     let link = link(paging, Some(key).filter(|_| may_name(cfg, board, s)));
     Ok(Page { provider: paging.provider, key: key.into(), grant, message, link })
@@ -758,6 +771,41 @@ mod tests {
         b.bots[0].bot.account = "wren".into();
         cfg.boundaries[1].session_link = false;
         assert_eq!(plan(&cfg, &b, &dir, KEY, None).unwrap().link.as_deref(), Some("codealong://queue"));
+    }
+
+    /// A bot's page from outside every boundary keeps its note in once the bot has been in one, as
+    /// its questions are kept (asknotify.rs): the service gets the generic words, and Codealong the
+    /// note.
+    #[test]
+    fn a_bots_page_keeps_its_note_from_the_service_once_the_bot_has_been_in_a_boundary() {
+        const YEW: &str = "claude:atlas:yew";
+        let mut cfg = settings(YEW);
+        cfg.paging.as_mut().unwrap().include_note = true;
+        cfg.boundaries.push(config::BoundaryCfg { name: "work".into(), accounts: vec!["kestrel".into()], session_link: true, ..Default::default() });
+        // What the service is sent, and the note on the session here.
+        let paged = |run: &str, starts: &str, before: &[&str], current: bool| {
+            let mut b = board(Session { account: "atlas".into(), bot: Some(SessionBot { id: "b-1".into(), current, ..SessionBot::default() }), ..session(YEW) });
+            let past = before.iter().map(|k| schedules::PastSession { key: k.to_string(), ..Default::default() }).collect();
+            b.bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: starts.into(), ..Default::default() }, past, ..Default::default() }];
+            let (engine, seen) = engine::Handle::for_tests_raises(b.clone());
+            let dir = scratch(run);
+            let sent = std::cell::RefCell::new(Vec::new());
+            let send = |(): (), page: Page, _: Arc<Waiting>| {
+                sent.borrow_mut().push(page.message);
+                Ok("Accepted.".to_string())
+            };
+            let through = Through { dir: &dir, cfg: &|| Ok(cfg.clone()), ready: &|_| Ok(()), send: &send };
+            through.page(&engine, YEW, plan(&cfg, &b, &dir, YEW, None).unwrap(), Some("Clear the disk?")).unwrap();
+            engine.seen_at(YEW);
+            let here = seen.lock().unwrap().raises_of(YEW).first().and_then(|r| r.raised.note.clone());
+            assert_eq!(here.as_deref(), Some("Clear the disk?"), "{run}");
+            sent.take()
+        };
+        assert_eq!(paged("page-note-never", "", &["claude:atlas:elm"], true), ["Clear the disk?"]);
+        assert_eq!(paged("page-note-ran", "", &["claude:atlas:elm", "claude:kestrel:fir"], true), [GENERIC]);
+        assert_eq!(paged("page-note-starts", "kestrel", &[], true), [GENERIC]);
+        // One the bot has since gone on from, allowed by its own key.
+        assert_eq!(paged("page-note-earlier", "", &["claude:kestrel:fir"], false), [GENERIC]);
     }
 
     /// All either service is sent of a session in a boundary, with everything `[paging]` can share
