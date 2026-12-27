@@ -236,7 +236,7 @@ export function attentionRows(board: Board, project: string, limit = MAX_ROWS): 
 const ORDER: RowGroup[] = ['top', 'needs', 'unread', 'working'];
 
 /**
- * What the waiting window works through (Waiting.tsx): every session in the project that needs
+ * What the waiting window works through (WaitingWork.tsx): every session in the project that needs
  * you, then the PRs waiting on your review, then the sessions whose turn ended, each the longest
  * wait first, as the empty panel's list has them. queue.ts has how it goes from one to the next.
  */
@@ -254,7 +254,7 @@ export interface DueRow {
 /** What the waiting window works through. */
 export type WindowRow = QueueRow | DueRow;
 
-/** What the waiting window works through (Waiting.tsx): `queueRows`, and the todos due among them
+/** What the waiting window works through (WaitingWork.tsx): `queueRows`, and the todos due among them
  *  in your order (`[queue] order`; by default after the PRs and before the turns that ended), the
  *  most overdue first, as the notch has them. The todos ready to start are the notch's alone: they
  *  always wait, and the window would never reach its end. */

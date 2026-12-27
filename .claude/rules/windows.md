@@ -16,6 +16,7 @@ paths:
   - "src/ui/Peek.tsx"
   - "src/ui/Quick.tsx"
   - "src/ui/Waiting.tsx"
+  - "src/ui/WaitingWork.tsx"
   - "src/ui/DesktopPin.tsx"
   - "src/ui/DesktopBot.tsx"
   - "src/ui/DesktopLines.tsx"

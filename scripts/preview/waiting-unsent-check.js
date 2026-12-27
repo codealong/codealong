@@ -1,5 +1,5 @@
 // Checks what the waiting window does with a message that didn't go once it had gone on to the end
-// of what waits (Waiting.tsx `onFailed`): sent with ⏎ to the last one, which then left what waits
+// of what waits (WaitingWork.tsx `onFailed`): sent with ⏎ to the last one, which then left what waits
 // (⌃⌘1 snoozes it), the window says nothing else waits and how that one went; when the message
 // then fails, the window is back on that session, its strip saying why, rather than on the end.
 // @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh waiting '' scripts/preview/waiting-unsent-check.js
