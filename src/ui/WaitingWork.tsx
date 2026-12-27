@@ -20,7 +20,7 @@ import { moveDraft } from '../drafts';
 import { homeOf, liveOrLatest, type Placed } from '../lanes';
 import { useLatest } from '../latest';
 import * as menus from '../menus';
-import { openWhere, where } from '../open';
+import { hostedKey, openWhere, where } from '../open';
 import { prRefOf } from '../prLinks';
 import { attentionRows, reviewSince, WINDOW_READS, windowReads, windowRows, type WindowRow } from '../quick';
 import { todoRowKey, type Shown } from '../queue';
@@ -30,9 +30,9 @@ import { errorText, type Report } from '../report';
 import { repoReviews } from '../repoSettings';
 import type { Board, DevicesView, Lane, PrItem, Session, Todo } from '../types';
 import { MOVE_FOLLOW_WAIT_MS, useMoveFollow } from '../useMoveFollow';
-import { useWaitingBoard } from '../useWaitingBoard';
+import { useWaitingBoard } from '../useDevices';
 import { shownSession, useWaitingQueue } from '../useWaitingQueue';
-import { dialogUp } from './focusTrap';
+import { dialogUp, focusAtEnd } from './focusTrap';
 import { cx } from './primitives';
 import { PrCard, type CameFrom, type PrWindowCan } from './PrCard';
 import { showPrTab } from './PrInspector';
@@ -127,7 +127,7 @@ function useOnceGone(key: string | null, waits: boolean, gone: () => void) {
 const NOT_KEPT = 'codealong.sessionHistory:none';
 
 /** The keyboard to the card's box. */
-const focusBox = () => document.querySelector<HTMLTextAreaElement>('.ca-waiting .ca-composer textarea')?.focus();
+const focusBox = () => focusAtEnd('.ca-waiting .ca-composer textarea');
 
 /** What a host asks of it. */
 export interface WaitingHandle {
@@ -290,7 +290,11 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     error: (message) => way.say({ text: message, error: true }),
     info: (message) => way.say({ text: message, error: false }),
   };
-  const openHere = (lane: Lane, target: string) => openWhere(where(lane, target), { report, from: 'main' });
+  const openHere = (lane: Lane, target: string) => {
+    const hosted = hostedKey(target);
+    if (hosted) showMain({ kind: 'session', laneId: lane.id, key: hosted });
+    else openWhere(where(lane, target), { report, from: 'main' });
+  };
   const openSession = (lane: Lane, s: Session) => openHere(lane, s.openTarget);
   const revealSession = (lane: Lane, s: Session) => showMain({ kind: 'session', laneId: lane.id, key: s.key });
   const revealPr = (pr: PrItem, tab?: PrTab | null) => showMain({ kind: 'pr', key: pr.key, tab: tab ?? undefined });
@@ -389,18 +393,20 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // PR links in a conversation shown here (PrLink.tsx): a click on one shows the PR here as its
   // chip does, a session on a PR's card shows here too, and Show in main window the PR in the main
   // window. A link to a session (SessionLink.tsx) shows it here as well, so it names only what
-  // this window can show: this Mac's sessions, and those of your devices that wait here (`there`).
+  // this window can show: this Mac's sessions, and those of your devices that wait here (`there`), and
+  // in the main window any of theirs, the rest shown in Sessions.
   usePrLinks(board?.prs, board?.lanes, {
     report,
     showPr: revealPr,
     followPr: replying ? followPr : undefined,
-    showSession: (lane, s) => (s.archived ? showMain({ kind: 'session', laneId: lane.id, key: s.key }) : show(s.key)),
+    showSession: (lane, s) => (s.archived || !everywhere?.lanes.some((l) => l.id === lane.id) ? showMain({ kind: 'session', laneId: lane.id, key: s.key }) : show(s.key)),
+    showTodo: (t) => showMain({ kind: 'todo', id: t.id }),
     showSchedule: (s) => showMain({ kind: 'schedule', id: s.id }),
     showBot: (b) => showMain({ kind: 'bot', id: b.id }),
     openSession,
     sessionMenu: (lane, s) => showMenu(sessionMenu(lane, s)),
     prMenu,
-  }, board, there, devices?.devices);
+  }, board, ownWindow ? there : deviceLanes, devices?.devices);
 
   // The queue's keys, with nothing else taking them, and typing with nothing focused goes to the
   // box.
@@ -429,7 +435,8 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     show: (k, keep = false) => {
       show(k);
       setQuiet(keep ? k : null);
-      if (!keep && k === shownKey) focusBox();
+      // Once the click has given the list the keyboard, as a press does.
+      if (!keep) window.setTimeout(focusBox);
     },
     focusBox,
     menu: (row) => {
@@ -550,7 +557,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   return list ? (
     <>
       {list(listed)}
-      {card}
+      {read && card}
     </>
   ) : (
     card

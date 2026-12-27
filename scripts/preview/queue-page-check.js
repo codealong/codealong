@@ -5,8 +5,8 @@
 // keyboard there, ⏎ goes to its box, and a click on a row puts the cursor there. A suggested reply on
 // a row is sent at a click, without showing the row, and one the engine turns down says so. ⇧⌘E
 // marks the one shown done once, though the window has keys of its own. A PR and a todo show as their
-// cards, the foot's counts lead to their views, ⇧⌘I comes back, and ⌘= is
-// the window's, not the card's as well.
+// cards, the foot's counts lead to their views, ⇧⌘I comes back, ⌘= is
+// the window's, not the card's as well, and another project is gone through from its own first.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 // @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 (function () {
@@ -87,8 +87,8 @@
       // The reply suggested on a row that isn't shown.
       var pill = q('.ca-queuerow-reply');
       check('a row has the reply suggested for it', !!pill && pill.textContent === REPLY, pill && pill.textContent);
-      if (row() && row().contains(pill)) step();
-      return wait(200);
+      if (row().contains(pill)) step();
+      return until(function () { return !!row() && !row().contains(pill); }, 3000, 'another row to show');
     })
     .then(function () {
       before = name(row());
@@ -112,6 +112,8 @@
     .then(function () {
       var i = ofGroup('Your turn');
       rows()[i].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      // As a real press does once its handlers have run: the list takes the keyboard.
+      list().focus();
       return on(i).then(function () { return until(function () { return !!box() && document.activeElement === box(); }, 3000, 'the cursor in its box'); });
     })
     .then(function () {
@@ -136,6 +138,7 @@
     })
     .then(function () {
       check('and a due todo as its', !!q('.ca-waiting .ca-todocard'), q('.ca-waiting').className);
+      check('one with no worktree says its project alone', !all('.ca-queuerow').some(function (r) { return /\/$/.test((q('.ca-queuerow-place', r) || {}).textContent || ''); }));
       all('.ca-queue-foot button').filter(function (b) { return /todos? ready/.test(b.textContent); })[0].click();
       return until(function () { return !q('.ca-queue') && !!q('.ca-board[aria-label="Todo"]'); }, 5000, 'Todo');
     })
@@ -151,5 +154,11 @@
       return wait(300);
     })
     .then(function () { check('⌘= zooms the window once, its card leaving it to the window', calls('zoom').length === 1, String(calls('zoom').length)); })
+    .then(function () {
+      // Another project: its own first, not the card of the one before.
+      before = title();
+      key(window, { key: '2', code: 'Digit2', metaKey: !linux, ctrlKey: linux, altKey: true });
+      return until(function () { return !!row() && at() === 0 && title().indexOf(name(row())) >= 0 && title() !== before; }, 5000, 'the project’s own first').then(function () { check('switching projects goes to that project’s first', true); }, function () { check('switching projects goes to that project’s first', false, title() + ' ' + at()); });
+    })
     .then(done, stopped);
 })();

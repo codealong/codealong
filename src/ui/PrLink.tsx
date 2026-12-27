@@ -540,20 +540,11 @@ export function usePrFromGitHub(slug: string, number: number): Pick<Fetched, 'it
 /** What says what a PR's nudge tells of: the board's, each part as it was pushed. */
 type NudgeSettings = Partial<Pick<Board, 'nudgeAbout' | 'prStopped' | 'repos' | 'teamFiles' | 'sessions'>>;
 
-/** Gives this window's PR links the board's PRs and lanes, and what the window does with them,
- *  with what a PR's nudge tells of (`board`'s parts). Links rendering with it read the new board
- *  at once; links that skip rendering hear about it after, and re-render only when their own PR
- *  changed. The links to a session or a todo (SessionLink.tsx) read the same: the sessions the
- *  window lists, the board's own, those of your other devices where the window follows them
- *  (`there`, useDevices.ts) and the board's todos (`linkHost`). */
-export function usePrLinks(
-  prs: readonly PrItem[] | undefined,
-  lanes: readonly Lane[] | undefined,
-  actions: PrLinkActions,
-  board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots' | 'archivedCounts' | 'archivedRev'>>) | null | undefined,
-  there: readonly Lane[] = NO_LANES,
-  devices?: readonly DeviceView[] | null,
-) {
+type LinkBoard = (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots' | 'archivedCounts' | 'archivedRev'>>) | null | undefined;
+
+/** Takes what the window's links go by from who has them now; what of the devices' archives the links
+ *  resolved from them turn on, as one text. */
+function holdLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: LinkBoard, there: readonly Lane[], devices: readonly DeviceView[] | null | undefined): string {
   host.actions = actions;
   if (host.prs !== prs) {
     host.prs = prs;
@@ -580,7 +571,31 @@ export function usePrLinks(
   host.schedules = board?.schedules ?? [];
   host.bots = board?.bots ?? [];
   host.nudges = { nudgeAbout: board?.nudgeAbout, prStopped: board?.prStopped, repos: board?.repos, teamFiles: board?.teamFiles, sessions: board?.sessions };
-  useLayoutEffect(notify, [prs, lanes, there, nextHasBoard, nextRev, board?.archivedCounts, peersSig, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
+  return peersSig;
+}
+
+/** Gives this window's PR links the board's PRs and lanes, and what the window does with them,
+ *  with what a PR's nudge tells of (`board`'s parts). Links rendering with it read the new board
+ *  at once; links that skip rendering hear about it after, and re-render only when their own PR
+ *  changed. The links to a session or a todo (SessionLink.tsx) read the same: the sessions the
+ *  window lists, the board's own, those of your other devices where the window follows them
+ *  (`there`, useDevices.ts) and the board's todos (`linkHost`). Null `actions` leaves them to the part
+ *  of the window that has them instead, which gives its own: they have one owner at a time. */
+export function usePrLinks(
+  prs: readonly PrItem[] | undefined,
+  lanes: readonly Lane[] | undefined,
+  actions: PrLinkActions | null,
+  board: LinkBoard,
+  there: readonly Lane[] = NO_LANES,
+  devices?: readonly DeviceView[] | null,
+) {
+  const mine = actions !== null;
+  const peersSig = actions ? holdLinks(prs, lanes, actions, board, there, devices) : '';
+  const nextHasBoard = !!board;
+  const nextRev = board?.archivedRev ?? 0;
+  useLayoutEffect(() => {
+    if (mine) notify();
+  }, [mine, prs, lanes, there, nextHasBoard, nextRev, board?.archivedCounts, peersSig, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
 }
 
 /** The window's live sessions by what a link may name one by: where it lists each, then the board's

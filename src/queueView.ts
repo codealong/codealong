@@ -45,7 +45,7 @@ export function quickReply(s: Session): string | null {
  *  later today, and the todos ready to start. */
 export interface QueueFoot {
   working: number;
-  backToday: number;
+  back: { sessions: number; prs: number; todos: number };
   ready: number;
 }
 
@@ -56,7 +56,11 @@ export function queueFoot(board: Board, project: string, now: number): QueueFoot
   const lanes = board.lanes.filter((l) => mine(l.project));
   return {
     working: attentionRows(board, project).counts.working,
-    backToday: lanes.reduce((n, l) => n + l.sessions.filter((s) => !s.visitor && !s.archived && today(s.snoozedUntil)).length, 0) + board.prs.filter((p) => mine(p.project) && today(p.snoozedUntil)).length,
+    back: {
+      sessions: lanes.reduce((n, l) => n + l.sessions.filter((s) => !s.visitor && !s.archived && today(s.snoozedUntil)).length, 0),
+      prs: board.prs.filter((p) => mine(p.project) && today(p.snoozedUntil)).length,
+      todos: board.todos.filter((t) => mine(t.project) && !t.archivedAt && t.status !== 'done' && today(t.snoozedUntil)).length,
+    },
     ready: (board.todoQueue?.ready ?? []).filter((t) => mine(t.project)).length,
   };
 }

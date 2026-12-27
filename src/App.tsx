@@ -1,14 +1,12 @@
 // The main window. One project at a time, picked in the switcher at top left. The sidebar picks the
 // view (mainViews.ts); it collapses to a rail. Queue lists everything that waits on you
-// (QueuePage.tsx); Sessions every session, pinned ones first in your order; PRs the project's pull
-// requests; Todo work you mean to hand an agent, and the sessions on it; the Board view one of the
-// project's boards (boards/model.ts) as Kanban (KanbanView.tsx) or as Canvas (CanvasView.tsx).
+// (QueuePage.tsx); Sessions every session; PRs the project's pull requests; Todo work you mean to
+// hand an agent; the Board view one of the project's boards (boards/model.ts).
 // The box in the middle of the title bar opens the quick panel, the way into finding and starting
 // anything; ⌘F finds in the whole window, as a browser's find does (ui/WindowFind.tsx), and ⌥⌘F
 // filters the view's list (ui/ListBar.tsx).
-// Keyboard map: the design system's Surfaces page.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
 import type { BoardRow, Filter } from './lanes';
 import { openUrl, orderAccounts, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
@@ -57,9 +55,8 @@ import { useBoardHistory } from './useBoardHistory';
 import { asQueued } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
-import { useWaitingBoard } from './useWaitingBoard';
 import { useBoard } from './useBoard';
-import { useDevices, useObserve, useLinkedSessions } from './useDevices';
+import { useDevices, useObserve, useLinkedSessions, useWaitingBoard } from './useDevices';
 import { useTextSearch } from './useTextSearch';
 import { useLatest } from './latest';
 import { useMainKeys } from './mainKeys';
@@ -747,13 +744,14 @@ export function App() {
   }, [setScrollTo, unfoldSessionRow]);
   useTeammateReveal(lists.teammates, { age: prefs.age, setAge: prefs.setAge, setHelpersShownList: prefs.setHelpersShownList, listed: activeSessions, select: selectRevealed, report: setToast });
 
-  // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
   const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
   const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
   const panelWidth = { pr: prefs.prPanelWidth, todo: prefs.todoPanelWidth, session: prefs.sessionPanelWidth, schedule: prefs.schedulePanelWidth, lane: prefs.inspectorWidth };
   const setPanelWidth = { pr: prefs.setPrPanelWidth, todo: prefs.setTodoPanelWidth, session: prefs.setSessionPanelWidth, schedule: prefs.setSchedulePanelWidth, lane: prefs.setInspectorWidth };
+  // Not until the board is read, or the PRs view's PRs: the board takes its room. Queue has its own.
+  const panelShows = !!panelKind && !reading && view !== 'queue';
   // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
   const maxed = panelMaxed(view, panelKind, { panelMax: prefs.panelMax, prPanelMax: prefs.prPanelMax, pickedSessions: picks.sessions.rows.length, pickedPrs: picks.prs.rows.length, selectedKind: selected?.kind });
 
@@ -820,8 +818,7 @@ export function App() {
   });
 
   useNewWindowMenu(current, openWindow);
-  // In the switcher, the button on the project you're looking at does the same (its tooltip
-  // says ⌘⇧N); on another project it brings that project's window forward if it has one.
+  // The switcher's button does the same on the project shown, and on another brings its window forward.
   const switcherWindow = (name: string) => openWindow(name, name === current);
 
   /** Opens a folded group, or folds it again. */
@@ -874,7 +871,8 @@ export function App() {
   usePrLinks(
     board?.prs,
     lists.rawLanes,
-    {
+    // Queue's card has the window's links while it shows (WaitingWork.tsx).
+    view === 'queue' ? null : {
       report,
       showPr: (pr, tab) => reveal.current({ kind: 'pr', key: pr.key, tab: tab ?? undefined }),
       followPr: (pr, tab) => {
@@ -907,6 +905,11 @@ export function App() {
     />
   );
 
+  // The views that aren't a list with the window's panel beside it.
+  const ownPages: Partial<Record<View, () => ReactNode>> = {
+    team: () => <TeamPage />, dashboards: () => <DashboardsHost v={dashView} />,
+    queue: () => <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} reveal={(r) => reveal.current(r)} setView={setView} onResize={setPanelWidth.session} />,
+  };
   // Everything in it says a worktree's or a PR's project where it isn't the one shown
   // (ProjectSaid.tsx): under All projects, everywhere.
   const page = (
@@ -965,7 +968,7 @@ export function App() {
           }
         />
         {prefs.sideCollapsed ? <span aria-hidden="true" /> : <Resizer panel="before" cssVar="--sidebar-w" onResize={prefs.setSidebarWidth} />}
-        {view === 'team' ? <TeamPage /> : view === 'dashboards' ? <DashboardsHost v={dashView} /> : view === 'queue' ? <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} reveal={(r) => reveal.current(r)} setView={setView} onResize={setPanelWidth.session} /> : <MainBoardList
+        {ownPages[view]?.() ?? <MainBoardList
           boardRef={boardRef}
           listRef={listRef}
           searchRef={searchRef}
@@ -1029,9 +1032,8 @@ export function App() {
           showArchivedTodos={showArchivedTodos}
           setShowArchivedTodos={setShowArchivedTodos}
         />}
-        {/* Until the board is read, or the PRs view's PRs, the panel has nothing to show either: the board takes its room. */}
-        {panelKind && !reading && view !== 'queue' && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
-        {!reading && !boardless && !boardHidden && view !== 'queue' && (
+        {panelShows && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind!]} />}
+        {panelShows && (
           <MainPanel
             view={view}
             selected={selected}
@@ -1135,8 +1137,7 @@ export function App() {
         )}
         <BotPageHost board={localBoard} devices={devices} now={now} back={sidebar.viewLabel} report={report} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} onShowBot={(id) => reveal.current({ kind: 'bot', id })} onShowSession={(laneId, key) => reveal.current({ kind: 'session', laneId, key })} />
       </div>
-      {/* The window's status bar: what every account has left, what's under way
-          and what isn't working, at its foot, out of the way of what you read and act on. */}
+      {/* What every account has left, what's under way and what isn't working, at the window's foot. */}
       <StatusBar
         usage={board?.usage ?? []}
         loading={loading}

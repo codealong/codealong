@@ -89,3 +89,7 @@ export function openWhere(w: Where, how: Opener): void {
   const shown = how.report.busy ? how.report.busy(`${w.listed?.label ?? 'Opening'}…`, work) : work;
   shown.catch((e: unknown) => how.report.error(errorText(e)));
 }
+
+/** The session an open's target asks for, by key, where Codealong runs it: it lives in the main
+ *  window's panel, which shows it, and `open_target` has nothing to open. */
+export const hostedKey = (target: string): string | null => /^s\|(.+)\|hosted$/.exec(target)?.[1] ?? null;

@@ -53,6 +53,7 @@ import { archivedShows, seenable, setAside, sideTitle, waitingHelpersWords, wait
 import { hearingShows } from '../listening';
 import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
+import { hostedKey } from '../open';
 import { scopeWords } from '../orchestrators';
 import { BotMark, KeptChips } from './BotFace';
 import { showSide } from '../side';
@@ -574,6 +575,8 @@ function CameTree({
 
 /** What the Open button of a session Codealong runs says, outside the panel it lives in. */
 const SHOWS_IT = () => (showsBoard() ? 'Show in Sessions' : 'Show in main window');
+/** The ways to open a session its worktree lists. */
+const ownTargets = (lane: Lane, s: Session) => lane.targets.filter((t) => t.id.startsWith(`s|${s.key}|`)).map((t) => (hostedKey(t.id) && showsBoard() ? { ...t, label: SHOWS_IT() } : t));
 /** The button beside it that shows any session there: its name, and what it does. */
 const toMainWords = (label: string) => (showsBoard() ? { name: 'Sessions', title: label } : { name: 'Main window', title: `${label}: Codealong’s window comes forward on this session` });
 
@@ -624,7 +627,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // Shown in the panel it lives in, or owned by an app that can't open this conversation, it has
   // nowhere of its own to open here so the split button leads with its folder targets instead.
   const shownHere = (!!inMain && !!s.hosted) || (!!s.hostApp && !s.hostApp.openable);
-  const own = lane.targets.filter((t) => t.id.startsWith(`s|${s.key}|`) && !(shownHere && t.id === s.openTarget));
+  const own = ownTargets(lane, s).filter((t) => !(shownHere && t.id === s.openTarget));
   // Under the ways to open the session, its folder: a new terminal there (⌃`, in every window that
   // shows a session, but where ⌃` is the session's own terminal under its box), and its worktree's
   // in any editor installed here. A session past the few its worktree lists opens by its own

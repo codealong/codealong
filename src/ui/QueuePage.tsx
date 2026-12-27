@@ -5,7 +5,7 @@
 // goes on to the next as it's dealt with (WaitingWork.tsx, whose list this is). With nothing
 // waiting it lists the sessions at work. What's listed and counted is queueView.ts's.
 
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import type { Reveal } from '../api';
 import { dueWords } from '../due';
 import { ago } from '../format';
@@ -19,7 +19,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { ListBar, ListTitle } from './ListBar';
 import { Icon, Row, SectionHeader, SessionEmblem, SessionGlyph } from './primitives';
 import { PrGlyph } from './PrsView';
-import { ProjectPrefix } from './ProjectSaid';
+import { ProjectPrefix, ProjectTag } from './ProjectSaid';
 import { prWhy } from './QuickRows';
 import { AheadChips } from './RaisedChips';
 import { Resizer } from './Resizer';
@@ -44,6 +44,8 @@ interface QueuePageProps {
 export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, reveal, setView, onResize }: QueuePageProps) {
   return (
     <WaitingWork
+      // Another project's is another queue, gone through from its first.
+      key={project}
       engineBoard={engineBoard}
       board={board}
       devices={devices}
@@ -57,7 +59,8 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
       list={(q) => (
         <>
           <QueueList q={q} project={project} loading={loading} setView={setView} />
-          <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />
+          {/* Until the board is read there's no card either: the list takes its room, saying so. */}
+          {!loading && <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />}
         </>
       )}
     />
@@ -69,6 +72,10 @@ const domIdOf = (key: string) => `ca-queue-${key}`;
 function QueueList({ q, project, loading, setView }: { q: WaitingList; project: string; loading: boolean; setView: (view: View) => void }) {
   const { board, shown } = q;
   const { waiting, rows } = board ? queueListed(board, project) : { waiting: 0, rows: [] };
+  // However it came to be shown: from the list, or from the card, going on to the next.
+  useEffect(() => {
+    if (shown) document.getElementById(domIdOf(shown))?.scrollIntoView({ block: 'nearest' });
+  }, [shown]);
   /** ↑ ↓ on the list show the one before or after, the keyboard staying on it, and ⏎ goes to its
    *  box. */
   const keys = (e: KeyboardEvent) => {
@@ -77,10 +84,7 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
     if (step) {
       const at = rows.findIndex((r) => r.key === shown);
       const to = rows[at < 0 ? 0 : at + step];
-      if (to) {
-        q.show(to.key, true);
-        document.getElementById(domIdOf(to.key))?.scrollIntoView({ block: 'nearest' });
-      }
+      if (to) q.show(to.key, true);
     } else if (e.key === 'Enter') q.focusBox();
     else return;
     e.preventDefault();
@@ -166,11 +170,15 @@ function QueueRow({ r, q, selected }: { r: WindowRow; q: WaitingList; selected: 
       <span className="ca-seg ca-seg-main">
         <span className="ca-lane-line1 ca-queuerow-title">
           <span className="ca-lane-headline">{said.title}</span>
-          <span className="ca-queuerow-place">
-            <ProjectPrefix project={said.project} beside={[said.place]} />
-            {said.place}
-          </span>
-          {said.chips}
+          {said.place ? (
+            <span className="ca-queuerow-place">
+              <ProjectPrefix project={said.project} beside={[said.place]} />
+              {said.place}
+            </span>
+          ) : (
+            <ProjectTag project={said.project} />
+          )}
+          {said.chips && <span className="ca-chips">{said.chips}</span>}
         </span>
         <span className="ca-lane-line2">
           <span className="ca-queuerow-wants" title={said.wants}>
@@ -204,7 +212,7 @@ function Foot({ board, project, now, setView }: { board: Board; project: string;
   const n = queueFoot(board, project, now);
   const items: { n: number; words: string; to: View }[] = [
     { n: n.working, words: 'working', to: 'sessions' },
-    { n: n.backToday, words: 'back from snooze today', to: 'sessions' },
+    { n: n.back.sessions + n.back.prs + n.back.todos, words: 'back from snooze today', to: n.back.sessions ? 'sessions' : n.back.prs ? 'prs' : 'todo' },
     { n: n.ready, words: n.ready === 1 ? 'todo ready' : 'todos ready', to: 'todo' },
   ];
   const some = items.filter((i) => i.n > 0);

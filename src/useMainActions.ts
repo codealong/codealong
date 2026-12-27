@@ -26,7 +26,7 @@ import type { View } from './mainViews';
 import * as menus from './menus';
 import { botMenu, botOfStandIn, isStandIn, type useBotOrder } from './bots';
 import { openBotArchive, openBotDelete, openBotDialog } from './botDialog';
-import { openWhere, where } from './open';
+import { hostedKey, openWhere, where } from './open';
 import type { usePins } from './pins';
 import { bare } from './platform';
 import { notReviewedWords, reviewedWords } from './prDraft';
@@ -80,8 +80,8 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
     (lane: Lane | null, targetId: string | null | undefined) => {
       if (!lane || !targetId) return;
       // A session Codealong runs lives in its panel here: Sessions, with it selected.
-      if (targetId.startsWith('s|') && targetId.endsWith('|hosted')) {
-        const key = targetId.slice(2, -'|hosted'.length);
+      const key = hostedKey(targetId);
+      if (key) {
         reveal.current({ kind: 'session', laneId: lane.id, key });
         setView('sessions');
         // What a side conversation answered goes with being seen, and its panel has yet to show it.
