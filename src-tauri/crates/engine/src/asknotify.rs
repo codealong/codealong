@@ -58,14 +58,14 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         .filter(|s| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none());
     let mut out = Vec::new();
     for s in listed {
-        let private = crate::boundary::group_of(cfg, &s.account).is_some();
         let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
         let open = bot.map_or(&[][..], |i| &i.asks);
-        if let Some(i) = bot.filter(|i| !i.asks.is_empty()) {
-            // Its session now carries what an earlier one asked, which can have been inside a
-            // boundary this one isn't in: its words go by all the bot has been, as for any reader
-            // outside (`bots::kept_out`).
-            let private = private || crate::bots::kept_out(cfg, &Reader { account: String::new(), qualifies: false }, i);
+        // A bot's session carries what its earlier ones asked, and works from their notes and
+        // conversation, which can have been inside a boundary this one isn't in: whatever it asks
+        // goes by all the bot has been, as for any reader outside (`bots::kept_out`).
+        let outside = Reader { account: String::new(), qualifies: false };
+        let private = crate::boundary::group_of(cfg, &s.account).is_some() || bot.is_some_and(|i| crate::bots::kept_out(cfg, &outside, i));
+        if let Some(i) = bot {
             out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at }));
         }
         // With asks open, a need its reply would have is theirs, laid over it. Its harness's
@@ -296,6 +296,16 @@ mod tests {
         let said = |from: &str| words(&cfg, &asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, from)])));
         assert_eq!(said("claude:kestrel:elm"), Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: None });
         assert_eq!(said(KEY), Notification { title: "Night".into(), body: "Clear the disk?".into(), link: link_to(KEY) });
+        // So is what it asks by its reply, or its harness's question tool, once it has run inside.
+        for by_reply in [true, false] {
+            let mut b = bot_board(&[]);
+            let session = b.lanes[0].sessions[0].clone();
+            b.lanes[0].sessions[0] = Session { asks: by_reply, ..session };
+            let said = |b: &Board| words(&cfg, &asking(&cfg, b));
+            assert_eq!(said(&b).body, "Shall I land it?");
+            b.bots[0].past = vec![crate::schedules::PastSession { key: "claude:kestrel:elm".into(), n: 1, ..Default::default() }];
+            assert_eq!(said(&b), Notification { title: "Codealong".into(), body: "A session asks you something.".into(), link: None });
+        }
         let two = asking(&cfg, &bot_board(&[("ask-1", "Clear the disk?", NOW, KEY), ("ask-2", "Which cap?", NOW, KEY)]));
         assert_eq!(words(&cfg, &two).body, "A session asks you 2 things: Night");
     }
